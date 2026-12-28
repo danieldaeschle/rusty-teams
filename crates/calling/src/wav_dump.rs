@@ -16,6 +16,7 @@ const MOST_DATA_BYTES: u32 = u32::MAX - HEADER_BYTES;
 pub struct WavDump {
     writer: BufWriter<File>,
     data_bytes: u32,
+    full: bool,
 }
 
 impl WavDump {
@@ -25,12 +26,13 @@ impl WavDump {
         Ok(WavDump {
             writer,
             data_bytes: 0,
+            full: false,
         })
     }
 
     pub fn write(&mut self, samples: &[i16]) {
         for sample in samples {
-            if self.data_bytes + 2 > MOST_DATA_BYTES {
+            if self.full || self.data_bytes + 2 > MOST_DATA_BYTES {
                 return;
             }
             if self.writer.write_all(&sample.to_le_bytes()).is_err() {
@@ -40,10 +42,11 @@ impl WavDump {
         }
     }
 
-    /// Leaves room for silence without writing it.
+    /// Leaves room for silence without writing it. Silence that no longer fits ends the file.
     fn skip(&mut self, samples: usize) {
         let room = MOST_DATA_BYTES - self.data_bytes;
         let Some(bytes) = u32::try_from(samples * 2).ok().filter(|b| *b <= room) else {
+            self.full = true;
             return;
         };
         if self.writer.seek(SeekFrom::Current(bytes.into())).is_ok() {
@@ -250,6 +253,20 @@ mod tests {
         assert_eq!(bytes[..44], header(samples.len() as u32 * 2));
         assert_eq!((samples[479], samples[480], samples[960]), (7, 8, 0));
         assert_eq!((samples[95_999], samples[96_000]), (0, 9));
+    }
+
+    #[test]
+    fn silence_that_does_not_fit_ends_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("long.wav");
+        let mut wav = WavDump::create(&path).unwrap();
+        wav.write(&[7; 480]);
+        wav.skip(MOST_DATA_BYTES as usize / 2);
+        wav.write(&[8; 480]);
+        drop(wav);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(bytes.len(), 44 + 960);
+        assert_eq!(bytes[..44], header(960));
     }
 
     #[test]
