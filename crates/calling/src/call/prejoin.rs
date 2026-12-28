@@ -29,6 +29,8 @@ pub struct Attendee {
 struct PreviewRoster {
     roster: Roster,
     complete: bool,
+    // The total before excluding self and bots, and the sequence it covers.
+    partial_limit: Option<(usize, u64)>,
     snapshot_sequence: Option<u64>,
     count_sequence: Option<u64>,
     last_count: Option<usize>,
@@ -68,7 +70,7 @@ impl PreviewRoster {
                 // A delayed full list cannot replace a newer headcount.
                 self.complete = !stale_count || self.complete;
             }
-        } else if !self.roster.apply(body) && stale_count {
+        } else if !self.roster.apply_preview_delta(body, self.complete) && stale_count {
             return None;
         }
 
@@ -80,6 +82,12 @@ impl PreviewRoster {
         let excluded_member = |member: &Member| {
             member.mri.eq_ignore_ascii_case(own_mri) || member.mri.starts_with("28:")
         };
+        let lobby = counts["lobbyParticipants"].as_u64().unwrap_or_default() as usize;
+        let preheated = counts["preheatedParticipants"].as_u64().unwrap_or_default() as usize;
+        let joined_total = total.map(|n| n.saturating_sub(lobby).saturating_sub(preheated));
+        if full_snapshot && !stale_count {
+            self.partial_limit = None;
+        }
         let arrived_later =
             |member: &Member| sequence.is_some_and(|seq| member.membership_since > seq);
         // One delta only describes the people who changed. Never present its
@@ -93,34 +101,67 @@ impl PreviewRoster {
                     !arrived_later(member) || body["participants"].get(&member.mri).is_some()
                 })
                 .count();
+            if total < known
+                && !full_snapshot
+                && sequence.is_some()
+                && (has_list || self.partial_limit.is_some())
+            {
+                // Keep the entries so queued departures can still identify who
+                // left. Until then, only show names confirmed since the drop.
+                self.partial_limit = joined_total.zip(sequence);
+            } else {
+                self.partial_limit = None;
+            }
             if total > known {
                 self.complete = false;
-            } else if total < known && !has_list {
+            } else if total < known && !full_snapshot && self.partial_limit.is_none() {
                 // We can't tell whose names to show. Keep known exclusions
                 // for subsequent totals and arrivals after this count.
                 self.roster.retain_preview_members(sequence, |member| {
-                    arrived_later(member) || (total > 0 && member.joined && excluded_member(member))
+                    arrived_later(member)
+                        || (total > 0
+                            && ((member.joined && excluded_member(member))
+                                || body["participants"].get(&member.mri).is_some()))
                 });
                 self.complete = false;
             }
         }
+        // Once the queued departures account for the drop, the survivors
+        // are known again, even if they never sent a name edit.
+        if self.complete
+            && self.partial_limit.is_some_and(|(limit, seq)| {
+                self.roster
+                    .members()
+                    .iter()
+                    .filter(|m| m.joined && m.membership_since <= seq)
+                    .count()
+                    <= limit
+            })
+        {
+            self.partial_limit = None;
+        }
+        let floor = self
+            .partial_limit
+            .map(|(_, seq)| seq)
+            .or(self.count_sequence);
+        let covered_at = self.partial_limit.map(|(_, seq)| seq).or(sequence);
         let mut attendance = Attendance::default();
         let mut excluded = 0;
         let mut later_arrivals = 0;
         let mut confirmed_since_count = 0;
         for member in self.roster.members().iter().filter(|member| member.joined) {
+            let later = covered_at.is_some_and(|seq| member.membership_since > seq);
             if excluded_member(member) {
-                excluded += usize::from(!arrived_later(member));
+                excluded += usize::from(!later);
                 continue;
             }
-            later_arrivals += usize::from(arrived_later(member));
-            if self
-                .count_sequence
-                .is_none_or(|seq| member.membership_since >= seq)
-            {
-                confirmed_since_count += 1;
-            }
+            later_arrivals += usize::from(later);
             attendance.count += 1;
+            if floor.is_none_or(|seq| member.confirmed_at >= seq) {
+                confirmed_since_count += 1;
+            } else if self.partial_limit.is_some() {
+                continue;
+            }
             if !member.display_name.trim().is_empty() {
                 attendance.people.push(Attendee {
                     user_id: member.mri.strip_prefix("8:orgid:").map(str::to_owned),
@@ -128,13 +169,16 @@ impl PreviewRoster {
                 });
             }
         }
-        if let Some(total) = total {
-            let lobby = counts["lobbyParticipants"].as_u64().unwrap_or_default() as usize;
-            let preheated = counts["preheatedParticipants"].as_u64().unwrap_or_default() as usize;
-            let in_meeting = total
-                .saturating_sub(lobby)
-                .saturating_sub(preheated)
-                .saturating_sub(excluded);
+        if let Some((limit, _)) = self.partial_limit {
+            let covered = limit.saturating_sub(excluded) + later_arrivals;
+            let count = if self.complete {
+                covered.min(attendance.count)
+            } else {
+                covered
+            };
+            attendance.count = count.max(confirmed_since_count);
+        } else if let Some(joined) = joined_total {
+            let in_meeting = joined.saturating_sub(excluded);
             if !has_list && attendance.count != in_meeting {
                 // A count-only lobby admission can change who has joined
                 // without changing the number of members in the roster.
@@ -151,7 +195,7 @@ impl PreviewRoster {
         if self.complete || total.is_some() {
             self.last_count = Some(attendance.count);
             self.count_sequence = self.count_sequence.max(sequence);
-        } else {
+        } else if self.partial_limit.is_none() {
             // A partial list alone isn't a headcount. Once we have one, the
             // confirmed attendees are a lower bound, not a new saved total.
             // A delayed list can still contain people who left before the count.
@@ -449,6 +493,220 @@ mod tests {
         assert_eq!(attendance.count, 1);
         assert_eq!(attendance.people.len(), 1);
         assert_eq!(attendance.people[0].name, "Bo");
+    }
+
+    #[test]
+    fn a_name_edit_cannot_undo_a_lower_total_on_a_partial_update() {
+        for snapshot in [false, true] {
+            let mut roster = PreviewRoster::default();
+            let mut list = json!({"sequenceNumber":4, "participants":{
+                "a":{"state":"active"}, "b":{"state":"active"},
+                "c":{"state":"active"}, "d":{"state":"active","details":{"displayName":"Dee"}}
+            }});
+            assert_eq!(roster.update(&list, true, ME).unwrap().count, 4);
+            let lower = json!({"sequenceNumber":5, "participantCounts":{"totalParticipants":3},
+                "participants":{"a":{"state":"active","details":{"displayName":"Ana"}}}});
+            assert_eq!(roster.update(&lower, snapshot, ME).unwrap().count, 3);
+            let edit = json!({"sequenceNumber":6, "participants":{
+                "b":{"state":"active","details":{"displayName":"Bo"}}
+            }});
+            let attendance = roster.update(&edit, false, ME).unwrap();
+            assert_eq!(attendance.count, 3);
+            let names: Vec<_> = attendance.people.iter().map(|p| p.name.as_str()).collect();
+            assert_eq!(names, ["Ana", "Bo"]);
+
+            let more = json!({"sequenceNumber":7, "participants":{
+                "c":{"state":"active"}, "e":{"state":"active"}
+            }});
+            assert_eq!(roster.update(&more, false, ME).unwrap().count, 4);
+
+            list["sequenceNumber"] = json!(8);
+            list["participants"].as_object_mut().unwrap().remove("d");
+            assert_eq!(roster.update(&list, true, ME).unwrap().count, 3);
+            let join = json!({"sequenceNumber":9, "participants":{"f":{"state":"active"}}});
+            assert_eq!(roster.update(&join, false, ME).unwrap().count, 4);
+        }
+    }
+
+    #[test]
+    fn a_partial_count_keeps_a_newer_name_edit_in_either_order() {
+        let list = json!({"sequenceNumber":4, "participantCounts":{"totalParticipants":5},
+            "participants":{"a":{"state":"active"}, "b":{"state":"active"},
+                "c":{"state":"active"}, "d":{"state":"active"}}});
+        let edit = json!({"sequenceNumber":7, "participants":{
+            "b":{"state":"active","version":5,"details":{"displayName":"Bo"}}
+        }});
+        let lower = json!({"sequenceNumber":6, "participantCounts":{"totalParticipants":3},
+            "participants":{"a":{"state":"active"}}});
+        for (first, second) in [(&edit, &lower), (&lower, &edit)] {
+            let mut roster = PreviewRoster::default();
+            roster.update(&list, true, ME).unwrap();
+            roster.update(first, false, ME).unwrap();
+            let attendance = roster.update(second, false, ME).unwrap();
+            assert_eq!(attendance.count, 3);
+            assert_eq!(attendance.people[0].name, "Bo");
+        }
+    }
+
+    #[test]
+    fn first_observation_does_not_make_an_older_membership_a_new_join() {
+        for (who, expected) in [("e", 3), (ME, 2), ("28:bot", 2)] {
+            let list = json!({"sequenceNumber":4, "participantCounts":{"totalParticipants":5},
+                "participants":{"a":{"state":"active"}, "b":{"state":"active"},
+                    "c":{"state":"active"}, "d":{"state":"active"}}});
+            let edit =
+                json!({"sequenceNumber":7, "participants":{who:{"state":"active","version":5}}});
+            let lower = json!({"sequenceNumber":6, "participantCounts":{"totalParticipants":3},
+                "participants":{"a":{"state":"active"}}});
+            for (first, second) in [(&edit, &lower), (&lower, &edit)] {
+                let mut roster = PreviewRoster::default();
+                roster.update(&list, true, ME).unwrap();
+                roster.update(first, false, ME).unwrap();
+                assert_eq!(roster.update(second, false, ME).unwrap().count, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn a_confirmed_member_survives_a_queued_departure_after_a_drop() {
+        let list = json!({"sequenceNumber":10,"participants":{
+            "a":{"state":"active"},"b":{"state":"active","version":2},"c":{"state":"active"}}});
+        let lower = json!({"sequenceNumber":11,"participantCounts":{"totalParticipants":2},
+            "participants":{"a":{"state":"active"}}});
+        let edit = json!({"sequenceNumber":12,"participants":{
+            "b":{"state":"active","version":3,"details":{"displayName":"Bo"}}}});
+        for (first, second) in [(&edit, &lower), (&lower, &edit)] {
+            let mut roster = PreviewRoster::default();
+            roster.update(&list, true, ME).unwrap();
+            roster.update(first, false, ME).unwrap();
+            let attendance = roster.update(second, false, ME).unwrap();
+            assert_eq!(attendance.people[0].name, "Bo");
+            let queued = json!({"sequenceNumber":11,"participants":{"b":null,"c":null}});
+            roster.update(&queued, false, ME);
+            let left = json!({"sequenceNumber":13,"participants":{"a":null}});
+            let remaining = roster.update(&left, false, ME).unwrap();
+            assert_eq!(remaining.count, 1);
+            assert_eq!(remaining.people[0].name, "Bo");
+        }
+    }
+
+    #[test]
+    fn a_lobby_admission_after_a_drop_counts_as_an_arrival() {
+        let mut roster = PreviewRoster::default();
+        let called = json!({"state":"active","endpoints":{"ep":{"call":{}}}});
+        let list = json!({"sequenceNumber":10,"participants":{
+            "a":called,"b":called,"c":called,
+            "d":{"state":"active","version":2,"endpoints":{"ep":{"lobby":{}}}}}});
+        assert_eq!(roster.update(&list, true, ME).unwrap().count, 3);
+        let lower = json!({"sequenceNumber":11,
+            "participantCounts":{"totalParticipants":3,"lobbyParticipants":1},
+            "participants":{"a":called}});
+        assert_eq!(roster.update(&lower, false, ME).unwrap().count, 2);
+        let admitted = json!({"sequenceNumber":12,"participants":{
+            "d":{"state":"active","version":3,"endpoints":{"ep":{"call":{}}}}}});
+        assert_eq!(roster.update(&admitted, false, ME).unwrap().count, 3);
+    }
+
+    #[test]
+    fn a_repeated_total_does_not_prevent_counting_departures_after_recovery() {
+        let mut roster = PreviewRoster::default();
+        let list = json!({"sequenceNumber":5,"participants":{
+            "a":{"state":"active"},"b":{"state":"active"},"c":{"state":"active"}}});
+        roster.update(&list, true, ME).unwrap();
+        for change in [
+            json!({"sequenceNumber":6,"participantCounts":{"totalParticipants":2},"participants":{"a":{"state":"active"}}}),
+            json!({"sequenceNumber":7,"participants":{"c":null}}),
+            json!({"sequenceNumber":8,"participantCounts":{"totalParticipants":2}}),
+            json!({"sequenceNumber":9,"participants":{"b":{"state":"active"}}}),
+        ] {
+            assert_eq!(roster.update(&change, false, ME).unwrap().count, 2);
+        }
+        let left = json!({"sequenceNumber":10,"participants":{"a":null}});
+        assert_eq!(roster.update(&left, false, ME).unwrap().count, 1);
+    }
+
+    #[test]
+    fn a_queued_unknown_name_cannot_undo_a_zero_count() {
+        let mut roster = PreviewRoster::default();
+        let list = json!({"sequenceNumber":5,"participants":{"a":{"state":"active"}}});
+        roster.update(&list, true, ME).unwrap();
+        let empty = json!({"sequenceNumber":9,"participantCounts":{"totalParticipants":0}});
+        assert_eq!(roster.update(&empty, false, ME).unwrap().count, 0);
+        let queued = json!({"sequenceNumber":7,"participants":{"b":{"state":"active"}}});
+        assert_eq!(roster.update(&queued, false, ME).unwrap().count, 0);
+        let old = json!({"participants":{"d":{"state":"active","version":7}}});
+        assert_eq!(roster.update(&old, false, ME).unwrap().count, 0);
+    }
+
+    #[test]
+    fn queued_departures_identify_who_left_without_another_name_edit() {
+        for (who, expected) in [("c", 1), ("28:bot", 2)] {
+            let mut roster = PreviewRoster::default();
+            let list = json!({"sequenceNumber":5,"participants":{
+                "a":{"state":"active"},"b":{"state":"active","details":{"displayName":"Bo"}},who:{"state":"active"}}});
+            roster.update(&list, true, ME).unwrap();
+            let lower = json!({"sequenceNumber":7,"participantCounts":{"totalParticipants":2},"participants":{"a":{"state":"active"}}});
+            roster.update(&lower, false, ME).unwrap();
+            let queued = json!({"sequenceNumber":6,"participants":{who:null}});
+            let mut result = roster.update(&queued, false, ME).unwrap();
+            if who == "c" {
+                let left = json!({"sequenceNumber":8,"participants":{"a":null}});
+                result = roster.update(&left, false, ME).unwrap();
+            }
+            assert_eq!(result.count, expected);
+            assert_eq!(result.people[0].name, "Bo");
+            let arrival =
+                json!({"sequenceNumber":9,"participants":{"d":{"state":"active","version":6}}});
+            assert_eq!(
+                roster.update(&arrival, false, ME).unwrap().count,
+                expected + 1
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_join_and_a_queued_departure_settle_in_either_order() {
+        let list = json!({"sequenceNumber":5,"participants":{
+            "a":{"state":"active"},"b":{"state":"active"},"c":{"state":"active"}}});
+        let lower = json!({"sequenceNumber":7,"participantCounts":{"totalParticipants":2},"participants":{"a":{"state":"active"}}});
+        let queued = json!({"sequenceNumber":6,"participants":{"c":null}});
+        let arrival =
+            json!({"sequenceNumber":9,"participants":{"d":{"state":"active","version":6}}});
+        for (first, second) in [(&arrival, &queued), (&queued, &arrival)] {
+            let mut roster = PreviewRoster::default();
+            roster.update(&list, true, ME).unwrap();
+            roster.update(&lower, false, ME).unwrap();
+            roster.update(first, false, ME).unwrap();
+            assert_eq!(roster.update(second, false, ME).unwrap().count, 3);
+        }
+    }
+
+    #[test]
+    fn an_unsequenced_departure_uses_the_participant_version() {
+        let mut roster = PreviewRoster::default();
+        let list = json!({"sequenceNumber":10,"participants":{"b":{"state":"active","version":2}}});
+        roster.update(&list, true, ME).unwrap();
+        let left = json!({"participants":{"b":{"state":"inactive","version":3}}});
+        assert_eq!(roster.update(&left, false, ME).unwrap().count, 0);
+    }
+
+    #[test]
+    fn live_roster_ignores_a_repeated_version_at_a_new_sequence() {
+        let mut roster = Roster::default();
+        let mut delta =
+            json!({"sequenceNumber":10,"participants":{"a":{"state":"active","version":2}}});
+        assert!(roster.apply(&delta));
+        delta["sequenceNumber"] = json!(11);
+        assert!(!roster.apply(&delta));
+    }
+
+    #[test]
+    fn an_unsequenced_arrival_can_confirm_a_newer_membership() {
+        let mut roster = PreviewRoster::default();
+        let empty = json!({"sequenceNumber":5,"participantCounts":{"totalParticipants":0}});
+        roster.update(&empty, false, ME).unwrap();
+        let join = json!({"participants":{"a":{"state":"active","version":6}}});
+        assert_eq!(roster.update(&join, false, ME).unwrap().count, 1);
     }
 
     #[test]

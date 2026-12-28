@@ -1,5 +1,6 @@
 //! A post of a Threads channel: the message as a chat bubble, and below it what its thread holds.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -8,15 +9,18 @@ use super::avatar::person_avatar;
 use super::message_row::{AVATAR_GAP, AVATAR_SIZE, is_right_aligned, render_message_row};
 use super::post_card::{PostActions, pinned_marker};
 use super::toolbar_placement::record_message_bounds;
+use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::data::Directory;
 use crate::i18n::tr;
-use crate::rows::{PostRow, ThreadSummary};
+use crate::rows::{MessageRow, PostRow, RepliedIn, ThreadSummary};
 use crate::theme;
 use app_ui_kit::layout::ROW_PADDING;
 
 pub const THREAD_MARKS_TAG: &str = "thread-post/marks";
 pub const THREAD_FOOTER_TAG: &str = "thread-post/footer";
+pub const THREAD_NEW_TAG: &str = "thread-post/new";
+pub const THREAD_REPLIED_IN_TAG: &str = "thread-post/replied-in";
 
 const FOOTER_AVATAR: f32 = 20.;
 const FOOTER_AVATAR_RING: f32 = 2.;
@@ -35,7 +39,7 @@ pub fn render_thread_post(
     cx: &App,
 ) -> AnyElement {
     let PostActions {
-        root,
+        mut root,
         open_thread,
         message_bounds,
         ..
@@ -43,12 +47,23 @@ pub fn render_thread_post(
     let right_aligned = is_right_aligned(post.root.own, root.compact);
     let marks =
         (root.pinned || post.is_new).then(|| marks(root.pinned, post.is_new, right_aligned));
+    // A reply that is also a post of the channel names its thread under the name of its author;
+    // its own footer has nothing to count, so the thread opens from that line.
+    let (footer_open, replied_open) = match post.replied_in {
+        Some(_) => (None, open_thread),
+        None => (open_thread, None),
+    };
+    // Under the name of the author, like Teams, so it belongs to this reply and not to the post above.
+    root.under_author = post
+        .replied_in
+        .as_ref()
+        .map(|replied| replied_in(replied, index, replied_open).into_any_element());
     let message = render_message_row(&post.root, index, root, app, cx);
     let footer = (summary.reply_count > 0).then(|| {
         footer(
             summary,
             index,
-            open_thread,
+            footer_open,
             right_aligned,
             &app.read(cx).directory,
         )
@@ -63,6 +78,24 @@ pub fn render_thread_post(
                 .child(record_message_bounds(&message_bounds, &post.root.key)),
         )
         .children(footer)
+        .into_any_element()
+}
+
+/// A chat message with the replies of its thread below.
+pub fn with_thread_footer(
+    row: AnyElement,
+    message: &MessageRow,
+    thread: &ThreadSummary,
+    index: usize,
+    open: super::post_card::PostAction,
+    compact: bool,
+    directory: &Directory,
+) -> AnyElement {
+    let right_aligned = is_right_aligned(message.own, compact);
+    div()
+        .w_full()
+        .child(row)
+        .child(footer(thread, index, Some(open), right_aligned, directory))
         .into_any_element()
 }
 
@@ -91,6 +124,44 @@ fn beside_the_bubble(right_aligned: bool) -> Div {
         .when(right_aligned, |line| line.justify_end().pr(px(ROW_PADDING)))
         .when(!right_aligned, |line| {
             line.pl(px(ROW_PADDING + AVATAR_SIZE + AVATAR_GAP))
+        })
+}
+
+/// "Replied in thread: <post>", as Teams shows a reply that was also sent to the channel or chat.
+pub fn replied_in(
+    replied: &RepliedIn,
+    index: usize,
+    open: Option<super::post_card::PostAction>,
+) -> Stateful<Div> {
+    h_flex()
+        .id(ElementId::Name(format!("thread-replied-in-{index}").into()))
+        .debug_selector(|| THREAD_REPLIED_IN_TAG.into())
+        .min_w_0()
+        // A long preview ends in "…" at the edge of the column instead of running past it.
+        .max_w_full()
+        .gap(px(6.))
+        .py(px(FOOTER_PADDING_Y))
+        .items_center()
+        .text_size(px(FOOTER_TEXT_SIZE))
+        .when_some(open, |line, open| {
+            line.cursor_pointer()
+                .on_click(move |_, window, cx| open(window, cx))
+        })
+        .child(icon(IconName::MessageSquare, 12., theme::text_muted()))
+        .child(
+            div()
+                .flex_none()
+                .text_color(theme::text_muted())
+                .child(tr("state.replies.replied_in_thread")),
+        )
+        .when(!replied.preview.is_empty(), |line| {
+            line.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme::accent_text())
+                    .child(replied.preview.clone()),
+            )
         })
 }
 
@@ -156,6 +227,19 @@ fn footer(
                 .text_color(theme::accent_text())
                 .child(summary.count_label.clone()),
         )
+        .when(summary.is_new, |button| {
+            button.child(
+                div()
+                    .debug_selector(|| THREAD_NEW_TAG.into())
+                    .flex_none()
+                    .px(px(6.))
+                    .rounded_full()
+                    .bg(theme::mention_background(false))
+                    .text_color(theme::accent_text())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr("message_row.new")),
+            )
+        })
         .children(summary.last_reply_label.clone().map(|label| {
             div()
                 .min_w_0()

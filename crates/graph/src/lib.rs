@@ -24,15 +24,19 @@ pub use files::{
     UploadDestination, UploadedFile, chunk_range_at, chunk_ranges, download_ranges, etag_guid,
     next_expected_start, percent_done, share_id,
 };
-pub use library::DriveEntry;
+pub use library::{
+    DriveEntry, FolderDownloadError, FolderDownloadOperation, FolderPublicationGuard,
+    LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
+};
 pub use mailbox::{
     AutomaticRepliesSetting, AutomaticRepliesStatus, ExternalAudience, MailboxDateTime,
     MailboxSettings, MailboxWorkingHours, OutlookCategory, automatic_replies_body,
     parse_automatic_replies, parse_master_categories, parse_working_hours, working_hours_body,
 };
 pub use models::{
-    Attachment, Body, Channel, Chat, ChatViewpoint, Identity, Member, Mention, Message,
-    OnlineMeetingInfo, Photo, Presence, Reaction, Sender, Tag, Team, UNKNOWN_USER_NAME, User,
+    Attachment, Body, Channel, Chat, ChatViewpoint, Identity, IncomingChannel, Member, Mention,
+    Message, OnlineMeetingInfo, Photo, Presence, Reaction, Sender, Tag, Team, UNKNOWN_USER_NAME,
+    User,
 };
 pub use outgoing::{
     FileReference, HostedImage, KeptAttachment, MentionTarget, MessageExtras, OutgoingMention,

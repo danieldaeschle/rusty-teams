@@ -37,6 +37,7 @@ common:
   open_in_app: Abrir en la aplicación de escritorio
   open_in_browser: Abrir en el navegador
   preview: Vista previa
+  stop_preview: "Detener vista previa"
   search: Buscar
   unknown: Desconocido
 notice:
@@ -62,7 +63,7 @@ settings:
     calendar_accounts: Cuentas de calendario
     devices: Dispositivos
     agents: Agentes
-    mcp: MCP
+    mcp: "MCP y CLI"
     help: Ayuda
     about: Acerca de
   help:
@@ -560,6 +561,8 @@ calls:
     reconnecting: Reconectando...
     microphone: Micrófono
     speaker: Altavoz
+    mute_speaker: "Silenciar altavoz"
+    unmute_speaker: "Activar el sonido del altavoz"
     return_main: Volver a la reunión principal
     breakout_room: Sala para grupos pequeños
     on_hold: En espera
@@ -619,6 +622,7 @@ calls:
     room_unavailable: "No disponible"
     rooms_series_hint: "La disponibilidad es para la primera reunión. Una sala puede rechazar una serie sin fecha de finalización."
     rooms_not_booked: "Reunión creada, pero no se guardó en ningún calendario de Outlook, así que es posible que las salas no estén reservadas. %{url}"
+    options_not_set: "No se pudieron establecer todas las opciones de la reunión. Abre la reunión para comprobarlas."
     err_repeat_until: "La serie no puede terminar antes de su primera reunión."
     recurring: "Periódica"
     repeat_every: "Repetir cada"
@@ -750,6 +754,20 @@ calendar:
     show_all: Mostrar todo
     show_fewer: Mostrar menos
     series: Serie
+  filter:
+    all: "Todos"
+    meetings: "Reuniones"
+    private: "Privado"
+    title: "Filtrar"
+    appointments: "Citas"
+    organizer: "Soy el organizador"
+    attendee: "Soy asistente"
+    canceled: "Cancelados"
+    categories: "Categorías"
+    recurrence: "Periodicidad"
+    single: "Único"
+    privacy: "Privacidad"
+    not_private: "No privado"
   weekday:
     mon: Lunes
     tue: Martes
@@ -877,6 +895,8 @@ sidebar:
   mark_all_read: Marcar todo como leído
   collapse_all: Contraer todas las secciones
   hidden_teams: Equipos ocultos
+  shared_channel: "Canal compartido"
+  shared_with_other_orgs: "Este canal se comparte con miembros de otras organizaciones"
   see_all_channels: Ver todos los canales
   see_fewer_channels: Ver menos canales
   loading_older: Cargando chats anteriores
@@ -985,6 +1005,14 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  folder_archive_download: "Descargar carpeta (ZIP)"
+  folder_archive_destination: "Elegir carpeta para el ZIP (%{count} archivos, %{size})"
+  folder_archive_busy: "Ya se está preparando o descargando un archivo de carpeta."
+  folder_archive_unsupported: "La descarga de carpetas no está disponible en esta organización. Abra la carpeta en SharePoint para descargarla."
+  folder_archive_limit: "No se puede archivar esta carpeta de forma segura. Límite: 500 elementos, 3 GiB; se rechazan nombres no compatibles."
+  folder_archive_cancelled: "Descarga de carpeta cancelada o contexto modificado."
+  folder_archive_failed: "No se pudo completar el ZIP. No se publicó ningún archivo."
+  folder_archive_timeout: "Se agotó el tiempo de descarga del ZIP."
   bulk_delete_body: "Los archivos seleccionados se moverán a la papelera. La operación se detiene ante el primer error."
   bulk_delete_result: "Se eliminaron %{count} de %{total} archivos seleccionados."
   bulk_delete_cancelled: "Se detuvo antes de enviar otra solicitud de eliminación."
@@ -1023,3 +1051,13 @@ proposal:
 chat_pop_out:
   new_window: "Abrir en una ventana nueva"
   new_window_thread: "Abrir la conversación en una ventana nueva"
+  not_sent: "Primero envía o quita el archivo, el mensaje de voz, la edición o la respuesta de esta ventana."
+members:
+  participants: "Participantes"
+  participants_count: "Participantes (%{count})"
+  agents_count: "Agentes (%{count})"
+  agent: "Agente"
+  remove_agent_detail: "La aplicación del agente se elimina de este chat."
+errors:
+  core:
+    no_agent_entitlement: "este agente no tiene ninguna aplicación en el chat que eliminar"

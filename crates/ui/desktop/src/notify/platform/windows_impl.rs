@@ -628,6 +628,15 @@ fn open_sound_sink() -> Option<rodio::MixerDeviceSink> {
         .or_else(|| rodio::DeviceSinkBuilder::open_default_sink().ok())
 }
 
+pub(crate) fn open_speaker(
+    recording: &crate::voice_player::Recording,
+) -> Result<Box<dyn crate::voice_player::Speaker>, String> {
+    let sink = open_sound_sink().ok_or("no sound output")?;
+    Ok(Box::new(crate::voice_player::RodioSpeaker::new(
+        sink, recording,
+    )))
+}
+
 pub fn play_mp3_until(bytes: Vec<u8>, looped: bool, stop: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         if let Some(sink) = open_sound_sink() {

@@ -6,6 +6,7 @@ use gpui_kit::*;
 use store::{AttachmentImage, DraftRecord, Store};
 use teams_core::Draft;
 
+use super::schedule::{ScheduledContent, scheduled_content};
 use super::{Composer, Outgoing};
 use crate::local_previews::{draft_preview, load_local_previews};
 use crate::stored_outgoing::{decode, encode, encode_payload, inline_images};
@@ -40,6 +41,14 @@ fn content_without_card(draft: Option<Outgoing>) -> DraftContent {
     };
     let pictures = inline_images(&draft).map(|inline| inline.image.id());
     Some((encode_payload(&draft)?, pictures.collect()))
+}
+
+/// Each thread of a channel has a draft of its own.
+pub(super) fn stored_draft_key(conversation_id: &str, thread_root: Option<&str>) -> String {
+    match thread_root {
+        Some(root) => format!("{conversation_id};messageid={root}"),
+        None => conversation_id.to_owned(),
+    }
 }
 
 enum DraftWrite {
@@ -163,10 +172,7 @@ impl Composer {
             .filter(|conversation_id| !conversation_id.is_empty())
             .filter(|_| self.editing.is_none() && !self.inline)
             .filter(|id| self.preserve_stored_draft.as_deref() != Some(*id))?;
-        Some(match &self.draft_thread {
-            Some(root) => format!("{id};messageid={root}"),
-            None => id.to_owned(),
-        })
+        Some(stored_draft_key(id, self.draft_thread.as_deref()))
     }
 
     fn storable_draft(&self, cx: &App) -> Option<Outgoing> {
@@ -186,6 +192,27 @@ impl Composer {
     fn stored_draft(&self, cx: &App) -> Option<Outgoing> {
         let record = self.app.read(cx).store.draft(&self.draft_key()?).ok()??;
         decode(&record.payload, &record.images)
+    }
+
+    /// Whether the draft stored under `key` still is this scheduled message. A stored draft has
+    /// no files, so they do not count. A post with a subject or a banner cannot be scheduled, so
+    /// one of them was added since.
+    pub(super) fn stored_draft_is(
+        &self,
+        key: &str,
+        (html, quotes, _): &ScheduledContent,
+        cx: &App,
+    ) -> bool {
+        let stored = self.app.read(cx).store.draft(key).ok().flatten();
+        stored
+            .and_then(|record| decode(&record.payload, &record.images))
+            .is_some_and(|outgoing| {
+                let (stored_html, stored_quotes, _) = scheduled_content(&outgoing);
+                stored_html == *html
+                    && stored_quotes == *quotes
+                    && outgoing.subject.is_none()
+                    && outgoing.banner.is_none()
+            })
     }
 
     /// Another view of the chat stored a newer draft, and nothing was changed here since.
@@ -261,6 +288,22 @@ impl Composer {
         saved
     }
 
+    /// Saves what was typed since the last save. An unchanged draft keeps its time: a newer one
+    /// would look like a change to the other views of the chat and to the sync with Teams.
+    pub fn save_typed_draft(&mut self, cx: &mut Context<Self>) {
+        if self.has_unsaved_draft() || self.composed_text.is_some() {
+            self.save_draft_now(cx);
+        }
+    }
+
+    /// Whether the stored draft holds all of the text now. An unchanged one is not written again.
+    pub fn store_all_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let unchanged = !self.has_unsaved_draft()
+            && self.composed_text.is_none()
+            && self.synced_draft == Some(content_without_card(self.storable_draft(cx)));
+        unchanged || self.save_draft_now(cx)
+    }
+
     pub(super) fn clear_stored_draft(&mut self, cx: &mut Context<Self>) {
         self.draft_save = None;
         self.saved_images = None;
@@ -325,10 +368,22 @@ impl Composer {
 
     /// Whether there is something that the stored draft leaves out, such as a file or an edit.
     pub fn has_unstored_content(&self, cx: &App) -> bool {
+        self.draft_key().is_some() && self.has_unsaved_draft() || self.has_content_without_draft(cx)
+    }
+
+    /// Whether there is something that no stored draft can hold, also after the next save.
+    pub fn has_content_without_draft(&self, cx: &App) -> bool {
         if self.draft_key().is_none() {
             return !self.is_empty(cx);
         }
-        self.has_unsaved_draft() || self.tray.has_chips()
+        self.tray.has_chips()
+    }
+
+    /// Shows the draft that another view stored, unless something was changed here since.
+    pub fn take_newer_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.holds_older_draft(cx) {
+            self.reload_stored_draft(window, cx);
+        }
     }
 
     /// Reloads the stored draft for the current conversation if an external writer changed it.
@@ -399,7 +454,7 @@ impl Composer {
                 self.mention_inputs.clear();
                 self.link.reset();
                 self.replies.clear();
-                self.reset_importance();
+                self.reset_delivery();
                 self.set_post_subject("", window, cx);
                 self.close_announcement(window, cx);
                 self.load_draft(Draft::default(), InputContent::new(""), window, cx);

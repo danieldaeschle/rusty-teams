@@ -98,6 +98,8 @@ impl AudioSetup {
         );
         if platform_acquired {
             factory.set_adm_playout_enabled(has_output);
+            // The call before may have ended with the speaker muted.
+            factory.set_adm_playout_gain(1.0);
             // Opening the microphone here would block WebRTC's worker thread, and with it the
             // offer or answer. Only a call that already records (a consult call runs next to it)
             // has the device open, so there it is selected at once.
@@ -165,6 +167,33 @@ impl AudioSetup {
             hook,
             device_track_failed: AtomicBool::new(false),
         }
+    }
+
+    /// The setup of a call that began without a microphone, now that there is one. The speaker
+    /// goes on as it is. `None` while WebRTC sees no microphone.
+    pub fn with_new_microphone(&self, mic: MicSettings) -> Option<Self> {
+        if !self.listen_only || !self.platform_acquired || self.factory.recording_devices() <= 0 {
+            return None;
+        }
+        // `stop` of the setup before gives its own hold on the devices back.
+        if !self.factory.acquire_platform_adm() {
+            return None;
+        }
+        Some(AudioSetup {
+            factory: self.factory.clone(),
+            track: (self.factory).create_device_audio_track_with_options(
+                "microphone",
+                false,
+                false,
+            ),
+            listen_only: false,
+            microphone_pending: true,
+            platform_acquired: true,
+            adm_state: self.adm_state.clone(),
+            feeder: None,
+            hook: HookCall::new(mic),
+            device_track_failed: AtomicBool::new(false),
+        })
     }
 
     /// The only place that switches the microphone track on or off. The capture hook has this

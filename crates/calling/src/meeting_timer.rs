@@ -461,7 +461,31 @@ impl MeetingTimerWatcher {
     }
 }
 
+/// The clock starts when the server took the change (`changed_at_ms`), as in Teams web: Teams
+/// clients start a timer without a time of their own, and pause one with the time still left when
+/// it last started.
+fn settle_times(state: &mut MeetingTimerState, changed_at_ms: i64) {
+    let was_running = state.previous_status == Some(TimerStatus::InProgress);
+    match state.last_edit_time_ms {
+        Some(edited_at) if was_running => {
+            state.remaining_duration_ms = state
+                .remaining_duration_ms
+                .saturating_sub(changed_at_ms.saturating_sub(edited_at));
+        }
+        Some(_) if state.previous_status == Some(state.status) => return,
+        _ => {}
+    }
+    state.last_edit_time_ms = Some(changed_at_ms);
+}
+
 fn parse_timer_entry(entry: &Value, sequence_number: u64) -> Option<MeetingTimerState> {
+    // Teams web reads the value from a JSON text, a call event brings it as an object.
+    let unpacked = entry["value"]
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .filter(|value| value.get("data").is_some())
+        .map(|value| json!({"value": value}));
+    let entry = unpacked.as_ref().unwrap_or(entry);
     let raw_data = entry["value"]["data"]
         .as_str()
         .or_else(|| entry["value"].as_str());
@@ -522,17 +546,26 @@ fn parse_timer_entry(entry: &Value, sequence_number: u64) -> Option<MeetingTimer
         .get("previousState")
         .and_then(Value::as_str)
         .and_then(TimerStatus::parse);
-    Some(MeetingTimerState {
+    let mut state = MeetingTimerState {
         status,
         original_duration_ms,
         remaining_duration_ms,
         last_edit_time_ms,
-        start_time_ms: start_time_ms.or(last_edit_time_ms),
+        start_time_ms,
         section_title,
         previous_status,
         sequence_number,
         other_timers: data_object,
-    })
+    };
+    let changed_at_ms = entry["value"]["lastEditTime"]
+        .as_str()
+        .and_then(parse_iso_utc);
+    match changed_at_ms {
+        Some(changed_at_ms) => settle_times(&mut state, changed_at_ms),
+        None => state.last_edit_time_ms = last_edit_time_ms.or(start_time_ms),
+    }
+    state.start_time_ms = start_time_ms.or(state.last_edit_time_ms);
+    Some(state)
 }
 
 fn json_i64(value: &Value) -> Option<i64> {
@@ -631,6 +664,68 @@ mod tests {
         assert_eq!(
             format_countdown(parsed.remaining_ms(started_at + 4_000)),
             "04:56"
+        );
+    }
+
+    fn from_teams(sequence: u64, changed_at: &str, adhoc: Value) -> Value {
+        let data = json!({ "adhocTimer": adhoc }).to_string();
+        json!({"meetingStates": {"timer": {
+            "sequenceNumber": sequence,
+            "value": {"lastEditTime": changed_at, "data": data},
+        }}})
+    }
+
+    #[test]
+    fn a_timer_started_in_another_client_counts_down_and_keeps_its_time_when_paused() {
+        let at = |text: &str| parse_iso_utc(text).unwrap();
+        let sections = json!([{"title": "", "originalDuration": 600_000}]);
+        // Teams web starts a timer with `lastEditTime: undefined`, which leaves the key out.
+        let started = from_teams(
+            1,
+            "2026-12-28T12:00:00.000Z",
+            json!({"state": "InProgress", "remainingDuration": 600_000, "sections": sections}),
+        );
+        let mut watcher = MeetingTimerWatcher::default();
+        let timer = watcher.apply(&started).unwrap();
+        assert_eq!(timer.remaining_ms(at("2026-12-28T12:00:30.000Z")), 570_000);
+
+        let paused = from_teams(
+            2,
+            "2026-12-28T12:01:00.000Z",
+            json!({
+                "state": "Paused", "previousState": "InProgress", "remainingDuration": 600_000,
+                "lastEditTime": "2026-12-28T12:00:00.000Z", "sections": sections,
+            }),
+        );
+        let timer = watcher.apply(&paused).unwrap();
+        assert_eq!(timer.status, TimerStatus::Paused);
+        assert_eq!(timer.remaining_ms(at("2026-12-28T12:09:00.000Z")), 540_000);
+
+        let resumed = from_teams(
+            3,
+            "2026-12-28T12:10:00.000Z",
+            json!({
+                "state": "InProgress", "previousState": "Paused", "remainingDuration": 540_000,
+                "lastEditTime": "2026-12-28T12:01:00.000Z", "sections": sections,
+            }),
+        );
+        let timer = watcher.apply(&resumed).unwrap();
+        assert_eq!(timer.remaining_ms(at("2026-12-28T12:10:10.000Z")), 530_000);
+    }
+
+    #[test]
+    fn a_timer_as_one_json_text_is_read_too() {
+        let mut body = from_teams(
+            1,
+            "2026-12-28T12:00:00.000Z",
+            json!({"state": "InProgress", "remainingDuration": 60_000, "sections": []}),
+        );
+        let value = body["meetingStates"]["timer"]["value"].to_string();
+        body["meetingStates"]["timer"]["value"] = json!(value);
+        let timer = MeetingTimerWatcher::default().apply(&body).unwrap();
+        assert_eq!(
+            timer.last_edit_time_ms,
+            parse_iso_utc("2026-12-28T12:00:00.000Z")
         );
     }
 
@@ -859,7 +954,7 @@ mod tests {
                 ]
             })
         };
-        let mut send = |watcher: &mut MeetingTimerWatcher, operation: &str, action| {
+        let send = |watcher: &mut MeetingTimerWatcher, operation: &str, action| {
             let next =
                 apply_action(watcher.current(), action, watcher.next_sequence(), now).unwrap();
             watcher.record_local(operation.to_owned(), next);
@@ -900,7 +995,7 @@ mod tests {
             })
         };
         let mut watcher = MeetingTimerWatcher::default();
-        let mut send = |watcher: &mut MeetingTimerWatcher, operation: &str, action| {
+        let send = |watcher: &mut MeetingTimerWatcher, operation: &str, action| {
             let next = apply_action(
                 watcher.current(),
                 action,

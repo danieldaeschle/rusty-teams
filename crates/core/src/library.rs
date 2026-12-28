@@ -1,12 +1,51 @@
 use std::sync::atomic::AtomicBool;
 
-use graph::{DriveEntry, DriveFolder, UploadDestination, UploadedFile};
+use graph::{
+    DriveEntry, DriveFolder, FolderDownloadError, FolderDownloadOperation, LibraryFolderManifest,
+    LibraryManifestError, UploadedFile,
+};
 
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
 use crate::remote::Remote;
 
+/// Folder archive failures remain typed without surfacing raw response data.
+#[derive(Debug, thiserror::Error)]
+pub enum FolderDownloadApiError {
+    #[error("folder download is not supported by this transport")]
+    Unsupported,
+    #[error("folder manifest: {0:?}")]
+    Manifest(LibraryManifestError),
+    #[error("folder download: {0:?}")]
+    Operation(FolderDownloadError),
+}
+
 impl<R: Remote> SyncEngine<R> {
+    /// Native availability is only eligibility to attempt, not a promise the
+    /// tenant supports direct authenticated Graph content.
+    pub fn can_attempt_folder_download(&self) -> bool {
+        self.remote.can_attempt_folder_download()
+    }
+
+    pub async fn prepare_folder_download(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        cancelled: &AtomicBool,
+    ) -> std::result::Result<Option<LibraryFolderManifest>, FolderDownloadApiError> {
+        self.remote
+            .prepare_folder_download(parent, listed, cancelled)
+            .await
+    }
+
+    pub fn folder_download_operation<'a>(
+        &'a self,
+        manifest: &'a LibraryFolderManifest,
+        cancelled: &'a AtomicBool,
+    ) -> std::result::Result<FolderDownloadOperation<'a>, FolderDownloadApiError> {
+        self.remote.folder_download_operation(manifest, cancelled)
+    }
+
     pub async fn channel_library_root(&self, channel_id: &str) -> Result<DriveEntry> {
         let Conversation::Channel { team_id } = self.resolve(channel_id).await? else {
             return Err(Error::Unsupported("a library for a chat"));
@@ -105,6 +144,25 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.change_library_item(parent, entry, name).await
     }
 
+    pub async fn move_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+    ) -> Result<()> {
+        self.remote
+            .move_library_item(parent, entry, destination)
+            .await
+    }
+
+    pub async fn copy_library_item(
+        &self,
+        entry: &DriveEntry,
+        destination: &DriveFolder,
+    ) -> Result<()> {
+        self.remote.copy_library_item(entry, destination).await
+    }
+
     pub async fn delete_library_file_guarded(
         &self,
         parent: &DriveFolder,
@@ -124,20 +182,36 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.create_folder(parent, name).await
     }
 
+    pub async fn find_library_item(
+        &self,
+        folder: &DriveFolder,
+        file_name: &str,
+    ) -> Result<Option<DriveEntry>> {
+        self.remote.find_folder_item(folder, file_name).await
+    }
+
     pub async fn upload_to_library(
         &self,
         folder: &DriveFolder,
         file_name: &str,
         bytes: &[u8],
+        rename_on_conflict: bool,
         progress: impl Fn(u8) + Send + Sync,
     ) -> Result<UploadedFile> {
         self.remote
-            .upload_file(
-                &UploadDestination::Folder(folder.clone()),
-                file_name,
-                bytes,
-                &progress,
-            )
+            .upload_library_file(folder, file_name, bytes, rename_on_conflict, &progress)
+            .await
+    }
+
+    pub async fn replace_library_file(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        bytes: &[u8],
+        progress: impl Fn(u8) + Send + Sync,
+    ) -> Result<UploadedFile> {
+        self.remote
+            .replace_library_file(folder, entry, bytes, &progress)
             .await
     }
 }

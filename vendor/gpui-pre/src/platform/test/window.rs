@@ -338,6 +338,10 @@ impl PlatformWindow for TestWindow {
         lock.bounds.size = size;
     }
 
+    fn move_to(&mut self, origin: Point<Pixels>) {
+        self.0.lock().bounds.origin = origin;
+    }
+
     fn scale_factor(&self) -> f32 {
         self.0.lock().scale_factor
     }

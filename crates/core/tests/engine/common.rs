@@ -7,7 +7,7 @@ use graph::{
     Channel, Chat, DriveFolder, Member, Message, MessageExtras, MessageTarget, OutgoingMention,
     Photo, Presence, Recipient, SharedFile, Team, UploadDestination, UploadedFile, User,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use store::{ChannelRecord, Store, TeamRecord};
 use teams_core::{
     ChatsPage, DeltaPage, Error, NOTES_CHAT_ID, Remote, RemotePage, Result, SyncConfig, SyncEngine,
@@ -104,6 +104,11 @@ pub(crate) struct Fake {
     /// `/me/joinedTeams` answers with this HTTP status, as Graph does for some guests (403).
     pub(crate) teams_status: Mutex<Option<u16>>,
     pub(crate) failing_team: Mutex<Option<String>>,
+    /// The answer of `incomingChannels` for every team.
+    pub(crate) incoming: Mutex<Vec<Value>>,
+    pub(crate) incoming_fails: Mutex<bool>,
+    /// The answer of `associatedTeams`; each of these teams has one shared channel.
+    pub(crate) associated: Mutex<Vec<Team>>,
     pub(crate) failing_cards: Mutex<bool>,
     pub(crate) chat_calls: Mutex<usize>,
     pub(crate) chat_messages_fail: Mutex<bool>,
@@ -126,6 +131,10 @@ pub(crate) struct Fake {
     pub(crate) calls: Mutex<Vec<String>>,
     pub(crate) delta_items: Mutex<Vec<Message>>,
     pub(crate) thread_replies: Mutex<Vec<Message>>,
+    /// What the channel feed names as sent to the channel as well; none makes the feed fail.
+    pub(crate) feed_shared_replies: Mutex<Option<Vec<String>>>,
+    /// The thread state the feed names, read together with the shared replies.
+    pub(crate) feed_threads: Mutex<Vec<chatsvc::ThreadState>>,
     /// Reading the replies of this root fails with this status.
     pub(crate) failing_replies: Mutex<Option<(String, u16)>>,
     pub(crate) delta_fails: Mutex<bool>,
@@ -474,7 +483,36 @@ impl Remote for Handle {
                 if failing.as_deref() == Some(team_id.as_str()) {
                     return Err(Error::Unsupported("forced failure"));
                 }
-                Ok(vec![serde_json::from_value(json!({"id": CHANNEL, "displayName": "General", "membershipType": "standard"})).unwrap()])
+                let hosts = self.associated.lock().unwrap();
+                let (id, name, kind) = if hosts.iter().any(|team| &team.id == team_id) {
+                    ("19:hosted@thread.tacv2", "Hosted", "unknownFutureValue")
+                } else {
+                    (CHANNEL, "General", "standard")
+                };
+                let channel = json!({"id": id, "displayName": name, "membershipType": kind});
+                Ok(vec![serde_json::from_value(channel).unwrap()])
+            })
+            .collect())
+    }
+
+    async fn associated_teams(&self) -> Result<Vec<Team>> {
+        Ok(self.associated.lock().unwrap().clone())
+    }
+
+    async fn incoming_channels_for_teams(
+        &self,
+        team_ids: &[String],
+    ) -> Result<Vec<Result<Vec<graph::IncomingChannel>>>> {
+        if *self.incoming_fails.lock().unwrap() {
+            return Err(Error::Unsupported("forced failure"));
+        }
+        let channels = self.incoming.lock().unwrap().clone();
+        Ok(team_ids
+            .iter()
+            .map(|_| {
+                Ok((channels.iter())
+                    .map(|channel| serde_json::from_value(channel.clone()).unwrap())
+                    .collect())
             })
             .collect())
     }
@@ -844,6 +882,23 @@ impl Remote for Handle {
         })
     }
 
+    async fn upload_ams_voice(
+        &self,
+        conversation_id: &str,
+        bytes: &[u8],
+        filename: &str,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        self.record(format!(
+            "ams voice {conversation_id} {filename} {}",
+            bytes.len()
+        ));
+        Ok(chatsvc::ams::AmsImage {
+            object_id: "0-ams".to_owned(),
+            url: "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-ams/views/audio"
+                .to_owned(),
+        })
+    }
+
     async fn set_message_cards(
         &self,
         conversation: &chatsvc::ConversationRef,
@@ -1013,11 +1068,8 @@ impl Remote for Handle {
         Ok(())
     }
 
-    async fn send_typing(&self, conversation: &ConversationRef, active: bool) -> Result<()> {
-        self.record(format!(
-            "typing {} {active}",
-            conversation.conversation_id()
-        ));
+    async fn send_typing(&self, conversation: &ConversationRef) -> Result<()> {
+        self.record(format!("typing {}", conversation.conversation_id()));
         Ok(())
     }
 
@@ -1496,6 +1548,32 @@ impl Remote for Handle {
         })
     }
 
+    async fn cancel_scheduled(&self, draft_id: &str) -> Result<()> {
+        self.record(format!("cancel scheduled {draft_id}"));
+        Ok(())
+    }
+
+    async fn update_scheduled(
+        &self,
+        draft: &chatsvc::ScheduledDraft,
+        html: &str,
+        properties: &serde_json::Value,
+        display_name: &str,
+    ) -> Result<chatsvc::ScheduledDraft> {
+        self.scheduled.lock().unwrap().push((
+            draft.inner_thread_id.clone(),
+            html.to_owned(),
+            properties.clone(),
+            draft.send_at,
+            display_name.to_owned(),
+        ));
+        Ok(chatsvc::ScheduledDraft {
+            html: html.to_owned(),
+            properties: properties.clone(),
+            ..draft.clone()
+        })
+    }
+
     async fn invoke_card(&self, invoke: chatsvc::InvokeRequest) -> Result<chatsvc::InvokeResponse> {
         self.invokes.lock().unwrap().push(invoke);
         Ok(self
@@ -1520,6 +1598,21 @@ impl Remote for Handle {
             gate.notified().await;
         }
         Ok(self.link_pages.lock().unwrap().clone())
+    }
+
+    async fn channel_feed(
+        &self,
+        team_thread_id: &str,
+        channel_id: &str,
+    ) -> Result<chatsvc::ChannelFeed> {
+        self.record(format!("channel_feed {team_thread_id} {channel_id}"));
+        match self.feed_shared_replies.lock().unwrap().clone() {
+            Some(shared_reply_ids) => Ok(chatsvc::ChannelFeed {
+                shared_reply_ids,
+                threads: self.feed_threads.lock().unwrap().clone(),
+            }),
+            None => unsupported(),
+        }
     }
 
     async fn message_emotions(

@@ -41,6 +41,7 @@ use crate::{
     FontId, FontMetrics, FontRun, ForegroundExecutor, GlyphId, GpuSpecs, Hsla, ImageSource, Keymap,
     LineLayout, MissingGlyphSink, Pixels, PlatformGestures, PlatformInput, Point, Priority,
     RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene, ShapedGlyph,
+    YuvImage,
     ShapedRun, SharedString, Size, SvgRenderer, SystemWindowTab, Task, Window, WindowControlArea,
     hash, point, px, size,
 };
@@ -1184,6 +1185,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     fn resize(&mut self, size: Size<Pixels>);
+    fn move_to(&mut self, _origin: Point<Pixels>) {}
     fn scale_factor(&self) -> f32;
     fn appearance(&self) -> WindowAppearance;
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>>;
@@ -1711,6 +1713,12 @@ pub trait PlatformAtlas {
         key: AtlasKey,
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>>;
+    /// Upload and convert a raw 4:2:0 YUV frame directly on the GPU into an atlas tile.
+    /// Returns `Ok(None)` when the backend does not support GPU YUV conversion, in which case
+    /// callers fall back to `get_or_insert_with` with CPU-converted BGRA bytes.
+    fn get_or_insert_yuv(&self, _key: AtlasKey, _yuv: &YuvImage) -> Result<Option<AtlasTile>> {
+        Ok(None)
+    }
     fn remove(&self, key: &AtlasKey);
 
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
@@ -1727,6 +1735,14 @@ pub trait AtlasBackend {
         size: Size<DevicePixels>,
         bytes: &[u8],
     ) -> Result<AtlasTile>;
+
+    fn insert_yuv(
+        &mut self,
+        _kind: AtlasTextureKind,
+        _yuv: &YuvImage,
+    ) -> Result<Option<AtlasTile>> {
+        Ok(None)
+    }
 
     fn remove(&mut self, tile: AtlasTile);
 }
@@ -1777,6 +1793,24 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
                 let tile = self
                     .backend
                     .insert(entry.key().texture_kind(), size, &bytes)?;
+                entry.insert(tile);
+                Ok(Some(tile))
+            }
+        }
+    }
+
+    pub fn get_or_insert_yuv(
+        &mut self,
+        key: AtlasKey,
+        yuv: &YuvImage,
+    ) -> Result<Option<AtlasTile>> {
+        match self.tiles_by_key.entry(key) {
+            Entry::Occupied(entry) => Ok(Some(*entry.get())),
+            Entry::Vacant(entry) => {
+                profiling::scope!("new yuv tile");
+                let Some(tile) = self.backend.insert_yuv(entry.key().texture_kind(), yuv)? else {
+                    return Ok(None);
+                };
                 entry.insert(tile);
                 Ok(Some(tile))
             }

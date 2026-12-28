@@ -107,10 +107,21 @@ pub fn calendar(app: &Entity<AppState>, cx: &mut App) -> Entity<CalendarState> {
 }
 
 impl CalendarState {
+    pub fn app(&self) -> Option<Entity<AppState>> {
+        self.app.upgrade()
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.mode.read_only
+    }
+
     fn new(app: &Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let requests = cx.subscribe(app, |this, _, event: &AppEvent, cx| match event {
             AppEvent::EngineReady => this.on_session(cx),
             AppEvent::Calendar(request) => this.on_request(*request, cx),
+            AppEvent::ShowCalendar { calendar_id, shown } => {
+                this.show_other_outlook_calendar(calendar_id, *shown, cx)
+            }
             _ => {}
         });
         let state = app.read(cx);

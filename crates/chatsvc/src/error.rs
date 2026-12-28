@@ -24,4 +24,8 @@ pub enum Error {
     AccessDenied,
     #[error("invalid event payload: {0}")]
     Decode(String),
+    /// The agent has no app entitlement in this chat, such as a newer agent with an
+    /// account of its own; removing it is not the app-removal request.
+    #[error("this agent has no app in the chat to remove")]
+    NoAgentEntitlement,
 }

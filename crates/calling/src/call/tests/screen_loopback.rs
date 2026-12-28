@@ -446,6 +446,7 @@ async fn computer_sound_reaches_the_peer_unless_its_track_is_off() {
         plan,
         false,
         None,
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
     )
     .unwrap();
     ours.add_track(MediaStreamTrack::Audio(sound.track.clone()), &["mic"])

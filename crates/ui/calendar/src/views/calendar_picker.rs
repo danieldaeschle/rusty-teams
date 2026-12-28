@@ -35,10 +35,14 @@ pub const PICKER_WIDTH: f32 = 236.;
 pub const CALENDAR_PANE_TAG: &str = "shell/islands/calendar/picker";
 pub const MINI_MONTH_TAG: &str = "shell/islands/calendar/picker/mini-month";
 pub const PEOPLE_GROUP_TAG: &str = "shell/islands/calendar/picker/people";
+pub const OTHER_PEOPLE_GROUP_TAG: &str = "shell/islands/calendar/picker/other-people";
+pub const ORG_TEAM_GROUP_TAG: &str = "shell/islands/calendar/picker/org-team";
 pub const PERSON_LOADING_TAG: &str = "shell/islands/calendar/picker/person-loading";
 pub const PEOPLE_FAILED_TAG: &str = "shell/islands/calendar/picker/people-failed";
 pub const ADD_CALENDAR_TAG: &str = "shell/islands/calendar/picker/add";
 const PEOPLE_GROUP: &str = "people";
+/// "Other calendars" of the account's calendar list.
+const OTHER_PEOPLE_GROUP: &str = "other-people";
 const SWATCH: f32 = 22.;
 const SWATCH_GAP: f32 = 6.;
 const SWATCH_COLUMNS: usize = 5;
@@ -177,18 +181,23 @@ fn mini_month(calendar_state: &Entity<CalendarState>, state: &CalendarState) -> 
                         ),
                 ),
         )
-        .child(mini_month_grid(
-            "calendar-mini",
-            month,
-            &state.calendar_dates(),
-            state.calendar_layout().first_day,
-            Local::now().date_naive(),
-            MINI_CELL,
-            ..,
-            Rc::new(move |date, _, cx| {
-                pick.update(cx, |state, cx| state.show_calendar_date(date, cx))
-            }),
-        ))
+        .child({
+            let show_week_numbers = state.calendar_prefs.show_week_numbers;
+            let cell_size = if show_week_numbers { 27. } else { MINI_CELL };
+            mini_month_grid(
+                "calendar-mini",
+                month,
+                &state.calendar_dates(),
+                state.calendar_layout().first_day,
+                Local::now().date_naive(),
+                cell_size,
+                show_week_numbers,
+                ..,
+                Rc::new(move |date, _, cx| {
+                    pick.update(cx, |state, cx| state.show_calendar_date(date, cx))
+                }),
+            )
+        })
 }
 
 fn add_calendar_row(app: &Entity<AppState>, calendar_state: &Entity<CalendarState>) -> Div {
@@ -348,29 +357,28 @@ fn outlook_groups(
 }
 
 /// Colleagues from the account's calendar list, all of them as in Teams, in "People's
-/// calendars" and the groups the user made.
+/// calendars", "Other calendars", the teams of the org chart and the groups the user made.
 fn people_groups(
     app: &Entity<CalendarState>,
     calendars: &PeopleCalendars,
     prefs: &CalendarPrefs,
 ) -> Vec<Div> {
     let list = &calendars.list;
-    // An empty "People's calendars" shows only beside a group people can move back from.
-    if list.people.is_empty() && !list.groups.iter().any(|group| group.custom) {
-        return Vec::new();
-    }
     let colors = calendars.colors();
     let rows: Vec<_> = list.people.iter().zip(colors).collect();
     list.groups
         .iter()
+        .filter(|group| shows_group(list, group))
         .map(|people| {
             let members = rows
                 .iter()
                 .filter(|(person, _)| person.group == people.guid);
             let selected: Vec<bool> = members.clone().map(|(person, _)| person.selected).collect();
             let check = group_check(&selected);
-            let key = if people.custom {
+            let key = if people.custom || people.org_team {
                 people.guid.clone()
+            } else if people.outlook_other {
+                OTHER_PEOPLE_GROUP.to_owned()
             } else {
                 PEOPLE_GROUP.to_owned()
             };
@@ -403,7 +411,14 @@ fn people_groups(
             )
             .group(hover)
             .when(!people.custom, |body| {
-                body.debug_selector(|| PEOPLE_GROUP_TAG.into())
+                let tag = if people.outlook_other {
+                    OTHER_PEOPLE_GROUP_TAG
+                } else if people.org_team {
+                    ORG_TEAM_GROUP_TAG
+                } else {
+                    PEOPLE_GROUP_TAG
+                };
+                body.debug_selector(|| tag.into())
             });
             if collapsed {
                 return body;
@@ -445,9 +460,20 @@ fn people_not_listed(app: &Entity<CalendarState>) -> Div {
         )
 }
 
+/// An empty "People's calendars" shows only beside a group people can move back from.
+fn shows_group(list: &PeopleList, group: &PeopleGroup) -> bool {
+    let movable = |group: &PeopleGroup| group.custom || group.outlook_other;
+    group.org_team
+        || movable(group)
+        || list.members(&group.guid).next().is_some()
+        || list.groups.iter().any(movable)
+}
+
 fn group_name(group: &PeopleGroup) -> String {
-    if group.custom {
+    if group.custom || group.org_team {
         group.name.clone()
+    } else if group.outlook_other {
+        tr("calendar.view.other_calendars")
     } else {
         tr("calendar.view.people_calendars")
     }
@@ -512,10 +538,12 @@ fn group_menu(
     )
     .separator()
     .item(new_group_item(app))
-    .item(action(
-        "calendar.view.arrange_by_name",
-        |state, guid, cx| state.arrange_people_by_name(guid, cx),
-    ))
+    .item(
+        action("calendar.view.arrange_by_name", |state, guid, cx| {
+            state.arrange_people_by_name(guid, cx)
+        })
+        .disabled(group.org_team),
+    )
     .separator()
     .item(
         action("calendar.view.move_up", |state, guid, cx| {
@@ -602,13 +630,16 @@ fn person_menu(
         PopupMenuItem::new(tr(key))
             .on_click(move |_, _, cx| app.update(cx, |state, cx| run(state, &id, cx)))
     };
-    let menu = menu
-        .item(action("calendar.view.show_this_only", |state, id, cx| {
-            state.show_only_person_calendar(id, cx)
-        }))
-        .item(action("common.remove", |state, id, cx| {
-            state.remove_person_calendar(id, cx)
-        }));
+    let menu = menu.item(action("calendar.view.show_this_only", |state, id, cx| {
+        state.show_only_person_calendar(id, cx)
+    }));
+    // The org chart decides who is in a team.
+    if list.in_org_team(&person.group) {
+        return menu;
+    }
+    let menu = menu.item(action("common.remove", |state, id, cx| {
+        state.remove_person_calendar(id, cx)
+    }));
     let (color_app, color_person) = (app.clone(), person.clone());
     let menu = menu
         .submenu(tr("calendar.view.color"), window, cx, move |menu, _, _| {
@@ -626,12 +657,7 @@ fn person_menu(
             })
             .disabled(!list.can_step_person(&person.id, false)),
         );
-    let targets: Vec<PeopleGroup> = list
-        .groups
-        .iter()
-        .filter(|group| group.guid != person.group)
-        .cloned()
-        .collect();
+    let targets = move_targets(list, person);
     if targets.is_empty() {
         return menu;
     }
@@ -651,6 +677,15 @@ fn person_menu(
             })
         },
     )
+}
+
+/// The groups "Move to" offers. As in Teams, "Other calendars" is not among them (ROADMAP.md).
+fn move_targets(list: &PeopleList, person: &PersonCalendar) -> Vec<PeopleGroup> {
+    list.groups
+        .iter()
+        .filter(|group| group.guid != person.group && !group.outlook_other && !group.org_team)
+        .cloned()
+        .collect()
 }
 
 fn color_menu(
@@ -1051,4 +1086,57 @@ fn check_box(check: GroupCheck, color: Hsla) -> Div {
             // Lines stay soft: an empty box is a light fill of the calendar colour.
             GroupCheck::None => check_box.bg(color.opacity(0.22)),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PeopleGroup, PeopleList, PersonCalendar, move_targets, shows_group};
+
+    #[test]
+    fn nobody_is_moved_to_other_calendars() {
+        let group = |guid: &str, custom, outlook_other| PeopleGroup {
+            guid: guid.to_owned(),
+            custom,
+            outlook_other,
+            ..PeopleGroup::default()
+        };
+        let person = |id: &str, group: &str| PersonCalendar {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            email: format!("{id}@example.com"),
+            color: None,
+            selected: false,
+            group: group.to_owned(),
+            order: String::new(),
+        };
+        let list = PeopleList {
+            groups: vec![
+                group("people", false, false),
+                group("other", false, true),
+                group("team", true, false),
+            ],
+            people: vec![person("mara", "people"), person("sofia", "other")],
+        };
+        let targets = |index: usize| -> Vec<String> {
+            let targets = move_targets(&list, &list.people[index]);
+            targets.into_iter().map(|group| group.guid).collect()
+        };
+        assert_eq!(targets(0), ["team"]);
+        assert_eq!(targets(1), ["people", "team"]);
+
+        let mut org = group("org", false, false);
+        org.org_team = true;
+        let mut list = PeopleList {
+            groups: vec![org, group("people", false, false)],
+            people: vec![person("lea", "org")],
+        };
+        assert!(move_targets(&list, &person("mara", "people")).is_empty());
+        let shown = |list: &PeopleList| -> Vec<bool> {
+            let groups = list.groups.iter();
+            groups.map(|group| shows_group(list, group)).collect()
+        };
+        assert_eq!(shown(&list), [true, false]);
+        list.people.push(person("mara", "people"));
+        assert_eq!(shown(&list), [true, true]);
+    }
 }

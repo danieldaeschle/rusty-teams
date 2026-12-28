@@ -60,13 +60,18 @@ pub enum SharedCommand {
     Open(usize, u64),
     OpenInBrowser(usize, u64),
     Download(usize, u64),
+    DownloadFolder(usize, u64),
     CopyLink(usize, u64),
     Rename(usize, u64),
+    Move(usize, u64),
+    Copy(usize, u64),
     Delete(usize, u64),
     SelectFile(usize, bool, u64),
     SelectAllFiles(bool, u64),
     CopySelectedLinks(u64),
     DownloadSelected(u64),
+    MoveSelected(u64),
+    CopySelected(u64),
     DeleteSelected(u64),
     CancelBulkDelete(u64),
     Retry,
@@ -91,6 +96,9 @@ pub struct LibraryView<'a> {
     pub listing: &'a Listing,
     pub selected: &'a BTreeSet<usize>,
     pub can_download_selected: bool,
+    pub folder_archive_available: bool,
+    pub can_move_selected: bool,
+    pub can_copy_selected: bool,
     pub can_delete_selected: bool,
     pub bulk_delete_operation: Option<u64>,
     pub query: &'a str,
@@ -329,6 +337,7 @@ fn column_header(
 fn library_row_menu(
     popup: PopupMenu,
     folder: bool,
+    folder_archive: bool,
     index: usize,
     generation: u64,
     mutation_generation: Option<u64>,
@@ -345,7 +354,13 @@ fn library_row_menu(
         IconName::ExternalLink,
         SharedCommand::OpenInBrowser(index, generation),
     ));
-    let popup = if folder {
+    let popup = if folder && folder_archive {
+        popup.item(item(
+            tr("shared_tab.folder_archive_download"),
+            IconName::Download,
+            SharedCommand::DownloadFolder(index, generation),
+        ))
+    } else if folder {
         popup
     } else {
         popup.item(item(
@@ -361,6 +376,16 @@ fn library_row_menu(
     ));
     if let Some(generation) = mutation_generation {
         popup
+            .item(item(
+                tr("shared_tab.copy_to"),
+                IconName::Copy,
+                SharedCommand::Copy(index, generation),
+            ))
+            .item(item(
+                tr("shared_tab.move_to"),
+                IconName::ArrowRight,
+                SharedCommand::Move(index, generation),
+            ))
             .item(item(
                 tr("shared_tab.rename"),
                 IconName::Pencil,
@@ -435,6 +460,7 @@ fn entry_row(
     download: Option<String>,
     generation: u64,
     mutation_generation: Option<u64>,
+    folder_archive: bool,
     run: &SharedRun,
 ) -> impl IntoElement {
     let folder = entry.is_folder();
@@ -508,6 +534,7 @@ fn entry_row(
                             library_row_menu(
                                 popup,
                                 folder,
+                                folder_archive,
                                 index,
                                 generation,
                                 mutation_generation,
@@ -523,6 +550,7 @@ fn entry_row(
             library_row_menu(
                 popup,
                 folder,
+                folder_archive,
                 index,
                 generation,
                 mutation_generation,
@@ -779,6 +807,8 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
         if !view.selected.is_empty() {
             let copy = run.clone();
             let download = run.clone();
+            let move_selected = run.clone();
+            let copy_selected = run.clone();
             let delete = run.clone();
             let generation = view.generation;
             let can_copy = view.selected.iter().all(|&index| {
@@ -825,6 +855,38 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         .tab_stop(true)
                         .on_click(move |_, window, cx| {
                             download(SharedCommand::DownloadSelected(generation), window, cx)
+                        }),
+                )
+                .child(
+                    Button::new("library-move-selected")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::ArrowRight)
+                        .label(format!(
+                            "{} ({})",
+                            tr("shared_tab.move_to"),
+                            view.selected.len()
+                        ))
+                        .disabled(!view.can_move_selected)
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            move_selected(SharedCommand::MoveSelected(generation), window, cx)
+                        }),
+                )
+                .child(
+                    Button::new("library-copy-selected")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Copy)
+                        .label(format!(
+                            "{} ({})",
+                            tr("shared_tab.copy_to"),
+                            view.selected.len()
+                        ))
+                        .disabled(!view.can_copy_selected)
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            copy_selected(SharedCommand::CopySelected(generation), window, cx)
                         }),
                 )
                 .child(
@@ -951,6 +1013,11 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     download,
                     view.generation,
                     generation,
+                    view.folder_archive_available
+                        && entry.is_folder()
+                        && view
+                            .path
+                            .is_some_and(|path| entry.can_modify_in(path.current())),
                     run,
                 )
             }))
@@ -1331,6 +1398,7 @@ mod tests {
     struct RowHarness {
         entry: DriveEntry,
         commands: Rc<RefCell<Vec<SharedCommand>>>,
+        folder_archive: bool,
     }
 
     impl Render for RowHarness {
@@ -1344,12 +1412,18 @@ mod tests {
                 None,
                 42,
                 Some(42),
+                self.folder_archive,
                 &run,
             ))
         }
     }
 
-    fn keyboard_menu_command(cx: &mut TestAppContext, keys: &str, expected: SharedCommand) {
+    fn keyboard_menu_command(
+        cx: &mut TestAppContext,
+        keys: &str,
+        expected: SharedCommand,
+        folder_archive: bool,
+    ) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::theme::apply(cx);
@@ -1367,6 +1441,7 @@ mod tests {
                 }))
                 .unwrap(),
                 commands,
+                folder_archive,
             }
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -1385,15 +1460,47 @@ mod tests {
 
     #[gpui_kit::test]
     fn library_more_actions_rename_is_keyboard_reachable(cx: &mut TestAppContext) {
-        keyboard_menu_command(cx, "down down down enter", SharedCommand::Rename(0, 42));
+        keyboard_menu_command(
+            cx,
+            "down down down down down enter",
+            SharedCommand::Rename(0, 42),
+            false,
+        );
     }
 
     #[gpui_kit::test]
     fn library_more_actions_delete_is_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(
             cx,
-            "down down down down enter",
+            "down down down down down down enter",
             SharedCommand::Delete(0, 42),
+            false,
+        );
+    }
+
+    #[gpui_kit::test]
+    fn library_more_actions_copy_and_move_are_keyboard_reachable(cx: &mut TestAppContext) {
+        keyboard_menu_command(
+            cx,
+            "down down down enter",
+            SharedCommand::Copy(0, 42),
+            false,
+        );
+        keyboard_menu_command(
+            cx,
+            "down down down down enter",
+            SharedCommand::Move(0, 42),
+            false,
+        );
+    }
+
+    #[gpui_kit::test]
+    fn library_more_actions_folder_zip_is_keyboard_reachable(cx: &mut TestAppContext) {
+        keyboard_menu_command(
+            cx,
+            "down down enter",
+            SharedCommand::DownloadFolder(0, 42),
+            true,
         );
     }
     struct MessageRowHarness {

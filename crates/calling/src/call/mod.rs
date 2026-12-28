@@ -69,6 +69,7 @@ use crate::audio::{SAMPLE_RATE, rms, tone_ratio, write_wav};
 use crate::audio_io::{AudioMode, AudioSetup};
 use crate::background::{BackgroundChoice, BackgroundPicture};
 use crate::breakout::{self, RoomWatcher};
+use crate::breakout_rooms;
 use crate::callee_gate::{CalleeGate, EchoWatch, roster_has_callee};
 use crate::camera::{
     CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraDevice, CameraHotplug, list_cameras,
@@ -119,7 +120,7 @@ use crate::notices::{
     TRANSFER_FAILED_NOTICE, TRANSFER_NOT_ALLOWED_NOTICE, TRANSFERRING_NOTICE, VIDEO_FAILED_NOTICE,
     WHITEBOARD_OPEN_FAILED_NOTICE, WHITEBOARDS_MEETINGS_ONLY_NOTICE, notice_with_detail,
 };
-use crate::organizer::{MeetingCapability, Modality, StateStep, Target, modality_steps};
+use crate::organizer::{Invitee, MeetingCapability, Modality, StateStep, Target, modality_steps};
 use crate::outcome::{embedded_end, failed_participant_count, outcome_summary};
 use crate::push::CallNotification;
 use crate::recording::{Consent, RecordingPlan, RecordingStatus};
@@ -159,6 +160,7 @@ use crate::video_receive::{
     ReceiveChange, SourceRequester, VideoCounters, VideoReceive, spawn_video_pump,
 };
 use crate::video_send::{LocalVideo, SendSource, VideoMode, line_sends};
+use crate::voice_bitrate::VoiceBitrate;
 use crate::whiteboard;
 
 const END_CALLBACK_WAIT: Duration = Duration::from_secs(4);
@@ -469,6 +471,7 @@ impl CallEngine {
             match control.until_hangup(inner.gate.lock()).await {
                 Ok(guard) => Some(guard),
                 Err(_) => {
+                    control.finish();
                     if let Plan::Incoming(incoming) = &plan {
                         inner.unregister_route(incoming.links.call_id());
                         if let Some(call_leg) = incoming.attached.links.get("callLeg") {
@@ -481,6 +484,10 @@ impl CallEngine {
                 }
             }
         };
+        // Not while waiting above: every call shares the microphone, so a mute there would silence
+        // the call that still runs.
+        let starts_muted = matches!(&plan, Plan::Outgoing(spec) if spec.is_meeting());
+        control.watch_urgent(MuteEffect::initial(starts_muted).muted);
         let timeline = Timeline::new(options.trace);
         let stay_awake = crate::awake::StayAwake::new();
         timeline.record(
@@ -540,6 +547,10 @@ impl CallEngine {
                     reason: crate::state::EndReason::Cancelled
                 }
             );
+        if let Some(audio) = &live.audio {
+            audio.set_track_enabled(false);
+        }
+        control.finish();
         tear_down(live, inner, &timeline, &mut report, cancelled).await;
         let recording = recording.lock().await;
         report.recorded_samples = recording.samples.len();
@@ -652,6 +663,7 @@ async fn drive(
         inner.record_recovery(detail);
     };
     let options = &resolved;
+    let mut working: Option<(&'static str, std::time::Instant)> = None;
     loop {
         let reconnecting = endpoints.has_changed().unwrap_or(false) || recovery.reconnecting;
         consent::settle(&mut session, live, control, timeline, reconnecting);
@@ -660,6 +672,8 @@ async fn drive(
         mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
         commands::settle_share_pause(&mut session, control, timeline);
         commands::settle_direct_hold(&mut session, control);
+        // After the lines above have silenced what the command asked for.
+        control.command_done();
         match on_heap(|| {
             signaling_loop::promote_escalation(
                 &mut session,
@@ -750,6 +764,7 @@ async fn drive(
             && session.same_peer.is_none()
             && session.next.is_none()
             && session.glare_resend.is_none();
+        record_slow_step(timeline, working.take());
         let wake = tokio::select! {
             outcome = media_probe.complete() => {
                 record_recovery(match outcome {
@@ -840,6 +855,7 @@ async fn drive(
                 DriveWake::DescriptionResend
             }
         };
+        working = Some((wake.name(), std::time::Instant::now()));
         let step = match wake {
             DriveWake::Callback(callback) => {
                 on_heap(|| {
@@ -1154,6 +1170,7 @@ async fn drive(
             setup::DriveStep::Stay => {}
         }
     }
+    record_slow_step(timeline, working.take());
     if session.software_audio.is_some() {
         timeline.record("software audio", "stopping before tear down");
         drop(session.software_audio);
@@ -1190,6 +1207,48 @@ enum DriveWake {
     ShareCarry,
     DescriptionOutcome(DescriptionOutcome),
     DescriptionResend,
+}
+
+impl DriveWake {
+    fn name(&self) -> &'static str {
+        match self {
+            DriveWake::Callback(_) => "Trouter callback",
+            DriveWake::EchoAdd(_) => "echo bot",
+            DriveWake::Peer(_) => "peer event",
+            DriveWake::NextPeer(_) => "next peer event",
+            DriveWake::Command(_) => "command",
+            DriveWake::MicrophoneOpened(_) => "microphone opened",
+            DriveWake::Stats => "stats",
+            DriveWake::Device(_) | DriveWake::DeviceSettle => "devices",
+            DriveWake::RestartIce | DriveWake::RestartDue => "ICE restart",
+            DriveWake::Reconnect => "reconnect",
+            DriveWake::Leave => "leave",
+            DriveWake::NextPeerTimeout => "next peer timeout",
+            DriveWake::Glare => "glare",
+            DriveWake::SamePeerTimeout | DriveWake::SamePeerGrace => "same peer timeout",
+            DriveWake::OutgoingTimeout => "outgoing timeout",
+            DriveWake::KeepAlive => "keep alive",
+            DriveWake::DescriptionOutcome(_) | DriveWake::DescriptionResend => "media description",
+            DriveWake::ShareCarry => "share on its own line",
+        }
+    }
+}
+
+const SLOW_STEP: Duration = Duration::from_millis(500);
+
+/// Names each step that kept the call loop from its next event, for the call report.
+fn record_slow_step(timeline: &Timeline, step: Option<(&'static str, std::time::Instant)>) {
+    if let Some((name, started)) = step
+        && started.elapsed() >= SLOW_STEP
+    {
+        timeline.record(
+            "call loop busy",
+            format!(
+                "{} ms in {name}, network waits included",
+                started.elapsed().as_millis()
+            ),
+        );
+    }
 }
 
 fn far_future() -> Instant {

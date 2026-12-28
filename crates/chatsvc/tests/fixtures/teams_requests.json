@@ -1,0 +1,490 @@
+{
+  "about": "What the public Teams web script (teams.microsoft.com, 2026-12-24) sends for our writes. `body`: a word in <> stands for any value of that kind, a key that ends with ? may be missing. `differs`: what we send on purpose although the script does not show it, with the reason. `service`: presence for the presence service, middle tier for the Teams middle tier, personal for the chat service of a personal account, else the chat service. No data of a real account.",
+  "requests": {
+    "send a message": {
+      "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`; `isSharedInMain` in the worker of teams.cloud.microsoft, set from `shareToL1`",
+      "method": "POST",
+      "path": "v1/users/ME/conversations/{conversation}/messages",
+      "body": {
+        "id?": "<string>",
+        "messagetype": "RichText/Html",
+        "contenttype": "text",
+        "content": "<string>",
+        "imdisplayname": "<string>",
+        "clientmessageid": "<string>",
+        "replyChainId?": "<string>",
+        "amsreferences?": "<array>",
+        "fromSipUri?": "<string>",
+        "toSipUri?": "<string>",
+        "properties": {
+          "importance?": "<string>",
+          "subject?": "<string>",
+          "cards?": "<string>",
+          "links?": "<string>",
+          "mentions?": "<string>",
+          "onBehalfOf?": "<string>",
+          "files?": "<string>",
+          "policyViolation?": "<string>",
+          "interopType?": "<string>",
+          "skipfanouttobots?": "<string>",
+          "qtdMsgs?": "<string>",
+          "isSharedInMain?": true
+        }
+      }
+    },
+    "edit a message": {
+      "source": "chunk 129368 `eu`, the same body as for a new message",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}",
+      "body": {
+        "id": "<string>",
+        "messagetype": "RichText/Html",
+        "contenttype": "text",
+        "content": "<string>",
+        "imdisplayname?": "<string>",
+        "clientmessageid?": "<string>",
+        "amsreferences?": "<array>",
+        "properties": {
+          "importance?": "<string>",
+          "subject?": "<string>",
+          "cards?": "<string>",
+          "links?": "<string>",
+          "mentions?": "<string>",
+          "files?": "<string>",
+          "qtdMsgs?": "<string>",
+          "isSharedInMain?": true
+        }
+      },
+      "differs": {
+        "properties.edittime": "the script only reads this property; whether it also sends it is not visible there"
+      }
+    },
+    "delete a message": {
+      "source": "chunk 129368 `eT`",
+      "method": "DELETE",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}?behavior=softDelete",
+      "body": null
+    },
+    "take a deletion back": {
+      "source": "chunk 129368 `ey` with the property deletetime",
+      "method": "DELETE",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=deletetime",
+      "body": {
+        "deletetime": "<null>"
+      }
+    },
+    "react": {
+      "source": "chunk 129368 `eh`, body in services-chat `emotions`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=emotions",
+      "body": {
+        "emotions": {
+          "key": "<string>",
+          "value": "<number>"
+        }
+      }
+    },
+    "take a reaction back": {
+      "source": "chunk 129368 `ey` with the property emotions",
+      "method": "DELETE",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=emotions",
+      "body": {
+        "emotions": {
+          "key": "<string>"
+        }
+      }
+    },
+    "react on a personal account": {
+      "source": "reaction picker of the Teams desktop client 26334.1703.5459.7547 for a personal account, which sends `emoji.id`",
+      "service": "personal",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=emotions",
+      "body": {
+        "emotions": {
+          "key": "fire",
+          "value": "<number>"
+        }
+      }
+    },
+    "take a reaction back on a personal account": {
+      "source": "reaction picker of the Teams desktop client 26334.1703.5459.7547 for a personal account, which sends `emoji.id`",
+      "service": "personal",
+      "method": "DELETE",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=emotions",
+      "body": {
+        "emotions": {
+          "key": "<string>"
+        }
+      }
+    },
+    "forward messages": {
+      "source": "chunk 129368 `en`",
+      "method": "POST",
+      "path": "v1/users/ME/conversations/{conversation}/messages/forward",
+      "body": "<object>"
+    },
+    "add people to a chat": {
+      "source": "chunk 129368 `k`, members in services-chat `addMembersToThread`",
+      "method": "PUT",
+      "path": "v1/threads/{conversation}/members",
+      "body": {
+        "members": [
+          {
+            "id": "<string>",
+            "role?": "<string>",
+            "shareHistoryTime?": "<number>",
+            "isModerator?": "<boolean>",
+            "expiration?": "<string>"
+          }
+        ]
+      }
+    },
+    "remove somebody from a chat": {
+      "source": "chunk 129368 `D`",
+      "method": "DELETE",
+      "path": "v1/threads/{conversation}/members/{person}",
+      "body": null
+    },
+    "create a team": {
+      "source": "web worker inner~4 `createTeam` (`beta/teams/create`), body in chunk 537011 (`displayNamePrefix`), `accessType` as numbers from `convertTeamAccessType`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/teams/create",
+      "body": {
+        "displayName": "<string>",
+        "displayNamePrefix?": "<string>",
+        "displayNameSuffix?": "<string>",
+        "description": "<string>",
+        "alias?": "<string>",
+        "accessType": "<number>",
+        "isTenantWide": "<boolean>",
+        "sensitivityLabelId?": "<string>",
+        "classification?": "<string>",
+        "validationRequired": "<boolean>",
+        "topicThreadTopic?": "<string>"
+      }
+    },
+    "remove an agent from a chat": {
+      "source": "captured in Teams web with a work account and a test chat, see pull request 1830",
+      "service": "middle tier",
+      "method": "DELETE",
+      "path": "beta/chats/{conversation}/apps/entitlements/{app}",
+      "body": null
+    },
+    "follow the status of a contact": {
+      "source": "web worker inner~4 `updateContact` (`beta/contactsv3/`), tried live 2026-12-27",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/contactsv3/contact?isConcatenatedId=false",
+      "body": {
+        "id": "<string>",
+        "mri": "<string>",
+        "defaultEmail": "<string>",
+        "systemTags": [{ "displayName": "<string>", "action?": "<string>" }]
+      }
+    },
+    "follow the status of somebody new": {
+      "source": "web worker inner~4 `addContact` (`beta/contactsv3/`)",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/contactsv3/",
+      "body": {
+        "webAccounts": [
+          {
+            "userId": "<string>",
+            "service": { "name": "Profile" },
+            "source": { "type": "Profile" }
+          }
+        ],
+        "systemTags": [{ "displayName": "Tagged" }]
+      }
+    },
+    "rename a chat": {
+      "source": "chunk 129368 `e$`, services-chat `setConversationTitle`",
+      "method": "PUT",
+      "path": "v1/threads/{conversation}/properties?name=topic",
+      "body": {
+        "topic": "<string>"
+      }
+    },
+    "create a group chat": {
+      "source": "chunk 129368 `b`",
+      "method": "POST",
+      "path": "v1/threads",
+      "body": {
+        "members": [
+          {
+            "id": "<string>",
+            "role": "<string>"
+          }
+        ],
+        "properties": "<object>"
+      }
+    },
+    "show that somebody types": {
+      "source": "r_data-resolvers-chat `sendTypingIndicator`; the script never sends Control/ClearTyping",
+      "method": "POST",
+      "path": "v1/users/ME/conversations/{conversation}/messages",
+      "body": {
+        "messagetype": "Control/Typing",
+        "contenttype": "Application/Message",
+        "content": ""
+      }
+    },
+    "mark a chat as read": {
+      "source": "chunk 129368 `z`, property names in async-entry `ConsumptionHorizon`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=consumptionhorizon",
+      "body": {
+        "consumptionhorizon": "<string>"
+      }
+    },
+    "mark a chat as unread": {
+      "source": "chunk 129368 `z`, property names in async-entry `ConsumptionHorizonBookmark`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=consumptionHorizonBookmark",
+      "body": {
+        "consumptionHorizonBookmark": "<string>"
+      }
+    },
+    "hide a chat, time": {
+      "source": "chunk 129368 `z`, property names in async-entry `HiddenTime`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=unpinnedTime",
+      "body": {
+        "unpinnedTime": "<number>"
+      }
+    },
+    "hide a chat, history": {
+      "source": "chunk 129368 `z`, property names in async-entry `ChatHistoryHiddenTime`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=historyHiddenTime",
+      "body": {
+        "historyHiddenTime": "<string>"
+      }
+    },
+    "mute a chat": {
+      "source": "chunk 129368 `z`, property names in async-entry `Alerts`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=alerts",
+      "body": {
+        "alerts": "<string>"
+      }
+    },
+    "schedule a message": {
+      "source": "chunk 129368 `er`, draft fields in async-entry `tK`, message as for a new message",
+      "method": "POST",
+      "path": "v1/users/ME/drafts",
+      "body": {
+        "draftDetails": {
+          "sendAt": "<string>"
+        },
+        "draftType": "ScheduledDraft",
+        "innerThreadId": "<string>",
+        "message": {
+          "id?": "<string>",
+          "messagetype": "RichText/Html",
+          "contenttype": "text",
+          "content": "<string>",
+          "imdisplayname": "<string>",
+          "clientmessageid": "<string>",
+          "amsreferences?": "<array>",
+          "properties": "<object>"
+        }
+      }
+    },
+    "change a scheduled message": {
+      "source": "chunk 129368 `eo`, draft fields in async-entry `tK`, message as for a new message",
+      "method": "PUT",
+      "path": "v1/users/ME/drafts/{draft}",
+      "body": {
+        "draftDetails": {
+          "sendAt": "<string>"
+        },
+        "draftType": "ScheduledDraft",
+        "innerThreadId": "<string>",
+        "message": {
+          "id?": "<string>",
+          "messagetype": "RichText/Html",
+          "contenttype": "text",
+          "content": "<string>",
+          "imdisplayname": "<string>",
+          "clientmessageid": "<string>",
+          "amsreferences?": "<array>",
+          "properties": "<object>"
+        }
+      }
+    },
+    "save a draft": {
+      "source": "chunk 129368 `er`, draft fields in async-entry `tK`, message as for a new message",
+      "method": "POST",
+      "path": "v1/users/ME/drafts",
+      "body": {
+        "draftType": "RegularDraft",
+        "innerThreadId": "<string>",
+        "message": {
+          "id?": "<string>",
+          "messagetype": "RichText/Html",
+          "contenttype": "text",
+          "content": "<string>",
+          "imdisplayname": "<string>",
+          "clientmessageid": "<string>",
+          "amsreferences?": "<array>",
+          "properties": "<object>"
+        }
+      }
+    },
+    "change a draft": {
+      "source": "chunk 129368 `eo`, draft fields in async-entry `tK`, message as for a new message",
+      "method": "PUT",
+      "path": "v1/users/ME/drafts/{draft}",
+      "body": {
+        "draftType": "RegularDraft",
+        "innerThreadId": "<string>",
+        "message": {
+          "id?": "<string>",
+          "messagetype": "RichText/Html",
+          "contenttype": "text",
+          "content": "<string>",
+          "imdisplayname": "<string>",
+          "clientmessageid": "<string>",
+          "amsreferences?": "<array>",
+          "properties": "<object>"
+        }
+      }
+    },
+    "delete a draft": {
+      "source": "chunk 129368 `es`",
+      "method": "DELETE",
+      "path": "v1/users/ME/drafts/{draft}",
+      "body": null
+    },
+    "set the status": {
+      "source": "presence-service `setMyStatus` and `$`",
+      "service": "presence",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": {
+        "availability": "<string>"
+      },
+      "differs": {
+        "desiredExpirationTime": "the script passes the body through; the name of the end time is not visible there"
+      }
+    },
+    "show as offline": {
+      "source": "presence-service `setMyStatus` and `$`",
+      "service": "presence",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": {
+        "availability": "Offline",
+        "activity": "OffWork"
+      }
+    },
+    "reset the status": {
+      "source": "presence-service `$`",
+      "service": "presence",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": null
+    },
+    "set the status message": {
+      "source": "presence-service `j`; it passes the body through, the field names are the ones the script reads from `statusNote`",
+      "service": "presence",
+      "method": "PUT",
+      "path": "v1/me/publishnote",
+      "body": {
+        "message": "<string>",
+        "expiry": "<string>"
+      }
+    },
+    "set the work location": {
+      "source": "presence-service `setWorkLocation` and `M`",
+      "service": "presence",
+      "method": "PUT",
+      "path": "v1/me/workLocation/",
+      "body": {
+        "location": "<number>",
+        "expirationTime": "<string>",
+        "locationId?": "<string>",
+        "locationIdType?": "<number>"
+      }
+    },
+    "report activity": {
+      "source": "presence-service `k`",
+      "service": "presence",
+      "method": "POST",
+      "path": "v1/me/reportmyactivity/",
+      "body": {
+        "endpointId": "<string>",
+        "isActive": "<boolean>"
+      }
+    },
+    "register this device": {
+      "source": "presence-service `B`",
+      "service": "presence",
+      "method": "PUT",
+      "path": "v1/me/endpoints/",
+      "body": {
+        "id": "<string>",
+        "availability": "<string>",
+        "activity": "<string>",
+        "activityReporting": "<string>",
+        "deviceType": "Web"
+      }
+    },
+    "remove this device": {
+      "source": "presence-service `_`",
+      "service": "presence",
+      "method": "DELETE",
+      "path": "v1/me/endpoints/{endpoint}",
+      "body": null
+    },
+    "set the status of a personal account": {
+      "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
+      "service": "personal presence",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": {
+        "availability": "<string>"
+      }
+    },
+    "reset the status of a personal account": {
+      "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
+      "service": "personal presence",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": null
+    },
+    "register this device for a personal account": {
+      "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
+      "service": "personal presence",
+      "method": "PUT",
+      "path": "v1/me/endpoints/",
+      "body": {
+        "id": "<string>",
+        "availability": "Available",
+        "activity": "Available",
+        "activityReporting": "Transport",
+        "deviceType": "Web"
+      }
+    },
+    "follow the own personal status": {
+      "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
+      "service": "personal presence",
+      "method": "POST",
+      "path": "v1/pubsub/subscriptions/{endpoint}",
+      "body": {
+        "trouterUri": "<string>",
+        "shouldPurgePreviousSubscriptions": true,
+        "subscriptionsToAdd": [
+          {
+            "mri": "<string>",
+            "source": "ups"
+          }
+        ],
+        "subscriptionsToRemove": "<array>"
+      }
+    }
+  }
+}

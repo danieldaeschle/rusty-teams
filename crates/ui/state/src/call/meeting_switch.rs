@@ -198,6 +198,7 @@ impl AppState {
 
     pub fn can_resume_meeting(&self, id: u64) -> bool {
         self.meeting_switch.is_none()
+            && !self.merging_calls()
             && self.call.as_ref().is_some_and(switchable)
             && self.held_call.as_ref().is_some_and(|held| {
                 held.id == id && switchable(held) && held.model.hold == HoldState::Local
@@ -216,11 +217,12 @@ impl AppState {
     }
 
     pub fn leave_held_meeting(&mut self, id: u64) {
-        if let Some(held) = self
-            .held_call
-            .as_mut()
-            .filter(|held| held.id == id && !held.pending_leave && self.meeting_switch.is_none())
-        {
+        if let Some(held) = self.held_call.as_mut().filter(|held| {
+            held.id == id
+                && !held.pending_leave
+                && self.meeting_switch.is_none()
+                && self.call.as_ref().is_none_or(|call| call.merging.is_none())
+        }) {
             held.pending_leave = send_to(held, CallCommand::Hangup);
         }
     }
@@ -241,6 +243,7 @@ impl AppState {
         call.meeting_info_open = false;
         call.join_info_copied_at = None;
         self.transcript_panel = None;
+        self.breakout_panel = None;
         call.share_menu_open = false;
         call.share_stage.popped = false;
         self.held_call = Some(call);
@@ -256,7 +259,10 @@ impl AppState {
         let meeting = call.model.kind == CallKind::Meeting;
         self.call_background = call.model.background.clone();
         self.call_video_quality = call.model.video_quality;
+        let speaker = call.speaker;
         self.call = Some(call);
+        // The other call left its own level on the shared output.
+        self.play_at(speaker);
         self.follow_system_mic(cx);
         if !meeting {
             // Only the consult call received mic settings changed during the consult.
@@ -418,6 +424,33 @@ mod tests {
             assert!(state.held_call.is_none());
             assert_eq!(first.try_recv_command(), None);
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_muted_speaker_stays_muted_when_its_meeting_comes_back(cx: &mut TestAppContext) {
+        use crate::call::SpeakerLevel;
+
+        let (app, mut first) = in_meeting(cx);
+        let (handle, _second) = call_channel();
+        app.update(cx, |state, cx| {
+            state.set_call_speaker(SpeakerLevel::at(40).toggled(), cx);
+            state.next_demo_call = Some(handle);
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            join_preview(state, cx);
+            state.set_call_speaker(SpeakerLevel::at(90), cx);
+            assert_eq!(state.call_speaker().heard(), 0, "not during the switch");
+            state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(1, CallUpdate::HeldForSwitch, cx);
+            assert_eq!(state.call_speaker(), SpeakerLevel::at(40));
+            while first.try_recv_command().is_some() {}
+            let held = state.held_call.take().unwrap();
+            state.restore_held_call(held, cx);
+            assert_eq!(state.call_speaker().heard(), 0);
+        });
+        assert_eq!(
+            first.try_recv_command(),
+            Some(CallCommand::SetSpeakerVolume(0))
+        );
     }
 
     #[gpui_kit::test]

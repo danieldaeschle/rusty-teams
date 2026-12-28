@@ -84,6 +84,8 @@ pub(super) struct DriveState {
     pub(super) video_receive_log: super::stats::VideoReceiveLog,
     pub(super) out_level: StreamLevels,
     pub(super) in_level: StreamLevels,
+    pub(super) tick_out_level: StreamLevels,
+    pub(super) tick_in_level: StreamLevels,
     pub(super) quality_tracker: QualityTracker,
     pub(super) second: u32,
     pub(super) echo_thread: Option<String>,
@@ -125,6 +127,7 @@ pub(super) struct DriveState {
     pub(super) send_requests: RequestFilter,
     pub(super) send_capabilities: SendCapabilityReporter,
     pub(super) bitrate_governor: BitrateGovernor,
+    pub(super) voice_bitrate: VoiceBitrate,
     pub(super) last_bitrate_cap_error: Option<String>,
     pub(super) same_peer_deadline: Option<Instant>,
     pub(super) same_peer_grace_until: Option<Instant>,
@@ -141,6 +144,7 @@ pub(super) struct DriveState {
     pub(super) remote_direct_share: Option<String>,
     pub(super) content_share: Option<whiteboard::ContentShare>,
     pub(super) sent_replacement: Option<Replacement>,
+    pub(super) merge_pending: bool,
     pub(super) echo_add_tx: mpsc::UnboundedSender<Result<()>>,
     pub(super) echo_add_rx: mpsc::UnboundedReceiver<Result<()>>,
     pub(super) echo_add_pending: bool,
@@ -446,6 +450,12 @@ pub(super) async fn prepare(
     let grant = grant?;
     options.relay_host = selection.host.clone();
     timeline.record("relay host", selection.describe());
+    if crate::relay::binding_is_blocked() {
+        timeline.record(
+            "network",
+            "bound connections are blocked, unbound ones added",
+        );
+    }
     timeline.record(
         "GET trap/tokens",
         format!("relay grant, expires in {} s", grant.expires_in_seconds),
@@ -524,6 +534,7 @@ pub(super) async fn prepare(
     );
     local_video.attach_timeline(timeline.clone());
     local_video.attach_commands(control.command_sender());
+    local_video.attach_urgent(control.urgent());
     if let Some(quality) = control.waiting_video_quality() {
         local_video.set_video_quality(quality);
     }
@@ -895,9 +906,8 @@ pub(super) async fn prepare(
         .as_ref()
         .expect("audio set above")
         .set_track_enabled(initial.track_enabled && !silence_waits);
-    if muted {
-        control.send(CallUpdate::Muted(true));
-    }
+    // The app knows how the call starts from `watch_urgent`. Told again here, it would count as a
+    // mute by someone else.
     if prepared {
         setup_step(
             control,
@@ -928,6 +938,8 @@ pub(super) async fn prepare(
     refresh_share_sources(control.updates(), options.video, false);
 
     let mut stats_tick = interval(STATS_PERIOD);
+    crate::voice_meter::SENT.restart();
+    crate::voice_meter::RECEIVED.restart();
     let mut speaking_sources: Vec<u32> = Vec::new();
     let mut speaker_sources_seen = false;
     let hard_deadline = options.hard_limit.map(|limit| call_started + limit);
@@ -969,6 +981,8 @@ pub(super) async fn prepare(
     let mut health_sampler = HealthSampler::default();
     let out_level = StreamLevels::default();
     let in_level = StreamLevels::default();
+    let tick_out_level = StreamLevels::default();
+    let tick_in_level = StreamLevels::default();
     let mut quality_tracker = QualityTracker::default();
     let mut second = 0u32;
     let echo_thread = thread_id;
@@ -1174,6 +1188,8 @@ pub(super) async fn prepare(
         video_receive_log: Default::default(),
         out_level,
         in_level,
+        tick_out_level,
+        tick_in_level,
         quality_tracker,
         second,
         echo_thread,
@@ -1208,6 +1224,7 @@ pub(super) async fn prepare(
         send_requests,
         send_capabilities,
         bitrate_governor,
+        voice_bitrate: VoiceBitrate::default(),
         last_bitrate_cap_error: None,
         same_peer_deadline,
         same_peer_grace_until,
@@ -1224,6 +1241,7 @@ pub(super) async fn prepare(
         remote_direct_share,
         content_share: None,
         sent_replacement,
+        merge_pending: false,
         echo_add_tx,
         echo_add_rx,
         echo_add_pending,
@@ -1246,6 +1264,11 @@ pub(super) async fn prepare(
                 status.transcribing()
             ),
         );
+    }
+    if let Some(link) = drive_state.media_links.get("replacement") {
+        let replacement = Replacement::of_call(link.clone());
+        drive_state.sent_replacement = Some(replacement.clone());
+        control.send(CallUpdate::ReplacementLink(replacement));
     }
     Ok(drive_state)
 }

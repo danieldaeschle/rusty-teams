@@ -6,6 +6,7 @@ use session::{Method, Request, Scope, Session};
 
 use crate::client::Graph;
 use crate::error::{Error, Result};
+use crate::library::DriveEntry;
 use crate::outgoing::FileReference;
 use crate::people::decode_binary;
 use crate::urls;
@@ -256,27 +257,29 @@ pub fn numbered_name(file_name: &str, number: usize) -> String {
 }
 
 impl Graph {
+    /// How often the name is taken already.
     /// conflictBehavior=rename was not honored on upload sessions: a same-named upload replaced the file.
-    async fn free_name(
+    async fn free_number(
         &self,
         session: &Session,
         destination: &UploadDestination,
         file_name: &str,
-    ) -> Result<String> {
+    ) -> Result<usize> {
         for number in 0..MAX_NAME_ATTEMPTS {
-            let candidate = numbered_name(file_name, number);
             let url = match destination {
-                UploadDestination::ChatFiles => urls::chat_files_item(&candidate),
-                UploadDestination::Folder(folder) => {
-                    urls::folder_item(&folder.drive_id, &folder.item_id, &candidate)
-                }
+                UploadDestination::ChatFiles => urls::chat_files_item(file_name, number),
+                UploadDestination::Folder(folder) => urls::folder_item(
+                    &folder.drive_id,
+                    &folder.item_id,
+                    &numbered_name(file_name, number),
+                ),
             };
             match session
                 .request(Method::Get, &url, &Scope::graph(FILES_SCOPE), None)
                 .await
             {
                 Ok(_) => continue,
-                Err(session::Error::Api { status: 404, .. }) => return Ok(candidate),
+                Err(session::Error::Api { status: 404, .. }) => return Ok(number),
                 Err(error) => return Err(error.into()),
             }
         }
@@ -307,11 +310,117 @@ impl Graph {
         })
     }
 
+    pub async fn find_folder_item(
+        &self,
+        folder: &DriveFolder,
+        file_name: &str,
+    ) -> Result<Option<DriveEntry>> {
+        let url = urls::folder_item(&folder.drive_id, &folder.item_id, file_name);
+        match self
+            .session()
+            .request(Method::Get, &url, &Scope::graph(FILES_SCOPE), None)
+            .await
+        {
+            Ok(answer) => Ok(Some(serde_json::from_value(answer.body)?)),
+            Err(session::Error::Api { status: 404, .. }) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     pub async fn upload_file(
         &self,
         destination: &UploadDestination,
         file_name: &str,
         bytes: &[u8],
+        progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        self.upload_file_with_rename(destination, file_name, bytes, true, progress)
+            .await
+    }
+
+    pub async fn upload_library_file(
+        &self,
+        folder: &DriveFolder,
+        file_name: &str,
+        bytes: &[u8],
+        rename_on_conflict: bool,
+        progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        self.upload_file_with_rename(
+            &UploadDestination::Folder(folder.clone()),
+            file_name,
+            bytes,
+            rename_on_conflict,
+            progress,
+        )
+        .await
+    }
+
+    /// Replaces an existing file in a channel library while preserving its driveItem identity,
+    /// links, permissions, and version history. Fails with `LibraryItemChanged` if the item's
+    /// eTag changed since it was listed/prompted.
+    pub async fn replace_library_file(
+        &self,
+        folder: &DriveFolder,
+        entry: &DriveEntry,
+        bytes: &[u8],
+        progress: &(dyn Fn(u8) + Send + Sync),
+    ) -> Result<UploadedFile> {
+        if bytes.is_empty() {
+            return Err(Error::EmptyUpload);
+        }
+        if entry.is_folder() || !entry.can_modify_in(folder) {
+            return Err(Error::LibraryItemChanged);
+        }
+        let etag = entry.e_tag.as_deref().ok_or(Error::LibraryItemChanged)?;
+        let scope = Scope::graph(FILES_SCOPE);
+        let item_url = urls::drive_item(&folder.drive_id, &entry.id);
+        let raw = self.get(&item_url, &scope).await?;
+        let current: DriveEntry = serde_json::from_value(raw)?;
+        if current.is_folder()
+            || !current.can_modify_in(folder)
+            || current.id != entry.id
+            || current.name != entry.name
+            || current.e_tag.as_deref() != Some(etag)
+        {
+            return Err(Error::LibraryItemChanged);
+        }
+        let session = self.session();
+        let created = session
+            .send(
+                Request {
+                    method: Method::Post,
+                    body: Some(json!({"item": {"@microsoft.graph.conflictBehavior": "replace"}})),
+                    headers: vec![("If-Match".into(), etag.to_owned())],
+                    ..Request::get(urls::drive_item_upload_session(&folder.drive_id, &entry.id))
+                },
+                &scope,
+            )
+            .await?;
+        let upload_url = created
+            .body
+            .get("uploadUrl")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Upload("no upload URL in the answer".into()))?
+            .to_owned();
+        upload_chunks_to_session(
+            session,
+            &scope,
+            upload_url,
+            &entry.name,
+            false,
+            bytes,
+            progress,
+        )
+        .await
+    }
+
+    async fn upload_file_with_rename(
+        &self,
+        destination: &UploadDestination,
+        file_name: &str,
+        bytes: &[u8],
+        rename_on_conflict: bool,
         progress: &(dyn Fn(u8) + Send + Sync),
     ) -> Result<UploadedFile> {
         if bytes.is_empty() {
@@ -321,14 +430,18 @@ impl Graph {
         let home_drive =
             matches!(destination, UploadDestination::ChatFiles) && self.has_home_drive();
         let session = self.drive_session(home_drive)?;
-        let shown_name = file_name;
-        let file_name = self.free_name(session, destination, file_name).await?;
-        let file_name = file_name.as_str();
+        let number = if rename_on_conflict {
+            self.free_number(session, destination, file_name).await?
+        } else {
+            0
+        };
         let session_url = match destination {
-            UploadDestination::ChatFiles => urls::chat_files_upload_session(file_name),
-            UploadDestination::Folder(folder) => {
-                urls::folder_upload_session(&folder.drive_id, &folder.item_id, file_name)
-            }
+            UploadDestination::ChatFiles => urls::chat_files_upload_session(file_name, number),
+            UploadDestination::Folder(folder) => urls::folder_upload_session(
+                &folder.drive_id,
+                &folder.item_id,
+                &numbered_name(file_name, number),
+            ),
         };
         let created = session
             .request(
@@ -344,56 +457,37 @@ impl Graph {
             .and_then(Value::as_str)
             .ok_or_else(|| Error::Upload("no upload URL in the answer".into()))?
             .to_owned();
-        let mut guard = SessionGuard {
-            session: session.clone(),
-            url: upload_url.clone(),
-            armed: true,
-        };
-        let total = bytes.len() as u64;
-        progress(0);
-        let mut offset = 0;
-        let mut failures = 0;
-        while offset < total {
-            let (start, end) = chunk_range_at(offset, total);
-            let request = Request::anonymous_bytes(
-                Method::Put,
-                upload_url.clone(),
-                vec![("Content-Range".to_owned(), content_range(start, end, total))],
-                STANDARD.encode(&bytes[start as usize..=end as usize]),
-            );
-            match session.send(request, &scope).await {
-                Ok(answer) if matches!(answer.status, 200 | 201) => {
-                    guard.disarm();
-                    progress(100);
-                    let mut uploaded = finished_item(answer.body)?;
-                    uploaded.name = shown_name.to_owned();
-                    uploaded.home_drive = home_drive;
-                    return Ok(uploaded);
-                }
-                Ok(_) => {
-                    failures = 0;
-                    offset = end + 1;
-                    progress(percent_done(offset, total).min(99));
-                }
-                Err(error) => {
-                    failures += 1;
-                    if failures > MAX_CHUNK_RETRIES {
-                        return Err(error.into());
-                    }
-                    if let Some(next) = resume_offset(session, &upload_url, &scope).await {
-                        offset = next.min(total);
-                    }
-                }
-            }
-        }
-        Err(Error::Upload(
-            "the last chunk did not finish the upload".into(),
-        ))
+        upload_chunks_to_session(
+            session, &scope, upload_url, file_name, home_drive, bytes, progress,
+        )
+        .await
     }
 
     pub async fn resolve_share(&self, open_url: &str) -> Result<SharedFile> {
         let url = urls::shared_drive_item(&share_id(open_url));
         self.drive_item_request(&url).await
+    }
+
+    /// What the file at `open_url` says, as HTML. Only for the formats Graph converts, such as
+    /// Loop components.
+    pub async fn shared_file_as_html(&self, open_url: &str) -> Result<String> {
+        let url = urls::shared_drive_item_as_html(&share_id(open_url));
+        match self.html_request(self.session(), &url).await {
+            Err(error) if unauthorized(&error) && self.has_home_drive() => {
+                self.html_request(self.drive_session(true)?, &url).await
+            }
+            other => other,
+        }
+    }
+
+    async fn html_request(&self, session: &Session, url: &str) -> Result<String> {
+        let answer = session
+            .request(Method::Get, url, &Scope::graph(FILES_SCOPE), None)
+            .await?;
+        match answer.body {
+            serde_json::Value::String(html) => Ok(html),
+            _ => Err(Error::Download("the file did not come as HTML".into())),
+        }
     }
 
     pub async fn resolve_drive_item(&self, drive_id: &str, item_id: &str) -> Result<SharedFile> {
@@ -539,6 +633,62 @@ fn share_request(file: &UploadedFile, recipients: &[Recipient]) -> (String, Valu
             "sendInvitation": false,
         }),
     )
+}
+
+async fn upload_chunks_to_session(
+    session: &Session,
+    scope: &Scope,
+    upload_url: String,
+    shown_name: &str,
+    home_drive: bool,
+    bytes: &[u8],
+    progress: &(dyn Fn(u8) + Send + Sync),
+) -> Result<UploadedFile> {
+    let mut guard = SessionGuard {
+        session: session.clone(),
+        url: upload_url.clone(),
+        armed: true,
+    };
+    let total = bytes.len() as u64;
+    progress(0);
+    let mut offset = 0;
+    let mut failures = 0;
+    while offset < total {
+        let (start, end) = chunk_range_at(offset, total);
+        let request = Request::anonymous_bytes(
+            Method::Put,
+            upload_url.clone(),
+            vec![("Content-Range".to_owned(), content_range(start, end, total))],
+            STANDARD.encode(&bytes[start as usize..=end as usize]),
+        );
+        match session.send(request, scope).await {
+            Ok(answer) if matches!(answer.status, 200 | 201) => {
+                guard.disarm();
+                progress(100);
+                let mut uploaded = finished_item(answer.body)?;
+                uploaded.name = shown_name.to_owned();
+                uploaded.home_drive = home_drive;
+                return Ok(uploaded);
+            }
+            Ok(_) => {
+                failures = 0;
+                offset = end + 1;
+                progress(percent_done(offset, total).min(99));
+            }
+            Err(error) => {
+                failures += 1;
+                if failures > MAX_CHUNK_RETRIES {
+                    return Err(error.into());
+                }
+                if let Some(next) = resume_offset(session, &upload_url, scope).await {
+                    offset = next.min(total);
+                }
+            }
+        }
+    }
+    Err(Error::Upload(
+        "the last chunk did not finish the upload".into(),
+    ))
 }
 
 pub(crate) fn finished_item(body: Value) -> Result<UploadedFile> {
@@ -823,5 +973,226 @@ mod tests {
         assert_eq!(item.drive_id, "b!d");
         assert_eq!(item.item_id, "01F");
         assert_eq!(item.web_dav_url.as_deref(), Some("https://x/dav"));
+    }
+
+    struct FilesTab(session::TabControl);
+    impl session::Transport for FilesTab {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            app: session::App,
+            with_events: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            assert_eq!(app, session::App::Teams);
+            assert!(!with_events);
+            Box::pin(async { Ok(Some((self.0.clone(), None))) })
+        }
+
+        fn wake(&self, _app: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            panic!("files fixture must not reload the app")
+        }
+
+        fn diagnose(
+            &self,
+            _apps: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            panic!("files fixture must not diagnose a login")
+        }
+    }
+
+    async fn serve_requests(
+        tab: &mut session::TabChannel,
+        expected: Vec<(&str, &str, u16, Value)>,
+    ) {
+        for (method, url_suffix, status, body) in expected {
+            let mut command = tab.commands.recv().await.expect("expected request");
+            assert_eq!(command.method, "Runtime.evaluate");
+            let expression = command.params["expression"].as_str().unwrap();
+            let offset = expression.rfind(")({").unwrap() + 2;
+            let payload: Value =
+                serde_json::from_str(&expression[offset..expression.len() - 1]).unwrap();
+            let requests = payload["requests"].as_array().unwrap();
+            assert_eq!(requests.len(), 1);
+            let req = &requests[0];
+            assert_eq!(req["method"], method);
+            assert!(
+                req["url"].as_str().unwrap().ends_with(url_suffix),
+                "unexpected url: {}",
+                req["url"]
+            );
+            assert!(command.begin_dispatch());
+            command.respond(Ok(json!({
+                "result": {"value": {"results": [{"status": status, "body": body}]}}
+            })));
+        }
+    }
+
+    #[test]
+    fn find_folder_item_returns_none_on_404_and_entry_on_200() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let mut tab = session::TabChannel::new(false);
+            let session = Session::with_transport(
+                std::sync::Arc::new(FilesTab(tab.control.clone())),
+                session::SessionConfig {
+                    native_http: false,
+                    apps: &[session::App::Teams],
+                    ..session::SessionConfig::default()
+                },
+            )
+            .await
+            .unwrap();
+            let graph = Graph::new(session);
+            let folder = DriveFolder {
+                drive_id: "b!d".into(),
+                item_id: "01F".into(),
+            };
+
+            let serve = serve_requests(
+                &mut tab,
+                vec![
+                    (
+                        "GET",
+                        "/drives/b%21d/items/01F:/Missing.docx",
+                        404,
+                        json!({"error": {"code": "itemNotFound"}}),
+                    ),
+                    (
+                        "GET",
+                        "/drives/b%21d/items/01F:/Report.docx",
+                        200,
+                        json!({
+                            "id": "item-1",
+                            "name": "Report.docx",
+                            "eTag": "\"v1\"",
+                            "file": {},
+                            "parentReference": {"driveId": "b!d", "id": "01F"}
+                        }),
+                    ),
+                ],
+            );
+            let work = async {
+                assert!(
+                    graph
+                        .find_folder_item(&folder, "Missing.docx")
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+                let found = graph
+                    .find_folder_item(&folder, "Report.docx")
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(found.id, "item-1");
+                assert_eq!(found.e_tag.as_deref(), Some("\"v1\""));
+            };
+            tokio::join!(serve, work);
+        });
+    }
+
+    #[test]
+    fn replace_library_file_checks_etag_before_creating_session() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let mut tab = session::TabChannel::new(false);
+            let session = Session::with_transport(
+                std::sync::Arc::new(FilesTab(tab.control.clone())),
+                session::SessionConfig {
+                    native_http: false,
+                    apps: &[session::App::Teams],
+                    ..session::SessionConfig::default()
+                },
+            )
+            .await
+            .unwrap();
+            let graph = Graph::new(session);
+            let folder = DriveFolder {
+                drive_id: "b!d".into(),
+                item_id: "01F".into(),
+            };
+            let entry: DriveEntry = serde_json::from_value(json!({
+                "id": "item-1",
+                "name": "Report.docx",
+                "eTag": "\"v1\"",
+                "file": {},
+                "parentReference": {"driveId": "b!d", "id": "01F"}
+            }))
+            .unwrap();
+
+            let serve = serve_requests(
+                &mut tab,
+                vec![
+                    // Changed eTag on preflight GET must fail with LibraryItemChanged without creating a session.
+                    (
+                        "GET",
+                        "/drives/b%21d/items/item-1",
+                        200,
+                        json!({
+                            "id": "item-1",
+                            "name": "Report.docx",
+                            "eTag": "\"v2\"",
+                            "file": {},
+                            "parentReference": {"driveId": "b!d", "id": "01F"}
+                        }),
+                    ),
+                    // Matching eTag creates an upload session on the item ID and uploads chunks.
+                    (
+                        "GET",
+                        "/drives/b%21d/items/item-1",
+                        200,
+                        json!({
+                            "id": "item-1",
+                            "name": "Report.docx",
+                            "eTag": "\"v1\"",
+                            "file": {},
+                            "parentReference": {"driveId": "b!d", "id": "01F"}
+                        }),
+                    ),
+                    (
+                        "POST",
+                        "/drives/b%21d/items/item-1/createUploadSession",
+                        200,
+                        json!({"uploadUrl": "https://upload.example/session-1"}),
+                    ),
+                    (
+                        "PUT",
+                        "https://upload.example/session-1",
+                        200,
+                        json!({
+                            "id": "item-1",
+                            "name": "Report.docx",
+                            "webUrl": "https://x/web",
+                            "eTag": "\"v2\"",
+                            "parentReference": {"driveId": "b!d"}
+                        }),
+                    ),
+                ],
+            );
+            let work = async {
+                let err = graph
+                    .replace_library_file(&folder, &entry, b"new content", &|_| {})
+                    .await
+                    .unwrap_err();
+                assert!(matches!(err, Error::LibraryItemChanged));
+
+                let uploaded = graph
+                    .replace_library_file(&folder, &entry, b"new content", &|_| {})
+                    .await
+                    .unwrap();
+                assert_eq!(uploaded.item_id, "item-1");
+                assert_eq!(uploaded.etag, "\"v2\"");
+            };
+            tokio::join!(serve, work);
+        });
     }
 }

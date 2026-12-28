@@ -1214,6 +1214,15 @@ async fn a_chat_beyond_the_list_loads_by_its_id() {
         .lock()
         .unwrap()
         .push(chat(id, Some("Older"), 1, 0, ME, false));
+    let ids = vec![id.to_owned(), "19:foreign@unq.gbl.spaces".to_owned()];
+    let found = engine.chats_outside_the_list(ids).await;
+    assert_eq!(found.len(), 1);
+    assert_eq!((&*found[0].id, &*found[0].title), (id, "Older"));
+    assert!(
+        engine.store().chat(id).unwrap().is_none(),
+        "it stays hidden"
+    );
+    *fake.single_chat_calls.lock().unwrap() = 0;
     assert!(engine.load_chat(id).await.unwrap());
     assert!(engine.load_chat(id).await.unwrap());
     assert!(engine.store().chat(id).unwrap().is_some());

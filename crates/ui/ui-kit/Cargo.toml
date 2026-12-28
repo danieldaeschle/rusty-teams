@@ -28,6 +28,7 @@ unicode-segmentation = "1"
 futures-channel = "0.3"
 log = "0.4"
 notify = "8"
+toml_edit = "0.22"
 raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 

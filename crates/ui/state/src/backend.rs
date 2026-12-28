@@ -73,7 +73,6 @@ const PRESENCE_REFRESH_RETRY_MAX: Duration = Duration::from_secs(160);
 const PRESENCE_REFRESH_ATTEMPTS: u32 = 10;
 const MAX_ERROR_CHARS: usize = 120;
 const IMAGE_DIRECTORY: &str = "images";
-pub(crate) const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_ARRIVAL_PREVIEWS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,6 +176,14 @@ pub enum BackendEvent {
     RetryWithoutOsSso,
     /// The personal Teams Free session, once connected, so the outbox can send through it.
     PersonalSession(Session),
+    /// What a personal account tells others about the user's presence.
+    PersonalActivity(PersonalActivity),
+}
+
+#[derive(Clone)]
+pub struct PersonalActivity {
+    pub activity: watch::Receiver<bool>,
+    pub presence: presence_link::Unregister,
 }
 
 impl BackendEvent {
@@ -213,6 +220,7 @@ impl BackendEvent {
             BackendEvent::SwitchToPersonal { .. } => "SwitchToPersonal".into(),
             BackendEvent::RetryWithoutOsSso => "RetryWithoutOsSso".into(),
             BackendEvent::PersonalSession(_) => "PersonalSession".into(),
+            BackendEvent::PersonalActivity(_) => "PersonalActivity".into(),
         }
     }
 }
@@ -468,7 +476,7 @@ pub fn live_state_for(kind: StatusKind) -> LiveState {
     }
 }
 
-fn link_signal_for(kind: StatusKind) -> Option<LinkSignal> {
+pub(crate) fn link_signal_for(kind: StatusKind) -> Option<LinkSignal> {
     match kind {
         StatusKind::Connected => Some(LinkSignal::Connected),
         StatusKind::Disconnected => Some(LinkSignal::Disconnected),
@@ -538,6 +546,10 @@ async fn supervise(
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
     if matches!(context, TeamsContext::Personal) {
+        let _ = events.send(BackendEvent::PersonalActivity(PersonalActivity {
+            activity,
+            presence,
+        }));
         crate::personal_sync::supervise_personal(store, transport, events, personal_account).await;
         return;
     }
@@ -755,7 +767,7 @@ impl OrgBackend {
         let engine = image_directory(&home.account)
             .and_then(|directory| {
                 build()
-                    .with_image_dir(&directory, IMAGE_CACHE_MAX_BYTES)
+                    .with_image_dir(&directory, teams_core::IMAGE_CACHE_MAX_BYTES)
                     .ok()
             })
             .unwrap_or_else(build);

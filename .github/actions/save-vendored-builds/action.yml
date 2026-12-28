@@ -1,0 +1,25 @@
+name: Save the vendored builds
+description: >-
+  Saves the built crates that restore-vendored-builds restores. Runs after the tests, before the
+  post step of rust-cache deletes them.
+inputs:
+  key:
+    description: The key output of restore-vendored-builds.
+    required: true
+  paths:
+    description: The paths output of restore-vendored-builds.
+    required: true
+runs:
+  using: composite
+  steps:
+    # Only used while webrtc-sys compiles. It links to a header in the Cargo registry, which
+    # rust-cache does not keep, and tar on Windows can fail on a link without its target.
+    - name: Remove the generated headers of webrtc-sys
+      shell: bash
+      run: rm -rf target/debug/build/webrtc-sys/*/out/cxxbridge
+
+    - name: Save the builds
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.paths }}
+        key: ${{ inputs.key }}

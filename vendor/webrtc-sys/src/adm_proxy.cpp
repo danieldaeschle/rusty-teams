@@ -25,6 +25,8 @@
 #if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
 #include <cstdlib>
 #include <cstring>
+
+#include "livekit/mac_capture_buffer.h"
 #endif
 
 #if defined(__ANDROID__)
@@ -42,6 +44,9 @@ AdmProxy::AdmProxy(const webrtc::Environment& env, webrtc::Thread* worker_thread
   // The proxy must be constructed on the worker thread so the synthetic ADM
   // created below binds to it.
   RTC_DCHECK_RUN_ON(worker_thread_);
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+  LinkMacCaptureBufferFix();
+#endif
 
   // Create the synthetic ADM for synthetic mode. SyntheticAudioDevice pumps
   // the WebRTC audio pipeline without platform audio, allowing FFI callbacks
@@ -159,7 +164,7 @@ bool AdmProxy::InitPlatformAdm() {
   // WebRTC registered its audio transport before the ADM existed,
   // pass it along so recorded audio actually reaches the pipeline
   if (audio_transport_) {
-    platform_adm_->RegisterAudioCallback(audio_transport_);
+    platform_adm_->RegisterAudioCallback(&playout_gain_);
   }
 
   // Re-apply any device selection made before the ADM existed
@@ -523,16 +528,18 @@ int32_t AdmProxy::RegisterAudioCallback(webrtc::AudioTransport* transport) {
   return RunOnWorker([this, transport] {
     RTC_DCHECK_RUN_ON(worker_thread_);
     audio_transport_ = transport;
+    playout_gain_.SetTransport(transport);
+    webrtc::AudioTransport* const scaled = transport ? &playout_gain_ : nullptr;
 
     // Register with both ADMs so they're ready when we switch modes
     if (synthetic_adm_) {
       synthetic_adm_->RegisterAudioCallback(transport);
     }
 #if defined(WEBRTC_WIN)
-    converted_playout_.SetTransport(transport);
+    converted_playout_.SetTransport(scaled);
 #endif
     if (platform_adm_) {
-      platform_adm_->RegisterAudioCallback(transport);
+      platform_adm_->RegisterAudioCallback(scaled);
     }
     return 0;
   });

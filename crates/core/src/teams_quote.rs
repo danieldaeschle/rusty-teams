@@ -1,5 +1,5 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use graph::{KeptAttachment, MentionTarget, OutgoingMention};
 use serde_json::{Value, json};
@@ -43,6 +43,22 @@ pub(crate) fn teams_quote(record: &MessageRecord) -> Option<TeamsQuote> {
         Some(time),
         &preview,
     ))
+}
+
+/// The quotes a stored message or draft already has, by message id.
+pub(crate) fn stored_quotes(html: &str) -> HashMap<String, TeamsQuote> {
+    crate::native::inline_quotes(html)
+        .map(|(_, quote, time)| {
+            let rendered = render_quote(
+                &quote.message_id,
+                quote.sender_mri.as_deref(),
+                quote.sender_name.as_deref(),
+                time.or_else(|| quote.message_id.parse().ok()),
+                &quote.preview,
+            );
+            (quote.message_id, rendered)
+        })
+        .collect()
 }
 
 fn quoted_entry(id: &str, mri: Option<&str>, time: Option<i64>) -> Value {

@@ -536,9 +536,47 @@ fn linux_factory_reports_reused_on_subsequent_open() {
     assert_eq!(second.open_info().adapter_name, first.adapter_name());
     assert!(second.open_info().reused);
 
-    let via_factory = LinuxGpuCompositorFactory
+    let via_factory = WgpuCompositorFactory
         .open()
         .expect("factory open reuses shared GPU context");
     assert!(via_factory.open_info().reused);
     assert_eq!(via_factory.open_info().adapter_name, first.adapter_name());
+}
+
+#[test]
+fn frame_plan_reuses_bind_groups_across_steady_frames_and_rebuilds_on_change() {
+    let Some(mut gpu) = gpu() else {
+        return;
+    };
+    let person_mask = mask();
+
+    let mut first = frame();
+    gpu.compose(&mut first, &person_mask, None)
+        .expect("first frame");
+    assert_eq!(gpu.plan_rebuilds, 1);
+
+    let mut second = frame();
+    gpu.compose(&mut second, &person_mask, None)
+        .expect("second frame");
+    assert_eq!(
+        gpu.plan_rebuilds, 1,
+        "steady-state frame with identical layout must reuse cached bind groups"
+    );
+    assert_eq!(first.data().0, second.data().0);
+
+    // Switching to a picture backdrop must invalidate and rebuild the plan.
+    let backdrop = picture();
+    let mut with_pic = frame();
+    gpu.compose(&mut with_pic, &person_mask, Some(&backdrop))
+        .expect("picture frame");
+    assert_eq!(gpu.plan_rebuilds, 2);
+
+    let mut with_pic_2 = frame();
+    gpu.compose(&mut with_pic_2, &person_mask, Some(&backdrop))
+        .expect("second picture frame");
+    assert_eq!(
+        gpu.plan_rebuilds, 2,
+        "steady-state picture frame must reuse cached bind groups"
+    );
+    assert_eq!(with_pic.data().0, with_pic_2.data().0);
 }

@@ -67,6 +67,8 @@ pub struct Outgoing {
     pub link_preview: Option<LinkPreview>,
     pub importance: MessageImportance,
     pub banner: Option<AnnouncementBanner>,
+    /// A reply in a thread that goes to the chat as well.
+    pub share_in_main: bool,
 }
 
 /// Teams shows a code block's language and Copy button only when a marker paragraph links to it.
@@ -170,6 +172,7 @@ impl Outgoing {
                 .map(|file| file.reference.clone())
                 .collect(),
             links_json: self.link_preview.as_ref().map(LinkPreview::links_json),
+            share_in_main: self.share_in_main,
         }
     }
 }

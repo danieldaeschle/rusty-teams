@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use app_base::ui_locale::tr_with;
+use app_base::ui_locale::{tr, tr_with};
 use chrono::{DateTime, Utc};
 use mcp::{MessageAction, ReactionProposal};
 use store::{Sidebar, Store};
@@ -17,6 +17,7 @@ const EXCERPT_CHARACTERS: usize = 120;
 pub enum PendingKind {
     Reply {
         text: String,
+        send_at: Option<DateTime<Utc>>,
     },
     Reaction {
         glyph: String,
@@ -69,7 +70,20 @@ impl PendingProposal {
 
     pub fn detail(&self) -> String {
         match &self.kind {
-            PendingKind::Reply { text } => single_line(text),
+            PendingKind::Reply { text, send_at } => match send_at {
+                Some(send_at) => format!(
+                    "{} - {}",
+                    tr_with(
+                        "state.scheduled.row_time",
+                        &[(
+                            "when",
+                            &crate::scheduled_rows::scheduled_label(*send_at, Utc::now())
+                        )],
+                    ),
+                    single_line(text)
+                ),
+                None => single_line(text),
+            },
             PendingKind::Reaction {
                 glyph,
                 excerpt: Some(excerpt),
@@ -133,7 +147,13 @@ pub fn collect(
             conversation_id: entry.proposal.conversation_id.clone(),
             agent: agent_label(entry.proposal.agent.as_deref()),
             kind: PendingKind::Reply {
-                text: entry.proposal.summary(),
+                text: match entry.proposal.summary() {
+                    text if text.is_empty() && entry.proposal.forward.is_some() => {
+                        tr("state.activity.preview.forwarded")
+                    }
+                    text => text,
+                },
+                send_at: entry.proposal.send_at,
             },
             created_at: entry.proposal.created_at,
             seen: seen.contains(&entry.proposal.id),
@@ -229,6 +249,11 @@ mod tests {
                 reply_to_message_id: None,
                 subject: None,
                 text: "Looks\n good  to me".into(),
+                send_at: None,
+                forward: None,
+                messages: Vec::new(),
+                importance: Default::default(),
+                gif: None,
                 mentions: Vec::new(),
                 images: Vec::new(),
                 files: Vec::new(),
@@ -240,6 +265,7 @@ mod tests {
                 direct: false,
             },
             body: Arc::new(Vec::new()),
+            message_bodies: Vec::new(),
             mention_labels: Vec::new(),
             images: Vec::new(),
             status,
@@ -299,6 +325,24 @@ mod tests {
         );
         assert_eq!(pending[1].detail(), "Looks good to me");
         assert!(pending[0].detail().ends_with(" to: Ship it?"));
+    }
+
+    #[test]
+    fn a_forward_without_a_comment_is_not_an_empty_line() {
+        let mut entry = reply("chat-a", "p1", 5, ProposalStatus::Pending);
+        entry.proposal.text.clear();
+        entry.proposal.forward = Some(mcp::ForwardedFrom {
+            conversation_id: "chat-b".into(),
+            message_id: "m7".into(),
+        });
+        let proposals = HashMap::from([("chat-a".to_owned(), entry)]);
+        let pending = collect(
+            &proposals,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        assert_eq!(pending[0].detail(), "Forwarded message");
     }
 
     #[test]

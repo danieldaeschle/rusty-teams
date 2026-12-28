@@ -2,7 +2,7 @@ use chatsvc::{
     CalendarEvent, CalendarSource, EventAttendee, EventOptions, Repeat, ResponseType,
     apply_event_details, apply_event_schedule, split_event_body,
 };
-use chrono::{DateTime, Local, NaiveTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
 use gpui_kit::Context;
 use tokio::sync::oneshot;
 
@@ -36,7 +36,7 @@ impl MeetingEdit {
             start: self.original_start,
             end: self.original_end,
             local_start: date.and_time(values.start),
-            local_end: date.and_time(values.end),
+            local_end: values.end_date.unwrap_or(date).and_time(values.end),
             time_zone_name,
             day_shift: 0,
             repeat: values.repeat,
@@ -47,17 +47,18 @@ impl MeetingEdit {
             rooms: Vec::new(),
             location: values.location.clone(),
             options: values.options.clone(),
+            meeting_options: Default::default(),
         }
     }
 
-    /// The meeting starting at `start` instead, everything else as it was.
+    /// The meeting from `start` to `end` instead, everything else as it was.
     fn moved_draft(
         &self,
         start: DateTime<Utc>,
+        end: DateTime<Utc>,
         zone: &impl TimeZone,
         time_zone_name: Option<String>,
     ) -> MeetingDraft {
-        let end = start + (self.original_end - self.original_start);
         let local = |moment: DateTime<Utc>| {
             in_mailbox_zone(time_zone_name.as_deref(), moment)
                 .unwrap_or_else(|| moment.with_timezone(zone).naive_local())
@@ -71,28 +72,41 @@ impl MeetingEdit {
         }
     }
 
-    /// The form's draft. The form has minutes only and reads a repeated hour (clocks going back) as
-    /// the first one, so a time the user did not touch keeps its exact instant.
+    /// The exact start and end of the times the user did not touch. The form has minutes only and
+    /// reads a repeated hour (clocks going back) as the first one.
+    pub fn kept_moments(
+        &self,
+        start: (Option<NaiveDate>, NaiveTime),
+        end: (Option<NaiveDate>, NaiveTime),
+    ) -> (Option<DateTime<Utc>>, Option<DateTime<Utc>>) {
+        let untouched = |shown: (Option<NaiveDate>, NaiveTime),
+                         opened: (Option<NaiveDate>, NaiveTime)| {
+            shown.0 == opened.0
+                && (shown.1.hour(), shown.1.minute()) == (opened.1.hour(), opened.1.minute())
+        };
+        let opened = &self.original;
+        (
+            untouched(start, (opened.date, opened.start)).then_some(self.original_start),
+            untouched(end, (opened.end_date, opened.end)).then_some(self.original_end),
+        )
+    }
+
     pub fn draft_from_form(
         &self,
         values: FormValues,
         zone: &impl TimeZone,
         time_zone_name: Option<String>,
     ) -> Result<MeetingDraft, String> {
-        let same_date = values.date == self.original.date;
-        let untouched = |shown: NaiveTime, opened: NaiveTime| {
-            same_date && (shown.hour(), shown.minute()) == (opened.hour(), opened.minute())
-        };
-        let start = untouched(values.start, self.original.start).then_some(self.original_start);
-        let end = untouched(values.end, self.original.end).then_some(self.original_end);
+        let (start, end) =
+            self.kept_moments((values.date, values.start), (values.end_date, values.end));
         draft_with_times(values, zone, time_zone_name, start, end)
     }
 }
 
-/// The form shows one day with a start and an end time, so all-day and multi-day meetings stay
+/// An edit keeps the kind of meeting, and the form of one has times, so all-day events stay
 /// read-only here. So does a meeting that also sits in a Google or CalDAV calendar: the edit would
 /// move only the Outlook copy, and the calendar would show the meeting twice.
-pub fn can_edit(event: &CalendarEvent, zone: &impl TimeZone) -> bool {
+pub fn can_edit(event: &CalendarEvent) -> bool {
     event.source == CalendarSource::Outlook
         && !event
             .sources
@@ -101,8 +115,6 @@ pub fn can_edit(event: &CalendarEvent, zone: &impl TimeZone) -> bool {
         && event.response == ResponseType::Organizer
         && !event.cancelled
         && !event.all_day
-        && event.start.with_timezone(zone).date_naive()
-            == event.end.with_timezone(zone).date_naive()
 }
 
 /// `event` must carry the full details (body and attendees), see [`AppState::load_meeting_for_edit`].
@@ -142,6 +154,7 @@ pub fn edit_for(event: &CalendarEvent, zone: &impl TimeZone) -> MeetingEdit {
             subject: event.subject.clone(),
             date: Some(start.date()),
             start: start.time(),
+            end_date: Some(end.date()),
             end: end.time(),
             repeat: Repeat::Never,
             details,
@@ -247,15 +260,16 @@ impl AppState {
         receiver
     }
 
-    /// Saves a meeting dragged to `start` the way the edit form does.
+    /// Saves a meeting dragged to `start` and `end` the way the edit form does.
     pub fn move_meeting(
         &mut self,
         event: &CalendarEvent,
         start: DateTime<Utc>,
+        end: DateTime<Utc>,
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<Result<(), String>> {
         let edit = edit_for(event, &Local);
-        let moved = edit.moved_draft(start, &Local, self.own_time_zone.clone());
+        let moved = edit.moved_draft(start, end, &Local, self.own_time_zone.clone());
         self.update_meeting(edit, moved, cx)
     }
 
@@ -354,33 +368,61 @@ mod tests {
     }
 
     #[test]
-    fn only_the_organizer_edits_one_day_outlook_meetings() {
-        assert!(can_edit(&own_meeting(), &plus_one()));
+    fn only_the_organizer_edits_outlook_meetings_with_times() {
+        assert!(can_edit(&own_meeting()));
         let invited = CalendarEvent {
             response: ResponseType::Accepted,
             ..own_meeting()
         };
-        assert!(!can_edit(&invited, &plus_one()));
+        assert!(!can_edit(&invited));
         let google = CalendarEvent {
             source: CalendarSource::Google,
             ..own_meeting()
         };
-        assert!(!can_edit(&google, &plus_one()));
+        assert!(!can_edit(&google));
         let copied = CalendarEvent {
             sources: vec![CalendarSource::Outlook, CalendarSource::CalDav],
             ..own_meeting()
         };
-        assert!(!can_edit(&copied, &plus_one()));
+        assert!(!can_edit(&copied));
         let all_day = CalendarEvent {
             all_day: true,
             ..own_meeting()
         };
-        assert!(!can_edit(&all_day, &plus_one()));
+        assert!(!can_edit(&all_day));
         let overnight = CalendarEvent {
             end: Utc.with_ymd_and_hms(2026, 12, 15, 9, 0, 0).unwrap(),
             ..own_meeting()
         };
-        assert!(!can_edit(&overnight, &plus_one()));
+        assert!(can_edit(&overnight));
+    }
+
+    #[test]
+    fn a_meeting_over_several_days_keeps_its_end_until_it_is_changed() {
+        let start = Utc.with_ymd_and_hms(2026, 12, 14, 14, 0, 0).unwrap();
+        let end = Utc.with_ymd_and_hms(2026, 12, 16, 9, 0, 20).unwrap();
+        let meeting = CalendarEvent {
+            start,
+            end,
+            ..own_meeting()
+        };
+        let edit = edit_for(&meeting, &plus_one());
+        let day = |day| NaiveDate::from_ymd_opt(2026, 12, day);
+        assert_eq!(edit.original.end_date, day(16));
+        let original = edit.original_draft(None);
+        assert_eq!(original.local_end.to_string(), "2026-12-16 10:00:20");
+        let submit = |end_date| {
+            let values = FormValues {
+                end_date,
+                ..edit.original.clone()
+            };
+            edit.draft_from_form(values, &plus_one(), None)
+                .map(|draft| (draft.start, draft.end))
+        };
+        assert_eq!(submit(day(16)), Ok((start, end)));
+        let longer = end + chrono::Duration::days(1);
+        assert_eq!(submit(day(17)), Ok((start, longer)));
+        assert!(submit(day(13)).is_err());
     }
 
     #[test]
@@ -436,7 +478,8 @@ mod tests {
     fn a_moved_meeting_changes_only_its_times() {
         let edit = edit_for(&own_meeting(), &plus_one());
         let start = Utc.with_ymd_and_hms(2026, 12, 15, 8, 0, 0).unwrap();
-        let moved = edit.moved_draft(start, &plus_one(), None);
+        let end = start + chrono::Duration::hours(1);
+        let moved = edit.moved_draft(start, end, &plus_one(), None);
         assert_eq!(moved.start, start);
         assert_eq!(moved.end, start + chrono::Duration::hours(1));
         assert_eq!(moved.local_start.to_string(), "2026-12-15 09:00:00");
@@ -490,5 +533,28 @@ mod tests {
         assert_eq!(draft.subject, "");
         assert_eq!(draft.start, untitled.start);
         assert_eq!(draft.local_start.to_string(), "2026-12-14 15:00:00");
+    }
+
+    #[test]
+    fn one_changed_time_keeps_the_other_moment_when_the_clocks_go_back() {
+        use super::super::schedule::form_moments;
+        let zone = chatsvc::ical::resolve_tzid("Europe/Berlin").unwrap();
+        let utc = |hour, minute| Utc.with_ymd_and_hms(2026, 10, 25, hour, minute, 0).unwrap();
+        // From 2:45 in summer time to 2:15 in winter time.
+        let event = CalendarEvent {
+            start: utc(0, 45),
+            end: utc(1, 15),
+            ..own_meeting()
+        };
+        let edit = edit_for(&event, &zone);
+        let time = |hour, minute| NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
+        let (date, end) = (edit.original.date, time(2, 15));
+        let moments = |start, end| {
+            let kept = edit.kept_moments((date, start), (date, end));
+            let day = date.unwrap();
+            form_moments((day.and_time(start), day.and_time(end)), &zone, kept)
+        };
+        assert_eq!(moments(time(2, 50), end), Ok((utc(0, 50), utc(1, 15))));
+        assert!(moments(time(2, 50), time(2, 20)).is_err());
     }
 }

@@ -18,6 +18,7 @@ use super::callback::{CallbackReply, decode_callback};
 use super::event::{RealtimeEvent, StatusEvent, StatusKind, decode_payload};
 use super::host::ic3_scope;
 use super::liveness::Liveness;
+use super::proxy::{connect_through, proxy_for};
 use super::runner::CallbackPipes;
 
 const UI_VERSION: &str = "1415/26091712213";
@@ -38,6 +39,8 @@ const REFUSED_REFRESH_EVERY: Duration = Duration::from_secs(2 * 60);
 const REREGISTER_AFTER: Duration = Duration::from_secs(40 * 60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const ADDRESS_TIMEOUT: Duration = Duration::from_secs(5);
+/// Short enough that a direct connection still gets its turn within the connect budget.
+const PROXY_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// The loss reason while Microsoft refuses a token until the user signs in or Teams renews the login.
 const LOGIN_REFUSED: &str = "login_refused";
@@ -1031,8 +1034,28 @@ async fn open_socket(
     host: &str,
     url: &str,
 ) -> Result<Socket, tokio_tungstenite::tungstenite::Error> {
-    let mut addresses: Vec<std::net::SocketAddr> =
-        tokio::net::lookup_host((host, 443)).await?.collect();
+    let mut proxy_error = None;
+    if let Some(proxy) = proxy_for(host) {
+        match timeout(PROXY_TIMEOUT, connect_through(&proxy, host)).await {
+            Ok(Ok(stream)) => {
+                let (socket, _) =
+                    client_async_tls_with_config(url, stream, None, system_trust()).await?;
+                return Ok(socket);
+            }
+            Ok(Err(error)) => proxy_error = Some(error),
+            Err(_) => {
+                proxy_error = Some(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "proxy: timed out",
+                ))
+            }
+        }
+    }
+    let mut addresses: Vec<std::net::SocketAddr> = match tokio::net::lookup_host((host, 443)).await
+    {
+        Ok(found) => found.collect(),
+        Err(error) => return Err(proxy_error.unwrap_or(error).into()),
+    };
     addresses.sort_by_key(|address| address.is_ipv6());
     let mut last_error = std::io::Error::new(std::io::ErrorKind::NotFound, "no address");
     for address in addresses {
@@ -1054,7 +1077,7 @@ async fn open_socket(
             }
         }
     }
-    Err(last_error.into())
+    Err(proxy_error.unwrap_or(last_error).into())
 }
 
 async fn send(connection: &mut Connection, text: String) -> Result<(), &'static str> {

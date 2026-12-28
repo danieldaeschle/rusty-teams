@@ -5,6 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{NOTES_CHAT_ID, TIME_PLACEHOLDER};
 
+use super::drafts::stored_draft_key;
 use super::{Composer, ComposerEvent};
 use crate::i18n::tr;
 use crate::schedule_time::{
@@ -70,6 +71,15 @@ fn menu_row(id: ElementId, highlighted: bool) -> Stateful<Div> {
         .hover(|row| row.bg(theme::popup_hover()))
 }
 
+/// The text, the quotes and the files, to tell whether the user changed something meanwhile.
+pub(super) type ScheduledContent = (String, Vec<String>, Vec<String>);
+
+pub(super) fn scheduled_content(outgoing: &crate::outgoing::Outgoing) -> ScheduledContent {
+    let quoted = (outgoing.replies.iter()).map(|reply| reply.message_id.clone());
+    let files = (outgoing.files.iter()).map(|file| file.reference.attachment_id.clone());
+    (outgoing.html(), quoted.collect(), files.collect())
+}
+
 impl Composer {
     pub(super) fn schedule_blocker(&self, cx: &App) -> Option<String> {
         let state = self.app.read(cx);
@@ -77,19 +87,15 @@ impl Composer {
         let outgoing = self.compose(cx);
         if state.mode.read_only && !state.mode.demo {
             Some(tr("composer.schedule.blocked_read_only"))
-        } else if self.inline {
-            Some(tr("composer.schedule.blocked_reply"))
         } else if conversation_id == NOTES_CHAT_ID {
             Some(tr("composer.schedule.blocked_notes"))
         } else if conversation_id.is_empty() {
             Some(tr("composer.schedule.blocked_new_chat"))
         } else if self.editing.is_some() {
             Some(tr("composer.schedule.blocked_editing"))
-        } else if outgoing.has_attachments() || self.has_attachments(cx) {
-            Some(tr("composer.schedule.blocked_files"))
-        } else if self.has_replies() {
-            Some(tr("composer.schedule.blocked_replies"))
-        } else if self.current_draft(cx).is_blank() {
+        } else if self.tray.blocks_send() {
+            Some(tr("composer.schedule.blocked_upload"))
+        } else if self.current_draft(cx).is_blank() && !outgoing.has_attachments() {
             Some(tr("composer.schedule.blocked_blank"))
         } else {
             None
@@ -252,10 +258,16 @@ impl Composer {
         if self.scheduling.is_some() || self.schedule_blocker(cx).is_some() {
             return;
         }
+        if self.files_refused(cx) && self.drop_refused_files(cx) {
+            cx.notify();
+            return;
+        }
         self.importance = store::MessageImportance::Normal;
         let outgoing = self.compose(cx);
-        self.scheduling = Some(outgoing.html());
+        self.scheduling = Some(scheduled_content(&outgoing));
+        self.scheduled_files = self.tray.hand_over_files();
         self.scheduling_for = self.conversation_id.clone();
+        self.scheduling_thread = self.draft_thread.clone();
         self.close_schedule(window, cx);
         cx.emit(ComposerEvent::Schedule {
             outgoing: Box::new(outgoing),
@@ -271,6 +283,8 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let scheduled = self.scheduling.take();
+        self.scheduled_files.clear();
+        let thread_root = self.scheduling_thread.take();
         // Completion can arrive before the chat redirect.
         let conversation_id = if let Some(chat) = recovered {
             self.rekey_conversation(
@@ -283,16 +297,22 @@ impl Composer {
         } else {
             conversation_id
         };
-        if self.conversation_id.as_deref() != Some(conversation_id) {
+        if !self.is_in(conversation_id, thread_root.as_deref()) {
             if recovered.is_some_and(|chat| chat.kept_target_draft) {
                 return;
             }
-            self.app.read(cx).store.delete_draft(conversation_id).ok();
+            let key = stored_draft_key(conversation_id, thread_root.as_deref());
+            // Text typed after scheduling is a new draft.
+            if !scheduled.is_some_and(|scheduled| self.stored_draft_is(&key, &scheduled, cx)) {
+                return;
+            }
+            self.app.read(cx).store.delete_draft(&key).ok();
             self.app
                 .update(cx, |state, cx| state.refresh_local_previews(cx));
             return;
         }
-        if scheduled.as_deref() != Some(self.compose(cx).html().as_str()) {
+        // What the user changed meanwhile stays.
+        if scheduled != Some(scheduled_content(&self.compose(cx))) {
             return;
         }
         self.load_draft(
@@ -305,7 +325,7 @@ impl Composer {
         self.tray.clear();
         self.clear_stored_draft(cx);
         self.replies.clear();
-        self.reset_importance();
+        self.reset_delivery();
         self.close_popup();
         if self.preserve_stored_draft.is_some() {
             self.load_stored_draft(window, cx);
@@ -315,6 +335,8 @@ impl Composer {
 
     pub fn fail_schedule(&mut self, cx: &mut Context<Self>) {
         self.scheduling = None;
+        let files = std::mem::take(&mut self.scheduled_files);
+        self.tray.take_back_files(files);
         cx.notify();
     }
 

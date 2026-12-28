@@ -161,7 +161,18 @@ fn person_avatar_sized(
     face_circle_sized(directory, &face, size, side, INITIALS_RATIO)
 }
 
-pub fn bot_avatar(identity: &BotIdentity, size: f32) -> AnyElement {
+/// The stored picture of the bot when there is one, else the icon of its app.
+pub fn bot_avatar(
+    directory: &Directory,
+    user_id: Option<&str>,
+    identity: &BotIdentity,
+    size: f32,
+) -> AnyElement {
+    if let Some(AvatarState::Ready(_) | AvatarState::Icon(_)) =
+        user_id.and_then(|user_id| directory.avatar(user_id))
+    {
+        return person_avatar(directory, user_id, &identity.name, size);
+    }
     let initials = {
         let name = identity.name.clone();
         move || initials_circle(&name, &name, size, false, INITIALS_RATIO).into_any_element()
@@ -258,11 +269,15 @@ fn presence_badge(kind: PresenceKind, ring: Hsla, outer: f32) -> Option<Div> {
     )
 }
 
+const PRESENCE_SPIN_FPS: f32 = 12.;
+
 fn presence_spinner(ring: Hsla, outer: f32) -> Div {
     let spinner = icon(IconName::Loader, outer - PRESENCE_RING, theme::text_muted())
         .with_animation(
             "presence-spinner",
-            Animation::new(PRESENCE_SPIN_PERIOD).repeat(),
+            Animation::new(PRESENCE_SPIN_PERIOD)
+                .repeat()
+                .with_max_fps(PRESENCE_SPIN_FPS),
             |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
         );
     corner_badge(Corner::BottomRight, 2.)

@@ -78,12 +78,11 @@ impl AppState {
         let (Some(call), Some(held)) = (self.call.as_mut(), self.held_call.as_ref()) else {
             return;
         };
-        let model = &call.model;
-        let Some(consult) = call
-            .consult
-            .as_mut()
-            .filter(|consult| consult.ready_to_transfer(model))
-        else {
+        if !call.ready_to_transfer() {
+            return;
+        }
+        let replaces = call.replacement.clone();
+        let Some(consult) = call.consult.as_mut() else {
             return;
         };
         consult.transfer = ConsultTransfer::Pending;
@@ -92,7 +91,7 @@ impl AppState {
             held,
             CallCommand::Transfer {
                 target: Callee { mri, display_name },
-                replaces: consult.replacement.clone(),
+                replaces,
             },
         );
         cx.notify();
@@ -102,7 +101,7 @@ impl AppState {
         let (Some(call), Some(held)) = (self.call.as_ref(), self.held_call.as_ref()) else {
             return;
         };
-        if call.consult.is_none() {
+        if call.consult.is_none() || call.merging.is_some() {
             return;
         }
         // Mic settings changed during the consult call reached only that call.
@@ -129,6 +128,11 @@ impl AppState {
             CallUpdate::TransferResult { succeeded } => {
                 self.settle_consult_transfer(succeeded);
                 self.end_consult_without_hold();
+                cx.notify();
+                return;
+            }
+            CallUpdate::ReplacementLink(replacement) => {
+                held.replacement = Some(replacement);
                 cx.notify();
                 return;
             }
@@ -180,6 +184,10 @@ impl AppState {
         self.sync_call_presence();
         ended.pictures.clear(cx);
         let consult = self.call.as_mut().and_then(|call| {
+            // The person on hold left that call because the open one took them over.
+            if call.merging.is_some() {
+                call.consult = None;
+            }
             let transferred = call
                 .consult
                 .as_ref()
@@ -215,7 +223,7 @@ impl AppState {
             .consult
             .as_ref()
             .is_some_and(|consult| consult.transfer == ConsultTransfer::Idle);
-        if idle && held.model.hold == HoldState::Active {
+        if idle && call.merging.is_none() && held.model.hold == HoldState::Active {
             send_to(call, CallCommand::Hangup);
         }
     }

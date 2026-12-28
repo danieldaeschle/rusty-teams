@@ -37,6 +37,7 @@ pub(super) async fn on_stats(
         control.send(CallUpdate::Notice(CAMERA_EFFECTS_FAILED_NOTICE.into()));
     }
     commands::retry_share_continue(s, options, live, control, timeline);
+    let stats_started = std::time::Instant::now();
     let speaking =
         active_speakers::speaking_sources(&active_speakers::audio_sources(&s.current.peer));
     if speaking != s.speaking_sources {
@@ -64,6 +65,15 @@ pub(super) async fn on_stats(
         control.send(CallUpdate::Speakers(speakers));
     }
     let snapshot = collect_stats(&s.current.peer, &s.layout_plan.screen_share_mids).await;
+    if stats_started.elapsed() >= SLOW_STEP {
+        timeline.record(
+            "slow stats",
+            format!(
+                "WebRTC answered after {} ms",
+                stats_started.elapsed().as_millis()
+            ),
+        );
+    }
     s.ticks += 1;
     if s.video.retry_failed(std::time::Instant::now()) {
         send_receive_change(control, s.video.reselect(&s.roster));
@@ -215,6 +225,8 @@ pub(super) async fn on_stats(
             share_out_packets: snapshot.share_outbound_packets,
             audio: crate::diagnostics::AudioCounters {
                 collected_ms: snapshot.collected.then(|| timeline.elapsed_ms()),
+                in_voice: crate::voice_meter::text(crate::voice_meter::RECEIVED.read()),
+                out_voice: crate::voice_meter::text(crate::voice_meter::SENT.read()),
                 ..snapshot.audio.clone()
             },
         }));
@@ -228,6 +240,9 @@ pub(super) async fn on_stats(
         let quality = s
             .quality_tracker
             .observe(std::time::Instant::now(), &sample);
+        s.voice_bitrate
+            .observe(std::time::Instant::now(), &snapshot.health);
+        s.voice_bitrate.apply(&s.current.peer, timeline);
         if !s.local_video.camera_on() {
             s.bitrate_governor.reset();
             s.last_bitrate_cap_error = None;
@@ -257,14 +272,22 @@ pub(super) async fn on_stats(
             path: s.negotiator.path(),
         }));
     }
+    // Advance both 200 ms interval RMS trackers unconditionally so muting does
+    // not leave stale energy baselines that would spike on unmute.
+    let local_rms = s
+        .tick_out_level
+        .level(&snapshot.local_energy, snapshot.local_level);
+    let remote_rms = s
+        .tick_in_level
+        .level(&snapshot.inbound_energy, snapshot.audio_level);
     let local_level = if s.muted && s.software_audio.is_none() {
         0.0
     } else {
-        snapshot.local_level as f32
+        local_rms as f32
     };
     control.send(CallUpdate::Levels {
         local: local_level,
-        remote: snapshot.audio_level as f32,
+        remote: remote_rms as f32,
     });
     if snapshot.selected_pair.is_some() {
         report.selected_pair = snapshot.selected_pair.clone();
@@ -317,7 +340,11 @@ pub(super) async fn on_stats(
                         ),
                     );
         #[cfg(not(windows))]
-        if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
+        if live
+            .audio
+            .as_ref()
+            .is_some_and(AudioSetup::uses_platform_playout)
+        {
             let listed = devices::list_devices(&s.factory);
             let previous_ids: Vec<String> = s
                 .device_lists
@@ -336,6 +363,7 @@ pub(super) async fn on_stats(
                 s.device_debounce.signal_device(Instant::now(), Some(id));
             }
         }
+        super::mic_start::take_up_new_microphone(s, live, control, timeline).await;
     }
 
     Ok(DriveStep::Stay)
@@ -850,6 +878,8 @@ async fn send_restart_offer(
         return Ok(());
     }
     s.current.gathered.restart(&s.current.peer);
+    // The new route has to show first that it carries more.
+    s.voice_bitrate = Default::default();
     let (browser_offer, signaled, reply_tags) = offer_same_peer(
         &s.current,
         s.local_video.share_mid(),
@@ -926,6 +956,9 @@ pub(super) async fn restart_ice(
                 live.audio.as_ref(),
                 s.software_audio.as_ref(),
             );
+            // Nothing is sent any more; a second call need not stay silent for the rest.
+            control.finish();
+            let control = &*control;
             leave_then(
                 state,
                 control,

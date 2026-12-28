@@ -136,6 +136,7 @@ impl ConversationView {
         }
         if self.copilot.open {
             self.channel_details_open = false;
+            self.close_thread_pane(None, cx);
             self.find_panel = None;
             self.find_subscription = None;
             if let Some(input) = &self.copilot.input {
@@ -143,6 +144,10 @@ impl ConversationView {
             }
         }
         cx.notify();
+    }
+
+    pub(super) fn copilot_open(&self) -> bool {
+        self.copilot.open
     }
 
     pub(super) fn close_copilot(&mut self) {

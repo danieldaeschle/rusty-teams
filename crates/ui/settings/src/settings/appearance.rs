@@ -108,6 +108,23 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             font_choices,
         ),
     );
+    let file_notice = active_appearance::file_state(cx).and_then(|state| {
+        let path = state.path?.display().to_string();
+        let keys = state.invalid_keys.join(", ");
+        let text = if state.parse_error.is_some() {
+            "settings.appearance.settings_file_unreadable"
+        } else if !keys.is_empty() {
+            "settings.appearance.settings_file_invalid"
+        } else if state.read_only {
+            "settings.appearance.settings_file_read_only"
+        } else {
+            return None;
+        };
+        Some(crate::i18n::tr_with(
+            text,
+            &[("path", &path), ("keys", &keys)],
+        ))
+    });
     v_flex()
         .w_full()
         .child(caption(&tr("settings.caption.language")))
@@ -125,6 +142,16 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .child(caption(tr("settings.caption.regional_format")))
         .children(super::regional::rows(app, cx))
         .child(caption(tr("settings.caption.theme")))
+        .when_some(file_notice, |page, notice| {
+            page.child(
+                div()
+                    .px(px(ROW_INSET))
+                    .pb(px(8.))
+                    .text_size(theme::text_label())
+                    .text_color(theme::text_muted())
+                    .child(notice),
+            )
+        })
         .child(control_row(
             tr("settings.appearance.theme"),
             theme_detail,

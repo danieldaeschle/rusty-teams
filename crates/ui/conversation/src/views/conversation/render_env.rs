@@ -33,6 +33,16 @@ use crate::views::post_card::{PostAction, PostActions};
 use crate::views::reaction_proposal_pill::ReactionPill;
 use crate::views::toolbar_placement::{PostMessageBounds, TimelineBounds};
 use crate::views::translation_line::{LineAction, TranslationActions};
+use crate::views::voice_note::voice_note_card;
+
+/// The thread a post of a Threads feed opens: its own, and for a reply that is also a post of the
+/// channel the one of its root.
+pub(super) fn thread_key(message: &MessageRow) -> String {
+    message
+        .reply_root
+        .clone()
+        .unwrap_or_else(|| message.key.clone())
+}
 
 pub(super) struct RenderEnv {
     pub view: WeakEntity<ConversationView>,
@@ -61,7 +71,7 @@ impl RenderEnv {
 
     fn request_missing_media(&self, message: &MessageRow, cx: &mut App) {
         let show_own = self.show_own_sender(cx);
-        let (senders, missing_images, public_missing) = {
+        let (senders, missing_images, public_missing, loops) = {
             let app = self.app.read(cx);
             let directory = &app.directory;
             let senders: Vec<String> = ((!message.own || show_own) && !message.series.has_prev)
@@ -115,9 +125,14 @@ impl RenderEnv {
             let public_missing = app.loads_public_images()
                 && public_card_images(&message.adaptive_cards)
                     .any(|image| directory.needs_image(&image.url));
-            (senders, missing_images, public_missing)
+            let loops: Vec<String> = directory
+                .loops_to_read(&message.files)
+                .map(|file| file.open_url.clone())
+                .collect();
+            (senders, missing_images, public_missing, loops)
         };
-        if !senders.is_empty() || !missing_images.is_empty() || public_missing {
+        if !senders.is_empty() || !missing_images.is_empty() || public_missing || !loops.is_empty()
+        {
             let app = self.app.clone();
             let cards = public_missing.then(|| message.adaptive_cards.clone());
             cx.defer(move |cx| {
@@ -127,6 +142,9 @@ impl RenderEnv {
                     }
                     if !missing_images.is_empty() {
                         state.request_images(missing_images, cx);
+                    }
+                    if !loops.is_empty() {
+                        state.read_loops(loops, cx);
                     }
                     if let Some(cards) = cards {
                         state.request_public_card_images(&cards, cx);
@@ -339,7 +357,7 @@ impl RenderEnv {
                 if this.in_feed() && this.channel_kind(cx) == ChannelKind::Threads {
                     // The same as the toolbar: Teams has only Reply in thread on these posts.
                     menu.reply = None;
-                    let (view, key) = (view.clone(), message.key.clone());
+                    let (view, key) = (view.clone(), thread_key(message));
                     menu.open_thread = Some(Rc::new(move |window, cx| {
                         view.update(cx, |this, cx| this.open_thread(key.clone(), window, cx))
                             .ok();
@@ -445,7 +463,18 @@ impl RenderEnv {
             .as_ref()
             .map(|snapshot| self.row_select(snapshot, message));
         let selecting = select.is_some();
+        let voice = (!message.deleted)
+            .then_some(&message.voice_notes)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, note)| {
+                let id = format!("voice-{}-{index}", message.key);
+                voice_note_card(&self.app, note, &id, !selecting, cx)
+            })
+            .collect();
         RowActions {
+            under_author: None,
             select,
             bot,
             delivery,
@@ -461,6 +490,7 @@ impl RenderEnv {
             add_reaction: add_reaction.filter(|_| !selecting),
             files: files.filter(|_| !selecting),
             open_image: open_image.filter(|_| !selecting),
+            voice,
             highlight: self
                 .highlight
                 .clone()
@@ -613,6 +643,23 @@ impl RenderEnv {
         Some(TranslationActions { translate, never })
     }
 
+    /// Opens the thread on one of its replies.
+    pub fn open_thread_at(&self, root_key: String, reply_key: String) -> PostAction {
+        let view = self.view.clone();
+        Box::new(move |_, cx| {
+            view.update(cx, |this, cx| {
+                this.jump_into_pane(root_key.clone(), reply_key.clone(), false, cx)
+            })
+            .ok();
+        })
+    }
+
+    pub fn open_thread_of(&self, message: &MessageRow) -> PostAction {
+        self.open_by_root(message.key.clone(), |this, root_key, window, cx| {
+            this.open_thread(root_key, window, cx)
+        })
+    }
+
     fn open_by_root(
         &self,
         root_key: String,
@@ -646,14 +693,20 @@ impl RenderEnv {
 
     pub fn post_actions(&self, post: &PostRow, window: &mut Window, cx: &mut App) -> PostActions {
         self.request_author_presence(&post.root, cx);
-        let root_key = post.root.key.clone();
-        let is_local =
-            root_key.starts_with(PENDING_KEY_PREFIX) || root_key.starts_with(SCHEDULED_KEY_PREFIX);
-        let open_thread = Some(
-            self.open_by_root(root_key.clone(), |this, root_key, window, cx| {
-                this.open_thread(root_key, window, cx)
-            }),
-        );
+        let message_key = post.root.key.clone();
+        let is_local = message_key.starts_with(PENDING_KEY_PREFIX)
+            || message_key.starts_with(SCHEDULED_KEY_PREFIX);
+        // A reply that was also sent to the channel is a post here, and its thread is its root's.
+        let root_key = thread_key(&post.root);
+        let open_thread = match post.root.reply_root {
+            // The line of a reply that is also a post of the channel: the thread opens on that reply.
+            Some(_) => Some(self.open_thread_at(root_key.clone(), message_key.clone())),
+            None => Some(
+                self.open_by_root(root_key.clone(), |this, root_key, window, cx| {
+                    this.open_thread(root_key, window, cx)
+                }),
+            ),
+        };
         let open_reply = (!is_local).then(|| {
             self.open_by_root(root_key.clone(), |this, root_key, window, cx| {
                 this.open_reply_editor(root_key, None, window, cx)

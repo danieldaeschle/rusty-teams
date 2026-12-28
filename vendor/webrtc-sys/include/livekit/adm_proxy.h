@@ -29,6 +29,7 @@
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/units/time_delta.h"
 #include "livekit/mac_output_format_watcher.h"
+#include "livekit/playout_gain.h"
 #include "livekit/synthetic_audio_device.h"
 #include "livekit/win_converted_playout.h"
 #include "modules/audio_device/include/audio_device.h"
@@ -150,6 +151,10 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   /// @note Only effective when Platform ADM is active.
   void set_playout_enabled(bool enabled);
   bool playout_enabled() const;
+
+  /// Volume of what the platform speakers play, from 0 to 1.
+  void set_playout_gain(float gain) { playout_gain_.set_gain(gain); }
+  float playout_gain() const { return playout_gain_.gain(); }
 
   // ===========================================================================
   // AudioDeviceModule Interface
@@ -319,6 +324,10 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   webrtc::Thread* const worker_thread_;
 
   // All mutable state below is owned by the worker thread.
+
+  // The transport the platform playout asks for sound. Declared before the ADMs, which hold a
+  // pointer to it, so it goes after them.
+  PlayoutGain playout_gain_;
 
   // Synthetic ADM for synthetic mode - pumps the WebRTC audio pipeline without
   // platform audio via SyntheticAudioDevice's internal task.

@@ -97,6 +97,39 @@ fn down_at_the_end_of_a_closing_quote_opens_a_text_line_below() {
 }
 
 #[test]
+fn down_on_the_last_line_of_a_trailing_code_block_opens_a_text_line_below() {
+    let rust_code = LineKind::Code(Some("rust".into()));
+    let mut draft = Draft::from_lines(&[
+        draft_line(rust_code.clone(), "let a = 1;"),
+        draft_line(rust_code.clone(), "let b = 2;"),
+    ]);
+    // Cursor on an earlier line stays inside the code block.
+    assert_eq!(draft.leave_code_block_at_end(3), None);
+    // Cursor in the middle of the last line opens a text line below and moves there.
+    let end = draft.text().len();
+    let mid = end - 3;
+    assert_eq!(draft.leave_code_block_at_end(mid), Some(end + 1));
+    assert_eq!(
+        draft.lines(),
+        [rust_code.clone(), rust_code.clone(), LineKind::Text]
+    );
+    assert_eq!(draft.text(), "\u{fff9}let a = 1;\nlet b = 2;\n");
+
+    // Once a text line follows the code block, Down does not append another.
+    assert_eq!(draft.leave_code_block_at_end(end), None);
+    assert_eq!(Draft::plain("x").leave_code_block_at_end(1), None);
+
+    // Cursor at the end of a single-line code block also opens a text line below.
+    let mut single = Draft::from_lines(&[draft_line(LineKind::Code(None), "abc")]);
+    let single_end = single.text().len();
+    assert_eq!(
+        single.leave_code_block_at_end(single_end),
+        Some(single_end + 1)
+    );
+    assert_eq!(single.lines(), [LineKind::Code(None), LineKind::Text]);
+}
+
+#[test]
 fn teams_shortcuts_make_headings_bold_italic_and_code() {
     let heading = typed_draft("## Plan");
     assert_eq!(heading.text(), "Plan");
@@ -1736,6 +1769,11 @@ fn merged_cells_leave_the_other_cells_in_their_columns() {
             "<tr><td rowspan=2>a</td><td>b</td><td rowspan=2>c</td><td>d</td></tr>\
              <tr><td>e</td><td>f</td></tr>",
             vec![vec!["a", "b", "c", "d"], vec!["", "e", "", "f"]],
+        ),
+        (
+            "<tbody><tr><td rowspan=0>a</td><td>b</td></tr><tr><td>c</td></tr><tr><td>d</td></tr></tbody>\
+             <tbody><tr><td>e</td><td>f</td></tr></tbody>",
+            vec![vec!["a", "b"], vec!["", "c"], vec!["", "d"], vec!["e", "f"]],
         ),
         (
             "<tr><td colspan=0 rowspan=x>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr>",

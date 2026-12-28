@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt as _;
 use tokio::sync::Mutex;
 
 use super::setup::{DriveState, DriveStep};
@@ -605,6 +606,10 @@ pub(super) async fn on_command(
                 timeline,
             );
         }
+        Some(CallCommand::SetSpeakerVolume(percent)) => {
+            s.factory.set_adm_playout_gain(f32::from(percent) / 100.0);
+            timeline.record("speaker volume", format!("{percent} %"));
+        }
         Some(CallCommand::SelectOutput(choice)) => {
             if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
                 let applied = devices::select_output(&s.factory, &choice);
@@ -774,7 +779,10 @@ pub(super) async fn on_command(
                     }
                 }
             } else if direct && (s.same_peer.is_some() || s.glare_resend.is_some()) {
-                control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
+                // Off is off at once; the offer that says so waits for the running change.
+                s.camera_stop_untold = true;
+                s.local_video.stop_camera();
+                control.send(CallUpdate::Camera(false));
             } else if direct {
                 s.local_video.stop_camera();
                 match offer_same_peer(
@@ -1453,6 +1461,55 @@ pub(super) async fn on_command(
                 timeline,
             );
         }
+        Some(CallCommand::Merge {
+            callee,
+            replaces,
+            group_thread,
+        }) => {
+            let thread = group_thread.or_else(|| s.meeting_chat.clone());
+            let invitee = Invitee {
+                callee,
+                participant_id: uuid::Uuid::new_v4().to_string(),
+                replaces: Some(replaces),
+            };
+            let result = s
+                .remote
+                .signaling
+                .add_invitees(
+                    &s.remote.conversation,
+                    &s.remote.participant,
+                    &[invitee],
+                    thread.as_deref(),
+                    s.meeting_target.as_ref(),
+                    &s.links,
+                )
+                .await;
+            match result {
+                Ok(status) => {
+                    timeline.record("merge calls", format!("status {status}"));
+                    s.merge_pending = true;
+                }
+                Err(error) => {
+                    timeline.record("merge calls failed", error.to_string());
+                    control.send(CallUpdate::MergeResult { succeeded: false });
+                }
+            }
+        }
+        Some(CallCommand::BreakoutRooms(request)) => {
+            let Some(target) = s.meeting_target.clone() else {
+                control.send(CallUpdate::BreakoutRooms(Err(
+                    "Only a meeting has breakout rooms".to_owned(),
+                )));
+                return Ok(DriveStep::Next);
+            };
+            let session = inner.session.clone();
+            let updates = control.updates();
+            tokio::spawn(async move {
+                let rooms = breakout_rooms::run(&session, &target, &request).await;
+                let rooms = rooms.map_err(|error| error.to_string());
+                let _ = updates.send(CallUpdate::BreakoutRooms(rooms));
+            });
+        }
         Some(CallCommand::LoadMeetingOptions) => {
             let update = match &s.meeting_target {
                 Some(target) => meeting_options::fetch(&inner.session, target)
@@ -1646,8 +1703,9 @@ pub(super) async fn on_command(
             if cleared_switch {
                 s.switch_held = false;
             }
-            if !s.remote_set {
-                if !hold && (cleared_switch || s.hold_requested == Some(true)) {
+            // A hold asked for this early stays requested until the other side has answered.
+            if !s.remote_set && !hold {
+                if cleared_switch || s.hold_requested == Some(true) {
                     s.hold_requested = None;
                     mic_start::silence_sent_audio(s, live, control);
                     settle_direct_hold(s, control);
@@ -1776,12 +1834,8 @@ pub(super) async fn on_command(
             }
         }
         Some(CallCommand::EndMeeting) => {
-            silence_for_hold(
-                true,
-                s.muted,
-                live.audio.as_ref(),
-                s.software_audio.as_ref(),
-            );
+            silence_for_hold(true, true, live.audio.as_ref(), s.software_audio.as_ref());
+            control.command_done();
             stop_local_publish(
                 &mut s.local_video,
                 &s.remote,
@@ -1824,12 +1878,8 @@ pub(super) async fn hangup(
     state: &mut CallState,
 ) -> DriveStep {
     // The window closes now, so nobody may hear the user during the steps below.
-    silence_for_hold(
-        true,
-        s.muted,
-        live.audio.as_ref(),
-        s.software_audio.as_ref(),
-    );
+    silence_for_hold(true, true, live.audio.as_ref(), s.software_audio.as_ref());
+    control.command_done();
     // Stop publishing before leave so remotes do not keep a frozen camera tile.
     let control = &*control;
     leave_then(

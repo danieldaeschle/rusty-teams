@@ -35,14 +35,17 @@ common:
   copy_link: Kopírovať odkaz
   open_in: "Otvoriť v"
   open_in_app: "Otvoriť v počítačovej aplikácii"
+  open_in_this_app: "Otvoriť v tejto aplikácii"
   open_in_browser: "Otvoriť v prehliadači"
   preview: "Náhľad"
+  stop_preview: "Zastaviť ukážku"
   search: "Hľadať"
   unknown: "Neznáme"
 notice:
   generic_detail: "Vyskytla sa chyba: %{detail}"
   refused_org_no_sign_in: "Organizácia %{name} vyžaduje prihlásenie, ktoré Rusty Teams zatiaľ nedokáže zobraziť, preto je otvorená vaša domovská organizácia."
   refused_org: "Prihlásenie do organizácie %{name} sa nedokončilo, preto je otvorená vaša domovská organizácia. Ak to chcete skúsiť znova, prepnite sa opäť na %{name}."
+  personal_status_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: stav nebol zmenený"
   personal_reaction_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: reakcia nebola odoslaná"
   personal_delete_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: správa nebola odstránená"
   personal_reply_unavailable: "V osobnom Teams Free zatiaľ nie je dostupné: možno odosielať iba obyčajné chatové správy"
@@ -74,6 +77,7 @@ settings:
   files:
     office: "Súbory Word, PowerPoint a Excel vždy otvárať v"
     office_detail: "Platí pre toto zariadenie. Z ponuky súboru ho možno stále otvoriť inde."
+    this_app: "Táto aplikácia"
     desktop_app: "Počítačová aplikácia"
     browser: "Prehliadač"
   search:
@@ -89,12 +93,14 @@ settings:
     calendar_accounts: Kalendárové účty
     devices: Zariadenia
     agents: Agenti
-    mcp: MCP
+    mcp: "MCP a CLI"
     help: Pomocník
     about: O aplikácii
     agent_runs: "Spustenia agentov"
   devices:
     auto_gain: "Automaticky upravovať citlivosť mikrofónu"
+    headset_buttons: "Synchronizovať tlačidlá zariadenia"
+    headset_buttons_detail: "Tlačidlo stlmenia na USB náhlavnej súprave stlmí hovor. Vypnite, ak sa stav hovoru a súpravy líši"
     noise_suppression: "Potlačenie šumu"
     noise_suppression_detail: "Odstraňuje šum v pozadí zachytený mikrofónom"
     off_in_music_mode: "Vypnuté počas hudobného režimu"
@@ -257,6 +263,13 @@ settings:
     weekend_detail: Čo sa má zobraziť v časti Pracovný týždeň, keď dnešok nie je pracovným dňom
     weekend_next: Zobraziť nasledujúci týždeň
     weekend_this: Zobraziť tento týždeň
+    secondary_time_zone: "Iné časové pásmo"
+    secondary_time_zone_detail: "Zobrazí druhý stĺpec hodín vedľa miestneho času v zobrazení dňa a týždňa"
+    secondary_time_zone_none: "Žiadne"
+    show_secondary_time_zone: "Zobraziť v kalendári"
+    show_secondary_time_zone_detail: "Zobrazí druhé časové pásmo vedľa hodín v kalendári"
+    show_week_numbers: Zobraziť čísla týždňov
+    show_week_numbers_detail: "V mesačnom zobrazení a výbere dátumu, uložené v tomto zariadení"
     open_expanded: Otvárať podrobnosti schôdzky v úplnom zobrazení
     open_expanded_detail: Kliknutím na schôdzku sa preskočí malá karta
     work_hours_not_saved: Pracovný čas sa nepodarilo uložiť do poštovej schránky.
@@ -273,6 +286,8 @@ settings:
     os_sso: "Prihlásiť sa kontom systému Windows"
     os_sso_detail: "Vypnuté: Microsoft sa opýta, ktoré konto použiť. Platí od ďalšieho prihlásenia"
     open_in_background: Otvoriť aplikáciu na pozadí
+    teams_links: "Otvárať odkazy Teams v Rusty Teams"
+    teams_links_detail: "Odkazy na schôdze a chaty z iných aplikácií sa otvárajú tu. Po zapnutí sa otvoria nastavenia Windows, kde vyberiete Rusty Teams pre odkazy MSTEAMS"
     reopen_last_view: "Znovu otvoriť tam, kde ste skončili"
     reopen_last_view_detail: "Pri spustení aplikácie otvorí posledný chat, kanál alebo zobrazenie. Pri vypnutí sa otvorí Chat. Platí iba pre túto organizáciu."
     show_in_tray: Zobraziť ikonu v systémovej oblasti
@@ -350,6 +365,8 @@ settings:
     flash_taskbar: Pri prijatí upozornenia zabliká ikona na paneli úloh
     flash_taskbar_detail: "Pri nových správach, kým neotvoríte okno"
     play_sounds: Prehrávať zvuky pri upozorneniach
+    use_teams_sound: "Použiť zvuk Teams pre upozornenia"
+    use_teams_sound_detail: "Vypnuté: systém prehrá vlastný zvuk upozornenia pre pracovnú plochu"
     urgent_sounds: Prehrávať zvuky pri naliehavých upozorneniach a upozorneniach od prioritných kontaktov
     call_sounds: "Prehrávať zvuky pri prichádzajúcich hovoroch, žiadostiach o pripojenie a začiatku schôdzok"
     busy_sounds: "Prehrávať zvuky, keď mám stav Zaneprázdnený alebo som na schôdzke"
@@ -380,6 +397,9 @@ settings:
   appearance:
     app_bar_auto_collapse: "Automaticky zbaliť panel aplikácií"
     app_bar_auto_collapse_detail: "Panel aplikácií sa po výbere aplikácie zbalí. Otvorí ho tlačidlo ponuky vľavo hore."
+    settings_file_read_only: "Súbor nastavení %{path} je len na čítanie; zmeny platia do reštartu."
+    settings_file_invalid: "Neplatné v %{path}, preto platí predvolená hodnota: %{keys}"
+    settings_file_unreadable: "%{path} sa nedá prečítať. Kým sa súbor neopraví, platia posledné nastavenia."
     color_scheme: Farebná schéma
     color_scheme_detail: Farby používané v aplikácii Rusty Teams
     color_scheme_detail_custom: "Farby používané v aplikácii Rusty Teams. Vlastné schémy pridáte ako súbory .toml v %{path}"
@@ -506,21 +526,37 @@ settings:
     no_chat: "Nie je viditeľný žiadny chat"
     none: "Žiadne"
     not_installed: "Nenainštalované"
-    note_direct: "Agenti vidia iba to, čo je tu povolené. Bez kontroly odosielajú správy vo vašom mene."
-    note_review: "Agenti vidia iba to, čo je tu povolené. Nikdy neodosielajú správy sami – odosielate ich vy."
-    off: "Vypnuté – agenti nemajú prístup k aplikácii Rusty Teams"
+    note_direct: "Agenti a príkaz „teams“ vidia iba to, čo je tu povolené. Bez kontroly odosielajú správy vo vašom mene."
+    note_review: "Agenti a príkaz „teams“ vidia iba to, čo je tu povolené. Nikdy neodosielajú správy sami – odosielate ich vy."
+    off: "Vypnuté – agenti a príkaz „teams“ nemajú prístup k aplikácii Rusty Teams"
     out_of_date: "Neaktuálne – aktualizovať"
     port: "Port"
     port_detail: "Pripojiť sa môže iba tento počítač"
+    port_detail_proxy: "Pripojiť sa môže tento počítač a váš proxy"
     port_in_use: "Port %{port} používa iný program. Vyberte iný port a potom pri každom agentovi znova kliknite na Inštalovať."
     port_invalid: "Zadajte port od 1 do 65535. Nič sa neuložilo."
+    proxy_host: "Hostiteľ reverzného proxy"
+    proxy_host_detail: "Voliteľné: presný názov hostiteľa vášho proxy, iba pre MCP. Ktokoľvek s tokenom potom môže zvonku používať všetko, čo je tu povolené"
+    proxy_host_invalid: "Zadajte jeden názov hostiteľa bez zástupných znakov, ciest alebo medzier. Nič sa neuložilo."
     removing: "Odstraňuje sa..."
+    organize: "Usporiadať môj zoznam chatov"
+    organize_detail: "Príkaz „teams“ môže pripnúť, stlmiť a skryť konverzácie, meniť sekcie, ukladať správy a čítať a písať vaše koncepty. Mení aj to, koho sledujete, a rýchlu voľbu. Nikto iný si to nevšimne"
+    manage: "Meniť skupinové chaty"
+    manage_detail: "Príkaz „teams“ môže začať chaty, premenovať skupinové chaty, pridávať a odstraňovať ľudí, pripínať správy a opúšťať chaty. Každú zmenu potvrdíte na karte v aplikácii"
+    status: "Nastavovať môj stav"
+    status_detail: "Príkaz „teams“ môže nastaviť váš stav, správu o stave a miesto práce. Každú zmenu potvrdíte na karte nad zoznamom chatov"
+    calls: "Hovory"
+    calls_detail: "Príkaz „teams“ môže čítať zoznam hovorov a prebiehajúci hovor, zavesiť a vypnúť mikrofón a kameru. Zapnúť ich nemôže. Do chatu zavolá len po vašom potvrdení"
+    runs: "Spustenia agentov"
+    runs_detail: "Príkaz „teams“ môže vypísať vašich agentov a ich spustenia v povolených chatoch, prečítať odpoveď spustenia a zastaviť ho. Spustiť žiadne nemôže"
+    app_settings: "Nastavenia aplikácie"
+    app_settings_detail: "Príkaz „teams“ môže čítať a meniť nastavenia tohto zariadenia, napríklad oznámenia, motív, jazyk, oblasť a kontrolu pravopisu. Môže tiež ukončiť aplikáciu a inštalovať aktualizácie. Nemôže meniť, čo je tu povolené"
     review: "Kontrola pred odoslaním"
     review_off: "Vypnuté: agenti okamžite odosielajú správy a reagujú vo vašom mene"
     review_on: "Karta nad poľom správy, poznámka pod správou. Rozhodujete vy"
-    running: "Agenti v tomto počítači môžu čítať aj zapisovať"
+    running: "Agenti a príkaz „teams“ v tomto počítači majú prístup k aplikácii Rusty Teams"
     selected: "Vybraté"
-    server: "Server MCP"
+    server: "Lokálny prístup"
     token: "Token"
     transcripts: "Prepisy schôdzok"
     transcripts_detail: "Prevedený hovorený text sa odosiela poskytovateľovi agenta"
@@ -598,6 +634,8 @@ quit:
   always_ask: Pred ukončením sa vždy opýtať
   hang_up_and_quit: Ukončiť hovor a aplikáciu
 tray:
+  upcoming_events: "Nadchádzajúce udalosti"
+  all_events: "Všetky udalosti"
   up_next: "Nasleduje"
   now: "Teraz"
   back_to_meeting: Späť na schôdzu
@@ -641,6 +679,7 @@ notify:
   agent_failed: "Agent %{agent} zlyhal: %{action} pre používateľa %{sender}"
   agent_finished: "Agent %{agent} dokončil: %{action} pre používateľa %{sender}"
   auto_start_failed: "Automatické spúšťanie sa nepodarilo zmeniť: %{error}"
+  teams_links_failed: "Odkazy Teams sa nepodarilo nastaviť: %{error}"
   sent_picture: "Odoslal obrázok"
   ends_current_call: "Prijatím sa ukončí aktuálny hovor"
 install:
@@ -684,7 +723,9 @@ install:
   update_failed: "Kontrola aktualizácií zlyhala: %{detail}"
   download_failed: "Sťahovanie aktualizácie zlyhalo: %{detail}"
 calls:
+  camera_blocked_by_windows: "Systém Windows blokuje kameru pre počítačové aplikácie. Povoľte ju v Nastaveniach Windowsu v časti Ochrana osobných údajov a zabezpečenie > Kamera."
   notice:
+    card_outdated: "Táto karta je neaktuálna. Nič sa nevykonalo."
     not_connected: Zatiaľ nie ste pripojení k Teams
     already_in_call: "Už ste v hovore"
     call_elsewhere: "Už ste v hovore v inej organizácii"
@@ -698,6 +739,7 @@ calls:
     delete_read_only: V režime iba na čítanie nemožno odstraňovať schôdzky.
     no_meeting_chat: Chat tejto schôdzky nie je dostupný
     invite_failed: Túto osobu sa nepodarilo pridať
+    merge_failed: "Hovory sa nepodarilo zlúčiť. Skúste to znova."
     no_peer: Tento hovor nemožno rozšíriť
     missed: Zmeškaný hovor
     not_found: Schôdzku sa nepodarilo nájsť
@@ -805,6 +847,46 @@ calls:
     list_view: "Zobrazenie zoznamu"
     minimize_preview: "Zmenšiť ukážku"
     expand_preview: "Zväčšiť ukážku"
+  breakout:
+    action_failed: "Nepodarilo sa to."
+    add: "Pridať miestnosť"
+    announce: "Vykonať oznámenie"
+    assign_few: "Automaticky priradiť %{count} ľudí do každej miestnosti"
+    assign_manually: "Manuálne priradiť ľudí do miestností"
+    assign_many: "Automaticky priradiť %{count} ľudí do každej miestnosti"
+    assign_one: "Automaticky priradiť %{count} osobu do každej miestnosti"
+    assign_range: "Automaticky priradiť %{min} - %{max} ľudí do každej miestnosti"
+    choose_own: "Umožnite ľuďom vybrať si vlastné miestnosti"
+    choose_room: "Vyberte miestnosť"
+    close: "Zavrieť"
+    close_all: "Zavrieť miestnosti"
+    create: "Vytvoriť miestnosti"
+    creating: "Vytvárame vaše miestnosti..."
+    default_name: "Miestnosť %{number}"
+    delete: "Odstrániť"
+    delete_question: "Chcete odstrániť miestnosť %{name}?"
+    empty: "Táto miestnosť je prázdna"
+    how_many: "Koľko miestností potrebujete?"
+    intro: "Tu si môžete pozrieť miestnosti a nastaviť ich podľa svojich predstáv."
+    is_closed: "Zatvorená"
+    is_open: "Otvorená"
+    let_return: "Umožniť ľudom vrátiť sa na hlavnú schôdzu"
+    load_failed: "Momentálne nemôžeme načítať informácie o súkromných miestnostiach."
+    loading: "Načítavajú sa informácie o súkromnej miestnosti"
+    move_people: "Automaticky premiestňovať ľudí do miestností"
+    open: "Otvoriť"
+    open_all: "Otvoriť miestnosti"
+    remove_all: "Odstrániť miestnosti"
+    remove_detail: "Týmto sa odstránia všetky existujúce miestnosti."
+    remove_question: "Chcete odstrániť miestnosti?"
+    rename: "Premenovať"
+    settings: "Nastavenia miestností"
+    shuffle: "Náhodný výber"
+    time_limit: "Nastaviť časový limit"
+    time_limit_detail: "Po uplynutí času premiestnime všetkých späť na hlavnú schôdzu."
+    title: "Súkromné miestnosti"
+    tool: "Miestnosti"
+    unassigned: "Nepriradené"
   chrome:
     video_call: Videohovor
     audio_call: Zvukový hovor
@@ -844,7 +926,9 @@ calls:
     hand_position: "Ruka %{position}"
     reconnecting: Znova sa pripája...
     microphone: Mikrofón
-    speaker: Rečník
+    speaker: Reproduktor
+    mute_speaker: "Stlmiť reproduktor"
+    unmute_speaker: "Zrušiť stlmenie reproduktora"
     return_main: Vrátiť sa do hlavnej schôdzky
     breakout_room: Samostatná miestnosť
     on_hold: Podržané
@@ -880,7 +964,7 @@ calls:
     background: Pozadie
     camera: Kamera
     microphone: Mikrofón
-    speaker: Rečník
+    speaker: Reproduktor
     join_now: Pripojiť sa teraz
     choose_av: "Vyberte nastavenia videa a zvuku a potom sa pripojte"
     joined_one: "Pripojila sa 1 ďalšia osoba"
@@ -919,6 +1003,7 @@ calls:
     you_unavailable: "Nie ste k dispozícii"
     rooms_series_hint: "Dostupnosť platí pre prvú schôdzu. Miestnosť môže odmietnuť sériu bez dátumu ukončenia."
     rooms_not_booked: "Schôdza bola vytvorená, ale neuložila sa do žiadneho kalendára Outlook, takže miestnosti nemusia byť rezervované. %{url}"
+    options_not_set: "Nepodarilo sa nastaviť všetky možnosti schôdze. Otvorte schôdzu a skontrolujte ich."
     optional_people: "Voliteľní účastníci"
     add_optional: "Pridať voliteľného účastníka"
     reminder: "Pripomenutie"
@@ -1139,6 +1224,11 @@ calls:
     turn_off_effects: "Vypnúť efekty"
     turn_off_incoming: "Vypnúť prichádzajúce video"
     video: "Video"
+  alone:
+    title: "V tejto schôdzi ste zostali sami"
+    detail: "Ak neodpoviete, schôdzu automaticky opustíte o %{minutes} min."
+    detail_one: "Ak neodpoviete, schôdzu automaticky opustíte do minúty."
+    stay: "Zostať"
   hold:
     local_detail: "Používateľ %{name} vás nepočuje a vy nepočujete jeho."
     remote_detail: "Používateľ %{name} podržal hovor."
@@ -1158,6 +1248,7 @@ calls:
     bypass_lobby: "Kto môže obísť čakáreň"
     chat: "Chat schôdze"
     choice:
+      default: "Predvolené"
       everyone: "Všetci"
       in_meeting_only: "Iba počas schôdze"
       off: "Vypnuté"
@@ -1212,6 +1303,8 @@ calls:
     spotlight_all: "Zvýrazniť pre všetkých"
     stop_spotlight: "Zrušiť zvýraznenie"
     transfer_menu: "Prepojiť..."
+    merge_calls: "Zlúčiť hovory"
+    merging_calls: "Zlučujú sa hovory..."
     turn_on_incoming_video: "Zapnúť prichádzajúce video"
     unpin: "Odopnúť"
     whiteboard: "Tabuľa"
@@ -1351,6 +1444,7 @@ calendar:
     my_calendars: Moje kalendáre
     outlook_groups: Skupiny
     people_calendars: "Kalendáre ľudí"
+    other_calendars: "Iné kalendáre"
     show_this_only: "Zobraziť iba tento"
     hide_calendar: "Skryť tento kalendár"
     people_not_saved: "Zmena sa neuložila do vášho konta."
@@ -1380,6 +1474,20 @@ calendar:
     show_all: Zobraziť všetko
     show_fewer: Zobraziť menej
     series: Séria
+  filter:
+    all: "Všetko"
+    meetings: "Schôdze"
+    private: "Súkromné"
+    title: "Filtrovať"
+    appointments: "Plánované činnosti"
+    organizer: "Som organizátor"
+    attendee: "Som účastník"
+    canceled: "Zrušené"
+    categories: "Kategórie"
+    recurrence: "Opakovanie"
+    single: "Jednorazové"
+    privacy: "Súkromie"
+    not_private: "Nie súkromné"
   weekday:
     mon: Pondelok
     tue: Utorok
@@ -1421,6 +1529,7 @@ calendar:
     tentative_and_propose: "Predbežne prijať a navrhnúť nový čas"
     decline_and_propose: "Odmietnuť a navrhnúť nový čas"
     delete_title: "Odstrániť \"%{title}\"?"
+    cancel_meeting: "Zrušiť schôdzu"
     duplicate: "Duplikovať"
     err_read_only: "Režim iba na čítanie: schôdza nebola zmenená"
     err_failed: "Schôdzu sa nepodarilo zmeniť"
@@ -1457,6 +1566,8 @@ agents:
     empty: Zatiaľ neprebehlo žiadne spustenie agenta. Prejdite kurzorom na správu a kliknite na tlačidlo robota.
     running: Prebieha
     show: Zobraziť
+    cancel_follow_up: "Zrušiť pripomenutie"
+    follow_ups: "Pripomenutia"
   settings:
     note: "Agenti dostanú správu, jej odosielateľa a až 20 predchádzajúcich správ. Bez vášho súhlasu sa do Teams nič neodošle."
     on_this_computer: V TOMTO POČÍTAČI
@@ -1512,6 +1623,7 @@ agents:
     output: "Výstup"
     output_claude: "Claude stream-json – priebežné kroky"
     output_copilot: "Copilot JSON – priebežné kroky"
+    output_opencode: "OpenCode JSON"
     output_hint: "Obyčajný text zobrazuje iba čas a posledný riadok."
     output_text: "Obyčajný text – čas a posledný riadok"
     prompt: "Zadanie"
@@ -1639,6 +1751,8 @@ sidebar:
   mark_all_read: Označiť všetko ako prečítané
   collapse_all: Zbaliť všetky sekcie
   hidden_teams: Skryté tímy
+  shared_channel: "Zdieľaný kanál"
+  shared_with_other_orgs: "Tento kanál je zdieľaný s členmi z iných organizácií"
   see_all_channels: Zobraziť všetky kanály
   see_fewer_channels: Zobraziť menej kanálov
   loading_older: Načítavajú sa staršie chaty
@@ -1665,6 +1779,7 @@ sidebar:
   delete_section_title: "Odstrániť sekciu \"%{name}\"?"
   delete_section_detail: Chaty v nej sa presunú späť do sekcie Chaty.
   new_channel: Nový kanál
+  create_team: "Vytvoriť tím"
   join_team: "Pripojiť sa k tímu"
   new_message: Nová správa
   new_items: Nové položky
@@ -1943,6 +2058,12 @@ conversation:
     see_all_people: Zobraziť všetkých v tomto chate
     back: Späť
     pinned_post: Pripnutý príspevok
+  thread_pane:
+    threads: "Vlákna"
+    new: "Nové vlákno"
+    send_to: "Odoslať do: iba vlákno"
+    send_to_both: "Odoslať do: vlákno a chat"
+    close: "Zavrieť vlákno"
   header:
     back_to_channel: Späť na kanál
     conversation: Konverzácia
@@ -2037,6 +2158,7 @@ conversation:
   beginning: "Toto je začiatok konverzácie"
   no_posts: "V tomto kanáli zatiaľ nie sú žiadne príspevky"
 proposal:
+  no_urgent: "V tomto chate nie je možné posielať naliehavé správy"
   send_and_allow: Odoslať a povoliť na
   pill_unreact: "odstrániť %{emoji}"
   pill_delete: "odstrániť túto správu"
@@ -2054,7 +2176,12 @@ proposal:
   return_to_posts: Ak chcete upraviť tento koncept, vráťte sa k príspevkom v kanáli.
   composer_busy: Pred úpravou tohto konceptu dokončite alebo vymažte aktuálny koncept.
   proposes_post: "Agent %{agent} navrhuje príspevok"
+  proposes_forward: "%{agent} navrhuje preposlať správu"
   proposes_reply: "Agent %{agent} navrhuje odpoveď"
+  proposes_messages: "%{agent} navrhuje %{count} správ"
+  batch_held_typing: "Pozdržané (%{count}), pretože %{name} píše"
+  batch_held_reply: "Pozdržané (%{count}), pretože prišla nová správa"
+  batch_held_access: "Pozdržané (%{count}), pretože prístup na zápis skončil"
   outdated: "Odpoveď agenta %{agent} je neaktuálna – odpovedali ste o %{time}"
   could_not_send: "Nepodarilo sa odoslať – %{reason}"
   read_only: "režim iba na čítanie"
@@ -2070,6 +2197,13 @@ proposal:
   revision_unheard: "%{agent} nie je pripojený: %{feedback}"
   write_myself: "Napísať sám"
 composer:
+  voice:
+    record: "Nahrať hlasovú správu"
+    send: "Odoslať hlasovú správu"
+    sending: "Odosiela sa hlasová správa"
+    discard: "Zahodiť nahrávku"
+    not_recorded: "Nahrávanie zlyhalo: %{detail}"
+    not_sent: "Hlasová správa nebola odoslaná: %{detail}"
   emoji_gifs_stickers: "Emoji, GIF-y a nálepky"
   placeholder: Napíšte správu
   message_to: "Správa pre %{name}"
@@ -2181,6 +2315,7 @@ composer:
     style_heading_3: "Nadpis 3"
   mention:
     add_someone: "Pridať niekoho do chatu"
+    share_contact: "Zdieľať kontaktné údaje osoby"
     channel: "Kanál"
     everyone: "Upozorniť všetkých v chate"
     not_in_chat: "Nie je v tomto chate"
@@ -2231,12 +2366,10 @@ composer:
     bad_time: "Zadajte čas v tvare 14:30."
     blocked_blank: "Zatiaľ nie je čo naplánovať"
     blocked_editing: "Počas úprav nemožno naplánovať odoslanie"
-    blocked_files: "Správy s obrázkami alebo súbormi zatiaľ nemožno naplánovať"
+    blocked_upload: "Jeden zo súborov ešte nie je nahratý"
     blocked_new_chat: "Zatiaľ nie je dostupné v novom chate"
     blocked_notes: "Nie je dostupné v poznámkach"
     blocked_read_only: "Režim iba na čítanie"
-    blocked_replies: "Odpovede zatiaľ nemožno naplánovať"
-    blocked_reply: "Ak chcete naplánovať odpoveď, otvorte konverzáciu"
     confirm: "Naplánovať"
     custom: "Vlastné..."
     send: "Naplánovať odoslanie"
@@ -2281,6 +2414,7 @@ composer:
     delete_column: "Odstrániť stĺpec"
     delete_table: "Odstrániť tabuľku"
   code_plain_text: "Obyčajný text"
+  code_auto_detect_language: "Automaticky zistiť jazyk"
 fun_picker:
   popular: Obľúbené
   recent: Nedávno použité
@@ -2457,6 +2591,7 @@ state:
     count_one: "%{count} odpoveď"
     count_other: "%{count} odpovedí"
     last_reply: "Posledná odpoveď %{time}"
+    replied_in_thread: "Odpoveď vo vlákne:"
     from_one: "%{count} odpoveď od používateľov %{people}"
     from_other: "%{count} odpovedí od používateľov %{people}"
     two: "%{first} a %{second}"
@@ -2529,6 +2664,8 @@ state:
     now_available: "Teraz dostupný"
     now_offline: "Teraz offline"
     following: "Teraz sledujete stav prítomnosti používateľa %{name}"
+    follow_limit: "Môžete sledovať najviac %{count} ľudí."
+    unfollow_failed: "Používateľa %{name} stále sledujete, vypnutie zlyhalo. Skúste to znova."
     unfollowing: "Už nesledujete stav prítomnosti používateľa %{name}"
     out_of_office: "Mimo kancelárie"
     in_call: "Práve telefonuje"
@@ -2706,6 +2843,10 @@ activity:
   replied_to_message: "Používatelia %{names} odpovedali na správu"
   replied_to_post: "Používatelia %{names} odpovedali na váš príspevok"
   voicemail_from: "Hlasová správa od používateľa %{actor}"
+share_contact:
+  info: "Osoba nebude @spomenutá ani upozornená"
+  share: "Zdieľať"
+  title: "Zdieľať kontaktné údaje osoby v správe"
 add_people:
   all_history: "Zahrnúť celú históriu chatu"
   no_history: "Nezahŕňať históriu chatu"
@@ -2749,6 +2890,21 @@ card:
   more_actions: "Ďalšie akcie"
   not_supported: "V tejto aplikácii nie je podporované"
   add_app_unavailable: "Pridávanie aplikácií nie je podporované"
+team_dialog:
+  creating: "Vytvára sa tím..."
+  title: "Vytvoriť tím"
+  name: "Názov tímu"
+  name_placeholder: "Pomenujte svoj tím"
+  kind: "Aký tím to bude?"
+  private: "Súkromný: na pripojenie je potrebné povolenie"
+  public: "Verejný: pripojiť sa môže ktokoľvek v organizácii"
+  name_length: "Názov tímu môže mať najviac 256 znakov."
+  name_link: "Odkazy v názve tímu nie sú povolené"
+  failed: "Pri vytváraní tímu sa vyskytol problém. Skúste to znova."
+  not_allowed: "Nemáte povolenie na vytvorenie tímu"
+  name_refused: "Tím sa so zvoleným názvom nepodarilo vytvoriť. Skúste iný názov."
+  limit_reached: "Tím nebol vytvorený, pretože ste už dosiahli povolený počet tímov."
+  created_soon: "Tím %{team} bol vytvorený. Čoskoro sa zobrazí v zozname."
 channel_dialog:
   channel_name: "Názov kanála"
   choose_type: "Vyberte typ kanála"
@@ -2796,6 +2952,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Otvoriť v novom okne"
   new_window_thread: "Otvoriť konverzáciu v novom okne"
+  not_sent: "Najprv odošlite alebo odstráňte súbor, hlasovú správu, úpravu alebo odpoveď v tomto okne."
   pop_in: "Vrátiť chat do hlavného okna"
   pop_out: "Otvoriť chat v samostatnom okne"
 emoji_popup:
@@ -2846,7 +3003,12 @@ meeting_proposal:
 members:
   add_people: "Pridať ľudí"
   people_count: "Ľudia (%{count})"
+  participants: "Účastníci"
+  participants_count: "Účastníci (%{count})"
+  agents_count: "Agenti (%{count})"
+  agent: "Agent"
   remove_detail: "Naďalej budú mať prístup k histórii chatu."
+  remove_agent_detail: "Aplikácia agenta sa z tohto chatu odstráni."
   remove_from_chat: "Odstrániť z chatu"
   remove_title: "Odstrániť používateľa %{name} z konverzácie?"
   view_and_add: "Zobraziť a pridať účastníkov"
@@ -2965,6 +3127,14 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
+  folder_archive_download: "Stiahnuť priečinok (ZIP)"
+  folder_archive_destination: "Vyberte priečinok pre ZIP (%{count} súborov, %{size})"
+  folder_archive_busy: "Archív priečinka sa už pripravuje alebo sťahuje."
+  folder_archive_unsupported: "Sťahovanie priečinkov nie je v tejto organizácii dostupné. Otvorte priečinok v SharePointe a stiahnite ho tam."
+  folder_archive_limit: "Tento priečinok nemožno bezpečne archivovať. Limit: 500 položiek, 3 GiB; nepodporované názvy sa odmietajú."
+  folder_archive_cancelled: "Sťahovanie priečinka bolo zrušené alebo sa zmenil kontext."
+  folder_archive_failed: "ZIP sa nepodarilo dokončiť. Archív nebol publikovaný."
+  folder_archive_timeout: "Časový limit pre ZIP uplynul."
   bulk_delete_body: "Vybrané súbory sa presunú do koša. Operácia sa zastaví pri prvej chybe."
   bulk_delete_result: "Odstránených %{count} z %{total} vybraných súborov."
   bulk_delete_cancelled: "Zastavené pred odoslaním ďalšej požiadavky na odstránenie."
@@ -2982,6 +3152,11 @@ shared_tab:
   refresh: "Obnoviť priečinok"
   sort_ascending: "Vzostupne"
   sort_descending: "Zostupne"
+  upload_conflict_title: "%{name} už existuje"
+  upload_conflict_body: "V tomto priečinku už existuje súbor s týmto názvom. Chcete ho nahradiť alebo nahrať kópiu?"
+  upload_conflict_folder_body: "V tomto priečinku už existuje priečinok s názvom \"%{name}\". Chcete nahrať kópiu pod iným názvom?"
+  replace: "Nahradiť"
+  upload_a_copy: "Nahrať kópiu"
   change_running: "Stále prebieha iná zmena. Skúste to znova o chvíľu."
   rename: "Premenovať"
   delete_title: "Odstrániť „%{name}“?"
@@ -3011,6 +3186,19 @@ shared_tab:
   open_sharepoint: "Otvoriť v SharePointe ↗"
   saved: "Uložené"
   size: "Veľkosť"
+  move_to: "Presunúť do"
+  copy_to: "Kopírovať do"
+  move_title: "Presunúť %{name} do"
+  copy_title: "Kopírovať %{name} do"
+  move_here: "Presunúť sem"
+  copy_here: "Kopírovať sem"
+  move_same_library: "Presúvať sa dá len v rámci tej istej knižnice. Súbory radšej skopírujte."
+  transfer_empty: "Žiadne podpriečinky"
+  other_channels: "Kanály"
+  moved_count: "Presunuté: %{count}"
+  copied_count: "Skopírované: %{count}"
+  transfer_partial: "Hotovo: %{succeeded}, zlyhalo: %{failed}. %{reason}"
+  transfer_items: "Položky: %{count}"
 switcher:
   created_by: "Autor: %{author}"
   find_in_this_channel: "Hľadať v tomto kanáli"
@@ -3115,6 +3303,10 @@ agent_run:
   wakes_up: "Prebudí sa o %{time} – %{reason}"
   revision_requested: "Požadované zmeny – %{feedback}"
   woke_up: "Prebudil sa – %{reason}"
+  follows_up: "Pripomenie o %{time}, ak nikto neodpovie"
+  followed_up: "Pripomenuté - nikto neodpovedal"
+  follow_up_replied: "Pripomenutie zrušené - niekto odpovedal"
+  follow_up_unreadable: "Pripomenutie zrušené - chat nečitateľný"
   age_now: "teraz"
   age_minutes: "%{n} min"
   age_hours: "%{n} h"
@@ -3131,7 +3323,9 @@ agent_api:
   not_valid: "%{path} nie je platná cesta: %{message}"
   cannot_start_server: "nemožno spustiť server MCP na porte %{port}: %{error}"
   could_not_update: "Nepodarilo sa aktualizovať %{target}: %{error}"
+  proposes_change: "%{agent} navrhuje: %{action}"
   proposes_meeting: "Agent %{agent} navrhuje schôdzu: %{subject}"
+  proposes_new_chat: "%{agent} pripravil nový chat s %{people}"
   meetings_off: "Organizovanie schôdzí je vypnuté – %{subject} nebolo vytvorené"
   could_not_create: "Nepodarilo sa vytvoriť %{subject}: %{reason}"
   proposes_reply: "Agent %{agent} navrhuje odpoveď"
@@ -3143,6 +3337,8 @@ agent_api:
   reaction_to: "%{glyph} k správe: %{excerpt}"
   not_in_contacts: "%{name} (nie je vo vašich kontaktoch)"
 errors:
+  app:
+    runs_without_window: "Rusty Teams beží na tomto počítači bez okna. Najprv ho ukončite (teams app quit) a potom znova spustite."
   gifs_disabled: "GIF-y sú organizáciou zakázané"
   core:
     cannot_write: "nemožno zapísať súbor: %{error}"
@@ -3158,6 +3354,7 @@ errors:
     picture_too_big_to_shrink: "obrázok sa nedá dostatočne zmenšiť"
     posted_without_banner: "odoslané bez banneru"
     stale_older_link: "odkaz na staršiu históriu chatu už nie je použiteľný"
+    no_agent_entitlement: "tento agent nemá v chate žiadnu aplikáciu na odstránenie"
   chatsvc:
     unexpected_answer: "neočakávaná odpoveď služby: %{error}"
     stale_link: "odkaz na staršiu stránku už nie je použiteľný: %{error}"
@@ -3226,6 +3423,7 @@ errors:
     delivery_failed: "doručenie zlyhalo: %{error}"
     exited_with_code: "ukončené s kódom %{code}"
   browser:
+    no_window: "toto spustenie neotvára okno na prihlásenie. Spustite Rusty Teams raz s oknom"
     no_browser: "na adrese %{endpoint} nie je dostupný prehliadač"
     chrome_not_found: "Chrome sa nenašiel: %{error}"
     environment: "nemožno načítať prostredie Windows: %{error}"
@@ -3242,6 +3440,7 @@ errors:
 out_of_office:
   title: "Mimo kancelárie"
   turn_on: "Zapnúť automatické odpovede"
+  turn_off: "Vypnúť automatické odpovede"
   intro: "Nastavte správu, aby ostatní vedeli, že ste na dovolenke alebo nemôžete odpovedať. Váš stav mimo kancelárie sa bude synchronizovať aj s kalendárom Outlook."
   message_label: "Správa o neprítomnosti"
   message_info: "Vaša správa sa zobrazí, keď vás niekto kontaktuje v Teams alebo otvorí váš profil. Odošle sa aj ako automatická odpoveď v Outlooku."
@@ -3262,3 +3461,10 @@ out_of_office:
   saving: "Ukladá sa..."
   save_failed: "Nastavenia neprítomnosti sa nepodarilo uložiť"
   conflict: "Nastavenia neprítomnosti sa zmenili v Outlooku. Načítali sa najnovšie nastavenia."
+voice_note:
+  play: "Prehrať hlasovú správu"
+  pause: "Pozastaviť"
+  loading: "Načítava sa hlasová správa"
+  retry: "Skúsiť znova"
+  failed: "Hlasovú správu sa nedá prehrať"
+  position: "Pozícia v hlasovej správe"

@@ -5,6 +5,8 @@
 //! `X-Skypetoken` for chatsvc/CSA. SkypeToken and bearers stay in the page; Rust only sees
 //! status and JSON bodies (ADR 0031).
 
+use std::sync::LazyLock;
+
 use session::trusted_url::{HostRule, trusted_https_url};
 use session::{ApiResponse, App, Request, Session};
 
@@ -23,8 +25,10 @@ const PERSONAL_FETCH_HOSTS: &[HostRule] = &[
     HostRule::Exact("go.trouter.skype.com"),
 ];
 
-pub(super) const PERSONAL_COOKIE_FETCH: &str =
-    include_str!("../../assets/personal_cookie_fetch.js");
+pub(crate) static PERSONAL_COOKIE_FETCH: LazyLock<String> = LazyLock::new(|| {
+    include_str!("../../assets/personal_cookie_fetch.js")
+        .replace("__TOKEN_CACHE__", &session::TOKEN_CACHE_SCRIPT)
+});
 
 pub(crate) fn is_allowed_personal_fetch_url(url: &str) -> bool {
     session::trusted_url::may_carry_credentials(url)
@@ -55,7 +59,7 @@ impl MessageTransport for PersonalCookieTransport {
             .session
             .run_page_script(
                 App::Personal,
-                PERSONAL_COOKIE_FETCH,
+                &PERSONAL_COOKIE_FETCH,
                 &skype_fetch_args(&request),
                 request.method != session::Method::Get,
             )
@@ -76,6 +80,52 @@ mod tests {
         let args = skype_fetch_args(&request);
         assert_eq!(args["method"], json!("GET"));
         assert!(args["url"].as_str().unwrap().contains("/api/csa/"));
+    }
+
+    /// The page's token cache is sealed (#1897). The script finds the token and trades it.
+    #[test]
+    fn a_sealed_token_cache_is_opened_for_a_request() {
+        let script = format!(
+            r#"{page}
+            const token = (secret, host) => [secret, {{credentialType: 'AccessToken', tokenType: 'Bearer', secret,
+              homeAccountId: 'home-a', expiresOn: String(Date.now() / 1000 + 3600), target: `https://${{host}}/.default`}}];
+            const asked = [];
+            global.fetch = async (url, init) => {{
+              asked.push([url, init.headers.Authorization ?? null, init.headers['X-Skypetoken'] ?? null]);
+              return new Response(JSON.stringify(url.includes('/authz/') ? {{skypeToken: {{skypetoken: 'skype', expiresIn: 3600}}}} : {{}}));
+            }};
+            const args = {{url: 'https://teams.live.com/api/mt/beta/me', method: 'GET'}};
+            sealedPage([token('auth', 'auth.fl.teams.microsoft.com'), token('middle', 'mtsvc.fl.teams.microsoft.com')])
+              .then(async () => {{ {fetch} }})
+              .then((answer) => process.stdout.write(JSON.stringify([answer.status, asked])));"#,
+            page = include_str!("../../../session/tests/sealed_page.js"),
+            fetch = *PERSONAL_COOKIE_FETCH,
+        );
+        let output = std::process::Command::new("node")
+            .args(["-e", &script])
+            .output()
+            .expect("node runs the Teams Free page script");
+        let seen: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+        assert_eq!(
+            seen,
+            json!([
+                200,
+                [
+                    [
+                        "https://teams.live.com/api/auth/v2.0/authz/consumer",
+                        "Bearer auth",
+                        null
+                    ],
+                    [
+                        "https://teams.live.com/api/mt/beta/me",
+                        "Bearer middle",
+                        "skype"
+                    ]
+                ]
+            ]),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]

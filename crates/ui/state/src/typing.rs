@@ -153,24 +153,22 @@ pub struct OutgoingTyping {
 }
 
 impl OutgoingTyping {
-    /// `Some(true)` asks for a Typing signal, `Some(false)` for a ClearTyping.
-    pub fn on_text(&mut self, has_text: bool, now: Instant) -> Option<bool> {
+    /// Whether the others are told now that the user types.
+    pub fn on_text(&mut self, has_text: bool, now: Instant) -> bool {
         if !has_text {
-            return self.sent_at.take().map(|_| false);
+            self.reset();
+            return false;
         }
         let due = self
             .sent_at
             .is_none_or(|sent_at| now.duration_since(sent_at) >= SEND_INTERVAL);
-        due.then(|| {
+        if due {
             self.sent_at = Some(now);
-            true
-        })
+        }
+        due
     }
 
-    pub fn stop(&mut self) -> bool {
-        self.sent_at.take().is_some()
-    }
-
+    /// The next key press tells the others again.
     pub fn reset(&mut self) {
         self.sent_at = None;
     }
@@ -308,43 +306,27 @@ mod tests {
     fn outgoing_sends_at_most_every_twenty_seconds_while_typing() {
         let mut outgoing = OutgoingTyping::default();
         let start = Instant::now();
-        assert_eq!(outgoing.on_text(true, start), Some(true));
-        assert_eq!(
-            outgoing.on_text(true, start + Duration::from_secs(19)),
-            None
-        );
-        assert_eq!(
-            outgoing.on_text(true, start + Duration::from_secs(20)),
-            Some(true)
-        );
+        assert!(outgoing.on_text(true, start));
+        assert!(!outgoing.on_text(true, start + Duration::from_secs(19)));
+        assert!(outgoing.on_text(true, start + Duration::from_secs(20)));
     }
 
     #[test]
-    fn outgoing_clears_once_when_the_text_empties() {
+    fn outgoing_sends_nothing_for_an_empty_text_and_again_after_it() {
         let mut outgoing = OutgoingTyping::default();
         let start = Instant::now();
-        assert_eq!(outgoing.on_text(false, start), None);
-        outgoing.on_text(true, start);
-        assert_eq!(outgoing.on_text(false, start), Some(false));
-        assert_eq!(outgoing.on_text(false, start), None);
-        assert_eq!(outgoing.on_text(true, start), Some(true));
+        assert!(!outgoing.on_text(false, start));
+        assert!(outgoing.on_text(true, start));
+        assert!(!outgoing.on_text(false, start));
+        assert!(outgoing.on_text(true, start));
     }
 
     #[test]
-    fn outgoing_stop_reports_only_after_a_typing_was_sent() {
-        let mut outgoing = OutgoingTyping::default();
-        assert!(!outgoing.stop());
-        outgoing.on_text(true, Instant::now());
-        assert!(outgoing.stop());
-        assert!(!outgoing.stop());
-    }
-
-    #[test]
-    fn outgoing_reset_forgets_without_a_clear() {
+    fn outgoing_sends_again_after_a_reset() {
         let mut outgoing = OutgoingTyping::default();
         let start = Instant::now();
         outgoing.on_text(true, start);
         outgoing.reset();
-        assert_eq!(outgoing.on_text(false, start), None);
+        assert!(outgoing.on_text(true, start));
     }
 }

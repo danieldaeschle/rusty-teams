@@ -35,7 +35,7 @@ brew install --cask danieldaeschle/rusty-teams/rusty-teams
 curl -fsSL https://rusty-teams.app/install.sh | sh -s -- --nightly
 ```
 
-On Windows, run the installer from [Releases](https://github.com/danieldaeschle/rusty-teams/releases). Then sign in with your work account: nothing to register, so it works in company tenants too.
+On Windows, get the app from [Releases](https://github.com/danieldaeschle/rusty-teams/releases). `rusty-teams-<version>-windows-amd64-setup.exe` (`arm64` on ARM, in releases after 0.12.0) installs it without admin rights, and you can remove it again under Installed apps. The file without `-setup` is the app itself and runs without being installed. Then sign in with your work account: nothing to register, so it works in company tenants too.
 
 > [!NOTE]
 > The macOS app is not notarized yet ([#876](https://github.com/danieldaeschle/rusty-teams/issues/876)), so macOS blocks the first start. Allow it under System Settings > Privacy & Security > Open Anyway.
@@ -90,11 +90,13 @@ Expect dropped audio or video, failed joins and crashes. For an important call, 
 <details>
 <summary><b>Agents (MCP)</b></summary>
 
-- Local MCP server, off by default (Settings > MCP)
+- Local MCP server, off by default (Settings > MCP and CLI)
 - Choose which chats and channels agents can read, with their pictures and attached files. With write access, they can also send messages, edit or delete your messages, and add or remove your reactions.
 - You review each change by default. You can [skip review temporarily in one chat](docs/agent-actions.md#message-permissions).
 - One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor
 - Hand a message to a coding-agent CLI from the message toolbar
+- Read your chats in scripts with the [`teams` command](docs/command-line.md), under the same access rules
+- Keep theme, colours and zoom in a [settings file](docs/settings-file.md) with your dotfiles
 
 </details>
 
@@ -250,13 +252,13 @@ The SQLite cache migrates forward only. A newer build can raise its schema versi
 | `core` | Sync engine, draft model, people ranking, cards |
 | `store` | SQLite cache, migrations, search, image file cache |
 | `calling` | Native calls: Teams signaling, SDP translation, libwebrtc audio and video |
-| `mcp` | Local MCP server |
+| `mcp` | Local MCP server and the route of the `teams` command |
+| `command-line` | The `teams` command |
 | `graph` | Typed Microsoft Graph client with batching and paging |
 | `chatsvc` | Teams chat service: Trouter realtime, pins, folders, receipts |
 | `session` | `Transport` trait, CDP session, in-page fetch |
 | `webview` | Hidden WebView2 host (Windows only) |
 | `browser` | Chrome lifecycle and watchdog for the CDP transport |
-| `cli` | `teams-probe`, a read-only end-to-end check |
 
 </details>
 

@@ -6,6 +6,9 @@
 mod account_session;
 #[cfg(target_os = "macos")]
 mod app_menu;
+mod command_control;
+#[cfg(windows)]
+mod console_starter;
 #[cfg(test)]
 mod crate_layers;
 mod http_identity;
@@ -18,6 +21,8 @@ mod linux_browser;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
 mod loaded_orgs;
+#[cfg(any(target_os = "macos", test))]
+mod mac_open_browser;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
 mod quit;
@@ -50,7 +55,7 @@ use state::webview_sign_in;
 use state::{
     app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,
     connection_banner, data, demo, directory_stills, external_browser, join_teams, manage_team,
-    notice, org_actions, settings_section, sidebar_model,
+    notice, org_actions, saved_pictures, settings_section, sidebar_model,
 };
 #[cfg(test)]
 use state::{channel_files, chat_settings_actions, demo_profiles};
@@ -77,6 +82,7 @@ const WINDOW_MIN_WIDTH: f32 = 640.;
 const WINDOW_MIN_HEIGHT: f32 = 480.;
 const ENDPOINT_UNREGISTER_TIMEOUT: Duration = Duration::from_millis(800);
 const SINGLE_INSTANCE_NAME: &str = "rusty-teams";
+const NO_WINDOW_MARKER: &str = "no-window.lock";
 
 #[derive(Default)]
 struct Arguments {
@@ -87,6 +93,7 @@ struct Arguments {
     personal: bool,
     account: Option<String>,
     read_only: bool,
+    no_window: bool,
     database: Option<PathBuf>,
     endpoint: Option<String>,
     open_target: Option<OpenTarget>,
@@ -126,6 +133,7 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             }
             diagnostics::DEBUG_LOG_FLAG => {}
             "--read-only" => arguments.read_only = true,
+            "--no-window" => arguments.no_window = true,
             "--switcher" => {
                 arguments.switcher_query.get_or_insert_with(String::new);
             }
@@ -178,7 +186,9 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
                 input.next();
             }
             // Opened through the remote command, on a cold start too.
-            app_base::orgs::OPEN_LINK_FLAG => arguments.open_link = input.next(),
+            app_base::orgs::OPEN_LINK_FLAG | app_base::link_handler::HANDLED_LINK_FLAG => {
+                arguments.open_link = input.next()
+            }
             "--open-channel" => {
                 arguments.open_target = input
                     .next()
@@ -295,7 +305,16 @@ fn main() {
         }
         _ => {}
     }
-    let arguments = match parse_arguments(std::env::args().skip(1)) {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    if app_base::link_handler::is_tampered(&words) {
+        eprintln!("not a Teams link");
+        std::process::exit(2);
+    }
+    if command_line::is_command(&words) {
+        app_base::shell_console::attach();
+        std::process::exit(command_line::run(std::env::args_os()));
+    }
+    let arguments = match parse_arguments(words) {
         Ok(arguments) => arguments,
         Err(error) => {
             eprintln!("{error}");
@@ -354,6 +373,7 @@ fn main() {
         diagnostics::record(format!("data folder: {error}"));
     }
     store::report_slow_locks_to(|message| diagnostics::record(message));
+    gpui_kit::report_frames_to(diagnostics::note_frame);
     #[cfg(target_os = "linux")]
     app_base::linux_fonts::hide_system_color_emoji();
     #[cfg(target_os = "linux")]
@@ -372,8 +392,33 @@ fn main() {
             |launch| single_instance::claim(&name, relaunched, launch),
             single_instance::queue_command,
         );
+        let marker = data_path(NO_WINDOW_MARKER);
         if claimed == Claim::Forwarded {
+            if arguments.no_window {
+                eprintln!(
+                    "Rusty Teams is already running for this account; quit it first to start with --no-window"
+                );
+                std::process::exit(1);
+            }
+            if marker.is_file() {
+                app_desktop::message::show(&app_base::ui_locale::tr(
+                    "errors.app.runs_without_window",
+                ));
+                std::process::exit(1);
+            }
             return;
+        }
+        if arguments.no_window {
+            // The first start of an account has no folder yet.
+            let written = marker
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&marker, std::process::id().to_string()));
+            if let Err(error) = written {
+                log::warn!("no note about running without a window: {error}");
+            }
+        } else {
+            let _ = std::fs::remove_file(&marker);
         }
         sign_out_notice = sign_out::finish_pending(&account);
         // A browser of its own cannot sign in with the email the change is for.
@@ -392,6 +437,15 @@ fn main() {
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
+    #[cfg(windows)]
+    if !arguments.demo {
+        console_starter::keep_beside_app();
+        app_base::installed_app::keep_version();
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if arguments.no_window {
+        browser::open_no_windows();
+    }
     let mut session = AccountSession::open(account, &arguments);
     let store = session.store.clone();
     let stored_diag = store
@@ -430,7 +484,7 @@ fn main() {
     let browser_on_exit = browser.clone();
     let startup_zoom = appearance::load(&store).zoom;
     let platform = zoom::wrap(
-        gpui_kit::platform::current_platform(false),
+        gpui_kit::platform::current_platform(arguments.no_window),
         startup_zoom,
         ::store::account::process()
             .scoped(LINUX_APP_ID)
@@ -445,9 +499,11 @@ fn main() {
     // GPUI runs this callback outside an update, so `show`'s deferred work would wait
     // for the next unrelated update. A spawned task runs it in its own update.
     #[cfg(target_os = "macos")]
-    application.on_reopen(|cx| {
-        cx.spawn(async |cx| cx.update(main_window::show)).detach();
-    });
+    if !arguments.no_window {
+        application.on_reopen(|cx| {
+            cx.spawn(async |cx| cx.update(main_window::show)).detach();
+        });
+    }
 
     // A Teams link opened from another app (an `msteams:` link from Outlook or the Teams web
     // launcher) reaches the running app here, also on the launch it caused. It runs like a
@@ -476,6 +532,9 @@ fn main() {
             #[cfg(target_os = "macos")]
             let browser_on_quit = browser.clone();
             cx.on_app_quit(move |cx| {
+                if arguments.no_window {
+                    let _ = std::fs::remove_file(data_path(NO_WINDOW_MARKER));
+                }
                 // The process ends after this: a call report still waiting for its
                 // diagnostics or for the writer task is written now, or it is lost.
                 let states = loaded_orgs::handle(cx)
@@ -495,10 +554,21 @@ fn main() {
             })
             .detach();
             theme::load_fonts(cx);
-            active_appearance::install(&store, cx);
+            let use_settings_file = !mode.demo && arguments.database.is_none();
+            active_appearance::install_with_options(
+                &store,
+                (!mode.demo)
+                    .then(|| store::account::process().name())
+                    .flatten(),
+                use_settings_file,
+                cx,
+            );
             active_appearance::watch_theme_files(cx);
+            if use_settings_file {
+                active_appearance::watch_settings_file(store.clone(), cx);
+            }
             #[cfg(target_os = "linux")]
-            if !mode.demo {
+            if !mode.demo && !arguments.no_window {
                 active_appearance::show_app_icon_on_desktop(cx);
             }
             // Linux desktops round their windows; the frame here is drawn by the app.
@@ -508,7 +578,9 @@ fn main() {
             )));
             // Window buttons draw their glyphs at the icon theme's weight, read in the background.
             #[cfg(target_os = "linux")]
-            gpui_kit::component::preload_window_controls();
+            if !arguments.no_window {
+                gpui_kit::component::preload_window_controls();
+            }
             active_locale::install(&store, cx);
             theme::apply(cx);
             #[cfg(target_os = "macos")]
@@ -522,6 +594,10 @@ fn main() {
                 let mut state = AppState::new(store, mode);
                 state.start_on_channels = arguments.channels_tab;
                 events = session.connect(&mut state);
+                // The demo reads no saved pictures: its account folder may be a real one.
+                if !mode.demo {
+                    state.saved_pictures = saved_pictures::SavedPictures::of(&state.account);
+                }
                 state
             });
             // The home org's cache serves every org and window: the Teams stills are public.
@@ -541,6 +617,7 @@ fn main() {
             app_menu::install(state.clone(), cx);
             if mode.capabilities().mcp_agents {
                 agent_api::init(state.read(cx).store.clone(), arguments.demo, cx);
+                agent_api::follow_state(&state, cx);
                 agents::install(state.clone(), cx);
                 agent_direct::install(state.clone(), cx);
             }
@@ -555,53 +632,55 @@ fn main() {
             // The main window decides when to quit (see `main_window`): closing it into
             // the tray leaves the app running without windows.
             cx.set_quit_mode(QuitMode::Explicit);
-            // The command line only applies to the first window, not to one reopened from the tray.
-            let first_open = std::cell::Cell::new(Some((
-                arguments.open_target,
-                Startup {
-                    switcher_query: arguments.switcher_query,
-                    composer_text: arguments.composer_text,
-                    reply_to_last: arguments.reply_to_last,
-                    launched_by_autostart: arguments.autostart,
-                },
-            )));
-            main_window::install(
-                move |cx| {
-                    let (open_target, startup) = first_open.take().unwrap_or_default();
-                    let state = state.clone();
-                    let store = state.read(cx).store.clone();
-                    let options = main_window_options(&store, cx);
-                    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-                        cx.new(|cx| {
-                            window_placement::track_main_window(store, window, cx);
-                            loaded_orgs::MainRoot::new(open_target, startup, window, cx)
-                        })
-                    });
-                    match opened {
-                        Ok((handle, _)) => Some(handle.into()),
-                        Err(error) => {
-                            log::error!("failed to open the main window: {error}");
-                            None
+            if !arguments.no_window {
+                // The command line only applies to the first window, not to one reopened from the tray.
+                let first_open = std::cell::Cell::new(Some((
+                    arguments.open_target,
+                    Startup {
+                        switcher_query: arguments.switcher_query,
+                        composer_text: arguments.composer_text,
+                        reply_to_last: arguments.reply_to_last,
+                        launched_by_autostart: arguments.autostart,
+                    },
+                )));
+                main_window::install(
+                    move |cx| {
+                        let (open_target, startup) = first_open.take().unwrap_or_default();
+                        let state = state.clone();
+                        let store = state.read(cx).store.clone();
+                        let options = main_window_options(&store, cx);
+                        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+                            cx.new(|cx| {
+                                window_placement::track_main_window(store, window, cx);
+                                loaded_orgs::MainRoot::new(open_target, startup, window, cx)
+                            })
+                        });
+                        match opened {
+                            Ok((handle, _)) => Some(handle.into()),
+                            Err(error) => {
+                                log::error!("failed to open the main window: {error}");
+                                None
+                            }
                         }
+                    },
+                    cx,
+                )
+                .expect("failed to open window");
+                cx.on_window_closed(|cx, closed| {
+                    if main_window::note_closed(closed, cx) {
+                        cx.quit();
                     }
-                },
-                cx,
-            )
-            .expect("failed to open window");
-            cx.on_window_closed(|cx, closed| {
-                if main_window::note_closed(closed, cx) {
-                    cx.quit();
-                }
-            })
-            .detach();
+                })
+                .detach();
+            }
             #[cfg(target_os = "linux")]
-            if !arguments.demo {
+            if !arguments.demo && !arguments.no_window {
                 linux_install::start(cx);
             }
-            if !arguments.demo {
+            if !arguments.demo && !arguments.no_window {
                 linux_update::start(cx);
             }
-            if !arguments.autostart {
+            if !arguments.autostart && !arguments.no_window {
                 cx.activate(true);
             }
             cx.spawn(async move |cx| {
@@ -708,6 +787,8 @@ mod tests {
     fn a_meeting_link_as_the_argument_opens_it() {
         let link = "msteams:/l/meetup-join/19%3ameeting_a%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
         assert_eq!(parse(&[link]).unwrap().open_link.as_deref(), Some(link));
+        let handled = [app_base::link_handler::HANDLED_LINK_FLAG, link];
+        assert_eq!(parse(&handled).unwrap().open_link.as_deref(), Some(link));
     }
 
     #[test]
@@ -833,5 +914,8 @@ mod tests {
         assert!(arguments.demo && arguments.read_only && arguments.autostart);
         assert_eq!(arguments.remote_command, Some(RemoteCommand::EchoCall));
         assert!(parse(&[]).is_ok());
+
+        let headless = parse(&["--no-window"]).unwrap();
+        assert!(headless.no_window);
     }
 }

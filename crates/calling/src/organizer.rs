@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use crate::roster::{AttendeeLimits, MeetingRole};
 use crate::signaling::{Callee, MEETING_MESSAGE_ID, MeetingTarget};
+use crate::transfer::Replacement;
 use crate::trouter_events::{CallbackLinks, find_key};
 
 const SPOTLIGHT: &str = "spotlight";
@@ -279,6 +280,8 @@ pub fn attendee_state_body(
 pub struct Invitee {
     pub callee: Callee,
     pub participant_id: String,
+    /// The other call this person is taken out of when two calls are merged.
+    pub replaces: Option<Replacement>,
 }
 
 pub fn group_chat_for(thread_id: &str, meeting: bool) -> Value {
@@ -308,6 +311,9 @@ pub fn add_participants_body(
                 "displayName": invitee.callee.display_name,
                 "participantId": invitee.participant_id,
             });
+            if let Some(replaces) = &invitee.replaces {
+                person["replacementDetails"] = replaces.details();
+            }
             if meeting.is_some() {
                 person["invitationPreferences"] = json!({"requestedMeetingRoles": [PRESENTER]});
             }
@@ -320,7 +326,7 @@ pub fn add_participants_body(
         }
         None => json!({}),
     };
-    json!({
+    let mut body = json!({
         "disableUnmute": false,
         "participants": {"from": from, "to": to},
         "participantInvitationData": invitation_data,
@@ -331,7 +337,14 @@ pub fn add_participants_body(
             "addParticipantSuccess": callbacks.conversation("addParticipantSuccess"),
             "addParticipantFailure": callbacks.conversation("addParticipantFailure"),
         },
-    })
+    });
+    // Teams names the call to replace once: with the person, or for the whole request.
+    if invitees.iter().any(|invitee| invitee.replaces.is_some())
+        && let Some(fields) = body.as_object_mut()
+    {
+        fields.remove("replacementDetails");
+    }
+    body
 }
 
 #[cfg(test)]
@@ -493,6 +506,7 @@ mod tests {
                 display_name: "Ana".into(),
             },
             participant_id: "p-1".into(),
+            replaces: None,
         }];
         let body = add_participants_body(
             from(),
@@ -537,6 +551,7 @@ mod tests {
                 display_name: "Bo".into(),
             },
             participant_id: "p-2".into(),
+            replaces: None,
         }];
         let body = add_participants_body(
             from(),

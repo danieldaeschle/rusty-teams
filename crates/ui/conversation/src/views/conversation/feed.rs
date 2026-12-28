@@ -112,12 +112,46 @@ impl ConversationView {
     }
 
     pub(super) fn open_new_announcement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Teams has no announcements in a Threads channel.
+        if self.chat_composer(cx) {
+            return;
+        }
         self.mark_new_post_open(cx);
         self.composer
             .update(cx, |composer, cx| composer.begin_announcement(window, cx));
     }
 
+    /// A Threads channel has no post card: its composer is the chat composer, with a subject line
+    /// under the format bar, and no announcement.
+    pub(super) fn chat_composer(&self, cx: &App) -> bool {
+        self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads
+    }
+
+    /// Gives the composer its subject line in a Threads channel and takes it away elsewhere.
+    pub(super) fn sync_chat_subject(&mut self, cx: &mut Context<Self>) {
+        let chat = self.chat_composer(cx);
+        let subject = chat.then(|| self.subject.clone());
+        self.composer.update(cx, |composer, cx| {
+            if chat {
+                // A card that was open when the channel became a Threads channel goes away.
+                composer.set_post_layout(None, cx);
+            }
+            composer.set_chat_subject(subject, cx)
+        });
+        if chat && self.new_post_open {
+            self.new_post_open = false;
+        }
+    }
+
     fn mark_new_post_open(&mut self, cx: &mut Context<Self>) {
+        if self.chat_composer(cx) {
+            // No card to open: a post layout left by a draft would turn it into one.
+            self.composer
+                .update(cx, |composer, cx| composer.set_post_layout(None, cx));
+            self.sync_chat_subject(cx);
+            cx.notify();
+            return;
+        }
         self.new_post_open = true;
         let subject = self.subject.clone();
         self.composer.update(cx, |composer, cx| {
@@ -188,9 +222,11 @@ impl ConversationView {
             InputEvent::PressEnter { .. } => self
                 .composer
                 .update(cx, |composer, cx| composer.focus(window, cx)),
-            InputEvent::Change => self
-                .composer
-                .update(cx, |composer, cx| composer.schedule_draft_save(cx)),
+            InputEvent::Change => self.composer.update(cx, |composer, cx| {
+                #[cfg(target_os = "macos")]
+                composer.apply_macos_subject_typing_aid(window, cx);
+                composer.schedule_draft_save(cx);
+            }),
             _ => {}
         }
     }
@@ -264,11 +300,19 @@ impl ConversationView {
     ) {
         if self.channel_kind(cx) == ChannelKind::Threads {
             self.open_thread(root_id, window, cx);
-            if let Some(quote) = quote {
-                let added = self
-                    .composer
-                    .update(cx, |composer, cx| composer.add_reply(quote, cx));
-                self.note_added_reply(added, cx);
+            // The quote belongs to the thread, so it goes in the composer of the pane.
+            if let Some(quote) = quote
+                && let Some(pane) = self.thread_pane.as_ref().map(|pane| pane.view.clone())
+            {
+                pane.update(cx, |pane, cx| {
+                    let added = pane.composer.update(cx, |composer, cx| {
+                        if composer.is_editing() {
+                            composer.cancel_edit(window, cx);
+                        }
+                        composer.add_reply(quote, cx)
+                    });
+                    pane.note_added_reply(added, cx);
+                });
             }
             return;
         }
@@ -316,6 +360,17 @@ impl ConversationView {
             self.kept_replies.insert(key, editor);
         }
         self.remeasure_post(root_id, cx);
+    }
+
+    /// After its reply is on its way. The user may have opened another post meanwhile, and what they
+    /// wrote since then stays.
+    pub(super) fn end_reply_editor(&mut self, composer: &Entity<Composer>, cx: &mut Context<Self>) {
+        if self.reply_composer() == Some(composer) {
+            self.close_reply_editor(cx);
+        } else if composer.read(cx).is_empty(cx) {
+            self.kept_replies
+                .retain(|_, editor| editor.composer != *composer);
+        }
     }
 
     /// Unlike a reply the user closed, this one shows again with its channel's posts.
@@ -377,13 +432,25 @@ impl ConversationView {
                 self.close_reply_editor(cx);
                 self.send_in_thread(root_id, (**outgoing).clone(), window, cx);
             }
-            ComposerEvent::Typing(active) => {
+            ComposerEvent::Typing => {
                 let root_id = self.reply_root().cloned();
-                self.send_typing_in(root_id, *active, cx);
+                self.send_typing_in(root_id, cx);
             }
             ComposerEvent::Edited => self.keep_reply_editor_in_view(window, cx),
-            ComposerEvent::Schedule { .. }
-            | ComposerEvent::EditLast
+            ComposerEvent::Schedule { outgoing, send_at } => {
+                let Some(root_id) = self.reply_root().cloned() else {
+                    return;
+                };
+                self.schedule_in_thread(
+                    root_id,
+                    (**outgoing).clone(),
+                    *send_at,
+                    composer.clone(),
+                    window,
+                    cx,
+                );
+            }
+            ComposerEvent::EditLast
             | ComposerEvent::FocusMessages
             | ComposerEvent::ClosePost
             | ComposerEvent::RestorePost(_) => {}
@@ -394,10 +461,7 @@ impl ConversationView {
         let Some(composer) = self.reply_composer().cloned() else {
             return;
         };
-        if composer.update(cx, |composer, _| composer.stop_typing()) {
-            let root_id = self.reply_root().cloned();
-            self.send_typing_in(root_id, false, cx);
-        }
+        composer.update(cx, |composer, _| composer.stop_typing());
     }
 
     pub(super) fn show_main_composer(&mut self, cx: &mut Context<Self>) {
@@ -417,6 +481,16 @@ impl ConversationView {
         let proposal_card = self
             .render_proposal_card(false, window, cx)
             .map(|card| div().w_full().pt(px(FEED_CARD_TOP)).child(card));
+        if self.chat_composer(cx) {
+            return Some(
+                v_flex()
+                    .w_full()
+                    .flex_none()
+                    .children(proposal_card)
+                    .child(div().w_full().pt(px(12.)).child(self.composer.clone()))
+                    .into_any_element(),
+            );
+        }
         if !self.new_post_open {
             let view = cx.entity().downgrade();
             let announce_view = view.clone();
@@ -486,8 +560,16 @@ impl ConversationView {
             self.close_reply_editor(cx);
             return true;
         }
+        if self.in_pane {
+            cx.emit(super::thread_pane::PaneEvent::Close);
+            return true;
+        }
         if self.new_post_open && self.in_feed() {
             self.cancel_new_post(window, cx);
+            return true;
+        }
+        if self.thread_pane.is_some() {
+            self.close_thread_pane(Some(window), cx);
             return true;
         }
         if matches!(
@@ -519,6 +601,80 @@ impl ConversationView {
         }
         current.mode = ViewMode::Thread(root_id);
         current.pending_reply_jump = None;
+        self.move_composer_soon(cx);
+    }
+
+    /// Takes the composer to the thread or feed on screen, so text typed for one place is never
+    /// sent to another. Each place gets its own draft back.
+    pub(super) fn move_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.draft_active {
+            return;
+        }
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let root = self.typing_root();
+        if self
+            .composer
+            .read(cx)
+            .is_in(&conversation_id, root.as_deref())
+        {
+            return;
+        }
+        self.leave_composer_place(&conversation_id, root.as_deref(), window, cx);
+        self.close_new_post(cx);
+        self.restore_subject(None, window, cx);
+        self.composer.update(cx, |composer, cx| {
+            composer.set_conversation_thread(&conversation_id, root.as_deref(), window, cx)
+        });
+        self.show_unfinished_post(cx);
+    }
+
+    /// An unfinished post must not hide behind the closed card.
+    pub(super) fn show_unfinished_post(&mut self, cx: &mut Context<Self>) {
+        if self.in_feed() && self.composer.read(cx).has_live_content(cx) {
+            self.mark_new_post_open(cx);
+        }
+    }
+
+    /// Saves the draft of the place the box is leaving. The subject belongs to that draft, also
+    /// when Escape closed the card, so this runs before the subject is cleared.
+    pub(super) fn leave_composer_place(
+        &mut self,
+        next_conversation_id: &str,
+        next_thread_root: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Back can leave a channel before the event that shows its post draft arrives.
+        let restored = self
+            .composer
+            .update(cx, |composer, _| composer.take_restored_subject());
+        if let Some(subject) = &restored {
+            self.restore_subject(subject.as_deref(), window, cx);
+        }
+        let is_post = restored.is_some() || self.has_subject(cx);
+        let subject = is_post.then(|| self.subject.clone());
+        self.composer.update(cx, |composer, cx| {
+            if subject.is_some() {
+                composer.set_post_layout(subject, cx);
+            }
+            composer.leave_conversation(next_conversation_id, next_thread_root, cx)
+        });
+    }
+
+    /// `move_composer` for callers without a window, such as a jump from a notification. It
+    /// runs before the next input event.
+    pub(super) fn move_composer_soon(&self, cx: &mut Context<Self>) {
+        let (view, window) = (cx.entity().downgrade(), self.window_handle);
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    view.update(cx, |this, cx| this.move_composer(window, cx))
+                        .ok();
+                })
+                .ok();
+        });
     }
 
     pub(super) fn enter_feed_mode(&mut self) -> bool {
@@ -546,15 +702,19 @@ impl ConversationView {
     ) {
         self.stop_typing(cx);
         self.stop_reply_typing(cx);
-        if self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads {
-            // The reply goes into the main composer: an edit still open there would take it.
+        if self.in_chat() || self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads {
+            // The thread opens beside the posts, in a view with a composer of its own. An edit
+            // still open in the channel composer must not be sent by mistake meanwhile.
             self.composer.update(cx, |composer, cx| {
                 if composer.is_editing() {
                     composer.cancel_edit(window, cx);
                 }
             });
+            self.open_thread_pane(root_id, false, window, cx);
+            return;
         }
         self.enter_thread_mode(root_id.clone(), cx);
+        self.move_composer(window, cx);
         self.reload_pending(cx);
         self.rebuild(true, cx);
         self.refresh_thread(root_id, cx);
@@ -564,6 +724,13 @@ impl ConversationView {
 
     /// Root post of the channel conversation on screen.
     pub fn open_thread_root(&self) -> Option<String> {
+        self.pane_root()
+            .map(str::to_owned)
+            .or_else(|| self.mode_thread_root())
+    }
+
+    /// The thread that fills the whole view, not the one in the pane.
+    pub(super) fn mode_thread_root(&self) -> Option<String> {
         match &self.current.as_ref()?.mode {
             ViewMode::Thread(root_id) => Some(root_id.clone()),
             ViewMode::Flat | ViewMode::ThreadList => None,
@@ -602,7 +769,16 @@ impl ConversationView {
             return;
         }
         if open.is_some() {
-            self.back_to_threads(cx);
+            if self.pane_root().is_some() {
+                // Going on to another thread keeps the pane's place; going back to the posts closes it.
+                if root_id.is_some() {
+                    self.leave_thread_pane(cx);
+                } else {
+                    self.close_thread_pane(Some(window), cx);
+                }
+            } else {
+                self.back_to_threads(cx);
+            }
         }
         // A thread opened offline may have only replies cached: any message of it will do.
         let Some(root_id) = root_id else { return };
@@ -615,6 +791,7 @@ impl ConversationView {
     pub(super) fn back_to_threads(&mut self, cx: &mut Context<Self>) {
         self.stop_typing(cx);
         let restored = self.enter_feed_mode();
+        self.move_composer_soon(cx);
         self.reload_pending(cx);
         self.rebuild(!restored, cx);
         self.return_to_reply_editor(cx);

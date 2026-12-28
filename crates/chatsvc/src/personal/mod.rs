@@ -10,6 +10,7 @@ pub mod chat;
 mod cookie_fetch;
 pub mod hosts;
 pub mod media;
+mod own_status;
 pub mod people;
 pub mod presence;
 mod protocol;
@@ -22,6 +23,7 @@ pub use chat::{
     native_messages_from_list, parse_conversations_page, post_html_message_with_properties,
     set_reaction, sync_token_from_updates, undelete_message, unset_reaction,
 };
+pub(crate) use cookie_fetch::PERSONAL_COOKIE_FETCH;
 pub use cookie_fetch::PersonalCookieTransport;
 pub use hosts::{
     CHATSVC_CONVERSATIONS, CHATSVC_THREADS, CSA_FOLDERS_URL, CSA_UPDATES, CSA_UPDATES_BASE,
@@ -30,8 +32,9 @@ pub use hosts::{
 };
 pub use media::{
     download_avatar, download_file, download_image, personal_avatar_url, personal_file_url,
-    personal_image_url, upload_image,
+    personal_image_url, upload_image, upload_voice,
 };
+pub use own_status::{own_status, presence_service, presence_service_with};
 pub use people::{PersonalPerson, search_people};
 pub use presence::{
     CONSUMER_CLIENT_TYPE, CONSUMER_CLIENT_TYPE_HEADER, PERSONAL_PRESENCE_URL, mri_for_user_id,

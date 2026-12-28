@@ -343,6 +343,10 @@ impl NativeHttp {
         } else {
             Some(self.token(session, scope, force_refresh).await?)
         };
+        // Withdrawn while it waited for the token: the page path says so.
+        if session.is_revoked() {
+            return None;
+        }
         if let Some(trace) = current() {
             trace.set_phase(Phase::Answer);
         }
@@ -378,7 +382,7 @@ impl NativeHttp {
         answers.into_iter().map(|(_, answer)| answer).collect()
     }
 
-    async fn token(
+    pub(crate) async fn token(
         &self,
         session: &Session,
         scope: &Scope,
