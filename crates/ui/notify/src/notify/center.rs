@@ -3038,6 +3038,7 @@ impl NotificationCenter {
                         origin_id,
                         attempt,
                         answered_message_id,
+                        is_channel,
                         sent_text,
                         cx,
                     );
@@ -3138,27 +3139,33 @@ impl NotificationCenter {
         let Some(toast) = self.stack.get(id) else {
             return;
         };
-        let (origin_id, attempt, message_id, text) = (
+        let (origin_id, attempt, message_id, is_channel, text) = (
             toast.reply_origin.unwrap_or(toast.id),
             toast.reply_attempt,
             toast.message_id.clone(),
+            matches!(toast.kind, ChatKind::Channel { .. }),
             toast.reply_text.clone(),
         );
-        self.finish_reply_for(id, origin_id, attempt, message_id, text, cx);
+        self.finish_reply_for(id, origin_id, attempt, message_id, is_channel, text, cx);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn finish_reply_for(
         &mut self,
         id: u64,
         origin_id: u64,
         attempt: u64,
         answered_message_id: String,
+        is_channel: bool,
         sent_text: String,
         cx: &mut Context<Self>,
     ) {
-        let cleared = self
-            .stack
-            .clear_failed_replies_matching(id, origin_id, &sent_text);
+        let cleared = self.stack.clear_failed_replies_matching(
+            id,
+            origin_id,
+            is_channel.then_some(answered_message_id.as_str()),
+            &sent_text,
+        );
         for cleared_id in &cleared {
             self.close_window(*cleared_id, cx);
         }
@@ -3171,7 +3178,6 @@ impl NotificationCenter {
             }
             return;
         };
-        let is_channel = matches!(toast.kind, ChatKind::Channel { .. });
         if toast.reply_attempt != attempt || (is_channel && toast.message_id != answered_message_id)
         {
             if !cleared.is_empty() {
@@ -4627,7 +4633,7 @@ mod tests {
                 assert_eq!(center.stack.visible().len(), 3);
 
                 // Attempt 3 succeeds: clears the matching "Same" recovery card, keeps "Other".
-                center.finish_reply_for(id, id, 3, "m1".into(), "Same".into(), cx);
+                center.finish_reply_for(id, id, 3, "m1".into(), true, "Same".into(), cx);
                 assert_eq!(center.stack.get(id).unwrap().reply, ReplyState::Sent);
                 let failed: Vec<_> = center
                     .stack
@@ -4638,20 +4644,34 @@ mod tests {
                     .collect();
                 assert_eq!(failed, ["Other"]);
 
-                // An independent recovery card with the same text (different origin) is preserved,
-                // while a recovery card from the same origin is cleared even if the original card
-                // was already removed.
-                let mut other_alert = demo_incoming().remove(0);
-                other_alert.conversation_id = "ch".into();
-                let independent = center
-                    .stack
-                    .push_unsent_reply(&other_alert, "Same".into(), now);
+                // A failed channel reply to post "m1" with the same origin and text is NOT cleared
+                // when "Same" succeeds for a different post "m2" on the reused card.
                 let mut same_origin = center.stack.get(id).unwrap().clone();
                 same_origin.reply_attempt = 4;
                 same_origin.reply_text = "Same".into();
                 center.stack.remove(id);
                 center.stack.keep_unsent_reply(same_origin, now);
-                center.finish_reply_for(id, id, 4, "m1".into(), "Same".into(), cx);
+                center.finish_reply_for(id, id, 4, "m2".into(), true, "Same".into(), cx);
+                assert!(
+                    center
+                        .stack
+                        .visible()
+                        .iter()
+                        .any(|card| card.reply == ReplyState::Failed
+                            && card.message_id == "m1"
+                            && card.reply_text == "Same"),
+                    "failed reply to post m1 must not be cleared by success on post m2"
+                );
+
+                // An independent recovery card with the same text (different origin) is preserved,
+                // while the matching m1 recovery card from the same origin IS cleared even after
+                // the original card was removed.
+                let mut other_alert = demo_incoming().remove(0);
+                other_alert.conversation_id = "ch".into();
+                let independent = center
+                    .stack
+                    .push_unsent_reply(&other_alert, "Same".into(), now);
+                center.finish_reply_for(id, id, 4, "m1".into(), true, "Same".into(), cx);
                 let remaining: Vec<_> = center
                     .stack
                     .visible()
@@ -4691,7 +4711,7 @@ mod tests {
             let attempt = card.reply_attempt;
             center.close_reply(id, cx);
             assert_eq!(push_post_in(center, "a", "second"), id);
-            center.finish_reply_for(id, id, attempt, "first".into(), "Yes".into(), cx);
+            center.finish_reply_for(id, id, attempt, "first".into(), true, "Yes".into(), cx);
             id
         });
         window.executor().advance_clock(super::SENT_DURATION);

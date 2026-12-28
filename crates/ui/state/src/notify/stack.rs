@@ -410,11 +410,12 @@ impl ToastStack {
         });
     }
 
-    /// Removes failed recovery cards spawned from `origin_id` with matching `text` once a retry succeeds.
+    /// Removes failed recovery cards spawned from `origin_id` for the same post and `text` once a retry succeeds.
     pub fn clear_failed_replies_matching(
         &mut self,
         keep_id: u64,
         origin_id: u64,
+        message_id: Option<&str>,
         text: &str,
     ) -> Vec<u64> {
         let mut removed = Vec::new();
@@ -422,7 +423,8 @@ impl ToastStack {
             let matches = card.id != keep_id
                 && card.reply == ReplyState::Failed
                 && card.reply_origin == Some(origin_id)
-                && card.reply_text == text;
+                && card.reply_text == text
+                && message_id.is_none_or(|id| card.message_id == id);
             if matches {
                 removed.push(card.id);
             }
