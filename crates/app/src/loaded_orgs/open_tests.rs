@@ -852,22 +852,33 @@ fn a_message_of_another_org_opens_at_the_message(cx: &mut TestAppContext) {
     assert_eq!(open(&message_id, cx), 1);
 
     // An org that is not signed in yet shows the chat, and the message once it is.
-    for (moved_on, jumped) in [(false, 1), (true, 0)] {
+    for (meanwhile, jumped) in [
+        ("waits", 1),
+        ("other chat", 0),
+        ("new chat", 0),
+        ("home", 0),
+    ] {
         running.guest.update(cx, |state, _| {
             state.mode.demo = false;
             state.engine = None;
         });
         assert_eq!(open(&message_id, cx), 0);
         let jumps = count_jumps(&running.guest, cx);
+        running.guest.update(cx, |state, cx| match meanwhile {
+            "other chat" => state.select(Selection::Chat(OTHER_GUEST_CHAT.into()), cx),
+            "new chat" => state.start_new_chat(cx),
+            "home" => state.switch_org(&org("home", "Contoso", false), cx),
+            _ => {}
+        });
+        cx.run_until_parked();
         running.guest.update(cx, |state, cx| {
-            if moved_on {
-                state.select(Selection::Chat(OTHER_GUEST_CHAT.into()), cx);
-            }
             state.engine = Some(test_engine(state.store.clone()));
             cx.emit(AppEvent::Status);
         });
         cx.run_until_parked();
-        assert_eq!(jumps.get(), jumped);
+        assert_eq!(jumps.get(), jumped, "{meanwhile}");
+        let shown = running.orgs.read_with(cx, |orgs, _| orgs.shown().clone());
+        assert_eq!(shown == running.home, meanwhile == "home", "{meanwhile}");
     }
 }
 

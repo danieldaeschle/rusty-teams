@@ -652,7 +652,10 @@ impl MainRoot {
     /// A chat asked for in an org the user left must not open there unseen.
     fn drop_open_requests_behind(&self, cx: &mut Context<Self>) {
         for (_, shell) in self.shells.iter().filter(|(_, shell)| *shell != self.shown) {
-            shell.update(cx, |shell, _| shell.drop_open_request());
+            shell.update(cx, |shell, _| {
+                shell.drop_open_request();
+                shell.drop_message_to_open();
+            });
         }
     }
 

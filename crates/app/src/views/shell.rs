@@ -1349,26 +1349,38 @@ impl AppShell {
         else {
             return;
         };
+        let connected = state.engine.is_some() || state.mode.demo;
         self.show_open_target(selection.clone(), cx);
-        self.message_to_open = Some((selection, message_id));
-        self.open_waiting_message(cx);
+        if connected {
+            self.state.update(cx, |state, cx| {
+                state.open_message(selection, message_id, cx)
+            });
+        } else if !message_id.is_empty() {
+            self.message_to_open = Some((selection, message_id));
+        }
     }
 
     /// An org that is only just being opened cannot load the message yet: its chat shows meanwhile.
     fn open_waiting_message(&mut self, cx: &mut Context<Self>) {
-        let state = self.state.read(cx);
-        if state.engine.is_none() && !state.mode.demo {
+        if self.message_to_open.is_none() || self.state.read(cx).engine.is_none() {
             return;
         }
         let Some((selection, message_id)) = self.message_to_open.take() else {
             return;
         };
         // The user may have opened something else since.
-        if state.selection.as_ref() == Some(&selection) {
+        if self.searchable_conversation(cx).as_ref() == Some(&selection) {
             self.state.update(cx, |state, cx| {
                 state.open_message(selection, message_id, cx)
             });
         }
+    }
+
+    /// The user left this org: opening the message now would bring its window back.
+    pub(crate) fn drop_message_to_open(&mut self) {
+        self.message_to_open = None;
+        self.open_target
+            .take_if(|target| matches!(target, OpenTarget::Message { .. }));
     }
 
     pub(crate) fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
