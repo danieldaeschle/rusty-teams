@@ -107,6 +107,8 @@ pub(crate) struct Fake {
     /// The answer of `incomingChannels` for every team.
     pub(crate) incoming: Mutex<Vec<Value>>,
     pub(crate) incoming_fails: Mutex<bool>,
+    /// The team whose answer fails alone.
+    pub(crate) incoming_fails_for: Mutex<Option<String>>,
     /// The answer of `associatedTeams`; each of these teams has one shared channel.
     pub(crate) associated: Mutex<Vec<Team>>,
     pub(crate) failing_cards: Mutex<bool>,
@@ -509,7 +511,10 @@ impl Remote for Handle {
         let channels = self.incoming.lock().unwrap().clone();
         Ok(team_ids
             .iter()
-            .map(|_| {
+            .map(|team_id| {
+                if self.incoming_fails_for.lock().unwrap().as_ref() == Some(team_id) {
+                    return Err(Error::Unsupported("forced failure"));
+                }
                 Ok((channels.iter())
                     .map(|channel| serde_json::from_value(channel.clone()).unwrap())
                     .collect())

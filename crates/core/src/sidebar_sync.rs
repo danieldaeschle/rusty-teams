@@ -1098,6 +1098,14 @@ impl<R: Remote> SyncEngine<R> {
                 self.channel_only_teams(&team_ids).await,
             ),
         };
+        // Read before anything is removed: another team can hold the row of such a channel.
+        let mut unread_shares = HashMap::new();
+        for (team_id, _) in (team_ids.iter().zip(&incoming)).filter(|(_, read)| read.is_none()) {
+            unread_shares.insert(team_id.clone(), self.store.incoming_channels(team_id)?);
+        }
+        let reported: HashSet<String> = (incoming.iter().flatten().flatten())
+            .map(|channel| channel.id.clone())
+            .collect();
         let kept: Vec<String> = team_ids.iter().chain(&shared.ids).cloned().collect();
         self.store.remove_teams_except(&kept)?;
         let listings = match listed {
@@ -1172,13 +1180,19 @@ impl<R: Remote> SyncEngine<R> {
                         }
                         // Keep the ones known from before.
                         Some(None) => {
-                            for record in self.store.incoming_channels(team_id)? {
-                                if let Some(host) = self.store.channel_host(&record.id)?
-                                    && listed_ids.insert(record.id.clone())
+                            let stored = unread_shares.remove(team_id).unwrap_or_default();
+                            for (mut record, host) in stored {
+                                let elsewhere =
+                                    record.team_id != *team_id && reported.contains(&record.id);
+                                if elsewhere
+                                    || deleted.contains_key(&record.id)
+                                    || !listed_ids.insert(record.id.clone())
                                 {
-                                    hosts.insert(record.id.clone(), host);
-                                    channel_records.push(record);
+                                    continue;
                                 }
+                                record.team_id = team_id.clone();
+                                hosts.insert(record.id.clone(), host);
+                                channel_records.push(record);
                             }
                         }
                         None => {}
