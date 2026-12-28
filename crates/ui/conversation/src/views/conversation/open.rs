@@ -11,7 +11,7 @@ use crate::people::{local_names, stored_names};
 use crate::read_state::{ReadTrigger, late_divider, plan_read, shown_unread};
 use crate::rows::{
     Delivery, MessageRow, Receipt, Row, RowContext, StartInfo, assign_series, changed_indices,
-    diff_keys, forward_sender_ids, latest_day, open_day, place_local_rows,
+    diff_keys, forward_sender_ids, last_sent_at, latest_day, open_day, place_local_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -1250,12 +1250,7 @@ impl ConversationView {
         }
         if let Some(read_until) = new_after.filter(|_| plan.is_chat) {
             // A message I sent on another device can arrive only after the chat was opened.
-            let sent_at = rows
-                .iter()
-                .flat_map(Row::messages)
-                .filter(|row| row.own && row.created_at <= opened_at)
-                .map(|row| row.created_at)
-                .max();
+            let sent_at = last_sent_at(&rows, opened_at);
             self.mark_new_threads(
                 &mut rows,
                 sent_at.map_or(read_until, |at| at.max(read_until)),

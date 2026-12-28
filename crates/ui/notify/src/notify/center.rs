@@ -932,7 +932,7 @@ impl NotificationCenter {
                 self.update_settings(cx, |current| *current = settings);
             }
             // Also from a chat window of another org, which the main window then shows.
-            AppEvent::ShowConversation if !self.main_window_active(cx) => {
+            AppEvent::ShowConversation | AppEvent::Document if !self.main_window_active(cx) => {
                 self.raise_main_window(cx)
             }
             _ if *source != self.app => {}

@@ -454,7 +454,8 @@ impl Store {
         let connection = self.read()?;
         let newest = connection
             .prepare_cached(
-                "SELECT MAX(created_at) FROM messages WHERE conversation_id = ?1 AND sender_id = ?2",
+                "SELECT MAX(created_at) FROM messages
+                 WHERE conversation_id = ?1 AND sender_id = ?2 AND call_event_json IS NULL",
             )?
             .query_row([conversation_id, user_id], |row| row.get(0))?;
         Ok(optional_from_millis(newest))

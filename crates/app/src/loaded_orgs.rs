@@ -297,6 +297,7 @@ impl LoadedOrgs {
             let previous = std::mem::replace(&mut self.shown, target.clone());
             previous.update(cx, |state, cx| {
                 state.set_shown(false, cx);
+                state.close_document(cx);
                 cx.notify();
             });
             target.update(cx, |state, cx| {

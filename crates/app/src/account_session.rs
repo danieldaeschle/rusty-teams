@@ -134,7 +134,7 @@ impl AccountSession {
         };
         #[cfg(windows)]
         if arguments.demo {
-            crate::inline_video::configure(
+            app_viewers::web_embed::configure(
                 std::env::temp_dir().join(&*account.scoped(DEMO_WEBVIEW_FOLDER)),
                 true,
             );
@@ -276,7 +276,7 @@ impl AccountSession {
                 Some(directory) => directory.join(webview_folder),
                 None => data_path(&self.account, webview_folder),
             };
-            crate::inline_video::configure(user_data_folder.clone(), self.os_sso);
+            app_viewers::web_embed::configure(user_data_folder.clone(), self.os_sso);
             let transport = webview::start(webview::HostConfig {
                 user_data_folder,
                 os_sso: self.os_sso,

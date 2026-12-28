@@ -1427,6 +1427,7 @@ impl ConversationView {
             AppEvent::TaskDialog
             | AppEvent::PersonalSessionChanged
             | AppEvent::ShowConversation
+            | AppEvent::Document
             | AppEvent::LocalPreviews
             | AppEvent::Forward
             | AppEvent::MediaViewer { .. }

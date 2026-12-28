@@ -1246,7 +1246,11 @@ async fn my_last_message_reads_a_chat_and_a_later_call_does_not() {
     mine.sender_id = engine.store().meta("me_user_id").unwrap();
     assert_eq!(mine.sender_id.as_deref(), Some("user-me"));
     mine.created_at = base() + Duration::minutes(3);
-    engine.store().upsert_messages(&[mine]).unwrap();
+    let mut call = mine.clone();
+    call.message_id = "my-call".into();
+    call.created_at = base() + Duration::minutes(4);
+    call.call_event_json = Some("{}".into());
+    engine.store().upsert_messages(&[mine, call]).unwrap();
     assert_eq!(
         engine.chat_read_until(CHAT),
         Some(base() + Duration::minutes(3)),
