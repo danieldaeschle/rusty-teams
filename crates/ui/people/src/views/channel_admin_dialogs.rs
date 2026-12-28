@@ -1,7 +1,9 @@
+use super::widgets::icon;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -18,12 +20,30 @@ const ERROR_SIZE: f32 = 12.;
 #[derive(Clone, Copy)]
 enum LayoutField {
     Hidden,
+    Private,
+    ReadOnly,
+    Offline,
     Loading,
     Unavailable,
     Ready { original: bool, selected: bool },
 }
 
 impl LayoutField {
+    fn for_channel(app: &AppState, id: &str) -> Self {
+        if !app.channel_admin(id).can_edit {
+            Self::Hidden
+        } else if app.channel_is_private(id) {
+            Self::Private
+        } else if app.mode.read_only {
+            Self::ReadOnly
+        } else if !app.mode.demo && app.engine.is_none() {
+            Self::Offline
+        } else {
+            app.editable_channel_layout(id)
+                .map_or(Self::Loading, Self::ready)
+        }
+    }
+
     fn ready(threaded: bool) -> Self {
         Self::Ready {
             original: threaded,
@@ -106,30 +126,24 @@ impl EditChannelForm {
             .ok();
         })
         .detach();
-        let layout = if !state.read(cx).can_request_channel_layout(&channel_id) {
-            LayoutField::Hidden
-        } else if let Some(current) = state.read(cx).editable_channel_layout(&channel_id) {
-            LayoutField::ready(current)
-        } else {
+        let layout = LayoutField::for_channel(state.read(cx), &channel_id);
+        if matches!(layout, LayoutField::Loading) {
             let refresh = state.update(cx, |app, cx| app.refresh_channel_layout(&channel_id, cx));
             cx.spawn_in(window, async move |form, cx| {
                 let refreshed = refresh.await;
                 let _ = form.update_in(cx, |form, window, cx| {
-                    let app = form.state.read(cx);
-                    form.layout = if !app.can_request_channel_layout(&form.channel_id) {
-                        LayoutField::Hidden
-                    } else {
-                        app.editable_channel_layout(&form.channel_id)
-                            .filter(|_| refreshed)
-                            .map_or(LayoutField::Unavailable, LayoutField::ready)
-                    };
+                    form.layout =
+                        match LayoutField::for_channel(form.state.read(cx), &form.channel_id) {
+                            LayoutField::Loading => LayoutField::Unavailable,
+                            LayoutField::Ready { .. } if !refreshed => LayoutField::Unavailable,
+                            status => status,
+                        };
                     window.refresh();
                     cx.notify();
                 });
             })
             .detach();
-            LayoutField::Loading
-        };
+        }
         EditChannelForm {
             state,
             channel_id,
@@ -174,6 +188,105 @@ impl EditChannelForm {
         cx.notify();
     }
 
+    fn choose_layout(&mut self, value: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let LayoutField::Ready { selected, .. } = &mut self.layout {
+            *selected = value;
+            window.refresh();
+            cx.notify();
+        }
+    }
+
+    fn layout_card(&self, threads: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let selected =
+            matches!(self.layout, LayoutField::Ready { selected, .. } if selected == threads);
+        let enabled = matches!(self.layout, LayoutField::Ready { .. });
+        let (id, title, detail) = if threads {
+            (
+                "layout-threads",
+                "conversation.thread_pane.threads",
+                "channel_dialog.threads_detail",
+            )
+        } else {
+            (
+                "layout-posts",
+                "conversation.tab.posts",
+                "channel_dialog.posts_detail",
+            )
+        };
+        v_flex()
+            .id(id)
+            .flex_1()
+            .min_w_0()
+            .p(px(8.))
+            .gap(px(5.))
+            .rounded(px(9.))
+            .border_2()
+            .border_color(if selected {
+                theme::accent()
+            } else {
+                theme::border()
+            })
+            .bg(theme::surface_raised())
+            .when(enabled, |card| {
+                card.cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|card| card.border_color(theme::text()))
+                    .hover(|card| card.bg(theme::popup_hover()))
+                    .on_click(cx.listener(move |form, _, window, cx| {
+                        form.choose_layout(threads, window, cx)
+                    }))
+                    .on_key_down(cx.listener(move |form, event: &KeyDownEvent, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            cx.stop_propagation();
+                            form.choose_layout(threads, window, cx);
+                        }
+                    }))
+            })
+            .child(
+                div()
+                    .w_full()
+                    .h(px(94.))
+                    .rounded(px(5.))
+                    .overflow_hidden()
+                    .bg(theme::background())
+                    .child(if threads {
+                        threads_preview()
+                    } else {
+                        posts_preview()
+                    }),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .text_color(theme::text())
+                    .text_size(px(14.))
+                    .line_height(px(19.))
+                    .child(tr(title))
+                    .when(selected, |row| {
+                        row.child(
+                            h_flex()
+                                .size(px(17.))
+                                .rounded_full()
+                                .bg(theme::accent())
+                                .items_center()
+                                .justify_center()
+                                .child(icon(IconName::Check, 12., theme::on_accent())),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(13.))
+                    .line_height(px(17.))
+                    .text_color(theme::text_muted())
+                    .child(tr(detail)),
+            )
+    }
+
     fn changes(&self, cx: &App) -> ChannelChanges {
         ChannelChanges::new(
             &self.original_name,
@@ -212,6 +325,111 @@ impl EditChannelForm {
     }
 }
 
+fn stroke(width: f32, color: Hsla) -> Div {
+    div().w(px(width)).h(px(3.)).rounded_full().bg(color)
+}
+
+fn posts_preview() -> Div {
+    let post = |width| {
+        v_flex()
+            .w_full()
+            .gap(px(3.))
+            .p(px(5.))
+            .rounded(px(4.))
+            .bg(theme::surface_raised())
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(div().size(px(7.)).rounded_full().bg(theme::accent()))
+                    .child(stroke(width, theme::text())),
+            )
+            .child(stroke(118., theme::text_muted().opacity(0.65)))
+            .child(
+                h_flex()
+                    .pl(px(12.))
+                    .gap(px(4.))
+                    .items_center()
+                    .child(div().size(px(5.)).rounded_full().bg(theme::text_muted()))
+                    .child(stroke(43., theme::accent())),
+            )
+    };
+    v_flex()
+        .size_full()
+        .p(px(6.))
+        .justify_between()
+        .child(
+            div()
+                .w(px(50.))
+                .h(px(9.))
+                .rounded(px(3.))
+                .bg(theme::accent()),
+        )
+        .child(post(70.))
+        .child(post(48.))
+}
+
+fn threads_preview() -> Div {
+    let column = |pane: bool| {
+        let bubble = |width, own| {
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(4.))
+                .when(own, |row| row.justify_end())
+                .when(!own, |row| {
+                    row.child(div().size(px(8.)).rounded_full().bg(theme::accent()))
+                })
+                .child(
+                    div()
+                        .rounded(px(6.))
+                        .p(px(4.))
+                        .bg(if own {
+                            theme::bubble_own()
+                        } else {
+                            theme::bubble_other()
+                        })
+                        .child(stroke(width, theme::text().opacity(0.5))),
+                )
+        };
+        v_flex()
+            .h_full()
+            .p(px(6.))
+            .justify_between()
+            .when(pane, |col| {
+                col.w(relative(0.39))
+                    .bg(theme::surface())
+                    .border_l_1()
+                    .border_color(theme::border())
+                    .child(stroke(34., theme::text_muted()))
+            })
+            .when(!pane, |col| {
+                col.flex_1()
+                    .child(bubble(44., false))
+                    .child(div().pl(px(12.)).child(stroke(32., theme::accent())))
+            })
+            .when(pane, |col| col.child(bubble(20., false)))
+            .child(bubble(if pane { 20. } else { 39. }, true))
+            .child(bubble(if pane { 18. } else { 55. }, false))
+            .child(
+                h_flex()
+                    .w_full()
+                    .h(px(13.))
+                    .px(px(4.))
+                    .rounded(px(4.))
+                    .bg(theme::row_hover())
+                    .items_center()
+                    .justify_between()
+                    .child(stroke(16., theme::text_muted()))
+                    .child(div().size(px(6.)).rounded_full().bg(theme::accent())),
+            )
+    };
+    h_flex()
+        .size_full()
+        .child(column(false))
+        .child(column(true))
+}
+
 impl Render for EditChannelForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let problem = channel_name_problem(&self.name.read(cx).value());
@@ -235,37 +453,22 @@ impl Render for EditChannelForm {
                 Input::new(&self.description),
             ))
             .when(!matches!(self.layout, LayoutField::Hidden), |form| {
-                let mut field = v_flex().gap_2();
                 let message = match self.layout {
                     LayoutField::Hidden => return form,
+                    LayoutField::Private => "channel_dialog.layout_private",
+                    LayoutField::ReadOnly => "channel_dialog.layout_read_only",
+                    LayoutField::Offline => "channel_dialog.layout_offline",
                     LayoutField::Loading => "channel_dialog.layout_loading",
                     LayoutField::Unavailable => "channel_dialog.layout_unavailable",
-                    LayoutField::Ready { selected, .. } => {
-                        let mut choices = gpui_kit::component::h_flex().gap_2();
-                        for (key, label, value) in [
-                            ("layout-posts", "conversation.tab.posts", false),
-                            ("layout-threads", "conversation.thread_pane.threads", true),
-                        ] {
-                            choices = choices.child(
-                                Button::new(key)
-                                    .flex_1()
-                                    .label(tr(label))
-                                    .when(selected == value, |button| button.primary())
-                                    .on_click(cx.listener(move |form, _, window, cx| {
-                                        if let LayoutField::Ready { selected, .. } =
-                                            &mut form.layout
-                                        {
-                                            *selected = value;
-                                            window.refresh();
-                                            cx.notify();
-                                        }
-                                    })),
-                            );
-                        }
-                        field = field.child(choices);
-                        "channel_dialog.layout_shared"
-                    }
+                    LayoutField::Ready { .. } => "channel_dialog.layout_shared",
                 };
+                let choices = h_flex()
+                    .items_stretch()
+                    .gap_2()
+                    .w_full()
+                    .child(self.layout_card(false, cx))
+                    .child(self.layout_card(true, cx));
+                let field = v_flex().gap_2().child(choices);
                 form.child(labeled(
                     &tr("channel_dialog.layout"),
                     field.child(
@@ -400,6 +603,9 @@ mod channel_edit_tests {
             LayoutField::ready(true),
             LayoutField::ready(false),
             LayoutField::Hidden,
+            LayoutField::Private,
+            LayoutField::ReadOnly,
+            LayoutField::Offline,
             LayoutField::Unavailable,
             LayoutField::Loading,
         ] {

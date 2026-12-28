@@ -2918,6 +2918,11 @@ team_dialog:
   created_soon: "%{team} ekibi oluşturuldu. Kısa süre içinde listede görünecek."
 channel_dialog:
   layout: "Kanal düzeni"
+  posts_detail: "Konu başlığıyla gönderi yazın. Yanıtlar altında görünür."
+  threads_detail: "Altta yazın ve yanıtları yan panelde açın."
+  layout_private: "Bu kanal özel. Rusty Teams yalnızca standart kanalların düzenini değiştirebilir."
+  layout_read_only: "Salt okunur modda düzen değiştirilemez."
+  layout_offline: "Düzeni değiştirmek için Teams’e yeniden bağlanın."
   layout_loading: "Kanal düzeni Teams üzerinden kontrol ediliyor…"
   layout_unavailable: "Ekip, standart kanal türü veya düzenleme izinleri doğrulanamadı. Kanalı Teams üzerinden kontrol edip tekrar deneyin."
   layout_shared: "Düzen kanaldaki herkes için değişir."

@@ -2918,6 +2918,11 @@ team_dialog:
   created_soon: "已创建团队 %{team}。它很快会显示在列表中。"
 channel_dialog:
   layout: "频道布局"
+  posts_detail: "发布带主题的帖子，在下方查看回复。"
+  threads_detail: "在底部聊天，在侧边栏查看回复。"
+  layout_private: "这是专用频道。Rusty Teams 仅支持更改标准频道的布局。"
+  layout_read_only: "只读模式下无法更改布局。"
+  layout_offline: "请重新连接 Teams 以更改布局。"
   layout_loading: "正在通过 Teams 检查频道布局…"
   layout_unavailable: "无法验证团队、标准频道类型或编辑权限。请在 Teams 中检查频道后重试。"
   layout_shared: "这会更改频道中所有人的布局。"

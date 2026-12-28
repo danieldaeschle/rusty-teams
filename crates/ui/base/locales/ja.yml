@@ -2558,6 +2558,11 @@ card:
   add_app_unavailable: "アプリの追加はサポートされていません"
 channel_dialog:
   layout: "チャネルのレイアウト"
+  posts_detail: "件名を付けて投稿し、その下で返信を読みます。"
+  threads_detail: "下部で入力し、サイドパネルで返信を開きます。"
+  layout_private: "これはプライベート チャネルです。Rusty Teams では標準チャネルのみレイアウトを変更できます。"
+  layout_read_only: "読み取り専用では変更できません。"
+  layout_offline: "レイアウトを変更するには Teams に再接続してください。"
   layout_loading: "Teams でチャネルのレイアウトを確認しています…"
   layout_unavailable: "チーム、標準チャネルの種類、または編集権限を確認できませんでした。Teams でチャネルを確認し、もう一度お試しください。"
   layout_shared: "チャネルの全員のレイアウトが変わります。"

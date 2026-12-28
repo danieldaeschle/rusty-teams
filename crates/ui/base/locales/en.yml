@@ -2918,6 +2918,11 @@ team_dialog:
   created_soon: "The %{team} team has been created. It shows up in the list soon."
 channel_dialog:
   layout: "Channel layout"
+  posts_detail: "Start a post with a subject. Replies appear below it."
+  threads_detail: "Chat at the bottom. Open replies in a side panel."
+  layout_private: "This channel is private. Only standard channels support layout changes in Rusty Teams."
+  layout_read_only: "Layout changes are disabled in read-only mode."
+  layout_offline: "Reconnect to Teams to change the layout."
   layout_loading: "Checking the channel layout with Teams…"
   layout_unavailable: "Rusty Teams couldn’t verify the team, standard channel type or edit permissions. Check the channel in Teams and try again."
   layout_shared: "This changes the layout for everyone in this channel."

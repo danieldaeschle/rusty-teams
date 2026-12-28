@@ -2918,6 +2918,11 @@ team_dialog:
   created_soon: "Zespół %{team} został utworzony. Wkrótce pojawi się na liście."
 channel_dialog:
   layout: "Układ kanału"
+  posts_detail: "Dodaj wpis z tematem. Odpowiedzi pojawią się pod nim."
+  threads_detail: "Pisz na dole i otwieraj odpowiedzi w panelu bocznym."
+  layout_private: "To kanał prywatny. Rusty Teams zmienia układ tylko w kanałach standardowych."
+  layout_read_only: "Układ jest zablokowany w trybie tylko do odczytu."
+  layout_offline: "Połącz się ponownie z Teams, aby zmienić układ."
   layout_loading: "Sprawdzanie układu kanału w Teams…"
   layout_unavailable: "Nie udało się potwierdzić zespołu, standardowego typu kanału lub uprawnień do edycji. Sprawdź kanał w Teams i spróbuj ponownie."
   layout_shared: "Układ zmieni się dla wszystkich osób na kanale."
