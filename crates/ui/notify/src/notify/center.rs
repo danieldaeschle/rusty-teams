@@ -4845,6 +4845,7 @@ mod tests {
                 importance: store::MessageImportance::Normal,
                 links_json: "[]".into(),
                 call_event_json: None,
+                shared_in_main: false,
             };
             app.read(cx).store.upsert_messages(&[reply_msg]).unwrap();
             center.update(cx, |center, cx| {
