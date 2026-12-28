@@ -2732,6 +2732,7 @@ impl AppState {
                                 name,
                             })
                             .collect(),
+                        ..Default::default()
                     },
                     thread_id: conversation_id.to_owned(),
                     message_id: (conversation_id == CHANNEL).then(|| "t3".to_owned()),
