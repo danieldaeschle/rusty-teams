@@ -5085,7 +5085,8 @@ mod tests {
         };
         use crate::app_state::{AppState, Mode, Selection};
         use gpui_kit::component::WindowExt as _;
-        use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{AppContext as _, Focusable as _, VisualTestContext, WindowOptions};
         use std::sync::Arc;
         use store::Store;
         cx.update(gpui_kit::init);
