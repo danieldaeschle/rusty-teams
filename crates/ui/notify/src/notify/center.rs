@@ -4594,6 +4594,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_reply_of_a_personal_account_goes_to_its_page_and_keeps_its_text(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
         let window = cx.add_empty_window();
         let (app, center) = window.update(read_only_center);
         let id = center.update(window, |center, cx| {
