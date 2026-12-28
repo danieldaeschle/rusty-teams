@@ -446,6 +446,12 @@ pub(super) async fn prepare(
     let grant = grant?;
     options.relay_host = selection.host.clone();
     timeline.record("relay host", selection.describe());
+    if crate::relay::binding_is_blocked() {
+        timeline.record(
+            "network",
+            "bound connections are blocked, unbound ones added",
+        );
+    }
     timeline.record(
         "GET trap/tokens",
         format!("relay grant, expires in {} s", grant.expires_in_seconds),
