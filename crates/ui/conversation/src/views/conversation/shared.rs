@@ -8,6 +8,7 @@ use std::sync::{
 };
 use std::time::Instant;
 
+use app_base::office_files::OfficeFile;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -44,8 +45,8 @@ use crate::views::channel_tabs::{
     tab_action,
 };
 use crate::views::shared_tab::{
-    LibraryView, Listing, MessageItemAction, MessagesView, NewDocumentKind, SharedCommand,
-    SharedRun, SharedScope, render_library, render_messages,
+    LibraryView, Listing, MessageItemAction, MessagesView, SharedCommand, SharedRun, SharedScope,
+    render_library, render_messages,
 };
 
 const LIBRARY_KEY: &str = "library";
@@ -1106,7 +1107,8 @@ impl ConversationView {
             }
             SharedCommand::Retry => self.load_library(cx),
             SharedCommand::ToggleNewFolder => self.toggle_new_folder(window, cx),
-            SharedCommand::CreateDocument(kind) => self.create_library_document(kind, window, cx),
+            SharedCommand::NewDocument(kind) => self.create_library_document(kind, window, cx),
+            SharedCommand::NewLink => self.ask_for_library_link(window, cx),
             SharedCommand::UploadFiles => self.pick_upload(false, window, cx),
             SharedCommand::UploadFolder => self.pick_upload(true, window, cx),
             SharedCommand::OpenSharePoint => {
@@ -2384,61 +2386,23 @@ impl ConversationView {
         }
     }
 
+    /// As in Teams it gets a standard name, a number when that is taken, and opens in the browser.
     fn create_library_document(
         &mut self,
-        kind: NewDocumentKind,
+        kind: OfficeFile,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.library_mutation_allowed(cx) {
-            return;
-        }
-        let Some(path) = self.shared.path.as_ref() else {
+        let Some(folder) = self.new_item_folder(cx) else {
             return;
         };
-        match kind {
-            NewDocumentKind::Word | NewDocumentKind::Excel | NewDocumentKind::PowerPoint => {
-                app_base::open_link::open_url(cx, path.current_web_url());
-            }
-            NewDocumentKind::Link => {
-                let folder = path.current().clone();
-                open_new_link_dialog(cx.entity(), folder, window, cx);
-            }
-        }
-    }
-
-    pub(super) fn create_library_link(
-        &mut self,
-        folder: DriveFolder,
-        file_name: String,
-        bytes: Vec<u8>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.library_mutation_allowed(cx) {
-            return;
-        }
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
+        let (name, bytes) = (kind.file_name(), kind.blank());
         if demo {
-            let size = bytes.len() as u64;
-            if let Some(existing) = self.demo_library.find_item(&folder.item_id, &file_name) {
-                self.queue_upload_conflict(
-                    PendingUploadConflict {
-                        folder,
-                        file_name,
-                        source: UploadSource::Loaded(Arc::new(bytes)),
-                        existing,
-                        batch: None,
-                    },
-                    window,
-                    cx,
-                );
-            } else {
-                self.demo_library
-                    .add_file(&folder.item_id, &file_name, size);
-                self.finish_change(&folder, Ok(()), "", cx);
-            }
+            self.demo_library
+                .add_file_copy(&folder.item_id, name, bytes.len() as u64);
+            self.finish_change(&folder, Ok(()), "", cx);
             return;
         }
         let Some(engine) = engine else {
@@ -2448,78 +2412,65 @@ impl ConversationView {
         };
         self.shared.uploads_running += 1;
         cx.notify();
+        let target = folder.clone();
+        let receiver = runtime::spawn(async move {
+            engine
+                .upload_to_library(&target, name, &bytes, true, |_| {})
+                .await
+                .map_err(|error| library_mutation_error(&error))
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let target = folder.clone();
-            let name = file_name.clone();
-            let bytes = Arc::new(bytes);
-            let receiver = runtime::spawn({
-                let bytes = bytes.clone();
-                async move {
-                    match engine.find_library_item(&target, &name).await {
-                        Ok(Some(existing)) => Ok(Some(existing)),
-                        Ok(None) => {
-                            match engine
-                                .upload_to_library(&target, &name, &bytes, false, |_| {})
-                                .await
-                            {
-                                Ok(_) => Ok(None),
-                                Err(error) if is_name_conflict_error(&error) => {
-                                    match engine.find_library_item(&target, &name).await {
-                                        Ok(Some(existing)) => Ok(Some(existing)),
-                                        Ok(None) => Err(error),
-                                        Err(lookup_err) => Err(lookup_err),
-                                    }
-                                }
-                                Err(error) => Err(error),
-                            }
-                        }
-                        Err(error) => Err(error),
-                    }
-                }
-            });
-            let res = receiver.await;
+            let created = receiver
+                .await
+                .unwrap_or_else(|error| Err(short_error(&error)));
             this.update_in(cx, |this, window, cx| {
-                this.shared.uploads_running = this.shared.uploads_running.saturating_sub(1);
-                match res {
-                    Ok(Ok(Some(existing))) => {
-                        if this.shared.uploads_running == 0 {
-                            this.finish_change(&folder, Ok(()), "", cx);
-                        }
-                        this.queue_upload_conflict(
-                            PendingUploadConflict {
-                                folder,
-                                file_name,
-                                source: UploadSource::Loaded(bytes),
-                                existing,
-                                batch: None,
-                            },
-                            window,
-                            cx,
-                        );
-                    }
-                    Ok(Ok(None)) => {
-                        if this.shared.uploads_running == 0 {
-                            this.finish_change(&folder, Ok(()), "", cx);
-                        } else {
-                            cx.notify();
-                        }
-                    }
-                    Ok(Err(error)) => {
-                        let failure =
-                            tr_with("conversation.shared.not_uploaded", &[("name", &file_name)]);
-                        this.finish_change(
-                            &folder,
-                            Err(library_mutation_error(&error)),
-                            &failure,
-                            cx,
-                        );
-                    }
-                    Err(error) => {
-                        let failure =
-                            tr_with("conversation.shared.not_uploaded", &[("name", &file_name)]);
-                        this.finish_change(&folder, Err(short_error(&error)), &failure, cx);
-                    }
+                if let Ok(file) = &created {
+                    app_base::open_link::open_url(cx, &file.web_url);
                 }
+                let outcome = UploadOutcome::Done(created.map(|_| ()));
+                this.finish_upload(&folder, name, outcome, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn new_item_folder(&self, cx: &App) -> Option<DriveFolder> {
+        let path = self.shared.path.as_ref()?;
+        self.library_mutation_allowed(cx)
+            .then(|| path.current().clone())
+    }
+
+    fn ask_for_library_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(folder) = self.new_item_folder(cx) {
+            open_new_link_dialog(cx.entity(), folder, window, cx);
+        }
+    }
+
+    fn create_library_link(
+        &mut self,
+        folder: DriveFolder,
+        file_name: String,
+        bytes: Vec<u8>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.library_mutation_allowed(cx) {
+            self.notice = Some(tr("shared_tab.change_running"));
+            cx.notify();
+            return;
+        }
+        let state = self.app.read(cx);
+        let (demo, engine) = (state.mode.demo, state.engine.clone());
+        self.shared.uploads_running += 1;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let source = UploadSource::Loaded(Arc::new(bytes));
+            let target = folder.clone();
+            let outcome =
+                Self::upload_new(&this, engine, demo, target, &file_name, source, None, cx).await;
+            this.update_in(cx, |this, window, cx| {
+                this.finish_upload(&folder, &file_name, outcome, window, cx)
             })
             .ok();
         })
@@ -2622,30 +2573,40 @@ impl ConversationView {
                     }
                 };
                 this.update_in(cx, |this, window, cx| {
-                    this.shared.uploads_running = this.shared.uploads_running.saturating_sub(1);
-                    match outcome {
-                        UploadOutcome::Conflict(conflict) => {
-                            if this.shared.uploads_running == 0 {
-                                this.finish_change(&folder, Ok(()), "", cx);
-                            }
-                            this.queue_upload_conflict(conflict, window, cx);
-                        }
-                        UploadOutcome::Done(result) => {
-                            let failure =
-                                tr_with("conversation.shared.not_uploaded", &[("name", &name)]);
-                            if this.shared.uploads_running == 0 || result.is_err() {
-                                this.finish_change(&folder, result, &failure, cx);
-                            } else {
-                                cx.notify();
-                            }
-                        }
-                    }
+                    this.finish_upload(&folder, &name, outcome, window, cx)
                 })
                 .ok();
             })
             .detach();
         }
         cx.notify();
+    }
+
+    fn finish_upload(
+        &mut self,
+        folder: &DriveFolder,
+        name: &str,
+        outcome: UploadOutcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.shared.uploads_running = self.shared.uploads_running.saturating_sub(1);
+        match outcome {
+            UploadOutcome::Conflict(conflict) => {
+                if self.shared.uploads_running == 0 {
+                    self.finish_change(folder, Ok(()), "", cx);
+                }
+                self.queue_upload_conflict(conflict, window, cx);
+            }
+            UploadOutcome::Done(result) => {
+                let failure = tr_with("conversation.shared.not_uploaded", &[("name", name)]);
+                if self.shared.uploads_running == 0 || result.is_err() {
+                    self.finish_change(folder, result, &failure, cx);
+                } else {
+                    cx.notify();
+                }
+            }
+        }
     }
 
     fn next_upload_batch(&mut self) -> u64 {
@@ -3137,9 +3098,8 @@ fn open_new_link_dialog(
     let url_input = localized_input(|| tr("shared_tab.new_link_url"), window, cx);
     let name_input = localized_input(|| tr("shared_tab.new_link_name"), window, cx);
     let error_state: Entity<Option<String>> = cx.new(|_| None);
-    let url_focus = url_input.clone();
-    window.open_dialog(cx, move |dialog: Dialog, window, cx| {
-        url_focus.update(cx, |input, cx| input.focus(window, cx));
+    let first_input = url_input.clone();
+    window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let url_for_submit = url_input.clone();
         let name_for_submit = name_input.clone();
         let err_for_submit = error_state.clone();
@@ -3201,6 +3161,7 @@ fn open_new_link_dialog(
             .footer(DialogFooter::new().child(cancel).child(confirm))
             .on_ok(move |_, window, cx| on_enter(window, cx))
     });
+    first_input.update(cx, |input, cx| input.focus(window, cx));
 }
 
 fn confirm_delete(

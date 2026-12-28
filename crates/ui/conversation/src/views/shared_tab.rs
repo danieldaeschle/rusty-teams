@@ -20,6 +20,8 @@ use teams_core::DriveEntry;
 use super::drive_entry::{BADGE_SIZE, entry_badge, modified_text};
 use super::file_badge::file_badge;
 use super::widgets::{icon, menu_icon};
+use app_base::office_files::OfficeFile;
+
 use crate::channel_files::{
     LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedItem,
     grouped_items, size_label, visible_library_indices,
@@ -50,14 +52,6 @@ pub enum MessageItemAction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NewDocumentKind {
-    Word,
-    Excel,
-    PowerPoint,
-    Link,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SharedCommand {
     Scope(SharedScope),
     Filter(MessageFilter),
@@ -85,7 +79,8 @@ pub enum SharedCommand {
     CancelBulkDelete(u64),
     Retry,
     ToggleNewFolder,
-    CreateDocument(NewDocumentKind),
+    NewDocument(OfficeFile),
+    NewLink,
     UploadFiles,
     UploadFolder,
     OpenSharePoint,
@@ -192,6 +187,41 @@ fn switch(scope: SharedScope, run: &SharedRun) -> Div {
             SharedCommand::Scope(SharedScope::Messages),
             run,
         ))
+}
+
+fn new_button(run: &SharedRun) -> impl IntoElement {
+    let run = run.clone();
+    Button::new("library-new")
+        .ghost()
+        .compact()
+        .icon(IconName::Plus)
+        .label(tr("shared_tab.new_document"))
+        .tab_stop(true)
+        .dropdown_menu(move |popup, _, _| {
+            let item = |label: &str, command| {
+                let run = run.clone();
+                PopupMenuItem::new(tr(label))
+                    .on_click(move |_, window, cx| run(command, window, cx))
+            };
+            popup
+                .item(item(
+                    "shared_tab.upload_folder",
+                    SharedCommand::ToggleNewFolder,
+                ))
+                .item(item(
+                    "shared_tab.new_word",
+                    SharedCommand::NewDocument(OfficeFile::Word),
+                ))
+                .item(item(
+                    "shared_tab.new_excel",
+                    SharedCommand::NewDocument(OfficeFile::Excel),
+                ))
+                .item(item(
+                    "shared_tab.new_powerpoint",
+                    SharedCommand::NewDocument(OfficeFile::PowerPoint),
+                ))
+                .item(item("shared_tab.new_link", SharedCommand::NewLink))
+        })
 }
 
 fn upload_button(run: &SharedRun) -> impl IntoElement {
@@ -1028,86 +1058,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
             .gap(px(4.))
             .items_center()
             .child(crumb_trail(path, run))
-            .when(view.can_write, |bar| {
-                bar.child(tool_button(
-                    "library-new-folder",
-                    tr("shared_tab.new_folder"),
-                    IconName::Plus,
-                    SharedCommand::ToggleNewFolder,
-                    run,
-                ))
-            })
-            .when(view.can_write, |bar| {
-                let doc_run = run.clone();
-                bar.child(
-                    Button::new("library-new-document")
-                        .ghost()
-                        .compact()
-                        .icon(IconName::FileText)
-                        .label(tr("shared_tab.new_document"))
-                        .tab_stop(true)
-                        .dropdown_menu(move |popup, _, _| {
-                            let run_word = doc_run.clone();
-                            let run_excel = doc_run.clone();
-                            let run_ppt = doc_run.clone();
-                            let run_link = doc_run.clone();
-                            popup
-                                .item(
-                                    PopupMenuItem::new(tr("shared_tab.new_word"))
-                                        .icon(IconName::FileText)
-                                        .on_click(move |_, window, cx| {
-                                            run_word(
-                                                SharedCommand::CreateDocument(
-                                                    NewDocumentKind::Word,
-                                                ),
-                                                window,
-                                                cx,
-                                            )
-                                        }),
-                                )
-                                .item(
-                                    PopupMenuItem::new(tr("shared_tab.new_excel"))
-                                        .icon(IconName::FileText)
-                                        .on_click(move |_, window, cx| {
-                                            run_excel(
-                                                SharedCommand::CreateDocument(
-                                                    NewDocumentKind::Excel,
-                                                ),
-                                                window,
-                                                cx,
-                                            )
-                                        }),
-                                )
-                                .item(
-                                    PopupMenuItem::new(tr("shared_tab.new_powerpoint"))
-                                        .icon(IconName::FileText)
-                                        .on_click(move |_, window, cx| {
-                                            run_ppt(
-                                                SharedCommand::CreateDocument(
-                                                    NewDocumentKind::PowerPoint,
-                                                ),
-                                                window,
-                                                cx,
-                                            )
-                                        }),
-                                )
-                                .separator()
-                                .item(
-                                    PopupMenuItem::new(tr("shared_tab.new_link"))
-                                        .icon(IconName::Link)
-                                        .on_click(move |_, window, cx| {
-                                            run_link(
-                                                SharedCommand::CreateDocument(
-                                                    NewDocumentKind::Link,
-                                                ),
-                                                window,
-                                                cx,
-                                            )
-                                        }),
-                                )
-                        }),
-                )
-            })
+            .when(view.can_write, |bar| bar.child(new_button(run)))
             .when(view.can_write, |bar| bar.child(upload_button(run)))
             .when_some(view.bulk_delete_operation, |bar, operation| {
                 bar.child(tool_button(
