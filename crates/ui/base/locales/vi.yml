@@ -3242,7 +3242,7 @@ shared_tab:
   transfer_partial: "Hoàn tất: %{succeeded}, thất bại: %{failed}. %{reason}"
   transfer_items: "%{count} mục"
   version_history: "Lịch sử phiên bản"
-  version_history_title: "Lịch sử phiên bản — %{name}"
+  version_history_title: "Lịch sử phiên bản: %{name}"
   version_history_loading: "Đang tải các phiên bản..."
   version_history_empty: "Không tìm thấy phiên bản trước đó."
   version_label: "Phiên bản %{id}"

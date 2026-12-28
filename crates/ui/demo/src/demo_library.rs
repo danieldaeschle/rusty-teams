@@ -28,6 +28,7 @@ const YEAR_FILES: [(&str, u64); 1] = [("Settings-spec-v3.docx", 120_500)];
 #[derive(Default)]
 pub struct DemoLibrary {
     children: HashMap<String, Vec<DriveEntry>>,
+    versions: HashMap<String, Vec<DriveItemVersion>>,
     next_id: u64,
 }
 
@@ -150,33 +151,37 @@ impl DemoLibrary {
         true
     }
 
-    pub fn item_versions(&self, parent_id: &str, item_id: &str) -> Vec<DriveItemVersion> {
-        let Some(entries) = self.children.get(parent_id) else {
-            return Vec::new();
-        };
+    pub fn item_versions(&mut self, parent_id: &str, item_id: &str) -> Vec<DriveItemVersion> {
+        let entries = self.children.get(parent_id).into_iter().flatten();
         let Some(entry) = entries
-            .iter()
-            .find(|entry| entry.id == item_id && !entry.is_folder())
+            .filter(|entry| !entry.is_folder())
+            .find(|entry| entry.id == item_id)
         else {
             return Vec::new();
         };
         let modified = entry.modified_at.unwrap_or_else(Utc::now);
-        vec![
-            DriveItemVersion {
-                id: "2.0".into(),
-                last_modified_date_time: Some(modified.to_rfc3339()),
-                last_modified_by: entry.modified_by.clone(),
-                size: Some(entry.size),
-                download_url: Some(entry.web_url.clone()),
-            },
-            DriveItemVersion {
-                id: "1.0".into(),
-                last_modified_date_time: Some((modified - Duration::days(3)).to_rfc3339()),
-                last_modified_by: Some(AUTHORS[0].to_owned()),
-                size: Some(entry.size.saturating_sub(256).max(512)),
-                download_url: Some(entry.web_url.clone()),
-            },
-        ]
+        let version = |id: &str, modified_at, modified_by, size| DriveItemVersion {
+            id: id.into(),
+            modified_at: Some(modified_at),
+            modified_by,
+            size: Some(size),
+            download_url: None,
+        };
+        let versions = || {
+            vec![
+                version("2.0", modified, entry.modified_by.clone(), entry.size),
+                version(
+                    "1.0",
+                    modified - Duration::days(3),
+                    Some(AUTHORS[0].to_owned()),
+                    entry.size / 2 + 1,
+                ),
+            ]
+        };
+        self.versions
+            .entry(item_id.to_owned())
+            .or_insert_with(versions)
+            .clone()
     }
 
     pub fn restore_item_version(
@@ -185,23 +190,23 @@ impl DemoLibrary {
         item_id: &str,
         version_id: &str,
     ) -> bool {
-        let Some(entries) = self.children.get_mut(parent_id) else {
+        let mut versions = self.item_versions(parent_id, item_id);
+        let Some(earlier) = versions.iter().find(|version| version.id == version_id) else {
             return false;
         };
-        let Some(entry) = entries
-            .iter_mut()
-            .find(|entry| entry.id == item_id && !entry.is_folder())
-        else {
-            return false;
+        let restored = DriveItemVersion {
+            id: format!("{}.0", versions.len() + 1),
+            modified_at: Some(Utc::now()),
+            ..earlier.clone()
         };
-        if version_id.trim().is_empty() {
-            return false;
+        let entries = self.children.get_mut(parent_id).into_iter().flatten();
+        for entry in entries.filter(|entry| entry.id == item_id) {
+            entry.modified_at = restored.modified_at;
+            entry.size = restored.size.unwrap_or(entry.size);
+            entry.e_tag = Some(format!("\"demo-version-{}\"", restored.id));
         }
-        entry.modified_at = Some(Utc::now());
-        entry.e_tag = Some(format!(
-            "\"demo-etag-{}\"",
-            Utc::now().timestamp_nanos_opt().unwrap_or(0)
-        ));
+        versions.insert(0, restored);
+        self.versions.insert(item_id.to_owned(), versions);
         true
     }
 
@@ -395,6 +400,24 @@ impl DemoLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restored_version_is_the_newest_and_the_others_stay() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        let file = |demo: &mut DemoLibrary| {
+            let mut entries = demo.children(&root.id).into_iter();
+            entries.find(|entry| !entry.is_folder()).unwrap()
+        };
+        let before = file(&mut demo);
+        let versions = demo.item_versions(&root.id, &before.id);
+        assert!(demo.restore_item_version(&root.id, &before.id, "1.0"));
+        assert!(!demo.restore_item_version(&root.id, &before.id, "9.0"));
+        let after = demo.item_versions(&root.id, &before.id);
+        assert_eq!(after[0].id, "3.0");
+        assert_eq!(after[1..], versions);
+        assert_eq!(Some(file(&mut demo).size), versions[1].size);
+    }
 
     #[test]
     fn folder_color_demo_has_two_distinct_existing_colors_and_plain_files() {

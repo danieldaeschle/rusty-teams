@@ -196,12 +196,8 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
-    pub async fn library_item_versions(
-        &self,
-        folder: &DriveFolder,
-        entry: &DriveEntry,
-    ) -> Result<Vec<DriveItemVersion>> {
-        self.remote.library_item_versions(folder, entry).await
+    pub async fn library_item_versions(&self, entry: &DriveEntry) -> Result<Vec<DriveItemVersion>> {
+        self.remote.library_item_versions(entry).await
     }
 
     pub async fn restore_library_item_version(

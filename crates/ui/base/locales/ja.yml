@@ -2846,7 +2846,7 @@ shared_tab:
   saved: "保存しました"
   size: "サイズ"
   version_history: "バージョン履歴"
-  version_history_title: "バージョン履歴 — %{name}"
+  version_history_title: "バージョン履歴: %{name}"
   version_history_loading: "バージョンを読み込んでいます..."
   version_history_empty: "以前のバージョンが見つかりません。"
   version_label: "バージョン %{id}"

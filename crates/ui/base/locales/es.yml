@@ -1075,7 +1075,7 @@ shared_tab:
   name_conflict: "El nombre ya está en uso o el cambio entra en conflicto con otra operación."
   copy_links: "Copiar vínculos (%{count})"
   version_history: "Historial de versiones"
-  version_history_title: "Historial de versiones — %{name}"
+  version_history_title: "Historial de versiones: %{name}"
   version_history_loading: "Cargando versiones..."
   version_history_empty: "No se encontraron versiones anteriores."
   version_label: "Versión %{id}"

@@ -245,12 +245,14 @@ pub fn drive_item_versions(drive_id: &str, item_id: &str) -> String {
     format!("{}/versions", drive_item(drive_id, item_id))
 }
 
+pub fn drive_item_version(drive_id: &str, item_id: &str, version_id: &str) -> String {
+    let versions = drive_item_versions(drive_id, item_id);
+    format!("{versions}/{}", segment(version_id))
+}
+
 pub fn drive_item_version_restore(drive_id: &str, item_id: &str, version_id: &str) -> String {
-    format!(
-        "{}/versions/{}/restoreVersion",
-        drive_item(drive_id, item_id),
-        segment(version_id),
-    )
+    let version = drive_item_version(drive_id, item_id, version_id);
+    format!("{version}/restoreVersion")
 }
 
 pub fn recent_drive_items(top: usize) -> String {

@@ -3242,7 +3242,7 @@ shared_tab:
   transfer_partial: "Tamamlanan: %{succeeded}, başarısız: %{failed}. %{reason}"
   transfer_items: "%{count} öğe"
   version_history: "Sürüm geçmişi"
-  version_history_title: "Sürüm geçmişi — %{name}"
+  version_history_title: "Sürüm geçmişi: %{name}"
   version_history_loading: "Sürümler yükleniyor..."
   version_history_empty: "Önceki sürüm bulunamadı."
   version_label: "Sürüm %{id}"

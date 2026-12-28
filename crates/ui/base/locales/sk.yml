@@ -3242,7 +3242,7 @@ shared_tab:
   transfer_partial: "Hotovo: %{succeeded}, zlyhalo: %{failed}. %{reason}"
   transfer_items: "Položky: %{count}"
   version_history: "História verzií"
-  version_history_title: "História verzií — %{name}"
+  version_history_title: "História verzií: %{name}"
   version_history_loading: "Načítavajú sa verzie..."
   version_history_empty: "Nenašli sa žiadne predchádzajúce verzie."
   version_label: "Verzia %{id}"

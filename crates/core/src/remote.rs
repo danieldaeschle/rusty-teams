@@ -371,12 +371,17 @@ pub trait Remote {
         Err(Error::Unsupported("creating a folder"))
     }
 
-    async fn library_item_versions(
-        &self,
-        _folder: &DriveFolder,
-        _entry: &DriveEntry,
-    ) -> Result<Vec<DriveItemVersion>> {
+    async fn library_item_versions(&self, _entry: &DriveEntry) -> Result<Vec<DriveItemVersion>> {
         Err(Error::Unsupported("listing item versions"))
+    }
+
+    async fn library_item_version(
+        &self,
+        _drive_id: &str,
+        _item_id: &str,
+        _version_id: &str,
+    ) -> Result<DriveItemVersion> {
+        Err(Error::Unsupported("reading an item version"))
     }
 
     async fn restore_library_item_version(
@@ -1580,12 +1585,17 @@ impl Remote for Graph {
         Ok(Graph::create_folder(self, parent, name, rename_on_conflict).await?)
     }
 
-    async fn library_item_versions(
+    async fn library_item_versions(&self, entry: &DriveEntry) -> Result<Vec<DriveItemVersion>> {
+        Ok(Graph::list_library_item_versions(self, entry).await?)
+    }
+
+    async fn library_item_version(
         &self,
-        folder: &DriveFolder,
-        entry: &DriveEntry,
-    ) -> Result<Vec<DriveItemVersion>> {
-        Ok(Graph::list_library_item_versions(self, folder, entry).await?)
+        drive_id: &str,
+        item_id: &str,
+        version_id: &str,
+    ) -> Result<DriveItemVersion> {
+        Ok(Graph::library_item_version(self, drive_id, item_id, version_id).await?)
     }
 
     async fn restore_library_item_version(

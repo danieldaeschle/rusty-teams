@@ -3219,7 +3219,7 @@ shared_tab:
   filter_files: "Files"
   filter_links: "Links"
   version_history: "Version history"
-  version_history_title: "Version history — %{name}"
+  version_history_title: "Version history: %{name}"
   version_history_loading: "Loading versions..."
   version_history_empty: "No previous versions found."
   version_label: "Version %{id}"

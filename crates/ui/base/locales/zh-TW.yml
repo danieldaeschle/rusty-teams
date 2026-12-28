@@ -3242,7 +3242,7 @@ shared_tab:
   transfer_partial: "完成：%{succeeded}，失敗：%{failed}。%{reason}"
   transfer_items: "%{count} 個項目"
   version_history: "版本歷程記錄"
-  version_history_title: "版本歷程記錄 — %{name}"
+  version_history_title: "版本歷程記錄: %{name}"
   version_history_loading: "正在載入版本..."
   version_history_empty: "找不到先前的版本。"
   version_label: "版本 %{id}"

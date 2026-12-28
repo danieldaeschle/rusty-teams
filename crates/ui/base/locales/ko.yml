@@ -3242,7 +3242,7 @@ shared_tab:
   transfer_partial: "완료: %{succeeded}, 실패: %{failed}. %{reason}"
   transfer_items: "항목 %{count}개"
   version_history: "버전 기록"
-  version_history_title: "버전 기록 — %{name}"
+  version_history_title: "버전 기록: %{name}"
   version_history_loading: "버전을 불러오는 중..."
   version_history_empty: "이전 버전을 찾을 수 없습니다."
   version_label: "버전 %{id}"

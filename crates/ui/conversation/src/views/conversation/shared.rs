@@ -29,7 +29,7 @@ use crate::app_state::Selection;
 use crate::backend::Engine;
 use crate::channel_files::{
     Crumb, DownloadSource, LibraryPath, LibrarySort, MessageFilter, SharedContent, SharedItem,
-    file_card, library_file, library_name_matches, shared_items, sorted_entries,
+    file_card, library_file, library_name_matches, library_version, shared_items, sorted_entries,
     visible_library_indices,
 };
 use crate::documents::open_preferred_in_app;
@@ -771,6 +771,30 @@ impl ConversationView {
         let source =
             DownloadSource::Library(library_file(entry, self.shared.listed_at, Instant::now()));
         self.activate_file(conversation_id, LIBRARY_KEY, file_card(entry), source, cx);
+    }
+
+    fn download_library_version(
+        &mut self,
+        entry: &DriveEntry,
+        earlier: Option<&DriveItemVersion>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let Some(version) = earlier else {
+            self.download_library_entry(&conversation_id, entry, cx);
+            return;
+        };
+        let (card, file) = library_version(entry, version);
+        let key = format!("{LIBRARY_KEY}/{}", version.id);
+        self.activate_file(
+            &conversation_id,
+            &key,
+            card,
+            DownloadSource::Library(file),
+            cx,
+        );
     }
 
     fn current_library_generation(&self, generation: u64) -> bool {
@@ -3207,7 +3231,7 @@ impl ConversationView {
 
         let dialog = cx.new(|_| VersionHistoryDialog {
             view,
-            folder: folder.clone(),
+            folder,
             entry: entry.clone(),
             can_restore,
             loading: true,
@@ -3215,8 +3239,7 @@ impl ConversationView {
         });
         open_version_history_dialog(dialog.clone(), entry.clone(), window, cx);
 
-        let receiver =
-            runtime::spawn(async move { engine.library_item_versions(&folder, &entry).await });
+        let receiver = runtime::spawn(async move { engine.library_item_versions(&entry).await });
         cx.spawn(async move |_, cx| {
             let outcome = match receiver.await {
                 Ok(Ok(versions)) => Ok(versions),
@@ -3368,36 +3391,37 @@ impl Render for VersionHistoryDialog {
             let is_current = index == 0;
             let mut title = tr_with("shared_tab.version_label", &[("id", &version.id)]);
             if is_current {
-                title = format!("{title} — {}", tr("shared_tab.version_current"));
+                title = format!("{title} - {}", tr("shared_tab.version_current"));
             }
 
             let mut meta_parts = Vec::new();
-            if let Some(modified) = version.last_modified_date_time.as_deref()
-                && !modified.is_empty()
-            {
-                meta_parts.push(modified.to_owned());
+            if let Some(modified) = version.modified_at {
+                meta_parts.push(app_base::format::quote_time_label(modified));
             }
-            if let Some(actor) = version.last_modified_by.as_deref()
+            if let Some(actor) = version.modified_by.as_deref()
                 && !actor.is_empty()
             {
                 meta_parts.push(actor.to_owned());
             }
             if let Some(size) = version.size {
-                meta_parts.push(app_base::support::format_bytes(size));
+                meta_parts.push(app_base::format::file_size_label(size));
             }
             let meta = meta_parts.join(" · ");
 
             let mut actions = h_flex().gap_1().flex_shrink_0();
-            if let Some(download_url) = version.download_url.clone() {
-                actions = actions.child(
-                    Button::new(("version-download", index))
-                        .ghost()
-                        .label(tr("shared_tab.version_download"))
-                        .on_click(move |_, _, cx| {
-                            app_base::open_link::open_url(cx, &download_url);
-                        }),
-                );
-            }
+            // The newest version is the file itself, and Graph gives its content only there.
+            let (view, entry) = (self.view.clone(), self.entry.clone());
+            let earlier = (!is_current).then(|| version.clone());
+            actions = actions.child(
+                Button::new(("version-download", index))
+                    .ghost()
+                    .label(tr("shared_tab.version_download"))
+                    .on_click(move |_, _, cx| {
+                        view.update(cx, |view, cx| {
+                            view.download_library_version(&entry, earlier.as_ref(), cx)
+                        });
+                    }),
+            );
             if !is_current && self.can_restore {
                 let (view, folder, entry, version_id) = (
                     self.view.clone(),

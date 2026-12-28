@@ -1064,7 +1064,7 @@ shared_tab:
   name_conflict: "De naam is al in gebruik of de wijziging conflicteert met een andere bewerking."
   copy_links: "Koppelingen kopiëren (%{count})"
   version_history: "Versiegeschiedenis"
-  version_history_title: "Versiegeschiedenis — %{name}"
+  version_history_title: "Versiegeschiedenis: %{name}"
   version_history_loading: "Versies laden..."
   version_history_empty: "Geen eerdere versies gevonden."
   version_label: "Versie %{id}"

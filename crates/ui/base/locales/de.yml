@@ -3242,7 +3242,7 @@ shared_tab:
   transfer_partial: "Erledigt: %{succeeded}, fehlgeschlagen: %{failed}. %{reason}"
   transfer_items: "%{count} Elemente"
   version_history: "Versionsverlauf"
-  version_history_title: "Versionsverlauf — %{name}"
+  version_history_title: "Versionsverlauf: %{name}"
   version_history_loading: "Versionen werden geladen..."
   version_history_empty: "Keine früheren Versionen gefunden."
   version_label: "Version %{id}"

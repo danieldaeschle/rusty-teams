@@ -3242,7 +3242,7 @@ shared_tab:
   transfer_partial: "Готово: %{succeeded}, з помилкою: %{failed}. %{reason}"
   transfer_items: "Елементів: %{count}"
   version_history: "Історія версій"
-  version_history_title: "Історія версій — %{name}"
+  version_history_title: "Історія версій: %{name}"
   version_history_loading: "Завантаження версій..."
   version_history_empty: "Попередніх версій не знайдено."
   version_label: "Версія %{id}"

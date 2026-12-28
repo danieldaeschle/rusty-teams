@@ -527,31 +527,34 @@ impl Graph {
         Ok(entry)
     }
 
-    /// Lists stored versions of a library file from Microsoft Graph.
+    /// <https://learn.microsoft.com/graph/api/driveitem-list-versions>, newest first.
     pub async fn list_library_item_versions(
         &self,
-        folder: &DriveFolder,
         entry: &DriveEntry,
     ) -> Result<Vec<DriveItemVersion>> {
         if entry.is_folder() || entry.drive_id.is_empty() || entry.id.is_empty() {
             return Err(Error::LibraryItemChanged);
         }
-        let drive_id = if entry.drive_id.is_empty() {
-            &folder.drive_id
-        } else {
-            &entry.drive_id
-        };
-        let url = urls::drive_item_versions(drive_id, &entry.id);
-        let raw = self.get(&url, &Scope::graph(FILES_SCOPE)).await?;
-        let list: Vec<RawDriveItemVersion> = serde_json::from_value(
-            raw.get("value")
-                .cloned()
-                .unwrap_or_else(|| serde_json::Value::Array(Vec::new())),
-        )?;
-        Ok(list.into_iter().map(DriveItemVersion::from).collect())
+        let url = urls::drive_item_versions(&entry.drive_id, &entry.id);
+        let versions: Vec<RawDriveItemVersion> =
+            self.get_all(&url, Scope::graph(FILES_SCOPE)).await?;
+        Ok(versions.into_iter().map(DriveItemVersion::from).collect())
     }
 
-    /// Restores an earlier version of a library file after verifying the listed `eTag`.
+    /// <https://learn.microsoft.com/graph/api/driveitemversion-get>
+    pub async fn library_item_version(
+        &self,
+        drive_id: &str,
+        item_id: &str,
+        version_id: &str,
+    ) -> Result<DriveItemVersion> {
+        let url = urls::drive_item_version(drive_id, item_id, version_id);
+        let raw = self.get(&url, &Scope::graph(FILES_SCOPE)).await?;
+        Ok(serde_json::from_value::<RawDriveItemVersion>(raw)?.into())
+    }
+
+    /// <https://learn.microsoft.com/graph/api/driveitemversion-restoreversion>: the old content
+    /// becomes a new version, and all others stay.
     pub async fn restore_library_item_version(
         &self,
         folder: &DriveFolder,
@@ -579,8 +582,8 @@ impl Graph {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DriveItemVersion {
     pub id: String,
-    pub last_modified_date_time: Option<String>,
-    pub last_modified_by: Option<String>,
+    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_by: Option<String>,
     pub size: Option<u64>,
     pub download_url: Option<String>,
 }
@@ -590,7 +593,7 @@ pub struct DriveItemVersion {
 struct RawDriveItemVersion {
     id: String,
     #[serde(default)]
-    last_modified_date_time: Option<String>,
+    last_modified_date_time: Option<DateTime<Utc>>,
     #[serde(default)]
     last_modified_by: Option<RawActor>,
     #[serde(default)]
@@ -603,8 +606,8 @@ impl From<RawDriveItemVersion> for DriveItemVersion {
     fn from(raw: RawDriveItemVersion) -> Self {
         DriveItemVersion {
             id: raw.id,
-            last_modified_date_time: raw.last_modified_date_time,
-            last_modified_by: raw
+            modified_at: raw.last_modified_date_time,
+            modified_by: raw
                 .last_modified_by
                 .and_then(|actor| actor.user.or(actor.application))
                 .and_then(|u| u.display_name),
@@ -1552,34 +1555,38 @@ mod tests {
         let (parent, entry) = listed_item();
         let (graph, mut tab) = test_graph().await;
         let serve = async {
-            // 1. list_library_item_versions
-            let mut cmd1 = tab.commands.recv().await.expect("expected versions GET");
-            assert!(cmd1.begin_dispatch());
-            cmd1.respond(Ok(json!({
-                "result": {"value": {"results": [{
-                    "status": 200,
-                    "body": {
-                        "value": [
-                            {
-                                "id": "2.0",
-                                "lastModifiedDateTime": "2026-12-28T10:00:00Z",
-                                "lastModifiedBy": {"user": {"displayName": "Ada"}},
-                                "size": 2048,
-                                "@microsoft.graph.downloadUrl": "https://download.example/v2"
-                            },
-                            {
-                                "id": "1.0",
-                                "lastModifiedDateTime": "2026-12-27T09:00:00Z",
-                                "lastModifiedBy": {"user": {"displayName": "Bob"}},
-                                "size": 1024,
-                                "@microsoft.graph.downloadUrl": "https://download.example/v1"
-                            }
-                        ]
-                    }
-                }]}}
-            })));
+            for (url, id, author, next) in [
+                (
+                    urls::drive_item_versions("drive", "item"),
+                    "2.0",
+                    "Ada",
+                    Some("https://graph.microsoft.com/v1.0/older"),
+                ),
+                (
+                    "https://graph.microsoft.com/v1.0/older".into(),
+                    "1.0",
+                    "Bob",
+                    None,
+                ),
+            ] {
+                let mut listing = tab.commands.recv().await.expect("expected a versions GET");
+                let expression = listing.params["expression"].as_str().unwrap();
+                assert!(expression.contains(&url), "{url}");
+                assert!(listing.begin_dispatch());
+                let mut body = json!({"value": [{
+                    "id": id,
+                    "lastModifiedDateTime": "2026-12-28T10:00:00Z",
+                    "lastModifiedBy": {"user": {"displayName": author}},
+                    "size": 2048
+                }]});
+                if let Some(next) = next {
+                    body["@odata.nextLink"] = json!(next);
+                }
+                listing.respond(Ok(json!({
+                    "result": {"value": {"results": [{"status": 200, "body": body}]}}
+                })));
+            }
 
-            // 2. restore_library_item_version preflight GET + POST restoreVersion
             let mut cmd2 = tab.commands.recv().await.expect("expected preflight GET");
             assert!(cmd2.begin_dispatch());
             cmd2.respond(Ok(json!({
@@ -1610,13 +1617,10 @@ mod tests {
             })));
         };
         let work = async {
-            let versions = graph
-                .list_library_item_versions(&parent, &entry)
-                .await
-                .unwrap();
+            let versions = graph.list_library_item_versions(&entry).await.unwrap();
             assert_eq!(versions.len(), 2);
             assert_eq!(versions[0].id, "2.0");
-            assert_eq!(versions[1].last_modified_by.as_deref(), Some("Bob"));
+            assert_eq!(versions[1].modified_by.as_deref(), Some("Bob"));
             graph
                 .restore_library_item_version(&parent, &entry, "1.0")
                 .await
