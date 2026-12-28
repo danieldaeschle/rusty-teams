@@ -33,6 +33,11 @@ impl Store {
             if changed == 0 {
                 return Ok(false);
             }
+            // From this commit onward the outbox needs these files for delivery and retries.
+            transaction.execute(
+                "DELETE FROM discarded_uploads WHERE agent_outbox_id = ?1",
+                [&record.id],
+            )?;
             delete_images(&transaction, PROPOSAL_OWNER, id)?;
         }
         transaction.execute(

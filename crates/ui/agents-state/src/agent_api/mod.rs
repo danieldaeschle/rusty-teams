@@ -210,6 +210,11 @@ pub fn follow_state(state: &Entity<AppState>, cx: &mut App) {
 pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
     if demo {
         demo::seed(&store);
+    } else if let Err(error) = store.recover_agent_uploads() {
+        eprintln!(
+            "mcp: could not recover interrupted uploads: {}",
+            error.without_path()
+        );
     }
     let (ui, receiver) = tokio::sync::mpsc::unbounded_channel();
     let mut policy = mcp::load_policy(&store);

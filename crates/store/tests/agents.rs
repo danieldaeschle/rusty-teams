@@ -128,6 +128,45 @@ fn proposals_persist_and_only_pending_ones_are_listed() {
 }
 
 #[test]
+fn only_interrupted_uploads_are_discarded_after_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("teams.db");
+    let store = Store::open(&path).unwrap();
+    let file = |id: &str| store::DiscardedUpload {
+        drive_id: "drive".into(),
+        item_id: id.into(),
+        etag: "version".into(),
+    };
+    store
+        .insert_agent_proposal(&proposal("p", "chat", 1))
+        .unwrap();
+    let record = store::OutboxRecord {
+        id: "queued".into(),
+        conversation_id: "chat".into(),
+        target: store::OutboxTarget::Flat,
+        thread_root_id: None,
+        payload: "{}".into(),
+        images: Vec::new(),
+        state: store::OutboxState::Sending,
+        last_error: None,
+        created_at: at(2),
+    };
+    store.stage_agent_upload(&record.id, &file("sent")).unwrap();
+    store
+        .stage_agent_upload("other", &file("unfinished"))
+        .unwrap();
+    assert!(store.pending_discards().unwrap().is_empty());
+    assert!(!store.discard_pending(&file("unfinished")).unwrap());
+    assert!(store.queue_agent_proposal("p", &record).unwrap());
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    store.recover_agent_uploads().unwrap();
+    assert_eq!(store.pending_discards().unwrap(), [file("unfinished")]);
+    assert!(store.outbox_is_sending(&record.id).unwrap());
+}
+
+#[test]
 fn proposal_mentions_and_images_survive_a_restart_and_images_go_when_resolved() {
     let store = Store::open_in_memory().unwrap();
     let image = AttachmentImage {

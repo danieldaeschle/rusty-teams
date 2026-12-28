@@ -86,6 +86,23 @@ async fn prepare(
             .await
             .map_err(|error| short_error(&error))?;
         uploaded.push(item.clone());
+        if proposal.direct && file.path.is_some() {
+            // The primary account's outbox can only take ownership on its own drive.
+            if item.home_drive {
+                return Err(tr("proposal.needs_review"));
+            }
+            engine
+                .store()
+                .stage_agent_upload(
+                    &delivery.id,
+                    &store::DiscardedUpload {
+                        drive_id: item.drive_id.clone(),
+                        item_id: item.item_id.clone(),
+                        etag: item.etag.clone(),
+                    },
+                )
+                .map_err(|error| short_error(&error))?;
+        }
         check_pending()?;
         let link = match engine.share_attachment(conversation_id, &item).await {
             Ok(link) => link,
