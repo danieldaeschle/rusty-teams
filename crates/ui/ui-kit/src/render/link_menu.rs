@@ -44,6 +44,12 @@ fn document_app_url(url: &str) -> Option<String> {
         .filter(|_| app_base::open_link::desktop_app_opens_links() || cfg!(test))
 }
 
+/// Opens a document link inside the app. Installed where the app can show documents.
+#[derive(Clone, Copy)]
+pub struct DocumentOpener(pub fn(&str, &mut App));
+
+impl Global for DocumentOpener {}
+
 /// What each row of "Open in" opens.
 fn open_in_choices(url: &str, app_url: &str) -> [(String, String); 2] {
     [
@@ -52,8 +58,7 @@ fn open_in_choices(url: &str, app_url: &str) -> [(String, String); 2] {
     ]
 }
 
-/// "Open in" on a document link, as in Teams. Its first choice, "Teams", is not there: this app
-/// has no viewer for Office documents.
+/// "Open in" on a document link, as in Teams.
 fn open_in_submenu(
     popup: PopupMenu,
     url: String,
@@ -66,7 +71,17 @@ fn open_in_submenu(
         tr("common.open_in"),
         window,
         cx,
-        move |submenu, _, _| {
+        move |submenu, _, cx| {
+            let submenu = match cx.try_global::<DocumentOpener>().copied() {
+                Some(DocumentOpener(open)) => {
+                    let url = url.clone();
+                    submenu.item(
+                        PopupMenuItem::new(tr("common.open_in_this_app"))
+                            .on_click(move |_, _, cx| open(&url, cx)),
+                    )
+                }
+                None => submenu,
+            };
             let choices = open_in_choices(&url, &app_url);
             choices
                 .into_iter()

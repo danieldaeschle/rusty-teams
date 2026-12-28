@@ -22,24 +22,33 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .child(ask_where_row(app, cx))
 }
 
-/// Teams offers itself as a third choice. This app has no viewer for Office files.
 fn office_row(app: &Entity<AppState>, cx: &App) -> Div {
     let store = app.read(cx).store.clone();
-    let current = load_office_open(&store);
+    let shows_documents = app.read(cx).shows_documents;
+    let current = match load_office_open(&store) {
+        OfficeOpen::ThisApp if !shows_documents => OfficeOpen::Browser,
+        open => open,
+    };
     let label = |open: OfficeOpen| match open {
+        OfficeOpen::ThisApp => tr("settings.files.this_app"),
         OfficeOpen::Browser => tr("settings.files.browser"),
         OfficeOpen::DesktopApp => tr("settings.files.desktop_app"),
     };
-    let choices = [OfficeOpen::DesktopApp, OfficeOpen::Browser]
-        .into_iter()
-        .map(|open| {
-            let store = store.clone();
-            Choice::new(label(open), open == current, move |cx| {
-                save_office_open(&store, open);
-                cx.refresh_windows();
-            })
+    let choices = [
+        OfficeOpen::ThisApp,
+        OfficeOpen::DesktopApp,
+        OfficeOpen::Browser,
+    ]
+    .into_iter()
+    .filter(|open| *open != OfficeOpen::ThisApp || shows_documents)
+    .map(|open| {
+        let store = store.clone();
+        Choice::new(label(open), open == current, move |cx| {
+            save_office_open(&store, open);
+            cx.refresh_windows();
         })
-        .collect();
+    })
+    .collect();
     control_row(
         tr("settings.files.office"),
         tr("settings.files.office_detail"),

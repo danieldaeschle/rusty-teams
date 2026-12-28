@@ -264,7 +264,9 @@ struct Current {
     fetched: bool,
     opened_at: DateTime<Utc>,
     first_unread: Option<String>,
-    posts_new_after: Option<DateTime<Utc>>,
+    new_after: Option<DateTime<Utc>>,
+    /// The last reply of each thread of the chat that was open in the pane, by its first message.
+    threads_seen: HashMap<String, DateTime<Utc>>,
     sync: SyncProgress,
     detached: Option<DetachedWindow>,
     window_request: Option<String>,
@@ -1344,7 +1346,7 @@ impl ConversationView {
                 if !self.draft_active && self.conversation_id().as_deref() == Some(old_id.as_str())
                 {
                     if self.pinned {
-                        super::chat_pop_out::rekey_window(old_id, new_id, cx);
+                        super::chat_pop_out::rekey_window(&self.app, old_id, new_id, cx);
                     }
                     self.open(Selection::Chat(new_id.clone()), window, cx);
                 }
@@ -1425,6 +1427,7 @@ impl ConversationView {
             AppEvent::TaskDialog
             | AppEvent::PersonalSessionChanged
             | AppEvent::ShowConversation
+            | AppEvent::Document
             | AppEvent::LocalPreviews
             | AppEvent::Forward
             | AppEvent::MediaViewer { .. }
@@ -1864,6 +1867,10 @@ impl ConversationView {
             return (Vec::new(), None);
         };
         if key.starts_with(PENDING_KEY_PREFIX) || key.starts_with(SCHEDULED_KEY_PREFIX) {
+            return (Vec::new(), None);
+        }
+        // Agents read and write the home org's chats only.
+        if self.app.read(cx).orgs.active_guest().is_some() {
             return (Vec::new(), None);
         }
         let settings = runs.read(cx).settings();

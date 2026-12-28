@@ -35,6 +35,7 @@ common:
   copy_link: Kopiuj link
   open_in: "Otwórz w"
   open_in_app: "Otwórz w aplikacji klasycznej"
+  open_in_this_app: "Otwórz w tej aplikacji"
   open_in_browser: "Otwórz w przeglądarce"
   preview: "Podgląd"
   stop_preview: "Zatrzymaj podgląd"
@@ -76,6 +77,7 @@ settings:
   files:
     office: "Zawsze otwieraj pliki Word, PowerPoint i Excel w"
     office_detail: "Dotyczy tego urządzenia. Z menu pliku nadal można otworzyć go gdzie indziej."
+    this_app: "Ta aplikacja"
     desktop_app: "Aplikacja klasyczna"
     browser: "Przeglądarka"
   search:

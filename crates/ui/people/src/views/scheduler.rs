@@ -655,7 +655,9 @@ impl Scheduler {
             })
             .collect();
         let label = |minute| crate::format::clock_label(&time_at(minute));
-        let end_label = match block.end > DAY_MINUTES {
+        // The midnight of the next day, when the form says it, is not the 23:59 of this one.
+        let ends_later = block.end > DAY_MINUTES || self.typed(cx).end == DAY_MINUTES;
+        let end_label = match ends_later {
             true => {
                 let end_date = date + Duration::days(block.end.div_euclid(DAY_MINUTES));
                 let day = crate::format::weekday_date_label(end_date);

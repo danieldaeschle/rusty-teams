@@ -167,7 +167,10 @@ pub fn chat_menu(
         }),
     );
     popup = chat_notifications_submenu(popup, window, cx, context, target);
-    popup = agent_writing_submenu(popup, window, cx, &target.id);
+    // Agents work with the home org only.
+    if context.state.read(cx).orgs.active_guest().is_none() {
+        popup = agent_writing_submenu(popup, window, cx, &target.id);
+    }
     let partner = (!target.is_group)
         .then(|| context.state.read(cx).one_on_one_partner(&target.id))
         .flatten();

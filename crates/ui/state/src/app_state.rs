@@ -125,6 +125,8 @@ pub enum AppEvent {
     SyncProgress,
     Activity,
     Selection,
+    /// A document was opened inside the main window.
+    Document,
     /// The channel already open was picked again in the sidebar: its posts show again.
     ChannelPicked(String),
     ChatRekeyed {
@@ -372,6 +374,9 @@ pub struct AppState {
     pub(crate) warm_chats: crate::warm_chats::WarmChats,
     pub local_previews: HashMap<String, LocalPreview>,
     pub quick_view: Option<QuickView>,
+    /// The main window can show Office files and PDFs itself.
+    pub shows_documents: bool,
+    pub document: Option<crate::documents::OpenDocument>,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
     pub join_teams: Option<crate::join_teams::JoinTeams>,
     /// `None` when the organization does not let the user create teams, or did not tell yet.
@@ -545,16 +550,6 @@ pub struct AppState {
 pub struct AppHandle(pub Entity<AppState>);
 
 impl Global for AppHandle {}
-
-/// Opens a file where the user wants Office files: in the browser or in its desktop app.
-pub fn open_file(url: &str, cx: &mut App) {
-    use app_base::open_link::{desktop_app_opens_links, file_target, load_office_open, open_url};
-    let open = cx
-        .try_global::<AppHandle>()
-        .map(|handle| load_office_open(&handle.0.read(cx).store))
-        .unwrap_or_default();
-    open_url(cx, &file_target(url, open, desktop_app_opens_links()));
-}
 
 impl EventEmitter<AppEvent> for AppState {}
 
@@ -901,6 +896,8 @@ impl AppState {
             warm_chats: Default::default(),
             local_previews: HashMap::new(),
             quick_view: None,
+            shows_documents: false,
+            document: None,
             manage_team: None,
             join_teams: None,
             team_creation: None,
@@ -2037,7 +2034,8 @@ impl AppState {
         let left_manage_team = self.manage_team.take().is_some();
         let left_join_teams = self.join_teams.take().is_some();
         let left_search_page = self.search_page.take().is_some();
-        left_quick_view || left_manage_team || left_join_teams || left_search_page
+        let left_document = self.document.take().is_some();
+        left_quick_view || left_manage_team || left_join_teams || left_search_page || left_document
     }
 
     fn on_done(
@@ -3068,6 +3066,7 @@ impl AppState {
         }
         self.new_chat = false;
         self.search_page = None;
+        self.document = None;
         self.quick_view = Some(view);
         match view {
             QuickView::Saved => self.refresh_saved(cx),
@@ -3088,6 +3087,7 @@ impl AppState {
     pub fn start_new_chat(&mut self, cx: &mut Context<Self>) {
         self.quick_view = None;
         self.search_page = None;
+        self.document = None;
         self.new_chat = true;
         self.pending_jump = None;
         cx.emit(AppEvent::Selection);

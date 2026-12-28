@@ -630,31 +630,41 @@ pub fn post_time_label_in(
     offset: impl Into<Zone>,
 ) -> String {
     let local = offset.into().at(time);
-    let day = local.date_naive();
-    let days_ago = (today - day).num_days();
     let clock = clock_label_in(style, &local);
-    let same_year = day.year() == today.year();
-    if days_ago <= 0 {
-        clock
-    } else if days_ago == 1 {
-        format!("{} {clock}", crate::ui_locale::tr("regional.yesterday"))
-    } else if days_ago <= WEEKDAY_WINDOW_DAYS {
-        format!(
-            "{} {clock}",
-            weekday_name(local.weekday(), WeekdayWidth::Short)
-        )
-    } else if let Some(style) = style {
-        let date = if same_year {
-            style.day_month
-        } else {
-            style.day_month_year
-        };
-        format!("{} {clock}", local.format(date))
-    } else if same_year {
-        format!("{} {clock}", local.format("%b %-d"))
-    } else {
-        format!("{} {clock}", local.format("%b %-d, %Y"))
+    match past_day_label_in(style, local.date_naive(), today, WeekdayWidth::Short) {
+        Some(day) => format!("{day} {clock}"),
+        None => clock,
     }
+}
+
+/// The day above a group of messages, as Teams writes it: "Yesterday", "Tuesday", "12/21".
+/// Nothing for today.
+pub fn group_day_label(day: NaiveDate, today: NaiveDate) -> Option<String> {
+    past_day_label_in(current_date_style(), day, today, WeekdayWidth::Full)
+}
+
+fn past_day_label_in(
+    style: Option<DateStyle>,
+    day: NaiveDate,
+    today: NaiveDate,
+    weekday: WeekdayWidth,
+) -> Option<String> {
+    let days_ago = (today - day).num_days();
+    if days_ago <= 0 {
+        return None;
+    }
+    if days_ago == 1 {
+        return Some(crate::ui_locale::tr("regional.yesterday"));
+    }
+    if days_ago <= WEEKDAY_WINDOW_DAYS {
+        return Some(weekday_name(day.weekday(), weekday));
+    }
+    let pattern = if day.year() == today.year() {
+        style.map_or("%b %-d", |style| style.day_month)
+    } else {
+        style.map_or("%b %-d, %Y", |style| style.day_month_year)
+    };
+    Some(day.format(pattern).to_string())
 }
 
 pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
@@ -1104,6 +1114,24 @@ mod tests {
             post_time_label_in(Some(date_style("en-GB")), last_year, today(), zero()),
             "02/05/2020 08:42"
         );
+    }
+
+    #[test]
+    fn a_group_names_its_day_unless_it_is_today() {
+        let label = |days_ago| {
+            let day = today() - chrono::Duration::days(days_ago);
+            past_day_label_in(Some(date_style("de-DE")), day, today(), WeekdayWidth::Full)
+        };
+        assert_eq!(label(0), None);
+        assert_eq!(label(1).as_deref(), Some("Yesterday"));
+        let weekday = weekday_name(
+            (today() - chrono::Duration::days(3)).weekday(),
+            WeekdayWidth::Full,
+        );
+        assert_eq!(label(3), Some(weekday));
+        let older = today() - chrono::Duration::days(20);
+        let expected = older.format("%-d.%-m.").to_string();
+        assert!(label(20).is_some_and(|text| text.starts_with(&expected)));
     }
 
     #[test]

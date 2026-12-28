@@ -895,8 +895,10 @@ impl SidebarView {
         if !self.tab_available(tab, cx) {
             return;
         }
-        self.state
-            .update(cx, |state, cx| state.close_search_page(cx));
+        self.state.update(cx, |state, cx| {
+            state.close_search_page(cx);
+            state.close_document(cx);
+        });
         let changed = self.tab != tab;
         self.tab = tab;
         if changed {
@@ -1733,7 +1735,11 @@ impl SidebarView {
     }
 
     fn chats_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
-        let proposal_agents = crate::agent_api::pending_agents(cx);
+        let proposal_agents = if crate::agent_api::owns_store(&self.state.read(cx).store, cx) {
+            crate::agent_api::pending_agents(cx)
+        } else {
+            Default::default()
+        };
         let filtered_sections_buf: Option<(Vec<Section>, Vec<SectionMenuTarget>)>;
         let cached_guard: Option<std::cell::Ref<'_, Option<CachedChatSections>>>;
         let build = |cx: &App| {

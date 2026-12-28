@@ -932,7 +932,7 @@ impl NotificationCenter {
                 self.update_settings(cx, |current| *current = settings);
             }
             // Also from a chat window of another org, which the main window then shows.
-            AppEvent::ShowConversation if !self.main_window_active(cx) => {
+            AppEvent::ShowConversation | AppEvent::Document if !self.main_window_active(cx) => {
                 self.raise_main_window(cx)
             }
             _ if *source != self.app => {}
@@ -1268,6 +1268,7 @@ impl NotificationCenter {
                     source: model.source,
                     is_channel: matches!(model.kind, ChatKind::Channel { .. }),
                     proposal_id: None,
+                    from_agent: false,
                 },
             ) {
                 cx.dismiss_system_notification(&format!("{}{evicted}", native_prefix()));
@@ -1512,7 +1513,10 @@ impl NotificationCenter {
         let desktop = state.chat_desktop_notifications(&proposal.conversation_id);
         let conversation =
             agent_api::pending::conversation_label(&state.sidebar, &proposal.conversation_id);
-        let environment = self.environment(&proposal.conversation_id, cx);
+        let home = agent_api::owns_store(&state.store, cx);
+        let mut environment = self.environment(&proposal.conversation_id, cx);
+        // The notes of a guest org have the same id, but do not show the draft.
+        environment.chat_in_foreground &= home;
         let decision = decide_proposal(&self.settings, desktop, environment);
         if !decision.toast {
             return;
@@ -2624,6 +2628,7 @@ impl NotificationCenter {
                             .agent
                             .as_ref()
                             .and_then(|agent| agent.proposal_id().map(str::to_owned)),
+                        from_agent: toast.agent.is_some(),
                     },
                 );
             }
@@ -3309,23 +3314,37 @@ impl NotificationCenter {
             });
             return;
         }
-        let Some((conversation_id, message_id, proposal_id)) = self.stack.get(id).map(|toast| {
-            (
-                toast.conversation_id.clone(),
-                toast.message_id.clone(),
-                toast
-                    .agent
-                    .as_ref()
-                    .and_then(|agent| agent.proposal_id().map(str::to_owned)),
-            )
-        }) else {
+        let Some((conversation_id, message_id, from_agent, proposal_id)) =
+            self.stack.get(id).map(|toast| {
+                (
+                    toast.conversation_id.clone(),
+                    toast.message_id.clone(),
+                    toast.agent.is_some(),
+                    toast
+                        .agent
+                        .as_ref()
+                        .and_then(|agent| agent.proposal_id().map(str::to_owned)),
+                )
+            })
+        else {
             return;
         };
         self.drop_toast(id, cx);
         if let Some(proposal_id) = proposal_id {
             agent_api::mark_proposal_seen(&proposal_id, cx);
         }
+        if from_agent && self.open_at_home(&conversation_id, cx) {
+            return;
+        }
         self.open_conversation(&conversation_id, message_id, cx);
+    }
+
+    fn open_at_home(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
+        let opened = agent_api::open_in_home_org(&self.app, conversation_id, cx);
+        if opened {
+            self.raise_main_window(cx);
+        }
+        opened
     }
 
     fn open_conversation(
@@ -3367,6 +3386,9 @@ impl NotificationCenter {
     ) {
         if let Some(proposal_id) = &target.proposal_id {
             agent_api::mark_proposal_seen(proposal_id, cx);
+        }
+        if target.from_agent && self.open_at_home(&target.conversation_id, cx) {
+            return;
         }
         let org = match &target.source {
             Some(source) if *source != self.app => {
@@ -3871,10 +3893,12 @@ fn reminder_incoming(reminder: &store::ReminderRecord) -> Incoming {
 mod tests {
     use store::{ChannelRecord, ChatRecord, SidebarTeam, TeamRecord};
 
+    use std::cell::RefCell;
     use std::collections::HashSet;
-
+    use std::rc::Rc;
     use std::sync::Arc;
 
+    use app_base::orgs::Org;
     use gpui_kit::{
         App, AppContext as _, Entity, TestAppContext, Window, WindowBackgroundAppearance,
         WindowKind,
@@ -3885,7 +3909,9 @@ mod tests {
         ReplyState, Slot, WorkArea, demo_incoming, platform, popup_options, preview_lines,
         unread_conversation_ids,
     };
-    use crate::app_state::{Mode, Selection};
+    use crate::app_state::{AppEvent, Mode, Selection};
+    use crate::notify::desktop_targets::DesktopTarget;
+    use state::org_actions::OrgRequest;
     use store::{Sidebar, Store};
 
     #[test]
@@ -4291,6 +4317,57 @@ mod tests {
                 assert_eq!(unread, stays_unread, "{newer_post}");
             });
         }
+    }
+
+    #[gpui_kit::test]
+    fn an_old_notification_of_a_finished_run_opens_the_home_org(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        let org = |id: &str, guest| Org {
+            id: id.into(),
+            name: id.into(),
+            guest,
+            member: false,
+        };
+        app.update(window, |state, _| {
+            state.orgs.list = vec![org("home", false), org("guest", true)];
+        });
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = window.update(|_, cx| {
+            let asked = asked.clone();
+            cx.subscribe(&app, move |_, event, _| {
+                if let AppEvent::Org(OrgRequest::Show {
+                    org,
+                    open_conversation,
+                }) = event
+                {
+                    asked
+                        .borrow_mut()
+                        .push((org.id.clone(), open_conversation.clone()));
+                }
+            })
+        });
+        for from_agent in [false, true] {
+            center.update(window, |center, cx| {
+                let target = DesktopTarget {
+                    pending: None,
+                    conversation_id: "48:notes".into(),
+                    message_id: String::new(),
+                    org: None,
+                    source: None,
+                    is_channel: false,
+                    mention: false,
+                    seen_unread: false,
+                    proposal_id: None,
+                    from_agent,
+                };
+                center.open_target(target, cx);
+            });
+        }
+        window.run_until_parked();
+        let home_notes = ("home".to_owned(), Some("48:notes".to_owned()));
+        assert_eq!(*asked.borrow(), [home_notes]);
     }
 
     #[gpui_kit::test]
