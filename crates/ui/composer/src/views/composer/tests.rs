@@ -78,6 +78,25 @@ fn at_sign_opens_a_mention_query() {
 }
 
 #[test]
+fn a_full_width_at_sign_opens_a_mention_query() {
+    for (text, expected) in [
+        ("＠", Some((0, ""))),
+        ("＠田中", Some((0, "田中"))),
+        ("hi ＠Ma", Some((3, "Ma"))),
+        ("よろしく　＠田中", Some((15, "田中"))),
+        ("@Mara ＠田中", Some((6, "田中"))),
+        ("a＠b", None),
+        ("＠田中 ", None),
+    ] {
+        assert_eq!(
+            active_mention(text, text.len(), &[]),
+            expected.map(|(start, query)| (start..text.len(), query.to_owned())),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn at_sign_right_after_an_image_opens_a_mention_query() {
     let text = format!("{}@Ma", teams_core::OBJECT_MARK);
     let image = 0..teams_core::OBJECT_MARK.len_utf8();
@@ -151,6 +170,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
             },
         }],
         importance: Default::default(),
+        share_in_main: false,
     };
     let extras = outgoing.extras();
     assert_eq!(extras.images[0].content_type, "image/png");
@@ -196,6 +216,7 @@ fn outgoing_with(
         images,
         files: Vec::new(),
         importance: Default::default(),
+        share_in_main: false,
     }
 }
 
@@ -3381,6 +3402,13 @@ two https://c.d"
         assert_eq!(typist.value(), "@Mara Lindqvist ");
         assert_eq!(typist.draft().text(), "@Mara Lindqvist ");
         assert_eq!(typist.outgoing().mentions.len(), 1);
+
+        mark(&mut typist, "＠ma");
+        assert_eq!(names(&mut typist), ["Mara Lindqvist", "Everyone"]);
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.accept_mention(window, cx))
+        });
+        assert_eq!(typist.value(), "@Mara Lindqvist @Mara Lindqvist ");
     }
 
     #[gpui_kit::test]
@@ -5190,6 +5218,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.set_text("half reply", window, cx);
                 composer.begin_edit(draft, window, cx);
@@ -5244,6 +5273,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.begin_edit(draft, window, cx);
             });
@@ -5295,6 +5325,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.begin_edit(draft, window, cx);
                 composer.edit_as_post(Some("Release plan"), window, cx);
@@ -5919,6 +5950,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.begin_edit(draft, window, cx);
             });
@@ -6585,6 +6617,7 @@ two https://c.d"
             images: Vec::new(),
             files: Vec::new(),
             importance: Default::default(),
+            share_in_main: false,
         };
         let item = gpui_kit::ClipboardItem::new_string("pasted".to_owned());
         super::super::upload::TEST_CLIPBOARD_HTML.with(|html| {

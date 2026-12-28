@@ -239,11 +239,11 @@ pub struct GpuEffects {
     guide_scratch: GuideScratch,
 }
 
-/// Linux [`GpuCompositorFactory`] backed by [`GpuEffects`].
+/// [`GpuCompositorFactory`] backed by [`GpuEffects`].
 #[derive(Debug, Default, Clone, Copy)]
-pub struct LinuxGpuCompositorFactory;
+pub struct WgpuCompositorFactory;
 
-impl GpuCompositorFactory for LinuxGpuCompositorFactory {
+impl GpuCompositorFactory for WgpuCompositorFactory {
     fn handles_layout(&self, buffer: &I420Buffer) -> bool {
         handles(buffer)
     }

@@ -44,6 +44,7 @@ notice:
   generic_detail: "문제가 발생했습니다: %{detail}"
   refused_org_no_sign_in: "%{name} 조직에서 Rusty Teams가 아직 여기에 표시할 수 없는 로그인을 요구하므로 홈 조직이 열려 있습니다"
   refused_org: "%{name} 조직에 로그인을 완료하지 못해 홈 조직이 열려 있습니다. 다시 시도하려면 %{name} 조직으로 다시 전환하세요."
+  personal_status_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없어 상태를 변경하지 않았습니다"
   personal_reaction_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없어 반응을 보내지 않았습니다"
   personal_delete_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없어 메시지를 삭제하지 않았습니다"
   personal_reply_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없습니다. 일반 채팅 메시지만 보낼 수 있습니다"
@@ -1400,6 +1401,7 @@ calendar:
     my_calendars: "내 일정"
     outlook_groups: "그룹"
     people_calendars: "사람들의 일정"
+    other_calendars: "기타 일정"
     show_this_only: "이 일정만 표시"
     hide_calendar: "이 일정 숨기기"
     people_not_saved: "변경 내용이 계정에 저장되지 않았습니다."
@@ -2015,6 +2017,7 @@ conversation:
     threads: "스레드"
     new: "새 스레드"
     send_to: "보낼 곳: 스레드만"
+    send_to_both: "보낼 곳: 스레드 및 채팅"
     close: "스레드 닫기"
   header:
     back_to_channel: "채널로 돌아가기"

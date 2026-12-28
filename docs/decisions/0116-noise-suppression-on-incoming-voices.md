@@ -4,7 +4,7 @@ date: 2026-12-28
 superseded-by:
 ---
 
-# ADR 0113: Noise suppression on incoming voices
+# ADR 0116: Noise suppression on incoming voices
 
 ## Context
 

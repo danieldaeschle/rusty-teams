@@ -44,6 +44,7 @@ notice:
   generic_detail: "Un problème est survenu : %{detail}"
   refused_org_no_sign_in: "%{name} demande une connexion que Rusty Teams ne peut pas encore afficher ici, votre organisation d'accueil est donc ouverte"
   refused_org: "La connexion à %{name} ne s'est pas terminée, votre organisation d'accueil est donc ouverte. Repassez sur %{name} pour réessayer."
+  personal_status_unavailable: "Pas encore disponible sur Teams Free personnel : statut non modifié"
   personal_reaction_unavailable: "Pas encore disponible sur Teams Free personnel : réaction non envoyée"
   personal_delete_unavailable: "Pas encore disponible sur Teams Free personnel : message non supprimé"
   personal_reply_unavailable: "Pas encore disponible sur Teams Free personnel : seuls les messages de conversation simples peuvent être envoyés"
@@ -1400,6 +1401,7 @@ calendar:
     my_calendars: Mes calendriers
     outlook_groups: Groupes
     people_calendars: "Calendriers des personnes"
+    other_calendars: "Autres calendriers"
     show_this_only: "Afficher uniquement celui-ci"
     hide_calendar: "Masquer ce calendrier"
     people_not_saved: "La modification n'a pas été enregistrée dans votre compte."
@@ -2015,6 +2017,7 @@ conversation:
     threads: "Fils"
     new: "Nouveau fil"
     send_to: "Envoyer à : fil uniquement"
+    send_to_both: "Envoyer à : fil et conversation"
     close: "Fermer le fil"
   header:
     back_to_channel: Retour au canal

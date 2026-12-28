@@ -121,6 +121,9 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0110](0110-threads-in-chats.md) | Threads in chats use the thread pane of the channels |
 | [0111](0111-windows-setup-program.md) | Windows gets a setup program per user, made with Inno Setup |
 | [0112](0112-meeting-options-before-the-meeting-exists.md) | Options of a new meeting are set right after it is created |
-| [0113](0113-noise-suppression-on-incoming-voices.md) | A setting removes background noise from the voices you hear |
+| [0113](0113-camera-background-on-the-gpu-on-windows.md) | The camera background is composed on the GPU on Windows too |
+| [0114](0114-macos-stereo-recording-buffer.md) | macOS recording tells the converter the true size of its buffer |
+| [0115](0115-keep-sleepy-graphics-cards-awake.md) | On Windows the app keeps a graphics card awake that wakes up slowly |
+| [0116](0116-noise-suppression-on-incoming-voices.md) | A setting removes background noise from the voices you hear |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

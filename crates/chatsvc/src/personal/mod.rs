@@ -10,6 +10,7 @@ pub mod chat;
 mod cookie_fetch;
 pub mod hosts;
 pub mod media;
+mod own_status;
 pub mod people;
 pub mod presence;
 mod protocol;
@@ -32,6 +33,7 @@ pub use media::{
     download_avatar, download_file, download_image, personal_avatar_url, personal_file_url,
     personal_image_url, upload_image, upload_voice,
 };
+pub use own_status::{own_status, presence_service, presence_service_with};
 pub use people::{PersonalPerson, search_people};
 pub use presence::{
     CONSUMER_CLIENT_TYPE, CONSUMER_CLIENT_TYPE_HEADER, PERSONAL_PRESENCE_URL, mri_for_user_id,

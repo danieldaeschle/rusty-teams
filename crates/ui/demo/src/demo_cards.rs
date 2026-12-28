@@ -266,7 +266,8 @@ fn code_block_card() -> Value {
         "body": [
             {"type": "TextBlock", "weight": "bolder", "text": "Code blocks"},
             {"type": "CodeBlock", "language": "Rust", "startLineNumber": 8, "codeSnippet": format!("fn main() {{\n{snippet}}}")},
-            {"type": "CodeBlock", "language": "Json", "codeSnippet": "{\"short\": true}"}
+            {"type": "CodeBlock", "language": "Json", "codeSnippet": "{\"short\": true}"},
+            {"type": "TextBlock", "text": "```\nserver: Traceback (most recent call last):\nserver:   File \"/srv/router.py\", line 30, in load_fail_counts, called from the scheduler of the night run\nserver:     with open(path) as file:\nserver:          ~~~~^^^^^^\nserver: FileNotFoundError: [Errno 2] No such file"}
         ]
     })
 }

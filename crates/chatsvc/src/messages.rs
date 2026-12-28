@@ -400,7 +400,7 @@ fn edit_body(message_id: &str, html: &str, mut properties: Map<String, Value>) -
 
 /// What a client writes into a message. The service makes the others itself, such as the
 /// reactions and the language.
-const KEPT_ON_EDIT: [&str; 8] = [
+const KEPT_ON_EDIT: [&str; 9] = [
     "importance",
     "subject",
     "title",
@@ -409,6 +409,7 @@ const KEPT_ON_EDIT: [&str; 8] = [
     "links",
     "formatVariant",
     "crossPostId",
+    "isSharedInMain",
 ];
 /// Where a forwarded message comes from. Several have a number behind the name.
 const FORWARD_CONTEXT: &str = "originalMessageContext";

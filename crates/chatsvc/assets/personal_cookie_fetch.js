@@ -224,11 +224,12 @@ try {
     ) {
       headers["Content-Type"] = "application/json";
     }
-    // Middle-tier (/api/mt/…) needs the mtsvc MSAL access token from page storage.
+    // Middle-tier (/api/mt/…) and presence writes (/ups/…, #984) need the mtsvc MSAL access
+    // token from page storage.
     // Restrict to the teams.live.com origin so a service-provided calling URL on
     // another host can never receive the middle-tier bearer.
     const sameOrigin = /^https:\/\/teams\.live\.com\//i.test(args.url || "");
-    if (sameOrigin && /^https:\/\/teams\.live\.com\/api\/mt\//i.test(args.url || "")) {
+    if (sameOrigin && /^https:\/\/teams\.live\.com\/(?:api\/mt|ups)\//i.test(args.url || "")) {
       const mtBearer = findBearer(/mtsvc\.fl\.teams\.microsoft\.com/i, now, currentIdentity);
       if (!mtBearer) {
         return { error: { status: 0, body: "no mtsvc.fl.teams access token on the personal page" } };
