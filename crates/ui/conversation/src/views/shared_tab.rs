@@ -50,6 +50,14 @@ pub enum MessageItemAction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewDocumentKind {
+    Word,
+    Excel,
+    PowerPoint,
+    Link,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SharedCommand {
     Scope(SharedScope),
     Filter(MessageFilter),
@@ -77,6 +85,7 @@ pub enum SharedCommand {
     CancelBulkDelete(u64),
     Retry,
     ToggleNewFolder,
+    CreateDocument(NewDocumentKind),
     UploadFiles,
     UploadFolder,
     OpenSharePoint,
@@ -1027,6 +1036,77 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     SharedCommand::ToggleNewFolder,
                     run,
                 ))
+            })
+            .when(view.can_write, |bar| {
+                let doc_run = run.clone();
+                bar.child(
+                    Button::new("library-new-document")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::FileText)
+                        .label(tr("shared_tab.new_document"))
+                        .tab_stop(true)
+                        .dropdown_menu(move |popup, _, _| {
+                            let run_word = doc_run.clone();
+                            let run_excel = doc_run.clone();
+                            let run_ppt = doc_run.clone();
+                            let run_link = doc_run.clone();
+                            popup
+                                .item(
+                                    PopupMenuItem::new(tr("shared_tab.new_word"))
+                                        .icon(IconName::FileText)
+                                        .on_click(move |_, window, cx| {
+                                            run_word(
+                                                SharedCommand::CreateDocument(
+                                                    NewDocumentKind::Word,
+                                                ),
+                                                window,
+                                                cx,
+                                            )
+                                        }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(tr("shared_tab.new_excel"))
+                                        .icon(IconName::FileText)
+                                        .on_click(move |_, window, cx| {
+                                            run_excel(
+                                                SharedCommand::CreateDocument(
+                                                    NewDocumentKind::Excel,
+                                                ),
+                                                window,
+                                                cx,
+                                            )
+                                        }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(tr("shared_tab.new_powerpoint"))
+                                        .icon(IconName::FileText)
+                                        .on_click(move |_, window, cx| {
+                                            run_ppt(
+                                                SharedCommand::CreateDocument(
+                                                    NewDocumentKind::PowerPoint,
+                                                ),
+                                                window,
+                                                cx,
+                                            )
+                                        }),
+                                )
+                                .separator()
+                                .item(
+                                    PopupMenuItem::new(tr("shared_tab.new_link"))
+                                        .icon(IconName::Link)
+                                        .on_click(move |_, window, cx| {
+                                            run_link(
+                                                SharedCommand::CreateDocument(
+                                                    NewDocumentKind::Link,
+                                                ),
+                                                window,
+                                                cx,
+                                            )
+                                        }),
+                                )
+                        }),
+                )
             })
             .when(view.can_write, |bar| bar.child(upload_button(run)))
             .when_some(view.bulk_delete_operation, |bar, operation| {
