@@ -1234,6 +1234,26 @@ async fn first_unread_is_the_first_message_from_others_after_the_read_time() {
     assert!(engine.chat_read_until(CHAT) >= Some(base() + Duration::minutes(5)));
 }
 #[tokio::test]
+async fn my_last_message_reads_a_chat_and_a_later_call_does_not() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 30, 1, "user-me", false)];
+    fake.set_chat_messages(numbered(5));
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut mine = engine.store().messages(CHAT, None, 1).unwrap().remove(0);
+    mine.message_id = "mine".into();
+    mine.sender_id = engine.store().meta("me_user_id").unwrap();
+    assert_eq!(mine.sender_id.as_deref(), Some("user-me"));
+    mine.created_at = base() + Duration::minutes(3);
+    engine.store().upsert_messages(&[mine]).unwrap();
+    assert_eq!(
+        engine.chat_read_until(CHAT),
+        Some(base() + Duration::minutes(3)),
+        "the last activity at minute 30 is not my message"
+    );
+}
+#[tokio::test]
 async fn a_read_chat_has_no_first_unread_message() {
     let fake = Arc::new(Fake::default());
     *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 10, 10, "user-ada", false)];

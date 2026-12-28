@@ -446,6 +446,20 @@ impl Store {
         Ok(optional_from_millis(newest))
     }
 
+    pub fn newest_message_at_from(
+        &self,
+        conversation_id: &str,
+        user_id: &str,
+    ) -> Result<Option<DateTime<Utc>>> {
+        let connection = self.read()?;
+        let newest = connection
+            .prepare_cached(
+                "SELECT MAX(created_at) FROM messages WHERE conversation_id = ?1 AND sender_id = ?2",
+            )?
+            .query_row([conversation_id, user_id], |row| row.get(0))?;
+        Ok(optional_from_millis(newest))
+    }
+
     /// Oldest-first page of the `limit` oldest messages strictly newer than `after`.
     pub fn messages_after(
         &self,

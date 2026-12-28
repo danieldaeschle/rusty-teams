@@ -1249,7 +1249,17 @@ impl ConversationView {
             }
         }
         if let Some(read_until) = new_after.filter(|_| plan.is_chat) {
-            self.mark_new_threads(&mut rows, read_until);
+            // A message I sent on another device can arrive only after the chat was opened.
+            let sent_at = rows
+                .iter()
+                .flat_map(Row::messages)
+                .filter(|row| row.own && row.created_at <= opened_at)
+                .map(|row| row.created_at)
+                .max();
+            self.mark_new_threads(
+                &mut rows,
+                sent_at.map_or(read_until, |at| at.max(read_until)),
+            );
         }
         if let Some(unread_id) = &first_unread {
             let shown: Vec<_> = rows
