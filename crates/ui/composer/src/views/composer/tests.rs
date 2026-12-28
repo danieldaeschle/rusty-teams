@@ -5275,13 +5275,17 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
-    fn editing_keeps_the_attachments_and_hides_them_from_the_edit(cx: &mut TestAppContext) {
+    fn an_edit_takes_its_own_attachments_and_gives_those_of_the_draft_back(
+        cx: &mut TestAppContext,
+    ) {
         use super::super::{EditPreview, Outgoing};
 
         let (handle, composer) = demo_composer(cx);
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("plan.pdf");
         std::fs::write(&path, b"%PDF-1.7").unwrap();
+        let added = directory.path().join("added.txt");
+        std::fs::write(&added, b"new").unwrap();
         cx.update_window(handle, |_, window, cx| {
             composer.update(cx, |composer, cx| {
                 composer.set_conversation("demo-chat", window, cx);
@@ -5320,13 +5324,31 @@ two https://c.d"
         .unwrap();
         cx.update(|cx| {
             let composer = composer.read(cx);
-            assert_eq!(composer.tray.items().len(), 1);
+            assert!(composer.tray.items().is_empty());
             let outgoing = composer.outgoing(cx).unwrap();
             assert!(outgoing.files.is_empty());
             assert_eq!(outgoing.text(), "old");
         });
         cx.update_window(handle, |_, window, cx| {
-            composer.update(cx, |composer, cx| composer.cancel_edit(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.add_paths(vec![added.clone()], window, cx)
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.choose_importance(store::MessageImportance::High, window, cx);
+                let outgoing = composer.outgoing(cx).unwrap();
+                let names: Vec<_> = outgoing.files.iter().map(|file| &file.name).collect();
+                assert_eq!(names, ["added.txt"]);
+                assert_eq!(outgoing.importance, store::MessageImportance::High);
+                composer.cancel_edit(window, cx);
+                assert_eq!(composer.importance, store::MessageImportance::Normal);
+            });
         })
         .unwrap();
         cx.update(|cx| {

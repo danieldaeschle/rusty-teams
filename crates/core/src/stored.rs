@@ -303,6 +303,35 @@ impl MentionInfo {
     }
 }
 
+/// Files an edit adds, as the message has them once Teams took the edit.
+pub fn add_files(record: &mut MessageRecord, files: &[graph::FileReference]) {
+    if files.is_empty() {
+        return;
+    }
+    let mut listed = attachments(record);
+    for file in files {
+        listed.push(AttachmentInfo {
+            content_type: Some("reference".to_owned()),
+            name: Some(file.name.clone()),
+            url: Some(file.content_url.clone()),
+            text: None,
+            size: None,
+            quote: None,
+            id: Some(file.attachment_id.clone()),
+            content: None,
+            unavailable: false,
+            teams_app_id: None,
+        });
+        record.body_html.push_str(&format!(
+            r#"<attachment id="{}"></attachment>"#,
+            escape_html(&file.attachment_id)
+        ));
+    }
+    if let Ok(json) = serde_json::to_string(&listed) {
+        record.attachments_json = json;
+    }
+}
+
 pub fn attachments(record: &MessageRecord) -> Vec<AttachmentInfo> {
     if matches!(record.attachments_json.trim(), "" | "[]") {
         return Vec::new();
