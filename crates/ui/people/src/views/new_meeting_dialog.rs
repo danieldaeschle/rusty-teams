@@ -131,8 +131,13 @@ impl MeetingForm {
         let end_date = date_field(Some(end_moment.date()), window, cx);
         let end = time_field(end_moment.time(), window, cx);
         let series = {
-            let (date, start, end) = (date.clone(), start.clone(), end.clone());
-            cx.new(|cx| SeriesField::new(date, start, end, window, cx))
+            let when = FormTimeFields {
+                date: date.clone(),
+                start: start.clone(),
+                end_date: end_date.clone(),
+                end: end.clone(),
+            };
+            cx.new(|cx| SeriesField::new(when, window, cx))
         };
         let details = cx.new(|cx| {
             TextareaState::new(window, cx)
