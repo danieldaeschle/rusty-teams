@@ -1,25 +1,30 @@
 //! `--open-conversation` and its siblings, forwarded to the app that already runs.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use app_base::orgs::Org;
 use app_ui_kit::render::hooks::open_link;
 use gpui_kit::base::Root;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowOptions};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, WindowOptions,
+};
 use store::Store;
 use store::account::Account;
 
 use super::{GuestSetup, LoadedOrgs, MainRoot, install};
-use crate::app_state::{AppEvent, AppState, Mode, Selection};
+use crate::app_state::{AppEvent, AppState, Mode, Selection, test_engine};
 use crate::call::CallRow;
 use crate::call::remote_command::{LINK_WAIT, RemoteCommand};
 use crate::demo;
 use crate::main_window;
-use crate::org_actions::OpenTarget;
+use crate::org_actions::{OpenTarget, OrgRequest};
 use crate::user_activity::UserInput;
 use crate::views::app_hooks::{PopOutTarget, pop_out};
-use crate::views::chat_pop_out::return_to_main_window;
+use crate::views::chat_pop_out::{ChatPopOutView, return_to_main_window};
+use crate::views::conversation::ConversationView;
 use crate::views::shell::{Startup, install_globals, notification_center};
 use crate::views::sidebar::SidebarTab;
 
@@ -28,6 +33,7 @@ const CHAT_WITH_MARA: &str = "demo-chat-mara";
 const CHANNEL: &str = "demo-channel-1-1";
 const NOTES: &str = "48:notes";
 const GUEST_CHAT: &str = "19:demo-host-fab1@thread.v2";
+const OTHER_GUEST_CHAT: &str = "19:demo-host-fab2@thread.v2";
 const NEW_CHAT: &str = "19:new@thread.v2";
 
 struct Running {
@@ -110,7 +116,7 @@ fn guest_setup(mode: Mode) -> GuestSetup {
 }
 
 fn switch_to(from: &Entity<AppState>, org: &Org, cx: &mut TestAppContext) {
-    from.update(cx, |state, cx| state.switch_org(org, None, cx));
+    from.update(cx, |state, cx| state.switch_org(org, cx));
     cx.run_until_parked();
 }
 
@@ -722,6 +728,62 @@ fn a_chat_window_of_another_org_shows_its_org(cx: &mut TestAppContext) {
     assert!(running.home.read_with(cx, |state, _| state.new_chat));
 }
 
+/// The text of a chat window is not lost with it, and not missing in the main window.
+#[gpui_kit::test]
+fn text_typed_in_a_chat_window_is_in_the_main_window_too(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let main = cx.update(|cx| main_window::current(cx).unwrap());
+    let (popped, conversation) = pop_out_chat(&running.home, OPEN_CHAT, cx);
+    let typed = |text: &str, cx: &mut TestAppContext| {
+        popped
+            .update(cx, |_, window, cx| {
+                window.activate_window();
+                let composer = conversation.read(cx).composer().clone();
+                composer.update(cx, |composer, cx| composer.focus(window, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+        VisualTestContext::from_window(popped, cx).simulate_input(text);
+    };
+    let in_main = |cx: &mut TestAppContext| {
+        main.update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        with_main_root(cx, |root, cx| {
+            let conversation = root.shown.read(cx).conversation().clone();
+            let unsent = conversation.read(cx).composer().read(cx).unsent(cx);
+            unsent.map(|unsent| unsent.text().to_owned())
+        })
+    };
+
+    // The clock stands still, so the save that waits for a pause in the typing never runs.
+    typed("Open", cx);
+    assert_eq!(in_main(cx).as_deref(), Some("Open"));
+    typed(" closed", cx);
+    assert!(VisualTestContext::from_window(popped, cx).simulate_close());
+    popped
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    let draft = running
+        .home
+        .read_with(cx, |state, _| state.store.draft(OPEN_CHAT).unwrap());
+    assert_eq!(draft.unwrap().preview, "Open closed");
+    assert_eq!(in_main(cx).as_deref(), Some("Open closed"));
+
+    // A look at an unchanged draft in a window of its own leaves it as it is.
+    let saved_at = |cx: &mut TestAppContext| {
+        let home = &running.home;
+        home.read_with(cx, |state, _| {
+            state.store.draft_saved_at(OPEN_CHAT).unwrap()
+        })
+    };
+    let before = saved_at(cx);
+    let (popped, _) = pop_out_chat(&running.home, OPEN_CHAT, cx);
+    std::thread::sleep(Duration::from_millis(2));
+    assert!(VisualTestContext::from_window(popped, cx).simulate_close());
+    assert_eq!(saved_at(cx), before);
+}
+
 /// Every org has a notes chat under the same id.
 #[gpui_kit::test]
 fn the_notes_of_two_orgs_get_a_window_each(cx: &mut TestAppContext) {
@@ -746,6 +808,149 @@ fn the_notes_of_two_orgs_get_a_window_each(cx: &mut TestAppContext) {
         assert!(new_windows(org, cx).is_empty());
         let in_front = window.update(cx, |_, window, _| window.is_window_active());
         assert!(in_front.unwrap(), "its own window comes to the front");
+    }
+}
+
+const GUEST_TENANT: &str = "00000000-0000-4000-8000-00000000fab1";
+
+/// The one window that popping out `id` opens, and its conversation.
+fn pop_out_chat(
+    org: &Entity<AppState>,
+    id: &str,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<ConversationView>) {
+    let before = cx.windows();
+    let target = PopOutTarget {
+        conversation_id: id.to_owned(),
+        thread_root: None,
+    };
+    cx.update(|cx| pop_out(org, &target, cx));
+    cx.run_until_parked();
+    let mut windows = cx.windows();
+    windows.retain(|window| !before.contains(window));
+    let [window] = windows[..] else {
+        panic!("one new window, not {}", windows.len());
+    };
+    let conversation = window
+        .update(cx, |_, window, cx| {
+            let root = window.root::<Root>().flatten().expect("a mounted window");
+            let view = root.read(cx).view().clone().downcast::<ChatPopOutView>();
+            view.expect("a chat window").read(cx).conversation().clone()
+        })
+        .unwrap();
+    (window, conversation)
+}
+
+#[gpui_kit::test]
+fn the_chat_windows_of_an_org_close_with_it(cx: &mut TestAppContext) {
+    for request in [OrgRequest::Refused, OrgRequest::Gone] {
+        let running = running_app(cx);
+        let main = cx.update(|cx| main_window::current(cx).unwrap());
+        let (home, _) = pop_out_chat(&running.home, OPEN_CHAT, cx);
+        let (guest, conversation) = pop_out_chat(&running.guest, GUEST_CHAT, cx);
+        let store = running.guest.read_with(cx, |state, _| state.store.clone());
+        guest
+            .update(cx, |_, window, cx| {
+                conversation.update(cx, |conversation, cx| {
+                    conversation.set_composer_text("not sent yet", window, cx)
+                });
+            })
+            .unwrap();
+
+        running.home.update(cx, |_, cx| {
+            cx.emit(AppEvent::Org(request(GUEST_TENANT.to_owned())))
+        });
+        cx.run_until_parked();
+
+        let windows = cx.windows();
+        assert!(!windows.contains(&guest));
+        assert!(windows.contains(&home) && windows.contains(&main));
+        let draft = store.draft(GUEST_CHAT).unwrap().expect("a stored draft");
+        assert_eq!(draft.preview, "not sent yet");
+    }
+}
+
+#[gpui_kit::test]
+fn a_chat_window_with_a_file_outlives_its_org(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let (guest, conversation) = pop_out_chat(&running.guest, GUEST_CHAT, cx);
+    let file = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into()];
+    guest
+        .update(cx, |_, window, cx| {
+            let composer = conversation.read(cx).composer().clone();
+            composer.update(cx, |composer, cx| composer.add_paths(file, window, cx));
+        })
+        .unwrap();
+
+    running.home.update(cx, |_, cx| {
+        cx.emit(AppEvent::Org(OrgRequest::Refused(GUEST_TENANT.to_owned())))
+    });
+    cx.run_until_parked();
+
+    assert!(cx.windows().contains(&guest), "no draft holds the file");
+}
+
+/// The button in the header of a chat window.
+#[gpui_kit::test]
+fn a_chat_goes_back_to_the_main_window_without_losing_a_file(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let main = cx.update(|cx| main_window::current(cx).unwrap());
+    for with_file in [true, false] {
+        select(&running.home, NOTES, cx);
+        let (popped, conversation) = pop_out_chat(&running.home, OPEN_CHAT, cx);
+        popped
+            .update(cx, |_, window, cx| {
+                let composer = conversation.read(cx).composer().clone();
+                composer.update(cx, |composer, cx| {
+                    composer.focus(window, cx);
+                    if with_file {
+                        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into();
+                        composer.add_paths(vec![file], window, cx);
+                    }
+                });
+            })
+            .unwrap();
+        VisualTestContext::from_window(popped, cx).simulate_input("plan");
+        popped
+            .update(cx, |_, window, cx| {
+                conversation.update(cx, |conversation, cx| {
+                    conversation.return_to_main_window(window, cx)
+                })
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        let shown = if with_file { NOTES } else { OPEN_CHAT };
+        assert_eq!(cx.windows().contains(&popped), with_file);
+        assert_eq!(shown_conversation(&running, cx).as_deref(), Some(shown));
+        let in_front = main.update(cx, |_, window, _| window.is_window_active());
+        assert_eq!(in_front.unwrap(), !with_file);
+        let store = running.home.read_with(cx, |state, _| state.store.clone());
+        assert_eq!(store.draft(OPEN_CHAT).unwrap().unwrap().preview, "plan");
+        if with_file {
+            let file_stays = conversation.read_with(cx, |conversation, cx| {
+                conversation.composer().read(cx).has_unstored_content(cx)
+            });
+            assert!(file_stays);
+            assert!(conversation.read_with(cx, |conversation, _| conversation.says_not_sent()));
+            popped
+                .update(cx, |_, window, cx| {
+                    let composer = conversation.read(cx).composer().clone();
+                    composer.update(cx, |composer, cx| {
+                        let mut without_file = composer.unsent(cx).unwrap();
+                        without_file.files.clear();
+                        composer.restore(&without_file, window, cx)
+                    });
+                })
+                .unwrap();
+            cx.run_until_parked();
+            let said = conversation.read_with(cx, |conversation, _| conversation.says_not_sent());
+            assert!(!said, "nothing keeps the window any more");
+            store.delete_draft(OPEN_CHAT).unwrap();
+            popped
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+        }
     }
 }
 
@@ -816,4 +1021,88 @@ fn a_chat_removed_behind_a_page_leaves_the_page_open(cx: &mut TestAppContext) {
         select(&running.home, NOTES, cx);
         assert!(shown_tab(cx) == page);
     }
+}
+
+/// A click on a notification or a due reminder of another org.
+#[gpui_kit::test]
+fn a_message_of_another_org_opens_at_the_message(cx: &mut TestAppContext) {
+    // The engine set below answers from its own thread.
+    cx.executor().allow_parking();
+    let running = running_app(cx);
+    let message_id = running.guest.read_with(cx, |state, _| {
+        let messages = state.store.messages(GUEST_CHAT, None, 10).unwrap();
+        messages[0].message_id.clone()
+    });
+    let guest = org("00000000-0000-4000-8000-00000000fab1", "Fabrikam", true);
+    let open = |message_id: &str, cx: &mut TestAppContext| {
+        let jumps = count_jumps(&running.guest, cx);
+        running.home.update(cx, |state, cx| {
+            state.switch_org_to_message(&guest, GUEST_CHAT.into(), message_id.into(), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            shown_conversation(&running, cx).as_deref(),
+            Some(GUEST_CHAT)
+        );
+        jumps.get()
+    };
+    assert_eq!(open(&message_id, cx), 1);
+
+    // Hidden from the list, the chat still opens.
+    running.guest.update(cx, |state, _| {
+        state.sidebar.chats.retain(|chat| chat.id != GUEST_CHAT);
+        state.selection = None;
+    });
+    assert_eq!(open(&message_id, cx), 1);
+
+    // An org that is not signed in yet shows the chat, and the message once it is.
+    for (meanwhile, jumped) in [
+        ("waits", 1),
+        ("other chat", 0),
+        ("there and back", 0),
+        ("new chat", 0),
+        ("new chat and back", 0),
+        ("home", 0),
+    ] {
+        running.guest.update(cx, |state, _| {
+            state.mode.demo = false;
+            state.engine = None;
+        });
+        assert_eq!(open(&message_id, cx), 0);
+        let jumps = count_jumps(&running.guest, cx);
+        running.guest.update(cx, |state, cx| match meanwhile {
+            "other chat" | "there and back" => {
+                state.select(Selection::Chat(OTHER_GUEST_CHAT.into()), cx)
+            }
+            "new chat" | "new chat and back" => state.start_new_chat(cx),
+            "home" => state.switch_org(&org("home", "Contoso", false), cx),
+            _ => {}
+        });
+        cx.run_until_parked();
+        if matches!(meanwhile, "there and back" | "new chat and back") {
+            select(&running.guest, GUEST_CHAT, cx);
+        }
+        running.guest.update(cx, |state, cx| {
+            state.engine = Some(test_engine(state.store.clone()));
+            cx.emit(AppEvent::Status);
+        });
+        cx.run_until_parked();
+        assert_eq!(jumps.get(), jumped, "{meanwhile}");
+        let shown = running.orgs.read_with(cx, |orgs, _| orgs.shown().clone());
+        assert_eq!(shown == running.home, meanwhile == "home", "{meanwhile}");
+    }
+}
+
+fn count_jumps(state: &Entity<AppState>, cx: &mut TestAppContext) -> Rc<Cell<usize>> {
+    let jumps = Rc::new(Cell::new(0));
+    let seen = jumps.clone();
+    cx.update(|cx| {
+        cx.subscribe(state, move |_, event: &AppEvent, _| {
+            if matches!(event, AppEvent::Jump) {
+                seen.set(seen.get() + 1);
+            }
+        })
+        .detach();
+    });
+    jumps
 }

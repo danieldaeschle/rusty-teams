@@ -741,6 +741,7 @@ calls:
     delete_read_only: 唯讀模式下無法刪除會議。
     no_meeting_chat: 無法使用此會議聊天
     invite_failed: 無法新增該聯絡人
+    merge_failed: "無法合併通話。請再試一次。"
     no_peer: 無法將此通話擴展為多人通話
     missed: 未接來電
     not_found: 找不到該會議
@@ -848,6 +849,46 @@ calls:
     list_view: "清單檢視"
     minimize_preview: "縮小預覽"
     expand_preview: "展開預覽"
+  breakout:
+    action_failed: "操作未成功。"
+    add: "新增會議室"
+    announce: "發佈公告"
+    assign_few: "自動指派 %{count} 個人員至每個會議室"
+    assign_manually: "手動指派人員至會議室"
+    assign_many: "自動指派 %{count} 個人員至每個會議室"
+    assign_one: "自動指派 %{count} 個人員至每個會議室"
+    assign_range: "自動指派 %{min} - %{max} 個人員至每個會議室"
+    choose_own: "讓人員選擇自己的會議室"
+    choose_room: "選取會議室"
+    close: "關閉"
+    close_all: "關閉分組討論室"
+    create: "建立會議室"
+    creating: "我們正在建立您的會議室..."
+    default_name: "分組討論區 %{number}"
+    delete: "刪除"
+    delete_question: "刪除 %{name}?"
+    empty: "這個會議室沒有人"
+    how_many: "您需要多少會議室?"
+    intro: "在這裡查看您的會議室，然後以您想要的方式進行設定。"
+    is_closed: "已關閉"
+    is_open: "已開啟"
+    let_return: "讓與會者回到主要會議"
+    load_failed: "目前無法載入分組討論區資訊"
+    loading: "正在載入分組討論區資訊"
+    move_people: "自動將與會者移動到會議室"
+    open: "開啟"
+    open_all: "開啟會議室"
+    remove_all: "移除會議室"
+    remove_detail: "這將會刪除現有的所有會議室。"
+    remove_question: "移除會議室?"
+    rename: "重新命名"
+    settings: "[會議室] 設定"
+    shuffle: "洗牌"
+    time_limit: "設定時間限制"
+    time_limit_detail: "時間到期時會將每個人移回主要會議。"
+    title: "分組討論會議室"
+    tool: "會議室"
+    unassigned: "未分派的"
   chrome:
     no_share_sources: "沒有可分享的螢幕或視窗"
     video_call: 視訊通話
@@ -1264,6 +1305,8 @@ calls:
     spotlight_all: "為所有人開啟焦點顯示"
     stop_spotlight: "停止焦點顯示"
     transfer_menu: "轉接..."
+    merge_calls: "合併通話"
+    merging_calls: "正在合併通話..."
     turn_on_incoming_video: "開啟接收視訊"
     unpin: "取消釘選"
     whiteboard: "白板"
@@ -1710,6 +1753,8 @@ sidebar:
   mark_all_read: 全部標示為已讀
   collapse_all: 摺疊所有區段
   hidden_teams: 隱藏的團隊
+  shared_channel: "共用頻道"
+  shared_with_other_orgs: "此頻道與其他組織的成員共用"
   see_all_channels: 查看所有頻道
   see_fewer_channels: 顯示較少頻道
   loading_older: 正在載入較舊的聊天
@@ -2909,6 +2954,7 @@ chat_menu:
 chat_pop_out:
   new_window: "在新視窗中開啟"
   new_window_thread: "在新視窗中開啟交談"
+  not_sent: "請先傳送或移除此視窗中的檔案、語音訊息、編輯或回覆。"
   pop_in: "收回主視窗"
   pop_out: "彈出聊天"
 emoji_popup:

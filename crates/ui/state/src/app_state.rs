@@ -8,7 +8,7 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use store::account::Account;
-use store::{ChatRecord, Sidebar, Store};
+use store::{ChatRecord, Sidebar, SidebarTeam, Store};
 use teams_core::{
     Activity, Availability, ChatApp, ChatSection, ChatSectionSettings, CoreEvent, ImageRef,
     PinnedMessage, PresenceStatus, ScheduledDraft, is_notes_chat,
@@ -537,11 +537,15 @@ pub struct AppState {
     pub(crate) preview_backgrounds_pending: bool,
     pub transfer_picker: Option<AnyView>,
     pub transcript_panel: Option<AnyView>,
+    /// The breakout rooms of the organizer are open beside the call.
+    pub breakout_panel: Option<AnyView>,
     pub rings: Rings,
     pub live_meetings: HashMap<String, LiveMeeting>,
     pub(crate) live_session: Option<Arc<session::Session>>,
     /// In-flight reads; true means an event requested one more read.
     pub(crate) live_refreshing: HashMap<String, bool>,
+    /// The team whose row of a channel was clicked: a shared channel is listed under several.
+    picked_channel_team: Option<String>,
     pub translation: TranslationState,
     pub spellcheck: crate::spellcheck::SpellcheckState,
     pub section_changes: crate::section_actions::SectionChanges,
@@ -1040,10 +1044,12 @@ impl AppState {
             preview_backgrounds_pending: false,
             transfer_picker: None,
             transcript_panel: None,
+            breakout_panel: None,
             rings: Rings::default(),
             live_meetings: HashMap::new(),
             live_session: None,
             live_refreshing: HashMap::new(),
+            picked_channel_team: None,
             translation: TranslationState::default(),
             spellcheck: Default::default(),
             section_changes: crate::section_actions::SectionChanges::default(),
@@ -3020,7 +3026,7 @@ impl AppState {
     /// Reads the channels that sit in a chat folder, such as the favorite ones.
     pub fn mark_folder_channels_read(&mut self, cx: &mut Context<Self>) {
         let folders = &self.directory.folders;
-        let channels = self.sidebar.teams.iter().flat_map(|team| &team.channels);
+        let channels = self.sidebar.channels_once().map(|(_, channel)| channel);
         let unread: Vec<String> = channels
             .filter(|channel| channel.unread)
             .filter(|channel| {
@@ -3179,6 +3185,30 @@ impl AppState {
             self.pending_jump = None;
             cx.emit(AppEvent::ChannelPicked(channel_id.to_owned()));
         }
+    }
+
+    /// A click on the channel's row under `team_id`.
+    pub fn select_channel_in_team(
+        &mut self,
+        channel_id: &str,
+        team_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.picked_channel_team.as_deref() != Some(team_id) {
+            self.picked_channel_team = Some(team_id.to_owned());
+            cx.emit(AppEvent::Sidebar);
+            cx.notify();
+        }
+        self.select_channel_from_sidebar(channel_id, cx);
+    }
+
+    /// The team the channel counts as shown in: the one clicked, else the first that lists it.
+    pub fn channel_team(&self, channel_id: &str) -> Option<&SidebarTeam> {
+        let holds = |team: &&SidebarTeam| team.channels.iter().any(|c| c.id == channel_id);
+        let picked = self.picked_channel_team.as_deref();
+        (self.sidebar.teams.iter())
+            .find(|team| picked == Some(team.team.id.as_str()) && holds(team))
+            .or_else(|| self.sidebar.teams.iter().find(holds))
     }
 
     fn rekey_chat(

@@ -2025,6 +2025,8 @@ pub(crate) mod frames {
             ("demo-channel-1-1", "General", Some(("t1", "t1r1"))),
             ("demo-channel-1-2", "Incidents", None),
             ("demo-channel-1-2", "Incidents", Some(("i1", "i1r1"))),
+            // Shared with another organization, so it carries both marks.
+            ("demo-channel-shared", "Partner projects", None),
         ];
         let _lock = crate::i18n::locale_test_lock();
         let _reset = LocaleReset;
@@ -4461,7 +4463,8 @@ pub(crate) mod frames {
                 origin: point(px(0.), px(0.)),
                 size: size(px(width), px(height)),
             };
-            let inset = metrics(width, height).inset;
+            let metrics = metrics(width, height);
+            let (inset, side) = (metrics.inset, (width - metrics.width) / 2.);
             let label_sizes = NAV_LABEL_SIZES.contains(&(width, height));
             for &section in sections {
                 visual
@@ -4496,8 +4499,11 @@ pub(crate) mod frames {
                     height - f32::from(dialog.bottom()),
                 ];
                 assert!(
-                    edges.iter().all(|edge| (edge - inset).abs() <= TOLERANCE),
-                    "{section:?}@{width}x{height}: dialog edges {edges:?}, expected {inset}"
+                    edges
+                        .iter()
+                        .zip([side, inset, side, inset])
+                        .all(|(edge, expected)| (edge - expected).abs() <= TOLERANCE),
+                    "{section:?}@{width}x{height}: dialog edges {edges:?}, expected {side} and {inset}"
                 );
             }
         }

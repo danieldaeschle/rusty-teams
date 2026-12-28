@@ -741,6 +741,7 @@ calls:
     delete_read_only: لا يمكن حذف الاجتماعات في وضع القراءة فقط.
     no_meeting_chat: محادثة هذا الاجتماع غير متاحة
     invite_failed: "تعذّرت إضافة هذا الشخص"
+    merge_failed: "تعذّر دمج المكالمات. حاول مرة أخرى."
     no_peer: "لا يمكن توسيع هذه المكالمة"
     missed: مكالمة فائتة
     not_found: تعذّر العثور على ذلك الاجتماع
@@ -848,6 +849,46 @@ calls:
     list_view: "عرض القائمة"
     minimize_preview: "تصغير المعاينة"
     expand_preview: "توسيع المعاينة"
+  breakout:
+    action_failed: "تعذر تنفيذ ذلك."
+    add: "إضافة غرفة"
+    announce: "إصدار إعلان"
+    assign_few: "تعيين %{count} شخص تلقائيا لكل غرفة"
+    assign_manually: "تعيين الأشخاص يدويا إلى الغرف"
+    assign_many: "تعيين %{count} شخص تلقائيا لكل غرفة"
+    assign_one: "تعيين شخص %{count} لكل غرفة تلقائيا"
+    assign_range: "تعيين %{min}- %{max} من الأشخاص تلقائيا لكل غرفة"
+    choose_own: "السماح للأشخاص باختيار الغرف الخاصة بهم"
+    choose_room: "حدد غرفة"
+    close: "إغلاق"
+    close_all: "إغلاق الغرف"
+    create: "إنشاء غرف"
+    creating: "جارٍ إنشاء غرفك..."
+    default_name: "الغرفة %{number}"
+    delete: "حذف"
+    delete_question: "هل تريد حذف %{name}؟"
+    empty: "هذه الغرفة فارغة"
+    how_many: "كم عدد الغرف التي تحتاج إليها؟"
+    intro: "شاهد غرفك وقم بإعدادها بالطريقة التي تريدها، كل ذلك هنا."
+    is_closed: "مغلقة"
+    is_open: "مفتوحة"
+    let_return: "السماح للأشخاص بالرجوع إلى الاجتماع الرئيسي"
+    load_failed: "لا يمكننا تحميل معلومات الغرف الفرعية الآن"
+    loading: "يتم الآن تحميل معلومات الغرفة الفرعية"
+    move_people: "نقل الأشخاص تلقائياً إلى الغرف"
+    open: "فتح"
+    open_all: "فتح الغرف"
+    remove_all: "إزالة الغرف"
+    remove_detail: "سيؤدي ذلك إلى حذف كل الغرف الموجودة."
+    remove_question: "هل تريد إزالة الغرف؟"
+    rename: "إعادة تسمية"
+    settings: "إعدادات الغرف"
+    shuffle: "تشغيل عشوائي"
+    time_limit: "تعيين حد زمني"
+    time_limit_detail: "سنعيد الجميع إلى الاجتماع الرئيسي عند انتهاء صلاحية الوقت."
+    title: "الغرف الفرعية"
+    tool: "الغرف"
+    unassigned: "غير معين"
   chrome:
     video_call: مكالمة فيديو
     audio_call: مكالمة صوتية
@@ -1264,6 +1305,8 @@ calls:
     spotlight_all: "إبراز للجميع"
     stop_spotlight: "إيقاف الإبراز"
     transfer_menu: "تحويل..."
+    merge_calls: "دمج المكالمات"
+    merging_calls: "جارٍ دمج المكالمات..."
     turn_on_incoming_video: "تشغيل الفيديو الوارد"
     unpin: "إلغاء التثبيت"
     whiteboard: "لوحة بيضاء"
@@ -1710,6 +1753,8 @@ sidebar:
   mark_all_read: تحديد الكل كمقروء
   collapse_all: طي جميع الأقسام
   hidden_teams: "الفرق المخفية"
+  shared_channel: "قناة مشتركة"
+  shared_with_other_orgs: "تتم مشاركة هذه القناة مع أعضاء في مؤسسات أخرى"
   see_all_channels: عرض جميع القنوات
   see_fewer_channels: عرض قنوات أقل
   loading_older: جارٍ تحميل المحادثات الأقدم
@@ -2909,6 +2954,7 @@ chat_menu:
 chat_pop_out:
   new_window: "فتح في نافذة جديدة"
   new_window_thread: "فتح المحادثة في نافذة جديدة"
+  not_sent: "أرسل الملف أو الرسالة الصوتية أو التعديل أو الرد الموجود في هذه النافذة، أو أزله أولاً."
   pop_in: "إرجاع إلى النافذة الرئيسية"
   pop_out: "فصل الدردشة"
 emoji_popup:

@@ -741,6 +741,7 @@ calls:
     delete_read_only: Besprechungen können im Nur-Lesen-Modus nicht gelöscht werden.
     no_meeting_chat: Dieser Besprechungschat ist nicht verfügbar
     invite_failed: Diese Person konnte nicht hinzugefügt werden
+    merge_failed: "Die Anrufe konnten nicht zusammengeführt werden. Versuchen Sie es erneut."
     no_peer: Dieser Anruf kann nicht erweitert werden
     missed: Anruf verpasst
     not_found: Diese Besprechung wurde nicht gefunden
@@ -848,6 +849,46 @@ calls:
     list_view: "Listenansicht"
     minimize_preview: "Vorschau verkleinern"
     expand_preview: "Vorschau vergrössern"
+  breakout:
+    action_failed: "Das hat nicht geklappt."
+    add: "Raum hinzufügen"
+    announce: "Eine Ankündigung machen"
+    assign_few: "Jedem Raum automatisch %{count} Personen zuweisen"
+    assign_manually: "Personen manuell zu Räumen zuweisen"
+    assign_many: "Jedem Raum automatisch %{count} Personen zuweisen"
+    assign_one: "Jedem Raum automatisch %{count} Person zuweisen"
+    assign_range: "Jedem Raum automatisch %{min} - %{max} Personen zuweisen"
+    choose_own: "Personen können ihren Raum selbst wählen"
+    choose_room: "Raum auswählen"
+    close: "Schliessen"
+    close_all: "Räume schliessen"
+    create: "Räume erstellen"
+    creating: "Wir erstellen Ihre Gruppenräume …"
+    default_name: "Raum %{number}"
+    delete: "Löschen"
+    delete_question: "«%{name}» löschen?"
+    empty: "Dieser Raum ist leer"
+    how_many: "Wie viele Räume benötigen Sie?"
+    intro: "Sehen Sie sich hier Ihre Räume an und richten Sie sie nach Ihren Wünschen ein."
+    is_closed: "Geschlossen"
+    is_open: "Offen"
+    let_return: "Personen können zur Hauptbesprechung zurückkehren"
+    load_failed: "Wir können derzeit keine Informationen zu Gruppenräumen laden."
+    loading: "Informationen zum Gruppenraum werden geladen"
+    move_people: "Personen automatisch in Räume verschieben"
+    open: "Öffnen"
+    open_all: "Räume öffnen"
+    remove_all: "Räume entfernen"
+    remove_detail: "Dadurch werden alle vorhandenen Räume gelöscht."
+    remove_question: "Räume entfernen?"
+    rename: "Umbenennen"
+    settings: "Einstellungen für die Räume"
+    shuffle: "Mischen"
+    time_limit: "Zeitlimit festlegen"
+    time_limit_detail: "Wir verschieben alle Personen zurück zur Hauptbesprechung, wenn die Zeit abläuft."
+    title: "Gruppenräume"
+    tool: "Räume"
+    unassigned: "Nicht zugeordnet"
   chrome:
     video_call: Videoanruf
     audio_call: Audioanruf
@@ -1264,6 +1305,8 @@ calls:
     spotlight_all: "Spotlight für alle"
     stop_spotlight: "Spotlight beenden"
     transfer_menu: "Weiterleiten..."
+    merge_calls: "Anrufe zusammenführen"
+    merging_calls: "Anrufe werden zusammengeführt..."
     turn_on_incoming_video: "Eingehendes Video einschalten"
     unpin: "Loslösen"
     whiteboard: "Whiteboard"
@@ -1710,6 +1753,8 @@ sidebar:
   mark_all_read: Alle als gelesen markieren
   collapse_all: Alle Abschnitte einklappen
   hidden_teams: Ausgeblendete Teams
+  shared_channel: "Geteilter Kanal"
+  shared_with_other_orgs: "Dieser Kanal wird für Mitglieder in anderen Organisationen freigegeben"
   see_all_channels: Alle Kanäle anzeigen
   see_fewer_channels: Weniger Kanäle anzeigen
   loading_older: Ältere Chats werden geladen
@@ -2909,6 +2954,7 @@ chat_menu:
 chat_pop_out:
   new_window: "In neuem Fenster öffnen"
   new_window_thread: "Unterhaltung in neuem Fenster öffnen"
+  not_sent: "Senden oder entfernen Sie zuerst die Datei, Sprachnachricht, Bearbeitung oder Antwort in diesem Fenster."
   pop_in: "Zurück ins Hauptfenster holen"
   pop_out: "Chat in eigenem Fenster öffnen"
 emoji_popup:

@@ -198,6 +198,7 @@ impl AppState {
 
     pub fn can_resume_meeting(&self, id: u64) -> bool {
         self.meeting_switch.is_none()
+            && !self.merging_calls()
             && self.call.as_ref().is_some_and(switchable)
             && self.held_call.as_ref().is_some_and(|held| {
                 held.id == id && switchable(held) && held.model.hold == HoldState::Local
@@ -216,11 +217,12 @@ impl AppState {
     }
 
     pub fn leave_held_meeting(&mut self, id: u64) {
-        if let Some(held) = self
-            .held_call
-            .as_mut()
-            .filter(|held| held.id == id && !held.pending_leave && self.meeting_switch.is_none())
-        {
+        if let Some(held) = self.held_call.as_mut().filter(|held| {
+            held.id == id
+                && !held.pending_leave
+                && self.meeting_switch.is_none()
+                && self.call.as_ref().is_none_or(|call| call.merging.is_none())
+        }) {
             held.pending_leave = send_to(held, CallCommand::Hangup);
         }
     }
@@ -241,6 +243,7 @@ impl AppState {
         call.meeting_info_open = false;
         call.join_info_copied_at = None;
         self.transcript_panel = None;
+        self.breakout_panel = None;
         call.share_menu_open = false;
         call.share_stage.popped = false;
         self.held_call = Some(call);

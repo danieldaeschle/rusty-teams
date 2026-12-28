@@ -418,6 +418,7 @@ mod keys {
                 for _ in 0..2 {
                     composer.set_conversation("a", window, cx);
                     assert!(matches!(composer.voice, Some(Voice::Kept(_))));
+                    assert!(composer.has_voice_clip());
                     composer.set_conversation("b", window, cx);
                     assert!(composer.voice.is_none());
                 }
@@ -1935,6 +1936,73 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn only_an_unchanged_editor_takes_a_newer_draft(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("old plan", window, cx);
+                composer.save_draft_now(cx);
+            });
+        });
+        let mut other = typist.outgoing();
+        let mut stored_elsewhere = |text: &str| {
+            other.draft = teams_core::Draft::from_markdown(text);
+            let stored = crate::stored_outgoing::encode(&other).unwrap();
+            let mut record = store.draft("chat").unwrap().unwrap();
+            record.payload = stored.payload;
+            record.updated_at += chrono::Duration::seconds(1);
+            store.save_draft(&record).unwrap();
+        };
+        let focus = |typist: &mut Typist<'_>| {
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| composer.take_newer_draft(window, cx));
+            });
+            typist.value()
+        };
+        stored_elsewhere("new plan");
+        assert_eq!(focus(&mut typist), "new plan");
+
+        // Text that came here without a save, as from a new chat, is not replaced.
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.set_text("mine", window, cx));
+        });
+        stored_elsewhere("newer plan");
+        assert_eq!(focus(&mut typist), "mine");
+    }
+
+    #[gpui_kit::test]
+    fn storing_all_text_leaves_an_unchanged_draft_alone(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        let mut store_text = |text: Option<&str>| {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.set_conversation("chat", window, cx);
+                    if let Some(text) = text {
+                        composer.set_text(text, window, cx);
+                    }
+                    assert!(composer.store_all_text(cx));
+                });
+            });
+            store.draft_saved_at("chat").unwrap()
+        };
+        assert_eq!(store_text(None), None);
+        let first = store_text(Some("plan"));
+        assert!(first.is_some());
+        assert_eq!(store_text(None), first);
+        assert_ne!(store_text(Some("other plan")), first);
+    }
+
+    #[gpui_kit::test]
     fn a_picture_removed_here_leaves_the_stored_draft(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();
@@ -3320,6 +3388,31 @@ two https://c.d"
             });
             window.render_frame(cx);
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_first_word_of_an_ime_counts_before_it_is_committed(cx: &mut TestAppContext) {
+        use gpui_kit::EntityInputHandler as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let started = |typist: &Typist<'_>| {
+            let composer = composer.clone();
+            typist
+                .cx
+                .read(|cx| composer.read(cx).has_uncommitted_start(cx))
+        };
+        assert!(!started(&typist));
+        typist.act(|window, cx| {
+            let input = composer.read(cx).input.clone();
+            input.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, "ka", None, window, cx)
+            });
+        });
+        assert!(started(&typist));
+        typist.press("backspace");
+        typist.press("backspace");
+        assert!(!started(&typist));
     }
 
     #[gpui_kit::test]

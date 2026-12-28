@@ -161,7 +161,18 @@ fn person_avatar_sized(
     face_circle_sized(directory, &face, size, side, INITIALS_RATIO)
 }
 
-pub fn bot_avatar(identity: &BotIdentity, size: f32) -> AnyElement {
+/// The stored picture of the bot when there is one, else the icon of its app.
+pub fn bot_avatar(
+    directory: &Directory,
+    user_id: Option<&str>,
+    identity: &BotIdentity,
+    size: f32,
+) -> AnyElement {
+    if let Some(AvatarState::Ready(_) | AvatarState::Icon(_)) =
+        user_id.and_then(|user_id| directory.avatar(user_id))
+    {
+        return person_avatar(directory, user_id, &identity.name, size);
+    }
     let initials = {
         let name = identity.name.clone();
         move || initials_circle(&name, &name, size, false, INITIALS_RATIO).into_any_element()

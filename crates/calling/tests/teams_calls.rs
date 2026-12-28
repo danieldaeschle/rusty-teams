@@ -4,11 +4,13 @@
 #[path = "../../chatsvc/tests/contract/mod.rs"]
 mod contract;
 
+use calling::breakout_rooms::{self, BreakoutRoom, RoomPerson, RoomSettings};
 use calling::meeting_timer::{MeetingTimerState, update_meeting_states_body};
-use calling::organizer::{self, Target};
-use calling::signaling::{self, LeaveReason, Participant};
+use calling::organizer::{self, Invitee, Target};
+use calling::signaling::{self, Callee, LeaveReason, MeetingTarget, Participant};
+use calling::transfer::Replacement;
 use calling::trouter_events::CallbackLinks;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn check(name: &str, body: Value) {
     let fixtures: Value = serde_json::from_str(include_str!("fixtures/teams_calls.json")).unwrap();
@@ -64,6 +66,20 @@ fn a_call_says_what_teams_says() {
     check("admit somebody", admit);
     let remove = organizer::remove_participant_body(from(), target(), &callbacks);
     check("remove somebody", remove);
+    let invitee = Invitee {
+        callee: Callee {
+            mri: bo.clone(),
+            display_name: "Bo".into(),
+        },
+        participant_id: "participant-bo".into(),
+        replaces: Some(Replacement {
+            link: "https://calls.example/replacement".into(),
+            participant_id: Some("leg-bo".into()),
+        }),
+    };
+    let chat = organizer::group_chat_for("19:group@thread.v2", false);
+    let merge = organizer::add_participants_body(from(), &[invitee], chat, None, &callbacks);
+    check("merge two calls", merge);
     check("lock the meeting", organizer::lock_body(from(), true, 6));
     check("leave", signaling::leave_body(&me, LeaveReason::Hangup));
     check("leave", signaling::leave_body(&me, LeaveReason::Cancel));
@@ -73,4 +89,33 @@ fn a_call_says_what_teams_says() {
     let timer = MeetingTimerState::default();
     let change = update_meeting_states_body(from(), &timer, "https://trouter.example", "operation");
     check("change the meeting timer", change);
+}
+
+#[test]
+fn an_organizer_manages_rooms_as_teams_does() {
+    let target = MeetingTarget {
+        thread_id: "19:meeting_one@thread.v2".into(),
+        message_id: None,
+        tenant_id: "tenant".into(),
+        organizer_id: "organizer".into(),
+        meeting_data: None,
+    };
+    let mut room = BreakoutRoom::new("Room 1".into(), target);
+    let person = RoomPerson {
+        mri: "8:orgid:bo".into(),
+        upn: Some("bo@example.com".into()),
+    };
+    room.people = vec![person.clone()];
+    let rooms = [room.target.clone()];
+    let create = breakout_rooms::create_body(&["Room 1".into()], &[vec![person]]);
+    check("create breakout rooms", create);
+    check("add a breakout room", breakout_rooms::add_body("Room 2"));
+    let change = json!({"rooms": breakout_rooms::change_body(&[room])});
+    check("change breakout rooms", change);
+    check("open breakout rooms", breakout_rooms::open_body(&rooms));
+    check("close breakout rooms", breakout_rooms::close_body(&rooms));
+    let announce = breakout_rooms::announce_body(&rooms, "Five minutes left");
+    check("announce to breakout rooms", announce);
+    let settings = RoomSettings::default().body();
+    check("save the breakout room settings", settings);
 }

@@ -250,7 +250,9 @@ fn message_block(
         .as_ref()
         .map_or_else(|| row.author.clone(), |bot| bot.name.clone());
     let avatar = match (&actions.bot, row.sender_id.as_deref()) {
-        (Some(bot), _) if bot.icon_url.is_some() => bot_avatar(bot, size),
+        (Some(bot), _) if bot.icon_url.is_some() => {
+            bot_avatar(directory, row.avatar_id().as_deref(), bot, size)
+        }
         (None, Some(sender_id)) if role == Role::Root => with_presence(
             person_avatar(directory, Some(sender_id), &row.author, size),
             directory.badge_presence_of(sender_id),

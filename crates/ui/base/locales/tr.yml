@@ -741,6 +741,7 @@ calls:
     delete_read_only: Salt okunur modda toplantılar silinemez.
     no_meeting_chat: Bu toplantı sohbeti kullanılamıyor
     invite_failed: Bu kişi eklenemedi
+    merge_failed: "Aramalar birleştirilemedi. Yeniden deneyin."
     no_peer: Bu arama genişletilemez
     missed: Cevapsız arama
     not_found: Bu toplantı bulunamadı
@@ -848,6 +849,46 @@ calls:
     list_view: "Liste görünümü"
     minimize_preview: "Önizlemeyi küçült"
     expand_preview: "Önizlemeyi genişlet"
+  breakout:
+    action_failed: "İşlem yapılamadı."
+    add: "Oda ekle"
+    announce: "Duyuru yap"
+    assign_few: "Her odaya otomatik olarak %{count} kişi atama"
+    assign_manually: "Kişileri odalara el ile atama"
+    assign_many: "Her odaya otomatik olarak %{count} kişi atama"
+    assign_one: "Her odaya otomatik olarak %{count} kişi atama"
+    assign_range: "Her odaya otomatik olarak %{min} - %{max} kişi atama"
+    choose_own: "Kişilerin kendi odalarını seçmelerine izin verin"
+    choose_room: "Oda seçin"
+    close: "Kapat"
+    close_all: "Odaları Kapat"
+    create: "Oda oluştur"
+    creating: "Odalarınız oluşturuluyor..."
+    default_name: "%{number}. Oda"
+    delete: "Sil"
+    delete_question: "\"%{name}\" silinsin mi?"
+    empty: "Bu oda boş"
+    how_many: "Size kaç oda gerekiyor?"
+    intro: "Odalarınızı görün ve bunları istediğiniz şekilde ayarlayın; tamamını buradan gerçekleştirin."
+    is_closed: "Kapalı"
+    is_open: "Açık"
+    let_return: "Kişilerin ana toplantıya dönmesine izin verin"
+    load_failed: "Tartışma odaları bilgilerini şu anda yükleyemiyoruz"
+    loading: "Tartışma odası bilgileri yükleniyor"
+    move_people: "Kişileri otomatik olarak odalara taşı"
+    open: "Aç"
+    open_all: "Odaları Aç"
+    remove_all: "Odaları kaldır"
+    remove_detail: "Bu işlem mevcut tüm odaları siler."
+    remove_question: "Odalar kaldırılsın mı?"
+    rename: "Yeniden adlandır"
+    settings: "Oda ayarları"
+    shuffle: "Karıştır"
+    time_limit: "Zaman sınırı ayarla"
+    time_limit_detail: "Süre dolduğunda herkes ana toplantıya geri taşınır."
+    title: "Tartışma odaları"
+    tool: "Odalar"
+    unassigned: "Atanmamış"
   chrome:
     video_call: Görüntülü arama
     audio_call: Sesli arama
@@ -1264,6 +1305,8 @@ calls:
     spotlight_all: Herkes için öne çıkar
     stop_spotlight: Öne çıkarmayı durdur
     transfer_menu: Aktar...
+    merge_calls: "Aramaları birleştir"
+    merging_calls: "Aramalar birleştiriliyor..."
     turn_on_incoming_video: Gelen görüntüyü aç
     unpin: Sabitlemeyi kaldır
     whiteboard: Beyaz tahta
@@ -1710,6 +1753,8 @@ sidebar:
   mark_all_read: Tümünü okundu olarak işaretle
   collapse_all: Tüm bölümleri daralt
   hidden_teams: Gizli ekipler
+  shared_channel: "Paylaşılan kanal"
+  shared_with_other_orgs: "Bu kanal diğer kuruluşlardaki üyelerle paylaşılıyor"
   see_all_channels: Tüm kanalları gör
   see_fewer_channels: Daha az kanal gör
   loading_older: Eski sohbetler yükleniyor
@@ -2909,6 +2954,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Yeni pencerede aç"
   new_window_thread: "Konuşmayı yeni pencerede aç"
+  not_sent: "Önce bu penceredeki dosyayı, sesli mesajı, düzenlemeyi veya yanıtı gönderin ya da kaldırın."
   pop_in: Ana pencereye geri al
   pop_out: Sohbeti ayrı pencerede aç
 emoji_popup:

@@ -319,7 +319,7 @@ impl Transport for WebViewTransport {
                 return None;
             }
             let (control, _) = self.open(app, false).await.ok()??;
-            let value = control.evaluate(PERSONAL_SIGN_IN_EXPRESSION).await.ok()?;
+            let value = control.evaluate(&PERSONAL_SIGN_IN_EXPRESSION).await.ok()?;
             ready_personal_account(&parse_personal_sign_in(&value))
         })
     }

@@ -554,18 +554,17 @@ impl TeamsTools {
         let policy = self.hub.policy();
         let store = self.store()?;
         let mut channels = Vec::new();
-        for team in store.sidebar().map_err(failure)?.teams {
-            for channel in team.channels {
-                if policy.can_read(ConversationKind::Channel, &channel.id) {
-                    channels.push(json!({
-                        "id": channel.id,
-                        "team": team.team.name,
-                        "channel": channel.name,
-                        "last_message_at": channel.last_message_at.map(timestamp),
-                        "unread": channel.unread,
-                        "free_until": self.free_until(&channel.id),
-                    }));
-                }
+        let sidebar = store.sidebar().map_err(failure)?;
+        for (team, channel) in sidebar.channels_once() {
+            if policy.can_read(ConversationKind::Channel, &channel.id) {
+                channels.push(json!({
+                    "id": channel.id,
+                    "team": team.team.name,
+                    "channel": channel.name,
+                    "last_message_at": channel.last_message_at.map(timestamp),
+                    "unread": channel.unread,
+                    "free_until": self.free_until(&channel.id),
+                }));
             }
         }
         Ok(render(json!({ "channels": channels })))
@@ -845,21 +844,20 @@ impl TeamsTools {
             });
         }
         if wanted(RecentKind::Channel) {
-            for team in store.sidebar().map_err(failure)?.teams {
-                for channel in team.channels {
-                    if !policy.can_read(ConversationKind::Channel, &channel.id)
-                        || (unread_only && !channel.unread)
-                    {
-                        continue;
-                    }
-                    candidates.push(RecentCandidate {
-                        title: format!("{} / {}", team.team.name, channel.name),
-                        conversation_id: channel.id,
-                        kind: ConversationKind::Channel,
-                        last_message_at: channel.last_message_at,
-                        after: since,
-                    });
+            let sidebar = store.sidebar().map_err(failure)?;
+            for (team, channel) in sidebar.channels_once() {
+                if !policy.can_read(ConversationKind::Channel, &channel.id)
+                    || (unread_only && !channel.unread)
+                {
+                    continue;
                 }
+                candidates.push(RecentCandidate {
+                    title: format!("{} / {}", team.team.name, channel.name),
+                    conversation_id: channel.id.clone(),
+                    kind: ConversationKind::Channel,
+                    last_message_at: channel.last_message_at,
+                    after: since,
+                });
             }
         }
 

@@ -356,3 +356,18 @@ fn a_read_only_app_marks_nothing_as_read(cx: &mut TestAppContext) {
     press(&mut visual, MARK_ALL_READ);
     assert_eq!(unread_chats(&visual, &app), before);
 }
+
+#[gpui_kit::test]
+fn choosing_a_shared_channel_leaves_its_other_team_collapsed(cx: &mut TestAppContext) {
+    let (mut visual, app) = shell(cx);
+    visual.dispatch_action(OpenChannelsTab);
+    collect(&mut visual, None);
+    press(&mut visual, COLLAPSE_ALL);
+    app.update(&mut visual, |state, cx| {
+        state.select_channel_in_team("demo-channel-shared", "demo-team-1", cx);
+    });
+    collect(&mut visual, None);
+    let mut collapsed = all_teams(&visual, &app);
+    collapsed.remove("demo-team-1");
+    assert_eq!(stored_collapsed_teams(&visual, &app), collapsed);
+}

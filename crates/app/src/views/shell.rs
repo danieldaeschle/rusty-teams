@@ -354,6 +354,7 @@ pub struct AppShell {
     profile_card: Option<Entity<ProfileCard>>,
     focus_handle: FocusHandle,
     open_target: Option<OpenTarget>,
+    message_to_open: Option<(Selection, String)>,
     /// Set while `open_target` is one a second process asked for.
     open_request: Option<OpenRequest>,
     /// The view of the last run this window opened with.
@@ -554,7 +555,12 @@ impl AppShell {
                         conversation_id,
                         message_id,
                     } = event;
-                    if !crate::agent_api::open_in_home_org(&this.state, conversation_id, cx) {
+                    if !crate::agent_api::open_in_home_org(
+                        &this.state,
+                        conversation_id,
+                        message_id,
+                        cx,
+                    ) {
                         this.open_message(conversation_id, message_id, cx);
                     }
                 },
@@ -669,6 +675,7 @@ impl AppShell {
                 }
                 if matches!(event, AppEvent::Selection) {
                     this.drop_outdated_open_request(cx);
+                    this.drop_message_of_left_chat(cx);
                     this.save_view_soon(cx);
                     this.reopen_restored_thread(window, cx);
                     // After the thread of the last run is queued to reopen: one place, with it.
@@ -807,6 +814,7 @@ impl AppShell {
             profile_card: None,
             focus_handle,
             open_target,
+            message_to_open: None,
             open_request: None,
             restored_view: None,
             list_drag: None,
@@ -1247,6 +1255,7 @@ impl AppShell {
     /// Opens `target` once this org's chat list knows it.
     pub(crate) fn open_later(&mut self, target: OpenTarget, cx: &mut Context<Self>) {
         self.open_request = None;
+        self.message_to_open = None;
         self.open_target = Some(target);
         self.apply_open_target(cx);
     }
@@ -1329,6 +1338,60 @@ impl AppShell {
         }
     }
 
+    /// Opens the message a notification stands for, also in a chat that is missing from the list.
+    fn show_requested_message(
+        &mut self,
+        conversation_id: &str,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.state.read(cx);
+        let Some(selection) = selection_for_or_store(&state.sidebar, &state.store, conversation_id)
+        else {
+            return;
+        };
+        let connected = state.engine.is_some() || state.mode.demo;
+        self.show_open_target(selection.clone(), cx);
+        if connected {
+            self.state.update(cx, |state, cx| {
+                state.open_message(selection, message_id, cx)
+            });
+        } else if !message_id.is_empty() {
+            self.message_to_open = Some((selection, message_id));
+        }
+    }
+
+    /// An org that is only just being opened cannot load the message yet: its chat shows meanwhile.
+    fn open_waiting_message(&mut self, cx: &mut Context<Self>) {
+        if self.message_to_open.is_none() || self.state.read(cx).engine.is_none() {
+            return;
+        }
+        let Some((selection, message_id)) = self.message_to_open.take() else {
+            return;
+        };
+        // The user may have opened something else since.
+        if self.searchable_conversation(cx).as_ref() == Some(&selection) {
+            self.state.update(cx, |state, cx| {
+                state.open_message(selection, message_id, cx)
+            });
+        }
+    }
+
+    /// The user opened another chat or New chat: coming back to this one later is no wish for the
+    /// message.
+    fn drop_message_of_left_chat(&mut self, cx: &App) {
+        let state = self.state.read(cx);
+        self.message_to_open
+            .take_if(|(waiting, _)| state.new_chat || state.selection.as_ref() != Some(waiting));
+    }
+
+    /// The user left this org: opening the message now would bring its window back.
+    pub(crate) fn drop_message_to_open(&mut self) {
+        self.message_to_open = None;
+        self.open_target
+            .take_if(|target| matches!(target, OpenTarget::Message { .. }));
+    }
+
     pub(crate) fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
     }
@@ -1336,9 +1399,19 @@ impl AppShell {
     fn apply_open_target(&mut self, cx: &mut Context<Self>) {
         self.state
             .update(cx, |state, cx| state.open_pending_link(cx));
+        self.open_waiting_message(cx);
         let Some(target) = &self.open_target else {
             return;
         };
+        if let OpenTarget::Message {
+            conversation_id,
+            message_id,
+        } = target
+        {
+            let (conversation_id, message_id) = (conversation_id.clone(), message_id.clone());
+            self.show_requested_message(&conversation_id, message_id, cx);
+            return;
+        }
         let sidebar = &self.state.read(cx).sidebar;
         let selection = match target {
             OpenTarget::Chat(index) => sidebar
@@ -1351,7 +1424,11 @@ impl AppShell {
                 .flat_map(|team| team.channels.iter())
                 .nth(*index)
                 .map(|channel| Selection::Channel(channel.id.clone())),
-            OpenTarget::Conversation(id) => crate::app_state::selection_for(sidebar, id),
+            OpenTarget::Conversation(id)
+            | OpenTarget::Message {
+                conversation_id: id,
+                ..
+            } => crate::app_state::selection_for(sidebar, id),
         };
         let Some(selection) = selection else {
             return;

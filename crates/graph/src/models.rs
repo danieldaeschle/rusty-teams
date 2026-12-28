@@ -332,7 +332,38 @@ pub struct Tag {
 pub struct Channel {
     pub id: String,
     pub display_name: String,
+    #[serde(default, deserialize_with = "membership_type")]
     pub membership_type: Option<String>,
+}
+
+/// Graph names a shared channel `unknownFutureValue` unless a request asks for later enum values:
+/// `shared` is the only one behind that sentinel.
+fn membership_type<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let kind = Option::<String>::deserialize(deserializer)?;
+    Ok(kind.map(|kind| match kind.as_str() {
+        "unknownFutureValue" => "shared".to_owned(),
+        _ => kind,
+    }))
+}
+
+/// A channel of another team that is shared with a team of the user.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct IncomingChannel {
+    pub id: String,
+    pub display_name: String,
+    #[serde(rename = "@odata.id")]
+    pub odata_id: Option<String>,
+}
+
+impl IncomingChannel {
+    /// The team that owns the channel: its messages and files are only found under that one.
+    pub fn host_team_id(&self) -> Option<&str> {
+        let (_, after) = self.odata_id.as_deref()?.split_once("/teams/")?;
+        after.split('/').next().filter(|id| !id.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

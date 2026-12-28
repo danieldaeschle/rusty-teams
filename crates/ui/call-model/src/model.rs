@@ -15,6 +15,7 @@ use teams_core::RecordingPolicy;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::background::BackgroundPick;
+use super::breakout_board::BreakoutBoard;
 use super::bubbles::ChatBubble;
 use super::fullscreen::FullscreenState;
 use super::health::{HealthBanner, HealthState};
@@ -91,6 +92,10 @@ pub struct ActiveCall {
     pub pending_move: Option<PendingMove>,
     pub pending_leave: bool,
     pub consult: Option<ConsultCall>,
+    /// How another call takes over the person in this one.
+    pub replacement: Option<Replacement>,
+    /// The call on hold is being merged into this one. Holds the timer that gives up.
+    pub merging: Option<gpui_kit::Task<()>>,
     pub push_to_talk: PushToTalk,
     pub speaker: SpeakerLevel,
     pub report: Option<SharedRecorder>,
@@ -116,7 +121,6 @@ pub struct PendingMove {
 pub struct ConsultCall {
     pub target: (String, String),
     pub held_name: String,
-    pub replacement: Option<Replacement>,
     pub transfer: ConsultTransfer,
 }
 
@@ -133,13 +137,8 @@ impl ConsultCall {
         ConsultCall {
             target,
             held_name,
-            replacement: None,
             transfer: ConsultTransfer::Idle,
         }
-    }
-
-    pub fn ready_to_transfer(&self, model: &CallModel) -> bool {
-        model.is_live() && self.replacement.is_some() && self.transfer == ConsultTransfer::Idle
     }
 
     pub fn banner_text(&self) -> String {
@@ -160,6 +159,16 @@ impl ConsultCall {
 }
 
 impl ActiveCall {
+    pub fn ready_to_transfer(&self) -> bool {
+        self.model.is_live()
+            && self.replacement.is_some()
+            && self.merging.is_none()
+            && self
+                .consult
+                .as_ref()
+                .is_some_and(|consult| consult.transfer == ConsultTransfer::Idle)
+    }
+
     pub fn new(
         id: u64,
         model: CallModel,
@@ -203,6 +212,8 @@ impl ActiveCall {
             pending_move: None,
             pending_leave: false,
             consult: None,
+            replacement: None,
+            merging: None,
             push_to_talk: PushToTalk::default(),
             speaker: SpeakerLevel::default(),
             report: None,
@@ -412,6 +423,7 @@ pub struct CallModel {
     pub whiteboard: Option<ContentShare>,
     pub meeting_timer: Option<MeetingTimerState>,
     pub breakout: Option<BreakoutState>,
+    pub breakout_board: BreakoutBoard,
     pub main_meeting: Option<MeetingTarget>,
     pub reactions: Vec<ReactionChip>,
     reaction_serial: u64,
@@ -495,6 +507,7 @@ impl CallModel {
             whiteboard: None,
             meeting_timer: None,
             breakout: None,
+            breakout_board: BreakoutBoard::default(),
             main_meeting: None,
             reactions: Vec::new(),
             reaction_serial: 0,
@@ -715,6 +728,8 @@ impl CallModel {
                 self.meeting_timer = timer.is_active().then_some(timer);
             }
             CallUpdate::Capability(capability) => self.capability = capability,
+            CallUpdate::BreakoutRooms(result) => self.breakout_board.settle(result),
+            CallUpdate::OpenBreakoutRooms(threads) => self.breakout_board.set_open(threads),
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
             CallUpdate::BlurTiming(_)
@@ -726,7 +741,8 @@ impl CallModel {
             | CallUpdate::WhiteboardUrl(_)
             | CallUpdate::BreakoutMove(_)
             | CallUpdate::ReplacementLink(_)
-            | CallUpdate::TransferResult { .. } => {}
+            | CallUpdate::TransferResult { .. }
+            | CallUpdate::MergeResult { .. } => {}
         }
     }
 
@@ -3416,18 +3432,27 @@ mod tests {
 
     #[test]
     fn a_consultation_can_transfer_once_connected_with_a_replacement_link() {
-        let mut model = CallModel::people("Ana", &[("8:orgid:ana".into(), "Ana".into())]);
-        let mut consult = ConsultCall::new(("8:orgid:ana".into(), "Ana".into()), "Chris".into());
+        let model = CallModel::people("Ana", &[("8:orgid:ana".into(), "Ana".into())]);
+        let (handle, _control) = calling::call_channel();
+        let mut call = ActiveCall::new(1, model, handle.commands, None, handle.video);
+        let consult = ConsultCall::new(("8:orgid:ana".into(), "Ana".into()), "Chris".into());
         assert_eq!(consult.banner_text(), "Chris is on hold");
-        consult.replacement = Some(Replacement::of_call("https://cc/replacement"));
-        assert!(!consult.ready_to_transfer(&model));
-        model.apply(CallUpdate::State(CallState::Connected {
+        call.consult = Some(consult);
+        call.replacement = Some(Replacement::of_call("https://cc/replacement"));
+        assert!(!call.ready_to_transfer());
+        call.model.apply(CallUpdate::State(CallState::Connected {
             since: Instant::now(),
         }));
-        assert!(consult.ready_to_transfer(&model));
-        consult.transfer = ConsultTransfer::Pending;
-        assert!(!consult.ready_to_transfer(&model));
-        assert_eq!(consult.banner_text(), "Transferring Chris to Ana...");
+        assert!(call.ready_to_transfer());
+        call.merging = Some(gpui_kit::Task::ready(()));
+        assert!(!call.ready_to_transfer());
+        call.merging = None;
+        call.consult.as_mut().unwrap().transfer = ConsultTransfer::Pending;
+        assert!(!call.ready_to_transfer());
+        assert_eq!(
+            call.consult.as_ref().unwrap().banner_text(),
+            "Transferring Chris to Ana..."
+        );
     }
 
     #[test]

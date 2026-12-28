@@ -1,6 +1,7 @@
 pub mod agenda;
 pub mod alone;
 pub mod background;
+pub mod breakout_board;
 pub mod bubbles;
 pub mod calendar_list;
 pub mod calendar_now;

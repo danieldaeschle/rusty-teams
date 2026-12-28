@@ -684,8 +684,9 @@ impl<R: Remote> SyncEngine<R> {
             return Ok(Conversation::Chat);
         }
         if let Some(channel) = self.store.channel(conversation_id)? {
+            let host = self.store.channel_host(conversation_id)?;
             return Ok(Conversation::Channel {
-                team_id: channel.team_id,
+                team_id: host.unwrap_or(channel.team_id),
             });
         }
         if self.store.chat(conversation_id)?.is_some() {
