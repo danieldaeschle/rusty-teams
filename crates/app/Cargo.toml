@@ -14,6 +14,7 @@ chrono.workspace = true
 embed-resource = "3"
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 app-call = { workspace = true, features = ["test-support"] }
 app-composer = { workspace = true, features = ["test-support"] }
 app-conversation = { workspace = true, features = ["test-support"] }

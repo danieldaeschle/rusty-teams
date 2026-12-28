@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use session::{App, TabControl};
 
 use crate::linux_park::{Attempt, PARK_WAIT, ParkClock, landed_on};
@@ -172,6 +172,48 @@ enum Return {
     Failed,
     /// Something else needs the page, or it is another one by now.
     NotTried,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Navigation {
+    Loaded,
+    Failed,
+    /// A call came in first and keeps the page it has.
+    Held,
+}
+
+/// Runs the navigation `answer` asks for. A call that comes in before the new page replaced the
+/// old one stops it: the callbacks of the call arrive through the old page.
+async fn navigate_unless_held(
+    clock: &ParkClock,
+    answer: impl Future<Output = session::Result<Value>>,
+    stop: impl Future<Output = session::Result<Value>>,
+) -> Navigation {
+    if clock.held() {
+        return Navigation::Held;
+    }
+    let loaded = |answer: &session::Result<Value>| {
+        answer
+            .as_ref()
+            .is_ok_and(|answer| answer.get("errorText").is_none())
+    };
+    tokio::pin!(answer);
+    let interrupted = tokio::select! {
+        biased;
+        answer = tokio::time::timeout(NAVIGATE_WAIT, &mut answer) => match answer {
+            Ok(answer) if loaded(&answer) => return Navigation::Loaded,
+            Ok(_) => return Navigation::Failed,
+            Err(_) => Navigation::Failed,
+        },
+        () = clock.until_held() => Navigation::Held,
+    };
+    // Else it could still arrive later and cut the scripts that start now.
+    let _ = tokio::time::timeout(CONTROL_WAIT, stop).await;
+    // The new page may have come before the stop.
+    match tokio::time::timeout(CONTROL_WAIT, answer).await {
+        Ok(answer) if loaded(&answer) => Navigation::Loaded,
+        _ => interrupted,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -356,6 +398,10 @@ impl Page {
                 if !sockets.is_some_and(|sockets| sockets.connected()) || !self.online().await {
                     return;
                 }
+                // A short call can have come and gone during these reads.
+                if !self.clock.due(Instant::now()) {
+                    return;
+                }
                 watch.moved = true;
                 match self.lighten(&tab).await {
                     Attempt::Landed => {
@@ -414,19 +460,11 @@ impl Page {
         }
     }
 
-    /// False when the page did not load. Scripts wait meanwhile, so it has a time limit.
-    async fn navigate(&self, control: &TabControl, url: &str) -> bool {
-        let params = json!({ "url": url });
-        let answer = control.call("Page.navigate", params);
-        match tokio::time::timeout(NAVIGATE_WAIT, answer).await {
-            Ok(Ok(answer)) => answer.get("errorText").is_none(),
-            _ => {
-                // Else it could still arrive later and cut the scripts that start now.
-                let stop = control.call("Page.stopLoading", json!({}));
-                let _ = tokio::time::timeout(CONTROL_WAIT, stop).await;
-                false
-            }
-        }
+    /// Scripts wait meanwhile, so it has a time limit.
+    async fn navigate(&self, control: &TabControl, url: &str) -> Navigation {
+        let answer = control.call("Page.navigate", json!({ "url": url }));
+        let stop = control.call("Page.stopLoading", json!({}));
+        navigate_unless_held(&self.clock, answer, stop).await
     }
 
     async fn lighten(&self, tab: &browser::Tab) -> Attempt {
@@ -440,8 +478,10 @@ impl Page {
         if !self.still_has(tab).await || !self.clock.may_navigate(attempt) {
             return Attempt::Inconclusive;
         }
-        if !self.navigate(&control, App::Personal.park_url(false)).await {
-            return Attempt::Failed;
+        match self.navigate(&control, App::Personal.park_url(false)).await {
+            Navigation::Loaded => {}
+            Navigation::Failed => return Attempt::Failed,
+            Navigation::Held => return Attempt::Inconclusive,
         }
         let read_tabs = || async { self.browser.tabs().await.ok() };
         let app = browser::App::Personal;
@@ -520,9 +560,16 @@ impl Page {
         record(&format!("full page: {reason}"));
         self.clock.touch();
         let start_url = App::Personal.start_url(false);
-        if !self.navigate(&control, start_url).await {
-            record("the full page did not load");
-            return Return::Failed;
+        match self.navigate(&control, start_url).await {
+            Navigation::Loaded => {}
+            Navigation::Failed => {
+                record("the full page did not load");
+                return Return::Failed;
+            }
+            Navigation::Held => {
+                record("a call keeps the page");
+                return Return::NotTried;
+            }
         }
         self.settle().await;
         Return::Loaded
@@ -556,6 +603,60 @@ mod tests {
     }
 
     const HOUR: i64 = 3600;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_stops_a_navigation_that_has_not_replaced_the_page() {
+        let page = || async { Ok(json!({"loaderId": "1"})) };
+        let stopped = || async { Ok(json!({})) };
+        let clock = ParkClock::new();
+        assert_eq!(
+            navigate_unless_held(&clock, page(), stopped()).await,
+            Navigation::Loaded
+        );
+
+        let ring = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            clock.hold(true);
+        };
+        let aborted = async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            Ok(json!({"errorText": "net::ERR_ABORTED"}))
+        };
+        let started = tokio::time::Instant::now();
+        let (outcome, ()) = tokio::join!(navigate_unless_held(&clock, aborted, stopped()), ring);
+        assert_eq!(outcome, Navigation::Held);
+        assert!(started.elapsed() < Duration::from_secs(3));
+
+        // Held from the start: the command is never sent.
+        let sent = async { panic!("a held page is not navigated") };
+        assert_eq!(
+            navigate_unless_held(&clock, sent, stopped()).await,
+            Navigation::Held
+        );
+
+        clock.hold(false);
+        let never = std::future::pending();
+        assert_eq!(
+            navigate_unless_held(&clock, never, stopped()).await,
+            Navigation::Failed
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_came_before_the_stop_counts_as_loaded() {
+        let clock = ParkClock::new();
+        let page = async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            Ok(json!({"loaderId": "1"}))
+        };
+        let ring = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            clock.hold(true);
+        };
+        let stop = async { Ok(json!({})) };
+        let (outcome, ()) = tokio::join!(navigate_unless_held(&clock, page, stop), ring);
+        assert_eq!(outcome, Navigation::Loaded);
+    }
 
     #[test]
     fn a_quiet_page_with_a_lasting_sign_in_gets_light() {

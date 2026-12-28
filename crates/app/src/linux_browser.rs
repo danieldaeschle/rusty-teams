@@ -1738,11 +1738,11 @@ impl session::Transport for LinuxTransport {
     }
 
     fn hold(&self, app: session::App, held: bool) {
-        self.park.hold(held);
         if !held && app == session::App::Personal {
-            // What ends a call would still run in the page.
+            // What ends a call would still run in the page, so the quiet period starts first.
             self.park.touch();
         }
+        self.park.hold(held);
         self.inner.hold(app, held)
     }
 

@@ -70,7 +70,8 @@ pub trait Transport: Send + Sync {
         Box::pin(async { None })
     }
 
-    /// While held the host must not navigate the app on its own (no parking).
+    /// While held the host starts no navigation of the app on its own (no parking), and stops one
+    /// that has not replaced the page yet.
     fn hold(&self, _app: App, _held: bool) {}
 
     /// The host stopped the browser on purpose. Page calls must not start it again.

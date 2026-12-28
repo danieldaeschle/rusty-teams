@@ -19,6 +19,8 @@ const EVALUATE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The time limit of a request in `personal_cookie_fetch.js` that names none. One that does ends
 /// before its caller here does.
 const PAGE_REQUEST_LIMIT: Duration = Duration::from_secs(180);
+/// On top of its request limit a script can renew its sign-in token twice, 20 seconds each.
+const PAGE_ANSWER_MARGIN: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabEvent {
@@ -232,8 +234,8 @@ impl TabControl {
     }
 
     /// The script can go on in the page after its caller timed out or went away, so the lease
-    /// ends with the script's answer. The page script limits its own requests, so it always
-    /// answers. The clone keeps the connection open for that answer. When the connection is lost
+    /// ends with the script's answer. The page script limits its own requests, so it answers
+    /// in time; one that never does must not keep the page from its next sign-in for ever. The clone keeps the connection open for that answer. When the connection is lost
     /// all the same, a write that went out can go on unseen, so the lease stays for as long as its
     /// requests can run.
     fn hold_until_settled(
@@ -246,15 +248,20 @@ impl TabControl {
         let (forward, forwarded) = oneshot::channel();
         let connection = self.clone();
         tokio::spawn(async move {
-            let outcome = answer.await;
+            let limit = timeout.max(PAGE_REQUEST_LIMIT);
+            let settled = tokio::time::timeout(limit + PAGE_ANSWER_MARGIN, answer).await;
             drop(connection);
+            let Ok(outcome) = settled else {
+                log::warn!("a page script never answered, its page is free again");
+                return;
+            };
             let lost = !matches!(outcome, Ok(Ok(_)));
             match outcome {
                 Ok(outcome) => drop(forward.send(outcome)),
                 Err(_) => drop(forward),
             }
             if lost && written.load(Ordering::SeqCst) {
-                tokio::time::sleep(timeout.max(PAGE_REQUEST_LIMIT)).await;
+                tokio::time::sleep(limit).await;
             }
             drop(lease);
         });
@@ -497,7 +504,7 @@ mod tests {
                 let outcome = caller.await.unwrap();
                 assert!(matches!(outcome, Err(Error::WriteInterrupted(_))));
             }
-            tokio::time::sleep(Duration::from_secs(3600)).await;
+            tokio::time::sleep(PAGE_REQUEST_LIMIT).await;
             assert!(page.try_write().is_err(), "the write still runs");
             if answered {
                 command.respond(Ok(json!({})));
@@ -510,6 +517,22 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(1)).await;
             assert!(page.try_write().is_ok());
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_script_that_never_answers_gives_its_page_back() {
+        let page = std::sync::Arc::new(tokio::sync::RwLock::new(()));
+        let mut tab = TabChannel::new(false);
+        let lease = page.clone().read_owned().await;
+        let outcome = tab
+            .control
+            .evaluate_request("hang()", EVALUATE_TIMEOUT, false, Some(lease))
+            .await;
+        assert!(outcome.is_err());
+        let _unanswered = tab.commands.recv().await.unwrap();
+        assert!(page.try_write().is_err(), "the script may still run");
+        tokio::time::sleep(PAGE_REQUEST_LIMIT + PAGE_ANSWER_MARGIN).await;
+        assert!(page.try_write().is_ok());
     }
 
     #[tokio::test]

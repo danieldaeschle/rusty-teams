@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+use tokio::sync::watch;
 
 const PARK_DELAY: Duration = Duration::from_secs(60);
 const PARK_POLL: Duration = Duration::from_secs(15);
@@ -47,7 +48,7 @@ const MAX_PARK_FAILURES: usize = 3;
 
 /// When the session last opened or woke the tab, and who needs it to stay loaded.
 pub struct ParkClock {
-    holds: AtomicUsize,
+    holds: watch::Sender<usize>,
     failures: AtomicUsize,
     // goes up on every open, wake and park attempt, so a wake in between is seen
     uses: AtomicU64,
@@ -61,7 +62,7 @@ pub struct ParkClock {
 impl ParkClock {
     pub fn new() -> Arc<Self> {
         Arc::new(ParkClock {
-            holds: AtomicUsize::new(0),
+            holds: watch::Sender::new(0),
             failures: AtomicUsize::new(0),
             uses: AtomicU64::new(0),
             last_use: Mutex::new(Instant::now()),
@@ -81,7 +82,7 @@ impl ParkClock {
     }
 
     pub(crate) fn held(&self) -> bool {
-        self.holds.load(Ordering::SeqCst) > 0
+        *self.holds.borrow() > 0
     }
 
     /// The tab was just opened or woken: leave it running for the quiet period.
@@ -104,20 +105,22 @@ impl ParkClock {
 
     /// A call holds the tab: a navigation would cut its page sockets.
     pub fn hold(&self, held: bool) {
-        if held {
-            self.holds.fetch_add(1, Ordering::SeqCst);
-        } else {
-            let _ = self
-                .holds
-                .try_update(Ordering::SeqCst, Ordering::SeqCst, |holds| {
-                    Some(holds.saturating_sub(1))
-                });
-        }
+        self.holds.send_modify(|holds| {
+            *holds = match held {
+                true => *holds + 1,
+                false => holds.saturating_sub(1),
+            }
+        });
+    }
+
+    /// Ends once something holds the tab, at once when it is held already.
+    pub(crate) async fn until_held(&self) {
+        let _ = self.holds.subscribe().wait_for(|holds| *holds > 0).await;
     }
 
     /// Nothing claimed the tab since `attempt`: no wake, no open and no call holding it.
     pub(crate) fn may_navigate(&self, attempt: u64) -> bool {
-        !self.used_since(attempt) && self.holds.load(Ordering::SeqCst) == 0
+        !self.used_since(attempt) && !self.held()
     }
 
     /// True when the session opened or woke the tab after `attempt`.
@@ -140,7 +143,7 @@ impl ParkClock {
     }
 
     pub(crate) fn due(&self, now: Instant) -> bool {
-        self.holds.load(Ordering::SeqCst) == 0
+        !self.held()
             && self
                 .last_use
                 .lock()
@@ -149,7 +152,7 @@ impl ParkClock {
 
     /// Idle long enough to stop the browser. Counts from the last open or wake, not from a park.
     pub(crate) fn sleep_due(&self, now: Instant) -> bool {
-        self.holds.load(Ordering::SeqCst) == 0
+        !self.held()
             && self
                 .last_open
                 .lock()
