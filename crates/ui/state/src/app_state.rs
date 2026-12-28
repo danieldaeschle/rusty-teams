@@ -394,6 +394,7 @@ pub struct AppState {
     typing_timer_running: bool,
     pub(crate) sidebar_load: crate::sidebar_load::SidebarLoad,
     pub(crate) warm_chats: crate::warm_chats::WarmChats,
+    pub(crate) warm_thread_states: crate::warm_thread_states::WarmThreadStates,
     pub local_previews: HashMap<String, LocalPreview>,
     pub quick_view: Option<QuickView>,
     /// The main window can show Office files and PDFs itself.
@@ -925,6 +926,7 @@ impl AppState {
             typing_timer_running: false,
             sidebar_load: Default::default(),
             warm_chats: Default::default(),
+            warm_thread_states: Default::default(),
             local_previews: HashMap::new(),
             quick_view: None,
             shows_documents: false,
