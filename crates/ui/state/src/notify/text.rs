@@ -164,6 +164,7 @@ mod tests {
             reply_attempt: 0,
             reply_origin: None,
             answering: None,
+            reaction: Default::default(),
             hovered: false,
             time: "14:30".into(),
             queued: false,
