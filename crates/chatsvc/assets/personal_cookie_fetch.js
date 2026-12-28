@@ -5,18 +5,18 @@ try {
   // Both attempts share the download deadline. The authz request has its own timeout.
   const signal = args.timeoutMs ? AbortSignal.timeout(args.timeoutMs) : undefined;
   const cache = (window.__rustyTeamsPersonalSkype = window.__rustyTeamsPersonalSkype || {});
+  const readTokenCache = __TOKEN_CACHE__;
+  const unsealed = (window.__rustyTeamsUnsealed = window.__rustyTeamsUnsealed || new Map());
+  let entries = [];
+  const readEntries = async () => {
+    entries = await readTokenCache(unsealed);
+  };
+  await readEntries();
+
   const activeHomeAccountId = () => {
     let activeHome = null;
     const homes = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i) || "";
-      let entry;
-      try {
-        entry = JSON.parse(localStorage.getItem(key));
-      } catch (error) {
-        continue;
-      }
-      if (!entry || typeof entry !== "object") continue;
+    for (const [key, entry] of entries) {
       if (key.endsWith("active-account-filters") && entry.homeAccountId) {
         activeHome = entry.homeAccountId;
       }
@@ -38,16 +38,8 @@ try {
     const requiredHome = identity ? identity.home : null;
     let bearer = null;
     let bestExpires = 0;
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      let entry;
-      try {
-        entry = JSON.parse(localStorage.getItem(key));
-      } catch (error) {
-        continue;
-      }
+    for (const [, entry] of entries) {
       if (
-        !entry ||
         entry.credentialType !== "AccessToken" ||
         (entry.tokenType && entry.tokenType !== "Bearer") ||
         typeof entry.secret !== "string" ||
@@ -109,6 +101,7 @@ try {
 
   const fetchSkype = async (identity) => {
     const now = Date.now();
+    await readEntries();
     const bearer = findBearer(/auth\.fl\.teams\.microsoft\.com/i, now, identity);
     if (!bearer) {
       return { error: { status: 0, body: "no auth.fl.teams access token on the personal page" } };
@@ -146,6 +139,7 @@ try {
     const amsUrl = answer.regionGtms && answer.regionGtms.ams;
     // Only publish into the shared cache if this identity is still active, so a late
     // overlapping acquisition from a previous account cannot clobber the active token.
+    await readEntries();
     const latest = activeHomeAccountId();
     if (!latest.ambiguous && latest.home === identity.home) {
       cache.token = skype;
@@ -328,6 +322,7 @@ try {
       const primed = await ensureImageAuthCookie(acquired.token, true);
       if (primed.error) return primed.error;
     }
+    await readEntries();
     built = buildInit(acquired.token);
     if (built.error) return built.error;
     response = await fetch(args.url, fetchInit(built.init));
