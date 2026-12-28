@@ -431,7 +431,7 @@ fn library_row_menu(
         popup
     };
     let popup = if let Some(generation) = mutation_generation {
-        popup
+        let popup = popup
             .item(item(
                 tr("shared_tab.copy_to"),
                 IconName::Copy,
