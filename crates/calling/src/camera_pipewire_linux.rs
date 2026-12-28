@@ -640,3 +640,49 @@ impl PipeWireCamera {
 
     pub(crate) fn stop_stream(&mut self) {}
 }
+
+#[cfg(all(test, pipewire_camera_c))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs a connected PipeWire camera"]
+    fn pipewire_open_reports_negotiated_hd_format() {
+        let devices = try_list_pipewire_devices().expect("PipeWire available");
+        assert!(!devices.is_empty(), "expected at least one PipeWire camera");
+        let stop = AtomicBool::new(false);
+        for quality in [VideoQuality::Auto, VideoQuality::P1080] {
+            let mut got_frame = false;
+            for dev in &devices {
+                match PipeWireCamera::open(dev, quality, &stop) {
+                    Ok(Some(mut cam)) => {
+                        let frame = cam.read_frame(Duration::from_secs(3), &stop);
+                        let label = cam.format_label();
+                        if matches!(frame, Ok((Some(_), _))) {
+                            got_frame = true;
+                        }
+                        eprintln!(
+                            "PipeWire {:?} ({:?}) -> {} | frame: {:?}",
+                            dev.friendly_name,
+                            quality,
+                            label,
+                            frame.map(|(f, d)| (f.map(|fr| (fr.format, fr.width, fr.height)), d))
+                        );
+                        cam.stop_stream();
+                    }
+                    Ok(None) => {
+                        eprintln!("PipeWire {:?} ({:?}) -> None", dev.friendly_name, quality)
+                    }
+                    Err(e) => eprintln!(
+                        "PipeWire {:?} ({:?}) -> Err({e})",
+                        dev.friendly_name, quality
+                    ),
+                }
+            }
+            assert!(
+                got_frame,
+                "no PipeWire camera delivers a frame at {quality:?}"
+            );
+        }
+    }
+}

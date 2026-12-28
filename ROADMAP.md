@@ -2,7 +2,7 @@
 
 Feature parity with the Microsoft Teams desktop client.
 
-**Parity: 87 %** (104 done, 24 partial, 6 missing of 134). Partial counts half.
+**Parity: 87 %** (104 done, 26 partial, 4 missing of 134). Partial counts half.
 
 ## By area
 
@@ -18,7 +18,7 @@ Feature parity with the Microsoft Teams desktop client.
 | [Search and navigation](#search-and-navigation) | 94 % | 8 | 1 | 0 |
 | [Presence and people](#presence-and-people) | 100 % | 4 | 0 | 0 |
 | [Look and settings](#look-and-settings) | 100 % | 5 | 0 | 0 |
-| [Calls and meetings](#calls-and-meetings) | 63 % | 17 | 20 | 6 |
+| [Calls and meetings](#calls-and-meetings) | 65 % | 17 | 22 | 4 |
 
 ## Next
 
@@ -218,8 +218,8 @@ Feature parity with the Microsoft Teams desktop client.
 | Give and take control | Missing | Protocol known (main-channel data channel, action codes 0-11); needs a second person and a security review |
 | Breakout rooms (organizer) | Missing | Create, assign, open, close rooms; needs a second person |
 | Merge calls | Missing | Needs two live callers |
-| Dial-in numbers in meeting info | Missing | Numbers from the invite, Copy join info |
-| Hide my name in captions | Missing | Setting not found in the captures |
+| Dial-in numbers in meeting info | Partial | "..." > Meeting info side panel (meetings only, exclusive with Chat, People, and Transcript): meeting title, time, organizer, location, Copy join info, Join with a meeting ID (ID and passcode), and Dial in by phone (toll and toll-free numbers, conference ID, Find a local number link) parsed from the calendar invite (#1722). Demo, layout-guard, and unit tested; not yet checked live with a PSTN dial-in invite |
+| Hide my name in captions | Partial | Settings > Calls and in-call Captions settings: synced "Automatically identify me in live captions and transcripts" switch backed by Middle Tier `getUserTranscriptMeetingSettings` / `updateUserTranscriptMeetingSettings` (#1705, #1723). Unit tested against the captured Teams web shapes; not yet checked live on a real meeting |
 | End-to-end encrypted 1:1 calls | Missing | Key exchange lives in the native desktop media stack, not in the web bundle; tenant policy is Disabled, so not testable here. The call health popover shows the transport encryption instead |
 
 ## Agents
