@@ -1,5 +1,7 @@
 //! `--open-conversation` and its siblings, forwarded to the app that already runs.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +13,7 @@ use store::Store;
 use store::account::Account;
 
 use super::{GuestSetup, LoadedOrgs, MainRoot, install};
-use crate::app_state::{AppEvent, AppState, Mode, Selection};
+use crate::app_state::{AppEvent, AppState, Mode, Selection, test_engine};
 use crate::call::CallRow;
 use crate::call::remote_command::{LINK_WAIT, RemoteCommand};
 use crate::demo;
@@ -28,6 +30,7 @@ const CHAT_WITH_MARA: &str = "demo-chat-mara";
 const CHANNEL: &str = "demo-channel-1-1";
 const NOTES: &str = "48:notes";
 const GUEST_CHAT: &str = "19:demo-host-fab1@thread.v2";
+const OTHER_GUEST_CHAT: &str = "19:demo-host-fab2@thread.v2";
 const NEW_CHAT: &str = "19:new@thread.v2";
 
 struct Running {
@@ -816,4 +819,68 @@ fn a_chat_removed_behind_a_page_leaves_the_page_open(cx: &mut TestAppContext) {
         select(&running.home, NOTES, cx);
         assert!(shown_tab(cx) == page);
     }
+}
+
+/// A click on a notification or a due reminder of another org.
+#[gpui_kit::test]
+fn a_message_of_another_org_opens_at_the_message(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let message_id = running.guest.read_with(cx, |state, _| {
+        let messages = state.store.messages(GUEST_CHAT, None, 10).unwrap();
+        messages[0].message_id.clone()
+    });
+    let guest = org("00000000-0000-4000-8000-00000000fab1", "Fabrikam", true);
+    let open = |message_id: &str, cx: &mut TestAppContext| {
+        let jumps = count_jumps(&running.guest, cx);
+        running.home.update(cx, |state, cx| {
+            state.switch_org_to_message(&guest, GUEST_CHAT.into(), message_id.into(), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            shown_conversation(&running, cx).as_deref(),
+            Some(GUEST_CHAT)
+        );
+        jumps.get()
+    };
+    assert_eq!(open(&message_id, cx), 1);
+
+    // Hidden from the list, the chat still opens.
+    running.guest.update(cx, |state, _| {
+        state.sidebar.chats.retain(|chat| chat.id != GUEST_CHAT);
+        state.selection = None;
+    });
+    assert_eq!(open(&message_id, cx), 1);
+
+    // An org that is not signed in yet shows the chat, and the message once it is.
+    for (moved_on, jumped) in [(false, 1), (true, 0)] {
+        running.guest.update(cx, |state, _| {
+            state.mode.demo = false;
+            state.engine = None;
+        });
+        assert_eq!(open(&message_id, cx), 0);
+        let jumps = count_jumps(&running.guest, cx);
+        running.guest.update(cx, |state, cx| {
+            if moved_on {
+                state.select(Selection::Chat(OTHER_GUEST_CHAT.into()), cx);
+            }
+            state.engine = Some(test_engine(state.store.clone()));
+            cx.emit(AppEvent::Status);
+        });
+        cx.run_until_parked();
+        assert_eq!(jumps.get(), jumped);
+    }
+}
+
+fn count_jumps(state: &Entity<AppState>, cx: &mut TestAppContext) -> Rc<Cell<usize>> {
+    let jumps = Rc::new(Cell::new(0));
+    let seen = jumps.clone();
+    cx.update(|cx| {
+        cx.subscribe(state, move |_, event: &AppEvent, _| {
+            if matches!(event, AppEvent::Jump) {
+                seen.set(seen.get() + 1);
+            }
+        })
+        .detach();
+    });
+    jumps
 }

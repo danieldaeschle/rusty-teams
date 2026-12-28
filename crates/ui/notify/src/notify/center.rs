@@ -3298,14 +3298,22 @@ impl NotificationCenter {
         if self.is_dismissed(id) {
             return;
         }
-        if let Some((org, conversation_id)) = self
-            .stack
-            .get(id)
-            .and_then(|toast| Some((toast.org.clone()?, toast.conversation_id.clone())))
-        {
+        if let Some((org, conversation_id, message_id)) = self.stack.get(id).and_then(|toast| {
+            // The window may show another org by now than when the toast came up.
+            let org = match &toast.source {
+                Some(source) if *source != self.app => source.read(cx).orgs.current().cloned(),
+                _ => toast.org.clone(),
+            };
+            Some((
+                org?,
+                toast.conversation_id.clone(),
+                toast.message_id.clone(),
+            ))
+        }) {
             self.drop_toast(id, cx);
+            self.raise_main_window(cx);
             self.app.update(cx, |state, cx| {
-                state.switch_org(&org, Some(&conversation_id), cx)
+                state.switch_org_to_message(&org, conversation_id, message_id, cx)
             });
             return;
         }
@@ -3381,7 +3389,7 @@ impl NotificationCenter {
         if let Some(org) = org {
             self.raise_main_window(cx);
             self.app.update(cx, |state, cx| {
-                state.switch_org(&org, Some(&target.conversation_id), cx)
+                state.switch_org_to_message(&org, target.conversation_id, target.message_id, cx)
             });
             return;
         }

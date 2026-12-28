@@ -16,16 +16,18 @@ pub enum OpenTarget {
     Channel(usize),
     /// A chat or channel by id; waits until a sync has brought it into the sidebar.
     Conversation(String),
+    /// A message of a chat or channel, from a notification. Waits until the org knows the chat.
+    Message {
+        conversation_id: String,
+        message_id: String,
+    },
 }
 
 /// What the window does for an org: show it, or leave it after Microsoft refused its sign-in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrgRequest {
-    /// Show `org`, then open `open_conversation` once that org knows it.
-    Show {
-        org: Org,
-        open_conversation: Option<String>,
-    },
+    /// Show `org`, then open `open` once that org knows it.
+    Show { org: Org, open: Option<OpenTarget> },
     /// Open the target in the org that knows it.
     Open(OpenTarget),
     /// Go back to the home org, stop the refused guest org and say so.
@@ -129,7 +131,24 @@ impl AppState {
         }
         cx.emit(AppEvent::Org(OrgRequest::Show {
             org: org.clone(),
-            open_conversation: open_conversation.map(str::to_owned),
+            open: open_conversation.map(|id| OpenTarget::Conversation(id.to_owned())),
+        }));
+    }
+
+    /// Switches the window to `org` and opens the message a notification stands for.
+    pub fn switch_org_to_message(
+        &mut self,
+        org: &Org,
+        conversation_id: String,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(AppEvent::Org(OrgRequest::Show {
+            org: org.clone(),
+            open: Some(OpenTarget::Message {
+                conversation_id,
+                message_id,
+            }),
         }));
     }
 

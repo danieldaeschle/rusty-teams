@@ -199,10 +199,9 @@ impl LoadedOrgs {
         cx: &mut Context<Self>,
     ) {
         match event {
-            AppEvent::Org(OrgRequest::Show {
-                org,
-                open_conversation,
-            }) => self.show(org, open_conversation.clone(), false, cx),
+            AppEvent::Org(OrgRequest::Show { org, open }) => {
+                self.show(org, open.clone(), false, cx)
+            }
             AppEvent::Org(OrgRequest::Open(target)) => self.open(target, cx),
             AppEvent::Org(OrgRequest::Refused(tenant_id)) => self.leave_refused(tenant_id, cx),
             AppEvent::Org(OrgRequest::Gone(tenant_id)) => self.leave_gone(tenant_id, cx),
@@ -234,7 +233,7 @@ impl LoadedOrgs {
     fn show(
         &mut self,
         org: &Org,
-        open_conversation: Option<String>,
+        open: Option<OpenTarget>,
         restarted: bool,
         cx: &mut Context<Self>,
     ) {
@@ -261,8 +260,8 @@ impl LoadedOrgs {
         };
         // A chat of a guest org that is no longer listed (a notification from before) is not
         // looked up in the home org.
-        let open_conversation = open_conversation.filter(|_| !org.guest || target != self.home);
-        self.show_state(target, open_conversation.map(OpenTarget::Conversation), cx);
+        let open = open.filter(|_| !org.guest || target != self.home);
+        self.show_state(target, open, cx);
     }
 
     /// A target no loaded org knows waits in the shown one.
