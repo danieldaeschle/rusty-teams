@@ -1377,11 +1377,12 @@ impl AppShell {
         }
     }
 
-    /// The user opened another chat: coming back to this one later is no wish for the message.
+    /// The user opened another chat or New chat: coming back to this one later is no wish for the
+    /// message.
     fn drop_message_of_left_chat(&mut self, cx: &App) {
-        let selection = &self.state.read(cx).selection;
+        let state = self.state.read(cx);
         self.message_to_open
-            .take_if(|(waiting, _)| selection.as_ref() != Some(waiting));
+            .take_if(|(waiting, _)| state.new_chat || state.selection.as_ref() != Some(waiting));
     }
 
     /// The user left this org: opening the message now would bring its window back.
@@ -1939,7 +1940,7 @@ impl AppShell {
 }
 
 impl AppShell {
-    fn render_splash(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_splash(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.state.read(cx).mode.needs_email_prompt {
             // The cold-start email prompt (ADR 0031) owns the screen instead; there is no
             // backend/browser running yet for the splash's connection/browser-sign-in facts.
@@ -1981,7 +1982,11 @@ impl AppShell {
                 self.splash.hide();
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(splash::CONTENT_RISE).await;
-                    this.update(cx, |_, cx| cx.notify()).ok();
+                    this.update(cx, |this, cx| {
+                        this.splash.free_logo(None, cx);
+                        cx.notify();
+                    })
+                    .ok();
                 })
                 .detach();
             }
@@ -2003,7 +2008,7 @@ impl AppShell {
                     .into_any_element()
             });
         let corners = gpui_kit::component::window_corner_radii(window, cx);
-        self.splash.render(&phase, way_home, corners, cx)
+        self.splash.render(&phase, way_home, corners, window, cx)
     }
 
     fn islands(

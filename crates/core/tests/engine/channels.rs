@@ -210,6 +210,127 @@ pub(crate) async fn channel_engine(fake: &Arc<Fake>) -> SyncEngine<Handle> {
     engine
 }
 #[tokio::test]
+async fn a_post_with_an_id_for_a_name_gets_the_name_of_its_author() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let mut post = message(30, 30, "<p>root</p>");
+    let author = post.from.as_mut().unwrap().user.as_mut().unwrap();
+    author.display_name = Some("orgid:user-ada".into());
+    *fake.channel_pages.lock().unwrap() = vec![vec![post]];
+    let author = || {
+        engine.open_conversation(CHANNEL).unwrap()[0]
+            .sender_name
+            .clone()
+    };
+
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(author(), None);
+
+    let names = [("user-ada".to_owned(), "Ada Example".to_owned())];
+    *fake.user_names.lock().unwrap() = names.into();
+    let mut events = engine.subscribe();
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(author().as_deref(), Some("Ada Example"));
+    let changed = CoreEvent::MessagesChanged {
+        conversation_id: CHANNEL.to_owned(),
+    };
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| event == changed));
+
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let asked = fake
+        .calls()
+        .iter()
+        .filter(|call| *call == "user names user-ada")
+        .count();
+    assert_eq!(asked, 2);
+    engine
+        .reply_to_with_mentions(CHANNEL, "m0030", "answer", &[])
+        .await
+        .unwrap();
+    let (_, html, ..) = fake.chatsvc_posts.lock().unwrap().last().cloned().unwrap();
+    assert!(
+        html.contains("<blockquote") && html.contains(">Ada Example<"),
+        "{html}"
+    );
+}
+#[tokio::test]
+async fn a_name_learned_elsewhere_reaches_an_open_channel_without_a_request() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let mut post = message(30, 30, "<p>root</p>");
+    let author = post.from.as_mut().unwrap().user.as_mut().unwrap();
+    author.display_name = Some("orgid:user-ada".into());
+    *fake.channel_pages.lock().unwrap() = vec![vec![post]];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let unnamed = engine.open_conversation(CHANNEL).unwrap().remove(0);
+    assert_eq!(unnamed.sender_name, None);
+    let requests = || {
+        let calls = fake.calls();
+        let names = calls.iter().filter(|call| call.starts_with("user names"));
+        names.count()
+    };
+    let asked = requests();
+
+    let elsewhere = store::MessageRecord {
+        conversation_id: "elsewhere".into(),
+        sender_name: Some("Ada Example".into()),
+        ..unnamed
+    };
+    engine.store().upsert_messages(&[elsewhere]).unwrap();
+    let mut events = engine.subscribe();
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let named = engine.open_conversation(CHANNEL).unwrap().remove(0);
+    assert_eq!(named.sender_name.as_deref(), Some("Ada Example"));
+    let changed = CoreEvent::MessagesChanged {
+        conversation_id: CHANNEL.to_owned(),
+    };
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| event == changed));
+    assert_eq!(requests(), asked);
+}
+#[tokio::test]
+async fn the_chat_list_line_has_the_name_of_a_known_author() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut newest = message(30, 30, "<p>hello</p>");
+    let author = newest.from.as_mut().unwrap().user.as_mut().unwrap();
+    author.display_name = Some("orgid:user-ada".into());
+    fake.set_chat_messages(vec![newest]);
+
+    engine.fetch_newer(CHAT).await.unwrap();
+    let chats = engine.sidebar().unwrap().chats;
+    let line = chats.iter().find(|chat| chat.id == CHAT).unwrap();
+    assert_eq!(line.last_message_preview.as_deref(), Some("hello"));
+    assert_eq!(
+        line.last_message_sender_name.as_deref(),
+        Some("Ada Example")
+    );
+}
+#[tokio::test]
+async fn an_opened_post_and_a_reply_to_it_have_the_name_at_once() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let mut post = message(30, 30, "<p>root</p>");
+    let author = post.from.as_mut().unwrap().user.as_mut().unwrap();
+    author.display_name = Some("orgid:user-ada".into());
+    *fake.channel_pages.lock().unwrap() = vec![vec![post]];
+
+    let opened = engine.open_post(CHANNEL, "m0030").await.unwrap().unwrap();
+    assert_eq!(opened.record.sender_name, None);
+    let names = [("user-ada".to_owned(), "Ada Example".to_owned())];
+    *fake.user_names.lock().unwrap() = names.into();
+    engine
+        .reply_to_with_mentions(CHANNEL, "m0030", "answer", &[])
+        .await
+        .unwrap();
+    let (_, html, ..) = fake.chatsvc_posts.lock().unwrap().last().cloned().unwrap();
+    assert!(
+        html.contains("<blockquote") && html.contains(">Ada Example<"),
+        "{html}"
+    );
+    let opened = engine.open_post(CHANNEL, "m0030").await.unwrap().unwrap();
+    assert_eq!(opened.record.sender_name.as_deref(), Some("Ada Example"));
+}
+#[tokio::test]
 async fn refreshing_a_thread_stores_every_reply_of_that_root() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;

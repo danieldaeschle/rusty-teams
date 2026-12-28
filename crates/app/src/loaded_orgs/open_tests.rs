@@ -1061,6 +1061,7 @@ fn a_message_of_another_org_opens_at_the_message(cx: &mut TestAppContext) {
         ("other chat", 0),
         ("there and back", 0),
         ("new chat", 0),
+        ("new chat and back", 0),
         ("home", 0),
     ] {
         running.guest.update(cx, |state, _| {
@@ -1073,12 +1074,12 @@ fn a_message_of_another_org_opens_at_the_message(cx: &mut TestAppContext) {
             "other chat" | "there and back" => {
                 state.select(Selection::Chat(OTHER_GUEST_CHAT.into()), cx)
             }
-            "new chat" => state.start_new_chat(cx),
+            "new chat" | "new chat and back" => state.start_new_chat(cx),
             "home" => state.switch_org(&org("home", "Contoso", false), cx),
             _ => {}
         });
         cx.run_until_parked();
-        if meanwhile == "there and back" {
+        if matches!(meanwhile, "there and back" | "new chat and back") {
             select(&running.guest, GUEST_CHAT, cx);
         }
         running.guest.update(cx, |state, cx| {

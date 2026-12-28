@@ -230,6 +230,13 @@ pub fn drive_item(drive_id: &str, item_id: &str) -> String {
     )
 }
 
+pub fn drive_item_for_color(drive_id: &str, item_id: &str) -> String {
+    format!(
+        "{}?$select=id,name,eTag,folder,webUrl,parentReference,sharepointIds",
+        drive_item(drive_id, item_id)
+    )
+}
+
 pub fn drive_item_copy(drive_id: &str, item_id: &str) -> String {
     format!("{}/copy", drive_item(drive_id, item_id))
 }

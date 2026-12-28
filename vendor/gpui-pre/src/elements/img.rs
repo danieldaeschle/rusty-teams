@@ -1010,7 +1010,7 @@ mod tests {
 
 /// Every frame of an animation is a full canvas, kept for the whole animation: a small file with a
 /// huge canvas or thousands of frames would take gigabytes. Past this the animation stops early.
-const MAX_ANIMATION_BYTES: usize = 256 << 20;
+pub(crate) const MAX_ANIMATION_BYTES: usize = 256 << 20;
 
 fn check_canvas((width, height): (u32, u32), source: &Resource) -> Result<(), ImageCacheError> {
     if (width as usize)
@@ -1025,7 +1025,7 @@ fn check_canvas((width, height): (u32, u32), source: &Resource) -> Result<(), Im
     Ok(())
 }
 
-fn fits_animation(decoded_bytes: &mut usize, frame: &image::Frame) -> bool {
+pub(crate) fn fits_animation(decoded_bytes: &mut usize, frame: &image::Frame) -> bool {
     *decoded_bytes = decoded_bytes.saturating_add(frame.buffer().len());
     *decoded_bytes <= MAX_ANIMATION_BYTES
 }
