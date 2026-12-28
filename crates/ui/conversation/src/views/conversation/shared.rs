@@ -1059,6 +1059,7 @@ impl ConversationView {
             SharedCommand::Retry => self.load_library(cx),
             SharedCommand::ToggleNewFolder => self.toggle_new_folder(window, cx),
             SharedCommand::Upload => self.pick_upload(window, cx),
+            SharedCommand::UploadFolder => self.pick_upload_folder(window, cx),
             SharedCommand::OpenSharePoint => {
                 if let Some(path) = &self.shared.path {
                     app_base::open_link::open_url(cx, path.current_web_url());
@@ -2335,18 +2336,44 @@ impl ConversationView {
     }
 
     fn pick_upload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_upload_paths(
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: true,
+                prompt: None,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn pick_upload_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_upload_paths(
+            PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: true,
+                prompt: None,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn pick_upload_paths(
+        &mut self,
+        options: PathPromptOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.shared.mutation_running.is_some() || self.app.read(cx).mode.read_only {
             return;
         }
         let Some(target) = self.shared.path.as_ref().map(|path| path.current().clone()) else {
             return;
         };
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: None,
-        });
+        let receiver = cx.prompt_for_paths(options);
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
                 this.update_in(cx, |this, window, cx| {
@@ -2400,6 +2427,11 @@ impl ConversationView {
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         for path in paths {
+            let is_dir = std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir());
+            if is_dir {
+                self.upload_folder_path(folder.clone(), path, demo, engine.clone(), window, cx);
+                continue;
+            }
             self.shared.uploads_running += 1;
             let (folder, engine) = (folder.clone(), engine.clone());
             cx.spawn_in(window, async move |this, cx| {
@@ -2520,6 +2552,311 @@ impl ConversationView {
             })
             .detach();
         }
+        cx.notify();
+    }
+
+    fn upload_folder_path(
+        &mut self,
+        folder: DriveFolder,
+        path: PathBuf,
+        demo: bool,
+        engine: Option<Arc<Engine>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.shared.uploads_running += 1;
+        cx.spawn_in(window, async move |this, cx| {
+            let folder_name = display_name(&path);
+            let collected = cx
+                .background_executor()
+                .spawn(async move { state::folder_upload::collect_folder_upload(&path) })
+                .await;
+
+            let (outcome, conflicts) = match collected {
+                Err(reason) => (Err(reason), Vec::new()),
+                Ok(tree) if demo => {
+                    let mut conflicts = Vec::new();
+                    let mut failed: Option<String> = None;
+                    let mut dir_map = std::collections::HashMap::<Vec<String>, DriveFolder>::new();
+
+                    let root_res = this.update(cx, |this, _| {
+                        if let Some(existing) = this
+                            .demo_library
+                            .find_item(&folder.item_id, &tree.root_name)
+                        {
+                            if existing.is_folder() {
+                                Ok(existing.folder())
+                            } else {
+                                Err(tr("shared_tab.name_conflict"))
+                            }
+                        } else {
+                            Ok(this
+                                .demo_library
+                                .create_folder(&folder.item_id, &tree.root_name)
+                                .folder())
+                        }
+                    });
+                    match root_res {
+                        Ok(Ok(root_drive)) => {
+                            dir_map.insert(Vec::new(), root_drive);
+                            for rel in &tree.dirs {
+                                let Some(parent_rel) = rel.split_last().map(|(_, p)| p.to_vec())
+                                else {
+                                    continue;
+                                };
+                                let Some(parent_drive) = dir_map.get(&parent_rel).cloned() else {
+                                    continue;
+                                };
+                                let Some(dir_name) = rel.last() else {
+                                    continue;
+                                };
+                                if let Ok(Ok(sub)) = this.update(cx, |this, _| {
+                                    if let Some(existing) =
+                                        this.demo_library.find_item(&parent_drive.item_id, dir_name)
+                                    {
+                                        if existing.is_folder() {
+                                            Ok(existing.folder())
+                                        } else {
+                                            Err(tr("shared_tab.name_conflict"))
+                                        }
+                                    } else {
+                                        Ok(this
+                                            .demo_library
+                                            .create_folder(&parent_drive.item_id, dir_name)
+                                            .folder())
+                                    }
+                                }) {
+                                    dir_map.insert(rel.clone(), sub);
+                                } else if failed.is_none() {
+                                    failed = Some(tr("shared_tab.name_conflict"));
+                                }
+                            }
+                            let canonical_root = tree.canonical_root.clone();
+                            for file in tree.files {
+                                let Some(target_drive) = dir_map.get(&file.rel_dir).cloned() else {
+                                    continue;
+                                };
+                                let root_for_read = canonical_root.clone();
+                                let file_path = file.path.clone();
+                                let read_res = cx
+                                    .background_executor()
+                                    .spawn(async move {
+                                        state::folder_upload::read_folder_upload_file(
+                                            &root_for_read,
+                                            &file_path,
+                                        )
+                                    })
+                                    .await;
+                                match read_res {
+                                    Err(reason) => {
+                                        if failed.is_none() {
+                                            failed = Some(reason);
+                                        }
+                                    }
+                                    Ok(bytes) => {
+                                        let existing = this
+                                            .update(cx, |this, _| {
+                                                this.demo_library
+                                                    .find_item(&target_drive.item_id, &file.name)
+                                            })
+                                            .ok()
+                                            .flatten();
+                                        if let Some(existing) = existing {
+                                            conflicts.push(PendingUploadConflict {
+                                                folder: target_drive,
+                                                file_name: file.name,
+                                                bytes: Arc::new(bytes),
+                                                existing,
+                                            });
+                                        } else {
+                                            let size = bytes.len() as u64;
+                                            this.update(cx, |this, _| {
+                                                this.demo_library.add_file(
+                                                    &target_drive.item_id,
+                                                    &file.name,
+                                                    size,
+                                                );
+                                            })
+                                            .ok();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Ok(Err(reason)) => failed = Some(reason),
+                        Err(_) => failed = Some(tr("shared_tab.change_failed")),
+                    }
+                    if failed.is_none() && !tree.skipped.is_empty() {
+                        failed = Some(tr_with(
+                            "shared_tab.folder_upload_skipped",
+                            &[("count", &tree.skipped.len().to_string())],
+                        ));
+                    }
+                    (failed.map_or(Ok(()), Err), conflicts)
+                }
+                Ok(tree) => match engine {
+                    None => (
+                        Err(crate::i18n::tr("conversation.notice.not_connected")),
+                        Vec::new(),
+                    ),
+                    Some(engine) => {
+                        let skipped_count = tree.skipped.len();
+                        let target_folder = folder.clone();
+                        let receiver = runtime::spawn(async move {
+                            let mut conflicts = Vec::new();
+                            let mut failed: Option<String> = None;
+                            let mut dir_map =
+                                std::collections::HashMap::<Vec<String>, DriveFolder>::new();
+
+                            let root_drive = match ensure_remote_folder(
+                                &engine,
+                                &target_folder,
+                                &tree.root_name,
+                            )
+                            .await
+                            {
+                                Ok(drive) => drive,
+                                Err(err) => return (Err(err), conflicts),
+                            };
+                            dir_map.insert(Vec::new(), root_drive);
+
+                            for rel in &tree.dirs {
+                                let Some(parent_rel) = rel.split_last().map(|(_, p)| p.to_vec())
+                                else {
+                                    continue;
+                                };
+                                let Some(parent_drive) = dir_map.get(&parent_rel).cloned() else {
+                                    continue;
+                                };
+                                let Some(dir_name) = rel.last() else {
+                                    continue;
+                                };
+                                match ensure_remote_folder(&engine, &parent_drive, dir_name).await {
+                                    Ok(sub) => {
+                                        dir_map.insert(rel.clone(), sub);
+                                    }
+                                    Err(err) => {
+                                        if failed.is_none() {
+                                            failed = Some(err);
+                                        }
+                                    }
+                                }
+                            }
+
+                            for file in tree.files {
+                                let Some(target_drive) = dir_map.get(&file.rel_dir).cloned() else {
+                                    continue;
+                                };
+                                let bytes = match state::folder_upload::read_folder_upload_file(
+                                    &tree.canonical_root,
+                                    &file.path,
+                                ) {
+                                    Ok(bytes) => Arc::new(bytes),
+                                    Err(reason) => {
+                                        if failed.is_none() {
+                                            failed = Some(reason);
+                                        }
+                                        continue;
+                                    }
+                                };
+                                match engine.find_library_item(&target_drive, &file.name).await {
+                                    Ok(Some(existing)) => {
+                                        conflicts.push(PendingUploadConflict {
+                                            folder: target_drive,
+                                            file_name: file.name,
+                                            bytes,
+                                            existing,
+                                        });
+                                    }
+                                    Ok(None) => {
+                                        match engine
+                                            .upload_to_library(
+                                                &target_drive,
+                                                &file.name,
+                                                &bytes,
+                                                false,
+                                                |_| {},
+                                            )
+                                            .await
+                                        {
+                                            Ok(_) => {}
+                                            Err(error) if is_name_conflict_error(&error) => {
+                                                match engine
+                                                    .find_library_item(&target_drive, &file.name)
+                                                    .await
+                                                {
+                                                    Ok(Some(existing)) => {
+                                                        conflicts.push(PendingUploadConflict {
+                                                            folder: target_drive,
+                                                            file_name: file.name,
+                                                            bytes,
+                                                            existing,
+                                                        });
+                                                    }
+                                                    Ok(None) => {
+                                                        if failed.is_none() {
+                                                            failed = Some(library_mutation_error(
+                                                                &error,
+                                                            ));
+                                                        }
+                                                    }
+                                                    Err(lookup_err) => {
+                                                        if failed.is_none() {
+                                                            failed = Some(library_mutation_error(
+                                                                &lookup_err,
+                                                            ));
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Err(error) => {
+                                                if failed.is_none() {
+                                                    failed = Some(library_mutation_error(&error));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Err(error) => {
+                                        if failed.is_none() {
+                                            failed = Some(library_mutation_error(&error));
+                                        }
+                                    }
+                                }
+                            }
+                            if failed.is_none() && skipped_count > 0 {
+                                failed = Some(tr_with(
+                                    "shared_tab.folder_upload_skipped",
+                                    &[("count", &skipped_count.to_string())],
+                                ));
+                            }
+                            (failed.map_or(Ok(()), Err), conflicts)
+                        });
+                        match receiver.await {
+                            Ok(res) => res,
+                            Err(error) => (Err(short_error(&error)), Vec::new()),
+                        }
+                    }
+                },
+            };
+
+            this.update_in(cx, |this, window, cx| {
+                this.shared.uploads_running = this.shared.uploads_running.saturating_sub(1);
+                let failure = tr_with(
+                    "conversation.shared.not_uploaded",
+                    &[("name", &folder_name)],
+                );
+                if this.shared.uploads_running == 0 || outcome.is_err() {
+                    this.finish_change(&folder, outcome, &failure, cx);
+                } else {
+                    cx.notify();
+                }
+                for conflict in conflicts {
+                    this.queue_upload_conflict(conflict, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -2856,6 +3193,30 @@ fn is_item_changed_error(error: &teams_core::Error) -> bool {
                 ..
             }))
     )
+}
+
+async fn ensure_remote_folder(
+    engine: &Engine,
+    parent: &DriveFolder,
+    name: &str,
+) -> Result<DriveFolder, String> {
+    match engine.find_library_item(parent, name).await {
+        Ok(Some(existing)) if existing.is_folder() => Ok(existing.folder()),
+        Ok(Some(_)) => Err(tr("shared_tab.name_conflict")),
+        Ok(None) => match engine.create_library_folder(parent, name).await {
+            Ok(created) => Ok(created.folder()),
+            Err(error) if is_name_conflict_error(&error) => {
+                match engine.find_library_item(parent, name).await {
+                    Ok(Some(existing)) if existing.is_folder() => Ok(existing.folder()),
+                    Ok(Some(_)) => Err(tr("shared_tab.name_conflict")),
+                    Ok(None) => Err(library_mutation_error(&error)),
+                    Err(lookup_err) => Err(library_mutation_error(&lookup_err)),
+                }
+            }
+            Err(error) => Err(library_mutation_error(&error)),
+        },
+        Err(error) => Err(library_mutation_error(&error)),
+    }
 }
 
 pub(super) fn library_mutation_error(error: &teams_core::Error) -> String {

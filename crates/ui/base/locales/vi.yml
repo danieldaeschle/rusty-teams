@@ -3127,6 +3127,8 @@ share_bar:
   keep_visible: "Giữ thanh luôn hiển thị"
   unpin: "Bỏ ghim thanh"
 shared_tab:
+  upload_folder: "Upload folder"
+  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
   folder_color: "Màu thư mục"
   color_yellow: "Vàng"
   color_red: "Đỏ"

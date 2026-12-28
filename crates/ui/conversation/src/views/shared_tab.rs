@@ -78,6 +78,7 @@ pub enum SharedCommand {
     Retry,
     ToggleNewFolder,
     Upload,
+    UploadFolder,
     OpenSharePoint,
     OpenItem(usize),
     JumpToPost(usize),
@@ -1008,6 +1009,15 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     tr("common.upload"),
                     IconName::Upload,
                     SharedCommand::Upload,
+                    run,
+                ))
+            })
+            .when(view.can_write, |bar| {
+                bar.child(tool_button(
+                    "library-upload-folder",
+                    tr("shared_tab.upload_folder"),
+                    IconName::Folder,
+                    SharedCommand::UploadFolder,
                     run,
                 ))
             })

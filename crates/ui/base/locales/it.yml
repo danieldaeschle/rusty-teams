@@ -3127,6 +3127,8 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  upload_folder: "Upload folder"
+  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
   folder_color: "Colore della cartella"
   color_yellow: "Giallo"
   color_red: "Rosso"

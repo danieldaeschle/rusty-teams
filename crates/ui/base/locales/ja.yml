@@ -2750,6 +2750,8 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  upload_folder: "Upload folder"
+  folder_upload_skipped: "Skipped %{count} item(s) (symlinks, empty, or unreadable files)."
   folder_color: "フォルダーの色"
   color_yellow: "黄"
   color_red: "赤"

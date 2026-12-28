@@ -38,6 +38,7 @@ pub mod emoji;
 pub mod external_browser;
 pub mod folder_archive;
 mod folder_login;
+pub mod folder_upload;
 pub mod forward_selection;
 pub mod google_calendar_sync;
 pub mod google_oauth_client;
