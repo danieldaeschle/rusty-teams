@@ -736,6 +736,7 @@ fn layout_record(
                 hidden: channel.hidden,
                 substrate_group_id: channel.substrate_group_id,
                 threaded: channel.threaded,
+                external_members: channel.external_members,
                 tabs: channel.tabs.into_iter().map(tab_record).collect(),
             })
             .collect(),
@@ -1203,6 +1204,7 @@ mod tests {
             notifications,
             followed,
             threaded: false,
+            external_members: false,
         }
     }
 

@@ -2928,6 +2928,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
                     general: channel.name == "General",
                     hidden: channel.id == DEMO_HIDDEN_CHANNEL,
                     threaded: channel.id == DEMO_THREADS_CHANNEL,
+                    external_members: channel.id == DEMO_SHARED_CHANNEL,
                     tabs: demo_channel_tabs(&channel.id),
                     notifications: DEMO_CHANNEL_NOTIFICATIONS
                         .iter()

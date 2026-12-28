@@ -350,6 +350,7 @@ pub struct ChannelLayoutRecord {
     pub notifications: ChannelNotifications,
     pub substrate_group_id: Option<String>,
     pub threaded: bool,
+    pub external_members: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

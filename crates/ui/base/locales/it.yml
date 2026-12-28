@@ -1709,6 +1709,7 @@ sidebar:
   collapse_all: Comprimi tutte le sezioni
   hidden_teams: Team nascosti
   shared_channel: "Canale condiviso"
+  shared_with_other_orgs: "Questo canale è condiviso con membri di altre organizzazioni"
   see_all_channels: Visualizza tutti i canali
   see_fewer_channels: Visualizza meno canali
   loading_older: Caricamento delle chat meno recenti

@@ -585,6 +585,7 @@ impl ConversationView {
         if !shared {
             return Vec::new();
         }
+        let other_orgs = (app.store.channel_has_external_members(channel_id)).unwrap_or(false);
         let badge = |id: &'static str, name: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -594,11 +595,19 @@ impl ConversationView {
                 .child(symbol(name, 18., theme::text_muted()))
                 .into_any_element()
         };
-        vec![badge(
+        let mut badges = vec![badge(
             "shared-channel",
             "shared_channel",
             "sidebar.shared_channel",
-        )]
+        )];
+        if other_orgs {
+            badges.push(badge(
+                "external-channel",
+                "external_channel",
+                "sidebar.shared_with_other_orgs",
+            ));
+        }
+        badges
     }
 
     /// Only the arrow in a narrow header, so the title keeps its room.

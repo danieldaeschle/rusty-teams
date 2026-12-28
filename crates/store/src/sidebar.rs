@@ -188,8 +188,8 @@ impl Store {
             )?;
             let mut channel_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_layout
-                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id, threaded)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id, threaded, external_members)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?;
             let mut tab_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_tabs (channel_id, position, tab_id, name, definition_id, open_url)
@@ -218,7 +218,8 @@ impl Store {
                         channel.notifications.level.key(),
                         channel.notifications.include_replies,
                         channel.substrate_group_id,
-                        channel.threaded
+                        channel.threaded,
+                        channel.external_members
                     ])?;
                     for (tab_position, tab) in channel.tabs.iter().enumerate() {
                         tab_insert.execute(params![
@@ -264,6 +265,18 @@ impl Store {
             [channel_id],
         )?;
         Ok(())
+    }
+
+    pub fn channel_has_external_members(&self, channel_id: &str) -> Result<bool> {
+        let connection = self.read()?;
+        let found: Option<bool> = connection
+            .query_row(
+                "SELECT external_members FROM channel_layout WHERE channel_id = ?1",
+                [channel_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.unwrap_or(false))
     }
 
     pub fn channel_substrate_group_id(&self, channel_id: &str) -> Result<Option<String>> {
@@ -545,6 +558,7 @@ mod tests {
             notifications: Default::default(),
             substrate_group_id: None,
             threaded,
+            external_members: false,
         };
         assert!(
             !store.channel_threaded("19:a").unwrap(),

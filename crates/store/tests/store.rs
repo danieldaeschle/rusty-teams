@@ -2270,6 +2270,7 @@ fn channel_tabs_keep_their_saved_order_and_are_replaced_on_refresh() {
             channels: vec![ChannelLayoutRecord {
                 substrate_group_id: None,
                 threaded: false,
+                external_members: false,
                 channel_id: "channel".to_owned(),
                 general: false,
                 hidden: false,
@@ -2341,6 +2342,7 @@ fn channel_notifications_default_to_feed_and_survive_layout_and_local_writes() {
             channels: vec![ChannelLayoutRecord {
                 substrate_group_id: None,
                 threaded: false,
+                external_members: false,
                 channel_id: "c2".to_owned(),
                 general: false,
                 hidden: false,
@@ -2429,6 +2431,7 @@ fn the_team_thread_id_is_the_general_channel_id() {
             channels: vec![ChannelLayoutRecord {
                 substrate_group_id: None,
                 threaded: false,
+                external_members: false,
                 channel_id: "19:b-renamed".to_owned(),
                 general: true,
                 hidden: false,
@@ -2484,6 +2487,7 @@ fn verified_team_thread_id_rejects_ambiguous_or_mismatched_layouts() {
         notifications: ChannelNotifications::default(),
         substrate_group_id: None,
         threaded: false,
+        external_members: false,
     };
     let layout = |team_id: &str, channels| TeamLayoutRecord {
         copy_blocked: false,
@@ -2954,6 +2958,7 @@ fn the_sidebar_lists_the_channels_marked_as_threads() {
         notifications: ChannelNotifications::default(),
         substrate_group_id: None,
         threaded,
+        external_members: false,
     };
     store
         .replace_team_layout(&[TeamLayoutRecord {
@@ -3008,6 +3013,7 @@ fn migration_to_v45_adds_the_threads_flag_and_asks_for_the_team_layout_again() {
                     notifications: ChannelNotifications::default(),
                     substrate_group_id: None,
                     threaded: false,
+                    external_members: false,
                 }],
             }])
             .unwrap();

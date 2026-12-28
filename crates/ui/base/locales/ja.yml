@@ -1496,6 +1496,7 @@ sidebar:
   collapse_all: すべてのセクションを折りたたむ
   hidden_teams: 非表示のチーム
   shared_channel: "共有チャネル"
+  shared_with_other_orgs: "このチャネルは他の組織のメンバーと共有されています"
   see_all_channels: すべてのチャネルを表示
   see_fewer_channels: 表示するチャネルを減らす
   loading_older: 以前のチャットを読み込んでいます

@@ -958,6 +958,7 @@ fn make_threaded(engine: &SyncEngine<Handle>) {
         notifications: store::ChannelNotifications::default(),
         substrate_group_id: None,
         threaded,
+        external_members: false,
     };
     engine
         .store()

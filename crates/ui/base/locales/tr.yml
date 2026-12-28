@@ -1709,6 +1709,7 @@ sidebar:
   collapse_all: Tüm bölümleri daralt
   hidden_teams: Gizli ekipler
   shared_channel: "Paylaşılan kanal"
+  shared_with_other_orgs: "Bu kanal diğer kuruluşlardaki üyelerle paylaşılıyor"
   see_all_channels: Tüm kanalları gör
   see_fewer_channels: Daha az kanal gör
   loading_older: Eski sohbetler yükleniyor

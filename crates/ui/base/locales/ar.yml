@@ -1709,6 +1709,7 @@ sidebar:
   collapse_all: طي جميع الأقسام
   hidden_teams: "الفرق المخفية"
   shared_channel: "قناة مشتركة"
+  shared_with_other_orgs: "تتم مشاركة هذه القناة مع أعضاء في مؤسسات أخرى"
   see_all_channels: عرض جميع القنوات
   see_fewer_channels: عرض قنوات أقل
   loading_older: جارٍ تحميل المحادثات الأقدم

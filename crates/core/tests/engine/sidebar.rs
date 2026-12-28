@@ -1159,6 +1159,7 @@ async fn team_layout_from_teams_orders_and_hides_the_sidebar() {
             channels: vec![ChannelLayoutRecord {
                 substrate_group_id: None,
                 threaded: false,
+                external_members: false,
                 channel_id: "zeta-old".into(),
                 general: false,
                 hidden: true,

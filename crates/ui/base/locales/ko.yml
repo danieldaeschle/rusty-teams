@@ -1709,6 +1709,7 @@ sidebar:
   collapse_all: "모든 섹션 축소"
   hidden_teams: "숨겨진 팀"
   shared_channel: "공유 채널"
+  shared_with_other_orgs: "이 채널은 다른 조직의 구성원과 공유됩니다"
   see_all_channels: "모든 채널 보기"
   see_fewer_channels: "채널 간단히 보기"
   loading_older: "이전 채팅 로드 중"

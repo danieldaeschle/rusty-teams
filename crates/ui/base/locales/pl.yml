@@ -1709,6 +1709,7 @@ sidebar:
   collapse_all: Zwiń wszystkie sekcje
   hidden_teams: Ukryte zespoły
   shared_channel: "Kanał udostępniony"
+  shared_with_other_orgs: "Ten kanał jest udostępniony członkom z innych organizacji"
   see_all_channels: Pokaż wszystkie kanały
   see_fewer_channels: Pokaż mniej kanałów
   loading_older: Wczytywanie starszych czatów

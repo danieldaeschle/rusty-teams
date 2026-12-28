@@ -1632,6 +1632,7 @@ fn confirm_team_thread(engine: &SyncEngine<Handle>) {
                 notifications: Default::default(),
                 substrate_group_id: None,
                 threaded: false,
+                external_members: false,
             }],
         }])
         .unwrap();
