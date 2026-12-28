@@ -2259,6 +2259,46 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_rewrite_sees_the_whole_quoted_message(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                let stored = store::MessageRecord {
+                    conversation_id: "chat".into(),
+                    message_id: "m1".into(),
+                    sender_name: Some("Bo".into()),
+                    body_html: "<p>first line</p><p>second line</p>".into(),
+                    ..Default::default()
+                };
+                let deleted = store::MessageRecord {
+                    message_id: "deleted".into(),
+                    deleted: true,
+                    ..stored.clone()
+                };
+                composer
+                    .app
+                    .read(cx)
+                    .store
+                    .upsert_messages(&[stored, deleted])
+                    .unwrap();
+                for id in ["m1", "deleted", "gone"] {
+                    let reply = super::super::ReplyPreview {
+                        message_id: id.into(),
+                        author: "Bo".into(),
+                        excerpt: "first line".into(),
+                    };
+                    assert!(composer.add_reply(reply, cx));
+                }
+                let quotes = composer.quoted_messages("chat", cx);
+                assert_eq!(quotes.len(), 2, "{quotes:?}");
+                assert!(quotes[0].1.contains("second line"), "{quotes:?}");
+                assert_eq!(quotes[1], ("Bo".to_owned(), "first line".to_owned()));
+            });
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_message_quotes_up_to_five_others_in_the_order_they_were_added(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();

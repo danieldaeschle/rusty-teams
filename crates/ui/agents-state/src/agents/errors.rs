@@ -28,7 +28,6 @@ pub fn localize_agent_message(message: &str) -> String {
             "stopped after too many tool calls",
             "errors.agent.too_many_tool_calls",
         ),
-        ("no answer within 10 seconds", "errors.agent.no_answer"),
         (
             "this agent is a command, not a chat API",
             "errors.agent.not_chat_api",
@@ -87,6 +86,12 @@ pub fn localize_agent_message(message: &str) -> String {
     if let Some(code) = message.strip_prefix("exited with code ") {
         return tr_with("errors.agent.exited_with_code", &[("code", code)]);
     }
+    if let Some(seconds) = message
+        .strip_prefix("no answer within ")
+        .and_then(|rest| rest.strip_suffix(" seconds"))
+    {
+        return tr_with("errors.agent.no_answer", &[("seconds", seconds)]);
+    }
     if let Some(count) = message.strip_suffix(" models")
         && count.chars().all(|c| c.is_ascii_digit())
         && !count.is_empty()
@@ -106,6 +111,7 @@ mod tests {
             "cannot attach to the process pipes",
             "cannot start claude: no such file",
             "exited with code 2",
+            "no answer within 120 seconds",
             "choose a model first",
             "send failed: broken pipe",
             "something unknown",

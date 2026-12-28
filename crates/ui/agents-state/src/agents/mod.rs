@@ -47,13 +47,27 @@ pub fn runs_handle(cx: &App) -> Option<Entity<AgentRuns>> {
         .map(|handle| handle.0.clone())
 }
 
-/// Chat profile for «Write with», or `None` when Microsoft Copilot is selected.
+/// The agent for «Write with», or `None` when Microsoft Copilot is selected.
 pub fn local_writer(cx: &App) -> Option<AgentProfile> {
     runs_handle(cx)?
         .read(cx)
         .settings()
         .write_with_profile()
         .cloned()
+}
+
+/// What "Proofread" asks the user's own agent.
+pub fn proofread_prompt(cx: &App) -> String {
+    runs_handle(cx).map_or_else(
+        || ::agents::DEFAULT_PROOFREAD_PROMPT.to_owned(),
+        |runs| runs.read(cx).settings().proofread_prompt().to_owned(),
+    )
+}
+
+/// Whether Microsoft Copilot can write for this account.
+pub fn copilot_available(cx: &App) -> bool {
+    cx.try_global::<AppHandle>()
+        .is_none_or(|handle| handle.0.read(cx).copilot_available())
 }
 
 /// Whether somebody can answer in the chat's Copilot pane and "Write with": the user's own

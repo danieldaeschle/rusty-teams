@@ -1537,6 +1537,11 @@ agents:
     session_folder_hint: "Agent'ın yapılandırma klasörü, örneğin CLAUDE_CONFIG_DIR ile başlatılan bir Claude profili için ~/.claude-work. ~ ve göreli yollar agent'ın ev klasöründen başlar."
     write_with: Şununla yaz
     rewrite_hint: Yazma kutusunda ve sohbet asistanı adasında yeniden yaz. Microsoft Copilot lisans gerektirir.
+    writer_unavailable: "%{name} (kullanılamıyor)"
+    writer_without_tool_limit: "Bu aracı yazarken araçlarını kullanabilir. Başka birinden gelen bir ileti onu buna yönlendirmeye çalışabilir."
+    proofread_prompt: "Düzeltme istemi"
+    proofread_prompt_hint: "Düzeltmenin kendi aracınızdan istediği şey. Microsoft Copilot kendi istemini kullanır."
+    proofread_prompt_reset: "Sıfırla"
     answer_with: "%{name} ile yanıtla"
     new_action: Yeni eylem
     custom_agent: Özel agent
@@ -3358,7 +3363,7 @@ errors:
     no_pipes: işlem kanallarına bağlanılamıyor
     no_result: sonuç olmadan çıktı
     too_many_tool_calls: "çok fazla araç çağrısı yapıldığı için durduruldu"
-    no_answer: 10 saniye içinde yanıt yok
+    no_answer: "%{seconds} saniye içinde yanıt yok"
     not_chat_api: bu agent bir komut, sohbet API'si değil
     is_command: bu agent bir komut
     no_models: uç nokta hiç model listelemedi

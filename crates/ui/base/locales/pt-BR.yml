@@ -1532,6 +1532,11 @@ agents:
     actions_header: AÇÕES - NESTA ORDEM NO MENU
     write_with: Escrever com
     rewrite_hint: Reescreva no compositor e na ilha do assistente de chat. O Microsoft Copilot precisa da licença.
+    writer_unavailable: "%{name} (indisponível)"
+    writer_without_tool_limit: "Este agente pode usar suas ferramentas enquanto escreve. Uma mensagem de outra pessoa pode tentar levá-lo a isso."
+    proofread_prompt: "Prompt de revisão"
+    proofread_prompt_hint: "O que a revisão pede ao seu próprio agente. O Microsoft Copilot usa o dele."
+    proofread_prompt_reset: "Redefinir"
     answer_with: "Responder com %{name}"
     new_action: Nova ação
     custom_agent: Agente personalizado
@@ -3358,7 +3363,7 @@ errors:
     no_pipes: "não foi possível conectar aos pipes do processo"
     no_result: "encerrou sem um resultado"
     too_many_tool_calls: "parou após chamadas de ferramentas em excesso"
-    no_answer: "nenhuma resposta em 10 segundos"
+    no_answer: "nenhuma resposta em %{seconds} segundos"
     not_chat_api: "este agente é um comando, não uma API de chat"
     is_command: "este agente é um comando"
     no_models: "o endpoint não listou nenhum modelo"

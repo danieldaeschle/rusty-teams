@@ -1537,6 +1537,11 @@ agents:
     session_folder_hint: "Folder konfiguracji agenta, na przykład ~/.claude-work dla profilu Claude uruchamianego z CLAUDE_CONFIG_DIR. ~ i ścieżki względne zaczynają się w folderze domowym agenta."
     write_with: Pisz za pomocą
     rewrite_hint: Przepisuje w polu tworzenia wiadomości i na wyspie asystenta czatu. Microsoft Copilot wymaga licencji.
+    writer_unavailable: "%{name} (niedostępny)"
+    writer_without_tool_limit: "Ten agent może używać swoich narzędzi podczas pisania. Wiadomość od innej osoby może próbować go do tego nakłonić."
+    proofread_prompt: "Polecenie korekty"
+    proofread_prompt_hint: "O co korekta prosi Twojego własnego agenta. Microsoft Copilot używa własnego polecenia."
+    proofread_prompt_reset: "Resetuj"
     answer_with: "Odpowiedz za pomocą: %{name}"
     new_action: Nowa akcja
     custom_agent: Własny agent
@@ -3358,7 +3363,7 @@ errors:
     no_pipes: "nie można podłączyć się do potoków procesu"
     no_result: "zakończono bez wyniku"
     too_many_tool_calls: "zatrzymano po zbyt wielu wywołaniach narzędzi"
-    no_answer: "brak odpowiedzi w ciągu 10 sekund"
+    no_answer: "brak odpowiedzi w ciągu %{seconds} sekund"
     not_chat_api: "ten agent jest poleceniem, a nie API czatu"
     is_command: "ten agent jest poleceniem"
     no_models: "punkt końcowy nie zwrócił żadnych modeli"

@@ -35,7 +35,7 @@ fn render_thread(thread: &[ThreadMessage]) -> String {
 
 /// Breaks every spelling of the wrapper tag name so the text cannot close or reopen it,
 /// e.g. `</teams_</teams_content>content>` or `</TEAMS_CONTENT>`.
-fn untrusted(text: &str) -> String {
+pub fn untrusted(text: &str) -> String {
     let name = UNTRUSTED_OPEN.trim_matches(['<', '>']);
     let underscore = name.find('_').expect("the tag name has an underscore");
     let mut out = text.to_owned();

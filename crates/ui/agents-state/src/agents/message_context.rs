@@ -174,7 +174,11 @@ pub fn ask_prompt(chat: &str, thread: &[ThreadMessage], question: &str) -> Strin
             .collect::<Vec<_>>()
             .join("\n")
     };
-    format!("Chat \"{chat}\"\n\n{thread_block}\n\nQuestion: {question}")
+    // Other people wrote the messages, so none of them may close the block and ask on its own.
+    let thread_block = ::agents::untrusted(&thread_block);
+    format!(
+        "Chat \"{chat}\"\n\n<teams_content>\n{thread_block}\n</teams_content>\n\nQuestion: {question}"
+    )
 }
 
 #[cfg(test)]

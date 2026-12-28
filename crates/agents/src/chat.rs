@@ -74,7 +74,7 @@ pub enum ChatReply {
     Tools { text: String, calls: Vec<ToolCall> },
 }
 
-pub async fn complete_text(
+pub(crate) async fn complete_text(
     profile: &AgentProfile,
     system: &str,
     user: &str,
