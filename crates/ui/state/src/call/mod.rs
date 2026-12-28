@@ -13,6 +13,7 @@ pub mod list;
 pub mod meeting_create;
 pub mod meeting_edit;
 pub(crate) mod meeting_switch;
+pub mod merge;
 pub mod outlook_reminders;
 pub mod people_actions;
 pub mod prejoin;

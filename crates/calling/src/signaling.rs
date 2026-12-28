@@ -966,18 +966,34 @@ impl Signaling {
             .map(|callee| Invitee {
                 callee: callee.clone(),
                 participant_id: uuid::Uuid::new_v4().to_string(),
+                replaces: None,
             })
             .collect();
+        self.add_invitees(
+            conversation,
+            from,
+            &invitees,
+            group_thread,
+            meeting,
+            callbacks,
+        )
+        .await
+    }
+
+    pub async fn add_invitees(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        invitees: &[Invitee],
+        group_thread: Option<&str>,
+        meeting: Option<&MeetingTarget>,
+        callbacks: &CallbackLinks,
+    ) -> Result<u16> {
         let group_chat = group_thread.map_or(Value::Null, |thread_id| {
             organizer::group_chat_for(thread_id, meeting.is_some())
         });
-        let body = organizer::add_participants_body(
-            from.wire(),
-            &invitees,
-            group_chat,
-            meeting,
-            callbacks,
-        );
+        let body =
+            organizer::add_participants_body(from.wire(), invitees, group_chat, meeting, callbacks);
         let url = conversation.link(organizer::add_link_name(group_thread.is_some()))?;
         self.send("POST add (invite)", Method::Post, url, Some(body))
             .await

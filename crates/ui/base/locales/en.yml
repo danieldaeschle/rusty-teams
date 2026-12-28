@@ -739,6 +739,7 @@ calls:
     delete_read_only: Meetings cannot be deleted in read-only mode.
     no_meeting_chat: This meeting chat is not available
     invite_failed: Could not add that person
+    merge_failed: "Couldn't merge calls. Try again."
     no_peer: This call cannot be extended
     missed: Call missed
     not_found: Could not find that meeting
@@ -1262,6 +1263,8 @@ calls:
     spotlight_all: "Spotlight for everyone"
     stop_spotlight: "Stop spotlight"
     transfer_menu: "Transfer..."
+    merge_calls: "Merge calls"
+    merging_calls: "Merging calls..."
     turn_on_incoming_video: "Turn on incoming video"
     unpin: "Unpin"
     whiteboard: "Whiteboard"

@@ -739,6 +739,7 @@ calls:
     delete_read_only: لا يمكن حذف الاجتماعات في وضع القراءة فقط.
     no_meeting_chat: محادثة هذا الاجتماع غير متاحة
     invite_failed: "تعذّرت إضافة هذا الشخص"
+    merge_failed: "تعذّر دمج المكالمات. حاول مرة أخرى."
     no_peer: "لا يمكن توسيع هذه المكالمة"
     missed: مكالمة فائتة
     not_found: تعذّر العثور على ذلك الاجتماع
@@ -1262,6 +1263,8 @@ calls:
     spotlight_all: "إبراز للجميع"
     stop_spotlight: "إيقاف الإبراز"
     transfer_menu: "تحويل..."
+    merge_calls: "دمج المكالمات"
+    merging_calls: "جارٍ دمج المكالمات..."
     turn_on_incoming_video: "تشغيل الفيديو الوارد"
     unpin: "إلغاء التثبيت"
     whiteboard: "لوحة بيضاء"

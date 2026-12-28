@@ -739,6 +739,7 @@ calls:
     delete_read_only: Besprechungen können im Nur-Lesen-Modus nicht gelöscht werden.
     no_meeting_chat: Dieser Besprechungschat ist nicht verfügbar
     invite_failed: Diese Person konnte nicht hinzugefügt werden
+    merge_failed: "Die Anrufe konnten nicht zusammengeführt werden. Versuchen Sie es erneut."
     no_peer: Dieser Anruf kann nicht erweitert werden
     missed: Anruf verpasst
     not_found: Diese Besprechung wurde nicht gefunden
@@ -1262,6 +1263,8 @@ calls:
     spotlight_all: "Spotlight für alle"
     stop_spotlight: "Spotlight beenden"
     transfer_menu: "Weiterleiten..."
+    merge_calls: "Anrufe zusammenführen"
+    merging_calls: "Anrufe werden zusammengeführt..."
     turn_on_incoming_video: "Eingehendes Video einschalten"
     unpin: "Loslösen"
     whiteboard: "Whiteboard"
