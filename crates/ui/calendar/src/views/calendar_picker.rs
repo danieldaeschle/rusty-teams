@@ -679,7 +679,7 @@ fn person_menu(
     )
 }
 
-/// The groups "Move to" offers. As in Teams, "Other calendars" is not among them (ROADMAP.md).
+/// The groups "Move to" offers. As in Teams, "Other calendars" is not among them.
 fn move_targets(list: &PeopleList, person: &PersonCalendar) -> Vec<PeopleGroup> {
     list.groups
         .iter()
