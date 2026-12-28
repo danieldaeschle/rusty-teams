@@ -418,6 +418,7 @@ mod keys {
                 for _ in 0..2 {
                     composer.set_conversation("a", window, cx);
                     assert!(matches!(composer.voice, Some(Voice::Kept(_))));
+                    assert!(composer.has_voice_clip());
                     composer.set_conversation("b", window, cx);
                     assert!(composer.voice.is_none());
                 }

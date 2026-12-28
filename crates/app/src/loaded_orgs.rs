@@ -474,6 +474,7 @@ impl LoadedOrgs {
         }
         cx.emit(LoadedOrgsEvent::Closed(guest.state.clone()));
         crate::views::shell::forget_org_parts(&guest.state, cx);
+        crate::views::chat_pop_out::close_windows_of(&guest.state, cx);
         for state in self.states() {
             state.update(cx, |state, _| {
                 state.org_unread.remove(tenant_id);

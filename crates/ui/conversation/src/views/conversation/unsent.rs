@@ -36,6 +36,23 @@ impl ConversationView {
         unsent || self.has_unsent_reply(cx) || self.send_in_flight() || self.has_draft_pending()
     }
 
+    /// Saves what is typed here and in the thread beside it. False when a part of it has no place
+    /// in the stored drafts: a file, a voice clip, a reply under a post, or an edit, which comes
+    /// back to the composer when saving it fails.
+    pub(crate) fn save_all_typed(&mut self, cx: &mut Context<Self>) -> bool {
+        self.save_draft_now(cx);
+        let pane = self.thread_pane.as_ref().map(|pane| pane.view.clone());
+        let pane_saved =
+            pane.is_none_or(|pane| pane.update(cx, |pane, cx| pane.save_all_typed(cx)));
+        pane_saved
+            && self.kept_panes.is_empty()
+            && self.saving_edits.is_empty()
+            && self.scheduled_in_flight.is_empty()
+            && !self.has_unsent_reply(cx)
+            && !self.composer.read(cx).has_voice_clip()
+            && !self.composer.read(cx).has_unstored_content(cx)
+    }
+
     fn is_out_of_sight(&self, cx: &App) -> bool {
         self.covered || !(self.popped_out || self.app.read(cx).shown)
     }
@@ -122,6 +139,55 @@ mod tests {
                 assert!(view.has_unsent_message(cx));
                 view.delete_pending(&key, cx);
                 assert!(!view.has_unsent_message(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_under_a_post_has_no_stored_draft(cx: &mut TestAppContext) {
+        let (_, window, view) = open_channel(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_composer_text("a post", window, cx);
+                assert!(view.save_all_typed(cx));
+                view.open_reply_editor("t1".into(), None, window, cx);
+                assert!(view.save_all_typed(cx), "nothing typed in it");
+                let reply = view.reply_composer().cloned().unwrap();
+                reply.update(cx, |reply, cx| reply.set_text("a reply", window, cx));
+                assert!(!view.save_all_typed(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_that_is_being_saved_has_no_stored_draft(cx: &mut TestAppContext) {
+        let (_, window, view) = open_channel(cx);
+        cx.update_window(window, |_, _, cx| {
+            view.update(cx, |view, cx| {
+                view.saving_edits.insert("m1".into());
+                assert!(!view.save_all_typed(cx), "it comes back when it fails");
+                view.saving_edits.clear();
+                assert!(view.save_all_typed(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_thread_beside_the_chat_is_saved_too(cx: &mut TestAppContext) {
+        let (app, window, view) = open_channel(cx);
+        let drafts = |cx: &gpui_kit::App| app.read(cx).store.draft_previews().unwrap();
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_thread_pane("t1".into(), false, window, cx);
+                let pane = view.thread_pane.as_ref().unwrap().view.clone();
+                pane.update(cx, |pane, cx| {
+                    pane.set_composer_text("in the thread", window, cx)
+                });
+                assert!(view.save_all_typed(cx));
+                assert!(drafts(cx).values().any(|text| text == "in the thread"));
             });
         })
         .unwrap();
