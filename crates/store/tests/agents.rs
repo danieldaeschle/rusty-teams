@@ -151,19 +151,36 @@ fn only_interrupted_uploads_are_discarded_after_restart() {
         last_error: None,
         created_at: at(2),
     };
-    store.stage_agent_upload(&record.id, &file("sent")).unwrap();
-    store
-        .stage_agent_upload("other", &file("unfinished"))
+    let sending = store.stage_agent_upload(&record.id, file("sent")).unwrap();
+    let interrupted = store
+        .stage_agent_upload("other", file("unfinished"))
         .unwrap();
-    assert!(store.pending_discards().unwrap().is_empty());
-    assert!(!store.discard_pending(&file("unfinished")).unwrap());
+    let other = Store::open(&path).unwrap();
+    other.recover_agent_uploads().unwrap();
+    assert!(other.pending_discards().unwrap().is_empty());
+    assert!(!other.discard_pending(&file("unfinished")).unwrap());
     assert!(store.queue_agent_proposal("p", &record).unwrap());
-    drop(store);
+    drop((sending, interrupted, other, store));
 
     let store = Store::open(&path).unwrap();
     store.recover_agent_uploads().unwrap();
     assert_eq!(store.pending_discards().unwrap(), [file("unfinished")]);
     assert!(store.outbox_is_sending(&record.id).unwrap());
+}
+
+#[test]
+fn a_failed_send_does_not_discard_a_file_reclaimed_by_the_picker() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(&directory.path().join("teams.db")).unwrap();
+    let file = store::DiscardedUpload {
+        drive_id: "drive".into(),
+        item_id: "item".into(),
+        etag: "version".into(),
+    };
+    let upload = store.stage_agent_upload("out", file).unwrap();
+    store.finish_discard("drive", "item", "version").unwrap();
+    assert!(store.abandon_agent_upload(upload).unwrap().is_none());
+    assert!(store.pending_discards().unwrap().is_empty());
 }
 
 #[test]

@@ -15,7 +15,9 @@ Keep that default. Allow an explicit exception for a local list of folders, shar
 
 Save each folder’s canonical path when selected. Compare the path of the open file against those saved components. Check every attachment together, then recheck the saved policy with the existing upload and outbox checks. Keep the snapshot and size rules of 0071 and 0093.
 
-For automatic file uploads by path, record the drive, item and version as soon as the upload returns, before sharing the file. Hold that version out of cleanup while the send is active. The transaction that queues the message removes the hold and its cleanup record together. On restart, remaining holds become ordinary version-checked discards. This narrows the interruption window described in [0071](0071-mcp-file-attachments.md). A crash before the upload returns its identity or before the database records it can still leave a cloud copy.
+For automatic file uploads by path, record the drive, item and version as soon as the upload returns, before sharing the file. The transaction that queues the message removes the cleanup record. Picking the cloud copy also cancels cleanup for that version. A failed send only releases a record it still owns.
+
+Each active send holds a shared lock on an empty file beside the database. A second app opening the same cache can release abandoned records for version-checked cleanup only when it gets the exclusive lock. This narrows the interruption window described in [0071](0071-mcp-file-attachments.md). A crash before the upload returns its identity or before the database records it can still leave a cloud copy.
 
 ## Consequences
 

@@ -13,6 +13,11 @@ use crate::notice::short_error;
 use crate::outgoing::OutgoingFile;
 use crate::runtime;
 
+enum Upload {
+    Staged(store::StagedUpload),
+    Untracked(UploadedFile),
+}
+
 pub(super) fn send(
     state: &Entity<AppState>,
     engine: Arc<Engine>,
@@ -35,7 +40,10 @@ pub(super) fn send(
             let result = prepare(&engine, &hub, &proposal, &mut delivery, &mut uploaded).await;
             if result.is_err() {
                 for item in uploaded {
-                    let _ = engine.discard_attachment(&item).await;
+                    let _ = match item {
+                        Upload::Staged(upload) => engine.discard_agent_upload(upload).await,
+                        Upload::Untracked(item) => engine.discard_attachment(&item).await,
+                    };
                 }
             }
             result.map(|shared| (delivery, shared))
@@ -69,7 +77,7 @@ async fn prepare(
     hub: &AgentHub,
     proposal: &Proposal,
     delivery: &mut Delivery,
-    uploaded: &mut Vec<UploadedFile>,
+    uploaded: &mut Vec<Upload>,
 ) -> Result<bool, String> {
     let mut shared = true;
     let conversation_id = &proposal.conversation_id;
@@ -85,23 +93,26 @@ async fn prepare(
             .upload_attachment_file(conversation_id, &file.name, &file.bytes, |_| {})
             .await
             .map_err(|error| short_error(&error))?;
-        uploaded.push(item.clone());
         if proposal.direct && file.path.is_some() {
-            // The primary account's outbox can only take ownership on its own drive.
+            // A guest engine's home-drive file belongs to a different store.
             if item.home_drive {
+                uploaded.push(Upload::Untracked(item));
                 return Err(tr("proposal.needs_review"));
             }
-            engine
-                .store()
-                .stage_agent_upload(
-                    &delivery.id,
-                    &store::DiscardedUpload {
-                        drive_id: item.drive_id.clone(),
-                        item_id: item.item_id.clone(),
-                        etag: item.etag.clone(),
-                    },
-                )
-                .map_err(|error| short_error(&error))?;
+            let file = store::DiscardedUpload {
+                drive_id: item.drive_id.clone(),
+                item_id: item.item_id.clone(),
+                etag: item.etag.clone(),
+            };
+            match engine.store().stage_agent_upload(&delivery.id, file) {
+                Ok(upload) => uploaded.push(Upload::Staged(upload)),
+                Err(error) => {
+                    uploaded.push(Upload::Untracked(item));
+                    return Err(short_error(&error));
+                }
+            }
+        } else {
+            uploaded.push(Upload::Untracked(item.clone()));
         }
         check_pending()?;
         let link = match engine.share_attachment(conversation_id, &item).await {
