@@ -553,7 +553,7 @@ pub fn owns_store(store: &Arc<Store>, cx: &App) -> bool {
     handle(cx).is_some_and(|api| Arc::ptr_eq(&api.read(cx).store, store))
 }
 
-/// Opens the chat of a draft in the home org while `app` shows a guest org. `false` when `app` is
+/// Opens the chat of a draft or an agent run in the home org while `app` shows a guest org. `false` when `app` is
 /// the home org itself, or does not know it.
 pub fn open_in_home_org(app: &Entity<AppState>, conversation_id: &str, cx: &mut App) -> bool {
     let state = app.read(cx);

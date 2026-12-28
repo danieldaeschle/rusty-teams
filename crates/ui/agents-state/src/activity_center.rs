@@ -180,7 +180,9 @@ impl ActivityCenter {
     }
 
     fn on_proposals(&mut self, cx: &mut Context<Self>) {
-        if let Some(conversation_id) = self.selected_conversation(cx)
+        // The home org keeps its selection while the window shows a guest org.
+        if self.app.read(cx).shown
+            && let Some(conversation_id) = self.selected_conversation(cx)
             && self.in_foreground(&conversation_id, cx)
         {
             self.mark_proposals_seen(&conversation_id, cx);
@@ -357,6 +359,8 @@ mod tests {
                 state.orgs.list = vec![org("home", false), org("guest", true)];
             });
             center.update(cx, |center, cx| center.on_selection(cx));
+            assert_eq!(agent_api::unseen_proposal_count(cx), unseen);
+            center.update(cx, |center, cx| center.on_proposals(cx));
             assert_eq!(agent_api::unseen_proposal_count(cx), unseen);
             assert!(agent_api::open_in_home_org(&app, NOTES, cx));
 

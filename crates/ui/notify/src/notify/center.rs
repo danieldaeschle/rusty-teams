@@ -3312,29 +3312,32 @@ impl NotificationCenter {
             });
             return;
         }
-        let Some((conversation_id, message_id, proposal_id)) = self.stack.get(id).map(|toast| {
-            (
-                toast.conversation_id.clone(),
-                toast.message_id.clone(),
-                toast
-                    .agent
-                    .as_ref()
-                    .and_then(|agent| agent.proposal_id().map(str::to_owned)),
-            )
-        }) else {
+        let Some((conversation_id, message_id, from_agent, proposal_id)) =
+            self.stack.get(id).map(|toast| {
+                (
+                    toast.conversation_id.clone(),
+                    toast.message_id.clone(),
+                    toast.agent.is_some(),
+                    toast
+                        .agent
+                        .as_ref()
+                        .and_then(|agent| agent.proposal_id().map(str::to_owned)),
+                )
+            })
+        else {
             return;
         };
         self.drop_toast(id, cx);
         if let Some(proposal_id) = proposal_id {
             agent_api::mark_proposal_seen(&proposal_id, cx);
-            if self.open_proposal_at_home(&conversation_id, cx) {
-                return;
-            }
+        }
+        if from_agent && self.open_at_home(&conversation_id, cx) {
+            return;
         }
         self.open_conversation(&conversation_id, message_id, cx);
     }
 
-    fn open_proposal_at_home(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
+    fn open_at_home(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
         let opened = agent_api::open_in_home_org(&self.app, conversation_id, cx);
         if opened {
             self.raise_main_window(cx);
@@ -3381,7 +3384,7 @@ impl NotificationCenter {
     ) {
         if let Some(proposal_id) = &target.proposal_id {
             agent_api::mark_proposal_seen(proposal_id, cx);
-            if self.open_proposal_at_home(&target.conversation_id, cx) {
+            if self.open_at_home(&target.conversation_id, cx) {
                 return;
             }
         }
