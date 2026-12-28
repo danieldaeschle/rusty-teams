@@ -46,4 +46,6 @@ session.workspace = true
 store.workspace = true
 teams-core.workspace = true
 tokio.workspace = true
+url.workspace = true
 uuid.workspace = true
+zip = { version = "=9.9.0", default-features = false }
