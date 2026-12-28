@@ -1191,6 +1191,7 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+    scroll_viewport_stack: Vec<Bounds<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
@@ -2104,6 +2105,7 @@ impl Window {
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
+            scroll_viewport_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
             last_text_input_configuration: None,
@@ -4086,6 +4088,30 @@ impl Window {
         } else {
             f(self)
         }
+    }
+
+    /// Invoke the given function inside an area that scrolls vertically, when `scrolls` says that it
+    /// does. The visible part of the area is the current content mask.
+    #[inline]
+    pub(crate) fn with_scroll_viewport<R>(
+        &mut self,
+        scrolls: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !scrolls {
+            return f(self);
+        }
+        let viewport = self.content_mask().bounds;
+        self.scroll_viewport_stack.push(viewport);
+        let result = f(self);
+        self.scroll_viewport_stack.pop();
+        result
+    }
+
+    /// The visible part of the nearest ancestor that scrolls vertically. The content mask can be
+    /// smaller: an ancestor in between may only clip. Only during element drawing.
+    pub fn scroll_viewport(&self) -> Option<Bounds<Pixels>> {
+        self.scroll_viewport_stack.last().copied()
     }
 
     /// Updates the global element offset relative to the current offset. This is used to implement
