@@ -1113,7 +1113,7 @@ fn left_row(
         column = column.child(note);
     }
     let lead = if let Some(bot) = bot.filter(|bot| first && bot.icon_url.is_some()) {
-        bot_avatar(bot, AVATAR_SIZE)
+        bot_avatar(directory, row.avatar_id().as_deref(), bot, AVATAR_SIZE)
     } else if first {
         let avatar = person_avatar(directory, row.avatar_id().as_deref(), &author, AVATAR_SIZE);
         match row.sender_id.as_deref() {

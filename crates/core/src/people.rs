@@ -1036,7 +1036,7 @@ fn bot_candidate(app: &ChatApp) -> Option<MentionCandidate> {
         app_id: app.app_id.clone(),
         name: app.name.clone(),
         description: app.short_description.clone(),
-        icon_url: app.small_image_url.clone(),
+        icon_url: app.icon_url.clone(),
     })
 }
 

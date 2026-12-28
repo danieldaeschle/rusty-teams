@@ -466,7 +466,7 @@ impl AppState {
             name: app.name.clone(),
             // An AMS icon needs the account; without one the stored bot avatar, fetched with it, shows.
             icon_url: app
-                .small_image_url
+                .icon_url
                 .clone()
                 .filter(|url| !chatsvc::is_ams_object_url(url)),
         })
@@ -570,7 +570,7 @@ mod tests {
             name: name.into(),
             short_description: None,
             bot_ids: bot_ids.iter().map(|bot| (*bot).into()).collect(),
-            small_image_url: None,
+            icon_url: None,
             accent_color: None,
             web_application_resource: None,
             valid_domains: Vec::new(),
@@ -587,11 +587,11 @@ mod tests {
         let (before, notices, polls) = cx.update(|cx| {
             app_state.update(cx, |state, _| {
                 let mut polls = app("app-polls", "Polls", &["bot-polls"]);
-                polls.small_image_url = Some(cdn.into());
+                polls.icon_url = Some(cdn.into());
                 state.bot_apps.insert(chat.into(), vec![polls]);
                 let before = state.bot_identity(chat, "28:bot-notices");
                 let mut notices = app("app-notices", "Notices", &["bot-notices"]);
-                notices.small_image_url = Some(ams.into());
+                notices.icon_url = Some(ams.into());
                 state.user_apps = Some(vec![app("app-other", "Other", &["bot-polls"]), notices]);
                 (
                     before,
@@ -642,7 +642,7 @@ mod tests {
                 app_id: "app-wiki".into(),
                 name: "Wiki".into(),
                 bot_ids: vec!["bot".into()],
-                small_image_url: None,
+                icon_url: None,
                 short_description: None,
                 accent_color: None,
                 web_application_resource: None,
@@ -684,7 +684,7 @@ mod tests {
             app_id: "a".into(),
             name: "Bot".into(),
             bot_ids: Vec::new(),
-            small_image_url: None,
+            icon_url: None,
             short_description: None,
             accent_color: None,
             web_application_resource: None,
@@ -727,7 +727,7 @@ mod tests {
             app_id: "app".into(),
             name: "Bot".into(),
             bot_ids: vec!["bot".into()],
-            small_image_url: None,
+            icon_url: None,
             short_description: None,
             accent_color: None,
             web_application_resource: None,
