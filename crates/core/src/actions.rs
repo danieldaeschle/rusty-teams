@@ -7,6 +7,7 @@ use graph::{
 use store::{ChatRecord, MessageRecord};
 
 use crate::avatars::GroupPicture;
+use crate::chat_send::with_ams_images;
 use crate::draft::sent_html;
 use crate::engine::{Conversation, META_USER_ID, SyncEngine, error_status};
 use crate::error::{Error, Result};
@@ -1195,8 +1196,23 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         subject: Option<&str>,
     ) -> Result<()> {
+        let none = MessageExtras::default();
+        self.edit_post_with(conversation_id, message_id, html, mentions, subject, &none)
+            .await
+    }
+
+    /// `added`: pictures and files that join those of the message, and a new importance.
+    pub async fn edit_post_with(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        html: &str,
+        mentions: &[MentionInput],
+        subject: Option<&str>,
+        added: &MessageExtras,
+    ) -> Result<()> {
         let clear_subject = self
-            .write_edited_post(conversation_id, message_id, html, mentions, subject)
+            .write_edited_post(conversation_id, message_id, html, mentions, subject, added)
             .await?;
         self.refresh_edited_post(conversation_id, message_id, clear_subject)
             .await
@@ -1211,8 +1227,9 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         subject: Option<&str>,
     ) -> Result<()> {
+        let none = MessageExtras::default();
         let clear_subject = self
-            .write_edited_post(conversation_id, message_id, html, mentions, subject)
+            .write_edited_post(conversation_id, message_id, html, mentions, subject, &none)
             .await?;
         let _ = self
             .refresh_edited_post(conversation_id, message_id, clear_subject)
@@ -1227,6 +1244,7 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[MentionInput],
         subject: Option<&str>,
+        added: &MessageExtras,
     ) -> Result<bool> {
         let conversation = self.resolve(conversation_id).await?;
         let (mut html, mentions) = match conversation {
@@ -1239,7 +1257,14 @@ impl<R: Remote> SyncEngine<R> {
             }
         };
         let target = self.message_target(conversation_id, message_id)?;
-        let mut extras = MessageExtras::default();
+        if !added.images.is_empty() {
+            let uploaded = self.upload_images(conversation_id, &added.images).await?;
+            html = with_ams_images(&html, &uploaded);
+        }
+        let mut extras = MessageExtras {
+            importance: added.importance,
+            ..MessageExtras::default()
+        };
         let mut stored_subject = None;
         if let Some(record) = self
             .store
@@ -1252,6 +1277,12 @@ impl<R: Remote> SyncEngine<R> {
             extras.kept = preserved.kept;
             stored_subject = record.subject;
         }
+        extras.new_file_count = added.files.len();
+        // The cached copy can have them already.
+        (extras.files).retain(|file| {
+            !(added.files.iter()).any(|new| new.attachment_id == file.attachment_id)
+        });
+        extras.files.extend_from_slice(&added.files);
         let subject = edited_subject(subject, stored_subject);
         self.remote
             .edit_message(&target, &html, &mentions, &extras, subject.as_deref())

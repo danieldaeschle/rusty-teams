@@ -429,6 +429,7 @@ async fn send_with_extras_hands_images_and_files_to_the_remote() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
     let extras = MessageExtras {
+        new_file_count: 0,
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),
@@ -465,6 +466,7 @@ async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {
         .unwrap();
     engine.refresh_sidebar().await.unwrap();
     let extras = MessageExtras {
+        new_file_count: 0,
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),
@@ -505,6 +507,7 @@ async fn engines_on_one_picture_folder_see_each_others_downloads() {
         .unwrap();
     home.refresh_sidebar().await.unwrap();
     let extras = MessageExtras {
+        new_file_count: 0,
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use chatsvc::cards::{CardActions, CardTransport};
 use chatsvc::followed_people::FollowedPeople;
-use chatsvc::messages::{ConversationRef, MessageTransport, Messages};
+use chatsvc::messages::{ConversationRef, EditChanges, MessageTransport, Messages};
 use chatsvc::pins::CsaTransport;
 use chatsvc::presence::{
     ActivityReporting, ForcedAvailability, ForcedKind, PresenceService, StatusNote,
@@ -151,13 +151,17 @@ async fn messages_are_written_as_teams_does() {
     let quiet = Recorder::default;
     let recorder = quiet();
     Messages::with_transport(&recorder, "emea")
-        .edit_message_with_mentions(
+        .edit_message_with(
             &chat,
             "42",
             "<p>hi</p>",
-            Some("[]"),
-            Some("Plan"),
-            Some("[]"),
+            &EditChanges {
+                mentions: Some("[]"),
+                subject: Some("Plan"),
+                qtd_msgs: Some("[]"),
+                importance: Some("high"),
+                new_files: &[json!({"itemid": "f1"})],
+            },
         )
         .await
         .unwrap();
