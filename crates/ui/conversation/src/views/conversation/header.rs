@@ -371,12 +371,7 @@ impl ConversationView {
                 }
             }
             Selection::Channel(channel_id) => {
-                let team = app.sidebar.teams.iter().find(|entry| {
-                    entry
-                        .channels
-                        .iter()
-                        .any(|channel| &channel.id == channel_id)
-                });
+                let team = app.channel_team(channel_id);
                 let (name, key) = team
                     .map_or((current.title.as_str(), current.title.as_str()), |entry| {
                         (entry.team.name.as_str(), entry.team.id.as_str())

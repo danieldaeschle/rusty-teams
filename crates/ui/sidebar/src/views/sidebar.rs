@@ -2315,7 +2315,17 @@ impl SidebarView {
         if !expanded {
             return;
         }
-        let is_selected = |channel: &ChannelRecord| matches!(selected, Some(Selection::Channel(id)) if id == &channel.id);
+        // A channel listed under several teams is highlighted in one of them.
+        let shown_in = match selected {
+            Some(Selection::Channel(id)) => {
+                (state.channel_team(id)).map(|team| team.team.id == entry.team.id)
+            }
+            _ => None,
+        };
+        let is_selected = |channel: &ChannelRecord| {
+            shown_in != Some(false)
+                && matches!(selected, Some(Selection::Channel(id)) if id == &channel.id)
+        };
         let rows = team_channel_rows(entry, hoisted_only, revealed, is_selected);
         for channel in &rows.shown {
             band.place_with(CHANNEL_ROW_HEIGHT, || {
@@ -2446,6 +2456,7 @@ impl SidebarView {
         let menu_state = self.state.clone();
         let menu_channel_id = channel.id.clone();
         let selection = Selection::Channel(channel.id.clone());
+        let team_id = channel.team_id.clone();
         h_flex()
             .id(SharedString::from(format!(
                 "channel-{}-{}",
@@ -2512,7 +2523,7 @@ impl SidebarView {
             .on_click(move |_, _, cx| {
                 let channel_id = selection.conversation_id();
                 state.update(cx, |state, cx| {
-                    state.select_channel_from_sidebar(channel_id, cx)
+                    state.select_channel_in_team(channel_id, &team_id, cx)
                 });
             })
             .context_menu(move |popup, window, cx| {
