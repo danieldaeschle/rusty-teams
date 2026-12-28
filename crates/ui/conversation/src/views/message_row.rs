@@ -1426,6 +1426,7 @@ mod density_tests {
             files: Vec::new(),
             voice_notes: Vec::new(),
             thread: None,
+            replied_in: None,
             link_preview: None,
             meeting_link: None,
             adaptive_cards: Vec::new(),

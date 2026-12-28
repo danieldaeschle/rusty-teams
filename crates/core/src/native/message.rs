@@ -49,6 +49,7 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
         "subject": text(properties, &["subject"]),
         "reactions": reactions(native),
         "replyToId": thread_root(native).filter(|root| *root != id),
+        "sharedInMain": properties["isSharedInMain"].as_bool() == Some(true),
     });
     if is_event(message_type) {
         message["messageType"] = json!("systemEventMessage");
@@ -418,6 +419,18 @@ mod tests {
             root("19:a@thread.v2;messageid=1794474000000").as_deref(),
             Some("1794474000000")
         );
+    }
+
+    #[test]
+    fn a_reply_sent_to_the_chat_too_says_so() {
+        let shared = |properties: Value| {
+            let message = native("RichText/Html", "<p>yes</p>", properties);
+            let record = message_record(CHAT, &graph_message(CHAT, &message).unwrap());
+            record.unwrap().shared_in_main
+        };
+        assert!(shared(json!({"isSharedInMain": true})));
+        assert!(!shared(json!({"isSharedInMain": false})));
+        assert!(!shared(json!({})));
     }
 
     #[test]

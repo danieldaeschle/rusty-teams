@@ -44,6 +44,7 @@ notice:
   generic_detail: "حدث خطأ ما: %{detail}"
   refused_org_no_sign_in: "يطلب %{name} تسجيل دخول لا يمكن لـ Rusty Teams عرضه هنا بعد، لذا تم فتح مؤسستك الرئيسية"
   refused_org: "لم يكتمل تسجيل الدخول إلى %{name}، لذا تم فتح مؤسستك الرئيسية. أعد التبديل إلى %{name} لإعادة المحاولة."
+  personal_status_unavailable: "غير متاح على Teams Free الشخصي بعد: لم تتغير حالتك"
   personal_reaction_unavailable: "غير متاح على Teams Free الشخصي بعد: لم يتم إرسال التفاعل"
   personal_delete_unavailable: "غير متاح على Teams Free الشخصي بعد: لم يتم حذف الرسالة"
   personal_reply_unavailable: "غير متاح على Teams Free الشخصي بعد: يمكن إرسال رسائل المحادثة العادية فقط"
@@ -2014,6 +2015,7 @@ conversation:
     threads: "الخيوط"
     new: "خيط جديد"
     send_to: "إرسال إلى: الخيط فقط"
+    send_to_both: "إرسال إلى: الخيط والدردشة"
     close: "إغلاق الخيط"
   header:
     back_to_channel: العودة إلى القناة

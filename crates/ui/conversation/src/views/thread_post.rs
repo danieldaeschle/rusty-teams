@@ -126,8 +126,8 @@ fn beside_the_bubble(right_aligned: bool) -> Div {
         })
 }
 
-/// "Replied in thread: <post>", as Teams shows a reply that was also sent to the channel.
-fn replied_in(
+/// "Replied in thread: <post>", as Teams shows a reply that was also sent to the channel or chat.
+pub fn replied_in(
     replied: &RepliedIn,
     index: usize,
     open: Option<super::post_card::PostAction>,

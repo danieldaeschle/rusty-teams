@@ -559,6 +559,7 @@ mod tests {
             mentions_json: "[]".into(),
             call_event_json: None,
             importance: Default::default(),
+            shared_in_main: false,
         }
     }
 

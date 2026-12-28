@@ -44,6 +44,7 @@ notice:
   generic_detail: "Si è verificato un problema: %{detail}"
   refused_org_no_sign_in: "%{name} richiede un accesso che Rusty Teams non può ancora mostrare qui, quindi è aperta l'organizzazione principale"
   refused_org: "L'accesso a %{name} non è stato completato, quindi è aperta l'organizzazione principale. Passa di nuovo a %{name} per riprovare."
+  personal_status_unavailable: "Non ancora disponibile in Teams Free personale: stato non modificato"
   personal_reaction_unavailable: "Non ancora disponibile in Teams Free personale: reazione non inviata"
   personal_delete_unavailable: "Non ancora disponibile in Teams Free personale: messaggio non eliminato"
   personal_reply_unavailable: "Non ancora disponibile in Teams Free personale: è possibile inviare solo semplici messaggi di chat"
@@ -2014,6 +2015,7 @@ conversation:
     threads: "Thread"
     new: "Nuovo thread"
     send_to: "Invia a: solo thread"
+    send_to_both: "Invia a: thread e chat"
     close: "Chiudi thread"
   header:
     back_to_channel: Torna al canale

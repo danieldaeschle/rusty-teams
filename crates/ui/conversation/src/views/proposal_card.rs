@@ -407,6 +407,7 @@ pub fn outgoing_for(
         files: Vec::new(),
         link_preview: None,
         importance: entry.proposal.importance,
+        share_in_main: false,
     }
 }
 

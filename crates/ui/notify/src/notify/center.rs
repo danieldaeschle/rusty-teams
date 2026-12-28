@@ -28,6 +28,7 @@ use super::platform::{
 use super::platform::{
     BusNotification, DesktopNotifications, NotificationEvent, NotificationImage,
 };
+use super::redraw::{Redraw, Shown, ShownToast};
 use super::ring_view::RingView;
 use super::rules::{
     ChatKind, Decision, Environment, Incoming, Preview, Settings, SoundThrottle, decide,
@@ -245,6 +246,7 @@ pub struct NotificationCenter {
     known_proposals: HashSet<String>,
     _proposal_observation: Option<Subscription>,
     tick_report: TickReport,
+    redraw: Redraw,
     /// Wakes this center's tick loop and no other: every app has its own.
     waker: Arc<Waker>,
 }
@@ -376,6 +378,7 @@ impl NotificationCenter {
         let mut center = NotificationCenter {
             started_at: Utc::now(),
             tick_report: TickReport::new(Instant::now()),
+            redraw: Redraw::default(),
             known_proposals: HashSet::new(),
             _proposal_observation: proposal_observation,
             main_window: window.window_handle(),
@@ -552,7 +555,7 @@ impl NotificationCenter {
     }
 
     /// The preview with the org emoji pictures of the toast's own org. Only a decoded picture
-    /// replaces its name; while a toast is up each tick draws it again, so it appears once ready.
+    /// replaces its name; while a toast is up it is drawn again twice a second, so it appears once ready.
     pub fn drawn_preview(
         &self,
         toast: &ToastModel,
@@ -1207,7 +1210,7 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) {
         if !decision.toast {
-            self.stack.note_newer_post(&incoming.conversation_id);
+            self.stack.note_newer_post(incoming);
             return;
         }
         let now = Instant::now();
@@ -1567,9 +1570,13 @@ impl NotificationCenter {
             .collect()
     }
 
+    pub(super) fn draws_in_app(&self) -> bool {
+        self.settings.in_app_only && !self.settings.all_off
+    }
+
     /// What the main window draws when notifications stay inside the app.
     pub(super) fn in_app_cards(&self, cx: &mut App) -> Option<InAppCards> {
-        if !self.settings.in_app_only || self.settings.all_off {
+        if !self.draws_in_app() {
             return None;
         }
         Some(InAppCards {
@@ -2254,7 +2261,10 @@ impl NotificationCenter {
         }
         if needs_sync {
             self.sync_windows(cx);
-            cx.notify();
+            let shown = self.shown(cx);
+            if self.redraw.due(shown, now) {
+                cx.notify();
+            }
         }
         self.poll_tray(cx);
         // Before the activation, so a command never runs without the window it came with.
@@ -2299,6 +2309,24 @@ impl NotificationCenter {
             || !self.call_opening.is_empty()
             || !self.urgent_repeats.is_empty()
             || !state.rings.is_empty()
+    }
+
+    fn shown(&self, cx: &App) -> Shown {
+        let now = Instant::now();
+        Shown {
+            toasts: self
+                .stack
+                .visible()
+                .iter()
+                .map(|toast| ShownToast {
+                    id: toast.id,
+                    count: toast.count,
+                    opacity: toast.opacity(now),
+                })
+                .collect(),
+            queued: self.stack.queued_count(),
+            calls: self.call_cards(cx),
+        }
     }
 
     /// Windows, sounds or desktop notifications to place or update this tick.

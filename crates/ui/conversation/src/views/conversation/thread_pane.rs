@@ -2,7 +2,8 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -16,6 +17,7 @@ use crate::theme;
 use crate::views::composer::Composer;
 use crate::views::widgets::icon;
 
+pub const THREAD_PANE_SEND_TO_TAG: &str = "thread-pane/send-to";
 pub const THREAD_PANE_TAG: &str = "shell/islands/main/thread-pane";
 pub(super) const PANE_HEADER_DIVIDER: &str = "shell/islands/main/thread-pane/header-divider";
 pub const THREAD_PANE_HANDLE_TAG: &str = "shell/islands/main/thread-pane/handle";
@@ -55,6 +57,15 @@ const HEADER_HEIGHT: f32 = 48.;
 const HEADER_PADDING: f32 = 16.;
 const BUTTON_SIZE: f32 = 32.;
 const SEND_TO_HEIGHT: f32 = 28.;
+/// The padding of the button, so that its text starts where the plain text does.
+const SEND_TO_INSET: f32 = 4.;
+
+fn send_to_label(share: bool) -> &'static str {
+    match share {
+        true => "conversation.thread_pane.send_to_both",
+        false => "conversation.thread_pane.send_to",
+    }
+}
 
 /// What the pane view tells the channel view that hosts it.
 pub enum PaneEvent {
@@ -526,9 +537,24 @@ impl ConversationView {
             .into_any_element()
     }
 
-    /// Where a reply from the pane goes. Only the thread for now, so it is text and not a choice.
-    pub(super) fn render_pane_send_to(&self) -> Option<AnyElement> {
+    /// Whether a reply can go to the chat as well. The channels have no request for it yet.
+    fn can_share_in_main(&self, cx: &App) -> bool {
+        self.chat_has_threads(cx) && !self.composer.read(cx).is_editing()
+    }
+
+    /// Whether Teams offers threads in this chat.
+    pub(super) fn chat_has_threads(&self, cx: &App) -> bool {
+        let Some(chat_id) = self.chat_id() else {
+            return false;
+        };
+        let mut chats = self.app.read(cx).sidebar.chats.iter();
+        chats.any(|chat| chat.id == chat_id && chat.threaded == Some(true))
+    }
+
+    /// Where a reply from the pane goes: a choice in a chat, and text in a channel.
+    pub(super) fn render_pane_send_to(&self, cx: &App) -> Option<AnyElement> {
         self.in_pane.then(|| {
+            let choice = self.can_share_in_main(cx).then(|| self.send_to_choice(cx));
             v_flex()
                 .w_full()
                 .h(px(SEND_TO_HEIGHT))
@@ -537,9 +563,41 @@ impl ConversationView {
                 .px(px(HEADER_PADDING))
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .child(tr("conversation.thread_pane.send_to"))
+                .map(|line| match choice {
+                    Some(choice) => line.child(h_flex().ml(px(-SEND_TO_INSET)).child(choice)),
+                    None => line.child(tr("conversation.thread_pane.send_to")),
+                })
                 .into_any_element()
         })
+    }
+
+    fn send_to_choice(&self, cx: &App) -> impl IntoElement {
+        let shares = self.composer.read(cx).shares_in_main();
+        let composer = self.composer.downgrade();
+        Button::new("thread-pane-send-to")
+            .ghost()
+            .xsmall()
+            .label(tr(send_to_label(shares)))
+            .dropdown_caret(true)
+            .text_size(theme::text_small())
+            .text_color(theme::text_muted())
+            .debug_selector(|| THREAD_PANE_SEND_TO_TAG.into())
+            .dropdown_menu(move |popup, _, _| {
+                [false, true].into_iter().fold(popup, |popup, share| {
+                    let composer = composer.clone();
+                    popup.item(
+                        PopupMenuItem::new(tr(send_to_label(share)))
+                            .checked(share == shares)
+                            .on_click(move |_, _, cx| {
+                                composer
+                                    .update(cx, |composer, cx| {
+                                        composer.set_share_in_main(share, cx)
+                                    })
+                                    .ok();
+                            }),
+                    )
+                })
+            })
     }
 }
 
@@ -1387,6 +1445,52 @@ mod tests {
             assert_eq!(text(&composer, cx).as_deref(), Some("it did not go"));
             let channel = s.view.read(cx).composer.clone();
             assert_eq!(text(&channel, cx), None);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn send_to_is_a_choice_only_in_a_chat_with_threads_and_for_one_message(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        let open = |selection: Selection, root: &str, cx: &mut TestAppContext| {
+            s.app.update(cx, |state, cx| {
+                state.reload_sidebar(cx);
+                state.select(selection, cx)
+            });
+            cx.run_until_parked();
+            cx.update_window(s.window, |_, window, cx| {
+                s.view
+                    .update(cx, |view, cx| view.open_thread(root.into(), window, cx));
+            })
+            .unwrap();
+            pane_of(&s.view, cx)
+        };
+        let channel = open(Selection::Channel(CHANNEL.into()), &s.answered, cx);
+        channel.read_with(cx, |pane, cx| assert!(!pane.can_share_in_main(cx)));
+
+        let pane = open(Selection::Chat("demo-chat-atlas".into()), "u2", cx);
+        pane.read_with(cx, |pane, cx| assert!(pane.can_share_in_main(cx)));
+        let set_threaded = |threaded, cx: &mut TestAppContext| {
+            s.app.update(cx, |state, _| {
+                for chat in &mut state.sidebar.chats {
+                    chat.threaded = threaded;
+                }
+            })
+        };
+        set_threaded(Some(false), cx);
+        pane.read_with(cx, |pane, cx| assert!(!pane.can_share_in_main(cx)));
+        set_threaded(Some(true), cx);
+        let composer = pane.read_with(cx, |pane, _| pane.composer.clone());
+        cx.update_window(s.window, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_text("for everybody", window, cx);
+                composer.set_share_in_main(true, cx);
+                assert!(composer.unsent(cx).unwrap().share_in_main);
+                composer.submit_current(window, cx);
+                assert!(!composer.shares_in_main(), "the next one is for the thread");
+            })
         })
         .unwrap();
     }

@@ -176,6 +176,7 @@ fn message(conversation_id: &str, message_id: &str, minute: u32) -> MessageRecor
         subject: None,
         call_event_json: None,
         importance: MessageImportance::Normal,
+        shared_in_main: false,
     }
 }
 

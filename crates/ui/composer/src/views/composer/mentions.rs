@@ -31,6 +31,8 @@ use teams_core::{MentionCandidate, OBJECT_MARK};
 const GROUP_KIND: &str = "group";
 /// The "Add someone" row stays in view below them.
 const VISIBLE_CANDIDATES: usize = 6;
+/// Japanese and Chinese input methods type the full-width sign.
+const AT_SIGNS: [char; 2] = ['@', '＠'];
 
 pub fn active_mention(
     text: &str,
@@ -41,7 +43,7 @@ pub fn active_mention(
         return None;
     }
     let before = &text[..cursor];
-    let at = before.rfind('@')?;
+    let at = before.rfind(AT_SIGNS)?;
     if before[..at]
         .chars()
         .next_back()
@@ -49,7 +51,7 @@ pub fn active_mention(
     {
         return None;
     }
-    let query = &before[at + 1..];
+    let query = before[at..].trim_start_matches(AT_SIGNS);
     let rejected = query.contains('\n')
         || query.starts_with(char::is_whitespace)
         || query.ends_with(char::is_whitespace)
@@ -743,7 +745,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let popup = self.popup.as_ref().filter(|popup| popup.row_count() > 0)?;
-        let at_sign = popup.range.start..popup.range.start + 1;
+        let at_sign = popup.range.start..popup.range.end - popup.query.len();
         let anchor = self.input.read(cx).range_to_bounds(&at_sign);
         if anchor.is_none() {
             window.request_animation_frame();

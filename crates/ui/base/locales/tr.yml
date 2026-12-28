@@ -44,6 +44,7 @@ notice:
   generic_detail: "Bir sorun oluştu: %{detail}"
   refused_org_no_sign_in: "%{name}, Rusty Teams'in burada henüz gösteremediği bir oturum açma istiyor; bu yüzden ana kuruluşunuz açık"
   refused_org: "%{name} için oturum açma tamamlanmadı; bu yüzden ana kuruluşunuz açık. Yeniden denemek için tekrar %{name} kuruluşuna geçin."
+  personal_status_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: durum değiştirilmedi"
   personal_reaction_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: tepki gönderilmedi"
   personal_delete_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: ileti silinmedi"
   personal_reply_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: yalnızca düz sohbet iletileri gönderilebilir"
@@ -2014,6 +2015,7 @@ conversation:
     threads: "Konular"
     new: "Yeni konu"
     send_to: "Gönder: yalnızca konu"
+    send_to_both: "Gönder: konu ve sohbet"
     close: "Konuyu kapat"
   header:
     back_to_channel: Kanala dön

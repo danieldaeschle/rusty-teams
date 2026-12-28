@@ -44,6 +44,7 @@ notice:
   generic_detail: "Щось пішло не так: %{detail}"
   refused_org_no_sign_in: "%{name} вимагає входу, який Rusty Teams поки не може тут показати, тому відкрито вашу домашню організацію"
   refused_org: "Вхід до %{name} не завершено, тому відкрито вашу домашню організацію. Перейдіть до %{name} ще раз, щоб повторити спробу."
+  personal_status_unavailable: "Поки недоступно в особистому Teams Free: статус не змінено"
   personal_reaction_unavailable: "Поки недоступно в особистому Teams Free: реакцію не надіслано"
   personal_delete_unavailable: "Поки недоступно в особистому Teams Free: повідомлення не видалено"
   personal_reply_unavailable: "Поки недоступно в особистому Teams Free: можна надсилати лише звичайні повідомлення в чаті"
@@ -2014,6 +2015,7 @@ conversation:
     threads: "Гілки"
     new: "Нова гілка"
     send_to: "Надіслати до: лише гілка"
+    send_to_both: "Надіслати до: гілка та чат"
     close: "Закрити гілку"
   header:
     back_to_channel: Назад до каналу

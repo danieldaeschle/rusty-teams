@@ -210,7 +210,7 @@ pub(crate) mod frames {
     use crate::views::conversation::{
         FEED_EDGE_TAG, FORWARD_FOOTER_BAR_TAG, FORWARD_FOOTER_COUNT_TAG, FORWARD_FOOTER_NEXT_TAG,
         FORWARD_FOOTER_TAG, HEADER_DIVIDER, MEMBERS_BUTTON, THREAD_PANE_HANDLE_TAG,
-        THREAD_PANE_TAG, TIMELINE_TAG, TYPING_TAG,
+        THREAD_PANE_SEND_TO_TAG, THREAD_PANE_TAG, TIMELINE_TAG, TYPING_TAG,
     };
     use crate::views::downloads_dialog::{
         DOWNLOADS_DIALOG_TAG, DOWNLOADS_EMPTY_TAG, row_selector as downloads_row_selector,
@@ -305,8 +305,8 @@ pub(crate) mod frames {
     const AGENTS_LIST: &str = "shell/islands/sidebar/agents";
     const CALENDAR: &str = "shell/islands/calendar";
     use crate::views::calendar_picker::{
-        CALENDAR_PANE_TAG, MINI_MONTH_TAG, OTHER_PEOPLE_GROUP_TAG, PEOPLE_FAILED_TAG,
-        PEOPLE_GROUP_TAG, PERSON_LOADING_TAG,
+        CALENDAR_PANE_TAG, MINI_MONTH_TAG, ORG_TEAM_GROUP_TAG, OTHER_PEOPLE_GROUP_TAG,
+        PEOPLE_FAILED_TAG, PEOPLE_GROUP_TAG, PERSON_LOADING_TAG,
     };
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG,
@@ -6116,6 +6116,9 @@ pub(crate) mod frames {
         let other = visual.debug_bounds(OTHER_PEOPLE_GROUP_TAG).expect("other");
         assert!(people.bottom() <= other.top(), "{people:?} over {other:?}");
         assert!(other.left() >= pane.left() && other.right() <= pane.right());
+        let team = visual.debug_bounds(ORG_TEAM_GROUP_TAG).expect("team");
+        assert!(other.bottom() <= team.top(), "{other:?} over {team:?}");
+        assert!(team.left() >= pane.left() && team.right() <= pane.right());
 
         visual.update(|_, cx| {
             let app = cx.global::<AppHandle>().0.clone();
@@ -6841,6 +6844,42 @@ pub(crate) mod frames {
             tint.left() >= pane.left(),
             "the highlight {tint:?} is in the pane {pane:?}, not on the post in the channel"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_shared_to_a_chat_opens_its_thread_with_the_send_to_choice(cx: &mut TestAppContext) {
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(900.), px(1400.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Chat("demo-chat-atlas".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_REPLIED_IN_TAG));
+        let line = visual
+            .debug_bounds(THREAD_REPLIED_IN_TAG)
+            .expect("the line of the shared reply");
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
+        assert!(
+            line.left() >= timeline.left() && line.right() <= timeline.right(),
+            "the line {line:?} must stay inside the timeline {timeline:?}"
+        );
+        visual.simulate_click(line.center(), Default::default());
+        for language in ["en", "fr", "vi"] {
+            app_base::ui_locale::apply_locale(language);
+            collect(&mut visual, Some(THREAD_PANE_SEND_TO_TAG));
+            let pane = visual.debug_bounds(THREAD_PANE_TAG).expect("pane");
+            let choice = visual
+                .debug_bounds(THREAD_PANE_SEND_TO_TAG)
+                .expect("choice");
+            assert!(
+                choice.left() >= pane.left() && choice.right() <= pane.right(),
+                "{language}: the choice {choice:?} must stay inside the pane {pane:?}"
+            );
+        }
     }
 
     #[gpui_kit::test]
