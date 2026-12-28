@@ -93,6 +93,29 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
+    pub async fn set_channel_layout(&self, channel_id: &str, threaded: bool) -> Result<()> {
+        let _write = self.layout_writes.begin();
+        let _guard = self.folder_write_lock.lock().await;
+        let (team, current) = self
+            .store
+            .editable_channel_layout(channel_id)?
+            .ok_or(Error::Unsupported("channel layout cannot be edited"))?;
+        if current == threaded {
+            return Ok(());
+        }
+        let address = self.existing_channel(channel_id)?;
+        if address.team_thread_id != team || address.substrate_group_id.is_some() {
+            return Err(Error::Unsupported("channel identity changed"));
+        }
+        self.folder_source()?
+            .set_channel_layout(address.existing(), threaded)
+            .await?;
+        self.store
+            .save_confirmed_channel_layout(channel_id, threaded)?;
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
     pub async fn edit_channel(
         &self,
         channel_id: &str,

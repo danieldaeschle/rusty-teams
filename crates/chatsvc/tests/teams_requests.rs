@@ -425,3 +425,24 @@ async fn a_team_is_created_as_teams_does() {
     );
     check("create a team", &recorder.only());
 }
+
+#[tokio::test]
+async fn channel_layout_writes_only_modality() {
+    for (name, threaded) in [("switch to threads", true), ("switch to posts", false)] {
+        let recorder = Recorder::answering(json!({}));
+        let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+        admin
+            .set_channel_layout(
+                chatsvc::ExistingChannel {
+                    team_thread_id: "19:team@thread.tacv2",
+                    group_id: "group",
+                    channel_id: "19:channel@thread.tacv2",
+                    substrate_group_id: None,
+                },
+                threaded,
+            )
+            .await
+            .unwrap();
+        check(name, &recorder.only());
+    }
+}

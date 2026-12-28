@@ -2917,6 +2917,9 @@ team_dialog:
   limit_reached: "Tím nebol vytvorený, pretože ste už dosiahli povolený počet tímov."
   created_soon: "Tím %{team} bol vytvorený. Čoskoro sa zobrazí v zozname."
 channel_dialog:
+  layout: "Rozloženie kanála"
+  layout_shared: "Rozloženie sa zmení pre všetkých v kanáli."
+  layout_failed: "Teams nepotvrdil zmenu. Obnovte kanál."
   channel_name: "Názov kanála"
   choose_type: "Vyberte typ kanála"
   create_title: "Vytvoriť kanál pre \"%{team}\" tím"

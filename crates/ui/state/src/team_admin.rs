@@ -152,6 +152,50 @@ impl AppState {
         cx.background_spawn(async move { receiver.await.ok().and_then(Result::ok) })
     }
 
+    pub fn editable_channel_layout(&self, id: &str) -> Option<bool> {
+        if self.mode.read_only
+            || (!self.mode.demo && self.engine.is_none())
+            || !self.channel_admin(id).can_edit
+        {
+            return None;
+        }
+        self.store
+            .editable_channel_layout(id)
+            .ok()
+            .flatten()
+            .map(|(_, value)| value)
+    }
+
+    pub fn set_channel_layout(&mut self, id: &str, threaded: bool, cx: &mut Context<Self>) {
+        let failure = app_base::ui_locale::tr("channel_dialog.layout_failed");
+        if self.editable_channel_layout(id).is_none() {
+            self.raise_notice(failure, None, cx);
+            return;
+        }
+        match self.chat_action_engine(cx) {
+            Some(Some(engine)) => {
+                let id = id.to_owned();
+                self.run_channel_action(
+                    failure,
+                    async move { engine.set_channel_layout(&id, threaded).await },
+                    |_, _| {},
+                    None,
+                    cx,
+                );
+            }
+            Some(None) => {
+                if self
+                    .store
+                    .save_confirmed_channel_layout(id, threaded)
+                    .is_ok()
+                {
+                    self.reload_sidebar(cx);
+                }
+            }
+            None => {}
+        }
+    }
+
     pub fn edit_channel(
         &mut self,
         channel_id: &str,

@@ -1,6 +1,24 @@
 {
   "about": "What the public Teams web script (teams.microsoft.com, 2026-12-24) sends for our writes. `body`: a word in <> stands for any value of that kind, a key that ends with ? may be missing. `differs`: what we send on purpose although the script does not show it, with the reason. `service`: presence for the presence service, middle tier for the Teams middle tier, personal for the chat service of a personal account, else the chat service. No data of a real account.",
   "requests": {
+    "switch to threads": {
+      "source": "EditChannelMTJob, layout-only subset for standard channels with existing modality",
+      "method": "PATCH",
+      "service": "middle tier",
+      "path": "beta/teams/19:team@thread.tacv2/channels/19:channel@thread.tacv2",
+      "body": {
+        "chatModalityType": "Conversational"
+      }
+    },
+    "switch to posts": {
+      "source": "EditChannelMTJob, layout-only subset for standard channels with existing modality",
+      "method": "PATCH",
+      "service": "middle tier",
+      "path": "beta/teams/19:team@thread.tacv2/channels/19:channel@thread.tacv2",
+      "body": {
+        "chatModalityType": "PostReply"
+      }
+    },
     "send a message": {
       "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`; `isSharedInMain` in the worker of teams.cloud.microsoft, set from `shareToL1`",
       "method": "POST",

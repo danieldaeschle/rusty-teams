@@ -137,6 +137,72 @@ impl Render for EditChannelForm {
     }
 }
 
+pub(super) fn open_layout_dialog(
+    state: Entity<AppState>,
+    id: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(current) = state.read(cx).editable_channel_layout(id) else {
+        return;
+    };
+    let name = state.read(cx).channel_name(id).unwrap_or_default();
+    let id = id.to_owned();
+    let draft = cx.new(|_| current);
+    window.open_dialog(cx, move |dialog: Dialog, _, cx| {
+        let selected = *draft.read(cx);
+        let save_state = state.clone();
+        let save_id = id.clone();
+        let mut choices = gpui_kit::component::h_flex().gap_2();
+        for (key, label, value) in [
+            ("layout-posts", "conversation.tab.posts", false),
+            ("layout-threads", "conversation.thread_pane.threads", true),
+        ] {
+            let draft = draft.clone();
+            choices = choices.child(
+                Button::new(key)
+                    .flex_1()
+                    .label(tr(label))
+                    .when(selected == value, |button| button.primary())
+                    .on_click(move |_, window, cx| {
+                        draft.update(cx, |v, _| *v = value);
+                        window.refresh();
+                    }),
+            );
+        }
+        dialog
+            .title(tr("channel_dialog.layout"))
+            .w(px(DIALOG_WIDTH))
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(name.clone())
+                    .child(choices)
+                    .child(tr("channel_dialog.layout_shared")),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("layout-cancel")
+                            .label(tr("common.cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("layout-save")
+                            .primary()
+                            .label(tr("common.save"))
+                            .disabled(selected == current)
+                            .on_click(move |_, window, cx| {
+                                save_state.update(cx, |app, cx| {
+                                    app.set_channel_layout(&save_id, selected, cx)
+                                });
+                                window.close_dialog(cx);
+                            }),
+                    ),
+            )
+    });
+}
+
 pub fn open_edit_channel_dialog(
     state: Entity<AppState>,
     channel_id: &str,

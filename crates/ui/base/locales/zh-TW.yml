@@ -2917,6 +2917,9 @@ team_dialog:
   limit_reached: "未建立團隊，因為您已達到允許的團隊數量上限。"
   created_soon: "已建立團隊 %{team}。它很快就會顯示在清單中。"
 channel_dialog:
+  layout: "頻道版面配置"
+  layout_shared: "這會變更頻道中所有人的版面配置。"
+  layout_failed: "Teams 無法確認變更。請重新整理頻道。"
   channel_name: "頻道名稱"
   choose_type: "選擇頻道類型"
   create_title: "為「%{team}」團隊建立頻道"

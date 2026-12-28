@@ -2917,6 +2917,9 @@ team_dialog:
   limit_reached: "Nhóm chưa được tạo vì bạn đã đạt giới hạn số nhóm được phép."
   created_soon: "Đã tạo nhóm %{team}. Nhóm sẽ sớm xuất hiện trong danh sách."
 channel_dialog:
+  layout: "Bố cục kênh"
+  layout_shared: "Bố cục sẽ thay đổi cho mọi người trong kênh."
+  layout_failed: "Teams chưa xác nhận thay đổi. Hãy làm mới kênh."
   channel_name: "Tên kênh"
   choose_type: "Chọn loại kênh"
   create_title: "Tạo kênh cho nhóm \"%{team}\""

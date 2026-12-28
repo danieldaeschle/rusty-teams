@@ -1089,3 +1089,8 @@ members:
 errors:
   core:
     no_agent_entitlement: "deze agent heeft geen app in de chat om te verwijderen"
+
+channel_dialog:
+  layout: "Kanaalindeling"
+  layout_shared: "De indeling verandert voor iedereen in dit kanaal."
+  layout_failed: "Teams kon de wijziging niet bevestigen. Vernieuw het kanaal."

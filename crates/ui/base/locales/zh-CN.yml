@@ -2917,6 +2917,9 @@ team_dialog:
   limit_reached: "未创建团队，因为你已达到允许的团队数量上限。"
   created_soon: "已创建团队 %{team}。它很快会显示在列表中。"
 channel_dialog:
+  layout: "频道布局"
+  layout_shared: "这会更改频道中所有人的布局。"
+  layout_failed: "Teams 无法确认更改。请刷新频道。"
   channel_name: "频道名称"
   choose_type: "选择频道类型"
   create_title: "为团队“%{team}”创建频道"

@@ -2917,6 +2917,9 @@ team_dialog:
   limit_reached: "The team wasn't created because you've already reached your limit on teams allowed."
   created_soon: "The %{team} team has been created. It shows up in the list soon."
 channel_dialog:
+  layout: "Channel layout"
+  layout_shared: "This changes the layout for everyone in this channel."
+  layout_failed: "Teams couldn’t confirm the layout change. Refresh the channel before trying again."
   channel_name: "Channel name"
   choose_type: "Choose a channel type"
   create_title: "Create a channel for \"%{team}\" team"

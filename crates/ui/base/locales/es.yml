@@ -1104,3 +1104,8 @@ members:
 errors:
   core:
     no_agent_entitlement: "este agente no tiene ninguna aplicación en el chat que eliminar"
+
+channel_dialog:
+  layout: "Diseño del canal"
+  layout_shared: "El diseño cambiará para todos los miembros del canal."
+  layout_failed: "Teams no pudo confirmar el cambio. Actualiza el canal."

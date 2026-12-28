@@ -2917,6 +2917,9 @@ team_dialog:
   limit_reached: "Zespół nie został utworzony, ponieważ osiągnięto już limit dozwolonych zespołów."
   created_soon: "Zespół %{team} został utworzony. Wkrótce pojawi się na liście."
 channel_dialog:
+  layout: "Układ kanału"
+  layout_shared: "Układ zmieni się dla wszystkich osób na kanale."
+  layout_failed: "Teams nie potwierdził zmiany. Odśwież kanał."
   channel_name: "Nazwa kanału"
   choose_type: "Wybierz typ kanału"
   create_title: "Utwórz kanał w zespole \"%{team}\""

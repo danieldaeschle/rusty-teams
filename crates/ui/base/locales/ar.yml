@@ -2917,6 +2917,9 @@ team_dialog:
   limit_reached: "لم يتم إنشاء الفريق لأنك وصلت بالفعل إلى الحد المسموح به من الفرق."
   created_soon: "تم إنشاء فريق %{team}. سيظهر في القائمة قريبًا."
 channel_dialog:
+  layout: "تخطيط القناة"
+  layout_shared: "سيتغير التخطيط لجميع أعضاء القناة."
+  layout_failed: "تعذر على Teams تأكيد التغيير. حدّث القناة."
   channel_name: "اسم القناة"
   choose_type: "اختر نوع القناة"
   create_title: "إنشاء قناة لفريق \"%{team}\""

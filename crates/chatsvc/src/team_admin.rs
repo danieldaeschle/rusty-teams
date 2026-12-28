@@ -333,6 +333,28 @@ impl<T: CsaTransport> TeamAdmin<T> {
         ensure_success(&answer)
     }
 
+    /// Send only modality. The channel editor also writes name and description.
+    pub async fn set_channel_layout(
+        &self,
+        channel: ExistingChannel<'_>,
+        threaded: bool,
+    ) -> Result<()> {
+        if channel.substrate_group_id.is_some() {
+            return Err(Error::UnexpectedAnswer(
+                "expected a standard channel".into(),
+            ));
+        }
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::with_body(
+                Method::Patch,
+                self.middle_tier_channel_url(channel),
+                json!({"chatModalityType": if threaded {"Conversational"} else {"PostReply"}}),
+            )))
+            .await?;
+        ensure_success(&answer)
+    }
+
     pub async fn update_channel(
         &self,
         channel: ExistingChannel<'_>,

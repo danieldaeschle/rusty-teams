@@ -316,6 +316,33 @@ impl Store {
         Ok(())
     }
 
+    /// Only edit a verified standard channel with an explicit updateTopic right.
+    pub fn editable_channel_layout(&self, id: &str) -> Result<Option<(String, bool)>> {
+        let connection = self.read()?;
+        Ok(connection
+            .prepare_cached(
+                "SELECT g.id, l.threaded FROM channels c
+             JOIN channel_layout l ON l.channel_id = c.id
+             JOIN team_layout t ON t.team_id = c.team_id
+             JOIN meta m ON m.key = 'verified_team_thread:' || c.team_id
+             JOIN channels g ON g.id = m.value AND g.team_id = c.team_id
+             WHERE c.id = ?1 AND lower(c.membership_type) = 'standard'
+               AND t.edit_channel = 1 AND l.general = 0 AND l.substrate_group_id IS NULL
+               AND g.id <> c.id AND g.id <> ''",
+            )?
+            .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .next()
+            .transpose()?)
+    }
+
+    pub fn save_confirmed_channel_layout(&self, id: &str, threaded: bool) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE channel_layout SET threaded=?2 WHERE channel_id=?1",
+            params![id, threaded],
+        )?;
+        Ok(())
+    }
+
     /// Whether Teams lays the channel out as Threads (`modality`), false while that is not known.
     pub fn channel_threaded(&self, channel_id: &str) -> Result<bool> {
         let connection = self.read()?;

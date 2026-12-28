@@ -80,13 +80,25 @@ pub struct TeamLayout {
 }
 
 impl<T: CsaTransport> Pins<T> {
-    pub async fn team_layout(&self) -> Result<Vec<TeamLayout>> {
+    async fn teams_body(&self) -> Result<Value> {
         let answer = self
             .transport
             .send(Request::get(format!("{}?{TEAMS_QUERY}", self.base_url)))
             .await?;
         ensure_success(&answer)?;
-        parse_team_layout(&answer.body)
+        Ok(answer.body)
+    }
+
+    pub async fn team_layout(&self) -> Result<Vec<TeamLayout>> {
+        parse_team_layout(&self.teams_body().await?)
+    }
+
+    pub async fn confirmed_channel_layout(
+        &self,
+        team: &str,
+        channel: &str,
+    ) -> Result<Option<bool>> {
+        Ok(explicit_layout(&self.teams_body().await?, team, channel))
     }
 
     pub async fn team_listing(&self) -> Result<Vec<ListedTeam>> {
@@ -96,6 +108,33 @@ impl<T: CsaTransport> Pins<T> {
             .await?;
         ensure_success(&answer)?;
         parse_team_listing(&answer.body)
+    }
+}
+
+// The display fallback to Posts on missing modality is not a write acknowledgement.
+fn explicit_layout(body: &Value, team: &str, channel: &str) -> Option<bool> {
+    let found = body["teams"].as_array()?.iter().find(|t| t["id"] == team)?["channels"]
+        .as_array()?
+        .iter()
+        .find(|c| c["id"] == channel && c["isDeleted"] != true)?;
+    match found["modality"].as_str()? {
+        THREADS_MODALITY => Some(true),
+        "PostReply" => Some(false),
+        _ => None,
+    }
+}
+
+#[test]
+fn channel_layout_requires_explicit_readback() {
+    for (value, expected) in [
+        ("PostReply", Some(false)),
+        ("Conversational", Some(true)),
+        ("unknown", None),
+    ] {
+        let body = serde_json::json!({"teams":[{"id":"team","channels":[{"id":"c","modality":value},{"id":"legacy"}]}]});
+        assert_eq!(explicit_layout(&body, "team", "c"), expected);
+        assert_eq!(explicit_layout(&body, "team", "legacy"), None);
+        assert_eq!(explicit_layout(&body, "other", "c"), None);
     }
 }
 

@@ -2917,6 +2917,9 @@ team_dialog:
   limit_reached: "Das Team wurde nicht erstellt, weil Sie die erlaubte Anzahl an Teams bereits erreicht haben."
   created_soon: "Das Team %{team} wurde erstellt. Es erscheint in Kürze in der Liste."
 channel_dialog:
+  layout: "Kanallayout"
+  layout_shared: "Dies ändert das Layout für alle im Kanal."
+  layout_failed: "Teams konnte die Änderung nicht bestätigen. Aktualisiere den Kanal."
   channel_name: "Kanalname"
   choose_type: "Kanaltyp wählen"
   create_title: "Kanal für das Team «%{team}» erstellen"

@@ -2917,6 +2917,9 @@ team_dialog:
   limit_reached: "허용된 팀 수에 이미 도달하여 팀을 만들지 못했습니다."
   created_soon: "%{team} 팀을 만들었습니다. 곧 목록에 표시됩니다."
 channel_dialog:
+  layout: "채널 레이아웃"
+  layout_shared: "채널의 모든 구성원에게 변경 사항이 적용됩니다."
+  layout_failed: "Teams에서 변경을 확인하지 못했습니다. 채널을 새로 고치세요."
   channel_name: "채널 이름"
   choose_type: "채널 유형 선택"
   create_title: "\"%{team}\" 팀에 채널 만들기"

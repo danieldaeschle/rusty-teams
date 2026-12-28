@@ -2557,6 +2557,9 @@ card:
   not_supported: "このアプリではサポートされていません"
   add_app_unavailable: "アプリの追加はサポートされていません"
 channel_dialog:
+  layout: "チャネルのレイアウト"
+  layout_shared: "チャネルの全員のレイアウトが変わります。"
+  layout_failed: "Teams で変更を確認できませんでした。チャネルを更新してください。"
   channel_name: "チャネル名"
   choose_type: "チャネルの種類を選択"
   create_title: "「%{team}」チームにチャネルを作成"

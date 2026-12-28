@@ -2917,6 +2917,9 @@ team_dialog:
   limit_reached: "İzin verilen ekip sayısına zaten ulaştığınız için ekip oluşturulmadı."
   created_soon: "%{team} ekibi oluşturuldu. Kısa süre içinde listede görünecek."
 channel_dialog:
+  layout: "Kanal düzeni"
+  layout_shared: "Düzen kanaldaki herkes için değişir."
+  layout_failed: "Teams değişikliği doğrulayamadı. Kanalı yenileyin."
   channel_name: Kanal adı
   choose_type: Bir kanal türü seçin
   create_title: "\"%{team}\" ekibi için kanal oluşturun"
