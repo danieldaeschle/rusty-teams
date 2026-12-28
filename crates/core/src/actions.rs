@@ -580,6 +580,14 @@ impl<R: Remote> SyncEngine<R> {
         owner.delete_discarded_upload(&file).await
     }
 
+    pub async fn discard_agent_upload(&self, upload: store::StagedUpload) -> Result<()> {
+        let _guard = self.discard_lock.lock().await;
+        if let Some(file) = self.store.abandon_agent_upload(upload)? {
+            self.delete_discarded_upload(&file).await?;
+        }
+        Ok(())
+    }
+
     async fn delete_discarded_upload(&self, file: &store::DiscardedUpload) -> Result<()> {
         // The cloud picker may have reclaimed this version while we waited.
         if !self.store.discard_pending(file)? {

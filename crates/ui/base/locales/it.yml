@@ -103,6 +103,8 @@ settings:
     headset_buttons_detail: "Il pulsante di disattivazione audio di una cuffia USB disattiva il microfono nella chiamata. Disattiva l'opzione se chiamata e cuffia non coincidono"
     noise_suppression: Eliminazione del rumore
     noise_suppression_detail: Rimuove il rumore di fondo dal microfono
+    incoming_noise: "Eliminazione del rumore dalle voci in arrivo"
+    incoming_noise_detail: "Rimuove il rumore di fondo dalle voci che senti. La musica e l'audio del computer condiviso ne risentono"
     off_in_music_mode: Non disponibile con la modalità musica attiva
     auto_framing: Inquadratura automatica
     camera_in_use: La fotocamera è in uso nella chiamata
@@ -552,6 +554,14 @@ settings:
     app_settings: "Impostazioni dell'app"
     app_settings_detail: "Il comando \"teams\" può leggere e modificare le impostazioni di questo dispositivo, ad esempio notifiche, tema, lingua, area geografica e controllo ortografico. Può anche chiudere l'app e installare gli aggiornamenti. Non può modificare ciò che è consentito qui"
     review: Controlla prima di inviare
+    local_attachments: "Invia file e immagini dalle cartelle consentite senza revisione"
+    local_warning: "Un agente ingannato può inviare file privati a tuo nome. Usa una cartella dedicata. Chi può scriverci può modificare ciò che viene inviato."
+    allowed_folders: "Cartelle consentite"
+    folder_rules: "Sono incluse le sottocartelle. Se l’elenco è vuoto, la revisione è sempre necessaria. Altrimenti deve essere disattivata o deve esserci un’autorizzazione temporanea attiva."
+    add_folder: "Aggiungi cartella"
+    invalid_folder: "Scegli una cartella accessibile. Sono escluse le cartelle nascoste, i percorsi sensibili e le radici delle unità."
+    policy_not_saved: "Le modifiche sono attive, ma non è stato possibile salvarle. Al riavvio potrebbero essere ripristinate le autorizzazioni precedenti."
+    recent_sends: "Invii recenti senza revisione su questo dispositivo"
     review_off: "Disattivato: gli agenti inviano e reagiscono subito, a nome tuo"
     review_on: "Scheda sopra la casella di composizione, nota sotto un messaggio. Decidi tu"
     running: "Gli agenti e il comando \"teams\" su questo computer possono raggiungere Rusty Teams"
@@ -3408,6 +3418,7 @@ errors:
     image_files: "cache dei file immagine: %{error}"
     google_credentials: impossibile accedere alle credenziali di Google Calendar nel portachiavi di sistema
     poisoned: blocco del database danneggiato
+    upload_lock: "impossibile bloccare la coda di caricamento dei file"
   transcript:
     no_recording: nessuna registrazione completata in questa chat della riunione
     no_transcript: la registrazione non ha una trascrizione

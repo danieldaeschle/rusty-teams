@@ -103,6 +103,8 @@ settings:
     headset_buttons_detail: "USB kulaklığın sessiz düğmesi aramayı sessize alır. Arama ile kulaklık uyuşmuyorsa kapatın"
     noise_suppression: Gürültü engelleme
     noise_suppression_detail: Mikrofonunuzdaki arka plan gürültüsünü kaldırır
+    incoming_noise: "Gelen seslerde gürültü engelleme"
+    incoming_noise_detail: "Duyduğunuz seslerdeki arka plan gürültüsünü kaldırır. Müzik ve paylaşılan bilgisayar sesi daha kötü duyulur"
     off_in_music_mode: Müzik modu açıkken kapalı
     auto_framing: Otomatik çerçeveleme
     camera_in_use: Kamera arama tarafından kullanılıyor
@@ -552,6 +554,14 @@ settings:
     app_settings: "Uygulama ayarları"
     app_settings_detail: "\"teams\" komutu bu cihazın bildirimler, tema, dil, bölge ve yazım denetimi gibi ayarlarını okuyabilir ve değiştirebilir. Uygulamadan çıkabilir ve güncellemeleri yükleyebilir. Burada izin verilenleri değiştiremez"
     review: Göndermeden önce incele
+    local_attachments: "İzin verilen klasörlerdeki dosya ve resimleri incelemeden gönder"
+    local_warning: "Yanıltılan bir aracı sizin adınıza özel dosyalar gönderebilir. Ayrı bir klasör kullanın. Klasöre yazabilen herkes gönderilen içeriği değiştirebilir."
+    allowed_folders: "İzin verilen klasörler"
+    folder_rules: "Alt klasörler dahildir. Liste boşsa her zaman inceleme gerekir. Aksi halde inceleme kapalı olmalı veya geçici yazma izni etkin olmalıdır."
+    add_folder: "Klasör ekle"
+    invalid_folder: "Erişilebilir bir klasör seçin. Gizli klasörler, hassas konumlar ve sürücü kökleri hariçtir."
+    policy_not_saved: "Değişiklikler etkin ancak kaydedilemedi. Yeniden başlatıldığında önceki izinler geri gelebilir."
+    recent_sends: "Bu cihazda yakın zamanda incelemeden gönderilenler"
     review_off: "Kapalı: agent'lar sizin adınıza hemen gönderir ve tepki verir"
     review_on: Yazma kutusunun üstünde kart, iletinin altında not. Karar sizin
     running: "Bu bilgisayardaki agent'lar ve \"teams\" komutu Rusty Teams'e ulaşabilir"
@@ -3408,6 +3418,7 @@ errors:
     image_files: "resim dosyası önbelleği: %{error}"
     google_credentials: işletim sistemi anahtar zincirindeki Google Takvim kimlik bilgilerine erişilemiyor
     poisoned: veritabanı kilidi bozuldu
+    upload_lock: "dosya yükleme kuyruğu kilitlenemiyor"
   transcript:
     no_recording: bu toplantı sohbetinde tamamlanmış kayıt yok
     no_transcript: kaydın dökümü yok

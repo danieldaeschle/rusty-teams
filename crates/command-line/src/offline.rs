@@ -208,7 +208,7 @@ mod tests {
         let mut policy = mcp::AgentPolicy::default();
         policy.enabled = true;
         policy.chats = mcp::Access::All;
-        mcp::save_policy(&store, &policy);
+        mcp::save_policy(&store, &policy).unwrap();
 
         let chats = ask_store(store.clone(), "conversation", "list", &json!({}))
             .await
@@ -265,7 +265,7 @@ mod tests {
             })
             .collect();
         store.upsert_messages(&messages).unwrap();
-        mcp::save_policy(&store, &policy);
+        mcp::save_policy(&store, &policy).unwrap();
         path
     }
 
