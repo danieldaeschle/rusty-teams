@@ -7,13 +7,13 @@ use calling::timeline::TimelineEntry;
 use calling::video_frame::surface_from_i420;
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
-    AttendeeLimits, AudioDevice, BackgroundChoice, BreakoutMove, CallCommand, CallControl,
-    CallHandle, CallHealth, CallState, CallUpdate, Caller, CaptionEntry, CaptionState,
+    AttendeeLimits, AudioDevice, BackgroundChoice, BreakoutMove, BreakoutRoom, CallCommand,
+    CallControl, CallHandle, CallHealth, CallState, CallUpdate, Caller, CaptionEntry, CaptionState,
     ContentShare, DeviceChoice, DeviceLists, EndReason, HealthSample, HoldState, IncomingRing,
-    Limitation, MediaPath, MeetingCapability, MeetingOptions, MeetingRole, MeetingTarget, Modality,
-    NetworkLevel, Progress, PublishedState, RaisedHand, Reaction, RecordingKind, Replacement,
-    RosterEntry, ShareKind, ShareSource, StopScope, TransportDetails, VideoKey, VideoPicture,
-    call_channel,
+    Limitation, MediaPath, MeetingCapability, MeetingOptions, MeetingRole, MeetingRooms,
+    MeetingTarget, Modality, NetworkLevel, Progress, PublishedState, RaisedHand, Reaction,
+    RecordingKind, Replacement, RoomsRequest, RosterEntry, ShareKind, ShareSource, StopScope,
+    TransportDetails, VideoKey, VideoPicture, call_channel,
 };
 use calling::{CallDiagnostics, SdpLine, SdpSummary, StatsSample};
 
@@ -687,6 +687,7 @@ async fn speak_until_hangup(
     let mut held = false;
     let mut incoming_video = true;
     let mut blur = false;
+    let mut breakout_rooms = MeetingRooms::default();
     let mut captions_on = scene == DemoScene::Recording;
     let mut recording_on = matches!(scene, DemoScene::Recording | DemoScene::Consent);
     let mut transcribing_on = scene == DemoScene::Recording;
@@ -863,6 +864,10 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::Roster(roster.clone()));
                     control.send(CallUpdate::MergeResult { succeeded: true });
                 }
+                Some(CallCommand::BreakoutRooms(request)) => {
+                    demo_rooms(&mut breakout_rooms, request);
+                    control.send(CallUpdate::BreakoutRooms(Ok(breakout_rooms.clone())));
+                }
                 Some(CallCommand::LoadMeetingOptions) => control.send(CallUpdate::MeetingOptions(Ok(demo_options()))),
                 Some(CallCommand::SaveMeetingOptions(_)) => control.send(CallUpdate::MeetingOptionsSaved(Ok(demo_options()))),
                 Some(CallCommand::Spotlight { mri }) => {
@@ -971,6 +976,42 @@ fn demo_state(id: &str, rank: u64) -> PublishedState {
     PublishedState {
         state_id: id.to_owned(),
         rank,
+    }
+}
+
+pub fn demo_rooms(meeting: &mut MeetingRooms, request: RoomsRequest) {
+    let rooms = &mut meeting.rooms;
+    let room = |name: String| {
+        let target = MeetingTarget {
+            thread_id: format!("19:meeting_{name}@thread.v2"),
+            message_id: None,
+            tenant_id: "demo".into(),
+            organizer_id: "demo".into(),
+            meeting_data: None,
+        };
+        BreakoutRoom::new(name, target)
+    };
+    match request {
+        RoomsRequest::Load | RoomsRequest::Announce { .. } => {}
+        RoomsRequest::Open(_) | RoomsRequest::Close(_) => {}
+        RoomsRequest::Create { names, people } => {
+            rooms.extend(names.into_iter().map(room));
+            for (room, people) in rooms.iter_mut().zip(people) {
+                room.people = people;
+            }
+        }
+        RoomsRequest::Add { name } => rooms.push(room(name)),
+        RoomsRequest::Change(changed) => {
+            for new in changed {
+                let old = rooms.iter_mut().find(|room| room.target == new.target);
+                if let Some(old) = old {
+                    *old = new;
+                }
+            }
+        }
+        RoomsRequest::Delete(target) => rooms.retain(|room| room.target != target),
+        RoomsRequest::DeleteAll => rooms.clear(),
+        RoomsRequest::SaveSettings(settings) => meeting.settings = settings,
     }
 }
 

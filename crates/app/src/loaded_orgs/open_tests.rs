@@ -757,8 +757,8 @@ fn text_typed_in_a_chat_window_is_in_the_main_window_too(cx: &mut TestAppContext
     };
 
     // The clock stands still, so the save that waits for a pause in the typing never runs.
-    typed("open", cx);
-    assert_eq!(in_main(cx).as_deref(), Some("open"));
+    typed("Open", cx);
+    assert_eq!(in_main(cx).as_deref(), Some("Open"));
     typed(" closed", cx);
     assert!(VisualTestContext::from_window(popped, cx).simulate_close());
     popped
@@ -767,8 +767,8 @@ fn text_typed_in_a_chat_window_is_in_the_main_window_too(cx: &mut TestAppContext
     let draft = running
         .home
         .read_with(cx, |state, _| state.store.draft(OPEN_CHAT).unwrap());
-    assert_eq!(draft.unwrap().preview, "open closed");
-    assert_eq!(in_main(cx).as_deref(), Some("open closed"));
+    assert_eq!(draft.unwrap().preview, "Open closed");
+    assert_eq!(in_main(cx).as_deref(), Some("Open closed"));
 
     // A look at an unchanged draft in a window of its own leaves it as it is.
     let saved_at = |cx: &mut TestAppContext| {

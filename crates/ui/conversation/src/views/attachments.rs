@@ -170,7 +170,11 @@ fn image_view(
                 div()
                     .text_size(theme::text_caption())
                     .text_color(theme::text_muted())
-                    .child(tr("attachments.loading_image")),
+                    .child(tr(if directory.image_failed(&image.url) {
+                        "image_viewer.unavailable"
+                    } else {
+                        "attachments.loading_image"
+                    })),
             )
             .into_any_element();
     };

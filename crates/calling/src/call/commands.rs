@@ -1495,6 +1495,21 @@ pub(super) async fn on_command(
                 }
             }
         }
+        Some(CallCommand::BreakoutRooms(request)) => {
+            let Some(target) = s.meeting_target.clone() else {
+                control.send(CallUpdate::BreakoutRooms(Err(
+                    "Only a meeting has breakout rooms".to_owned(),
+                )));
+                return Ok(DriveStep::Next);
+            };
+            let session = inner.session.clone();
+            let updates = control.updates();
+            tokio::spawn(async move {
+                let rooms = breakout_rooms::run(&session, &target, &request).await;
+                let rooms = rooms.map_err(|error| error.to_string());
+                let _ = updates.send(CallUpdate::BreakoutRooms(rooms));
+            });
+        }
         Some(CallCommand::LoadMeetingOptions) => {
             let update = match &s.meeting_target {
                 Some(target) => meeting_options::fetch(&inner.session, target)

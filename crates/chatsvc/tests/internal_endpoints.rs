@@ -21,6 +21,7 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
     ("calling/src/signaling.rs", "call signaling and flightproxy"),
     ("calling/src/relay.rs", "TURN relay tokens"),
     ("calling/src/meeting_options.rs", "meeting options MT"),
+    ("calling/src/breakout_rooms.rs", "breakout rooms MT"),
     ("calling/src/whiteboard.rs", "meeting whiteboard MT"),
     ("calling/src/breakout.rs", "breakout room join link parsing"),
     ("calling/assets/", "in-page caption bot command"),

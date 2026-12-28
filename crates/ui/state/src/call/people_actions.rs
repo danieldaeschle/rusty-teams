@@ -18,6 +18,7 @@ impl AppState {
             call.transcript_open = false;
             call.meeting_info_open = false;
             self.transcript_panel = None;
+            self.breakout_panel = None;
         }
         cx.emit(AppEvent::Call);
         cx.notify();

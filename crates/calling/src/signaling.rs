@@ -107,7 +107,7 @@ pub struct Callee {
     pub display_name: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetingTarget {
     pub thread_id: String,
     /// The chat message the meeting is anchored to; `None` falls back to `MEETING_MESSAGE_ID`.

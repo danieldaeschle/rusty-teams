@@ -1822,6 +1822,9 @@ pub(super) async fn on_callback(
             apply_conversation_update(s, live, control, timeline, &body);
         }
         Ok(CallEvent::LocalParticipantUpdate(body)) => {
+            if let Some(open) = breakout::open_rooms(&body) {
+                control.send(CallUpdate::OpenBreakoutRooms(open));
+            }
             let moved = s
                 .room_watcher
                 .apply(breakout::room_assignment(&body))
