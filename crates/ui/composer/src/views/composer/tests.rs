@@ -5434,6 +5434,7 @@ two https://c.d"
                 list_chats(composer, &["bob"], cx);
                 composer.set_conversation("bob", window, cx);
                 attach(composer, "for bob.pdf", cx);
+                composer.tray.set_notice("not shared".into());
                 composer.set_conversation("", window, cx);
                 composer.carry_images_into("bob".to_owned());
                 composer.set_conversation("bob", window, cx);
@@ -5443,6 +5444,7 @@ two https://c.d"
                 assert!(attached(composer).is_empty());
                 composer.set_conversation("bob", window, cx);
                 assert_eq!(attached(composer), ["for bob.pdf"]);
+                assert_eq!(composer.tray.notice(), Some("not shared"));
             });
         })
         .unwrap();

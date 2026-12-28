@@ -308,10 +308,7 @@ impl AttachmentTray {
     /// Keeps the files under `place`, the draft they belong to. A picture is part of the text,
     /// and a file still being read could turn out to be one: the caller decides about them.
     pub fn put_away(&mut self, place: String) {
-        self.put_away_if(place.clone(), |_| true);
-        if let Some(kept) = self.put_away.get_mut(&place) {
-            kept.notice = self.notice.take();
-        }
+        self.put_away_if(place, |_| true);
     }
 
     /// Like `put_away`, but only for the files that were put away before.
@@ -329,7 +326,9 @@ impl AttachmentTray {
             for file in &mut files {
                 file.waited = true;
             }
-            self.put_away.entry(place).or_default().items.extend(files);
+            let kept = self.put_away.entry(place).or_default();
+            kept.items.extend(files);
+            kept.notice = self.notice.take().or(kept.notice.take());
         }
     }
 
