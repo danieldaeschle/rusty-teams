@@ -224,10 +224,14 @@ impl<R: Remote> SyncEngine<R> {
                 _ => ConversationRef::chat(conversation_id),
             },
         };
-        let name = self.display_name().await?;
-        self.remote
-            .post_chatsvc_message(&conversation, &draft.html, &name, &draft.properties)
-            .await?;
+        // Trying again after only the second step failed must not post it once more.
+        if !self.posted_scheduled.lock().unwrap().contains(&draft.id) {
+            let name = self.display_name().await?;
+            self.remote
+                .post_chatsvc_message(&conversation, &draft.html, &name, &draft.properties)
+                .await?;
+            (self.posted_scheduled.lock().unwrap()).insert(draft.id.clone());
+        }
         self.cancel_scheduled(&draft.id).await?;
         if let Err(error) = self.fetch_newer(conversation_id).await {
             self.report(format!("cannot refresh after sending now: {error}"));

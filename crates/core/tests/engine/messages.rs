@@ -2467,9 +2467,11 @@ async fn pictures_of_a_scheduled_message_are_uploaded_and_survive_an_edit_and_se
     );
     assert_eq!(updated.html.matches("<img").count(), 1);
 
+    *fake.fail_cancel_scheduled.lock().unwrap() = true;
+    engine.send_scheduled_as_stored(&draft).await.unwrap_err();
     engine.send_scheduled_as_stored(&draft).await.unwrap();
     let posts = fake.chatsvc_posts.lock().unwrap();
-    assert_eq!(posts.len(), 1);
+    assert_eq!(posts.len(), 1, "the second try only cancels");
     assert_eq!((posts[0].0.as_str(), &posts[0].1), (CHAT, &draft.html));
 }
 

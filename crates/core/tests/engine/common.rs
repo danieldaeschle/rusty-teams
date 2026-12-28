@@ -114,6 +114,8 @@ pub(crate) struct Fake {
     pub(crate) failing_cards: Mutex<bool>,
     pub(crate) chat_calls: Mutex<usize>,
     pub(crate) chat_messages_fail: Mutex<bool>,
+    /// Fails the next cancel of a scheduled message.
+    pub(crate) fail_cancel_scheduled: Mutex<bool>,
     /// The chat service knows no thread for the chat: its newest page answers HTTP 404
     /// `LocationLookupFailed`.
     pub(crate) chat_thread_missing: Mutex<bool>,
@@ -1577,6 +1579,9 @@ impl Remote for Handle {
 
     async fn cancel_scheduled(&self, draft_id: &str) -> Result<()> {
         self.record(format!("cancel scheduled {draft_id}"));
+        if std::mem::take(&mut *self.fail_cancel_scheduled.lock().unwrap()) {
+            return Err(Error::Unsupported("scripted cancel failure"));
+        }
         Ok(())
     }
 

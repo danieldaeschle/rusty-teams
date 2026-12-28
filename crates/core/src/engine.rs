@@ -169,6 +169,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) confirmed_reads: Mutex<crate::confirmed_reads::ConfirmedReads>,
     /// Apart from the chats: their listing is another request and may lag behind chatsvc.
     pub(crate) confirmed_channel_reads: Mutex<crate::confirmed_reads::ConfirmedReads>,
+    /// Scheduled messages that "Send now" posted already, by draft id.
+    pub(crate) posted_scheduled: Mutex<std::collections::HashSet<String>>,
     pub(crate) images_in_flight: Mutex<HashSet<String>>,
     pub(crate) image_files: Option<Arc<ImageFileCache>>,
     pub(crate) directory_cache: Mutex<DirectoryCache>,
@@ -250,6 +252,7 @@ impl<R: Remote> SyncEngine<R> {
             set_pictures: Mutex::new(HashMap::new()),
             confirmed_reads: Mutex::default(),
             confirmed_channel_reads: Mutex::default(),
+            posted_scheduled: Mutex::default(),
             images_in_flight: Mutex::new(HashSet::new()),
             image_files: None,
             directory_cache: Mutex::new(DirectoryCache::new()),
