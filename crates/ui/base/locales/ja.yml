@@ -1331,6 +1331,11 @@ agents:
     actions_header: アクション - メニューにこの順で表示
     write_with: 文章作成に使う
     rewrite_hint: 作成ボックスとチャット アシスタントのアイランドで書き直します。Microsoft Copilot にはライセンスが必要です。
+    writer_unavailable: "%{name} (利用できません)"
+    writer_without_tool_limit: "このエージェントは文章の作成中にツールを使用できます。引用された他の人のメッセージが、それを促そうとする可能性があります。"
+    proofread_prompt: "校正プロンプト"
+    proofread_prompt_hint: "校正で自分のエージェントに依頼する内容です。Microsoft Copilot は独自のプロンプトを使用します。"
+    proofread_prompt_reset: "リセット"
     answer_with: "%{name} で回答"
     new_action: 新しいアクション
     custom_agent: カスタム エージェント

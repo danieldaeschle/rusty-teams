@@ -1531,6 +1531,11 @@ agents:
     actions_header: AÇÕES - NESTA ORDEM NO MENU
     write_with: Escrever com
     rewrite_hint: Reescreva no compositor e na ilha do assistente de chat. O Microsoft Copilot precisa da licença.
+    writer_unavailable: "%{name} (indisponível)"
+    writer_without_tool_limit: "Este agente pode usar suas ferramentas enquanto escreve. Uma mensagem citada de outra pessoa pode tentar levá-lo a isso."
+    proofread_prompt: "Prompt de revisão"
+    proofread_prompt_hint: "O que a revisão pede ao seu próprio agente. O Microsoft Copilot usa o dele."
+    proofread_prompt_reset: "Redefinir"
     answer_with: "Responder com %{name}"
     new_action: Nova ação
     custom_agent: Agente personalizado

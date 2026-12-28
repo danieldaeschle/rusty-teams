@@ -7,6 +7,7 @@ use crate::profile::{AgentBackend, AgentProfile};
 use crate::template::{is_known_placeholder, placeholders_in};
 
 pub const SETTINGS_KEY: &str = "agents.settings";
+pub const DEFAULT_PROOFREAD_PROMPT: &str = "Correct spelling, grammar, punctuation and wrongly used words. Keep the wording, tone, meaning and language otherwise. If nothing is wrong, return the text unchanged.";
 pub const RECENT_WORKING_DIR_LIMIT: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -31,8 +32,10 @@ pub struct AgentSettings {
     pub actions: Vec<AgentAction>,
     pub resume_interrupted_runs: bool,
     pub recent_working_dirs: HashMap<String, Vec<String>>,
-    /// Empty means Microsoft Copilot. Otherwise the id of a chat profile.
+    /// Empty means Microsoft Copilot. Otherwise the id of an agent.
     pub write_with: String,
+    /// What "Proofread" asks the user's own agent. Empty means `DEFAULT_PROOFREAD_PROMPT`.
+    pub proofread_prompt: String,
     /// Config folders besides `~/.claude` whose `sessions` folder lists running sessions, such
     /// as the `CLAUDE_CONFIG_DIR` of a second Claude Code profile.
     pub session_folders: Vec<String>,
@@ -56,6 +59,7 @@ impl Default for AgentSettings {
             resume_interrupted_runs: true,
             recent_working_dirs: HashMap::new(),
             write_with: String::new(),
+            proofread_prompt: String::new(),
             session_folders: Vec::new(),
         }
     }
@@ -96,14 +100,30 @@ fn check_placeholders(item_id: &str, texts: &[&str], problems: &mut Vec<Settings
 }
 
 impl AgentSettings {
-    /// Chat profile chosen under «Write with», or `None` for Microsoft Copilot.
+    /// Agent chosen under «Write with», or `None` for Microsoft Copilot.
     pub fn write_with_profile(&self) -> Option<&AgentProfile> {
         if self.write_with.is_empty() {
             return None;
         }
-        self.agents
-            .iter()
-            .find(|agent| agent.id == self.write_with && agent.is_chat())
+        self.agents.iter().find(|agent| agent.id == self.write_with)
+    }
+
+    pub fn proofread_prompt(&self) -> &str {
+        let own = self.proofread_prompt.trim();
+        if own.is_empty() {
+            DEFAULT_PROOFREAD_PROMPT
+        } else {
+            own
+        }
+    }
+
+    /// Keeps the default out of the saved settings, so a better one reaches everybody.
+    pub fn set_proofread_prompt(&mut self, prompt: &str) {
+        self.proofread_prompt = if prompt.trim() == DEFAULT_PROOFREAD_PROMPT {
+            String::new()
+        } else {
+            prompt.to_owned()
+        };
     }
 
     /// Each action with its agent. An action whose agent was deleted is left out.
@@ -574,6 +594,19 @@ mod tests {
             Some("Ollama")
         );
         settings.write_with = "claude".to_owned();
-        assert!(settings.write_with_profile().is_none());
+        assert!(settings.write_with_profile().unwrap().is_command());
+    }
+
+    #[test]
+    fn an_empty_or_untouched_proofread_prompt_is_the_default() {
+        let mut settings = AgentSettings::from_json("{}").unwrap();
+        assert_eq!(settings.proofread_prompt(), DEFAULT_PROOFREAD_PROMPT);
+        settings.set_proofread_prompt("Fix typos only.");
+        let mut loaded = AgentSettings::from_json(&settings.to_json()).unwrap();
+        assert_eq!(loaded.proofread_prompt(), "Fix typos only.");
+        for prompt in [DEFAULT_PROOFREAD_PROMPT, "  "] {
+            loaded.set_proofread_prompt(prompt);
+            assert_eq!(loaded.proofread_prompt(), DEFAULT_PROOFREAD_PROMPT);
+        }
     }
 }

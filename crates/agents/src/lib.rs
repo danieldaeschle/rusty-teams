@@ -11,10 +11,11 @@ mod runner;
 mod sessions;
 mod settings;
 mod template;
+mod writer;
 
 pub use action::{ANSWER_WORKING_DIR, AgentAction, BUILD_WORKING_DIR, answers_without_tool_limit};
 pub use catalog::{CliHit, already_installed, resolve_program, scan_clis};
-pub use chat::{ChatMessage, ChatReply, ToolCall, ToolSpec, complete_text, list_models, next_turn};
+pub use chat::{ChatMessage, ChatReply, ToolCall, ToolSpec, list_models, next_turn};
 pub use context::{
     MessageContext, ThreadMessage, build_follow_up_prompt, build_prompt, build_session_prompt,
     build_wakeup_prompt,
@@ -37,8 +38,12 @@ pub use sessions::{
     ExternalSession, RunningSession, encode_project_dir, live_session_names, resolve_project_dir,
     running_sessions, scan_external_sessions,
 };
-pub use settings::{AgentSettings, RECENT_WORKING_DIR_LIMIT, SETTINGS_KEY, SettingsProblem};
+pub use settings::{
+    AgentSettings, DEFAULT_PROOFREAD_PROMPT, RECENT_WORKING_DIR_LIMIT, SETTINGS_KEY,
+    SettingsProblem,
+};
 pub use template::{UnknownPlaceholder, Values, placeholders_in, render, split_command};
+pub use writer::{complete_text, writes_without_tool_limit};
 
 pub fn new_session_id() -> String {
     uuid::Uuid::new_v4().to_string()

@@ -1536,6 +1536,11 @@ agents:
     session_folder_hint: "Папка конфігурації агента, наприклад ~/.claude-work для профілю Claude, запущеного з CLAUDE_CONFIG_DIR. ~ і відносні шляхи починаються від домашньої папки агента."
     write_with: Писати за допомогою
     rewrite_hint: Переписування в полі введення та на острівці помічника чату. Для Microsoft Copilot потрібна ліцензія.
+    writer_unavailable: "%{name} (недоступно)"
+    writer_without_tool_limit: "Цей агент може використовувати свої інструменти, поки пише. Процитоване повідомлення іншої людини може спробувати змусити його це зробити."
+    proofread_prompt: "Запит для перевірки тексту"
+    proofread_prompt_hint: "Що перевірка тексту просить у вашого агента. Microsoft Copilot використовує власний запит."
+    proofread_prompt_reset: "Скинути"
     answer_with: "Відповісти за допомогою %{name}"
     new_action: Нова дія
     custom_agent: Власний агент

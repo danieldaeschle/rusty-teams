@@ -1536,6 +1536,11 @@ agents:
     session_folder_hint: "مجلد إعداد الوكيل، مثل ~/.claude-work لملف تعريف Claude يبدأ باستخدام CLAUDE_CONFIG_DIR. تبدأ المسارات النسبية والمسارات التي أولها ~ من المجلد الرئيسي للوكيل."
     write_with: الكتابة باستخدام
     rewrite_hint: أعد الكتابة في محرر الرسائل وجزيرة مساعد الدردشة. يتطلب Microsoft Copilot ترخيصًا.
+    writer_unavailable: "%{name} (غير متاح)"
+    writer_without_tool_limit: "يمكن لهذا الوكيل استخدام أدواته أثناء الكتابة. قد تحاول رسالة مقتبسة من شخص آخر دفعه إلى ذلك."
+    proofread_prompt: "موجّه التدقيق"
+    proofread_prompt_hint: "ما يطلبه التدقيق من وكيلك الخاص. يستخدم Microsoft Copilot موجّهه الخاص."
+    proofread_prompt_reset: "إعادة تعيين"
     answer_with: "الإجابة باستخدام %{name}"
     new_action: إجراء جديد
     custom_agent: وكيل مخصص

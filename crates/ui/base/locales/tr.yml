@@ -1536,6 +1536,11 @@ agents:
     session_folder_hint: "Agent'ın yapılandırma klasörü, örneğin CLAUDE_CONFIG_DIR ile başlatılan bir Claude profili için ~/.claude-work. ~ ve göreli yollar agent'ın ev klasöründen başlar."
     write_with: Şununla yaz
     rewrite_hint: Yazma kutusunda ve sohbet asistanı adasında yeniden yaz. Microsoft Copilot lisans gerektirir.
+    writer_unavailable: "%{name} (kullanılamıyor)"
+    writer_without_tool_limit: "Bu aracı yazarken araçlarını kullanabilir. Başka birinden alıntılanan bir ileti onu buna yönlendirmeye çalışabilir."
+    proofread_prompt: "Düzeltme istemi"
+    proofread_prompt_hint: "Düzeltmenin kendi aracınızdan istediği şey. Microsoft Copilot kendi istemini kullanır."
+    proofread_prompt_reset: "Sıfırla"
     answer_with: "%{name} ile yanıtla"
     new_action: Yeni eylem
     custom_agent: Özel agent

@@ -55,7 +55,7 @@ const CODEX_ANSWER_ARGS: &str = "--sandbox read-only";
 
 /// True when the command runs a CLI that fails on Claude Code flags: Codex, Cursor,
 /// Antigravity, DeepSeek Harness or Hermes.
-fn rejects_claude_flags(command: &str) -> bool {
+pub(crate) fn rejects_claude_flags(command: &str) -> bool {
     matches!(
         program_name(command).as_str(),
         "codex" | "cursor-agent" | "agent" | "agy" | "dsh" | "hermes" | "opencode"
@@ -70,7 +70,7 @@ pub fn answers_without_tool_limit(command: &str) -> bool {
     )
 }
 
-fn program_name(command: &str) -> String {
+pub(crate) fn program_name(command: &str) -> String {
     let program = crate::template::split_command(command)
         .into_iter()
         .next()

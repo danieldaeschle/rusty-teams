@@ -1536,6 +1536,11 @@ agents:
     session_folder_hint: "智能体的配置文件夹，例如通过 CLAUDE_CONFIG_DIR 启动的 Claude 配置文件对应的 ~/.claude-work。~ 和相对路径都从智能体的主文件夹开始。"
     write_with: 写作工具
     rewrite_hint: 在撰写框和聊天助手面板中改写内容。使用 Microsoft Copilot 需要许可证。
+    writer_unavailable: "%{name}（不可用）"
+    writer_without_tool_limit: "此智能体在写作时可以使用其工具。引用的他人消息可能会试图诱使它这样做。"
+    proofread_prompt: "校对提示词"
+    proofread_prompt_hint: "校对时向你自己的智能体提出的要求。Microsoft Copilot 使用其自带的提示词。"
+    proofread_prompt_reset: "重置"
     answer_with: "使用 %{name} 回复"
     new_action: 新操作
     custom_agent: 自定义智能体

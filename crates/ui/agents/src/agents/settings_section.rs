@@ -3,7 +3,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{InputEvent, InputState, TextareaState},
+    input::{InputEvent, InputState, Textarea, TextareaState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -11,8 +11,8 @@ use gpui_kit::*;
 
 use super::environment_label;
 use super::runs::AgentRuns;
-use super::settings_controls::{Choice, MenuEntry, PAGE_PADDING, dropdown, section_header};
-use super::settings_forms::{link_dropdown, resume_toggle};
+use super::settings_controls::{Choice, MenuEntry, PAGE_PADDING, boxed, dropdown, section_header};
+use super::settings_forms::{link_dropdown, resume_toggle, warning};
 use crate::i18n::{tr, tr_args, tr_with};
 use crate::runtime;
 use crate::theme;
@@ -21,6 +21,7 @@ use app_agents_state::agents::errors::localize_agent_message;
 use app_agents_state::agents::raise_notice;
 
 const DEFAULT_DISTRO: &str = "Ubuntu";
+const COPILOT_NAME: &str = "Microsoft Copilot";
 const PROMPT_MIN_ROWS: usize = 4;
 const PROMPT_MAX_ROWS: usize = 8;
 
@@ -78,6 +79,7 @@ pub struct AgentsSettings {
     pub(super) found: Vec<agents::CliHit>,
     scanned: bool,
     form_subscriptions: Vec<Subscription>,
+    proofread: Option<(Entity<TextareaState>, Subscription)>,
     _runs_subscription: Subscription,
 }
 
@@ -121,6 +123,7 @@ impl AgentsSettings {
             found: Vec::new(),
             scanned: false,
             form_subscriptions: Vec::new(),
+            proofread: None,
             _runs_subscription: subscription,
         }
     }
@@ -468,6 +471,45 @@ impl AgentsSettings {
         });
     }
 
+    fn proofread_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextareaState> {
+        if let Some((input, _)) = &self.proofread {
+            return input.clone();
+        }
+        let prompt = self.runs.read(cx).settings().proofread_prompt().to_owned();
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(PROMPT_MIN_ROWS, PROMPT_MAX_ROWS)
+                .default_value(prompt)
+        });
+        let subscription = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                let prompt = input.read(cx).value().to_string();
+                this.save_proofread_prompt(&prompt, cx);
+            }
+        });
+        self.proofread = Some((input.clone(), subscription));
+        input
+    }
+
+    fn save_proofread_prompt(&mut self, prompt: &str, cx: &mut Context<Self>) {
+        self.runs.update(cx, |runs, cx| {
+            runs.update_settings(|settings| settings.set_proofread_prompt(prompt), cx)
+        });
+    }
+
+    fn reset_proofread_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_proofread_prompt("", cx);
+        if let Some((input, _)) = &self.proofread {
+            input.update(cx, |input, cx| {
+                input.set_value(agents::DEFAULT_PROOFREAD_PROMPT, window, cx)
+            });
+        }
+    }
+
     pub(super) fn rescan(&mut self, cx: &mut Context<Self>) {
         self.found = agents::scan_clis();
         self.scanned = true;
@@ -769,29 +811,29 @@ fn agent_presets() -> Vec<Preset> {
     presets
 }
 
-fn write_with_label(settings: &agents::AgentSettings) -> String {
-    if settings.write_with.is_empty() {
-        return "Microsoft Copilot".to_owned();
+fn copilot_label(cx: &App) -> String {
+    if app_agents_state::agents::copilot_available(cx) {
+        COPILOT_NAME.to_owned()
+    } else {
+        tr_with(
+            "agents.settings.writer_unavailable",
+            &[("name", COPILOT_NAME)],
+        )
     }
-    settings
-        .agents
-        .iter()
-        .find(|agent| agent.id == settings.write_with && agent.is_chat())
-        .map(|agent| agent.name.clone())
-        .unwrap_or_else(|| "Microsoft Copilot".to_owned())
 }
 
 fn write_with_entries(
     settings: &agents::AgentSettings,
     this: &Entity<AgentsSettings>,
+    copilot: &str,
 ) -> Vec<MenuEntry> {
     let mut entries = vec![write_with_entry(
         this,
-        "Microsoft Copilot",
+        copilot,
         "",
-        settings.write_with.is_empty(),
+        settings.write_with_profile().is_none(),
     )];
-    for agent in settings.agents.iter().filter(|agent| agent.is_chat()) {
+    for agent in &settings.agents {
         entries.push(write_with_entry(
             this,
             &agent.name,
@@ -885,7 +927,8 @@ fn small_button(id: (&'static str, usize), name: IconName, enabled: bool) -> Sta
 }
 
 impl AgentsSettings {
-    fn list_page(&mut self, cx: &mut Context<Self>) -> Div {
+    fn list_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let proofread = self.proofread_input(window, cx);
         if !self.scanned {
             self.found = agents::scan_clis();
             self.scanned = true;
@@ -1032,8 +1075,12 @@ impl AgentsSettings {
                     ),
                 )
             });
-        let write_entries = write_with_entries(&settings, &this);
-        let write_label = write_with_label(&settings);
+        let copilot = copilot_label(cx);
+        let write_entries = write_with_entries(&settings, &this, &copilot);
+        let writer = settings.write_with_profile();
+        let unlimited = writer.is_some_and(agents::writes_without_tool_limit);
+        let write_label = writer.map_or(copilot, |agent| agent.name.clone());
+        let reset = this.clone();
         let rescan = this.clone();
         let found_rows = found.iter().enumerate().map(|(index, hit)| {
             let (this, profile) = (this.clone(), hit.profile.clone());
@@ -1127,7 +1174,51 @@ impl AgentsSettings {
                             .text_color(theme::text_muted())
                             .child(tr("agents.settings.rewrite_hint")),
                     )
-                    .child(dropdown("write-with", write_label, write_entries)),
+                    .child(dropdown("write-with", write_label, write_entries))
+                    .when(unlimited, |section| {
+                        section.child(warning(tr("agents.settings.writer_without_tool_limit")))
+                    }),
+            )
+            .child(
+                v_flex()
+                    .w_full()
+                    .px(px(PAGE_PADDING))
+                    .pt(px(16.))
+                    .gap(px(6.))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(theme::text_body())
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(tr("agents.settings.proofread_prompt")),
+                            )
+                            .when(!settings.proofread_prompt.is_empty(), |row| {
+                                row.child(
+                                    Button::new("reset-proofread-prompt")
+                                        .link()
+                                        .label(tr("agents.settings.proofread_prompt_reset"))
+                                        .on_click(move |_, window, cx| {
+                                            reset.update(cx, |this, cx| {
+                                                this.reset_proofread_prompt(window, cx)
+                                            })
+                                        }),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme::text_small())
+                            .text_color(theme::text_muted())
+                            .child(tr("agents.settings.proofread_prompt_hint")),
+                    )
+                    .child(boxed(
+                        Textarea::new(&proofread).appearance(false).bordered(false),
+                        false,
+                        cx,
+                    )),
             )
             .child(resume_toggle(settings.resume_interrupted_runs, this))
             .child(
@@ -1147,7 +1238,7 @@ impl AgentsSettings {
 impl Render for AgentsSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.page {
-            Page::List => self.list_page(cx).into_any_element(),
+            Page::List => self.list_page(window, cx).into_any_element(),
             Page::Agent => self.agent_page(window, cx).into_any_element(),
             Page::Action => self.action_page(window, cx).into_any_element(),
             Page::Folder => self.folder_page(window, cx).into_any_element(),

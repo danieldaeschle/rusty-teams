@@ -1536,6 +1536,11 @@ agents:
     session_folder_hint: "Konfiguračný priečinok agenta, napríklad ~/.claude-work pre profil Claude spustený s CLAUDE_CONFIG_DIR. ~ a relatívne cesty začínajú v domovskom priečinku agenta."
     write_with: Písať pomocou
     rewrite_hint: Prepísať v editore správy a v paneli asistenta chatu. Microsoft Copilot vyžaduje licenciu.
+    writer_unavailable: "%{name} (nedostupné)"
+    writer_without_tool_limit: "Tento agent môže počas písania používať svoje nástroje. Citovaná správa od niekoho iného sa ho k tomu môže pokúsiť prinútiť."
+    proofread_prompt: "Pokyn na korektúru"
+    proofread_prompt_hint: "Čo korektúra žiada od vášho vlastného agenta. Microsoft Copilot používa vlastný pokyn."
+    proofread_prompt_reset: "Obnoviť"
     answer_with: "Odpovedať pomocou %{name}"
     new_action: Nová akcia
     custom_agent: Vlastný agent

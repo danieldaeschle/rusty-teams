@@ -819,6 +819,11 @@ agents:
     actions_header: ACTIES, IN DEZE VOLGORDE IN HET MENU
     write_with: Schrijven met
     rewrite_hint: Herschrijft in het opstelvak en in het chatassistent-eiland. Microsoft Copilot heeft de licentie nodig.
+    writer_unavailable: "%{name} (niet beschikbaar)"
+    writer_without_tool_limit: "Deze agent kan tijdens het schrijven zijn hulpmiddelen gebruiken. Een geciteerd bericht van iemand anders kan dat proberen uit te lokken."
+    proofread_prompt: "Prompt voor proeflezen"
+    proofread_prompt_hint: "Wat bij proeflezen aan je eigen agent wordt gevraagd. Microsoft Copilot gebruikt zijn eigen prompt."
+    proofread_prompt_reset: "Opnieuw instellen"
     answer_with: "Beantwoorden met %{name}"
     new_action: Nieuwe actie
     custom_agent: Aangepaste agent

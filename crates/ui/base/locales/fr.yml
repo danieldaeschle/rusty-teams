@@ -1536,6 +1536,11 @@ agents:
     session_folder_hint: "Le dossier de configuration de l'agent, par exemple ~/.claude-work pour un profil Claude lancé avec CLAUDE_CONFIG_DIR. ~ et les chemins relatifs partent du dossier personnel de l'agent."
     write_with: Écrire avec
     rewrite_hint: "Réécrit dans la zone de rédaction et dans le panneau de l'assistant de conversation. Microsoft Copilot nécessite une licence."
+    writer_unavailable: "%{name} (indisponible)"
+    writer_without_tool_limit: "Cet agent peut utiliser ses outils pendant qu'il écrit. Un message cité d'une autre personne pourrait tenter de l'y pousser."
+    proofread_prompt: "Invite de relecture"
+    proofread_prompt_hint: "Ce que la relecture demande à votre propre agent. Microsoft Copilot utilise la sienne."
+    proofread_prompt_reset: "Réinitialiser"
     answer_with: "Répondre avec %{name}"
     new_action: Nouvelle action
     custom_agent: Agent personnalisé

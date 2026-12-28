@@ -1536,6 +1536,11 @@ agents:
     session_folder_hint: "Der Konfigurationsordner des Agenten, zum Beispiel ~/.claude-work für ein mit CLAUDE_CONFIG_DIR gestartetes Claude-Profil. ~ und relative Pfade beginnen im Home-Ordner des Agenten."
     write_with: Schreiben mit
     rewrite_hint: Umschreiben im Editor und im Chat-Assistenten-Insel. Microsoft Copilot benötigt die Lizenz.
+    writer_unavailable: "%{name} (nicht verfügbar)"
+    writer_without_tool_limit: "Dieser Agent kann beim Schreiben seine Werkzeuge benutzen. Eine zitierte Nachricht von jemand anderem könnte versuchen, ihn dazu zu bringen."
+    proofread_prompt: "Prompt zum Korrekturlesen"
+    proofread_prompt_hint: "Was beim Korrekturlesen dein eigener Agent gefragt wird. Microsoft Copilot nutzt seinen eigenen Prompt."
+    proofread_prompt_reset: "Zurücksetzen"
     answer_with: "Antworten mit %{name}"
     new_action: Neue Aktion
     custom_agent: Eigener Agent

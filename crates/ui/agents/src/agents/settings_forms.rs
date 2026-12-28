@@ -76,7 +76,7 @@ fn hint(text: String) -> AnyElement {
         .into_any_element()
 }
 
-fn warning(text: String) -> AnyElement {
+pub(super) fn warning(text: String) -> AnyElement {
     div()
         .text_size(theme::text_small())
         .text_color(theme::amber())
