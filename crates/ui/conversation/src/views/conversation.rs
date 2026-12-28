@@ -264,7 +264,9 @@ struct Current {
     fetched: bool,
     opened_at: DateTime<Utc>,
     first_unread: Option<String>,
-    posts_new_after: Option<DateTime<Utc>>,
+    new_after: Option<DateTime<Utc>>,
+    /// The last reply of each thread of the chat that was open in the pane, by its first message.
+    threads_seen: HashMap<String, DateTime<Utc>>,
     sync: SyncProgress,
     detached: Option<DetachedWindow>,
     window_request: Option<String>,
