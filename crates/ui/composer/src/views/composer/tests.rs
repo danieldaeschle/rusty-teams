@@ -6618,6 +6618,34 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn escape_closes_the_emoji_window_and_keeps_the_edit(cx: &mut TestAppContext) {
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(gpui_kit::size(gpui_kit::px(700.), gpui_kit::px(900.)));
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.set_text("a sent message", window, cx);
+            let mut sent = composer.unsent(cx).unwrap();
+            sent.edit = Some(super::super::EditPreview {
+                message_id: "1".into(),
+                excerpt: String::new(),
+                scheduled: None,
+                post: false,
+            });
+            composer.begin_edit(sent, window, cx);
+        });
+        visual.update(|window, cx| window.render_frame(cx));
+        let picker = composer.read_with(&visual, |composer, _| composer.fun_picker.clone());
+        click_menu_button(&composer, &mut visual, "composer/fun");
+        assert!(visual.update(|_, cx| picker.read(cx).is_open(cx)));
+        for editing in [true, false] {
+            visual.simulate_keystrokes("escape");
+            assert!(!visual.update(|_, cx| picker.read(cx).is_open(cx)));
+            let edit = composer.read_with(&visual, |composer, _| composer.editing.is_some());
+            assert_eq!(edit, editing);
+        }
+    }
+
+    #[gpui_kit::test]
     fn escape_closes_one_format_menu_after_the_other(cx: &mut TestAppContext) {
         use super::super::menu_press::OpenMenus;
 
