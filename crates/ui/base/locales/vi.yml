@@ -2910,6 +2910,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Mở trong cửa sổ mới"
   new_window_thread: "Mở cuộc trò chuyện trong cửa sổ mới"
+  not_sent: "Trước tiên, hãy gửi hoặc xóa tệp, tin nhắn thoại, nội dung chỉnh sửa hoặc câu trả lời trong cửa sổ này."
   pop_in: "Đưa trở lại cửa sổ chính"
   pop_out: "Mở cuộc trò chuyện trong cửa sổ mới"
 emoji_popup:

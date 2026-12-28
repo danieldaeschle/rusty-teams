@@ -1976,6 +1976,33 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn storing_all_text_leaves_an_unchanged_draft_alone(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        let mut store_text = |text: Option<&str>| {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.set_conversation("chat", window, cx);
+                    if let Some(text) = text {
+                        composer.set_text(text, window, cx);
+                    }
+                    assert!(composer.store_all_text(cx));
+                });
+            });
+            store.draft_saved_at("chat").unwrap()
+        };
+        assert_eq!(store_text(None), None);
+        let first = store_text(Some("plan"));
+        assert!(first.is_some());
+        assert_eq!(store_text(None), first);
+        assert_ne!(store_text(Some("other plan")), first);
+    }
+
+    #[gpui_kit::test]
     fn a_picture_removed_here_leaves_the_stored_draft(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();

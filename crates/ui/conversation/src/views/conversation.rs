@@ -434,6 +434,8 @@ pub struct ConversationView {
     pin_previews: HashMap<String, pins::PinPreview>,
     pin_fetches: HashSet<String>,
     notice: Option<String>,
+    /// The user wanted to return this window to the main one while it held something unstored.
+    return_refused: Cell<bool>,
     /// The notice raised by a failed older-messages load, to clear it once a load works.
     older_failed_notice: Option<String>,
     scheduled_failure: Option<scheduled::ScheduledFailure>,
@@ -1072,6 +1074,11 @@ impl ConversationView {
         let mut subscriptions = vec![
             cx.subscribe_in(&app, window, Self::on_app_event),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
+            cx.observe(&composer, |this, _, cx| {
+                if this.return_refused.get() {
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&draft, window, Self::on_draft_event),
             cx.subscribe_in(&subject, window, Self::on_subject_event),
             cx.subscribe_in(&recap_search, window, Self::on_recap_search_event),
@@ -1217,6 +1224,7 @@ impl ConversationView {
             pin_previews: HashMap::new(),
             pin_fetches: HashSet::new(),
             notice: None,
+            return_refused: Cell::new(false),
             older_failed_notice: None,
             scheduled_failure: None,
             scheduled_in_flight: HashSet::new(),
@@ -2582,6 +2590,7 @@ impl Render for ConversationView {
             .current
             .as_ref()
             .is_some_and(|current| current.sync.failed);
+        root = root.children(self.not_sent_bar(cx));
         if let Some(notice) = &self.notice {
             root = root.child(
                 h_flex()

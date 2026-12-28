@@ -2910,6 +2910,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Apri in una nuova finestra"
   new_window_thread: "Apri la conversazione in una nuova finestra"
+  not_sent: "Prima invia o rimuovi il file, il messaggio vocale, la modifica o la risposta in questa finestra."
   pop_in: Riporta nella finestra principale
   pop_out: Apri in una nuova finestra
 emoji_popup:

@@ -42,18 +42,24 @@ impl ConversationView {
     pub(crate) fn save_all_typed(&mut self, cx: &mut Context<Self>) -> bool {
         let saved = self
             .composer
-            .update(cx, |composer, cx| composer.save_draft_now(cx));
+            .update(cx, |composer, cx| composer.store_all_text(cx));
         let pane = self.thread_pane.as_ref().map(|pane| pane.view.clone());
         let pane_saved =
             pane.is_none_or(|pane| pane.update(cx, |pane, cx| pane.save_all_typed(cx)));
-        saved
-            && pane_saved
-            && self.kept_panes.is_empty()
-            && self.saving_edits.is_empty()
-            && self.scheduled_in_flight.is_empty()
-            && !self.has_unsent_reply(cx)
-            && !self.composer.read(cx).has_voice_clip()
-            && !self.composer.read(cx).has_unstored_content(cx)
+        saved && pane_saved && !self.holds_unstored(cx)
+    }
+
+    /// Whether something here has no place in the stored drafts.
+    pub(super) fn holds_unstored(&self, cx: &App) -> bool {
+        let composer = self.composer.read(cx);
+        let pane = self.thread_pane.as_ref();
+        !self.kept_panes.is_empty()
+            || !self.saving_edits.is_empty()
+            || !self.scheduled_in_flight.is_empty()
+            || self.has_unsent_reply(cx)
+            || composer.has_voice_clip()
+            || composer.has_content_without_draft(cx)
+            || pane.is_some_and(|pane| pane.view.read(cx).holds_unstored(cx))
     }
 
     fn is_out_of_sight(&self, cx: &App) -> bool {
