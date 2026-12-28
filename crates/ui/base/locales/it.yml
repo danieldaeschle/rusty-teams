@@ -3254,7 +3254,7 @@ shared_tab:
   version_restore_body: "Questo crea una nuova versione attuale con il contenuto della versione selezionata."
   version_restored: "Versione %{id} ripristinata."
   share: "Condividi"
-  share_title: "Condividi — %{name}"
+  share_title: "Condividi: %{name}"
   share_role_view: "Può visualizzare"
   share_role_edit: "Può modificare"
   share_scope_org: "Persone nell'organizzazione"

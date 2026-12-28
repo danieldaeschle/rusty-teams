@@ -25,10 +25,10 @@ use chatsvc::{
 };
 use chrono::{DateTime, Utc};
 use graph::{
-    Channel, Chat, CloudFile, DriveEntry, DriveFolder, DriveItemVersion, DrivePermission,
-    FolderDownloadOperation, Graph, IncomingChannel, LibraryFolderManifest, Member, Message,
-    MessageExtras, MessageTarget, OutgoingMention, Photo, Presence, QuickSite, Recipient,
-    ShareLinkScope, ShareLinkType, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
+    Channel, Chat, CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FolderDownloadOperation,
+    Graph, IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
+    OutgoingMention, Photo, Presence, QuickSite, Recipient, ShareLinkScope, ShareLinkType,
+    SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
@@ -395,11 +395,10 @@ pub trait Remote {
 
     async fn create_library_sharing_link(
         &self,
-        _folder: &DriveFolder,
         _entry: &DriveEntry,
         _link_type: ShareLinkType,
         _scope: ShareLinkScope,
-    ) -> Result<DrivePermission> {
+    ) -> Result<String> {
         Err(Error::Unsupported("creating a sharing link"))
     }
 
@@ -1627,12 +1626,11 @@ impl Remote for Graph {
 
     async fn create_library_sharing_link(
         &self,
-        folder: &DriveFolder,
         entry: &DriveEntry,
         link_type: ShareLinkType,
         scope: ShareLinkScope,
-    ) -> Result<DrivePermission> {
-        Ok(Graph::create_library_sharing_link(self, folder, entry, link_type, scope).await?)
+    ) -> Result<String> {
+        Ok(Graph::create_library_sharing_link(self, entry, link_type, scope).await?)
     }
 
     async fn find_folder_item(

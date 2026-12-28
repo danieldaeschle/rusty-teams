@@ -3254,7 +3254,7 @@ shared_tab:
   version_restore_body: "Týmto sa vytvorí nová aktuálna verzia s obsahom vybranej verzie."
   version_restored: "Verzia %{id} bola obnovená."
   share: "Zdieľať"
-  share_title: "Zdieľať — %{name}"
+  share_title: "Zdieľať: %{name}"
   share_role_view: "Môže zobraziť"
   share_role_edit: "Môže upravovať"
   share_scope_org: "Ľudia vo vašej organizácii"

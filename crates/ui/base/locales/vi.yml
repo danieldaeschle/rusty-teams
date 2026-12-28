@@ -3254,7 +3254,7 @@ shared_tab:
   version_restore_body: "Thao tác này tạo một phiên bản hiện tại mới với nội dung của phiên bản đã chọn."
   version_restored: "Đã khôi phục phiên bản %{id}."
   share: "Chia sẻ"
-  share_title: "Chia sẻ — %{name}"
+  share_title: "Chia sẻ: %{name}"
   share_role_view: "Có thể xem"
   share_role_edit: "Có thể chỉnh sửa"
   share_scope_org: "Mọi người trong tổ chức của bạn"

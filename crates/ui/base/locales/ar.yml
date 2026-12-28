@@ -3254,7 +3254,7 @@ shared_tab:
   version_restore_body: "يؤدي هذا إلى إنشاء إصدار حالي جديد بمحتويات الإصدار المحدد."
   version_restored: "تمت استعادة الإصدار %{id}."
   share: "مشاركة"
-  share_title: "مشاركة — %{name}"
+  share_title: "مشاركة: %{name}"
   share_role_view: "يمكن العرض"
   share_role_edit: "يمكن التعديل"
   share_scope_org: "الأشخاص في مؤسستك"

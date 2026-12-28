@@ -3254,7 +3254,7 @@ shared_tab:
   version_restore_body: "Bu işlem, seçilen sürümün içeriğiyle yeni bir geçerli sürüm oluşturur."
   version_restored: "%{id} sürümü geri yüklendi."
   share: "Paylaş"
-  share_title: "Paylaş — %{name}"
+  share_title: "Paylaş: %{name}"
   share_role_view: "Görüntüleyebilir"
   share_role_edit: "Düzenleyebilir"
   share_scope_org: "Kuruluşunuzdaki kişiler"

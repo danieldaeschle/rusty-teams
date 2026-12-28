@@ -3254,7 +3254,7 @@ shared_tab:
   version_restore_body: "这将使用所选版本的内容创建一个新的当前版本。"
   version_restored: "已还原版本 %{id}。"
   share: "共享"
-  share_title: "共享 — %{name}"
+  share_title: "共享: %{name}"
   share_role_view: "可查看"
   share_role_edit: "可编辑"
   share_scope_org: "组织内的人员"

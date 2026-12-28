@@ -2858,7 +2858,7 @@ shared_tab:
   version_restore_body: "選択したバージョンの内容で新しい現在のバージョンが作成されます。"
   version_restored: "バージョン %{id} を復元しました。"
   share: "共有"
-  share_title: "共有 — %{name}"
+  share_title: "共有: %{name}"
   share_role_view: "表示可能"
   share_role_edit: "編集可能"
   share_scope_org: "組織内のユーザー"

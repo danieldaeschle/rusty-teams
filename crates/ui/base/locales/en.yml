@@ -3231,7 +3231,7 @@ shared_tab:
   version_restore_body: "This creates a new current version with the contents of the selected version."
   version_restored: "Restored version %{id}."
   share: "Share"
-  share_title: "Share — %{name}"
+  share_title: "Share: %{name}"
   share_role_view: "Can view"
   share_role_edit: "Can edit"
   share_scope_org: "People in your organization"

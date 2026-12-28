@@ -1,9 +1,8 @@
 use std::sync::atomic::AtomicBool;
 
 use graph::{
-    DriveEntry, DriveFolder, DriveItemVersion, DrivePermission, FolderDownloadError,
-    FolderDownloadOperation, LibraryFolderManifest, LibraryManifestError, ShareLinkScope,
-    ShareLinkType, UploadedFile,
+    DriveEntry, DriveFolder, DriveItemVersion, FolderDownloadError, FolderDownloadOperation,
+    LibraryFolderManifest, LibraryManifestError, ShareLinkScope, ShareLinkType, UploadedFile,
 };
 
 use crate::engine::{Conversation, SyncEngine};
@@ -214,13 +213,12 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn create_library_sharing_link(
         &self,
-        folder: &DriveFolder,
         entry: &DriveEntry,
         link_type: ShareLinkType,
         scope: ShareLinkScope,
-    ) -> Result<DrivePermission> {
+    ) -> Result<String> {
         self.remote
-            .create_library_sharing_link(folder, entry, link_type, scope)
+            .create_library_sharing_link(entry, link_type, scope)
             .await
     }
 

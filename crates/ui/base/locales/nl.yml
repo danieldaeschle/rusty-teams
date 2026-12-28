@@ -1075,7 +1075,7 @@ shared_tab:
   version_restore_body: "Hiermee wordt een nieuwe huidige versie gemaakt met de inhoud van de geselecteerde versie."
   version_restored: "Versie %{id} hersteld."
   share: "Delen"
-  share_title: "Delen — %{name}"
+  share_title: "Delen: %{name}"
   share_role_view: "Kan weergeven"
   share_role_edit: "Kan bewerken"
   share_scope_org: "Personen in uw organisatie"

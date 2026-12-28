@@ -3254,7 +3254,7 @@ shared_tab:
   version_restore_body: "선택한 버전의 내용으로 새 현재 버전을 만듭니다."
   version_restored: "버전 %{id}을(를) 복원했습니다."
   share: "공유"
-  share_title: "공유 — %{name}"
+  share_title: "공유: %{name}"
   share_role_view: "보기 가능"
   share_role_edit: "편집 가능"
   share_scope_org: "조직 내 사용자"

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use chrono::{Duration, Utc};
-use teams_core::{DriveEntry, DriveItemVersion, DrivePermission, ShareLinkScope, ShareLinkType};
+use teams_core::{DriveEntry, DriveItemVersion, ShareLinkScope, ShareLinkType};
 
 const DEMO_SITE: &str = "https://demo.sharepoint.example/sites/demo";
 const AUTHORS: [&str; 4] = [
@@ -211,28 +211,13 @@ impl DemoLibrary {
     }
 
     pub fn create_sharing_link(
-        &mut self,
+        &self,
         item_id: &str,
         link_type: ShareLinkType,
         scope: ShareLinkScope,
-    ) -> DrivePermission {
-        self.next_id += 1;
-        let id = format!("{item_id}-link-{}", self.next_id);
-        let role = match link_type {
-            ShareLinkType::View => "read",
-            ShareLinkType::Edit => "write",
-        };
-        DrivePermission {
-            id: id.clone(),
-            roles: vec![role.into()],
-            link_type: Some(link_type.as_str().into()),
-            link_scope: Some(scope.as_str().into()),
-            link_url: Some(format!(
-                "{DEMO_SITE}/_layouts/15/guestaccess.aspx?share={id}"
-            )),
-            granted_to: Vec::new(),
-            inherited: false,
-        }
+    ) -> String {
+        let (kind, scope) = (link_type.as_str(), scope.as_str());
+        format!("{DEMO_SITE}/share/{item_id}/{scope}-{kind}")
     }
 
     pub fn rename_item(&mut self, parent_id: &str, item_id: &str, name: &str) -> bool {
@@ -555,21 +540,5 @@ mod tests {
             .unwrap();
         assert!(!library.move_item(&root.id, &specs.id, &specs.id));
         assert!(!library.move_item(&root.id, &specs.id, &year.id));
-    }
-
-    #[test]
-    fn demo_create_sharing_link() {
-        let mut demo = DemoLibrary::default();
-        let root = demo.root("c", "General");
-        let file = demo
-            .children(&root.id)
-            .into_iter()
-            .find(|e| !e.is_folder())
-            .unwrap();
-        let created =
-            demo.create_sharing_link(&file.id, ShareLinkType::View, ShareLinkScope::Organization);
-        assert_eq!(created.link_type.as_deref(), Some("view"));
-        assert_eq!(created.link_scope.as_deref(), Some("organization"));
-        assert!(created.link_url.is_some());
     }
 }

@@ -25,7 +25,7 @@ pub use files::{
     next_expected_start, percent_done, share_id,
 };
 pub use library::{
-    DriveEntry, DriveItemVersion, DrivePermission, FolderDownloadError, FolderDownloadOperation,
+    DriveEntry, DriveItemVersion, FolderDownloadError, FolderDownloadOperation,
     FolderPublicationGuard, LibraryFolderManifest, LibraryManifestError, LibraryManifestItem,
     LibraryManifestKind, ShareLinkScope, ShareLinkType,
 };

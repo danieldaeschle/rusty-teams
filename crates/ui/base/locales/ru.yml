@@ -3254,7 +3254,7 @@ shared_tab:
   version_restore_body: "Будет создана новая текущая версия с содержимым выбранной версии."
   version_restored: "Версия %{id} восстановлена."
   share: "Поделиться"
-  share_title: "Поделиться — %{name}"
+  share_title: "Поделиться: %{name}"
   share_role_view: "Просмотр"
   share_role_edit: "Редактирование"
   share_scope_org: "Сотрудники вашей организации"

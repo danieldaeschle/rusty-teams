@@ -3254,7 +3254,7 @@ shared_tab:
   version_restore_body: "Tworzy nową bieżącą wersję z zawartością wybranej wersji."
   version_restored: "Przywrócono wersję %{id}."
   share: "Udostępnij"
-  share_title: "Udostępnij — %{name}"
+  share_title: "Udostępnij: %{name}"
   share_role_view: "Może wyświetlać"
   share_role_edit: "Może edytować"
   share_scope_org: "Osoby w Twojej organizacji"
