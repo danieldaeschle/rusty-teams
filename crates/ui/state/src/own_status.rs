@@ -382,7 +382,14 @@ impl AppState {
         match self.engine.clone() {
             Some(engine) => Some(Some(engine)),
             None if self.mode.demo => Some(None),
-            None => None,
+            None => {
+                // How Teams Free writes the own status is not known yet (#984).
+                if self.personal_session.is_some() {
+                    let text = app_base::ui_locale::tr("notice.personal_status_unavailable");
+                    self.raise_notice(text, None, cx);
+                }
+                None
+            }
         }
     }
 }

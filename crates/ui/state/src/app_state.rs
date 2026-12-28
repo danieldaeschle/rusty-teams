@@ -5030,6 +5030,20 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_personal_account_is_told_that_its_status_cannot_change(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let session = super::test_engine(store.clone()).remote().session().clone();
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            state.personal_session = Some(session);
+            state.set_own_availability(None, cx);
+            let notice = state.notice.as_ref().expect("a notice");
+            assert!(notice.text.contains("Teams Free"), "{}", notice.text);
+        });
+    }
+
+    #[gpui_kit::test]
     fn personal_presence_completion_clears_pending_when_details_change(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());

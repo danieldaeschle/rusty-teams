@@ -44,6 +44,7 @@ notice:
   generic_detail: "出了点问题：%{detail}"
   refused_org_no_sign_in: "%{name} 要求登录，但 Rusty Teams 暂时无法在此显示登录页面，已为你打开主组织。"
   refused_org: "未能登录 %{name}，已为你打开主组织。请再次切换到 %{name} 重试。"
+  personal_status_unavailable: "Teams 免费版个人帐户暂不支持此操作，状态未更改。"
   personal_reaction_unavailable: "Teams 免费版个人帐户暂不支持此操作，未发送表情回应。"
   personal_delete_unavailable: "Teams 免费版个人帐户暂不支持此操作，未删除消息。"
   personal_reply_unavailable: "Teams 免费版个人帐户目前只能发送普通聊天消息。"

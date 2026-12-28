@@ -44,6 +44,7 @@ notice:
   generic_detail: "문제가 발생했습니다: %{detail}"
   refused_org_no_sign_in: "%{name} 조직에서 Rusty Teams가 아직 여기에 표시할 수 없는 로그인을 요구하므로 홈 조직이 열려 있습니다"
   refused_org: "%{name} 조직에 로그인을 완료하지 못해 홈 조직이 열려 있습니다. 다시 시도하려면 %{name} 조직으로 다시 전환하세요."
+  personal_status_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없어 상태를 변경하지 않았습니다"
   personal_reaction_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없어 반응을 보내지 않았습니다"
   personal_delete_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없어 메시지를 삭제하지 않았습니다"
   personal_reply_unavailable: "개인용 Teams Free에서는 아직 사용할 수 없습니다. 일반 채팅 메시지만 보낼 수 있습니다"
