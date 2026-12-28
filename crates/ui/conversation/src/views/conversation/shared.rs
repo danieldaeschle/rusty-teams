@@ -8,7 +8,7 @@ use std::sync::{
 };
 use std::time::Instant;
 
-use app_base::office_files::OfficeFile;
+use crate::office_files::OfficeFile;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
