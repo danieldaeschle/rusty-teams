@@ -27,7 +27,7 @@ struct PoppedOut {
 
 #[derive(Default)]
 struct ChatPopOuts {
-    windows: HashMap<PoppedOut, AnyWindowHandle>,
+    windows: HashMap<PoppedOut, (AnyWindowHandle, WeakEntity<ChatPopOutView>)>,
     opening: Vec<PoppedOut>,
 }
 
@@ -67,6 +67,11 @@ impl ChatPopOutView {
             focus,
         }
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn conversation(&self) -> &Entity<ConversationView> {
+        &self.conversation
+    }
 }
 
 impl Render for ChatPopOutView {
@@ -88,7 +93,7 @@ fn forget(handle: AnyWindowHandle, cx: &mut App) {
     if cx.has_global::<ChatPopOuts>() {
         cx.global_mut::<ChatPopOuts>()
             .windows
-            .retain(|_, window| *window != handle);
+            .retain(|_, (window, _)| *window != handle);
     }
 }
 
@@ -106,6 +111,33 @@ pub(super) fn rekey_window(app: &Entity<AppState>, old_id: &str, new_id: &str, c
             windows.entry(whole(new_id)).or_insert(handle);
         }
     }
+}
+
+/// Closes the chat windows of an org the app stops. What is typed there is saved as a draft. A
+/// window with something no draft holds, such as a file or a reply under a post, stays open.
+pub fn close_windows_of(app: &Entity<AppState>, cx: &mut App) {
+    let Some(pop_outs) = cx.try_global::<ChatPopOuts>() else {
+        return;
+    };
+    let org = app.entity_id();
+    let of_org = pop_outs.windows.iter().filter(|(key, _)| key.org == org);
+    let windows: Vec<_> = of_org.map(|(_, window)| window.clone()).collect();
+    // The views read the org's state, which can be updating here.
+    cx.defer(move |cx| {
+        for (window, view) in windows {
+            let saved = view.update(cx, |view, cx| {
+                view.conversation
+                    .update(cx, |conversation, cx| conversation.save_all_typed(cx))
+            });
+            if !saved.unwrap_or(true) {
+                continue;
+            }
+            forget(window, cx);
+            window
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
+        }
+    });
 }
 
 fn selection_of(app: &Entity<AppState>, conversation_id: &str, cx: &App) -> Selection {
@@ -132,7 +164,7 @@ pub fn pop_out(app: &Entity<AppState>, target: &PopOutTarget, cx: &mut App) {
     if pop_outs.opening.contains(&key) {
         return;
     }
-    if let Some(handle) = pop_outs.windows.get(&key).copied() {
+    if let Some(handle) = pop_outs.windows.get(&key).map(|(window, _)| *window) {
         if handle
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
@@ -165,8 +197,8 @@ pub fn pop_out(app: &Entity<AppState>, target: &PopOutTarget, cx: &mut App) {
         });
         let pop_outs = cx.global_mut::<ChatPopOuts>();
         pop_outs.opening.retain(|opening| opening != &key);
-        if let Ok((handle, _)) = opened {
-            pop_outs.windows.insert(key, handle);
+        if let Ok((handle, view)) = opened {
+            pop_outs.windows.insert(key, (handle, view.downgrade()));
         }
     });
 }

@@ -1627,6 +1627,11 @@ impl ConversationView {
         )
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn composer(&self) -> &Entity<Composer> {
+        &self.composer
+    }
+
     pub fn set_composer_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.composer
             .update(cx, |composer, cx| composer.set_text(text, window, cx));

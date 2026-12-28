@@ -8,7 +8,7 @@ use std::time::Duration;
 use app_base::orgs::Org;
 use app_ui_kit::render::hooks::open_link;
 use gpui_kit::base::Root;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowOptions};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions};
 use store::Store;
 use store::account::Account;
 
@@ -18,10 +18,11 @@ use crate::call::CallRow;
 use crate::call::remote_command::{LINK_WAIT, RemoteCommand};
 use crate::demo;
 use crate::main_window;
-use crate::org_actions::OpenTarget;
+use crate::org_actions::{OpenTarget, OrgRequest};
 use crate::user_activity::UserInput;
 use crate::views::app_hooks::{PopOutTarget, pop_out};
-use crate::views::chat_pop_out::return_to_main_window;
+use crate::views::chat_pop_out::{ChatPopOutView, return_to_main_window};
+use crate::views::conversation::ConversationView;
 use crate::views::shell::{Startup, install_globals, notification_center};
 use crate::views::sidebar::SidebarTab;
 
@@ -750,6 +751,85 @@ fn the_notes_of_two_orgs_get_a_window_each(cx: &mut TestAppContext) {
         let in_front = window.update(cx, |_, window, _| window.is_window_active());
         assert!(in_front.unwrap(), "its own window comes to the front");
     }
+}
+
+const GUEST_TENANT: &str = "00000000-0000-4000-8000-00000000fab1";
+
+/// The one window that popping out `id` opens, and its conversation.
+fn pop_out_chat(
+    org: &Entity<AppState>,
+    id: &str,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<ConversationView>) {
+    let before = cx.windows();
+    let target = PopOutTarget {
+        conversation_id: id.to_owned(),
+        thread_root: None,
+    };
+    cx.update(|cx| pop_out(org, &target, cx));
+    cx.run_until_parked();
+    let mut windows = cx.windows();
+    windows.retain(|window| !before.contains(window));
+    let [window] = windows[..] else {
+        panic!("one new window, not {}", windows.len());
+    };
+    let conversation = window
+        .update(cx, |_, window, cx| {
+            let root = window.root::<Root>().flatten().expect("a mounted window");
+            let view = root.read(cx).view().clone().downcast::<ChatPopOutView>();
+            view.expect("a chat window").read(cx).conversation().clone()
+        })
+        .unwrap();
+    (window, conversation)
+}
+
+#[gpui_kit::test]
+fn the_chat_windows_of_an_org_close_with_it(cx: &mut TestAppContext) {
+    for request in [OrgRequest::Refused, OrgRequest::Gone] {
+        let running = running_app(cx);
+        let main = cx.update(|cx| main_window::current(cx).unwrap());
+        let (home, _) = pop_out_chat(&running.home, OPEN_CHAT, cx);
+        let (guest, conversation) = pop_out_chat(&running.guest, GUEST_CHAT, cx);
+        let store = running.guest.read_with(cx, |state, _| state.store.clone());
+        guest
+            .update(cx, |_, window, cx| {
+                conversation.update(cx, |conversation, cx| {
+                    conversation.set_composer_text("not sent yet", window, cx)
+                });
+            })
+            .unwrap();
+
+        running.home.update(cx, |_, cx| {
+            cx.emit(AppEvent::Org(request(GUEST_TENANT.to_owned())))
+        });
+        cx.run_until_parked();
+
+        let windows = cx.windows();
+        assert!(!windows.contains(&guest));
+        assert!(windows.contains(&home) && windows.contains(&main));
+        let draft = store.draft(GUEST_CHAT).unwrap().expect("a stored draft");
+        assert_eq!(draft.preview, "not sent yet");
+    }
+}
+
+#[gpui_kit::test]
+fn a_chat_window_with_a_file_outlives_its_org(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let (guest, conversation) = pop_out_chat(&running.guest, GUEST_CHAT, cx);
+    let file = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into()];
+    guest
+        .update(cx, |_, window, cx| {
+            let composer = conversation.read(cx).composer().clone();
+            composer.update(cx, |composer, cx| composer.add_paths(file, window, cx));
+        })
+        .unwrap();
+
+    running.home.update(cx, |_, cx| {
+        cx.emit(AppEvent::Org(OrgRequest::Refused(GUEST_TENANT.to_owned())))
+    });
+    cx.run_until_parked();
+
+    assert!(cx.windows().contains(&guest), "no draft holds the file");
 }
 
 #[gpui_kit::test]
