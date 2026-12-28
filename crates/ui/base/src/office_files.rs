@@ -140,7 +140,14 @@ mod tests {
         for kind in [OfficeFile::Word, OfficeFile::Excel, OfficeFile::PowerPoint] {
             let mut archive = zip::ZipArchive::new(Cursor::new(kind.blank())).unwrap();
             let names: HashSet<String> = (0..archive.len())
-                .map(|index| archive.by_index(index).unwrap().name().to_owned())
+                .map(|index| {
+                    archive
+                        .by_index(index)
+                        .unwrap()
+                        .name()
+                        .unwrap()
+                        .into_owned()
+                })
                 .collect();
             let mut types = String::new();
             (archive.by_name("[Content_Types].xml").unwrap())
