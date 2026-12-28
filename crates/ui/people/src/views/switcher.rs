@@ -234,7 +234,7 @@ pub struct Switcher {
 
 impl EventEmitter<SwitcherEvent> for Switcher {}
 
-fn chat_candidate(chat: &ChatRecord, me: Option<&Person>) -> (String, Candidate) {
+pub(super) fn chat_candidate(chat: &ChatRecord, me: Option<&Person>) -> (String, Candidate) {
     let title = chat_title(chat);
     (
         title.clone(),
