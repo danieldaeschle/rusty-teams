@@ -8,7 +8,7 @@ use tokio::sync::{mpsc, watch};
 use super::recovery::Recovery;
 use super::teardown::{RemoteCall, poll_broker};
 use crate::CallEngine;
-use crate::roster::{MeetingRole, Member, Roster, snapshot_is_partial};
+use crate::roster::{Member, Roster, snapshot_is_partial};
 use crate::signaling::{LeaveReason, MeetingTarget, Signaling, routed_url};
 use crate::timeline::Timeline;
 use crate::trouter_events::{CallEvent, classify, decode_body};
@@ -19,145 +19,6 @@ pub struct Attendance {
     pub count: usize,
     pub people: Vec<Attendee>,
     pub joined_elsewhere: Option<Attendee>,
-    pub lobby: Lobby,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Lobby {
-    pub count: usize,
-    pub people: Vec<Attendee>,
-}
-
-// A count-only change can arrive before the corresponding admission or
-// departure. Don't restore old names on the next unrelated roster delta.
-#[derive(Default)]
-pub(super) struct LobbyState {
-    sequence: Option<u64>,
-    count: usize,
-    listed: std::collections::BTreeMap<String, u64>,
-    // Waiting intervals that ended since the last authoritative total.
-    // Only a guest present at the time of a delayed total can reduce it.
-    departed: Vec<(u64, u64)>,
-    cleared_at: Option<u64>,
-}
-
-impl LobbyState {
-    pub(super) fn update(
-        &mut self,
-        roster: &Roster,
-        body: &Value,
-        full: bool,
-        own_mri: &str,
-    ) -> Lobby {
-        let sequence = body["sequenceNumber"].as_u64();
-        let current = sequence
-            .zip(self.sequence)
-            .is_none_or(|(next, last)| next >= last);
-        let reported = body["participantCounts"]["lobbyParticipants"]
-            .as_u64()
-            .filter(|_| current)
-            .and_then(|n| usize::try_from(n).ok());
-        if full && current {
-            self.cleared_at = None;
-        }
-        if reported == Some(0) {
-            self.cleared_at = sequence.or(self.sequence);
-        }
-        let waiting = roster.members().iter().filter(|m| {
-            m.in_lobby
-                && !m.mri.eq_ignore_ascii_case(own_mri)
-                && !m.mri.starts_with("28:")
-                && self
-                    .cleared_at
-                    .is_none_or(|floor| m.lobby_confirmed_at > floor)
-        });
-        // A name that fills a previously anonymous place was already
-        // counted, even if the endpoint first appears at a later sequence.
-        let mut anonymous = self.count.saturating_sub(self.listed.len());
-        let listed: std::collections::BTreeMap<_, _> = waiting
-            .clone()
-            .map(|m| {
-                let since = self.listed.get(&m.mri).copied().unwrap_or_else(|| {
-                    if anonymous > 0 {
-                        anonymous -= 1;
-                        self.sequence.unwrap_or_default().min(m.lobby_since)
-                    } else {
-                        m.lobby_since
-                    }
-                });
-                (m.mri.clone(), since)
-            })
-            .collect();
-        let mut removed = 0;
-        let mut pending = self.listed.len().saturating_sub(self.count);
-        let mut uncovered = 0;
-        for (mri, since) in &self.listed {
-            if !listed.contains_key(mri) {
-                removed += 1;
-                // Only a member already present at the reduction could be
-                // the missing guest. A newer arrival leaving always counts.
-                if pending > 0 && self.sequence.is_some_and(|seq| *since <= seq) {
-                    pending -= 1;
-                    continue;
-                }
-                uncovered += 1;
-                if let Some(end) = sequence
-                    && current
-                    && reported.is_none()
-                    && !full
-                {
-                    self.departed.push((*since, end));
-                }
-            }
-        }
-        let added = listed.len() + removed - self.listed.len();
-        if let Some(count) = reported {
-            // A delayed total cannot cover arrivals that happened after it.
-            let later = listed
-                .values()
-                .filter(|since| sequence.is_some_and(|seq| **since > seq))
-                .count();
-            let left = self
-                .departed
-                .iter()
-                .filter(|(start, end)| sequence.is_some_and(|seq| *start <= seq && seq < *end))
-                .count();
-            self.count = count.saturating_sub(left).saturating_add(later);
-        } else if full && current {
-            self.count = listed.len();
-        } else if current {
-            // Apply removals already covered by a drop before counting new
-            // arrivals. Names can also fill in a previously anonymous total.
-            self.count = self.count.saturating_sub(uncovered);
-            if added > 0 {
-                self.count = self.count.max(listed.len().saturating_sub(pending));
-            }
-        }
-        // A guest joining does not invalidate another guest's delayed departure.
-        // Only an authoritative total or snapshot covers the entire lobby.
-        if current && (reported.is_some() || full) {
-            self.sequence = sequence.or(self.sequence);
-            self.departed
-                .retain(|(_, end)| sequence.is_some_and(|seq| *end > seq));
-        }
-        self.listed = listed;
-        let mut lobby = Lobby {
-            count: self.count,
-            people: Vec::new(),
-        };
-        if self.listed.len() <= self.count {
-            for member in waiting {
-                if member.display_name.trim().is_empty() {
-                    continue;
-                }
-                lobby.people.push(Attendee {
-                    user_id: member.mri.strip_prefix("8:orgid:").map(str::to_owned),
-                    name: member.display_name.clone(),
-                });
-            }
-        }
-        lobby
-    }
 }
 
 impl Attendance {
@@ -184,8 +45,6 @@ pub struct Attendee {
 #[derive(Default)]
 struct PreviewRoster<'a> {
     observer: Option<&'a crate::signaling::Participant>,
-    organizer: bool,
-    lobby: LobbyState,
     roster: Roster,
     complete: bool,
     // The total before excluding self and bots, and the sequence it covers.
@@ -196,13 +55,9 @@ struct PreviewRoster<'a> {
 }
 
 impl<'a> PreviewRoster<'a> {
-    fn observing(from: &'a crate::signaling::Participant, organizer_id: &str) -> Self {
+    fn observing(from: &'a crate::signaling::Participant) -> Self {
         Self {
             observer: Some(from),
-            organizer: from
-                .mri
-                .strip_prefix("8:orgid:")
-                .is_some_and(|id| !id.is_empty() && id.eq_ignore_ascii_case(organizer_id)),
             roster: Roster::for_preview(&from.endpoint_id),
             ..Default::default()
         }
@@ -322,22 +177,6 @@ impl<'a> PreviewRoster<'a> {
             .or(self.count_sequence);
         let covered_at = self.partial_limit.map(|(_, seq)| seq).or(sequence);
         let mut attendance = Attendance::default();
-        let may_view_lobby = self.organizer
-            || self.roster.members().iter().any(|member| {
-                member.mri.eq_ignore_ascii_case(own_mri)
-                    && (member.organizer
-                        || matches!(
-                            member.role,
-                            Some(MeetingRole::Organizer | MeetingRole::Presenter)
-                        ))
-            });
-        if may_view_lobby {
-            attendance.lobby = self
-                .lobby
-                .update(&self.roster, body, full_snapshot, own_mri);
-        } else {
-            self.lobby = LobbyState::default();
-        }
         let mut excluded = 0;
         let mut later_arrivals = 0;
         let mut confirmed_since_count = 0;
@@ -535,7 +374,7 @@ impl CallEngine {
                 report("subscription failed");
                 return;
             };
-            let mut roster = PreviewRoster::observing(&from, &target.organizer_id);
+            let mut roster = PreviewRoster::observing(&from);
             if let Some(snapshot) = &conversation.roster
                 && let Some(attendance) = roster.update(snapshot, true, &from.mri)
             {
@@ -1141,122 +980,9 @@ mod tests {
     }
 
     #[test]
-    fn banner_lobby_keeps_guests_separate_until_admission() {
-        let mut roster = PreviewRoster {
-            organizer: true,
-            ..Default::default()
-        };
-        let waiting = json!({"type":"MultiPartyEndpoint", "sequenceNumber":1,
-            "participants":{
-                "8:guest:g":{"details":{"displayName":"Guest"},"endpoints":{"g":{"lobby":{}}}},
-                "8:orgid:a":{"details":{"displayName":"Ana"},"endpoints":{"a":{"call":{}}}}
-            }, "participantCounts":{"totalParticipants":2,"lobbyParticipants":1}});
-        let first = roster.update(&waiting, true, ME).unwrap();
-        assert_eq!(first.count, 1);
-        assert_eq!(first.people[0].name, "Ana");
-        assert_eq!(first.lobby.count, 1);
-        assert_eq!(first.lobby.people[0].name, "Guest");
-        let admit = json!({"sequenceNumber":2,"participants":{
-            "8:guest:g":{"state":"active","endpoints":{"g":{"call":{}}}}
-        }});
-        let after = roster.update(&admit, false, ME).unwrap();
-        assert_eq!(after.lobby, Lobby::default());
-        assert_eq!(after.count, 2);
-        assert!(after.people.iter().any(|person| person.name == "Guest"));
-
-        let mut attendee = PreviewRoster::default();
-        assert_eq!(
-            attendee.update(&waiting, true, ME).unwrap().lobby,
-            Lobby::default()
-        );
-        let role = |sequence, role: &str| {
-            json!({"sequenceNumber":sequence,"participants":{
-                (ME):{"state":"active","meetingRole":role,"endpoints":{"observer":{}}}
-            }})
-        };
-        assert_eq!(
-            attendee
-                .update(&role(2, "presenter"), false, ME)
-                .unwrap()
-                .lobby
-                .count,
-            1
-        );
-        assert_eq!(
-            attendee
-                .update(&role(3, "attendee"), false, ME)
-                .unwrap()
-                .lobby,
-            Lobby::default()
-        );
-    }
-
-    #[test]
-    fn banner_lobby_count_can_arrive_before_names_and_departures() {
-        let mut roster = PreviewRoster {
-            organizer: true,
-            ..Default::default()
-        };
-        let count = |sequence, n| {
-            json!({"sequenceNumber":sequence,
-            "participantCounts":{"lobbyParticipants":n}})
-        };
-        let first = roster.update(&count(1, 2), false, ME).unwrap();
-        assert_eq!(first.lobby.count, 2);
-        assert!(first.lobby.people.is_empty());
-        let guests = json!({"sequenceNumber":2,"participants":{
-            "a":{"state":"active","details":{"displayName":"Ana"},"endpoints":{"a":{"lobby":{}}}},
-            "b":{"state":"active","details":{"displayName":"Bo"},"endpoints":{"b":{"lobby":{}}}}
-        }});
-        assert_eq!(
-            roster
-                .update(&guests, false, ME)
-                .unwrap()
-                .lobby
-                .people
-                .len(),
-            2
-        );
-        let lower = roster.update(&count(3, 1), false, ME).unwrap();
-        assert_eq!(lower.lobby.count, 1);
-        assert!(lower.lobby.people.is_empty());
-        let left = json!({"sequenceNumber":4,"participants":{"a":null}});
-        let after = roster.update(&left, false, ME).unwrap();
-        assert_eq!(after.lobby.count, 1);
-        assert_eq!(after.lobby.people[0].name, "Bo");
-        assert_eq!(
-            roster.update(&count(5, 0), false, ME).unwrap().lobby,
-            Lobby::default()
-        );
-        let unrelated = json!({"sequenceNumber":6,"participants":{
-            "b":{"state":"active","details":{"displayName":"Bo Updated"}}
-        }});
-        assert_eq!(
-            roster.update(&unrelated, false, ME).unwrap().lobby,
-            Lobby::default()
-        );
-        assert_eq!(
-            roster.update(&count(4, 1), false, ME).unwrap().lobby,
-            Lobby::default()
-        );
-        let next = roster.update(&count(7, 1), false, ME).unwrap();
-        assert_eq!(next.lobby.count, 1);
-        assert!(next.lobby.people.is_empty(), "Bo already left");
-        let new_guest = json!({"sequenceNumber":8,"participants":{
-            "d":{"state":"active","details":{"displayName":"Dee"},"endpoints":{"d":{"lobby":{}}}}
-        }});
-        let next = roster.update(&new_guest, false, ME).unwrap();
-        assert_eq!(next.lobby.count, 1);
-        assert_eq!(next.lobby.people[0].name, "Dee");
-    }
-
-    #[test]
     fn banner_preserves_the_remaining_guest_after_a_count_only_drop() {
         for waiting in [false, true] {
-            let mut roster = PreviewRoster {
-                organizer: true,
-                ..Default::default()
-            };
+            let mut roster = PreviewRoster::default();
             let endpoint = if waiting {
                 json!({"lobby":{}})
             } else {
@@ -1274,117 +1000,7 @@ mod tests {
             let result = roster.update(&left, false, ME).unwrap();
             assert_eq!(result.count, 1);
             assert_eq!(result.people[0].name, "Bo");
-            assert_eq!(result.lobby.count, 0);
         }
-    }
-
-    #[test]
-    fn banner_lobby_preserves_new_arrivals_across_delayed_totals_and_departures() {
-        let guest = |name| json!({"state":"active","details":{"displayName":name},"endpoints":{"pc":{"lobby":{}}}});
-        for total in [0, 1] {
-            for delayed in [false, true] {
-                let mut roster = PreviewRoster {
-                    organizer: true,
-                    ..Default::default()
-                };
-                let first =
-                    json!({"sequenceNumber":1,"participants":{"a":guest("A"),"b":guest("B")}});
-                roster.update(&first, false, ME).unwrap();
-                let count =
-                    json!({"sequenceNumber":3,"participantCounts":{"lobbyParticipants":total}});
-                let c = json!({"sequenceNumber":4,"participants":{"c":guest("C")}});
-                let (one, two) = if delayed { (&c, &count) } else { (&count, &c) };
-                roster.update(one, false, ME).unwrap();
-                let lobby = roster.update(two, false, ME).unwrap().lobby;
-                assert_eq!(lobby.count, total + 1);
-                let left = json!({"sequenceNumber":2,"participants":{"a":null}});
-                let lobby = roster.update(&left, false, ME).unwrap().lobby;
-                assert_eq!(lobby.count, total + 1);
-                assert_eq!(lobby.people.len(), total + 1);
-                assert_eq!(lobby.people.last().unwrap().name, "C");
-            }
-        }
-    }
-
-    #[test]
-    fn connected_lobby_distinguishes_new_guests_from_late_names() {
-        let mut roster = Roster::for_self(ME);
-        let mut lobby = LobbyState::default();
-        let mut update = |body: Value| {
-            roster.apply(&body);
-            lobby.update(&roster, &body, false, ME).count
-        };
-        let guest = json!({"state":"active","endpoints":{"pc":{"lobby":{}}}});
-        let total =
-            |seq, n| json!({"sequenceNumber":seq,"participantCounts":{"lobbyParticipants":n}});
-        assert_eq!(update(total(1, 2)), 2);
-        assert_eq!(
-            update(json!({"sequenceNumber":3,"participants":{"a":guest,"b":guest}})),
-            2
-        );
-        assert_eq!(update(total(2, 2)), 2);
-        assert_eq!(update(total(4, 1)), 1);
-        assert_eq!(
-            update(json!({"sequenceNumber":5,"participants":{"c":guest}})),
-            2
-        );
-        assert_eq!(
-            update(json!({"sequenceNumber":6,"participants":{"c":null}})),
-            1
-        );
-        assert_eq!(
-            update(json!({"sequenceNumber":7,"participants":{"a":null}})),
-            1
-        );
-    }
-
-    #[test]
-    fn connected_lobby_reconciles_departures_after_a_delayed_total() {
-        for since in [1, 3] {
-            let mut roster = Roster::for_self(ME);
-            let mut lobby = LobbyState::default();
-            let mut update = |body: Value| {
-                roster.apply(&body);
-                lobby.update(&roster, &body, false, ME)
-            };
-            let guest = json!({"state":"active","endpoints":{"pc":{"lobby":{}}}});
-            assert_eq!(
-                update(json!({"sequenceNumber":since,"participants":{"a":guest}})).count,
-                1
-            );
-            assert_eq!(
-                update(json!({"sequenceNumber":4,"participants":{"a":null}})).count,
-                0
-            );
-            let delayed =
-                update(json!({"sequenceNumber":2,"participantCounts":{"lobbyParticipants":1}}));
-            assert_eq!(delayed.count, usize::from(since > 2));
-            assert!(delayed.people.is_empty());
-            assert_eq!(
-                update(json!({"sequenceNumber":5,"participantCounts":{"lobbyParticipants":1}}))
-                    .count,
-                1
-            );
-            assert!(lobby.departed.is_empty());
-        }
-    }
-
-    #[test]
-    fn banner_lobby_applies_delayed_departures_after_another_guest_arrives() {
-        let mut roster = PreviewRoster {
-            organizer: true,
-            ..Default::default()
-        };
-        for (seq, guest) in [(1, "a"), (3, "b")] {
-            let update = json!({"sequenceNumber":seq,"participants":{
-                (guest):{"state":"active","details":{"displayName":guest},"endpoints":{"pc":{"lobby":{}}}}
-            }});
-            roster.update(&update, false, ME).unwrap();
-        }
-        let left = json!({"sequenceNumber":2,"participants":{"a":null}});
-        let lobby = roster.update(&left, false, ME).unwrap().lobby;
-        assert_eq!(lobby.count, 1);
-        assert_eq!(lobby.people[0].name, "b");
     }
 
     #[test]
@@ -1396,7 +1012,7 @@ mod tests {
             participant_id: "preview".into(),
             language_id: "en-gb".into(),
         };
-        let mut roster = PreviewRoster::observing(&from, "me");
+        let mut roster = PreviewRoster::observing(&from);
         let snapshot = |endpoints: Value| {
             json!({"type":"MultiPartyEndpoint",
             "participants":{(ME):{"endpoints":endpoints}}})

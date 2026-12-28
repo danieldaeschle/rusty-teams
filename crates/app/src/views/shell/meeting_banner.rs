@@ -65,28 +65,16 @@ fn connected_people(model: &CallModel, own_name: Option<&str>) -> LiveAttendance
         if tile.mri.starts_with("28:") || model.own_mri.as_ref() == Some(&tile.mri) {
             continue;
         }
-        let people = match tile.state {
-            TileState::Present => {
-                attendance.count += 1;
-                &mut attendance.people
-            }
-            TileState::InLobby if model.can_admit() && model.waiting_guests.is_none() => {
-                attendance.lobby.count += 1;
-                &mut attendance.lobby.people
-            }
-            _ => continue,
-        };
+        if tile.state != TileState::Present {
+            continue;
+        }
+        attendance.count += 1;
         if !tile.name.trim().is_empty() {
-            people.push(LiveAttendee {
+            attendance.people.push(LiveAttendee {
                 user_id: tile.user_id.clone(),
                 name: tile.name.clone(),
             });
         }
-    }
-    if model.can_admit()
-        && let Some(waiting) = &model.waiting_guests
-    {
-        attendance.lobby = waiting.clone();
     }
     attendance
 }
@@ -120,6 +108,7 @@ impl Render for MeetingBanner {
         let roster = state
             .call
             .as_ref()
+            .filter(|_| displayed.channel)
             .map(|call| {
                 Arc::new(connected_people(
                     &call.model,
@@ -164,24 +153,6 @@ impl Render for MeetingBanner {
                     .child(format!("+{}", roster.count - shown)),
             );
         }
-        let lobby = (roster.lobby.count > 0).then(|| {
-            app_widgets::views::attendance::lobby_indicator(self.state.clone(), roster.clone())
-        });
-        let faces = if shown == 0 {
-            faces.into_any_element()
-        } else {
-            app_widgets::views::attendance::people_popover(
-                "banner-people",
-                self.state.clone(),
-                roster,
-                Button::new("banner-people-button")
-                    .ghost()
-                    .compact()
-                    .accessibility_label(tr("calls.prejoin.in_meeting"))
-                    .h(px(28.))
-                    .child(faces),
-            )
-        };
         let clock = started_at.map(|start| {
             let seconds = (chrono::Utc::now().timestamp() - start).max(0);
             format!(
@@ -228,7 +199,6 @@ impl Render for MeetingBanner {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .children(lobby)
             .children(clock.map(|text| {
                 // Reserve the same space even if the font lacks tabular digits.
                 let extra_hours = text.len().saturating_sub("00:00:00".len());
@@ -303,26 +273,10 @@ mod tests {
         let attendance = connected_people(&model, None);
         assert_eq!(attendance.count, 1);
         assert_eq!(attendance.people[0].name, "8:orgid:ana");
-        assert_eq!(attendance.lobby.count, 0);
-        model.can_end_meeting = true;
         model.own_mri = Some("8:orgid:me".into());
-        let organizer = connected_people(&model, Some("Mara"));
-        assert_eq!(organizer.count, 2);
-        assert_eq!(organizer.people[0].name, "Mara");
-        assert_eq!(organizer.people[0].user_id.as_deref(), Some("me"));
-        assert_eq!(organizer.lobby.count, 1);
-        assert_eq!(organizer.lobby.people[0].name, "8:orgid:bo");
-        for count in [3, 0] {
-            model.apply(calling::CallUpdate::WaitingGuests(
-                calling::call::prejoin::Lobby {
-                    count,
-                    people: vec![],
-                },
-            ));
-            assert_eq!(connected_people(&model, None).lobby.count, count);
-            model.can_end_meeting = false;
-            assert_eq!(connected_people(&model, None).lobby.count, 0);
-            model.can_end_meeting = true;
-        }
+        let joined = connected_people(&model, Some("Mara"));
+        assert_eq!(joined.count, 2);
+        assert_eq!(joined.people[0].name, "Mara");
+        assert_eq!(joined.people[0].user_id.as_deref(), Some("me"));
     }
 }

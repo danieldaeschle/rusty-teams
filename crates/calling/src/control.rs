@@ -185,7 +185,6 @@ pub enum CallUpdate {
     Diagnostics(Box<CallDiagnostics>),
     Progress(Progress),
     Roster(Vec<RosterEntry>),
-    WaitingGuests(crate::call::prejoin::Lobby),
     Speakers(Vec<String>),
     Lobby(bool),
     OwnIdentity {
