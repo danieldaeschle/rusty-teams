@@ -73,6 +73,7 @@ impl<R: Remote> SyncEngine<R> {
         self.apply_chat_emotions(chat_id, &mut records).await;
         self.ingest(chat_id, records.clone())?;
         self.announce(chat_id, !records.is_empty());
+        self.name_records(chat_id, &mut records).await?;
         Ok(WindowPage {
             oldest: records.first().map(|record| record.created_at),
             newest: records.last().map(|record| record.created_at),

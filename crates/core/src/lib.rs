@@ -94,6 +94,7 @@ mod youtube;
 
 pub use actions::{OpenedPost, RecoveredChat, SentMessage};
 pub use activity_sync::stored_activity_feed;
+pub use adaptive_card::is_remote_image_url;
 pub use adaptive_card::{
     ActionSplit, AdaptiveCard, CARD_THEME, CardAction, CardActionIcon, CardActionKind, CardColumn,
     CardElement, CardFact, CardIcon, CardImage, CardItem, CardMedia, CardRefresh, CardSpacing,

@@ -107,6 +107,8 @@ pub(crate) struct Fake {
     /// The answer of `incomingChannels` for every team.
     pub(crate) incoming: Mutex<Vec<Value>>,
     pub(crate) incoming_fails: Mutex<bool>,
+    /// The team whose answer fails alone.
+    pub(crate) incoming_fails_for: Mutex<Option<String>>,
     /// The answer of `associatedTeams`; each of these teams has one shared channel.
     pub(crate) associated: Mutex<Vec<Team>>,
     pub(crate) failing_cards: Mutex<bool>,
@@ -160,6 +162,7 @@ pub(crate) struct Fake {
     pub(crate) roster_delay: std::time::Duration,
     pub(crate) denied_roster: bool,
     pub(crate) channel_roster: Mutex<Option<Vec<Member>>>,
+    pub(crate) user_names: Mutex<HashMap<String, String>>,
     pub(crate) missing_mention_scopes: bool,
     pub(crate) horizons: Mutex<Vec<chatsvc::MemberHorizon>>,
     pub(crate) horizon_calls: Mutex<usize>,
@@ -427,6 +430,11 @@ impl Remote for Handle {
         })
     }
 
+    async fn user_names(&self, user_ids: &[String]) -> HashMap<String, String> {
+        self.record(format!("user names {}", user_ids.join(",")));
+        self.user_names.lock().unwrap().clone()
+    }
+
     async fn channel_roster(&self, channel_id: &str) -> Result<Vec<Member>> {
         self.record(format!("full roster {channel_id}"));
         Ok(vec![
@@ -509,7 +517,10 @@ impl Remote for Handle {
         let channels = self.incoming.lock().unwrap().clone();
         Ok(team_ids
             .iter()
-            .map(|_| {
+            .map(|team_id| {
+                if self.incoming_fails_for.lock().unwrap().as_ref() == Some(team_id) {
+                    return Err(Error::Unsupported("forced failure"));
+                }
                 Ok((channels.iter())
                     .map(|channel| serde_json::from_value(channel.clone()).unwrap())
                     .collect())
