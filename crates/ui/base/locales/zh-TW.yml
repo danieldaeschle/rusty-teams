@@ -103,6 +103,8 @@ settings:
     headset_buttons_detail: "USB 耳機的靜音按鈕會將通話靜音。如果通話與耳機的狀態不一致，請將其關閉"
     noise_suppression: "雜音抑制"
     noise_suppression_detail: "消除麥克風的背景雜音"
+    incoming_noise: "抑制接收語音中的雜音"
+    incoming_noise_detail: "濾除您聽到的聲音中的背景雜音。音樂和共用的電腦音效會變差"
     off_in_music_mode: "音樂模式開啟時會停用"
     auto_framing: "自動取景"
     camera_in_use: "通話正在使用攝影機"

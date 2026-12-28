@@ -103,6 +103,8 @@ settings:
     headset_buttons_detail: "Tlačidlo stlmenia na USB náhlavnej súprave stlmí hovor. Vypnite, ak sa stav hovoru a súpravy líši"
     noise_suppression: "Potlačenie šumu"
     noise_suppression_detail: "Odstraňuje šum v pozadí zachytený mikrofónom"
+    incoming_noise: "Potlačenie šumu v prichádzajúcich hlasoch"
+    incoming_noise_detail: "Odstraňuje šum v pozadí z hlasov, ktoré počujete. Hudba a zdieľaný zvuk počítača znejú horšie"
     off_in_music_mode: "Vypnuté počas hudobného režimu"
     auto_framing: "Automatické orámovanie"
     camera_in_use: "Kamera sa používa počas hovoru"

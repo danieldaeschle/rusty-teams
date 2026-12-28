@@ -95,6 +95,8 @@ settings:
     headset_buttons_detail: "USB ヘッドセットのミュート ボタンで通話をミュートします。通話とヘッドセットの状態が合わない場合はオフにしてください"
     noise_suppression: "ノイズ抑制"
     noise_suppression_detail: "マイクの背景ノイズを除去します"
+    incoming_noise: "受信する音声のノイズ抑制"
+    incoming_noise_detail: "聞こえる声から背景ノイズを除去します。音楽や共有されたコンピューターの音は悪くなります"
     off_in_music_mode: "音楽モードがオンの間はオフ"
     auto_framing: "自動フレーミング"
     camera_in_use: "カメラは通話で使用中です"
