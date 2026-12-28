@@ -80,9 +80,19 @@ impl<R: Remote> SyncEngine<R> {
         followed: bool,
     ) -> Result<Option<String>> {
         let my_user_id = self.my_user_id().await?;
-        self.remote
+        let annotation = self
+            .remote
             .set_post_followed(&my_user_id, channel_id, root_id, followed)
-            .await
+            .await?;
+        // The feed may never list an older thread again.
+        let state = if followed {
+            PostFollowState::ExplicitFollow
+        } else {
+            PostFollowState::ExplicitUnfollow
+        };
+        self.store
+            .set_thread_follow(channel_id, root_id, state.code())?;
+        Ok(annotation)
     }
 
     pub async fn post_follow_states(

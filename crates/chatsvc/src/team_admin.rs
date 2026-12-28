@@ -159,6 +159,75 @@ fn joinable_teams(answer: &Value) -> Vec<JoinableTeam> {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TeamPrivacy {
+    Private,
+    Public,
+}
+
+impl TeamPrivacy {
+    fn access_type(self) -> u8 {
+        match self {
+            TeamPrivacy::Private => 1,
+            TeamPrivacy::Public => 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NewTeam<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    pub privacy: TeamPrivacy,
+    /// From [`TeamCreation`]: the organization has rules for names, and Teams checks them.
+    pub check_name: bool,
+}
+
+/// What the organization lets this user do. It is only there for somebody who may create teams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TeamCreation {
+    pub check_name: bool,
+}
+
+fn team_creation(answer: &Value) -> Option<TeamCreation> {
+    let settings = answer.as_array().or_else(|| answer["value"].as_array())?;
+    let settings = settings.first()?;
+    let allows = |key: &str| settings[key].as_bool() == Some(true);
+    allows("isUserAllowedToCreateTeam").then(|| TeamCreation {
+        check_name: allows("isNameValidationRequired"),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CreateTeamOutcome {
+    Created {
+        team_thread_id: String,
+        group_id: Option<String>,
+    },
+    NotAllowed,
+    /// The name has a word the organization blocks, or no address can be made of it.
+    NameRefused,
+    /// The user has as many teams as the organization allows.
+    LimitReached,
+}
+
+const NAME_REFUSALS: [&str; 4] = [
+    "ContainsBlockedWord",
+    "UnableToGenerateUniqueTeamAlias",
+    "UnableToGenerateUniqueTeamAliasWithLongSuffix",
+    "UnableToGenerateValidTeamAlias",
+];
+
+pub fn new_team_body(team: &NewTeam<'_>) -> Value {
+    json!({
+        "displayName": team.name,
+        "description": team.description,
+        "accessType": team.privacy.access_type(),
+        "isTenantWide": false,
+        "validationRequired": team.check_name,
+    })
+}
+
 const LAST_OWNER_CODE: &str = "OperationDeniedAsMemberIsLastAdminInTeam";
 
 impl Mailbox<'_> {
@@ -380,6 +449,59 @@ impl<T: CsaTransport> TeamAdmin<T> {
         Ok(joinable_teams(&answer.body))
     }
 
+    /// `None` when the organization does not let the user create teams.
+    pub async fn team_creation(&self, my_user_id: &str) -> Result<Option<TeamCreation>> {
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::with_body(
+                Method::Post,
+                format!(
+                    "https://teams.cloud.microsoft/api/mt/{}/beta/users/groupsSettings",
+                    self.region
+                ),
+                json!([my_user_id]),
+            )))
+            .await?;
+        ensure_success(&answer)?;
+        Ok(team_creation(&answer.body))
+    }
+
+    pub async fn create_team(&self, team: &NewTeam<'_>) -> Result<CreateTeamOutcome> {
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::with_body(
+                Method::Post,
+                self.teams_url("create"),
+                new_team_body(team),
+            )))
+            .await?;
+        let body = &answer.body;
+        let code = [&body["errorCode"], &body["errors"][0]["errorCode"]]
+            .into_iter()
+            .filter_map(Value::as_str)
+            .find(|code| !code.is_empty());
+        match code {
+            Some(code) if NAME_REFUSALS.contains(&code) => {
+                return Ok(CreateTeamOutcome::NameRefused);
+            }
+            Some("AadGroupCreationLimitExceeded") => return Ok(CreateTeamOutcome::LimitReached),
+            _ if answer.status == 403 => return Ok(CreateTeamOutcome::NotAllowed),
+            Some(code) => return Err(Error::UnexpectedAnswer(format!("create team: {code}"))),
+            None => ensure_success(&answer)?,
+        }
+        let team = &body["value"];
+        let thread_id = team["skypeThreadId"].as_str().unwrap_or_default();
+        if thread_id.is_empty() {
+            return Err(Error::UnexpectedAnswer(
+                "create team: no team in the answer".to_owned(),
+            ));
+        }
+        Ok(CreateTeamOutcome::Created {
+            team_thread_id: thread_id.to_owned(),
+            group_id: team["siteInfo"]["groupId"].as_str().map(str::to_owned),
+        })
+    }
+
     pub async fn join_team(&self, group_id: &str) -> Result<()> {
         let mut request =
             Request::get(self.teams_url(&format!("joinRequest/{}", encode(group_id))));
@@ -548,6 +670,18 @@ mod tests {
                 body: self
                     .refusal
                     .map_or(Value::Null, |code| json!({"errorCode": code})),
+            })
+        }
+    }
+
+    struct Answer(u16, Value);
+
+    impl CsaTransport for &Answer {
+        async fn send(&self, _: Request) -> Result<ApiResponse> {
+            Ok(ApiResponse {
+                status: self.0,
+                retry_after: None,
+                body: self.1.clone(),
             })
         }
     }
@@ -725,6 +859,91 @@ mod tests {
         assert_eq!(sent[2], (Method::Post, "/joinRequest/group-1".to_owned()));
         assert_eq!(sent[3].0, Method::Post);
         assert_eq!(requests[3].body, Some(json!("abc123")));
+    }
+
+    #[test]
+    fn teams_are_created_only_where_the_organization_allows_it() {
+        let settings = |allowed: bool, names: bool| {
+            json!([{
+                "isUserAllowedToCreateTeam": allowed,
+                "isNameValidationRequired": names,
+            }])
+        };
+        let creation = |check_name| Some(TeamCreation { check_name });
+        assert_eq!(team_creation(&settings(true, false)), creation(false));
+        assert_eq!(team_creation(&settings(true, true)), creation(true));
+        assert_eq!(team_creation(&settings(false, true)), None);
+        assert_eq!(team_creation(&json!([])), None);
+        assert_eq!(team_creation(&Value::Null), None);
+    }
+
+    #[tokio::test]
+    async fn a_refused_team_says_why() {
+        let team = NewTeam {
+            name: "Planning",
+            description: "",
+            privacy: TeamPrivacy::Private,
+            check_name: false,
+        };
+        for (refusal, expected) in [
+            ("ContainsBlockedWord", Some(CreateTeamOutcome::NameRefused)),
+            (
+                "AadGroupCreationLimitExceeded",
+                Some(CreateTeamOutcome::LimitReached),
+            ),
+            ("Request_ThrottledTemporarily", None),
+        ] {
+            let middle_tier = Recorder {
+                refusal: Some(refusal),
+                ..Recorder::default()
+            };
+            let provisioning = Recorder::default();
+            let admin = TeamAdmin::with_transports(&middle_tier, &provisioning, "emea");
+            assert_eq!(admin.create_team(&team).await.ok(), expected, "{refusal}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_team_is_only_created_when_the_answer_has_it() {
+        let team = NewTeam {
+            name: "Planning",
+            description: "",
+            privacy: TeamPrivacy::Public,
+            check_name: true,
+        };
+        let created = CreateTeamOutcome::Created {
+            team_thread_id: "19:team".into(),
+            group_id: None,
+        };
+        let nested = json!({"errors": [{"errorCode": "ContainsBlockedWord"}]});
+        for (status, body, expected) in [
+            (
+                200,
+                json!({"errorCode": "", "value": {"skypeThreadId": "19:team"}}),
+                Some(created),
+            ),
+            (200, Value::Null, None),
+            (400, nested, Some(CreateTeamOutcome::NameRefused)),
+            (403, Value::Null, Some(CreateTeamOutcome::NotAllowed)),
+        ] {
+            let middle_tier = Answer(status, body.clone());
+            let admin = TeamAdmin::with_transports(&middle_tier, &middle_tier, "emea");
+            assert_eq!(admin.create_team(&team).await.ok(), expected, "{body}");
+        }
+        assert_eq!(new_team_body(&team)["accessType"], 3);
+    }
+
+    #[tokio::test]
+    async fn the_settings_of_the_own_user_are_asked_for() {
+        let middle_tier = Recorder::default();
+        let admin = TeamAdmin::with_transports(&middle_tier, &middle_tier, "emea");
+        assert_eq!(admin.team_creation("me").await.unwrap(), None);
+        let requests = middle_tier.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://teams.cloud.microsoft/api/mt/emea/beta/users/groupsSettings"
+        );
+        assert_eq!(requests[0].body, Some(json!(["me"])));
     }
 
     #[test]
