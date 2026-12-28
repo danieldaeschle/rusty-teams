@@ -219,6 +219,8 @@ pub struct MessageRow {
     pub series: Series,
     pub time: String,
     pub day_header: Option<String>,
+    /// The day above the group this message starts. None today, and right below the line of the day.
+    pub group_day: Option<String>,
     pub blocks: Vec<Block>,
     pub mentions_me: bool,
     pub jumbo: Option<Vec<JumboEmoji>>,
@@ -977,6 +979,7 @@ fn event_row(
             context.offset.at(record.created_at).date_naive(),
             context.today,
         )),
+        group_day: None,
         blocks: Vec::new(),
         mentions_me: false,
         jumbo: None,
@@ -1153,6 +1156,7 @@ fn message_row_with(
         author: record.sender_name.clone().unwrap_or_else(unknown_author),
         time: clock_label(record.created_at, context.offset),
         day_header: Some(format::day_label(local.date_naive(), context.today)),
+        group_day: None,
         blocks,
         mentions_me,
         jumbo: (!record.deleted && !forwarded)
@@ -1218,6 +1222,7 @@ pub fn flat_rows(records: &[MessageRecord], context: &RowContext, has_older: boo
         let day = context.offset.at(record.created_at).date_naive();
         if previous_day == Some(day) {
             row.day_header = None;
+            row.group_day = format::group_day_label(day, context.today);
         }
         previous_day = Some(day);
         rows.push(Row::Message(Box::new(row)));
@@ -2337,6 +2342,22 @@ mod tests {
             headers,
             vec![Some("Yesterday".into()), None, Some("Today".into())]
         );
+    }
+
+    #[test]
+    fn a_later_message_of_a_past_day_carries_its_day() {
+        let records = vec![
+            record("a", None, 8, 6),
+            record("b", None, 9, 6),
+            record("c", None, 9, 7),
+            record("d", None, 10, 7),
+        ];
+        let days: Vec<Option<String>> = flat_rows(&records, &context(), false)
+            .iter()
+            .flat_map(Row::messages)
+            .map(|message| message.group_day.clone())
+            .collect();
+        assert_eq!(days, [None, Some("Yesterday".into()), None, None]);
     }
 
     #[test]

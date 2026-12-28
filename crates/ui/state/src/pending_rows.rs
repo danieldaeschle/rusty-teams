@@ -42,6 +42,7 @@ pub fn pending_row(
         series: Series::default(),
         time: app_base::format::clock_label(&created_at.with_timezone(&Local)),
         day_header: None,
+        group_day: None,
         blocks: pending_blocks(outgoing),
         mentions_me: false,
         jumbo: (outgoing.replies.is_empty()
