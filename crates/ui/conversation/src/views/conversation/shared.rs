@@ -2446,13 +2446,18 @@ impl ConversationView {
         };
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
-        self.shared.upload_batches += 1;
-        let batch = Some(self.shared.upload_batches);
+        let batch = (paths.len() > 1).then(|| self.next_upload_batch());
         for path in paths {
             self.shared.uploads_running += 1;
             let (folder, engine) = (folder.clone(), engine.clone());
             cx.spawn_in(window, async move |this, cx| {
-                let is_folder = std::fs::symlink_metadata(&path).is_ok_and(|found| found.is_dir());
+                let looked_up = path.clone();
+                let is_folder = cx
+                    .background_executor()
+                    .spawn(async move {
+                        std::fs::symlink_metadata(looked_up).is_ok_and(|found| found.is_dir())
+                    })
+                    .await;
                 if is_folder {
                     Self::upload_folder(&this, engine, demo, folder, path, batch, cx).await;
                     return;
@@ -2498,6 +2503,11 @@ impl ConversationView {
         cx.notify();
     }
 
+    fn next_upload_batch(&mut self) -> u64 {
+        self.shared.upload_batches += 1;
+        self.shared.upload_batches
+    }
+
     /// Counts as one running upload when it starts, and as one more for each of its files.
     async fn upload_folder(
         this: &WeakEntity<Self>,
@@ -2531,11 +2541,14 @@ impl ConversationView {
                 return;
             }
         };
-        this.update(cx, |this, cx| {
+        let Ok(batch) = this.update(cx, |this, cx| {
             this.shared.uploads_running += tree.files.len();
             cx.notify();
-        })
-        .ok();
+            batch.unwrap_or_else(|| this.next_upload_batch())
+        }) else {
+            return;
+        };
+        let batch = Some(batch);
         let mut missing = tree.left_out;
         let mut problem = None;
         let mut targets = HashMap::from([(Vec::new(), root)]);
