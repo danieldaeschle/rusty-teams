@@ -899,6 +899,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.leave_rewrite(window, cx);
         let end = draft.text().len();
         self.input.update(cx, |state, cx| {
             state.set_value(content, window, cx);
@@ -1517,7 +1518,9 @@ impl Composer {
         self.end_edit_tray(false, cx);
         self.editing = None;
         self.importance = (self.draft_before_edit.take())
-            .map_or(MessageImportance::Normal, |(draft, _, _)| draft.importance);
+            .map_or(store::MessageImportance::Normal, |(draft, _, _)| {
+                draft.importance
+            });
         cx.notify();
     }
 

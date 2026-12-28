@@ -8,7 +8,7 @@ macro_rules! symbols {
     };
 }
 
-const SYMBOLS: [(&str, &[u8]); 216] = symbols![
+const SYMBOLS: [(&str, &[u8]); 217] = symbols![
     "account_circle",
     "add",
     "alarm",
@@ -163,6 +163,7 @@ const SYMBOLS: [(&str, &[u8]); 216] = symbols![
     "radio_button_checked",
     "recap",
     "redeem",
+    "redo",
     "refresh",
     "remove",
     "reply",
