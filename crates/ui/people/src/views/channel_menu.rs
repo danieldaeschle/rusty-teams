@@ -36,23 +36,6 @@ pub fn channel_menu(
             }
             MenuEntry::Item(item) => item,
         };
-        if item == ChannelMenuItem::EditChannel
-            && state.read(cx).can_request_channel_layout(channel_id)
-        {
-            let (app, id) = (state.clone(), channel_id.to_owned());
-            popup = popup.item(
-                PopupMenuItem::new(tr("channel_dialog.layout"))
-                    .icon(menu_icon(IconName::Pencil))
-                    .on_click(move |_, window, cx| {
-                        super::channel_admin_dialogs::open_layout_dialog(
-                            app.clone(),
-                            &id,
-                            window,
-                            cx,
-                        )
-                    }),
-            );
-        }
         let (action_state, action_id) = (state.clone(), channel_id.to_owned());
         popup = popup.item(
             PopupMenuItem::new(item.label())

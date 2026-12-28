@@ -15,12 +15,65 @@ const DIALOG_WIDTH: f32 = 480.;
 const FIELD_GAP: f32 = 12.;
 const ERROR_SIZE: f32 = 12.;
 
+#[derive(Clone, Copy)]
+enum LayoutField {
+    Hidden,
+    Loading,
+    Unavailable,
+    Ready { original: bool, selected: bool },
+}
+
+impl LayoutField {
+    fn ready(threaded: bool) -> Self {
+        Self::Ready {
+            original: threaded,
+            selected: threaded,
+        }
+    }
+
+    fn change(self) -> Option<bool> {
+        match self {
+            Self::Ready { original, selected } if original != selected => Some(selected),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct ChannelChanges {
+    name_changed: bool,
+    description: Option<String>,
+    layout: Option<bool>,
+}
+
+impl ChannelChanges {
+    fn new(
+        original_name: &str,
+        name: &str,
+        original_description: &str,
+        description: &str,
+        layout: LayoutField,
+    ) -> Self {
+        Self {
+            name_changed: name != original_name,
+            description: (description != original_description).then(|| description.to_owned()),
+            layout: layout.change(),
+        }
+    }
+
+    fn details_changed(&self) -> bool {
+        self.name_changed || self.description.is_some()
+    }
+}
+
 struct EditChannelForm {
     state: Entity<AppState>,
     channel_id: String,
     name: Entity<InputState>,
     description: Entity<InputState>,
-    description_loaded: bool,
+    original_name: String,
+    original_description: String,
+    layout: LayoutField,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -53,12 +106,38 @@ impl EditChannelForm {
             .ok();
         })
         .detach();
+        let layout = if !state.read(cx).can_request_channel_layout(&channel_id) {
+            LayoutField::Hidden
+        } else if let Some(current) = state.read(cx).editable_channel_layout(&channel_id) {
+            LayoutField::ready(current)
+        } else {
+            let refresh = state.update(cx, |app, cx| app.refresh_channel_layout(&channel_id, cx));
+            cx.spawn_in(window, async move |form, cx| {
+                let refreshed = refresh.await;
+                let _ = form.update_in(cx, |form, window, cx| {
+                    let app = form.state.read(cx);
+                    form.layout = if !app.can_request_channel_layout(&form.channel_id) {
+                        LayoutField::Hidden
+                    } else {
+                        app.editable_channel_layout(&form.channel_id)
+                            .filter(|_| refreshed)
+                            .map_or(LayoutField::Unavailable, LayoutField::ready)
+                    };
+                    window.refresh();
+                    cx.notify();
+                });
+            })
+            .detach();
+            LayoutField::Loading
+        };
         EditChannelForm {
             state,
             channel_id,
             name,
             description,
-            description_loaded: false,
+            original_name: current_name.to_owned(),
+            original_description: String::new(),
+            layout,
             _subscriptions: subscriptions,
         }
     }
@@ -72,11 +151,12 @@ impl EditChannelForm {
         let Some(text) = loaded else {
             return;
         };
-        self.description_loaded = true;
+        self.original_description = text.clone();
         if self.description.read(cx).value().is_empty() {
             self.description
                 .update(cx, |input, cx| input.set_value(text, window, cx));
         }
+        window.refresh();
         cx.notify();
     }
 
@@ -90,23 +170,43 @@ impl EditChannelForm {
         if matches!(event, InputEvent::PressEnter { .. }) && self.submit(cx) {
             window.close_dialog(cx);
         }
+        window.refresh();
         cx.notify();
     }
 
+    fn changes(&self, cx: &App) -> ChannelChanges {
+        ChannelChanges::new(
+            &self.original_name,
+            &self.name.read(cx).value(),
+            &self.original_description,
+            &self.description.read(cx).value(),
+            self.layout,
+        )
+    }
+
     fn can_save(&self, cx: &App) -> bool {
-        can_create_channel(&self.name.read(cx).value())
+        let changes = self.changes(cx);
+        if changes.details_changed() {
+            can_create_channel(&self.name.read(cx).value())
+        } else {
+            changes.layout.is_some()
+        }
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.can_save(cx) {
             return false;
         }
-        let name = self.name.read(cx).value().to_string();
-        let typed = self.description.read(cx).value().to_string();
-        let description = (self.description_loaded || !typed.is_empty()).then_some(typed);
-        let channel_id = self.channel_id.clone();
+        let changes = self.changes(cx);
+        let name = self.name.read(cx).value();
         self.state.update(cx, |state, cx| {
-            state.edit_channel(&channel_id, &name, description.as_deref(), cx)
+            // Never resend channel details for a layout-only edit.
+            if changes.details_changed() {
+                state.edit_channel(&self.channel_id, &name, changes.description.as_deref(), cx);
+            }
+            if let Some(threaded) = changes.layout {
+                state.set_channel_layout(&self.channel_id, threaded, cx);
+            }
         });
         true
     }
@@ -134,110 +234,49 @@ impl Render for EditChannelForm {
                 &tr("channel_dialog.description"),
                 Input::new(&self.description),
             ))
-    }
-}
-
-pub(super) fn open_layout_dialog(
-    state: Entity<AppState>,
-    id: &str,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if !state.read(cx).can_request_channel_layout(id) {
-        return;
-    }
-    let name = state.read(cx).channel_name(id).unwrap_or_default();
-    let id = id.to_owned();
-    let cached = state.read(cx).editable_channel_layout(&id);
-    let draft = cx.new(|_| cached.map(|v| Ok((v, v))));
-    if cached.is_none() {
-        let loading = state.update(cx, |app, cx| app.refresh_channel_layout(&id, cx));
-        let (weak, app, channel) = (draft.downgrade(), state.clone(), id.clone());
-        window
-            .spawn(cx, async move |cx| {
-                let refreshed = loading.await;
-                let _ = cx.update(|window, cx| {
-                    if let Some(draft) = weak.upgrade() {
-                        let value = app
-                            .read(cx)
-                            .editable_channel_layout(&channel)
-                            .filter(|_| refreshed);
-                        draft.update(cx, |d, _| *d = Some(value.map(|v| (v, v)).ok_or(())));
-                        window.refresh();
+            .when(!matches!(self.layout, LayoutField::Hidden), |form| {
+                let mut field = v_flex().gap_2();
+                let message = match self.layout {
+                    LayoutField::Hidden => return form,
+                    LayoutField::Loading => "channel_dialog.layout_loading",
+                    LayoutField::Unavailable => "channel_dialog.layout_unavailable",
+                    LayoutField::Ready { selected, .. } => {
+                        let mut choices = gpui_kit::component::h_flex().gap_2();
+                        for (key, label, value) in [
+                            ("layout-posts", "conversation.tab.posts", false),
+                            ("layout-threads", "conversation.thread_pane.threads", true),
+                        ] {
+                            choices = choices.child(
+                                Button::new(key)
+                                    .flex_1()
+                                    .label(tr(label))
+                                    .when(selected == value, |button| button.primary())
+                                    .on_click(cx.listener(move |form, _, window, cx| {
+                                        if let LayoutField::Ready { selected, .. } =
+                                            &mut form.layout
+                                        {
+                                            *selected = value;
+                                            window.refresh();
+                                            cx.notify();
+                                        }
+                                    })),
+                            );
+                        }
+                        field = field.child(choices);
+                        "channel_dialog.layout_shared"
                     }
-                });
+                };
+                form.child(labeled(
+                    &tr("channel_dialog.layout"),
+                    field.child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(theme::text_muted())
+                            .child(tr(message)),
+                    ),
+                ))
             })
-            .detach();
     }
-    window.open_dialog(cx, move |dialog: Dialog, _, cx| {
-        let Some(Ok((current, selected))) = *draft.read(cx) else {
-            let key = if draft.read(cx).is_none() {
-                "channel_dialog.layout_loading"
-            } else {
-                "channel_dialog.layout_unavailable"
-            };
-            return dialog
-                .title(tr("channel_dialog.layout"))
-                .w(px(DIALOG_WIDTH))
-                .child(v_flex().gap_3().child(name.clone()).child(tr(key)))
-                .footer(
-                    DialogFooter::new().child(
-                        Button::new("layout-close")
-                            .label(tr("common.close"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    ),
-                );
-        };
-        let save_state = state.clone();
-        let save_id = id.clone();
-        let mut choices = gpui_kit::component::h_flex().gap_2();
-        for (key, label, value) in [
-            ("layout-posts", "conversation.tab.posts", false),
-            ("layout-threads", "conversation.thread_pane.threads", true),
-        ] {
-            let draft = draft.clone();
-            choices = choices.child(
-                Button::new(key)
-                    .flex_1()
-                    .label(tr(label))
-                    .when(selected == value, |button| button.primary())
-                    .on_click(move |_, window, cx| {
-                        draft.update(cx, |v, _| *v = Some(Ok((current, value))));
-                        window.refresh();
-                    }),
-            );
-        }
-        dialog
-            .title(tr("channel_dialog.layout"))
-            .w(px(DIALOG_WIDTH))
-            .child(
-                v_flex()
-                    .gap_3()
-                    .child(name.clone())
-                    .child(choices)
-                    .child(tr("channel_dialog.layout_shared")),
-            )
-            .footer(
-                DialogFooter::new()
-                    .child(
-                        Button::new("layout-cancel")
-                            .label(tr("common.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("layout-save")
-                            .primary()
-                            .label(tr("common.save"))
-                            .disabled(selected == current)
-                            .on_click(move |_, window, cx| {
-                                save_state.update(cx, |app, cx| {
-                                    app.set_channel_layout(&save_id, selected, cx)
-                                });
-                                window.close_dialog(cx);
-                            }),
-                    ),
-            )
-    });
 }
 
 pub fn open_edit_channel_dialog(
@@ -336,4 +375,58 @@ pub fn confirm_delete_channel(
             .footer(DialogFooter::new().child(cancel).child(delete))
             .on_ok(|_, _, _| false)
     });
+}
+
+#[cfg(test)]
+mod channel_edit_tests {
+    use super::{ChannelChanges, LayoutField};
+
+    #[test]
+    fn layout_only_never_resends_details() {
+        for original in [true, false] {
+            let layout = LayoutField::Ready {
+                original,
+                selected: !original,
+            };
+            let edits = ChannelChanges::new("Test", "Test", "Note", "Note", layout);
+            assert!(!edits.details_changed());
+            assert_eq!(edits.layout, Some(!original));
+        }
+    }
+
+    #[test]
+    fn restoring_the_selection_or_missing_layout_never_writes_layout() {
+        for layout in [
+            LayoutField::ready(true),
+            LayoutField::ready(false),
+            LayoutField::Hidden,
+            LayoutField::Unavailable,
+            LayoutField::Loading,
+        ] {
+            let edits = ChannelChanges::new("Test", "Test", "Note", "Note", layout);
+            assert!(!edits.details_changed());
+            assert_eq!(edits.layout, None);
+            let cleared = ChannelChanges::new("Test", "Test", "Note", "", layout);
+            assert!(cleared.details_changed());
+            assert_eq!(cleared.description.as_deref(), Some(""));
+            assert_eq!(cleared.layout, None);
+        }
+    }
+
+    #[test]
+    fn renaming_and_switching_does_not_replace_description() {
+        let edits = ChannelChanges::new(
+            "Test",
+            "New",
+            "Note",
+            "Note",
+            LayoutField::Ready {
+                original: false,
+                selected: true,
+            },
+        );
+        assert!(edits.details_changed());
+        assert_eq!(edits.description, None);
+        assert_eq!(edits.layout, Some(true));
+    }
 }
