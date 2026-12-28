@@ -23,6 +23,8 @@ use teams_core::{
 use super::drive_entry::{BADGE_SIZE, entry_badge, modified_text};
 use super::file_badge::file_badge;
 use super::widgets::{icon, menu_icon};
+use app_base::office_files::OfficeFile;
+
 use crate::channel_files::{
     LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedItem,
     grouped_items, size_label, visible_library_indices,
@@ -93,6 +95,8 @@ pub enum SharedCommand {
     CancelBulkDelete(u64),
     Retry,
     ToggleNewFolder,
+    NewDocument(OfficeFile),
+    NewLink,
     UploadFiles,
     UploadFolder,
     OpenSharePoint,
@@ -200,6 +204,41 @@ fn switch(scope: SharedScope, run: &SharedRun) -> Div {
             SharedCommand::Scope(SharedScope::Messages),
             run,
         ))
+}
+
+fn new_button(run: &SharedRun) -> impl IntoElement {
+    let run = run.clone();
+    Button::new("library-new")
+        .ghost()
+        .compact()
+        .icon(IconName::Plus)
+        .label(tr("shared_tab.new_document"))
+        .tab_stop(true)
+        .dropdown_menu(move |popup, _, _| {
+            let item = |label: &str, command| {
+                let run = run.clone();
+                PopupMenuItem::new(tr(label))
+                    .on_click(move |_, window, cx| run(command, window, cx))
+            };
+            popup
+                .item(item(
+                    "shared_tab.upload_folder",
+                    SharedCommand::ToggleNewFolder,
+                ))
+                .item(item(
+                    "shared_tab.new_word",
+                    SharedCommand::NewDocument(OfficeFile::Word),
+                ))
+                .item(item(
+                    "shared_tab.new_excel",
+                    SharedCommand::NewDocument(OfficeFile::Excel),
+                ))
+                .item(item(
+                    "shared_tab.new_powerpoint",
+                    SharedCommand::NewDocument(OfficeFile::PowerPoint),
+                ))
+                .item(item("shared_tab.new_link", SharedCommand::NewLink))
+        })
 }
 
 fn upload_button(run: &SharedRun) -> impl IntoElement {
@@ -1573,15 +1612,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
             .gap(px(4.))
             .items_center()
             .child(crumb_trail(path, run))
-            .when(view.can_write, |bar| {
-                bar.child(tool_button(
-                    "library-new-folder",
-                    tr("shared_tab.new_folder"),
-                    IconName::Plus,
-                    SharedCommand::ToggleNewFolder,
-                    run,
-                ))
-            })
+            .when(view.can_write, |bar| bar.child(new_button(run)))
             .when(view.can_write, |bar| bar.child(upload_button(run)))
             .when_some(view.bulk_delete_operation, |bar, operation| {
                 bar.child(tool_button(
