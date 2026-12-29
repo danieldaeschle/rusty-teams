@@ -1669,9 +1669,14 @@ impl CalendarView {
         // Title and organizer flow as one text; tall blocks wrap it over more lines.
         let lines = (((height - pad_y * 2.) / title_line).floor() as usize).clamp(1, 8);
         let look = event_look(event);
-        // Join on the block whenever a Teams link exists (same as detail dialog).
+        let in_meeting = (event.thread_id.as_deref())
+            .is_some_and(|thread_id| self.state.read(cx).is_in_meeting_of(thread_id));
         // Skip on tiny blocks — the button would crush the title.
-        let can_join = !compact && event.online && !event.cancelled && event.join_url.is_some();
+        let can_join = !compact
+            && event.online
+            && !event.cancelled
+            && event.join_url.is_some()
+            && (join_time_is_now(event, Utc::now()) || in_meeting);
         let open_state = self.calendar.clone();
         let open_event = event.clone();
         let (menu_state, menu_event) = (self.calendar.clone(), event.clone());
@@ -3264,6 +3269,11 @@ impl Render for CalendarView {
                     }),
             )
     }
+}
+
+/// As in Teams from 5 minutes before the start until the end.
+fn join_time_is_now(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
+    event.start - chrono::Duration::minutes(5) < now && now < event.end
 }
 
 #[cfg(test)]

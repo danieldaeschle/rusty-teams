@@ -88,6 +88,7 @@ pub struct EventPeek {
     agenda: Option<(String, Vec<AgendaPart>)>,
     collapsed: Vec<ResponseType>,
     message: Entity<InputState>,
+    focus_handle: FocusHandle,
     /// The people's addresses last asked for, so a notify that changes none of them asks nothing.
     asked_addresses: Vec<String>,
     _observation: Subscription,
@@ -146,6 +147,8 @@ impl EventPeek {
                 cx.notify();
             }
         });
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
         let mut peek = EventPeek {
             state,
             calendar,
@@ -154,6 +157,7 @@ impl EventPeek {
             agenda: None,
             collapsed: Vec::new(),
             message,
+            focus_handle,
             asked_addresses: Vec::new(),
             _observation: observation,
             _calendar_observation: calendar_observation,
@@ -1766,6 +1770,7 @@ impl Render for EventPeek {
                     .text_color(theme::text())
                     .occlude()
                     .overflow_hidden()
+                    .track_focus(&self.focus_handle)
                     .capture_key_down(cx.listener(Self::on_key_down)),
             )
     }

@@ -91,8 +91,8 @@ pub fn mention_rows(
             let actor = entry.actors.first();
             QuickRow {
                 conversation_id: entry.conversation_id.clone(),
-                message_id: Some(entry.message_id.clone()).filter(|id| !id.is_empty()),
-                root_id: None,
+                message_id: Some(entry.source_message_id().to_owned()).filter(|id| !id.is_empty()),
+                root_id: entry.reply_id.is_some().then(|| entry.message_id.clone()),
                 author_id: actor.and_then(|actor| actor.user_id.clone()),
                 author: actor
                     .map(|actor| actor.name.clone())
@@ -1056,6 +1056,13 @@ mod tests {
             .collect();
         assert_eq!(ids, ["m-c", "m-a"]);
         assert_eq!(rows[0].author, "Ada");
+        assert_eq!(rows[0].root_id, None);
+
+        let mut reply = entry("d", Kind::Mention, 4);
+        reply.reply_id = Some("r-d".to_owned());
+        let rows = mention_rows(&[reply], &Sidebar::default(), today, offset);
+        assert_eq!(rows[0].message_id.as_deref(), Some("r-d"));
+        assert_eq!(rows[0].root_id.as_deref(), Some("m-d"));
     }
 
     #[test]

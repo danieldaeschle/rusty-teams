@@ -1216,12 +1216,13 @@ fn action_label(
 }
 
 fn titled(action: &CardAction, text: String, cx: &App) -> AnyElement {
+    let text = text.trim().to_owned();
     match action.icon.as_ref().map(|icon| action_icon_view(icon, cx)) {
         Some(icon) => h_flex()
             .gap(px(ACTION_ICON_GAP))
             .items_center()
             .child(icon)
-            .child(text)
+            .when(!text.is_empty(), |row| row.child(text))
             .into_any_element(),
         None => text.into_any_element(),
     }

@@ -79,6 +79,7 @@ struct MeetingForm {
     end_date: Entity<DatePickerState>,
     /// The date the end was last moved along with.
     followed_date: NaiveDate,
+    followed_start: NaiveTime,
     end: Entity<TimeFieldState>,
     room: Entity<RoomField>,
     details: Entity<TextareaState>,
@@ -165,8 +166,17 @@ impl MeetingForm {
             cx.subscribe(&date, |form: &mut Self, _, _: &DatePickerEvent, cx| {
                 form.check_rooms(cx)
             }),
-            cx.subscribe(&start, |form: &mut Self, _, _: &TimeFieldEvent, cx| {
-                form.check_rooms(cx)
+            cx.subscribe_in(
+                &start,
+                window,
+                |form: &mut Self, _, _: &TimeFieldEvent, window, cx| {
+                    form.move_end_time(window, cx);
+                    form.check_rooms(cx)
+                },
+            ),
+            // The Scheduler sets both times itself, and tells it with a notify only.
+            cx.observe(&start, |form: &mut Self, start, cx| {
+                form.followed_start = start.read(cx).time()
             }),
             cx.subscribe(&end, |form: &mut Self, _, _: &TimeFieldEvent, cx| {
                 form.check_rooms(cx)
@@ -220,6 +230,7 @@ impl MeetingForm {
             start,
             end_date,
             followed_date: start_moment.date(),
+            followed_start: start_moment.time(),
             end,
             room,
             details,
@@ -266,6 +277,24 @@ impl MeetingForm {
         };
         self.end_date
             .update(cx, |field, cx| field.set_date(end_date, window, cx));
+    }
+
+    /// Another start moves the end along, so the meeting keeps its length.
+    fn move_end_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let start = self.start.read(cx).time();
+        let from = std::mem::replace(&mut self.followed_start, start);
+        let Some((new_start, end)) = self.typed_times(cx) else {
+            return;
+        };
+        let length = end - new_start.date().and_time(from);
+        if length < chrono::Duration::zero() {
+            return;
+        }
+        let end = new_start + length;
+        self.end
+            .update(cx, |field, cx| field.set_time(end.time(), window, cx));
+        self.end_date
+            .update(cx, |field, cx| field.set_date(end.date(), window, cx));
     }
 
     /// When the typed times say that the meeting starts and ends, `None` without a date.
@@ -1543,6 +1572,27 @@ mod tests {
         assert!(visual.debug_bounds(SCHEDULER_NEXT_TAG).is_some());
         click(&mut visual, SCHEDULER_TAG);
         assert!(visual.debug_bounds(SCHEDULER_BLOCK_TAG).is_none(), "back");
+    }
+
+    #[gpui_kit::test]
+    fn another_start_keeps_the_length(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        let hour = |hour| chrono::NaiveTime::from_hms_opt(hour, 0, 0).unwrap();
+        visual.update(|window, cx| {
+            form.update(cx, |form, cx| {
+                (form.start).update(cx, |field, cx| field.set_time(hour(11), window, cx));
+                (form.end).update(cx, |field, cx| field.set_time(hour(12), window, cx));
+            })
+        });
+        let start = form.read_with(&visual, |form, _| form.start.clone());
+        visual.update(|window, cx| {
+            start.update(cx, |field, cx| {
+                cx.emit(super::TimeFieldEvent::Change(hour(15)));
+                field.set_time(hour(15), window, cx);
+            })
+        });
+        let end = form.read_with(&visual, |form, cx| form.end.read(cx).time());
+        assert_eq!(end, hour(16));
     }
 
     #[gpui_kit::test]
