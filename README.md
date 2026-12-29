@@ -119,7 +119,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 | Download | `.exe` | `.tar.gz`, AppImage, deb, rpm, Arch package, Flatpak | `.app` |
 | Sign-in | Embedded WebView2 | Your browser, headless | Your browser, headless |
 | Tray | Yes | StatusNotifierItem | Menu bar |
-| Updates | Download in the background, restart when idle | Asks, when installed under `~/.local`. Flatpak does not check | Opens the release page |
+| Updates | Download in the background, restart when idle | Asks, when installed under `~/.local`; other packages (including Flatpak) open the release page | Opens the release page |
 
 <details>
 <summary><b>Sign-in on Linux and macOS</b></summary>
