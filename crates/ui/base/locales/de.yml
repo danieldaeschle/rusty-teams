@@ -632,6 +632,7 @@ app_menu:
 sign_out:
   title: "Abmelden?"
   body: "%{app} startet neu und entfernt dieses Konto von diesem Gerät: die Anmeldung, zwischengespeicherte Chats, Entwürfe und App-Einstellungen. Ihre Chats bleiben in Teams."
+  stays: "Protokolle, Absturzberichte und Anrufberichte bleiben auf diesem Computer, und Ihre anderen Geräte bleiben angemeldet."
   in_call: "Sie sind noch in einem Anruf. Beim Abmelden legen Sie auf."
   other_account: "Wenn Sie sich als %{typed} anmelden, wird %{signed_in} zuerst von diesem Gerät abgemeldet."
   demo: "Abmelden ist im Demomodus nicht verfügbar."

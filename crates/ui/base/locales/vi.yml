@@ -632,6 +632,7 @@ app_menu:
 sign_out:
   title: "Đăng xuất?"
   body: "%{app} sẽ khởi động lại và gỡ tài khoản này khỏi thiết bị: thông tin đăng nhập, cuộc trò chuyện lưu đệm, bản nháp và cài đặt ứng dụng. Các cuộc trò chuyện của bạn vẫn còn trong Teams."
+  stays: "Nhật ký, báo cáo sự cố và báo cáo cuộc gọi vẫn còn trên máy tính này, và các thiết bị khác của bạn vẫn đăng nhập."
   in_call: "Bạn vẫn đang trong cuộc gọi. Đăng xuất sẽ gác máy."
   other_account: "Đăng nhập bằng %{typed} sẽ đăng xuất %{signed_in} khỏi thiết bị này trước."
   demo: "Không đăng xuất được trong chế độ demo."

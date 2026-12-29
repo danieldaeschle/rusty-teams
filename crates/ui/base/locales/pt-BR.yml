@@ -632,6 +632,7 @@ app_menu:
 sign_out:
   title: "Sair?"
   body: "%{app} será reiniciado e removerá esta conta deste dispositivo: o login, chats em cache, rascunhos e configurações do app. Seus chats permanecem no Teams."
+  stays: "Os logs, os relatórios de falhas e os relatórios de chamadas permanecem neste computador, e seus outros dispositivos continuam conectados."
   in_call: "Você ainda está em uma chamada. Sair encerrará a chamada."
   other_account: "Ao entrar como %{typed}, %{signed_in} será desconectado deste dispositivo primeiro."
   demo: "Sair não está disponível no modo de demonstração."

@@ -128,7 +128,11 @@ fn confirm_with(
     }
     let state = crate::loaded_orgs::call_or_shown(cx).unwrap_or_else(|| state.clone());
     let app = [("app", app_base::APP_NAME)];
-    let mut description = tr_with("sign_out.body", &app);
+    let mut description = format!(
+        "{}\n\n{}",
+        tr_with("sign_out.body", &app),
+        tr("sign_out.stays")
+    );
     if let Some(change) = &change {
         let accounts = [
             ("signed_in", change.signed_in.as_str()),

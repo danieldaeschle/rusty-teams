@@ -632,6 +632,7 @@ app_menu:
 sign_out:
   title: "Sign out?"
   body: "%{app} restarts and removes this account from this device: the sign-in, cached chats, drafts and app settings. Your chats stay in Teams."
+  stays: "Logs, crash reports and call reports stay on this computer, and your other devices stay signed in."
   in_call: "You are still in a call. Signing out hangs up."
   other_account: "Signing in as %{typed} signs %{signed_in} out of this device first."
   demo: "Signing out is not available in demo mode."

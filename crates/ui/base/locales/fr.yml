@@ -632,6 +632,7 @@ app_menu:
 sign_out:
   title: "Se déconnecter ?"
   body: "%{app} redémarre et supprime ce compte de cet appareil : la connexion, les conversations en cache, les brouillons et les paramètres de l'application. Vos conversations restent dans Teams."
+  stays: "Les journaux, les rapports de plantage et les rapports d'appel restent sur cet ordinateur, et vos autres appareils restent connectés."
   in_call: "Vous êtes toujours en appel. La déconnexion raccroche."
   other_account: "Si vous vous connectez en tant que %{typed}, %{signed_in} est d'abord déconnecté de cet appareil."
   demo: "La déconnexion n'est pas disponible en mode démo."

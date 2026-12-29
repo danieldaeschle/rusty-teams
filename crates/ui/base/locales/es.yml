@@ -361,6 +361,7 @@ app_menu:
 sign_out:
   title: "¿Cerrar sesión?"
   body: "%{app} se reinicia y elimina esta cuenta de este dispositivo: el inicio de sesión, los chats en caché, los borradores y la configuración de la aplicación. Tus chats permanecen en Teams."
+  stays: "Los registros, los informes de errores y los informes de llamadas permanecen en este equipo, y tus otros dispositivos siguen con la sesión iniciada."
   in_call: "Sigues en una llamada. Al cerrar sesión se colgará."
   other_account: "Al iniciar sesión como %{typed}, primero se cierra la sesión de %{signed_in} en este dispositivo."
   demo: "No se puede cerrar sesión en el modo de demostración."

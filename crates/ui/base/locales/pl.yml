@@ -632,6 +632,7 @@ app_menu:
 sign_out:
   title: "Wylogować się?"
   body: "%{app} uruchomi się ponownie i usunie to konto z tego urządzenia: logowanie, zapisane czaty, wersje robocze i ustawienia aplikacji. Twoje czaty zostają w Teams."
+  stays: "Dzienniki, raporty o awariach i raporty z połączeń zostają na tym komputerze, a inne Twoje urządzenia pozostają zalogowane."
   in_call: "Nadal trwa połączenie. Wylogowanie je zakończy."
   other_account: "Logowanie jako %{typed} najpierw wyloguje konto %{signed_in} z tego urządzenia."
   demo: "Wylogowanie nie jest dostępne w trybie demonstracyjnym."
