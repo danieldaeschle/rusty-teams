@@ -2923,7 +2923,7 @@ channel_dialog:
   layout_private: "Bu kanal özel. Rusty Teams yalnızca standart kanalların düzenini değiştirebilir."
   layout_read_only: "Salt okunur modda düzen değiştirilemez."
   layout_offline: "Düzeni değiştirmek için Teams’e yeniden bağlanın."
-  layout_partial: "Ayrıntılar kaydedildi. Düzen doğrulanamadı."
+  layout_partial: "Ayrıntılar kaydedildi. Düzen doğrulanamadı. Tekrar denemeden önce kanalı yenileyin."
   layout_saving: "Kanal düzeni kaydediliyor…"
   layout_loading: "Kanal düzeni Teams üzerinden kontrol ediliyor…"
   layout_unavailable: "Ekip, standart kanal türü veya düzenleme izinleri doğrulanamadı. Kanalı Teams üzerinden kontrol edip tekrar deneyin."

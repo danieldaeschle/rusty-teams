@@ -1097,7 +1097,7 @@ channel_dialog:
   layout_private: "Dit kanaal is privé. Rusty Teams kan alleen de indeling van standaardkanalen wijzigen."
   layout_read_only: "De indeling is vergrendeld in de alleen-lezenmodus."
   layout_offline: "Maak opnieuw verbinding met Teams om de indeling te wijzigen."
-  layout_partial: "Details opgeslagen. Indeling niet bevestigd."
+  layout_partial: "Details opgeslagen. Indeling niet bevestigd. Vernieuw het kanaal voordat je het opnieuw probeert."
   layout_saving: "Kanaalindeling opslaan…"
   layout_loading: "Kanaalindeling controleren in Teams…"
   layout_unavailable: "Het team, het standaardkanaaltype of de bewerkingsrechten konden niet worden bevestigd. Controleer het kanaal in Teams en probeer het opnieuw."

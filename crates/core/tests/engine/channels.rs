@@ -810,7 +810,7 @@ async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description()
         .unwrap();
 
     engine
-        .edit_channel("19:secret@thread.tacv2", " Renamed ", None)
+        .edit_channel("19:secret@thread.tacv2", Some(" Renamed "), None)
         .await
         .unwrap();
     let calls = source.calls.lock().unwrap().clone();
@@ -824,9 +824,23 @@ async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description()
         .unwrap()
         .unwrap();
     assert_eq!(renamed.name, "Renamed");
+    // A second editor opened before the rename finished and only edited the description.
+    engine
+        .edit_channel("19:secret@thread.tacv2", None, Some("After"))
+        .await
+        .unwrap();
+    assert_eq!(
+        engine
+            .store()
+            .channel("19:secret@thread.tacv2")
+            .unwrap()
+            .unwrap()
+            .name,
+        "Renamed"
+    );
     assert!(
         engine
-            .edit_channel("19:secret@thread.tacv2", "  ", None)
+            .edit_channel("19:secret@thread.tacv2", Some("  "), None)
             .await
             .is_err()
     );

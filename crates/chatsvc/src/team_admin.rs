@@ -36,7 +36,7 @@ pub struct ExistingChannel<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChannelEdit<'a> {
-    pub name: &'a str,
+    pub name: Option<&'a str>,
     pub description: Option<&'a str>,
 }
 
@@ -237,7 +237,10 @@ impl Mailbox<'_> {
 }
 
 pub fn channel_edit_body(edit: ChannelEdit<'_>) -> Value {
-    let mut body = json!({ "displayName": edit.name });
+    let mut body = json!({});
+    if let Some(name) = edit.name {
+        body["displayName"] = json!(name);
+    }
     if let Some(description) = edit.description {
         body["description"] = json!(description);
     }
@@ -1020,13 +1023,26 @@ mod tests {
         substrate_group_id: None,
     };
 
+    #[test]
+    fn channel_edit_description_does_not_resend_the_old_name() {
+        for description in ["New description", ""] {
+            assert_eq!(
+                channel_edit_body(ChannelEdit {
+                    name: None,
+                    description: Some(description)
+                }),
+                json!({"description": description})
+            );
+        }
+    }
+
     #[tokio::test]
     async fn standard_channel_edits_and_deletes_go_to_the_middle_tier() {
         let middle_tier = Recorder::default();
         let provisioning = Recorder::default();
         let admin = TeamAdmin::with_transports(&middle_tier, &provisioning, "emea");
         let edit = ChannelEdit {
-            name: "Renamed",
+            name: Some("Renamed"),
             description: None,
         };
         admin.update_channel(STANDARD, edit, MAILBOX).await.unwrap();
@@ -1058,7 +1074,7 @@ mod tests {
             ..STANDARD
         };
         let edit = ChannelEdit {
-            name: "Renamed",
+            name: Some("Renamed"),
             description: Some("About"),
         };
         admin.update_channel(private, edit, MAILBOX).await.unwrap();

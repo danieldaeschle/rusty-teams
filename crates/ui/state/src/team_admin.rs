@@ -217,7 +217,7 @@ impl AppState {
         &mut self,
         id: &str,
         threaded: bool,
-        details: Option<(String, Option<String>)>,
+        details: Option<(Option<String>, Option<String>)>,
         cx: &mut Context<Self>,
     ) -> bool {
         let failure = app_base::ui_locale::tr("channel_dialog.layout_failed");
@@ -240,7 +240,7 @@ impl AppState {
                 let result = crate::runtime::spawn(async move {
                     if let Some((name, description)) = details {
                         engine
-                            .edit_channel(&target, &name, description.as_deref())
+                            .edit_channel(&target, name.as_deref(), description.as_deref())
                             .await?;
                     }
                     Ok::<_, teams_core::Error>(engine.set_channel_layout(&target, threaded).await)
@@ -288,7 +288,7 @@ impl AppState {
     pub fn edit_channel(
         &mut self,
         channel_id: &str,
-        name: &str,
+        name: Option<&str>,
         description: Option<&str>,
         cx: &mut Context<Self>,
     ) {
@@ -297,14 +297,14 @@ impl AppState {
         };
         let (channel_id, name, description) = (
             channel_id.to_owned(),
-            name.to_owned(),
+            name.map(str::to_owned),
             description.map(str::to_owned),
         );
         self.run_channel_action(
             edit_channel_failure(),
             async move {
                 engine
-                    .edit_channel(&channel_id, &name, description.as_deref())
+                    .edit_channel(&channel_id, name.as_deref(), description.as_deref())
                     .await
             },
             |_, _| {},

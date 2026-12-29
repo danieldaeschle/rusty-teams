@@ -2923,7 +2923,7 @@ channel_dialog:
   layout_private: "Đây là kênh riêng tư. Rusty Teams chỉ đổi bố cục kênh tiêu chuẩn."
   layout_read_only: "Không thể đổi bố cục ở chế độ chỉ đọc."
   layout_offline: "Kết nối lại với Teams để đổi bố cục."
-  layout_partial: "Đã lưu chi tiết. Chưa xác nhận bố cục."
+  layout_partial: "Đã lưu chi tiết. Chưa xác nhận bố cục. Hãy làm mới kênh trước khi thử lại."
   layout_saving: "Đang lưu bố cục kênh…"
   layout_loading: "Đang kiểm tra bố cục kênh trong Teams…"
   layout_unavailable: "Không thể xác minh nhóm, loại kênh tiêu chuẩn hoặc quyền chỉnh sửa. Hãy kiểm tra kênh trong Teams và thử lại."

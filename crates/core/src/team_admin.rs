@@ -142,11 +142,14 @@ impl<R: Remote> SyncEngine<R> {
     pub async fn edit_channel(
         &self,
         channel_id: &str,
-        name: &str,
+        name: Option<&str>,
         description: Option<&str>,
     ) -> Result<()> {
-        let name = name.trim();
-        if name.is_empty() {
+        let name = name.map(str::trim);
+        if name.is_none() && description.is_none() {
+            return Err(Error::Unsupported("empty channel edit"));
+        }
+        if name == Some("") {
             return Err(Error::Unsupported("a channel needs a name"));
         }
         let address = self.existing_channel(channel_id)?;
@@ -165,7 +168,9 @@ impl<R: Remote> SyncEngine<R> {
                 },
             )
             .await?;
-        self.store.rename_channel(channel_id, name)?;
+        if let Some(name) = name {
+            self.store.rename_channel(channel_id, name)?;
+        }
         let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(())
     }

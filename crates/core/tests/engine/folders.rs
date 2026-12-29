@@ -421,7 +421,7 @@ impl FolderSource for FakeFolders {
                 channel.team_thread_id,
                 channel.channel_id,
                 channel.substrate_group_id,
-                edit.name,
+                edit.name.unwrap_or_default(),
                 edit.description
             ));
             Ok(())

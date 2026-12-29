@@ -125,6 +125,11 @@ impl EditChannelForm {
                     return;
                 }
                 // Re-read the confirmed layout without replacing text typed while waiting.
+                if matches!(form.layout, LayoutField::Saving)
+                    && let Ok(Some(channel)) = app.store.channel(&form.channel_id)
+                {
+                    form.confirm_name(channel.name, window, cx);
+                }
                 form.layout = LayoutField::for_channel(app, &form.channel_id);
                 window.refresh();
                 cx.notify();
@@ -169,6 +174,14 @@ impl EditChannelForm {
             layout,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn confirm_name(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.name.read(cx).value().as_str() == self.original_name && name != self.original_name {
+            self.name
+                .update(cx, |input, cx| input.set_value(name.clone(), window, cx));
+        }
+        self.original_name = name;
     }
 
     fn fill_description(
@@ -335,16 +348,23 @@ impl EditChannelForm {
             return false;
         }
         let changes = self.changes(cx);
-        let name = self.name.read(cx).value();
+        let name = changes
+            .name_changed
+            .then(|| self.name.read(cx).value().to_string());
         self.state.update(cx, |state, cx| {
             // Never resend channel details for a layout-only edit.
             if let Some(threaded) = changes.layout {
                 let details = changes
                     .details_changed()
-                    .then(|| (name.to_string(), changes.description));
+                    .then_some((name, changes.description));
                 return state.set_channel_layout(&self.channel_id, threaded, details, cx);
             } else if changes.details_changed() {
-                state.edit_channel(&self.channel_id, &name, changes.description.as_deref(), cx);
+                state.edit_channel(
+                    &self.channel_id,
+                    name.as_deref(),
+                    changes.description.as_deref(),
+                    cx,
+                );
             }
             true
         })
@@ -643,6 +663,26 @@ mod channel_edit_tests {
             form.update(cx, |form, cx| {
                 check(form, window, cx);
             });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn channel_edit_after_delayed_rename_preserves_user_input(cx: &mut gpui_kit::TestAppContext) {
+        with_editor(cx, |form, window, cx| {
+            form.layout = LayoutField::Saving;
+            form.description
+                .update(cx, |input, cx| input.set_value("Draft", window, cx));
+            assert!(!form.submit(cx));
+            form.confirm_name("Confirmed".into(), window, cx);
+            form.layout = LayoutField::ready(true);
+            assert_eq!(form.name.read(cx).value().as_str(), "Confirmed");
+            assert!(!form.changes(cx).name_changed);
+            assert_eq!(form.changes(cx).description.as_deref(), Some("Draft"));
+            form.name
+                .update(cx, |input, cx| input.set_value("My edit", window, cx));
+            form.confirm_name("Another rename".into(), window, cx);
+            assert_eq!(form.name.read(cx).value().as_str(), "My edit");
+            assert!(form.changes(cx).name_changed);
         });
     }
 

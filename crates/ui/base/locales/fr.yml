@@ -2923,7 +2923,7 @@ channel_dialog:
   layout_private: "Ce canal est privé. Seuls les canaux standard permettent de changer de disposition dans Rusty Teams."
   layout_read_only: "Disposition verrouillée en lecture seule."
   layout_offline: "Reconnectez-vous à Teams pour modifier la disposition."
-  layout_partial: "Détails enregistrés. La disposition n’a pas été confirmée."
+  layout_partial: "Détails enregistrés. La disposition n’a pas été confirmée. Actualisez le canal avant de réessayer."
   layout_saving: "Enregistrement de la disposition du canal…"
   layout_loading: "Vérification de la disposition du canal dans Teams…"
   layout_unavailable: "Impossible de vérifier l’équipe, le type de canal standard ou les droits de modification. Vérifiez le canal dans Teams et réessayez."
