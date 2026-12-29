@@ -3128,10 +3128,11 @@ forward:
   attachment: Ek
   message_placeholder: Bir ileti ekleyin (isteğe bağlı)
   not_connected: Bağlı değil
+  people_placeholder: "Kişi, grup veya kanal adını yazın"
   read_only: "Salt okunur mod: ileti iletilmedi"
-  search_placeholder: Sohbetlerde ve kanallarda ara
   subtitle: "Bir iletiyi istediğiniz sohbete veya kanala iletebilirsiniz."
   title: "Bu iletiyi iletin"
+  to_group_chat: "İleti bir grup sohbetine iletilir"
   to: "Alıcı: %{title}"
 group_name:
   button_tooltip: "Grup sohbetini adlandır"

@@ -3128,10 +3128,11 @@ forward:
   attachment: "附件"
   message_placeholder: "添加邮件(可选)"
   not_connected: "未连接"
+  people_placeholder: "键入人员、组或频道的名称"
   read_only: "当前为只读模式，未转发消息"
-  search_placeholder: "搜索聊天和频道"
   subtitle: "可以转发到任何聊天或频道。"
   title: "转发此消息"
+  to_group_chat: "消息将转发到群组聊天"
   to: "转发到：%{title}"
 group_name:
   button_tooltip: "命名多人会话"

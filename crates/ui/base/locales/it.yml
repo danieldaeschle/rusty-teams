@@ -3128,10 +3128,11 @@ forward:
   attachment: Allegato
   message_placeholder: Aggiungi un messaggio (facoltativo)
   not_connected: Non connesso
+  people_placeholder: "Digita il nome di una persona, gruppo o canale"
   read_only: "Modalità di sola lettura: messaggio non inoltrato"
-  search_placeholder: Cerca chat e canali
   subtitle: Puoi inoltrare a qualsiasi chat o canale.
   title: Inoltra questo messaggio
+  to_group_chat: "Il messaggio verrà inoltrato a una chat di gruppo"
   to: "A: %{title}"
 group_name:
   button_tooltip: "Nome chat di gruppo"

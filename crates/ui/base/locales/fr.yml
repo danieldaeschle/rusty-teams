@@ -3128,10 +3128,11 @@ forward:
   attachment: "Pièce jointe"
   message_placeholder: "Ajoutez un message (facultatif)"
   not_connected: "Non connecté"
+  people_placeholder: "Entrez le nom d'une personne, d'un groupe ou d'un canal"
   read_only: "Mode lecture seule : message non transféré"
-  search_placeholder: "Rechercher des conversations et des canaux"
   subtitle: "Vous pouvez transférer vers n’importe quelle conversation ou canal."
   title: "Transférer ce message"
+  to_group_chat: "Le message sera transféré à une conversation de groupe"
   to: "À : %{title}"
 group_name:
   button_tooltip: "Intituler la conversation de groupe"

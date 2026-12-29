@@ -3128,10 +3128,11 @@ forward:
   attachment: "Príloha"
   message_placeholder: "Pridajte správu (voliteľné)"
   not_connected: "Nepripojené"
+  people_placeholder: "Zadajte meno osoby, skupiny alebo kanála"
   read_only: "Režim iba na čítanie: správa nebola preposlaná"
-  search_placeholder: "Hľadať chaty a kanály"
   subtitle: "Môžete ich preposlať na ľubovoľnú konverzáciu alebo kanál."
   title: "Preposlať túto správu"
+  to_group_chat: "Správa sa prepošle do skupinového chatu"
   to: "Komu: %{title}"
 group_name:
   button_tooltip: "Pomenovať skupinový chat"

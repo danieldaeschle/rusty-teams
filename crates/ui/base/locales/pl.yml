@@ -3128,10 +3128,11 @@ forward:
   attachment: "Załącznik"
   message_placeholder: "Dodaj wiadomość (opcjonalnie)"
   not_connected: "Brak połączenia"
+  people_placeholder: "Wpisz nazwę osoby, grupy lub kanału"
   read_only: "Tryb tylko do odczytu: wiadomość nie została przesłana dalej"
-  search_placeholder: "Szukaj czatów i kanałów"
   subtitle: "Możesz przesłać to dalej do dowolnego czatu lub kanału."
   title: "Prześlij tę wiadomość dalej"
+  to_group_chat: "Wiadomość zostanie przekazana do czatu grupowego"
   to: "Do: %{title}"
 group_name:
   button_tooltip: "Nazwij czat grupowy"

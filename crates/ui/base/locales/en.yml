@@ -3128,10 +3128,11 @@ forward:
   attachment: "Attachment"
   message_placeholder: "Add a message (optional)"
   not_connected: "Not connected"
+  people_placeholder: "Type the name of a person, group, or channel"
   read_only: "Read-only mode: message not forwarded"
-  search_placeholder: "Search chats and channels"
   subtitle: "You can forward to any chat or channel."
   title: "Forward this message"
+  to_group_chat: "Message will be forwarded to a group chat"
   to: "To: %{title}"
 group_name:
   button_tooltip: "Name group chat"

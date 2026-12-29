@@ -3128,10 +3128,11 @@ forward:
   attachment: "Anexo"
   message_placeholder: "Adicionar uma mensagem (opcional)"
   not_connected: "Não conectado"
+  people_placeholder: "Digite o nome de uma pessoa, grupo ou canal"
   read_only: "Modo somente leitura: mensagem não encaminhada"
-  search_placeholder: "Pesquisar chats e canais"
   subtitle: "Você pode encaminhar para qualquer chat ou canal."
   title: "Encaminhar esta mensagem"
+  to_group_chat: "A mensagem será encaminhada para um chat em grupo"
   to: "Para: %{title}"
 group_name:
   button_tooltip: "Nomear chat em grupo"

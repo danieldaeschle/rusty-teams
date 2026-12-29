@@ -3128,10 +3128,11 @@ forward:
   attachment: "Anlage"
   message_placeholder: "Nachricht hinzufügen (optional)"
   not_connected: "Nicht verbunden"
+  people_placeholder: "Namen einer Person, Gruppe oder eines Kanals eingeben"
   read_only: "Schreibgeschützter Modus: Nachricht nicht weitergeleitet"
-  search_placeholder: "Chats und Kanäle suchen"
   subtitle: "Sie können an einen beliebigen Chat oder Kanal weiterleiten."
   title: "Diese Nachricht weiterleiten"
+  to_group_chat: "Die Nachricht wird an einen Gruppenchat weitergeleitet"
   to: "An: %{title}"
 group_name:
   button_tooltip: "Gruppen-Chat benennen"

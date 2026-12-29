@@ -3128,10 +3128,11 @@ forward:
   attachment: "مرفق"
   message_placeholder: "أضف رسالة (اختياري)"
   not_connected: "غير متصل"
+  people_placeholder: "اكتب اسم شخص أو مجموعة أو قناة"
   read_only: "وضع القراءة فقط: لم يتم إعادة توجيه الرسالة"
-  search_placeholder: "ابحث في الدردشات والقنوات"
   subtitle: "يمكنك إعادة التوجيه إلى أي دردشة أو قناة."
   title: "إعادة توجيه هذه الرسالة"
+  to_group_chat: "ستتم إعادة توجيه الرسالة إلى دردشة جماعية"
   to: "إلى: %{title}"
 group_name:
   button_tooltip: "تسمية الدردشة الجماعية"

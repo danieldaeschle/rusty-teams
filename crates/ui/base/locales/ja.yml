@@ -2754,10 +2754,11 @@ forward:
   attachment: "添付ファイル"
   message_placeholder: "メッセージを追加してください (オプション)"
   not_connected: "接続されていません"
+  people_placeholder: "ユーザー、グループ、またはチャネルの名前を入力"
   read_only: "読み取り専用モード: メッセージは転送されていません"
-  search_placeholder: "チャットとチャネルを検索"
   subtitle: "任意のチャットまたはチャネルに転送できます。"
   title: "このメッセージを転送する"
+  to_group_chat: "メッセージはグループ チャットに転送されます"
   to: "宛先: %{title}"
 group_name:
   button_tooltip: "グループチャットに名前を付ける"

@@ -3128,10 +3128,11 @@ forward:
   attachment: "附件"
   message_placeholder: "新增訊息 (選用)"
   not_connected: "未連線"
+  people_placeholder: "輸入人員、群組或頻道的名稱"
   read_only: "唯讀模式：未轉寄訊息"
-  search_placeholder: "搜尋聊天與頻道"
   subtitle: "您可以轉寄至任何聊天或頻道。"
   title: "轉寄此郵件"
+  to_group_chat: "會將訊息轉送到群組聊天"
   to: "收件者：%{title}"
 group_name:
   button_tooltip: "命名群組聊天"

@@ -3128,10 +3128,11 @@ forward:
   attachment: "Tệp đính kèm"
   message_placeholder: "Thêm tin nhắn (tùy chọn)"
   not_connected: "Chưa kết nối"
+  people_placeholder: "Nhập tên người, nhóm hoặc kênh"
   read_only: "Chế độ chỉ đọc: tin nhắn chưa được chuyển tiếp"
-  search_placeholder: "Tìm cuộc trò chuyện và kênh"
   subtitle: "Bạn có thể chuyển tiếp tới bất kỳ Cuộc trò chuyện hoặc Kênh nào."
   title: "Chuyển tiếp thư này"
+  to_group_chat: "Tin nhắn sẽ được chuyển tiếp đến cuộc trò chuyện nhóm"
   to: "Đến: %{title}"
 group_name:
   button_tooltip: "Đặt tên cuộc trò chuyện nhóm"
