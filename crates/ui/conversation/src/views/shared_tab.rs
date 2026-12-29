@@ -91,8 +91,6 @@ pub enum SharedCommand {
     SelectAllFiles(bool, u64),
     ClearSelection(u64),
     DownloadSelectedArchive(u64),
-    ConfirmSelectedArchive(u64),
-    CancelSelectedArchive(u64),
     CopySelectedLinks(u64),
     DownloadSelected(u64),
     MoveSelected(u64),
@@ -125,6 +123,7 @@ pub struct LibraryView<'a> {
     pub selected: &'a BTreeSet<usize>,
     pub can_download_selected: bool,
     pub selected_archive_available: bool,
+    pub preparing_selected_archive: bool,
     pub can_download_selected_archive: bool,
     pub folder_archive_available: bool,
     pub can_move_selected: bool,
@@ -537,99 +536,6 @@ fn library_row_menu(
         popup
     };
     popup
-}
-
-#[derive(Clone, Copy)]
-pub enum SelectedArchiveView {
-    Preparing,
-    Ready { files: usize, bytes: u64 },
-    ChoosingDestination,
-}
-
-/// Only a current explicit selection can confirm this immutable observed plan.
-/// No file bytes or destination selection until the caller accepts it.
-pub fn render_selected_archive(
-    request: u64,
-    demo: bool,
-    names: &[&str],
-    state: SelectedArchiveView,
-    run: &SharedRun,
-) -> AnyElement {
-    let cancel = run.clone();
-    let confirm = run.clone();
-    let ready = matches!(state, SelectedArchiveView::Ready { .. });
-    let count = names.len().to_string();
-    let detail = match state {
-        SelectedArchiveView::Preparing => tr("shared_tab.selected_archive_preparing"),
-        SelectedArchiveView::ChoosingDestination => tr("shared_tab.selected_archive_choosing"),
-        SelectedArchiveView::Ready { files, bytes } => tr_with(
-            "shared_tab.selected_archive_observed",
-            &[
-                ("count", &count),
-                ("files", &files.to_string()),
-                ("size", &app_base::format::file_size_label(bytes)),
-            ],
-        ),
-    };
-    v_flex()
-        .id("selected-archive-panel")
-        .size_full()
-        .p(px(SIDE_PADDING))
-        .gap(px(10.))
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .flex_1()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr("shared_tab.selected_archive_download")),
-                )
-                .when(demo, |row| row.child(tr("title_bar.demo")))
-                .child(
-                    Button::new("selected-archive-cancel")
-                        .ghost()
-                        .compact()
-                        .label(tr("common.cancel"))
-                        .tab_stop(true)
-                        .on_click(move |_, window, cx| {
-                            cancel(SharedCommand::CancelSelectedArchive(request), window, cx)
-                        }),
-                ),
-        )
-        .child(div().text_size(theme::text_label()).child(detail))
-        .child(
-            div()
-                .text_color(theme::text_muted())
-                .text_size(theme::text_small())
-                .child(tr("shared_tab.selected_archive_limits")),
-        )
-        .child(
-            v_flex()
-                .id("selected-archive-roots")
-                .w_full()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scrollbar()
-                .gap(px(4.))
-                .children(
-                    names
-                        .iter()
-                        .map(|name| div().truncate().child((*name).to_owned())),
-                ),
-        )
-        .child(
-            Button::new("selected-archive-confirm")
-                .label(tr("shared_tab.selected_archive_confirm"))
-                .disabled(!ready)
-                .tab_stop(true)
-                .on_click(move |_, window, cx| {
-                    confirm(SharedCommand::ConfirmSelectedArchive(request), window, cx)
-                }),
-        )
-        .into_any_element()
 }
 
 pub enum AccessOverviewView<'a> {
@@ -1655,13 +1561,19 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         .ghost()
                         .compact()
                         .icon(IconName::Download)
-                        .label(tr("shared_tab.selected_archive_download"))
+                        .label(tr(if view.preparing_selected_archive {
+                            "shared_tab.selected_archive_preparing"
+                        } else {
+                            "shared_tab.selected_archive_download"
+                        }))
                         .tooltip(if view.can_download_selected_archive {
                             tr("shared_tab.selected_archive_hint")
                         } else {
                             tr("shared_tab.selected_archive_unavailable")
                         })
-                        .disabled(!view.can_download_selected_archive)
+                        .disabled(
+                            view.preparing_selected_archive || !view.can_download_selected_archive,
+                        )
                         .tab_stop(true)
                         .on_click(move |_, window, cx| {
                             download(
@@ -2352,82 +2264,6 @@ mod tests {
     #[gpui_kit::test]
     fn selected_archive_folder_checkbox_keyboard_does_not_open_row(cx: &mut TestAppContext) {
         selected_folder_checkbox(cx, true);
-    }
-
-    struct SelectedArchivePanelHarness {
-        commands: Rc<RefCell<Vec<SharedCommand>>>,
-        ready: bool,
-    }
-
-    impl Render for SelectedArchivePanelHarness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let commands = self.commands.clone();
-            let run: SharedRun = Rc::new(move |command, _, _| commands.borrow_mut().push(command));
-            let view = if self.ready {
-                super::SelectedArchiveView::Ready {
-                    files: 3,
-                    bytes: 1024,
-                }
-            } else {
-                super::SelectedArchiveView::Preparing
-            };
-            div()
-                .size_full()
-                .tab_group()
-                .child(super::render_selected_archive(
-                    17,
-                    true,
-                    &["Folder", "File"],
-                    view,
-                    &run,
-                ))
-        }
-    }
-
-    fn selected_archive_panel_keyboard(
-        cx: &mut TestAppContext,
-        ready: bool,
-        expected: SharedCommand,
-    ) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            crate::theme::apply(cx);
-        });
-        let commands = Rc::new(RefCell::new(Vec::new()));
-        let (_, cx) = cx.add_window_view({
-            let commands = commands.clone();
-            move |_, _| SelectedArchivePanelHarness { commands, ready }
-        });
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.focus_next(cx);
-            if ready {
-                window.focus_next(cx);
-            }
-            assert!(window.focused(cx).is_some());
-            window.draw(cx).clear(cx);
-        });
-        let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
-        cx.simulate_event(gpui_kit::KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        });
-        cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
-        cx.run_until_parked();
-        assert_eq!(&*commands.borrow(), &[expected]);
-    }
-
-    #[gpui_kit::test]
-    fn selected_archive_preparing_panel_cancel_is_keyboard_reachable(cx: &mut TestAppContext) {
-        selected_archive_panel_keyboard(cx, false, SharedCommand::CancelSelectedArchive(17));
-    }
-
-    #[gpui_kit::test]
-    fn selected_archive_ready_panel_explicit_confirm_is_keyboard_reachable(
-        cx: &mut TestAppContext,
-    ) {
-        selected_archive_panel_keyboard(cx, true, SharedCommand::ConfirmSelectedArchive(17));
     }
 
     #[gpui_kit::test]
