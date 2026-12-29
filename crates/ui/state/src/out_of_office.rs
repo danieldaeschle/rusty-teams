@@ -615,11 +615,7 @@ pub(crate) fn effective_presence(
     } else {
         raw_kind
     };
-    let kind = if own_status.out_of_office {
-        base.with_out_of_office()
-    } else {
-        base
-    };
+    let kind = base.with_out_of_office(own_status.out_of_office);
     (kind, activity)
 }
 
@@ -971,7 +967,7 @@ impl AppState {
         };
         let current = self.directory.presence_of(&me.user_id).kind();
         let target = if self.own_status.out_of_office {
-            current.with_out_of_office()
+            current.with_out_of_office(true)
         } else if current.is_out_of_office() {
             current
                 .without_out_of_office()

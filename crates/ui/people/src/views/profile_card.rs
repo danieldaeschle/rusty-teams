@@ -282,11 +282,7 @@ impl ProfileCard {
                 let out_of_office = profile
                     .and_then(|profile| profile.out_of_office.as_deref())
                     .is_some();
-                Presence::Live(if out_of_office {
-                    kind.with_out_of_office()
-                } else {
-                    kind
-                })
+                Presence::Live(kind.with_out_of_office(out_of_office))
             }
             _ => directory,
         }

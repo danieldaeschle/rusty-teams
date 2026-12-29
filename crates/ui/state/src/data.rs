@@ -102,8 +102,9 @@ impl PresenceKind {
 
     /// Teams shows the live availability next to the out-of-office marker while the person is
     /// active. Away and offline keep the plain purple out-of-office status.
-    pub fn with_out_of_office(self) -> PresenceKind {
+    pub fn with_out_of_office(self, out_of_office: bool) -> PresenceKind {
         match self {
+            kind if !out_of_office => kind,
             PresenceKind::Available | PresenceKind::AvailableOutOfOffice => {
                 PresenceKind::AvailableOutOfOffice
             }
@@ -1208,11 +1209,7 @@ pub fn shown_presence(
 ) -> PresenceKind {
     let kind = presence_kind_of(availability);
     let out_of_office = out_of_office || activity == Some(Activity::OutOfOffice);
-    if out_of_office {
-        kind.with_out_of_office()
-    } else {
-        kind
-    }
+    kind.with_out_of_office(out_of_office)
 }
 
 pub fn activity_label(activity: Activity) -> String {
