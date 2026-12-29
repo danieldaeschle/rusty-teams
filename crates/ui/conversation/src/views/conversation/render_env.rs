@@ -597,7 +597,13 @@ impl RenderEnv {
         let share = recording
             .and_then(|recording| recording.url.clone())
             .map(|url| {
-                boxed(move |cx| cx.write_to_clipboard(ClipboardItem::new_string(url.clone())))
+                let app = self.app.clone();
+                boxed(move |cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                    app.update(cx, |state, cx| {
+                        state.raise_notice(crate::i18n::tr("shell.link_copied"), None, cx)
+                    });
+                })
             });
         let directory = &self.app.read(cx).directory;
         let me = directory.me.as_ref().map(|me| me.user_id.clone());
