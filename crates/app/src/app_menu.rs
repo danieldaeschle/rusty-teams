@@ -31,7 +31,6 @@ use crate::views::actions::{COMPOSER_KEY_CONTEXT, PastePlainText};
 use crate::views::shortcuts::{OpenSettings, ZoomIn, ZoomOut, ZoomReset};
 
 /// "Rusty Teams Help" opens the project README.
-const HELP_URL: &str = "https://github.com/danieldaeschle/rusty-teams#readme";
 
 actions!(
     app_menu,
@@ -217,7 +216,7 @@ fn open_help(cx: &mut App) {
         return;
     };
     let store = state.read(cx).store.clone();
-    crate::external_browser::open_url(cx, &store, HELP_URL);
+    crate::external_browser::open_url(cx, &store, &app_base::repository::repository_url("#readme"));
 }
 
 /// Same as "Create support bundle" in Settings > Help: write it and show it in Finder.

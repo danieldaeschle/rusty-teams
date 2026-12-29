@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
@@ -11,6 +12,7 @@ use store::ChannelTabRecord;
 use teams_core::channel_tab_link;
 
 use crate::theme;
+use crate::widgets::{icon, menu_icon};
 use app_base::ui_locale::tr;
 
 const TAB_GAP: f32 = 4.;
@@ -18,11 +20,12 @@ const TAB_PADDING: f32 = 10.;
 const TAB_TEXT_SIZE: f32 = 14.;
 const INDICATOR_HEIGHT: f32 = 3.;
 const CHAR_WIDTH: f32 = 7.5;
-const ARROW_WIDTH: f32 = 14.;
+const LINK_ICON_SIZE: f32 = 13.;
+/// The icon with the gap before it.
+const LINK_ICON_WIDTH: f32 = LINK_ICON_SIZE + 5.;
 const OVERFLOW_WIDTH: f32 = 44.;
 /// What added tabs need at least: the "+N" button they fold into.
 pub const FOLDED_TABS_WIDTH: f32 = TAB_GAP + OVERFLOW_WIDTH;
-const EXTERNAL_ARROW: &str = "\u{2197}";
 pub const TITLE_TEXT_SIZE: f32 = 15.;
 pub const HEADER_TITLE_MAX_WIDTH: f32 = 240.;
 
@@ -65,7 +68,7 @@ pub fn fallback_tab_link(tab: &ChannelTabRecord, channel_id: &str) -> String {
 fn label_width(label: &str, external: bool) -> f32 {
     label.chars().count() as f32 * CHAR_WIDTH
         + 2. * TAB_PADDING
-        + if external { ARROW_WIDTH } else { 0. }
+        + if external { LINK_ICON_WIDTH } else { 0. }
 }
 
 /// `built_in` are the labels of the tabs that always show.
@@ -115,7 +118,7 @@ pub fn tab_label(
         .h_full()
         .flex_none()
         .items_center()
-        .gap(px(4.))
+        .gap(px(5.))
         .px(px(TAB_PADDING))
         .cursor_pointer()
         .text_size(px(TAB_TEXT_SIZE))
@@ -129,7 +132,11 @@ pub fn tab_label(
         .on_click(move |_, window, cx| on_click(window, cx))
         .child(text.to_owned())
         .when(external, |tab| {
-            tab.child(div().text_color(theme::text_faint()).child(EXTERNAL_ARROW))
+            tab.child(icon(
+                IconName::ExternalLink,
+                LINK_ICON_SIZE,
+                theme::text_faint(),
+            ))
         })
         .when(active, |tab| tab.child(indicator()))
 }
@@ -160,7 +167,8 @@ fn overflow_button(hidden: &[(usize, String)], actions: &TabBarActions) -> impl 
             entries.iter().fold(menu, |menu, (index, name)| {
                 let (open, index) = (open.clone(), *index);
                 menu.item(
-                    PopupMenuItem::new(format!("{name} {EXTERNAL_ARROW}"))
+                    PopupMenuItem::new(name.clone())
+                        .icon(menu_icon(IconName::ExternalLink))
                         .on_click(move |_, window, cx| open(index, window, cx)),
                 )
             })
