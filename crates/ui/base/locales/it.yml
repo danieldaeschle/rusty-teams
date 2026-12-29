@@ -3352,13 +3352,31 @@ recap:
   shared: "Il riepilogo è stato condiviso"
   share_link_only: "Solo gli utenti con accesso esistente possono visualizzare il riepilogo. Gli altri devono richiedere l'accesso."
   attendance: Partecipazione
+  attendance_report: "Report sulla presenza"
+  download_attendance: "Scarica il report sulle presenze"
+  participants: "Partecipanti"
+  meeting_duration: "Durata della riunione"
+  average_attendance: "Tempo medio di partecipazione"
+  role: "Ruolo"
+  role_organizer: "Organizzatore"
+  role_presenter: "Relatore"
+  role_attendee: "Partecipante"
+  first_join: "Primo accesso"
+  last_leave: "Ultima uscita"
+  report_summary: "Riepilogo"
+  report_title: "Titolo riunione"
+  report_start: "Ora di inizio"
+  report_end: "Ora di fine"
+  report_in_meeting: "Durata in riunione"
+  report_email: "E-mail"
+  report_activities: "Attività di riunione"
+  report_join: "Ora di partecipazione"
+  report_leave: "Ora di uscita"
   audio_only: Solo audio
   download_docx: Scarica .docx
   download_vtt: Scarica .vtt
   duration: Durata
   files: File
-  joined: Entrata
-  left: Uscita
   loading_attendance: Caricamento partecipazione...
   loading_recording: Caricamento registrazione...
   loading_transcript: Caricamento trascrizione...

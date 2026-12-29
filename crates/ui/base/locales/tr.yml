@@ -3352,13 +3352,31 @@ recap:
   shared: "Özet paylaşıldı"
   share_link_only: "Yalnızca mevcut erişime sahip kişiler özeti görüntüleyebilir. Diğerleri erişim istemelidir."
   attendance: Katılım
+  attendance_report: "Katılım raporu"
+  download_attendance: "Katılım raporunu indir"
+  participants: "Katılımcılar"
+  meeting_duration: "Toplantı süresi"
+  average_attendance: "Ortalama katılım süresi"
+  role: "Rol"
+  role_organizer: "Düzenleyici"
+  role_presenter: "Sunucu"
+  role_attendee: "Katılımcı"
+  first_join: "İlk katılma"
+  last_leave: "Son ayrılma"
+  report_summary: "Özet"
+  report_title: "Toplantı başlığı"
+  report_start: "Başlangıç saati"
+  report_end: "Bitiş saati"
+  report_in_meeting: "Toplantı süresi"
+  report_email: "E-posta"
+  report_activities: "Toplantı İçi Etkinlikler"
+  report_join: "Katılma zamanı"
+  report_leave: "Ayrılma zamanı"
   audio_only: Yalnızca ses
   download_docx: .docx indir
   download_vtt: .vtt indir
   duration: Süre
   files: Dosyalar
-  joined: Katıldı
-  left: Ayrıldı
   loading_attendance: Katılım yükleniyor ..
   loading_recording: Kayıt yükleniyor ..
   loading_transcript: Döküm yükleniyor ..

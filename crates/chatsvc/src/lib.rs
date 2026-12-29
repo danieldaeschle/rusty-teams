@@ -169,8 +169,8 @@ pub use realtime::{
     TrouterEndpoint, TypingEvent,
 };
 pub use recap::{
-    Attendance, AttendanceRecord, Occurrence, Recap, RecordingDetails, TranscriptFormat,
-    days_until_expiry,
+    Attendance, AttendanceRecord, AttendanceReport, AttendanceVisit, Occurrence, Recap,
+    RecordingDetails, TranscriptFormat, days_until_expiry,
 };
 pub use receipts::{MemberHorizon, Receipts};
 pub use recording_policy::{RecordingPolicy, parse_recording_policy};
