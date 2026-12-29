@@ -568,10 +568,11 @@ impl<T: CardTransport> Calendar<T> {
         );
         let body = serde_json::json!({"userPropertiesSettings": true});
         let request = with_headers(Request::with_body(Method::Post, url, body));
-        let on_premises = matches!(
-            self.transport.send(request, spaces_scope()).await,
-            Ok(answer) if answer.is_success() && is_on_premises(&answer.body)
-        );
+        let on_premises = self
+            .transport
+            .send(request, spaces_scope())
+            .await
+            .is_ok_and(|answer| is_on_premises(&answer.body));
         AtomicBool::new(on_premises)
     }
 }
