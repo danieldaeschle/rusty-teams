@@ -1283,6 +1283,11 @@ impl Composer {
         cx.notify();
     }
 
+    /// Whether a list of commands, people or emoji lies over the messages.
+    pub fn shows_list(&self) -> bool {
+        self.slash_popup.is_some() || self.emoji_popup.is_some() || self.popup.is_some()
+    }
+
     fn popup_is_open(&self) -> bool {
         self.slash_popup
             .as_ref()
