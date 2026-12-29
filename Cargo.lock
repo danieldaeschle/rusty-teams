@@ -697,6 +697,7 @@ dependencies = [
  "chatsvc",
  "chrono",
  "directories",
+ "futures-channel",
  "gpui-kit",
  "log",
  "mcp",

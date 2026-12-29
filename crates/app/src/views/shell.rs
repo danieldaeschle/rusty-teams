@@ -973,7 +973,7 @@ impl AppShell {
         ) {
             return;
         }
-        if updater::updates_disabled() {
+        if updater::swap_forbidden() {
             return;
         }
         let include_prereleases = crate::linux_update::nightly(cx);
@@ -1080,7 +1080,7 @@ impl AppShell {
         let include_prereleases = crate::linux_update::nightly(cx);
         let running_tag = app_base::version::release_tag();
         if !demo_ready
-            && (updater::updates_disabled()
+            && (updater::swap_forbidden()
                 || !paths.update_exe.exists()
                 || !paths.version_file.exists()
                 || crate::linux_update::discard_unallowed_staged(cx)
@@ -1100,17 +1100,19 @@ impl AppShell {
             .read(cx)
             .pending_link_to_keep()
             .map(str::to_owned);
+        let may_restart = crate::linux_update::ask_before_restart(cx);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
                     if demo_ready {
-                        updater::install_and_relaunch(&paths, open_link.as_deref()).map(|()| true)
+                        updater::install_and_relaunch(&paths, open_link.as_deref(), may_restart)
                     } else {
                         app_base::release_feed::install_allowed_staged(
                             &paths,
                             running_tag,
                             include_prereleases,
                             open_link.as_deref(),
+                            may_restart,
                         )
                     }
                 })

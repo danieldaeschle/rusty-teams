@@ -6,6 +6,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 pub const POLL_INTERVAL: Duration = Duration::from_secs(15);
@@ -23,6 +24,9 @@ const PDB_NAME: &str = "teams.pdb";
 const VERSION_FILE_NAME: &str = "version.txt";
 #[cfg(any(target_os = "macos", test))]
 const MACOS_BUNDLE_ARCHIVE: &str = "Rusty Teams.zip";
+/// Homebrew on Apple silicon and on Intel.
+#[cfg(any(target_os = "macos", test))]
+const CASKROOMS: [&str; 2] = ["/opt/homebrew/Caskroom", "/usr/local/Caskroom"];
 #[cfg(any(target_os = "macos", test))]
 const MACOS_APP_NAME: &str = "Rusty Teams.app";
 pub const RELAUNCH_ENV: &str = "RUSTY_TEAMS_RELAUNCH";
@@ -215,13 +219,21 @@ pub fn roll_back(files: &dyn FileSystem, completed: &[FileOperation]) {
 
 const DISABLE_VARIABLE: &str = "RUSTY_TEAMS_DISABLE_UPDATES";
 
+/// Whether an update waiting in the folder must stay there. On macOS every copy shares that folder,
+/// so a copy that may not replace itself (Homebrew) can find the update of another one.
+pub fn swap_forbidden() -> bool {
+    // Asked by every poll, and the answer writes a file to see whether the folder allows it.
+    static ALLOWED: LazyLock<bool> = LazyLock::new(self_update_allowed);
+    updates_disabled() || (cfg!(target_os = "macos") && !*ALLOWED)
+}
+
 /// Set by IT to keep the installed version: no release checks, no downloads, no swaps.
 pub fn updates_disabled() -> bool {
     std::env::var_os(DISABLE_VARIABLE).is_some_and(|value| !value.is_empty() && value != "0")
 }
 
 pub fn check(paths: &UpdatePaths) -> bool {
-    if updates_disabled() {
+    if swap_forbidden() {
         return false;
     }
     let published = std::fs::read_to_string(&paths.version_file).ok();
@@ -254,12 +266,21 @@ pub fn current_paths() -> Option<UpdatePaths> {
 }
 
 /// `open_link` is a message link still waiting for its chat; the new version opens it.
-pub fn install_and_relaunch(paths: &UpdatePaths, open_link: Option<&str>) -> Result<(), String> {
+/// `may_restart` is asked once everything is checked, right before the swap; without its yes
+/// nothing changes and the result is `false`.
+pub fn install_and_relaunch(
+    paths: &UpdatePaths,
+    open_link: Option<&str>,
+    may_restart: impl FnOnce() -> bool,
+) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     if paths.exe.extension().is_some_and(|ext| ext == "app") {
-        return install_and_relaunch_macos(paths, open_link);
+        return install_and_relaunch_macos(paths, open_link, may_restart);
     }
     crate::release_signature::verify_file(&paths.update_exe)?;
+    if !may_restart() {
+        return Ok(false);
+    }
     let files = RealFileSystem;
     let completed = apply_plan(&files, &swap_plan(paths))?;
     // A message link still waiting for its chat opens in the new version.
@@ -269,7 +290,7 @@ pub fn install_and_relaunch(paths: &UpdatePaths, open_link: Option<&str>) -> Res
         .env(RELAUNCH_ENV, std::process::id().to_string())
         .spawn()
     {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(true),
         Err(error) => {
             roll_back(&files, &completed);
             Err(format!("Start: {error}"))
@@ -278,7 +299,11 @@ pub fn install_and_relaunch(paths: &UpdatePaths, open_link: Option<&str>) -> Res
 }
 
 #[cfg(target_os = "macos")]
-fn install_and_relaunch_macos(paths: &UpdatePaths, open_link: Option<&str>) -> Result<(), String> {
+fn install_and_relaunch_macos(
+    paths: &UpdatePaths,
+    open_link: Option<&str>,
+    may_restart: impl FnOnce() -> bool,
+) -> Result<bool, String> {
     crate::release_signature::verify_file(&paths.update_exe)?;
     let parent = paths
         .exe
@@ -306,6 +331,9 @@ fn install_and_relaunch_macos(paths: &UpdatePaths, open_link: Option<&str>) -> R
     if !verify_status.success() {
         return Err(format!("Bundle signature invalid ({verify_status})"));
     }
+    if !may_restart() {
+        return Ok(false);
+    }
     let files = RealFileSystem;
     let completed = apply_plan(&files, &macos_swap_plan(paths, &extracted_app))?;
     let arguments = crate::start_flags::restart_arguments_with_link(open_link);
@@ -323,7 +351,7 @@ fn install_and_relaunch_macos(paths: &UpdatePaths, open_link: Option<&str>) -> R
             let _ = std::fs::remove_file(&paths.update_exe);
             let _ =
                 std::fs::remove_file(crate::release_signature::signature_path(&paths.update_exe));
-            Ok(())
+            Ok(true)
         }
         Ok(status) => {
             roll_back(&files, &completed);
@@ -390,10 +418,28 @@ fn is_caskroom_path(path: &Path) -> bool {
         .any(|component| component.as_os_str() == "Caskroom")
 }
 
+/// Homebrew moves the app to `/Applications` and leaves a link to it in
+/// `Caskroom/<cask>/<version>/`, so the path of the app alone does not tell.
 #[cfg(any(target_os = "macos", test))]
-fn is_homebrew_bundle(bundle: &Path) -> bool {
-    is_caskroom_path(bundle)
-        || std::fs::canonicalize(bundle).is_ok_and(|resolved| is_caskroom_path(&resolved))
+fn is_homebrew_bundle(bundle: &Path, caskrooms: &[&Path]) -> bool {
+    if is_caskroom_path(bundle) {
+        return true;
+    }
+    let (Ok(resolved), Some(name)) = (std::fs::canonicalize(bundle), bundle.file_name()) else {
+        return false;
+    };
+    let folders = |parent: &Path| {
+        let entries = std::fs::read_dir(parent).into_iter().flatten().flatten();
+        entries.map(|entry| entry.path()).collect::<Vec<_>>()
+    };
+    is_caskroom_path(&resolved)
+        || caskrooms
+            .iter()
+            .flat_map(|caskroom| folders(caskroom))
+            .flat_map(|cask| folders(&cask))
+            .any(|version| {
+                std::fs::canonicalize(version.join(name)).is_ok_and(|linked| linked == resolved)
+            })
 }
 
 #[cfg(target_os = "macos")]
@@ -406,7 +452,7 @@ fn macos_update_allowed(executable: &Path, writable: impl FnOnce(&Path) -> bool)
     let Some(bundle) = app_bundle(executable) else {
         return false;
     };
-    if is_translocated(executable) || is_homebrew_bundle(&bundle) {
+    if is_translocated(executable) || is_homebrew_bundle(&bundle, &CASKROOMS.map(Path::new)) {
         return false;
     }
     bundle.parent().is_some_and(writable)
@@ -636,7 +682,9 @@ mod tests {
         fs::write(&paths.update_exe, "#!/bin/sh\nexit 0\n").unwrap();
         fs::set_permissions(&paths.update_exe, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(check(&paths));
-        install_and_relaunch(&paths, None).unwrap();
+        assert!(!install_and_relaunch(&paths, None, || false).unwrap());
+        assert!(paths.update_exe.exists() && !paths.old_exe.exists());
+        assert!(install_and_relaunch(&paths, None, || true).unwrap());
         assert_eq!(
             fs::read_to_string(&paths.exe).unwrap(),
             "#!/bin/sh\nexit 0\n"
@@ -754,6 +802,21 @@ mod tests {
             ),
             |_| true
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_homebrew_copy_is_known_by_the_link_in_the_caskroom() {
+        let directory = tempfile::tempdir().unwrap();
+        let bundle = directory.path().join("Applications/Rusty Teams.app");
+        let version = directory.path().join("Homebrew/rusty-teams/0.12.0");
+        fs::create_dir_all(&bundle).unwrap();
+        fs::create_dir_all(&version).unwrap();
+        let caskroom = directory.path().join("Homebrew");
+        assert!(!is_homebrew_bundle(&bundle, &[&caskroom]));
+        std::os::unix::fs::symlink(&bundle, version.join("Rusty Teams.app")).unwrap();
+        assert!(is_homebrew_bundle(&bundle, &[&caskroom]));
+        assert!(!is_homebrew_bundle(&bundle, &[]));
     }
 
     #[test]

@@ -21,6 +21,7 @@ use crate::app_state::AppHandle;
 use crate::i18n::{tr, tr_args};
 use crate::theme;
 use crate::updater;
+use crate::views::app_hooks;
 
 const ENABLED_META_KEY: &str = "updates.enabled";
 const NIGHTLY_META_KEY: &str = "updates.nightly";
@@ -241,9 +242,25 @@ fn installed_release() -> Option<&'static str> {
     }
 }
 
+/// Whether any loaded org has a call, not only the shown one.
 fn in_call(cx: &App) -> bool {
-    cx.try_global::<AppHandle>()
-        .is_some_and(|handle| handle.0.read(cx).in_call())
+    app_hooks::loaded_orgs(cx)
+        .iter()
+        .any(|state| state.read(cx).in_call())
+}
+
+/// Lets the installer, which runs in the background, ask right before the swap whether a call
+/// began meanwhile.
+pub fn ask_before_restart(cx: &mut App) -> impl FnOnce() -> bool + Send + 'static {
+    let (ask, asked) = futures_channel::oneshot::channel::<()>();
+    let (answer, answered) = std::sync::mpsc::channel();
+    cx.spawn(async move |cx| {
+        if asked.await.is_ok() {
+            answer.send(cx.update(|cx| !in_call(cx))).ok();
+        }
+    })
+    .detach();
+    move || ask.send(()).is_ok() && answered.recv().unwrap_or(false)
 }
 
 fn declined(cx: &App) -> Option<String> {
@@ -554,6 +571,7 @@ fn restart(cx: &mut App) {
     let open_link = cx
         .try_global::<AppHandle>()
         .and_then(|handle| handle.0.read(cx).pending_link_to_keep().map(str::to_owned));
+    let may_restart = ask_before_restart(cx);
     cx.spawn(async move |cx| {
         let result = cx
             .background_spawn(async move {
@@ -562,6 +580,7 @@ fn restart(cx: &mut App) {
                     running_tag,
                     include_prereleases,
                     open_link.as_deref(),
+                    may_restart,
                 )
             })
             .await;
