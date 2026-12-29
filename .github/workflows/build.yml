@@ -415,7 +415,7 @@ jobs:
           # The public key comes from the variable the app is built with, so a mismatched secret fails here.
           { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; printf '%s' "${TEAMS_RELEASE_PUBLIC_KEY%%,*}" | base64 -d; } \
             | openssl pkey -pubin -inform DER -out "$public"
-          for binary in release/rusty-teams-*-windows-*64.exe release/rusty-teams-*-linux-amd64 release/rusty-teams-*-linux-arm64; do
+          for binary in release/rusty-teams-*-windows-*64.exe release/rusty-teams-*-linux-amd64 release/rusty-teams-*-linux-arm64 release/rusty-teams-*-macos-arm64.zip; do
             [ -f "$binary" ] || continue
             openssl pkeyutl -sign -inkey "$key" -rawin -in "$binary" | base64 -w0 > "$binary.sig"
             base64 -d "$binary.sig" > "$signature"
