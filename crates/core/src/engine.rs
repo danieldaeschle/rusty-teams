@@ -165,6 +165,9 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) feed_read: Mutex<HashSet<String>>,
     /// When the `rcmetadata` list of a channel was last read, since the app started.
     pub(crate) rc_read_at: Mutex<HashMap<String, std::time::Instant>>,
+    /// Channels whose `rcmetadata` list is being read right now: a second read of one waits for
+    /// nothing and does not start, so an older answer never lands after a newer one.
+    pub(crate) rc_in_flight: Mutex<HashSet<String>>,
     /// Group pictures this app just set, by chat id: a chat listing fetched before the change landed
     /// would otherwise put the old picture back.
     pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
@@ -252,6 +255,7 @@ impl<R: Remote> SyncEngine<R> {
             avatars_in_flight: Mutex::new(HashSet::new()),
             feed_read: Mutex::new(HashSet::new()),
             rc_read_at: Mutex::new(HashMap::new()),
+            rc_in_flight: Mutex::new(HashSet::new()),
             set_pictures: Mutex::new(HashMap::new()),
             confirmed_reads: Mutex::default(),
             confirmed_channel_reads: Mutex::default(),

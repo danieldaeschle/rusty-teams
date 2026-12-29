@@ -1552,6 +1552,34 @@ async fn a_channel_read_a_moment_ago_is_not_read_again_until_it_is_old_enough() 
 }
 
 #[tokio::test]
+async fn a_channel_is_not_read_again_while_its_list_is_on_its_way() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    fake.rc_lists.lock().unwrap().insert(
+        CHANNEL.to_owned(),
+        rc_list_of(&[("1100", None, None)], 10, false),
+    );
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *fake.rc_list_gate.lock().unwrap() = Some(gate.clone());
+    let zero = std::time::Duration::ZERO;
+    let first = engine.read_thread_states(CHANNEL, zero);
+    tokio::pin!(first);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(std::future::Future::poll(first.as_mut(), &mut context).is_pending());
+    assert_eq!(rc_calls(&fake).len(), 1, "the first read is on its way");
+
+    // Even with no minimum age, a second read of the channel does not start.
+    engine.read_thread_states(CHANNEL, zero).await;
+    assert_eq!(rc_calls(&fake).len(), 1, "no second read in flight");
+
+    gate.notify_one();
+    first.await;
+    assert_eq!(engine.store().thread_states(CHANNEL).unwrap().len(), 1);
+    engine.read_thread_states(CHANNEL, zero).await;
+    assert_eq!(rc_calls(&fake).len(), 2, "free again once the read ended");
+}
+
+#[tokio::test]
 async fn a_sync_of_any_channel_reads_its_list_once_and_announces_what_changed() {
     use chatsvc::PostFollowState::ImplicitFollow;
     let fake = Arc::new(Fake::default());

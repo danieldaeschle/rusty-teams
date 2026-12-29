@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use chatsvc::FeedFollow;
@@ -9,6 +11,33 @@ use crate::remote::Remote;
 /// A sync of a channel (it was opened, or a message came) reads the list again after this long.
 pub(crate) const SYNC_MIN_AGE: Duration = Duration::from_secs(30);
 
+/// A channel marked as being read, until dropped.
+struct ReadingChannel<'a> {
+    reading: &'a Mutex<HashSet<String>>,
+    channel_id: String,
+}
+
+impl<'a> ReadingChannel<'a> {
+    /// `None` when the channel is being read already.
+    fn start(reading: &'a Mutex<HashSet<String>>, channel_id: &str) -> Option<Self> {
+        let started = reading
+            .lock()
+            .is_ok_and(|mut reading| reading.insert(channel_id.to_owned()));
+        started.then(|| Self {
+            reading,
+            channel_id: channel_id.to_owned(),
+        })
+    }
+}
+
+impl Drop for ReadingChannel<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut reading) = self.reading.lock() {
+            reading.remove(&self.channel_id);
+        }
+    }
+}
+
 impl<R: Remote> SyncEngine<R> {
     /// Reads the follow and read state of every thread or post of a channel that changed since the
     /// last read, and stores it. A channel that was read, or tried, less than `min_age` ago is left alone.
@@ -17,6 +46,11 @@ impl<R: Remote> SyncEngine<R> {
     /// when the answer held more than one page (the list is newest first, so the part after the
     /// page is the older one the cursor would jump over).
     pub async fn read_thread_states(&self, channel_id: &str, min_age: Duration) {
+        // One read of a channel at a time, from the request to the cursor: a slow answer must not
+        // be overtaken by a newer one that the older one then overwrites.
+        let Some(_reading) = ReadingChannel::start(&self.rc_in_flight, channel_id) else {
+            return;
+        };
         let recently = self
             .rc_read_at
             .lock()
