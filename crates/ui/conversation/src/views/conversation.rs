@@ -493,6 +493,7 @@ pub struct ConversationView {
     find_panel: Option<Entity<FindPanel>>,
     find_subscription: Option<Subscription>,
     group_name: GroupNameSlot,
+    members_open: Rc<Cell<bool>>,
     clip_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -1288,6 +1289,7 @@ impl ConversationView {
             find_panel: None,
             find_subscription: None,
             group_name: GroupNameSlot::default(),
+            members_open: Rc::default(),
             clip_task: None,
             _subscriptions: subscriptions,
         };
@@ -1629,6 +1631,10 @@ impl ConversationView {
             ComposerEvent::FocusMessages => window.focus(&self.focus_handle, cx),
             ComposerEvent::Typing => self.send_typing(cx),
             ComposerEvent::Edited => {}
+            ComposerEvent::ShowParticipants => {
+                self.members_open.set(true);
+                cx.notify();
+            }
             ComposerEvent::ClosePost => self.cancel_new_post(window, cx),
             ComposerEvent::RestorePost(subject) => {
                 self.composer

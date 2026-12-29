@@ -1832,6 +1832,24 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn the_gif_command_opens_the_picker_and_escape_closes_it(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let picker = typist
+            .cx
+            .update(|cx| typist.composer.read(cx).fun_picker.clone());
+        typist.type_text("/gif");
+        typist.press("enter");
+        assert_eq!(typist.value(), "");
+        typist.act(|window, cx| window.render_frame(cx));
+        assert!(typist.cx.update(|cx| picker.read(cx).is_open(cx)));
+        typist.press("escape");
+        typist.act(|window, cx| window.render_frame(cx));
+        assert!(!typist.cx.update(|cx| picker.read(cx).is_open(cx)));
+        typist.type_text("again");
+        assert_eq!(typist.value(), "again");
+    }
+
+    #[gpui_kit::test]
     fn a_picked_org_emoji_stays_text_in_inline_code(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("`ab`");

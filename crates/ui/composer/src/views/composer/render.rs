@@ -391,6 +391,11 @@ impl Render for Composer {
         let fun = can_attach.then(|| {
             let picker = self.fun_picker.clone();
             let reset_picker = self.fun_picker.clone();
+            let gif_wanted = self.gif_wanted.clone();
+            let fun_open = self.fun_open.clone();
+            if gif_wanted.get() {
+                fun_open.set(true);
+            }
             Popover::new("composer-fun-popover")
                 .anchor(Anchor::BottomRight)
                 .offset(px(10.))
@@ -408,14 +413,22 @@ impl Render for Composer {
                         .tooltip(tr("composer.emoji_gifs_stickers"))
                         .icon(symbol("mood", COMPOSER_ICON_SIZE, theme::text_muted())),
                 )
+                .open(self.fun_open.get())
                 .on_open_change(move |open, window, cx| {
+                    fun_open.set(*open);
                     if *open {
                         reset_picker.update(cx, |picker, cx| picker.reset(window, cx));
                     }
                 })
-                .content(move |_, _, cx| {
+                .content(move |_, window, cx| {
                     let popover = cx.entity().downgrade();
                     picker.update(cx, |picker, _| picker.set_popover(popover));
+                    if gif_wanted.take() {
+                        let picker = picker.clone();
+                        window.defer(cx, move |window, cx| {
+                            picker.update(cx, |picker, cx| picker.open_gifs(window, cx));
+                        });
+                    }
                     picker.clone()
                 })
         });

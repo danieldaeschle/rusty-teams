@@ -2496,11 +2496,20 @@ composer:
     desc_away: Durumunuzu uzakta olarak ayarlayın
     desc_brb: "Durumunuzu hemen dönecek olarak ayarlayın"
     desc_busy: Durumunuzu meşgul olarak ayarlayın
+    desc_code: "Kod bloğu ekle"
     desc_dnd: Durumunuzu rahatsız etmeyin olarak ayarlayın
+    desc_gif: "GIF ekle"
     desc_goto: Doğrudan bir sohbete veya kanala gidin
+    desc_hide: "Sohbeti gizle"
+    desc_leavechannel: "Kanaldan ayrıl"
     desc_leavechat: "Sohbetten çık"
+    desc_leavemeeting: "Toplantıdan ayrıl"
+    desc_meetnow: "Hızlı toplantı başlat"
     desc_mute: "Sohbetin sesini kapat"
     desc_offline: Durumunuzu çevrimdışı olarak ayarlayın
+    desc_participants: "Kimlerin sohbette olduğunu gör"
+    desc_record: "Bir ses klibi kaydedin"
+    desc_removehistory: "Sohbet geçmişini kaldır"
     desc_reset: "İletişim durumunuzu sıfırlayın"
     desc_schedulemessage: "İleti zamanlayın"
     desc_settings: Ayarları açın
