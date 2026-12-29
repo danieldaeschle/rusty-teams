@@ -848,6 +848,7 @@ auth:
     reconnecting: Opnieuw verbinden...
     offline: Er is iets misgegaan bij het verbinden met Teams. Verbind opnieuw om het gesprek voort te zetten.
     sign_in: Aanmelden is vereist. Meld je aan bij Teams in het browservenster dat is geopend.
+    sign_in_again: "Je organisatie vraagt je om opnieuw aan te melden. Tot die tijd worden gesprekken, je agenda en oudere berichten mogelijk niet geladen."
     back_to_org: "Terug naar %{name}"
     personal_account_unsupported: "Je bent aangemeld met een persoonlijk Microsoft-account. De app zoekt de bijbehorende Teams Free-sessie. Je kunt je ook aanmelden met een werk- of schoolaccount."
     live_unavailable: Live-updates niet beschikbaar

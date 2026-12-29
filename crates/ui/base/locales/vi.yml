@@ -1678,6 +1678,7 @@ auth:
     reconnecting: "Đang kết nối lại..."
     offline: "Đã xảy ra lỗi khi kết nối với Teams. Hãy kết nối lại để tiếp tục trò chuyện."
     sign_in: "Cần đăng nhập. Hãy đăng nhập vào Teams trong cửa sổ trình duyệt vừa mở."
+    sign_in_again: "Tổ chức của bạn yêu cầu đăng nhập lại. Cho đến lúc đó, cuộc gọi, lịch và tin nhắn cũ có thể không tải được."
     back_to_org: "Quay lại %{name}"
     personal_account_unsupported: "Bạn đã đăng nhập bằng tài khoản Microsoft cá nhân. Ứng dụng đang tìm phiên Teams Free của tài khoản đó. Bạn cũng có thể đăng nhập bằng tài khoản cơ quan hoặc trường học."
     live_unavailable: "Không có cập nhật trực tiếp"

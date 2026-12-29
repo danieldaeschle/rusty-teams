@@ -1678,6 +1678,7 @@ auth:
     reconnecting: Riconnessione in corso...
     offline: Si è verificato un problema durante la connessione a Teams. Riconnettiti per continuare la conversazione.
     sign_in: È necessario accedere. Accedi a Teams nella finestra del browser che si è aperta.
+    sign_in_again: "La tua organizzazione richiede un nuovo accesso. Fino ad allora chiamate, calendario e messaggi meno recenti potrebbero non caricarsi."
     back_to_org: "Torna a %{name}"
     personal_account_unsupported: "Hai eseguito l'accesso con un account Microsoft personale. L'app sta cercando la relativa sessione di Teams Free. Puoi anche accedere con un account aziendale o dell'istituto di istruzione."
     live_unavailable: Aggiornamenti in tempo reale non disponibili

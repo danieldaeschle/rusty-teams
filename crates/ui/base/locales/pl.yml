@@ -1678,6 +1678,7 @@ auth:
     reconnecting: Ponowne łączenie...
     offline: Podczas łączenia z Teams coś poszło nie tak. Połącz ponownie, aby kontynuować rozmowę.
     sign_in: Wymagane logowanie. Zaloguj się do Teams w otwartym oknie przeglądarki.
+    sign_in_again: "Twoja organizacja wymaga ponownego zalogowania. Do tego czasu połączenia, kalendarz i starsze wiadomości mogą się nie wczytywać."
     back_to_org: "Wróć do %{name}"
     personal_account_unsupported: "Zalogowano się osobistym kontem Microsoft. Aplikacja szuka jego sesji Teams Free. Możesz też zalogować się kontem służbowym lub szkolnym."
     live_unavailable: Aktualizacje na żywo są niedostępne

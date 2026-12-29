@@ -329,6 +329,7 @@ pub struct AppState {
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
     pub sign_in_host: Option<String>,
+    pub(crate) login_ended: bool,
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
     pub sync_progress: Option<crate::backend::SyncProgress>,
@@ -881,6 +882,7 @@ impl AppState {
             },
             browser_sign_in: BrowserSignInState::Idle,
             sign_in_host: None,
+            login_ended: false,
             live: LiveState::Off,
             last_sync: None,
             sync_progress: demo_sync_progress(mode.demo),
@@ -3507,6 +3509,15 @@ impl AppState {
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
                 cx.notify();
+            }
+            BackendEvent::LoginEnded(ended) => {
+                app_base::diagnostics::record(if ended {
+                    "session: Microsoft refuses new tokens, offering to sign in again"
+                } else {
+                    "session: Microsoft gives new tokens again"
+                });
+                self.login_ended = ended;
+                self.refresh_connection_banner(cx);
             }
             BackendEvent::SignInHost(host) => {
                 if host != self.sign_in_host {

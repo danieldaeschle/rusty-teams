@@ -1678,6 +1678,7 @@ auth:
     reconnecting: Reconnexion…
     offline: Un problème est survenu lors de la connexion à Teams. Reconnectez-vous pour continuer.
     sign_in: "Connexion requise. Connectez-vous à Teams dans la fenêtre de navigateur qui s'est ouverte."
+    sign_in_again: "Votre organisation vous demande de vous reconnecter. D'ici là, les appels, le calendrier et les anciens messages peuvent ne pas se charger."
     back_to_org: "Retour à %{name}"
     personal_account_unsupported: "Vous vous êtes connecté avec un compte Microsoft personnel. L'application recherche sa session Teams Free. Vous pouvez aussi vous connecter avec un compte professionnel ou scolaire."
     live_unavailable: Mises à jour en direct indisponibles

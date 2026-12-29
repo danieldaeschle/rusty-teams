@@ -1678,6 +1678,7 @@ auth:
     reconnecting: Reconnecting...
     offline: Something went wrong while connecting to Teams. Reconnect to keep the conversation going.
     sign_in: Sign-in required. Sign in to Teams in the browser window that opened.
+    sign_in_again: "Your organization asks you to sign in again. Until then, calls, your calendar and older messages may not load."
     back_to_org: "Back to %{name}"
     personal_account_unsupported: "You signed in with a personal Microsoft account. The app is looking for its Teams Free session. You can also sign in with a work or school account."
     live_unavailable: Live updates unavailable

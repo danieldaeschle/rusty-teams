@@ -163,6 +163,8 @@ pub struct Session {
     tenant: Option<Arc<str>>,
     /// Set when a personal account mismatch withdraws this session. Clones share the flag.
     revoked: Arc<AtomicBool>,
+    /// Whether Microsoft ended the login of this session's tenant.
+    pub(crate) login_ended: Arc<crate::login_ended::LoginEnded>,
     /// How many calls hold the tab, over all clones.
     holds: Arc<AtomicUsize>,
     extensions: Arc<Extensions>,
@@ -199,6 +201,7 @@ impl Session {
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
             revoked: Arc::new(AtomicBool::new(false)),
+            login_ended: Arc::default(),
             holds: Arc::default(),
             extensions: Arc::default(),
         })
@@ -253,6 +256,7 @@ impl Session {
             force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
+            login_ended: Arc::default(),
             tenant: Some(tenant_id.to_ascii_lowercase().into()),
             extensions: Arc::default(),
             ..self.clone()
@@ -843,6 +847,7 @@ impl Session {
                 }
             })?;
             if let Some(results) = outcome.results {
+                self.login_ended.token_works(&scope.to_string());
                 return Ok(Some(results.into_iter().map(WireResult::into).collect()));
             }
             if let Some(page) = &outcome.page {
@@ -853,6 +858,7 @@ impl Session {
                 search.pages.push(line);
             }
             if let Some(reason) = outcome.refresh_error {
+                self.login_ended.token_refused(&scope.to_string(), &reason);
                 if reason.starts_with(NOT_GRANTED_PREFIX) {
                     search.ungranted.insert(app);
                 }
@@ -956,6 +962,28 @@ impl Session {
             .evaluate_in_allowing(App::Teams, &script, Duration::ZERO, true)
             .await?;
         Ok(answer == Some(Value::Bool(true)))
+    }
+
+    /// How long Microsoft has refused every new token of this login, `None` for a working one.
+    pub fn login_ended_for(&self) -> Option<Duration> {
+        self.login_ended.lasted()
+    }
+
+    /// Ends a login that Microsoft no longer renews, so Teams goes to the Microsoft sign-in.
+    /// `false` when it could not, such as during a call.
+    pub async fn sign_in_again(&self) -> Result<bool> {
+        if self.holds.load(Ordering::SeqCst) > 0 {
+            return Ok(false);
+        }
+        let script = crate::sign_in_again_script();
+        let answer = self
+            .evaluate_in_allowing(App::Teams, &script, Duration::ZERO, true)
+            .await?;
+        let left = answer == Some(Value::Bool(true));
+        if left {
+            self.login_ended.clear();
+        }
+        Ok(left)
     }
 
     pub(crate) async fn evaluate_in_allowing(

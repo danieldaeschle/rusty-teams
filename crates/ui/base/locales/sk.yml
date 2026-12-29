@@ -1678,6 +1678,7 @@ auth:
     reconnecting: Znova sa pripája...
     offline: Pri pripájaní k Teams sa niečo pokazilo. Znova sa pripojte, aby ste mohli pokračovať v konverzácii.
     sign_in: Vyžaduje sa prihlásenie. Prihláste sa do Teams v otvorenom okne prehliadača.
+    sign_in_again: "Vaša organizácia vyžaduje nové prihlásenie. Dovtedy sa hovory, kalendár a staršie správy nemusia načítať."
     back_to_org: "Späť na %{name}"
     personal_account_unsupported: "Prihlásili ste sa osobným účtom Microsoft. Aplikácia hľadá jeho reláciu Teams Free. Môžete sa prihlásiť aj pracovným alebo školským účtom."
     live_unavailable: Živé aktualizácie nie sú dostupné

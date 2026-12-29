@@ -1678,6 +1678,7 @@ auth:
     reconnecting: "다시 연결 중..."
     offline: "Teams에 연결하는 동안 문제가 발생했습니다. 대화를 계속하려면 다시 연결하세요."
     sign_in: "로그인이 필요합니다. 열린 브라우저 창에서 Teams에 로그인하세요."
+    sign_in_again: "조직에서 다시 로그인하도록 요청합니다. 그때까지 통화, 일정, 이전 메시지가 로드되지 않을 수 있습니다."
     back_to_org: "%{name}(으)로 돌아가기"
     personal_account_unsupported: "개인 Microsoft 계정으로 로그인했습니다. 앱이 Teams Free 세션을 찾고 있습니다. 회사 또는 학교 계정으로 로그인할 수도 있습니다."
     live_unavailable: "실시간 업데이트를 사용할 수 없음"

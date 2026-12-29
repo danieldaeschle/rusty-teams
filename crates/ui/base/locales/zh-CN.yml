@@ -1678,6 +1678,7 @@ auth:
     reconnecting: 正在重新连接…
     offline: 连接到 Teams 时出现问题。请重新连接以继续对话。
     sign_in: 需要登录。请在已打开的浏览器窗口中登录 Teams。
+    sign_in_again: "你的组织要求你重新登录。在此之前，通话、日历和较早的消息可能无法加载。"
     back_to_org: "返回 %{name}"
     personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
     live_unavailable: 实时更新不可用

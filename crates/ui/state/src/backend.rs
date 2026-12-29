@@ -127,6 +127,8 @@ pub enum BackendEvent {
     BrowserSignIn(BrowserSignInState),
     /// The host of the page the managed sign-in window shows, while it is open.
     SignInHost(Option<String>),
+    /// Microsoft ended the login while the tokens already there still work, or it works again.
+    LoginEnded(bool),
     Engine(Arc<Engine>),
     // Registration stays at home; conversation metadata belongs to this org.
     Calls(Arc<CallLauncher>, Arc<Session>),
@@ -192,6 +194,7 @@ impl BackendEvent {
             BackendEvent::Connection(_) => "Connection".into(),
             BackendEvent::BrowserSignIn(_) => "BrowserSignIn".into(),
             BackendEvent::SignInHost(_) => "SignInHost".into(),
+            BackendEvent::LoginEnded(ended) => format!("LoginEnded({ended})"),
             BackendEvent::Engine(_) => "Engine".into(),
             BackendEvent::Calls(..) => "Calls".into(),
             BackendEvent::CallPresence(_) => "CallPresence".into(),
@@ -401,6 +404,8 @@ const SIGN_IN_PENDING_STARTS: u32 = 2;
 fn live_start_waits_for_sign_in(error: &chatsvc::Error) -> bool {
     matches!(error, chatsvc::Error::Session(inner) if inner.sign_in_pending())
 }
+
+const LOGIN_WATCH_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Time between two removals of a dead login. Teams needs some time to sign in again, and when
 /// that does not work a page that reloads every few seconds helps nobody.
@@ -841,6 +846,7 @@ impl OrgBackend {
         ));
         // A guest has no calendar in the org it visits: the home org keeps the Outlook calendar.
         if guest_tenant.is_none() {
+            tasks.spawn(login_watch(home.session.clone(), events.clone()));
             tasks.spawn(calendar_loop(
                 home.account.clone(),
                 home.session.clone(),
@@ -863,6 +869,21 @@ impl OrgBackend {
             home.renewal,
         )
         .await;
+    }
+}
+
+/// Offers a new sign-in once Microsoft kept refusing tokens for as long as Teams gets to renew.
+async fn login_watch(session: Session, events: EventSender) {
+    let mut told = false;
+    while !events.is_closed() {
+        tokio::time::sleep(LOGIN_WATCH_INTERVAL).await;
+        let ended = session
+            .login_ended_for()
+            .is_some_and(|lasted| lasted >= crate::renewal_wait::WAIT);
+        if ended != told {
+            told = ended;
+            let _ = events.send(BackendEvent::LoginEnded(ended));
+        }
     }
 }
 

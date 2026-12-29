@@ -1678,6 +1678,7 @@ auth:
     reconnecting: Verbindung wird wiederhergestellt...
     offline: "Beim Verbinden mit Teams ist etwas schiefgelaufen. Stelle die Verbindung wieder her, um weiterzuschreiben."
     sign_in: Anmeldung nötig. Melden Sie sich in dem geöffneten Browserfenster bei Teams an.
+    sign_in_again: "Ihre Organisation verlangt eine neue Anmeldung. Bis dahin laden Anrufe, Kalender und ältere Nachrichten eventuell nicht."
     back_to_org: "Zurück zu %{name}"
     personal_account_unsupported: "Sie haben sich mit einem persönlichen Microsoft-Konto angemeldet. Die App sucht dessen Teams-Free-Sitzung. Sie können sich auch mit einem Arbeits- oder Schulkonto anmelden."
     live_unavailable: Live-Updates nicht verfügbar

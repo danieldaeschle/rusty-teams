@@ -1472,6 +1472,7 @@ auth:
     reconnecting: 再接続しています...
     offline: Teams への接続中に問題が発生しました。会話を続けるには再接続してください。
     sign_in: サインインが必要です。開いたブラウザー ウィンドウで Teams にサインインしてください。
+    sign_in_again: "組織により再サインインが求められています。サインインするまで、通話、予定表、以前のメッセージが読み込まれないことがあります。"
     back_to_org: "%{name} に戻る"
     personal_account_unsupported: "個人用 Microsoft アカウントでサインインしました。アプリは Teams Free のセッションを探しています。職場または学校のアカウントでサインインすることもできます。"
     live_unavailable: ライブ更新は利用できません
