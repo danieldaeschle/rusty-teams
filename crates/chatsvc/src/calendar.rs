@@ -490,17 +490,30 @@ impl<T: CardTransport> Calendar<T> {
         Ok(self.fetch_view(start, end).await?.0)
     }
 
+    fn view_url(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> String {
+        format!(
+            "{}?startDate={}&endDate={}",
+            self.url,
+            start.format(QUERY_TIME_FORMAT),
+            end.format(QUERY_TIME_FORMAT)
+        )
+    }
+
+    pub(crate) async fn mailbox_is_refused(&self) -> bool {
+        let start = Utc::now();
+        let url = self.view_url(start, start + chrono::Duration::days(1));
+        self.transport
+            .send(Request::get(url), spaces_scope())
+            .await
+            .is_ok_and(|answer| answer.is_mailbox_refusal())
+    }
+
     async fn fetch_view(
         &self,
         start: DateTime<Utc>,
         end: DateTime<Utc>,
     ) -> Result<(ApiResponse, String)> {
-        let url = format!(
-            "{}?startDate={}&endDate={}",
-            self.url,
-            start.format(QUERY_TIME_FORMAT),
-            end.format(QUERY_TIME_FORMAT)
-        );
+        let url = self.view_url(start, end);
         let classic = format!(
             "https://teams.cloud.microsoft/api/mt/{}/beta/me/calendarEvents?StartDate={}&EndDate={}",
             self.mt_region,
