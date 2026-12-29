@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Обезличенная диагностика и недавние отчеты о звонках на этом компьютере
     create_bundle_button: Создать
     open_issue: Обращение на GitHub
-    open_issue_detail: Открывает danieldaeschle/rusty-teams с заранее заполненным черновиком
+    open_issue_detail: "Открывает %{repository} с заранее заполненным черновиком"
     open_issue_button: Открыть
     copy_summary: Сводка о клиенте
     copy_summary_detail: Копирует тот же английский блок, что и в обращении
@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "Удалить историю чата?"
   unmute: "Включить звук"
 chat_pop_out:
+  close_again: "Файл, голосовое сообщение, правка или ответ в этом окне ещё не отправлены. Закройте окно ещё раз, чтобы удалить их."
   new_window: "Открыть в новом окне"
   new_window_thread: "Открыть беседу в новом окне"
   not_sent: "Сначала отправьте или удалите файл, голосовое сообщение, правку или ответ в этом окне."

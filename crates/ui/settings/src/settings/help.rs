@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::app_state::AppState;
 use crate::external_browser;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::settings_rows::{ROW_INSET, caption, control_row, text_button, toggle_row};
 use crate::views::widgets::icon;
@@ -532,7 +532,10 @@ impl HelpView {
             ))
             .child(control_row(
                 tr("settings.help.open_issue"),
-                tr("settings.help.open_issue_detail"),
+                tr_with(
+                    "settings.help.open_issue_detail",
+                    &[("repository", app_base::repository::REPOSITORY)],
+                ),
                 text_button("settings-help-issue", tr("settings.help.open_issue_button")).on_click(
                     cx.listener(move |this, _, _, cx| {
                         issue_app.update(cx, |state, cx| {

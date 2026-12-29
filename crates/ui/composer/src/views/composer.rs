@@ -1950,7 +1950,7 @@ impl Composer {
         // Replace leftover pictures; file chips stay so a running upload is not dropped.
         // Pending reads stay too: `add_pending` uses the same Reading state for files.
         self.tray.discard_images_except(&[]);
-        let draft = Draft::from_markdown(text);
+        let draft = emoji::draft_from_markdown(text, &self.app.read(cx).custom_emoji);
         self.mention_inputs.clear();
         let content =
             self.with_mention_tokens(InputContent::new(draft.text().to_owned()), &draft, mentions);

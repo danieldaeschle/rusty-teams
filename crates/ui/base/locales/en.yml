@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Scrubbed diagnostics and recent call reports on this computer
     create_bundle_button: Create
     open_issue: GitHub issue
-    open_issue_detail: Opens danieldaeschle/rusty-teams with a pre-filled draft
+    open_issue_detail: "Opens %{repository} with a pre-filled draft"
     open_issue_button: Open
     copy_summary: Client summary
     copy_summary_detail: Copy the same English block used in the issue
@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "Remove chat history?"
   unmute: "Unmute"
 chat_pop_out:
+  close_again: "The file, voice message, edit or reply in this window is not sent yet. Close the window again to discard it."
   new_window: "Open in new window"
   new_window_thread: "Open conversation in new window"
   not_sent: "First send or remove the file, voice message, edit or reply in this window."

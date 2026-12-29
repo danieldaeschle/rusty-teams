@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Bu bilgisayardaki temizlenmiş tanılama verileri ve son arama raporları
     create_bundle_button: Oluştur
     open_issue: GitHub issue
-    open_issue_detail: danieldaeschle/rusty-teams'i önceden doldurulmuş bir taslakla açar
+    open_issue_detail: "%{repository}'i önceden doldurulmuş bir taslakla açar"
     open_issue_button: Aç
     copy_summary: İstemci özeti
     copy_summary_detail: Issue'da kullanılan İngilizce bloğun aynısını kopyalayın
@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: Sohbet geçmişi kaldırılsın mı?
   unmute: Sesi aç
 chat_pop_out:
+  close_again: "Bu penceredeki dosya, sesli mesaj, düzenleme veya yanıt henüz gönderilmedi. Atmak için pencereyi yeniden kapatın."
   new_window: "Yeni pencerede aç"
   new_window_thread: "Konuşmayı yeni pencerede aç"
   not_sent: "Önce bu penceredeki dosyayı, sesli mesajı, düzenlemeyi veya yanıtı gönderin ya da kaldırın."

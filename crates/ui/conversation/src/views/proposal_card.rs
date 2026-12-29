@@ -8,9 +8,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{Draft, OBJECT_MARK};
+use teams_core::OBJECT_MARK;
 
 use crate::agent_api::{ProposalEntry, ProposalPicture, ProposalStatus, agent_label};
+use crate::emoji;
 use crate::i18n::{tr, tr_with};
 use crate::remote_image::{RemoteImage, RemoteKind, capped, image_source};
 use crate::render::render_blocks_in_full;
@@ -377,6 +378,7 @@ pub fn outgoing_for(
     entry: &ProposalEntry,
     reply: Option<ReplyPreview>,
     destination: Destination,
+    custom_emoji: &[String],
 ) -> Outgoing {
     let flags = inline_flags(&entry.images, destination);
     let gif = entry.proposal.gif.as_ref().map(remote_gif);
@@ -398,7 +400,7 @@ pub fn outgoing_for(
     }
     Outgoing {
         banner: None,
-        draft: Draft::from_markdown(&markdown),
+        draft: emoji::draft_from_markdown(&markdown, custom_emoji),
         subject: entry.proposal.subject.clone(),
         mentions: mentions(entry),
         replies: reply.into_iter().collect(),
@@ -985,7 +987,7 @@ mod tests {
         );
         entry.proposal.importance = store::MessageImportance::High;
         assert!(!needs_upload(&entry, Destination::Chat));
-        let outgoing = outgoing_for(&entry, None, Destination::Chat);
+        let outgoing = outgoing_for(&entry, None, Destination::Chat, &[]);
         assert_eq!(outgoing.extras().importance, Some("high"));
         assert_eq!(
             outgoing.mentions,
@@ -1013,10 +1015,24 @@ mod tests {
 
     #[test]
     fn a_proposal_without_extras_stays_plain_text() {
-        let outgoing = outgoing_for(&sample_entry("hello", &[], &[]), None, Destination::Chat);
+        let outgoing = outgoing_for(
+            &sample_entry("hello", &[], &[]),
+            None,
+            Destination::Chat,
+            &[],
+        );
         assert!(outgoing.mentions.is_empty());
         assert!(outgoing.images.is_empty());
         assert_eq!(outgoing.html(), "<p>hello</p>");
+    }
+
+    #[test]
+    fn emoji_codes_of_a_proposal_are_sent_as_emoji() {
+        let entry = sample_entry("done :team-party: :smile:", &[], &[]);
+        let custom = ["team-party;demo-party".to_owned()];
+        let html = outgoing_for(&entry, None, Destination::Chat, &custom).html();
+        assert!(html.contains("itemid=\"team-party;demo-party\""), "{html}");
+        assert!(!html.contains(":smile:"), "{html}");
     }
 
     #[test]
@@ -1024,14 +1040,14 @@ mod tests {
         let big = || sample_png(2, TWO_MEGABYTES);
         let entry = sample_entry("two big ones", &[], &[big(), big()]);
         assert!(needs_upload(&entry, Destination::Channel));
-        let outgoing = outgoing_for(&entry, None, Destination::Channel);
+        let outgoing = outgoing_for(&entry, None, Destination::Channel, &[]);
         assert!(outgoing.images.is_empty());
         assert_eq!(picture_files(&entry).len(), 2);
 
         let mixed = sample_entry("mixed", &[], &[sample_png(2, 0), big(), sample_png(3, 0)]);
         assert!(needs_upload(&mixed, Destination::Channel));
         assert_eq!(
-            outgoing_for(&mixed, None, Destination::Channel)
+            outgoing_for(&mixed, None, Destination::Channel, &[])
                 .images
                 .len(),
             2
@@ -1057,7 +1073,9 @@ mod tests {
         let entry = sample_entry("two big ones", &[], &[big(), big()]);
         assert!(!needs_upload(&entry, Destination::Chat));
         assert_eq!(
-            outgoing_for(&entry, None, Destination::Chat).images.len(),
+            outgoing_for(&entry, None, Destination::Chat, &[])
+                .images
+                .len(),
             2
         );
     }
@@ -1076,7 +1094,7 @@ mod tests {
         );
         assert!(needs_upload(&entry, Destination::Channel));
         assert_eq!(
-            outgoing_for(&entry, None, Destination::Channel)
+            outgoing_for(&entry, None, Destination::Channel, &[])
                 .images
                 .len(),
             2
@@ -1086,7 +1104,7 @@ mod tests {
     #[test]
     fn inline_images_go_back_into_the_tray_in_order() {
         let entry = sample_entry("look", &[], &[sample_png(2, 0), sample_png(3, 0)]);
-        let outgoing = outgoing_for(&entry, None, Destination::Chat);
+        let outgoing = outgoing_for(&entry, None, Destination::Chat, &[]);
         let mut tray = AttachmentTray::default();
         let ids = tray.restore(&outgoing.images, &outgoing.files);
         assert_eq!(ids.len(), 2);

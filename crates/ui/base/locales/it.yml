@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Diagnostica ripulita e report recenti delle chiamate su questo computer
     create_bundle_button: Crea
     open_issue: Segnalazione GitHub
-    open_issue_detail: "Apre danieldaeschle/rusty-teams con una bozza precompilata"
+    open_issue_detail: "Apre %{repository} con una bozza precompilata"
     open_issue_button: Apri
     copy_summary: Riepilogo del client
     copy_summary_detail: Copia lo stesso blocco in inglese usato nella segnalazione
@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "Rimuovere la cronologia della chat?"
   unmute: Riattiva notifiche
 chat_pop_out:
+  close_again: "Il file, il messaggio vocale, la modifica o la risposta in questa finestra non è ancora stato inviato. Chiudila di nuovo per eliminarlo."
   new_window: "Apri in una nuova finestra"
   new_window_thread: "Apri la conversazione in una nuova finestra"
   not_sent: "Prima invia o rimuovi il file, il messaggio vocale, la modifica o la risposta in questa finestra."

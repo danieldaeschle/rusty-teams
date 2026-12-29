@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Diagnósticos higienizados e relatórios de chamada recentes neste computador
     create_bundle_button: Criar
     open_issue: Issue no GitHub
-    open_issue_detail: Abre danieldaeschle/rusty-teams com um rascunho preenchido
+    open_issue_detail: "Abre %{repository} com um rascunho preenchido"
     open_issue_button: Abrir
     copy_summary: Resumo do cliente
     copy_summary_detail: Copia o mesmo bloco em inglês usado na issue
@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "Remover histórico do chat?"
   unmute: "Desativar mudo"
 chat_pop_out:
+  close_again: "O arquivo, a mensagem de voz, a edição ou a resposta nesta janela ainda não foi enviado. Feche a janela novamente para descartar."
   new_window: "Abrir em nova janela"
   new_window_thread: "Abrir conversa em nova janela"
   not_sent: "Primeiro envie ou remova o arquivo, a mensagem de voz, a edição ou a resposta nesta janela."

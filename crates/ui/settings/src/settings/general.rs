@@ -447,7 +447,7 @@ fn install_rows(center: &Entity<NotificationCenter>, cx: &App) -> Vec<AnyElement
     }
 }
 
-/// Same release check on every OS. Flatpak hides it; the package owns updates.
+/// Same release check on every OS, including single-file Flatpak bundles (notice only).
 fn update_rows(cx: &App) -> Vec<AnyElement> {
     if !crate::linux_update::checks_releases() {
         return Vec::new();

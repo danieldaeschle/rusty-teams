@@ -12,7 +12,7 @@ permissions:
 jobs:
   check:
     name: Newer libwebrtc
-    if: github.repository == 'danieldaeschle/rusty-teams'
+    if: github.repository_id == '1409045630'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

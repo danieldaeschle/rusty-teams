@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: 此计算机上已脱敏的诊断信息和近期通话报告
     create_bundle_button: 创建
     open_issue: GitHub Issue
-    open_issue_detail: 打开 danieldaeschle/rusty-teams 中预填好的 Issue 草稿
+    open_issue_detail: "打开 %{repository} 中预填好的 Issue 草稿"
     open_issue_button: 打开
     copy_summary: 客户端摘要
     copy_summary_detail: 复制 Issue 中使用的同一段英文信息
@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "要移除聊天记录吗？"
   unmute: "取消静音"
 chat_pop_out:
+  close_again: "此窗口中的文件、语音消息、编辑或回复尚未发送。再次关闭窗口即可放弃。"
   new_window: "在新窗口中打开"
   new_window_thread: "在新窗口中打开对话"
   not_sent: "请先发送或移除此窗口中的文件、语音消息、编辑或回复。"

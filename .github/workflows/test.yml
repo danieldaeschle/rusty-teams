@@ -172,7 +172,7 @@ jobs:
       cancel-in-progress: false
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' }}
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 80
     defaults:
       run:
         shell: bash
