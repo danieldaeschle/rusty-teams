@@ -1,18 +1,20 @@
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use crate::error::Result;
 use crate::store::Store;
 
-/// The state of one thread of a Threads channel, as the channel feed gave it.
+/// The state of one thread or post of a channel, as the channel's list, its feed or a follow made
+/// here gave it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadStateRecord {
     pub root_id: String,
     /// Code of `PostFollowState`: 1 explicit follow, 2 implicit follow, 3 explicit unfollow, 0 when
-    /// Teams says there is none; `None` when the feed never said.
+    /// Teams says there is none; `None` when nothing said.
     pub follow: Option<i64>,
-    /// Newest reply id seen (`l2ch`).
+    /// Newest reply id seen (`ch` of the list, `l2ch` of the feed).
     pub seen_reply_id: Option<i64>,
-    /// Replies with a higher id are unread (`l2chBookmark`); `None` once the thread is read.
+    /// Replies with a higher id are unread (`chb` of the list, `l2chBookmark` of the feed); `None`
+    /// once the thread is read.
     pub unread_after: Option<i64>,
 }
 
@@ -40,6 +42,10 @@ impl Store {
                 let stored = known.iter().find(|stored| stored.root_id == state.root_id);
                 ThreadStateRecord {
                     follow: state.follow.or(stored.and_then(|stored| stored.follow)),
+                    // A list entry without `ch` keeps the newest reply seen that is stored.
+                    seen_reply_id: state
+                        .seen_reply_id
+                        .or(stored.and_then(|stored| stored.seen_reply_id)),
                     ..state.clone()
                 }
             })
@@ -73,7 +79,8 @@ impl Store {
         Ok(true)
     }
 
-    /// Follows a change made in the app. A thread the feed never told of stays unknown.
+    /// Keeps a follow or unfollow made in the app. A thread the lists never told of gets a row with
+    /// that follow state only, so a post of a Posts channel keeps it too.
     pub fn set_thread_follow(
         &self,
         conversation_id: &str,
@@ -81,8 +88,34 @@ impl Store {
         follow: i64,
     ) -> Result<()> {
         self.lock()?.execute(
-            "UPDATE thread_state SET follow = ?3 WHERE conversation_id = ?1 AND root_id = ?2",
+            "INSERT INTO thread_state (conversation_id, root_id, follow) VALUES (?1, ?2, ?3)
+             ON CONFLICT (conversation_id, root_id) DO UPDATE SET follow = excluded.follow",
             params![conversation_id, root_id, follow],
+        )?;
+        Ok(())
+    }
+
+    /// Where the next read of the channel's `rcmetadata` list starts (`startTime`); `0` for a
+    /// channel that was never read.
+    pub fn thread_state_since(&self, conversation_id: &str) -> Result<i64> {
+        let connection = self.read()?;
+        Ok(connection
+            .query_row(
+                "SELECT since_ms FROM thread_state_sync WHERE conversation_id = ?1",
+                params![conversation_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0))
+    }
+
+    /// Moves the cursor forward. A smaller value than the stored one is ignored: two reads of a
+    /// channel may finish in either order, and the cursor never goes back.
+    pub fn set_thread_state_since(&self, conversation_id: &str, since_ms: i64) -> Result<()> {
+        self.lock()?.execute(
+            "INSERT INTO thread_state_sync (conversation_id, since_ms) VALUES (?1, ?2)
+             ON CONFLICT (conversation_id) DO UPDATE SET since_ms = max(since_ms, excluded.since_ms)",
+            params![conversation_id, since_ms],
         )?;
         Ok(())
     }
@@ -213,5 +246,61 @@ mod tests {
         assert!(store.upsert_thread_states("19:a", &states).unwrap());
         assert!(!store.upsert_thread_states("19:a", &states).unwrap());
         assert!(!store.upsert_thread_states("19:a", &[]).unwrap());
+    }
+
+    #[test]
+    fn an_app_change_of_a_thread_the_lists_never_listed_is_kept() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_thread_follow("19:a", "7", 1).unwrap();
+        assert_eq!(
+            store.thread_state("19:a", "7").unwrap(),
+            Some(ThreadStateRecord {
+                root_id: "7".to_owned(),
+                follow: Some(1),
+                seen_reply_id: None,
+                unread_after: None,
+            })
+        );
+        // A listed thread keeps its markers when only the follow state changes.
+        store
+            .upsert_thread_states("19:a", &[state("8", Some(2), Some(40))])
+            .unwrap();
+        store.set_thread_follow("19:a", "8", 3).unwrap();
+        assert_eq!(
+            store.thread_state("19:a", "8").unwrap(),
+            Some(state("8", Some(3), Some(40)))
+        );
+    }
+
+    #[test]
+    fn the_cursor_of_a_channel_starts_at_zero_and_never_goes_back() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(store.thread_state_since("19:a").unwrap(), 0);
+        store.set_thread_state_since("19:a", 5000).unwrap();
+        store.set_thread_state_since("19:a", 4000).unwrap();
+        store.set_thread_state_since("19:b", 10).unwrap();
+        assert_eq!(store.thread_state_since("19:a").unwrap(), 5000);
+        assert_eq!(store.thread_state_since("19:b").unwrap(), 10);
+        store.set_thread_state_since("19:a", 6000).unwrap();
+        assert_eq!(store.thread_state_since("19:a").unwrap(), 6000);
+    }
+
+    #[test]
+    fn the_newest_reply_seen_is_kept_when_an_update_has_none() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_thread_states("19:a", &[state("1", Some(2), Some(40))])
+            .unwrap();
+        let without = ThreadStateRecord {
+            seen_reply_id: None,
+            ..state("1", None, None)
+        };
+        assert!(store.upsert_thread_states("19:a", &[without]).unwrap());
+        let row = store.thread_state("19:a", "1").unwrap().unwrap();
+        assert_eq!(
+            (row.seen_reply_id, row.follow, row.unread_after),
+            (Some(50), Some(2), None),
+            "the reply high-water mark and the follow state stay, a read thread has no bookmark"
+        );
     }
 }

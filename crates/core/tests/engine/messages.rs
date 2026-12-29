@@ -2544,7 +2544,16 @@ async fn post_follow_writes_as_the_signed_in_user() {
         &format!("follow {ME} {CHANNEL} 3 false")
     );
     engine.set_post_followed(CHANNEL, "4", true).await.unwrap();
-    assert_eq!(stored("4"), None, "the feed never told of it");
+    assert_eq!(
+        stored("4"),
+        Some(store::ThreadStateRecord {
+            root_id: "4".into(),
+            follow: Some(1),
+            seen_reply_id: None,
+            unread_after: None,
+        }),
+        "a thread the lists never told of keeps the change made here"
+    );
 }
 #[tokio::test]
 async fn pinning_announces_in_chats() {

@@ -27,6 +27,8 @@ impl<R: Remote> SyncEngine<R> {
             .fetch_newer_channel_graph(team_id, channel_id, first_page)
             .await?;
         self.read_channel_feed(team_id, channel_id, &delta).await;
+        self.read_thread_states(channel_id, crate::rc_sync::SYNC_MIN_AGE)
+            .await;
         Ok(delta)
     }
 

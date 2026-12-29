@@ -486,6 +486,20 @@ impl AppState {
         success: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.run_channel_action_settled(failure, call, revert, |_, _| {}, success, cx);
+    }
+
+    /// Like `run_channel_action`, and `succeeded` runs when the call went through, before the
+    /// notice: for state that only stood in for the answer.
+    pub(crate) fn run_channel_action_settled(
+        &mut self,
+        failure: String,
+        call: impl Future<Output = teams_core::Result<()>> + Send + 'static,
+        revert: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        succeeded: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        success: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let receiver = crate::runtime::spawn(call);
         cx.spawn(async move |this, cx| {
             let failed = match receiver.await {
@@ -502,8 +516,11 @@ impl AppState {
                 if failed {
                     revert(state, cx);
                     state.raise_notice(failure, None, cx);
-                } else if let Some(text) = success {
-                    state.raise_notice(text, None, cx);
+                } else {
+                    succeeded(state, cx);
+                    if let Some(text) = success {
+                        state.raise_notice(text, None, cx);
+                    }
                 }
             })
             .ok();
