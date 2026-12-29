@@ -60,6 +60,7 @@ impl AppState {
         self.spellcheck.generation += 1;
         let generation = self.spellcheck.generation;
         let languages = self.spellcheck.languages.clone();
+        let log = self.diagnostics.clone();
         let loading = cx.background_spawn(async move {
             let dictionaries = languages
                 .iter()
@@ -68,7 +69,10 @@ impl AppState {
                     let files = spellcheck::locate(language)?;
                     spellcheck::load(&files)
                         .map_err(|error| {
-                            log::warn!("spell check dictionary {} failed: {error}", language.code)
+                            log.record_debug(format!(
+                                "spell check dictionary {} failed: {error}",
+                                language.code
+                            ))
                         })
                         .ok()
                 })
@@ -137,7 +141,9 @@ impl AppState {
                         state.reload_speller(cx);
                     }
                     Err(error) => {
-                        log::warn!("spell check download {code} failed: {error}");
+                        state
+                            .diagnostics
+                            .record_debug(format!("spell check download {code} failed: {error}"));
                         state.spellcheck.failed.insert(code.clone());
                     }
                 }

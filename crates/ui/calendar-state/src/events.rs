@@ -252,6 +252,7 @@ impl CalendarState {
         let number = self.delete_started(snapshot, cx);
         let send_updates = self.rsvp_send_response;
         let store = self.store.clone();
+        let log = self.diagnostics.clone();
         let teams_account = self.account.clone();
         let deleted = runtime::spawn({
             let event_id = event_id.clone();
@@ -269,6 +270,7 @@ impl CalendarState {
                             account_id.ok_or_else(|| "Google account missing".to_owned())?;
                         let calendar = calendar_id.unwrap_or_else(|| "primary".to_owned());
                         let result = crate::google_calendar_sync::delete_google_event(
+                            &log,
                             &teams_account,
                             &store,
                             &mut accounts,
@@ -355,17 +357,18 @@ impl CalendarState {
                     .await
             }
         });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let details = match fetched.await {
                 Ok(Ok(details)) => details,
                 Ok(Err(error)) => {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "calendar peek: details failed for {event_id}: {error}"
                     ));
                     return;
                 }
                 Err(_) => {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "calendar peek: details task join failed for {event_id}"
                     ));
                     return;
@@ -388,7 +391,7 @@ impl CalendarState {
                         .map(str::len)
                 })
                 .unwrap_or(0);
-            crate::diagnostics::record(format!(
+            log.record(format!(
                 "calendar peek: details ok for {event_id}, preview_chars={preview_chars}"
             ));
             this.update(cx, |state, cx| {
@@ -796,6 +799,7 @@ impl CalendarState {
         let send_response = self.rsvp_send_response;
         let comment = comment.to_owned();
         let store = self.store.clone();
+        let log = self.diagnostics.clone();
         let teams_account = self.account.clone();
         let answered = runtime::spawn({
             let event_id = event_id.clone();
@@ -819,6 +823,7 @@ impl CalendarState {
                             account_id.ok_or_else(|| "Google account missing".to_owned())?;
                         let calendar = calendar_id.unwrap_or_else(|| "primary".to_owned());
                         let result = crate::google_calendar_sync::respond_google_event(
+                            &log,
                             &teams_account,
                             &store,
                             &mut accounts,

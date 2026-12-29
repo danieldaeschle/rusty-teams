@@ -430,11 +430,12 @@ impl AppState {
         let read = crate::runtime::spawn(async move {
             chatsvc::personal::own_status(&session, &user_id).await
         });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let status = match read.await {
                 Ok(Ok(status)) => status,
                 Ok(Err(error)) => {
-                    log::debug!("personal status not read: {error}");
+                    log.record_debug(format!("personal status not read: {error}"));
                     return;
                 }
                 Err(_) => return,
@@ -475,9 +476,10 @@ impl AppState {
                 .follow_only(&endpoint, &[mri])
                 .await
         });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             if let Ok(Err(error)) = following.await {
-                app_base::diagnostics::record(format!(
+                log.record(format!(
                     "presence: own personal status not followed: {error}"
                 ));
             }

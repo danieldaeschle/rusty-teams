@@ -559,6 +559,7 @@ impl Switcher {
             return;
         }
         let generation = self.generation;
+        let log = state.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SERVER_DEBOUNCE).await;
             let still_current = this
@@ -574,7 +575,7 @@ impl Switcher {
             let people = match receiver.await {
                 Ok(Ok(people)) => people,
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("search suggestions: {error}"));
+                    log.record(format!("search suggestions: {error}"));
                     return;
                 }
                 Err(_) => return,

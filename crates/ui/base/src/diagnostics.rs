@@ -3,10 +3,13 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+/// An account's log, in the account's folder.
 pub const DIAGNOSTICS_FILE: &str = "diagnostics.log";
+/// The app's own log: lines that belong to no account.
+pub const PROCESS_FILE: &str = "app.log";
 pub const DIAGNOSTICS_SETTING_KEY: &str = "diagnostics_enabled";
 pub const ENV_DEBUG_LOG: &str = "RUSTY_TEAMS_DEBUG_LOG";
 pub const DEBUG_LOG_FLAG: &str = "--debug-log";
@@ -145,20 +148,25 @@ impl SlowFrames {
 }
 
 pub fn record_if_slow(label: &str, elapsed: Duration) {
-    if elapsed >= SLOW_UI_HANDLER {
-        record(format!(
-            "slow ui handler: {label} took {} ms",
-            elapsed.as_millis()
-        ));
+    if let Some(line) = slow_handler_line(label, elapsed) {
+        record(line);
     }
+}
+
+fn slow_handler_line(label: &str, elapsed: Duration) -> Option<String> {
+    (elapsed >= SLOW_UI_HANDLER)
+        .then(|| format!("slow ui handler: {label} took {} ms", elapsed.as_millis()))
 }
 
 pub fn record(message: impl AsRef<str>) {
     let message = message.as_ref();
     eprintln!("{message}");
-    let Some(path) = PATH.get() else {
-        return;
-    };
+    if let Some(path) = PATH.get() {
+        append_line(path, message);
+    }
+}
+
+fn append_line(path: &Path, message: &str) {
     if let Err(error) = append_rotated(
         path,
         MAX_BYTES,
@@ -177,24 +185,97 @@ pub fn read_merged(max_bytes: u64) -> String {
     read_ring_merged(path, RING_SLOTS, max_bytes.min(MERGE_CAP_BYTES).max(1))
 }
 
-pub fn clear_logs() -> std::io::Result<()> {
+/// Removes the app's own log and the crash log. An account's log goes with
+/// [`SessionDiagnostics::clear`].
+pub fn clear_logs() {
     let Some(root) = directory() else {
-        return Ok(());
+        return;
     };
-    for name in [
-        DIAGNOSTICS_FILE,
-        &format!("{DIAGNOSTICS_FILE}.1"),
-        &format!("{DIAGNOSTICS_FILE}.2"),
-        crate::crash_log::CRASH_LOG_FILE,
-        &format!("{}.1", crate::crash_log::CRASH_LOG_FILE),
-    ] {
-        let path = root.join(name);
-        if path.exists() {
-            let _ = fs::remove_file(&path);
+    remove_ring(&root.join(PROCESS_FILE), RING_SLOTS);
+    remove_ring(&root.join(crate::crash_log::CRASH_LOG_FILE), 1);
+}
+
+fn remove_ring(path: &Path, slots: u32) {
+    let _ = fs::remove_file(path);
+    for slot in 1..=slots {
+        let _ = fs::remove_file(ring_path(path, slot));
+    }
+}
+
+/// Where one account keeps its log, call reports, call dumps and support packages. The default
+/// has no folder: the demo and tests write where the app itself does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionDiagnostics {
+    folder: Option<Arc<Path>>,
+}
+
+impl SessionDiagnostics {
+    pub fn in_folder(folder: PathBuf) -> SessionDiagnostics {
+        SessionDiagnostics {
+            folder: Some(folder.into()),
         }
     }
-    let dumps = root.join(crate::support::CALL_DUMPS_DIR);
-    if dumps.is_dir() {
+
+    pub fn folder(&self) -> Option<PathBuf> {
+        match &self.folder {
+            Some(folder) => Some(folder.to_path_buf()),
+            None => directory(),
+        }
+    }
+
+    pub fn record(&self, message: impl AsRef<str>) {
+        let Some(folder) = &self.folder else {
+            return record(message);
+        };
+        let message = message.as_ref();
+        eprintln!("{message}");
+        append_line(&folder.join(DIAGNOSTICS_FILE), message);
+    }
+
+    /// For what the `log` macros would write, which only happens with debug logging on.
+    pub fn record_debug(&self, message: impl AsRef<str>) {
+        if is_enabled() {
+            self.record(message);
+        }
+    }
+
+    pub fn record_if_slow(&self, label: &str, elapsed: Duration) {
+        if let Some(line) = slow_handler_line(label, elapsed) {
+            self.record(line);
+        }
+    }
+
+    pub fn read_merged(&self, max_bytes: u64) -> String {
+        let Some(folder) = &self.folder else {
+            return String::new();
+        };
+        read_ring_merged(
+            &folder.join(DIAGNOSTICS_FILE),
+            RING_SLOTS,
+            max_bytes.min(MERGE_CAP_BYTES).max(1),
+        )
+    }
+
+    pub fn call_reports_dir(&self) -> Option<PathBuf> {
+        Some(self.folder()?.join(crate::support::CALL_REPORTS_DIR))
+    }
+
+    pub fn call_dumps_dir(&self) -> Option<PathBuf> {
+        Some(self.folder()?.join(crate::support::CALL_DUMPS_DIR))
+    }
+
+    pub fn support_bundles_dir(&self) -> Option<PathBuf> {
+        Some(self.folder()?.join(crate::support::SUPPORT_BUNDLES_DIR))
+    }
+
+    /// Removes the account's log and call dumps.
+    pub fn clear(&self) -> std::io::Result<()> {
+        if let Some(folder) = &self.folder {
+            remove_ring(&folder.join(DIAGNOSTICS_FILE), RING_SLOTS);
+        }
+        let Some(dumps) = self.call_dumps_dir().filter(|dumps| dumps.is_dir()) else {
+            return Ok(());
+        };
         for entry in fs::read_dir(&dumps)?.flatten() {
             let path = entry.path();
             if path.is_dir() {
@@ -203,8 +284,8 @@ pub fn clear_logs() -> std::io::Result<()> {
                 let _ = fs::remove_file(path);
             }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 pub(crate) fn append_rotated(
@@ -437,6 +518,25 @@ fn is_endpoint_dump(text: &str) -> bool {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn an_account_logs_in_its_own_folder_and_clears_only_that() {
+        let root = tempdir().unwrap();
+        let folders = ["work", "other"].map(|name| root.path().join(name));
+        let [work, other] = folders.clone().map(SessionDiagnostics::in_folder);
+        work.record("work: synced");
+        other.record("other: synced");
+        assert!(work.read_merged(MERGE_CAP_BYTES).contains("work: synced"));
+        assert!(!work.read_merged(MERGE_CAP_BYTES).contains("other"));
+
+        let dumps = work.call_dumps_dir().unwrap();
+        assert!(dumps.starts_with(&folders[0]));
+        fs::create_dir_all(dumps.join("call")).unwrap();
+        work.clear().unwrap();
+        assert!(!folders[0].join(DIAGNOSTICS_FILE).exists());
+        assert!(!dumps.join("call").exists());
+        assert!(folders[1].join(DIAGNOSTICS_FILE).exists());
+    }
 
     #[test]
     fn slow_frames_in_a_row_share_a_line() {

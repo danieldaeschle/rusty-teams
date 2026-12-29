@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use app_base::diagnostics::SessionDiagnostics;
 use app_base::orgs::Orgs;
 use app_base::user_activity;
 use gpui_kit::*;
@@ -47,6 +48,7 @@ pub struct AccountSession {
     #[cfg(windows)]
     task_dialog_host: Option<Arc<webview::WebViewTransport>>,
     web_pages: Option<WebViewProfile>,
+    diagnostics: SessionDiagnostics,
     events: Option<mpsc::UnboundedReceiver<BackendEvent>>,
 }
 
@@ -115,6 +117,14 @@ impl AccountSession {
                     TeamsContext::Personal => account_context.typed_email().is_none(),
                     TeamsContext::Work => !refused,
                 };
+        let folder = match arguments.database.as_deref() {
+            Some(database) => database.parent().map(Path::to_path_buf),
+            None => account.data_local_dir(),
+        };
+        let diagnostics = folder
+            .filter(|folder| !arguments.demo && !folder.as_os_str().is_empty())
+            .map(SessionDiagnostics::in_folder)
+            .unwrap_or_default();
         #[cfg(windows)]
         if !arguments.demo
             && arguments.database.is_none()
@@ -122,7 +132,7 @@ impl AccountSession {
             && refused
             && !state::account_context::os_sso_profile_dropped(&account)
         {
-            drop_work_profile(&account);
+            drop_work_profile(&account, &diagnostics);
         }
         let mode = Mode {
             demo: arguments.demo,
@@ -187,6 +197,7 @@ impl AccountSession {
             #[cfg(windows)]
             task_dialog_host: None,
             web_pages,
+            diagnostics,
             events: None,
         }
     }
@@ -219,6 +230,7 @@ impl AccountSession {
             };
             self.browser = Some(crate::linux_browser::BrowserHost::new(
                 self.account.clone(),
+                self.diagnostics.clone(),
                 self.context,
                 ui_events.clone(),
                 stale_guest_logins,
@@ -242,6 +254,7 @@ impl AccountSession {
             self.context,
             self.personal_account.clone(),
             self.presence.clone(),
+            self.diagnostics.clone(),
         );
         app_base::runtime::handle().spawn(async move {
             while let Some(event) = backend_events.recv().await {
@@ -288,7 +301,10 @@ impl AccountSession {
                 login_hint: self.login_hint(),
                 expected_user: (self.context == TeamsContext::Work).then(|| self.cached_user()),
                 window_title: sign_in_title,
-                log: |line| app_base::diagnostics::record(line),
+                log: {
+                    let log = self.diagnostics.clone();
+                    Arc::new(move |line| log.record(line))
+                },
                 apps: match self.context {
                     TeamsContext::Work => &session::App::ALL,
                     TeamsContext::Personal => &session::App::PERSONAL,
@@ -344,6 +360,7 @@ impl AccountSession {
             #[cfg(windows)]
             task_dialog_host: self.task_dialog_host.clone(),
             web_pages: self.web_pages.clone(),
+            diagnostics: self.diagnostics.clone(),
         }
     }
 
@@ -368,6 +385,7 @@ impl AccountSession {
             state.task_dialog_host = self.task_dialog_host;
         }
         state.web_pages = self.web_pages;
+        state.use_diagnostics(self.diagnostics);
         Some(SessionEvents {
             receiver: self.events?,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -488,8 +506,11 @@ impl SessionEvents {
                         continue;
                     }
                 }
-                state.update(cx, |state, cx| state.apply(event, cx));
-                app_base::diagnostics::record_if_slow(&kind, started.elapsed());
+                let log = state.update(cx, |state, cx| {
+                    state.apply(event, cx);
+                    state.diagnostics.clone()
+                });
+                log.record_if_slow(&kind, started.elapsed());
             }
         })
         .detach();
@@ -522,7 +543,7 @@ pub(crate) fn open_store_after_restart(path: &Path, account: &Account) -> store:
 /// Drops the work WebView2 profile once, so Microsoft's account picker shows after a refused
 /// consumer token. The previous process may hold it a moment longer, hence the retries.
 #[cfg(windows)]
-fn drop_work_profile(account: &Account) {
+fn drop_work_profile(account: &Account, log: &SessionDiagnostics) {
     let folder = data_path(account, WEBVIEW_FOLDER);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while folder.exists() && std::time::Instant::now() < deadline {
@@ -532,7 +553,7 @@ fn drop_work_profile(account: &Account) {
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
     if folder.exists() {
-        app_base::diagnostics::record("os sso: the work profile could not be removed");
+        log.record("os sso: the work profile could not be removed");
     } else {
         // Keep OS SSO off, but do not drop a fresh sign-in on every later start.
         state::account_context::mark_os_sso_profile_dropped(account);

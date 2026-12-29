@@ -31,6 +31,7 @@ pub struct GuestSetup {
     #[cfg(windows)]
     pub task_dialog_host: Option<Arc<webview::WebViewTransport>>,
     pub web_pages: Option<WebViewProfile>,
+    pub diagnostics: app_base::diagnostics::SessionDiagnostics,
 }
 
 impl GuestSetup {
@@ -93,6 +94,7 @@ impl GuestSetup {
                 state.task_dialog_host = self.task_dialog_host.clone();
             }
             state.web_pages = self.web_pages.clone();
+            state.use_diagnostics(self.diagnostics.clone());
             state
         }))
     }
@@ -252,12 +254,13 @@ impl LoadedOrgs {
             match self.open_guest(org, restarted, cx) {
                 Ok(state) => state,
                 Err(error) => {
-                    app_base::diagnostics::record(format!(
-                        "orgs: the cache of a guest org cannot be opened: {}",
-                        error.without_path()
-                    ));
-                    self.shown
-                        .update(cx, |state, cx| state.announce_unopened_org(org, &error, cx));
+                    self.shown.update(cx, |state, cx| {
+                        state.diagnostics.record(format!(
+                            "orgs: the cache of a guest org cannot be opened: {}",
+                            error.without_path()
+                        ));
+                        state.announce_unopened_org(org, &error, cx);
+                    });
                     return;
                 }
             }
@@ -741,6 +744,7 @@ mod tests {
             #[cfg(windows)]
             task_dialog_host: None,
             web_pages: None,
+            diagnostics: Default::default(),
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -826,6 +830,7 @@ mod tests {
             #[cfg(windows)]
             task_dialog_host: None,
             web_pages: None,
+            diagnostics: Default::default(),
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -892,6 +897,7 @@ mod tests {
             #[cfg(windows)]
             task_dialog_host: None,
             web_pages: None,
+            diagnostics: Default::default(),
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -966,6 +972,7 @@ mod tests {
             #[cfg(windows)]
             task_dialog_host: None,
             web_pages: None,
+            diagnostics: Default::default(),
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -1054,6 +1061,7 @@ mod tests {
             #[cfg(windows)]
             task_dialog_host: None,
             web_pages: None,
+            diagnostics: Default::default(),
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();

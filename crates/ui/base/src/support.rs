@@ -36,6 +36,7 @@ pub struct ClientInfo {
 
 impl ClientInfo {
     pub fn capture(
+        session: &diagnostics::SessionDiagnostics,
         package_version: &str,
         ui_locale: &str,
         signed_in: bool,
@@ -44,10 +45,12 @@ impl ClientInfo {
         audio_output: impl Into<String>,
         camera: impl Into<String>,
     ) -> Self {
-        let logs_root = local_data_dir()
+        let logs_root = session
+            .folder()
             .map(|path| home_relative(&path))
             .unwrap_or_else(|| "unknown".to_owned());
-        let support_bundles_root = support_bundles_dir()
+        let support_bundles_root = session
+            .support_bundles_dir()
             .map(|path| home_relative(&path))
             .unwrap_or_else(|| "unknown".to_owned());
         ClientInfo {
@@ -196,23 +199,11 @@ pub fn local_data_dir() -> Option<PathBuf> {
 }
 
 pub fn diagnostics_log_path() -> Option<PathBuf> {
-    local_data_dir().map(|root| root.join(diagnostics::DIAGNOSTICS_FILE))
+    local_data_dir().map(|root| root.join(diagnostics::PROCESS_FILE))
 }
 
 pub fn crash_log_path() -> Option<PathBuf> {
     local_data_dir().map(|root| root.join(CRASH_LOG_FILE))
-}
-
-pub fn call_dumps_dir() -> Option<PathBuf> {
-    local_data_dir().map(|root| root.join(CALL_DUMPS_DIR))
-}
-
-pub fn call_reports_dir() -> Option<PathBuf> {
-    local_data_dir().map(|root| root.join(CALL_REPORTS_DIR))
-}
-
-pub fn support_bundles_dir() -> Option<PathBuf> {
-    local_data_dir().map(|root| root.join(SUPPORT_BUNDLES_DIR))
 }
 
 pub fn support_bundles_directory(data_dir: &Path) -> PathBuf {
@@ -385,6 +376,7 @@ pub fn record_startup_client_line(
         return;
     }
     let info = ClientInfo::capture(
+        &diagnostics::SessionDiagnostics::default(),
         package_version,
         ui_locale,
         signed_in,

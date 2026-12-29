@@ -277,6 +277,7 @@ impl AppState {
         };
         let asked = std::time::Instant::now();
         let receiver = runtime::spawn(async move { engine.list_message_reminders().await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| match receiver.await {
             Ok(Ok(listed)) => {
                 this.update(cx, |state, cx| {
@@ -288,14 +289,16 @@ impl AppState {
                     }
                     let synced = state.reminders.synced(listed, Utc::now());
                     if let Err(error) = state.store.replace_reminders(synced.items()) {
-                        log::warn!("reminders not cached: {error}");
+                        state
+                            .diagnostics
+                            .record_debug(format!("reminders not cached: {error}"));
                     }
                     state.reminders = synced;
                     state.reminders_changed(cx);
                 })
                 .ok();
             }
-            Ok(Err(error)) => log::info!("reminders not listed: {error}"),
+            Ok(Err(error)) => log.record_debug(format!("reminders not listed: {error}")),
             Err(_) => {}
         })
         .detach();
@@ -447,7 +450,8 @@ impl AppState {
     fn keep_reminder(&mut self, entry: ReminderRecord, cx: &mut Context<Self>) {
         self.reminder_written_at = Some(std::time::Instant::now());
         if let Err(error) = self.store.save_reminder(&entry) {
-            log::warn!("reminder not cached: {error}");
+            self.diagnostics
+                .record_debug(format!("reminder not cached: {error}"));
         }
         self.reminders.upsert(entry);
         self.reminders_changed(cx);
@@ -461,7 +465,8 @@ impl AppState {
     ) -> Option<ReminderRecord> {
         self.reminder_written_at = Some(std::time::Instant::now());
         if let Err(error) = self.store.delete_reminder(conversation_id, message_id) {
-            log::warn!("reminder not removed from the cache: {error}");
+            self.diagnostics
+                .record_debug(format!("reminder not removed from the cache: {error}"));
         }
         let removed = self.reminders.remove(conversation_id, message_id)?;
         self.reminders_changed(cx);
@@ -496,7 +501,8 @@ impl AppState {
         }
         for reminder in due {
             if let Err(error) = self.store.save_reminder(&reminder) {
-                log::warn!("reminder state not saved: {error}");
+                self.diagnostics
+                    .record_debug(format!("reminder state not saved: {error}"));
             }
             cx.emit(AppEvent::ReminderDue(reminder));
         }

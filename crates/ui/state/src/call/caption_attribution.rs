@@ -149,9 +149,8 @@ impl AppState {
                 }
             }
             Err(error) => {
-                crate::diagnostics::record(format!(
-                    "calls: caption attribution read failed: {error}"
-                ));
+                self.diagnostics
+                    .record(format!("calls: caption attribution read failed: {error}"));
                 self.caption_attribution = CaptionAttribution::Unavailable;
             }
         }
@@ -177,9 +176,8 @@ impl AppState {
                 cx.notify();
             }
             Err(error) => {
-                crate::diagnostics::record(format!(
-                    "calls: caption attribution save failed: {error}"
-                ));
+                self.diagnostics
+                    .record(format!("calls: caption attribution save failed: {error}"));
                 // The server may have accepted the save even though the reply timed out or was
                 // lost; never restore the previous value as confirmed (especially if it was
                 // hidden). Mark unavailable and re-read the true account + policy state.

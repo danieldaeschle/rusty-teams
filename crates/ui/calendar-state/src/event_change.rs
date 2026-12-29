@@ -182,7 +182,9 @@ impl CalendarState {
                     state.refresh_calendar(cx);
                     return;
                 };
-                crate::diagnostics::record(format!("calendar: event not changed: {error}"));
+                state
+                    .diagnostics
+                    .record(format!("calendar: event not changed: {error}"));
                 state.edit_calendar_event(
                     &event_id,
                     |event| match &change {
@@ -279,7 +281,9 @@ impl CalendarState {
                     state.calendar_change_ended(id);
                 }
                 if let Err(error) = outcome {
-                    crate::diagnostics::record(format!("calendar: event not moved: {error}"));
+                    state
+                        .diagnostics
+                        .record(format!("calendar: event not moved: {error}"));
                     for (id, from, to) in &before {
                         state.set_event_times(id, *from, *to, cx);
                     }

@@ -48,9 +48,9 @@ impl CalendarState {
                 }
                 Err(error) => {
                     state.mailbox_settings_failed = true;
-                    crate::diagnostics::record(format!(
-                        "calendar: Outlook categories not read: {error}"
-                    ));
+                    state
+                        .diagnostics
+                        .record(format!("calendar: Outlook categories not read: {error}"));
                 }
             })
             .ok();
@@ -78,7 +78,7 @@ impl CalendarState {
                 Ok(settings) => state.shorten_events = settings,
                 Err(error) => {
                     state.mailbox_settings_failed = true;
-                    crate::diagnostics::record(format!(
+                    state.diagnostics.record(format!(
                         "calendar: shorten events setting not read: {error}"
                     ));
                 }
@@ -183,9 +183,9 @@ impl CalendarState {
                 }
                 Err(error) => {
                     state.mailbox_settings_failed = true;
-                    crate::diagnostics::record(format!(
-                        "calendar: mailbox settings not read: {error}"
-                    ));
+                    state
+                        .diagnostics
+                        .record(format!("calendar: mailbox settings not read: {error}"));
                 }
             })
             .ok();
@@ -232,7 +232,8 @@ impl CalendarState {
     }
 
     fn revert_work_hours(&mut self, previous: WorkHours, error: String, cx: &mut Context<Self>) {
-        crate::diagnostics::record(format!("calendar: mailbox work hours not saved: {error}"));
+        self.diagnostics
+            .record(format!("calendar: mailbox work hours not saved: {error}"));
         self.update_calendar_prefs(|prefs| prefs.work_hours = previous, cx);
         self.raise_notice(tr("settings.calendar.work_hours_not_saved"), cx);
     }

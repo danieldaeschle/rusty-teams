@@ -25,6 +25,7 @@ use teams_core::{CoreEvent, chat_record, message_record};
 
 use crate::account_context::{AccountContext, TeamsContext};
 use crate::backend::{BackendEvent, ConnectionState, EventSender, SyncProgress};
+use app_base::diagnostics::SessionDiagnostics;
 
 const KEEP_KEY_LIMIT: Duration = Duration::from_secs(10);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
@@ -302,7 +303,7 @@ pub(crate) fn my_display_name(store: &Store) -> String {
         .unwrap_or_default()
 }
 
-pub async fn supervise_personal(
+pub(crate) async fn supervise_personal(
     store: Arc<Store>,
     transport: Arc<dyn Transport>,
     events: EventSender,
@@ -322,15 +323,18 @@ pub async fn supervise_personal(
         let session = loop {
             match Session::with_transport(transport.clone(), SessionConfig::for_personal()).await {
                 Ok(session) => {
-                    let check =
-                        check_personal_session(&session, expected_personal_account.as_deref())
-                            .await;
+                    let check = check_personal_session(
+                        events.log(),
+                        &session,
+                        expected_personal_account.as_deref(),
+                    )
+                    .await;
                     let unverified_for = unverified_since.map(|started| started.elapsed());
                     match connect_personal_check(check, unverified_for) {
                         ConnectPersonalCheck::Ready => break session,
                         ConnectPersonalCheck::Wait => {
                             if !logged_unverified {
-                                crate::diagnostics::record(
+                                events.record(
                                     "personal sync: the Teams Free profile could not verify the expected Microsoft account",
                                 );
                                 logged_unverified = true;
@@ -349,7 +353,7 @@ pub async fn supervise_personal(
                                     "the Teams Free profile could not verify the expected Microsoft account"
                                 }
                             };
-                            crate::diagnostics::record(format!("personal sync: {message}"));
+                            events.record(format!("personal sync: {message}"));
                             let _ = events
                                 .send(BackendEvent::Connection(ConnectionState::LoginRequired));
                             unverified_since = None;
@@ -380,7 +384,12 @@ pub async fn supervise_personal(
         let mut cache_key_kept = false;
         loop {
             match sync_personal_check(
-                check_personal_session(&session, expected_personal_account.as_deref()).await,
+                check_personal_session(
+                    events.log(),
+                    &session,
+                    expected_personal_account.as_deref(),
+                )
+                .await,
             ) {
                 SyncPersonalCheck::Continue => {
                     logged_sync_unverified = false;
@@ -420,7 +429,7 @@ pub async fn supervise_personal(
                 }
                 SyncPersonalCheck::Skip => {
                     if !logged_sync_unverified {
-                        crate::diagnostics::record(
+                        events.record(
                             "personal sync: the Teams Free profile could not verify the expected Microsoft account",
                         );
                         logged_sync_unverified = true;
@@ -429,7 +438,7 @@ pub async fn supervise_personal(
                     continue;
                 }
                 SyncPersonalCheck::LoginRequired => {
-                    crate::diagnostics::record(
+                    events.record(
                         "personal sync: the Teams Free profile is signed in to a different Microsoft account",
                     );
                     let _ = events.send(BackendEvent::Connection(ConnectionState::LoginRequired));
@@ -440,7 +449,7 @@ pub async fn supervise_personal(
             match sync_once(&session, &lanes, &store, &events, &mut cache).await {
                 Ok(()) => {
                     if std::mem::take(&mut first_pass) {
-                        crate::diagnostics::record(format!(
+                        events.record(format!(
                             "personal sync: first pass done {} ms after the page answered",
                             connected_at.elapsed().as_millis()
                         ));
@@ -452,7 +461,7 @@ pub async fn supervise_personal(
                     });
                 }
                 Err(error) => {
-                    crate::diagnostics::record(format!("personal sync: {error}"));
+                    events.record(format!("personal sync: {error}"));
                     let _ = events.send(BackendEvent::Connection(ConnectionState::Failed(
                         error.to_string().chars().take(120).collect(),
                     )));
@@ -503,6 +512,7 @@ fn sync_personal_check(check: PersonalAccountCheck) -> SyncPersonalCheck {
 }
 
 pub(crate) async fn check_personal_session(
+    log: &SessionDiagnostics,
     session: &Session,
     expected: Option<&str>,
 ) -> PersonalAccountCheck {
@@ -515,7 +525,7 @@ pub(crate) async fn check_personal_session(
     match session.personal_sign_in().await {
         Ok(sign_in) => session::check_personal_account(Some(expected), &sign_in),
         Err(error) => {
-            crate::diagnostics::record(format!(
+            log.record(format!(
                 "personal sync: could not read the Teams Free account: {error}"
             ));
             PersonalAccountCheck::Unverified
@@ -541,7 +551,9 @@ async fn sync_once(
             Ok(updates) => Ok(updates),
             Err(error) if token.is_some() => {
                 // A stale token must not wedge the feed; fall back to the initial sync once.
-                log::warn!("personal CSA sync token was rejected: {error}");
+                events
+                    .log()
+                    .record_debug(format!("personal CSA sync token was rejected: {error}"));
                 let _ = store.set_meta(META_CSA_SYNC_TOKEN, "0");
                 fetch_updates(&lanes[0], None).await
             }
@@ -583,14 +595,16 @@ async fn sync_once(
             (Some(updates), conversations)
         }
         (Err(csa_error), Ok(conversations)) => {
-            log::warn!("personal CSA updates failed, continuing with chatsvc: {csa_error}");
+            events.log().record_debug(format!(
+                "personal CSA updates failed, continuing with chatsvc: {csa_error}"
+            ));
             cache.full_conversations_synced = true;
             (None, conversations)
         }
         (Ok(updates), Err(chatsvc_error)) => {
-            log::warn!(
+            events.log().record_debug(format!(
                 "personal chatsvc conversations failed, continuing with CSA: {chatsvc_error}"
-            );
+            ));
             (Some(updates), Vec::new())
         }
         (Err(csa_error), Err(_)) => return Err(csa_error),
@@ -603,7 +617,7 @@ async fn sync_once(
                 folders_changed = store_personal_folders(store, &folders);
             }
             Err(error) => {
-                crate::diagnostics::record(format!("personal folders: not refreshed: {error}"));
+                events.record(format!("personal folders: not refreshed: {error}"));
             }
         }
     }
@@ -661,7 +675,9 @@ async fn sync_once(
         (Ok(()), Some(updates)) => remember_sync_token(store, updates),
         (Ok(()), None) => {}
         // Without the new token the next pass gets the same changes again.
-        (Err(error), _) => log::warn!("a removed chat history was not deleted here: {error}"),
+        (Err(error), _) => events.log().record_debug(format!(
+            "a removed chat history was not deleted here: {error}"
+        )),
     }
     let mut hidden_ids = Vec::new();
     chats.retain(|chat| {
@@ -798,7 +814,9 @@ fn spawn_personal_activity_sync(
         let mut snapshot = match feed.snapshot().await {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                log::debug!("personal activity feed sync failed: {error}");
+                events
+                    .log()
+                    .record_debug(format!("personal activity feed sync failed: {error}"));
                 return;
             }
         };
@@ -1685,7 +1703,9 @@ async fn fetch_changed_messages(
         let page = match answer {
             Ok(page) => page,
             Err(error) => {
-                log::warn!("personal messages for {chat_id}: {error}");
+                events
+                    .log()
+                    .record_debug(format!("personal messages for {chat_id}: {error}"));
                 if refused(&error) {
                     read.insert(chat_id);
                 }
@@ -1716,7 +1736,9 @@ async fn fetch_changed_messages(
                     changed |= !written.added.is_empty() || !written.updated.is_empty();
                 }
                 Err(error) => {
-                    log::warn!("personal messages and cursor for {chat_id} not stored: {error}");
+                    events.log().record_debug(format!(
+                        "personal messages and cursor for {chat_id} not stored: {error}"
+                    ));
                     continue;
                 }
             }
@@ -1804,7 +1826,7 @@ async fn verify_older_history_owner(store: &Store, session: &Session) -> teams_c
         ));
     }
     if let Some(account) = expected_account.as_deref() {
-        match check_personal_session(session, Some(account)).await {
+        match check_personal_session(&Default::default(), session, Some(account)).await {
             PersonalAccountCheck::Match => {}
             PersonalAccountCheck::Mismatch => return Ok(false),
             PersonalAccountCheck::Unverified => {
@@ -2969,7 +2991,7 @@ mod tests {
     #[test]
     fn only_a_longer_sync_shows_its_progress_and_it_always_ends() {
         let shown = |started: Duration, total: usize| {
-            let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+            let (events, mut receiver) = EventSender::test_channel();
             let mut report = ProgressReport::new(events, total);
             report.started = Instant::now() - started;
             report.read_one();
@@ -2990,7 +3012,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_slow_chat_does_not_keep_the_progress_away() {
-        let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (events, mut receiver) = EventSender::test_channel();
         let mut report = ProgressReport::new(events, 8);
         report.started = Instant::now() - PROGRESS_AFTER;
         report

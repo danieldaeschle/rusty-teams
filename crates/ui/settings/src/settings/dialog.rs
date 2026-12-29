@@ -166,7 +166,7 @@ impl SettingsDialog {
                 self.help = Some(cx.new(|cx| HelpView::new(app, cx)));
             } else if let Some(help) = self.help.as_ref() {
                 help.update(cx, |view, cx| {
-                    view.reload_bundles();
+                    view.reload_bundles(cx);
                     cx.notify();
                 });
             }

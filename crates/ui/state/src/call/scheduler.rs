@@ -114,6 +114,7 @@ impl AppState {
         let Some(launcher) = self.call_launcher.clone() else {
             return receiver;
         };
+        let log = self.diagnostics.clone();
         runtime::spawn(async move {
             let addresses =
                 join_all(owners.iter().map(|owner| launcher.mail_of(&owner.invitee))).await;
@@ -128,9 +129,7 @@ impl AppState {
                 .into_iter()
                 .filter_map(|answer| {
                     answer
-                        .inspect_err(|_| {
-                            crate::diagnostics::record("scheduler: availability request failed")
-                        })
+                        .inspect_err(|_| log.record("scheduler: availability request failed"))
                         .ok()
                 })
                 .flatten()

@@ -669,19 +669,23 @@ impl AppState {
 
     fn persist_downloads(&self) {
         if !self.downloads_history_loaded {
-            log::warn!("{DOWNLOADS_META_KEY} was not loaded; keeping the existing snapshot");
+            self.diagnostics.record_debug(format!(
+                "{DOWNLOADS_META_KEY} was not loaded; keeping the existing snapshot"
+            ));
             return;
         }
         let saved = self.downloads.saved_entries();
         let json = match serde_json::to_string(&saved) {
             Ok(json) => json,
             Err(error) => {
-                log::warn!("serializing {DOWNLOADS_META_KEY} failed: {error}");
+                self.diagnostics
+                    .record_debug(format!("serializing {DOWNLOADS_META_KEY} failed: {error}"));
                 return;
             }
         };
         if let Err(error) = self.store.set_meta(DOWNLOADS_META_KEY, &json) {
-            log::warn!("saving {DOWNLOADS_META_KEY} failed: {error}");
+            self.diagnostics
+                .record_debug(format!("saving {DOWNLOADS_META_KEY} failed: {error}"));
         }
     }
 

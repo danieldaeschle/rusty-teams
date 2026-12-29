@@ -1,3 +1,4 @@
+use app_base::diagnostics::SessionDiagnostics;
 use std::sync::Arc;
 
 use calling::OptionPicks;
@@ -110,6 +111,7 @@ async fn options_warning(
     event_id: Option<&str>,
     join_url: Option<&str>,
     picks: &OptionPicks,
+    log: &SessionDiagnostics,
 ) -> Option<String> {
     if picks.is_empty() {
         return None;
@@ -118,7 +120,7 @@ async fn options_warning(
         .set_new_meeting_options(event_id, join_url, picks)
         .await
         .err()?;
-    crate::diagnostics::record(format!("meeting created without its options: {error}"));
+    log.record(format!("meeting created without its options: {error}"));
     Some(app_base::ui_locale::tr("calls.meeting.options_not_set"))
 }
 
@@ -134,6 +136,7 @@ pub async fn create_across_targets(
     mut accounts: CalendarAccounts,
     teams_account: Account,
     store: Arc<Store>,
+    log: SessionDiagnostics,
 ) -> Result<CreatedAcrossTargets, String> {
     let picks = std::mem::take(&mut draft.meeting_options);
     let picks = if draft.options.teams_meeting {
@@ -144,7 +147,7 @@ pub async fn create_across_targets(
     if !needs_join_first(&accounts) {
         let event = launcher.create_meeting(draft).await?;
         let join_url = event.join_url.as_deref();
-        let warning = options_warning(&launcher, Some(&event.id), join_url, &picks).await;
+        let warning = options_warning(&launcher, Some(&event.id), join_url, &picks, &log).await;
         return Ok(CreatedAcrossTargets { event, warning });
     }
     let event = launcher.resolve_new_event(draft).await?;
@@ -153,7 +156,7 @@ pub async fn create_across_targets(
         false => None,
     };
     // Before the invitations, so that nobody finds the meeting with other options.
-    let options_notice = options_warning(&launcher, None, join_url.as_deref(), &picks).await;
+    let options_notice = options_warning(&launcher, None, join_url.as_deref(), &picks, &log).await;
     // What the notices call the event by: its link, or its title without one.
     let reference = join_url.clone().unwrap_or_else(|| event.subject.clone());
     let targets = create_targets(&accounts);
@@ -166,6 +169,7 @@ pub async fn create_across_targets(
     let mut outlook_written = false;
     for target in targets {
         match write_target(
+            &log,
             launcher.as_ref(),
             &teams_account,
             store.as_ref(),
@@ -197,7 +201,7 @@ pub async fn create_across_targets(
     let _ = store::merge_google_tokens(&store, &accounts);
     let _ = store::merge_caldav_metadata(&store, &accounts);
     if !failed.is_empty() {
-        crate::diagnostics::record("meeting creation: one or more calendar targets failed");
+        log.record("meeting creation: one or more calendar targets failed");
         if first_id.is_empty() {
             let not_saved = nothing_saved_notice(join_url.as_deref(), &failed);
             return Err(
@@ -209,7 +213,7 @@ pub async fn create_across_targets(
     let invitations_warning = create_warning(&reference, invitations, invited, caldav_save_only)
         .or_else(|| rooms_warning(&reference, event.rooms.len(), outlook_written));
     if invitations_warning.is_some() {
-        crate::diagnostics::record("meeting created without sending invitations");
+        log.record("meeting created without sending invitations");
     }
     let warning = joined_notices(
         saved_warning(&failed, invitations_warning)
@@ -238,6 +242,7 @@ struct WrittenTarget {
 }
 
 async fn write_target(
+    log: &SessionDiagnostics,
     launcher: &CallLauncher,
     teams_account: &Account,
     store: &Store,
@@ -275,6 +280,7 @@ async fn write_target(
             draft.join_url = join_url.map(str::to_owned);
             draft.shared_uid = shared_uid.map(str::to_owned);
             crate::google_calendar_sync::insert_google_event(
+                log,
                 teams_account,
                 store,
                 accounts,

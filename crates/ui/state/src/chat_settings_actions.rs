@@ -138,11 +138,12 @@ impl AppState {
             return;
         };
         let read = runtime::spawn(async move { engine.refresh_chat_settings().await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let document = match read.await {
                 Ok(Ok(document)) => document,
                 Ok(Err(error)) => {
-                    log::warn!("chat settings not read: {error}");
+                    log.record_debug(format!("chat settings not read: {error}"));
                     this.update(cx, |state, _| state.account_settings_failed = true)
                         .ok();
                     return;

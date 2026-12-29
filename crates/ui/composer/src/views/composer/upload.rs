@@ -523,6 +523,7 @@ impl Composer {
         let destination = self.destination(cx);
         let state = self.app.read(cx);
         let engine = state.engine.clone().filter(|_| !state.mode.demo);
+        let log = state.diagnostics.clone();
         for (id, (offset, source)) in ids.into_iter().zip(images) {
             self.pending_anchors.insert(id, offset);
             let local = data_url_image(&source);
@@ -535,15 +536,14 @@ impl Composer {
                 }
                 _ => None,
             };
+            let log = log.clone();
             cx.spawn_in(window, async move |this, cx| {
                 let bytes = match (local, fetched) {
                     (Some(bytes), _) => Some(bytes),
                     (None, Some(receiver)) => match receiver.await {
                         Ok(Ok(bytes)) => Some(bytes),
                         Ok(Err(error)) => {
-                            app_base::diagnostics::record(format!(
-                                "attachments: pasted image failed: {error}"
-                            ));
+                            log.record(format!("attachments: pasted image failed: {error}"));
                             None
                         }
                         Err(_) => None,
@@ -630,6 +630,7 @@ impl Composer {
         let (event_sender, mut event_receiver) =
             tokio::sync::mpsc::unbounded_channel::<UploadEvent>();
         let finished_sender = event_sender.clone();
+        let log = self.app.read(cx).diagnostics.clone();
         let (_, handle) = runtime::spawn_abortable(async move {
             let result = async {
                 let uploaded = match job.kind {
@@ -651,9 +652,7 @@ impl Composer {
                                 uploaded
                             }
                             Err(error) => {
-                                app_base::diagnostics::record(format!(
-                                    "attachments: upload failed: {error}"
-                                ));
+                                log.record(format!("attachments: upload failed: {error}"));
                                 return UploadResult::Failed;
                             }
                         }
@@ -671,9 +670,7 @@ impl Composer {
                 let end = match engine.share_attachment(&conversation_id, &uploaded).await {
                     Ok(link) => super::super::attachment_tray::ShareEnd::Linked(link),
                     Err(error) => {
-                        app_base::diagnostics::record(format!(
-                            "attachments: share failed: {error}"
-                        ));
+                        log.record(format!("attachments: share failed: {error}"));
                         if matches!(
                             error,
                             teams_core::Error::Graph(graph::Error::SharingDenied(_))

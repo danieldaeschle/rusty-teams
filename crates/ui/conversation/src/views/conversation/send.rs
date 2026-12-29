@@ -116,6 +116,7 @@ impl ConversationView {
         else {
             return;
         };
+        let log = state.diagnostics.clone();
         drop(runtime::spawn(async move {
             let sent = engine
                 .send_typing(&conversation_id, thread_root_id.as_deref())
@@ -123,7 +124,7 @@ impl ConversationView {
             if let Err(error) = sent
                 && cfg!(debug_assertions)
             {
-                crate::diagnostics::record(format!("typing indicator not sent: {error}"));
+                log.record(format!("typing indicator not sent: {error}"));
             }
         }));
     }

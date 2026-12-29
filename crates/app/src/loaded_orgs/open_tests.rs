@@ -113,6 +113,7 @@ fn guest_setup(mode: Mode) -> GuestSetup {
         #[cfg(windows)]
         task_dialog_host: None,
         web_pages: None,
+        diagnostics: Default::default(),
     }
 }
 

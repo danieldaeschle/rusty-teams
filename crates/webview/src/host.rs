@@ -60,7 +60,7 @@ pub struct HostConfig {
     /// Whose chats the app's cache holds. No token of another account is used for it.
     pub expected_user: Option<session::ExpectedUser>,
     pub window_title: String,
-    pub log: fn(&str),
+    pub log: Arc<dyn Fn(&str) + Send + Sync>,
     /// Work or personal surface(s) this host opens and parks (ADR 0031).
     pub apps: &'static [App],
     /// Runs the tasks that pass page commands to the webview thread.

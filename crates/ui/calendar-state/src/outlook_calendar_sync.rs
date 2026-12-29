@@ -1,5 +1,6 @@
 //! The Outlook mailbox's other calendars and the Microsoft 365 group calendars.
 
+use app_base::diagnostics::SessionDiagnostics;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -74,15 +75,16 @@ fn listed_or_kept(
     listed: chatsvc::Result<Vec<OtherCalendar>>,
     what: &str,
     outlook_on: bool,
+    log: &SessionDiagnostics,
 ) -> (Option<Vec<OutlookCalendarInfo>>, bool) {
     match listed {
         Ok(listed) => (Some(infos(listed, outlook_on)), true),
         Err(error) if missing_permission(&error) => {
-            crate::diagnostics::record(format!("calls: {what} kept, no permission: {error}"));
+            log.record(format!("calls: {what} kept, no permission: {error}"));
             (None, true)
         }
         Err(error) => {
-            crate::diagnostics::record(format!("calls: {what} not listed: {error}"));
+            log.record(format!("calls: {what} not listed: {error}"));
             (None, false)
         }
     }
@@ -133,6 +135,7 @@ pub async fn fetch_other_outlook_events(
     store: &Store,
     start: DateTime<Utc>,
     end: DateTime<Utc>,
+    log: &SessionDiagnostics,
 ) -> (Vec<CalendarEvent>, Option<String>) {
     let account = account_key(store);
     let mut accounts = store::load_calendar_accounts(store);
@@ -141,18 +144,16 @@ pub async fn fetch_other_outlook_events(
         let (mailbox, groups) =
             tokio::join!(calendar.mailbox_calendars(), calendar.group_calendars());
         let (mailbox, mailbox_read) =
-            listed_or_kept(mailbox, "outlook calendars", accounts.outlook_selected);
+            listed_or_kept(mailbox, "outlook calendars", accounts.outlook_selected, log);
         let (groups, groups_read) =
-            listed_or_kept(groups, "group calendars", accounts.outlook_selected);
+            listed_or_kept(groups, "group calendars", accounts.outlook_selected, log);
         if mailbox_read || groups_read {
             mark_listed(&account);
         }
-        crate::diagnostics::record(list_summary(mailbox.as_deref(), groups.as_deref()));
+        log.record(list_summary(mailbox.as_deref(), groups.as_deref()));
         match store::merge_outlook_calendars(store, mailbox, groups) {
             Ok(merged) => accounts = merged,
-            Err(error) => {
-                crate::diagnostics::record(format!("calls: outlook calendars not saved: {error}"))
-            }
+            Err(error) => log.record(format!("calls: outlook calendars not saved: {error}")),
         }
     }
     let key = |info: &OutlookCalendarInfo| -> ViewKey {
@@ -199,7 +200,7 @@ pub async fn fetch_other_outlook_events(
                 access.push((info.id.clone(), info.group, false));
             }
             Err(error) if missing_permission(&error) => {
-                crate::diagnostics::record(format!(
+                log.record(format!(
                     "calls: a calendar left out, no permission: {error}"
                 ));
                 access.push((info.id.clone(), info.group, true));
@@ -211,10 +212,10 @@ pub async fn fetch_other_outlook_events(
         }
     }
     if let Err(error) = store::set_outlook_calendar_access(store, &access) {
-        crate::diagnostics::record(format!("calls: calendar access not saved: {error}"));
+        log.record(format!("calls: calendar access not saved: {error}"));
     }
     if !calendars.is_empty() {
-        crate::diagnostics::record(format!(
+        log.record(format!(
             "calls: other calendars: {} asked, {failed} failed, {} events",
             calendars.len(),
             events.len()

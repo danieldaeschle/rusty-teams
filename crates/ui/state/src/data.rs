@@ -14,6 +14,7 @@ use tokio::sync::oneshot;
 use crate::avatar_image::AvatarPhoto;
 use crate::backend::Engine;
 use crate::runtime;
+use app_base::diagnostics::SessionDiagnostics;
 
 const FAVORITES_KIND_MARKER: &str = "favorite";
 const RECENT_KIND_MARKER: &str = "recent";
@@ -1352,13 +1353,17 @@ pub fn fetch_avatars(engine: &Arc<Engine>, user_ids: Vec<String>) -> Done {
     run(async move { engine.fetch_avatars(&user_ids).await })
 }
 
-pub fn refresh_presence(engine: &Arc<Engine>, user_ids: Vec<String>) -> Done {
+pub fn refresh_presence(
+    engine: &Arc<Engine>,
+    user_ids: Vec<String>,
+    log: SessionDiagnostics,
+) -> Done {
     let engine = engine.clone();
     run(async move {
         let outcome = engine.refresh_presence(&user_ids).await;
         // without this line a failed read just leaves the old status standing, nobody sees it
         if let Err(error) = &outcome {
-            crate::diagnostics::record(format!(
+            log.record(format!(
                 "presence: read of {} people failed: {error}",
                 user_ids.len()
             ));

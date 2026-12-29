@@ -340,11 +340,12 @@ impl AppState {
         };
         let session = engine.remote().session().clone();
         let left = crate::runtime::spawn(async move { session.sign_in_again().await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let left = match left.await {
                 Ok(Ok(left)) => left,
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("session: sign in again: {error}"));
+                    log.record(format!("session: sign in again: {error}"));
                     false
                 }
                 Err(_) => false,

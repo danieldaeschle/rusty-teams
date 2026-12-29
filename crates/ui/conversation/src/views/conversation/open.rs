@@ -174,7 +174,10 @@ impl ConversationView {
         self.hovered_message = None;
         self.pointer_on = PointerOn::default();
         self.reopen_thread_pane(window, cx);
-        app_base::diagnostics::record_if_slow("conversation open", started.elapsed());
+        self.app
+            .read(cx)
+            .diagnostics
+            .record_if_slow("conversation open", started.elapsed());
     }
     /// Teams can forbid copying out of a conversation. What is known holds at once; a chat is asked
     /// about each time it opens.
@@ -1030,7 +1033,10 @@ impl ConversationView {
             }
             None => self.rebuild_without_conversation(cx),
         }
-        app_base::diagnostics::record_if_slow("conversation rebuild", started.elapsed());
+        self.app
+            .read(cx)
+            .diagnostics
+            .record_if_slow("conversation rebuild", started.elapsed());
     }
     /// Builds the rows again now. While the conversation opens, the build goes on and one more
     /// follows it.
@@ -1080,10 +1086,10 @@ impl ConversationView {
                 if view.rebuild_still_current(generation, &plan) {
                     let started = std::time::Instant::now();
                     view.finish_rebuild(plan, loaded, context, built, false, cx);
-                    app_base::diagnostics::record_if_slow(
-                        "conversation rebuild apply",
-                        started.elapsed(),
-                    );
+                    view.app
+                        .read(cx)
+                        .diagnostics
+                        .record_if_slow("conversation rebuild apply", started.elapsed());
                 }
             })
             .ok();
@@ -1460,6 +1466,7 @@ impl ConversationView {
         match (engine, demo_sync) {
             (Some(engine), _) => {
                 let pinned_thread = self.pinned_thread.clone();
+                let log = self.app.read(cx).diagnostics.clone();
                 let receiver = runtime::spawn(async move {
                     if let Some(root) = pinned_thread {
                         engine.open_channel_thread(&conversation_id, &root).await
@@ -1468,7 +1475,7 @@ impl ConversationView {
                         // On its own, so the view does not count as loading meanwhile.
                         runtime::handle().spawn(async move {
                             if let Err(error) = engine.fill_channel(&conversation_id).await {
-                                app_base::diagnostics::record(&format!(
+                                log.record(format!(
                                     "channel: older posts not filled up: {}",
                                     short_error(&error)
                                 ));
@@ -1995,7 +2002,10 @@ impl ConversationView {
                 if records.is_empty() {
                     current.older_empty_rounds += 1;
                     let rounds = current.older_empty_rounds;
-                    app_base::diagnostics::record("chat: no older messages");
+                    self.app
+                        .read(cx)
+                        .diagnostics
+                        .record("chat: no older messages");
                     // Only hidden events so far: go on while the loader row is in view, not in one
                     // burst and not for ever; a scroll resumes (`resume_older`).
                     if rounds < MAX_EMPTY_OLDER_ROUNDS && self.loader_in_view(cx) {
@@ -2003,10 +2013,10 @@ impl ConversationView {
                     }
                 } else {
                     current.older_empty_rounds = 0;
-                    app_base::diagnostics::record(&format!(
-                        "chat: older page, {} messages",
-                        records.len()
-                    ));
+                    self.app
+                        .read(cx)
+                        .diagnostics
+                        .record(format!("chat: older page, {} messages", records.len()));
                     let grown = current.loaded_count + records.len();
                     // While the chat opens again nothing is counted yet.
                     current.loaded_limit = if current.opening {
@@ -2066,7 +2076,10 @@ impl ConversationView {
         };
         let delay = older_retry_delay(current.older_failures);
         current.older_failures += 1;
-        app_base::diagnostics::record(&format!("chat: older page failed: {error}"));
+        self.app
+            .read(cx)
+            .diagnostics
+            .record(format!("chat: older page failed: {error}"));
         if current.older_failures == 1 {
             let notice = format!("{}: {error}", tr("conversation.older_failed"));
             self.older_failed_notice = Some(notice.clone());

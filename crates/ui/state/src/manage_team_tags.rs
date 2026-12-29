@@ -230,12 +230,13 @@ impl AppState {
         };
         let lookup = team_id.clone();
         let receiver = runtime::spawn(async move { engine.tags_to_manage(&lookup).await });
+        let log = self.diagnostics.clone();
         self.tag_loads.list = Some(cx.spawn(async move |this, cx| {
             let loaded = match receiver.await {
                 Ok(Ok((policy, _))) if !policy.enabled() => TagsLoad::Off,
                 Ok(Ok((policy, team))) => TagsLoad::Loaded { policy, team },
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("manage tags: loading failed: {error}"));
+                    log.record(format!("manage tags: loading failed: {error}"));
                     TagsLoad::Failed
                 }
                 Err(_) => TagsLoad::Failed,
@@ -296,6 +297,7 @@ impl AppState {
         let (team, tag) = (team_id.clone(), tag_id.clone());
         let receiver = runtime::spawn(async move { engine.tag_members(&team, &tag).await });
         let asked = tag_id.clone();
+        let log = self.diagnostics.clone();
         let load = cx.spawn(async move |this, cx| {
             let people = match receiver.await {
                 Ok(Ok(people)) => TagPeople::Loaded(
@@ -305,7 +307,7 @@ impl AppState {
                         .collect(),
                 ),
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("manage tags: people failed: {error}"));
+                    log.record(format!("manage tags: people failed: {error}"));
                     TagPeople::Failed
                 }
                 Err(_) => TagPeople::Failed,
@@ -349,11 +351,12 @@ impl AppState {
         self.changed(cx);
         let (team, sent) = (team_id.clone(), change.clone());
         let receiver = runtime::spawn(async move { engine.change_tag(&team, &sent).await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let answer = match receiver.await {
                 Ok(Ok(outcome)) => Some(outcome),
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("manage tags: change failed: {error}"));
+                    log.record(format!("manage tags: change failed: {error}"));
                     None
                 }
                 Err(_) => None,

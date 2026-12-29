@@ -20,11 +20,12 @@ impl AppState {
             return;
         };
         let read = runtime::spawn(async move { engine.sound_settings().await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let settings = match read.await {
                 Ok(Ok(settings)) => settings,
                 Ok(Err(error)) => {
-                    log::warn!("sound settings not read: {error}");
+                    log.record_debug(format!("sound settings not read: {error}"));
                     this.update(cx, |state, _| state.account_settings_failed = true)
                         .ok();
                     return;

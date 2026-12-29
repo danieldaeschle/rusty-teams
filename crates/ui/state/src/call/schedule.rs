@@ -418,6 +418,7 @@ impl AppState {
         }
         let accounts = store::load_calendar_accounts(&self.store);
         let (teams_account, store) = (self.account.clone(), self.store.clone());
+        let log = self.diagnostics.clone();
         self.spawn_calendar_write(
             "calls.meeting.err_read_only",
             move |launcher| async move {
@@ -427,6 +428,7 @@ impl AppState {
                     accounts,
                     teams_account,
                     store,
+                    log,
                 )
                 .await
                 .map(|created| created.warning)

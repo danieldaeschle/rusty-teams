@@ -584,6 +584,7 @@ impl CalendarState {
         self.calendar_changed(cx);
         let teams_account = self.account.clone();
         let store = self.store.clone();
+        let log = self.diagnostics.clone();
         let receiver = crate::runtime::spawn(async move {
             let started = Instant::now();
             let accounts = store::load_calendar_accounts(&store);
@@ -616,6 +617,7 @@ impl CalendarState {
                     from,
                     to,
                     &mut failed,
+                    &log,
                 )
                 .await;
                 if result.is_ok() {
@@ -657,7 +659,7 @@ impl CalendarState {
             let other_outlook = async {
                 let calendar = Calendar::new(engine.remote().session());
                 let (events, failure) = crate::outlook_calendar_sync::fetch_other_outlook_events(
-                    &calendar, &store, from, to,
+                    &calendar, &store, from, to, &log,
                 )
                 .await;
                 Some(Ok((events, failure.into_iter().collect())))
@@ -710,7 +712,7 @@ impl CalendarState {
                 &mut combined,
                 &mut failures,
             );
-            crate::diagnostics::record(load_summary(
+            log.record(load_summary(
                 from,
                 to,
                 outlook_count,

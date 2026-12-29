@@ -136,12 +136,13 @@ impl AppState {
         let (team, user_id) = (team_id.clone(), user_id.to_owned());
         let receiver =
             runtime::spawn(async move { engine.change_team_member(&team, &user_id, change).await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let notice = match receiver.await {
                 Ok(Ok(TeamMemberOutcome::Changed)) => return,
                 Ok(Ok(TeamMemberOutcome::LastOwner)) => "state.team.last_owner",
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("manage team: change failed: {error}"));
+                    log.record(format!("manage team: change failed: {error}"));
                     "state.team.change_failed"
                 }
                 Err(_) => "state.team.change_failed",
@@ -249,7 +250,9 @@ impl AppState {
                     state.load_team_members(&team_id, cx);
                 }
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("manage team: add failed: {error}"));
+                    state
+                        .diagnostics
+                        .record(format!("manage team: add failed: {error}"));
                     let notice = app_base::ui_locale::tr("state.team.change_failed");
                     state.raise_notice(notice, None, cx);
                 }
@@ -303,7 +306,8 @@ impl AppState {
                 MembersLoad::Loaded(members)
             }
             Err(error) => {
-                app_base::diagnostics::record(format!("manage team: members failed: {error}"));
+                self.diagnostics
+                    .record(format!("manage team: members failed: {error}"));
                 MembersLoad::Failed(app_base::ui_locale::tr("state.team.members_failed"))
             }
         };

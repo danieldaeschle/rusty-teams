@@ -306,12 +306,18 @@ impl Unreadable {
     }
 }
 
-pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
+pub fn spawn(
+    clock: Arc<ParkClock>,
+    browser: browser::Browser,
+    endpoint: &str,
+    log: app_base::diagnostics::SessionDiagnostics,
+) {
     let keep_full = std::env::var_os(FULL_PAGE_VARIABLE).is_some_and(|value| value == "1");
     let page = Page {
         transport: browser::session_transport(&browser, endpoint),
         browser,
         clock,
+        log,
     };
     app_base::runtime::handle().spawn(async move {
         let mut watch = Watch::default();
@@ -326,17 +332,18 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
     });
 }
 
-fn record(line: &str) {
-    app_base::diagnostics::record(format!("personal page: {line}"));
-}
-
 struct Page {
     transport: Arc<dyn session::Transport>,
     browser: browser::Browser,
     clock: Arc<ParkClock>,
+    log: app_base::diagnostics::SessionDiagnostics,
 }
 
 impl Page {
+    fn record(&self, line: &str) {
+        self.log.record(format!("personal page: {line}"));
+    }
+
     /// A sign-in window is open, or the browser starts or stops.
     fn browser_in_use(&self) -> bool {
         self.browser.is_busy() || self.browser.is_visible_managed()
@@ -530,7 +537,7 @@ impl Page {
                 }
                 self.clock.keep_parking_after(true);
                 self.release_memory().await;
-                record("light page on, everything is connected");
+                self.record("light page on, everything is connected");
                 return true;
             }
         }
@@ -560,7 +567,7 @@ impl Page {
             }
             Return::Loaded => {
                 if !self.clock.keep_parking_after(false) {
-                    record(
+                    self.record(
                         "the light page failed too often, the full page stays until the next start",
                     );
                 }
@@ -580,17 +587,17 @@ impl Page {
         if !self.still_has(tab).await || self.clock.held() {
             return Return::NotTried;
         }
-        record(&format!("full page: {reason}"));
+        self.record(&format!("full page: {reason}"));
         self.clock.touch();
         let start_url = App::Personal.start_url(false);
         match self.navigate(&control, start_url).await {
             Navigation::Loaded => {}
             Navigation::Failed => {
-                record("the full page did not load");
+                self.record("the full page did not load");
                 return Return::Failed;
             }
             Navigation::Held => {
-                record("a call keeps the page");
+                self.record("a call keeps the page");
                 return Return::NotTried;
             }
         }
@@ -608,7 +615,7 @@ impl Page {
             }
         };
         if tokio::time::timeout(SETTLE_WAIT, settling).await.is_err() {
-            record("the full page did not settle in time");
+            self.record("the full page did not settle in time");
         }
     }
 }
