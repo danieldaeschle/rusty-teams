@@ -2135,6 +2135,7 @@ conversation:
     shared: Κοινόχρηστα
     chat: Συνομιλία
     recap: "Σύνοψη"
+    storyline: Storyline
   details:
     open_channel: Άνοιγμα λεπτομερειών καναλιού
     close_channel: Κλείσιμο λεπτομερειών καναλιού
