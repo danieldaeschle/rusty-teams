@@ -114,6 +114,8 @@ const FREE_FILL_OPACITY: f32 = 0.12;
 const STATUS_BAR_WIDTH: f32 = 4.;
 const HATCH_STRIPE: f32 = 1.5;
 const HATCH_GAP: f32 = 2.5;
+/// The Join button gives way when the title would get less.
+const TITLE_ROOM: f32 = 80.;
 const SMALL_TITLE_HEIGHT: f32 = 20.;
 const TODAY_MARK_HEIGHT: f32 = 3.;
 const NOW_DOT_SIZE: f32 = 8.;
@@ -1713,59 +1715,73 @@ impl CalendarView {
                     .cursor_pointer()
                     .children(status_bar(look, color))
                     .child(
-                        div()
+                        // What does not fit beside the title goes to a second row, out of sight.
+                        h_flex()
                             .flex_1()
                             .min_w_0()
-                            .pl(px(5.))
-                            .pr(px(4.))
                             .h_full()
-                            .py(px(pad_y))
+                            .flex_wrap()
+                            .items_start()
                             .overflow_hidden()
-                            .text_size(px(title_size))
-                            .line_height(px(title_line))
-                            .text_color(detail_color)
-                            .line_clamp(lines)
-                            .text_ellipsis()
-                            .child(title_and_organizer(event, title_color)),
-                    )
-                    .when(event.series, |block| {
-                        block.child(div().flex_none().pt(px(pad_y + 1.)).pr(px(4.)).child(icon(
-                            IconName::Repeat,
-                            12.,
-                            detail_color,
-                        )))
-                    })
-                    .when(can_join, |block| {
-                        block.child(
-                            div()
-                                .flex_none()
-                                .pr(px(4.))
-                                .pt(px(3.))
-                                // A press on Join does not pick the meeting up.
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(
-                                    Button::new(SharedString::from(format!(
-                                        "calendar-join-{}-{}",
-                                        event.object_id, day
-                                    )))
-                                    .xsmall()
-                                    .primary()
-                                    .label(tr("common.join"))
-                                    .on_click(
-                                        move |_, _, cx| {
-                                            cx.stop_propagation();
-                                            join_state.update(cx, |state, cx| {
-                                                state.join_calendar_meeting(
-                                                    join_url.as_deref(),
-                                                    &subject,
-                                                    cx,
-                                                )
-                                            });
-                                        },
-                                    ),
-                                ),
-                        )
-                    }),
+                            .child(
+                                div()
+                                    .flex_grow(1.)
+                                    .flex_shrink(1.)
+                                    .flex_basis(px(TITLE_ROOM))
+                                    .min_w_0()
+                                    .pl(px(5.))
+                                    .pr(px(4.))
+                                    .h_full()
+                                    .py(px(pad_y))
+                                    .overflow_hidden()
+                                    .text_size(px(title_size))
+                                    .line_height(px(title_line))
+                                    .text_color(detail_color)
+                                    .line_clamp(lines)
+                                    .text_ellipsis()
+                                    .child(title_and_organizer(event, title_color)),
+                            )
+                            .when(event.series, |block| {
+                                block.child(
+                                    div().flex_none().pt(px(pad_y + 1.)).pr(px(4.)).child(icon(
+                                        IconName::Repeat,
+                                        12.,
+                                        detail_color,
+                                    )),
+                                )
+                            })
+                            .when(can_join, |block| {
+                                block.child(
+                                    div()
+                                        .flex_none()
+                                        .pr(px(4.))
+                                        .pt(px(3.))
+                                        // A press on Join does not pick the meeting up.
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .child(
+                                            Button::new(SharedString::from(format!(
+                                                "calendar-join-{}-{}",
+                                                event.object_id, day
+                                            )))
+                                            .xsmall()
+                                            .primary()
+                                            .label(tr("common.join"))
+                                            .on_click(move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                join_state.update(cx, |state, cx| {
+                                                    state.join_calendar_meeting(
+                                                        join_url.as_deref(),
+                                                        &subject,
+                                                        cx,
+                                                    )
+                                                });
+                                            }),
+                                        ),
+                                )
+                            }),
+                    ),
             )
             .when(movable, |block| {
                 block.child(
