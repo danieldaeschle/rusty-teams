@@ -821,6 +821,7 @@ calls:
     deny_failed: Nie udało się odmówić tej osobie
     remove_participant_failed: Nie udało się usunąć tej osoby
     mute_participant_failed: Nie udało się wyciszyć tej osoby
+    muted_by_someone: "Wyciszono Cię. Ktoś na spotkaniu wyciszył Twój mikrofon."
     mute_all_failed: Nie udało się wyciszyć wszystkich
     meeting_lock_failed: Nie udało się zmienić blokady spotkania
     change_role_failed: Nie udało się zmienić tej roli

@@ -821,6 +821,7 @@ calls:
     deny_failed: 無法拒絕該人員加入
     remove_participant_failed: 無法移除該人員
     mute_participant_failed: 無法靜音該人員
+    muted_by_someone: "您已被靜音。會議中有人將您靜音。"
     mute_all_failed: 無法將所有人靜音
     meeting_lock_failed: 無法變更會議鎖定狀態
     change_role_failed: 無法變更該角色

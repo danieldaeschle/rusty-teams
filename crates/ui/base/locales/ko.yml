@@ -821,6 +821,7 @@ calls:
     deny_failed: "해당 사용자의 입장을 거부하지 못했습니다"
     remove_participant_failed: "해당 사용자를 제거하지 못했습니다"
     mute_participant_failed: "해당 사용자를 음소거하지 못했습니다"
+    muted_by_someone: "음소거되었습니다. 모임에 있는 사용자가 나를 음소거했습니다."
     mute_all_failed: "모든 사용자를 음소거하지 못했습니다"
     meeting_lock_failed: "모임 잠금 상태를 변경하지 못했습니다"
     change_role_failed: "해당 역할을 변경하지 못했습니다"

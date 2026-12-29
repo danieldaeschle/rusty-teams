@@ -821,6 +821,7 @@ calls:
     deny_failed: Diese Person konnte nicht abgewiesen werden
     remove_participant_failed: Diese Person konnte nicht entfernt werden
     mute_participant_failed: Diese Person konnte nicht stummgeschaltet werden
+    muted_by_someone: "Sie wurden stummgeschaltet. Jemand in der Besprechung hat Sie stummgeschaltet."
     mute_all_failed: Nicht alle konnten stummgeschaltet werden
     meeting_lock_failed: Besprechungssperre konnte nicht geändert werden
     change_role_failed: Diese Rolle konnte nicht geändert werden

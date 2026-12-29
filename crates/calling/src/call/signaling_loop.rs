@@ -1636,6 +1636,8 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::RosterUpdate(body)) => {
+            let in_roster_before =
+                (s.roster.members().iter()).any(|member| member.mri == s.own_mri);
             let server_muted_before = s.muted
                 && s.roster
                     .members()
@@ -1672,6 +1674,9 @@ pub(super) async fn on_callback(
                 {
                     silence_for_server_mute(audio, s.software_audio.as_ref(), control);
                     s.muted = true;
+                    if in_roster_before {
+                        control.send(CallUpdate::Notice(MUTED_BY_SOMEONE_NOTICE.into()));
+                    }
                 } else if s.muted && own_server_muted && !server_muted_before {
                     // An organizer mute supersedes the system switch even if
                     // the microphone is already silent in a parked meeting.

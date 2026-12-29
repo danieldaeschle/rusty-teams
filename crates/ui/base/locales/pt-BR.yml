@@ -821,6 +821,7 @@ calls:
     deny_failed: Não foi possível recusar essa pessoa
     remove_participant_failed: Não foi possível remover essa pessoa
     mute_participant_failed: Não foi possível silenciar essa pessoa
+    muted_by_someone: "Seu microfone foi desativado. Alguém na reunião desativou seu microfone."
     mute_all_failed: Não foi possível silenciar todos
     meeting_lock_failed: Não foi possível alterar o bloqueio da reunião
     change_role_failed: Não foi possível alterar essa função
