@@ -1,7 +1,10 @@
+use std::collections::{HashMap, HashSet};
+
 use gpui_kit::*;
 use teams_core::{TeamMemberChange, TeamMemberOutcome};
 
 use crate::app_state::{AppEvent, AppState};
+use crate::manage_team_tags::{TagPeople, TagsLoad, TeamPageTab};
 use crate::runtime;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +28,11 @@ pub struct ManageTeam {
     pub team_id: String,
     pub team_name: String,
     pub members: MembersLoad,
+    pub tab: TeamPageTab,
+    pub tags: TagsLoad,
+    /// Who is in a tag, for the tags that were opened.
+    pub tag_people: HashMap<String, TagPeople>,
+    pub open_tags: HashSet<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -171,6 +179,10 @@ impl AppState {
             team_id: team_id.to_owned(),
             team_name,
             members: MembersLoad::Loading,
+            tab: TeamPageTab::Members,
+            tags: TagsLoad::Loading,
+            tag_people: HashMap::new(),
+            open_tags: HashSet::new(),
         });
         cx.emit(AppEvent::Sidebar);
         cx.notify();

@@ -294,6 +294,15 @@ impl<R: Remote> SyncEngine<R> {
         .unwrap_or_default())
     }
 
+    /// After a change here: the `@` picker reads the tags of the team again.
+    pub(crate) fn forget_team_tags(&self, team_id: &str) {
+        let teams = &self.mention_cache.teams;
+        teams
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(team_id);
+    }
+
     async fn load_team_tags(&self, team_id: &str) -> Result<Vec<Tag>> {
         match self.remote.team_tags(team_id).await {
             Err(error) if missing_graph_scope(&error) => {

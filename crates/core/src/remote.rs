@@ -3,6 +3,7 @@ use std::sync::atomic::AtomicBool;
 
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
+use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTags};
 use chatsvc::sound_settings::{SoundSettings, SoundSettingsClient};
 use chatsvc::substrate_search::{
     QueryRequest, QueryResults, SearchIdentity, SearchSession, SubstrateSearch, Suggestions,
@@ -256,6 +257,22 @@ pub trait Remote {
 
     async fn team_tag_cards(&self, _thread: &str) -> Result<Vec<chatsvc::pins::TagCard>> {
         Err(Error::Unsupported("team tag cards"))
+    }
+
+    async fn tag_policy(&self) -> Result<TagPolicy> {
+        Err(Error::Unsupported("managing tags"))
+    }
+
+    async fn tags_to_manage(&self, _thread: &str) -> Result<TeamTags> {
+        Err(Error::Unsupported("managing tags"))
+    }
+
+    async fn tag_members(&self, _thread: &str, _tag_id: &str) -> Result<Vec<TagMember>> {
+        Err(Error::Unsupported("managing tags"))
+    }
+
+    async fn change_tag(&self, _thread: &str, _change: &TagChange) -> Result<TagOutcome> {
+        Err(Error::Unsupported("managing tags"))
     }
 
     async fn channel_description(&self, _team_id: &str, _channel_id: &str) -> Result<String> {
@@ -1503,6 +1520,24 @@ impl Remote for Graph {
 
     async fn team_tag_cards(&self, thread: &str) -> Result<Vec<chatsvc::pins::TagCard>> {
         Ok(Pins::new(self.session()).tag_cards(thread).await?)
+    }
+
+    async fn tag_policy(&self) -> Result<TagPolicy> {
+        Ok(Pins::new(self.session()).tag_policy().await?)
+    }
+
+    async fn tags_to_manage(&self, thread: &str) -> Result<TeamTags> {
+        Ok(Pins::new(self.session()).team_tags(thread).await?)
+    }
+
+    async fn tag_members(&self, thread: &str, tag_id: &str) -> Result<Vec<TagMember>> {
+        Ok(Pins::new(self.session())
+            .tag_members(thread, tag_id)
+            .await?)
+    }
+
+    async fn change_tag(&self, thread: &str, change: &TagChange) -> Result<TagOutcome> {
+        Ok(Pins::new(self.session()).change_tag(thread, change).await?)
     }
 
     async fn channel_description(&self, team_id: &str, channel_id: &str) -> Result<String> {

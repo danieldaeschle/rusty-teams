@@ -539,6 +539,58 @@
         ],
         "subscriptionsToRemove": "<array>"
       }
+    },
+    "create a tag": {
+      "source": "web worker inner~4-93b3d712990e3d52, module 964552 (`createTag`), paths in 871429; Teams adds the header x-ms-client-caller, which only names its own caller",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "teams/19:team@thread.tacv2/tags",
+      "body": {
+        "tagName": "<string>",
+        "tagDescription?": "<string>",
+        "memberIds": "<array>",
+        "defaultChannels?": "<array>",
+        "showInSection?": "<boolean>"
+      }
+    },
+    "rename a tag": {
+      "source": "web worker inner~4-93b3d712990e3d52, module 964552 (`updateTag`), paths in 871429; Teams adds the header x-ms-client-caller, which only names its own caller",
+      "service": "chat list service",
+      "method": "PATCH",
+      "path": "teams/19:team@thread.tacv2/tags/design",
+      "body": {
+        "tagName": "<string>",
+        "tagDescription?": "<string>",
+        "defaultChannels?": "<array>",
+        "showInSection?": "<boolean>"
+      }
+    },
+    "delete a tag": {
+      "source": "web worker inner~4-93b3d712990e3d52, module 964552 (`deleteTag`), paths in 871429; Teams adds the header x-ms-client-caller, which only names its own caller",
+      "service": "chat list service",
+      "method": "DELETE",
+      "path": "teams/19:team@thread.tacv2/tags/design",
+      "body": null
+    },
+    "add people to a tag": {
+      "source": "web worker inner~4-93b3d712990e3d52, module 964552 (`addTagsToMembersOfThread`), paths in 871429; Teams adds the header x-ms-client-caller, which only names its own caller",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "teams/19:team@thread.tacv2/memberTags?tagType=team&action=add",
+      "body": {
+        "memberIds": "<array>",
+        "tagNames": "<array>"
+      }
+    },
+    "remove people from a tag": {
+      "source": "web worker inner~4-93b3d712990e3d52, module 964552 (`removeTagsFromMembersOfThread`), paths in 871429; Teams adds the header x-ms-client-caller, which only names its own caller",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "teams/19:team@thread.tacv2/memberTags?tagType=team&action=delete",
+      "body": {
+        "memberIds": "<array>",
+        "tagIds": "<array>"
+      }
     }
   }
 }
