@@ -2250,6 +2250,7 @@ conversation:
   loading_newer: "Načítavajú sa novšie správy"
   beginning: "Toto je začiatok konverzácie"
   locked_moderated_reply: "Odpovedať môžu iba moderátori kanála."
+  suggested_by_bot: "Navrhované odpovede vygeneroval robot"
   locked_chat_not_member: "Nemôžete posielať správy, pretože nie ste členom konverzácie."
   locked_chat_during_meeting: "Chat je k dispozícii len počas schôdze"
   locked_chat_off: "Chat je pre túto schôdzu vypnutý"

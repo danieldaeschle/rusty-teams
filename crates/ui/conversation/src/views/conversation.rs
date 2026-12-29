@@ -71,6 +71,7 @@ mod render_env;
 mod scheduled;
 mod send;
 mod shared;
+mod suggested_replies;
 mod thread_pane;
 mod transcript;
 mod transfer_picker;
@@ -2833,6 +2834,7 @@ impl Render for ConversationView {
                                     .flatten(),
                             )
                             .children(self.render_pane_send_to(cx))
+                            .children(self.render_suggested_replies(cx))
                             .child(self.composer_or_lock(cx)),
                         comfy,
                     )),
@@ -3226,12 +3228,12 @@ mod tests {
     };
 
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+    use gpui_kit::{AppContext as _, Modifiers, Point, TestAppContext, WindowOptions};
     use store::Store;
     use teams_core::{FileCard, FileKind};
 
     use super::{CallChat, ConversationView};
-    use crate::app_state::{AppState, Mode, Selection};
+    use crate::app_state::{AppEvent, AppState, Mode, Selection};
     use crate::channel_files::DownloadSource;
     use crate::image_view_gallery::MediaViewerRequest;
     use crate::rows::Row;
@@ -4051,6 +4053,7 @@ mod tests {
         let (handle, app) = cx.update(|cx| {
             let app = cx.new(|_| {
                 let mut state = AppState::new(store, mode);
+                crate::demo::seed_directory(&mut state);
                 state.sidebar = state.store.sidebar().unwrap();
                 state.selection = Some(Selection::Chat(CHAT.into()));
                 state
@@ -4069,6 +4072,10 @@ mod tests {
                 .debug_bounds(crate::views::message_row::BOT_NOTES_TAG)
                 .is_some()
         );
+        let first = visual.debug_bounds("suggested-replies/0").unwrap().center();
+        visual.simulate_click(first, Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("suggested-replies").is_none());
         app.update(&mut visual, |state, cx| {
             let mut ask = |number: u32| {
                 let link = format!("teams-citation:{CHAT}|answer|{number}");

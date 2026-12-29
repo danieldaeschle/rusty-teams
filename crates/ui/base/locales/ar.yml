@@ -2250,6 +2250,7 @@ conversation:
   loading_newer: "جارٍ تحميل الرسائل الأحدث"
   beginning: "هذه بداية المحادثة"
   locked_moderated_reply: "يمكن فقط لمشرفي القناة الرد."
+  suggested_by_bot: "تم إنشاء الردود المقترحة بواسطة الروبوت"
   locked_chat_not_member: "لا يمكنك إرسال رسائل لأنك لست عضواً في الدردشة."
   locked_chat_during_meeting: "تتوفر الدردشة أثناء الاجتماع فقط"
   locked_chat_off: "تم إيقاف تشغيل الدردشة لهذا الاجتماع"

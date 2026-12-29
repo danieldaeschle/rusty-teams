@@ -2250,6 +2250,7 @@ conversation:
   loading_newer: "Завантаження новіших повідомлень"
   beginning: "Це початок розмови"
   locked_moderated_reply: "Відповідати можуть лише модератори."
+  suggested_by_bot: "Пропозиції відповідей створив бот"
   locked_chat_not_member: "Не вдалося надіслати повідомлення, тому що ви не учасник чату."
   locked_chat_during_meeting: "Чат доступний лише під час наради"
   locked_chat_off: "Для цієї наради чат відключений"

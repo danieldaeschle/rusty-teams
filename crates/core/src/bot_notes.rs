@@ -7,6 +7,8 @@ use crate::stored::AttachmentInfo;
 
 pub const BOT_NOTES_TYPE: &str = "application/vnd.rusty-teams.bot-notes";
 pub const CITATION_LINK_PREFIX: &str = "teams-citation:";
+/// Teams shows this many.
+const SHOWN_REPLIES: usize = 3;
 const BOT_CONTACT: &str = "28:";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +21,18 @@ pub struct BotNotes {
     pub sensitivity: Option<BotSensitivity>,
     #[serde(default)]
     pub citations: Vec<Citation>,
+    /// Buttons above the composer that send their text.
+    #[serde(default)]
+    pub replies: Vec<SuggestedReply>,
+    /// The people who see them, by MRI. `None`: everybody.
+    #[serde(default)]
+    pub replies_for: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestedReply {
+    pub title: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +55,17 @@ fn filled(value: &Value) -> Option<String> {
 }
 
 impl BotNotes {
+    /// The replies `user_id` may choose from.
+    pub fn replies_of(&self, user_id: &str) -> &[SuggestedReply] {
+        let shown = self.replies_for.as_ref().is_none_or(|people| {
+            let mut ids = people
+                .iter()
+                .map(|mri| mri.rsplit(':').next().unwrap_or(mri));
+            ids.any(|id| id == user_id)
+        });
+        if shown { &self.replies } else { &[] }
+    }
+
     pub fn of_native(native: &Value) -> Option<BotNotes> {
         let properties = &native["properties"];
         let only_me = filled(&native["recipientId"])
@@ -75,6 +100,31 @@ impl BotNotes {
                     })
                 })
                 .collect();
+            let suggested = &properties["suggestedActions"];
+            let suggested = match suggested.as_str() {
+                Some(text) => serde_json::from_str(text).unwrap_or_default(),
+                None => suggested.clone(),
+            };
+            notes.replies = suggested["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|action| {
+                    let kind = action["type"].as_str();
+                    kind.is_some_and(|kind| kind.eq_ignore_ascii_case("imBack"))
+                })
+                .filter_map(|action| {
+                    let text = filled(&action["value"])?;
+                    Some(SuggestedReply {
+                        title: filled(&action["title"]).unwrap_or_else(|| text.clone()),
+                        text,
+                    })
+                })
+                .take(SHOWN_REPLIES)
+                .collect();
+            notes.replies_for = (suggested["to"].as_array())
+                .filter(|_| !notes.replies.is_empty())
+                .map(|people| people.iter().filter_map(filled).collect());
         }
         (notes != BotNotes::default()).then_some(notes)
     }
@@ -167,6 +217,22 @@ mod tests {
     #[test]
     fn a_person_cannot_label_a_message_as_ai() {
         assert_eq!(BotNotes::of_native(&answer("8:orgid:ann")), None);
+    }
+
+    #[test]
+    fn suggested_replies_are_for_the_people_named() {
+        let mut native = answer("28:helper");
+        native["properties"] = json!({"suggestedActions": {
+            "to": ["8:orgid:ann"],
+            "actions": [
+                {"type": "imBack", "title": "Yes", "value": "Yes, order it"},
+                {"type": "Action.Submit", "title": "Later", "value": {}},
+            ],
+        }});
+        let notes = BotNotes::of_native(&native).unwrap();
+        assert_eq!(notes.replies_of("ann").len(), 1);
+        assert_eq!(notes.replies_of("ann")[0].text, "Yes, order it");
+        assert!(notes.replies_of("ben").is_empty());
     }
 
     #[test]

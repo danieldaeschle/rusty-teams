@@ -2250,6 +2250,7 @@ conversation:
   loading_newer: "이후 메시지 로드 중"
   beginning: "대화의 시작입니다"
   locked_moderated_reply: "채널 중재자만 회신할 수 있습니다."
+  suggested_by_bot: "제안된 회신은 봇에 의해 생성되었습니다"
   locked_chat_not_member: "채팅 구성원이 아니기 때문에 메시지를 보낼 수 없습니다."
   locked_chat_during_meeting: "채팅은 모임 중에만 사용할 수 있습니다"
   locked_chat_off: "이 모임에 대해 채팅을 껐습니다"

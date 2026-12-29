@@ -2250,6 +2250,7 @@ conversation:
   loading_newer: "Загрузка новых сообщений"
   beginning: "Это начало беседы"
   locked_moderated_reply: "Отвечать могут только модераторы канала."
+  suggested_by_bot: "Предложенные ответы были созданы ботом"
   locked_chat_not_member: "Вы не можете отправлять сообщения, так как не являетесь участником чата."
   locked_chat_during_meeting: "Чат доступен только во время собрания"
   locked_chat_off: "Чат для этого собрания отключен"

@@ -2250,6 +2250,7 @@ conversation:
   loading_newer: "Wczytywanie nowszych wiadomości"
   beginning: "To jest początek rozmowy"
   locked_moderated_reply: "Tylko moderatorzy kanałów mogą odpowiadać."
+  suggested_by_bot: "Sugerowane odpowiedzi zostały wygenerowane przez bota"
   locked_chat_not_member: "Nie możesz wysyłać wiadomości, ponieważ nie jesteś członkiem tego czatu."
   locked_chat_during_meeting: "Czat jest dostępny tylko podczas spotkania"
   locked_chat_off: "Funkcja czatu jest wyłączona dla tego spotkania"

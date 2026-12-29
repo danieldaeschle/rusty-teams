@@ -2250,6 +2250,7 @@ conversation:
   loading_newer: Yeni iletiler yükleniyor
   beginning: Konuşmanın başlangıcı burası
   locked_moderated_reply: "Sadece kanal moderatörleri cevap verebilir."
+  suggested_by_bot: "Önerilen yanıtlar bot tarafından oluşturuldu"
   locked_chat_not_member: "Sohbetin bir üyesi olmadığınızdan ileti gönderemezsiniz."
   locked_chat_during_meeting: "Sohbet yalnızca toplantı sırasında kullanılabilir"
   locked_chat_off: "Sohbet bu toplantı için devre dışı"

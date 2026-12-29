@@ -2250,6 +2250,7 @@ conversation:
   loading_newer: "Đang tải tin nhắn mới hơn"
   beginning: "Đây là phần đầu của cuộc hội thoại"
   locked_moderated_reply: "Chỉ người kiểm duyệt kênh mới có thể trả lời."
+  suggested_by_bot: "Bot đã tạo câu trả lời được gợi ý"
   locked_chat_not_member: "Bạn không thể gửi tin nhắn do chưa tham gia cuộc trò chuyện này."
   locked_chat_during_meeting: "Trò chuyện chỉ khả dụng trong cuộc họp"
   locked_chat_off: "Trò chuyện đã bị tắt đối với cuộc họp này"

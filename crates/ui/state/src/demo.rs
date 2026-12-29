@@ -18,7 +18,8 @@ use teams_core::{
     BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, CallEvent, CallPhase, CallType,
     CardActionOutcome, ChatApp, Citation, FolderSort, Gif, Language, LanguageSettings, LinkPreview,
     MentionCandidate, NOTES_CHAT_ID, PersonCandidate, PersonSource, PinnedMessage, SavedMessage,
-    TaskDialog, TaskDialogKind, Translation, TranslationBehavior, TranslationStatus,
+    SuggestedReply, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
+    TranslationStatus,
 };
 
 use crate::app_state::{AppState, Selection};
@@ -2163,6 +2164,13 @@ fn bot_answer() -> MessageRecord {
                 link: None,
             },
         ],
+        replies: ["Remind me on Wednesday", "Show the open changes"]
+            .map(|text| SuggestedReply {
+                title: text.to_owned(),
+                text: text.to_owned(),
+            })
+            .into(),
+        replies_for: None,
     };
     let attachments = serde_json::json!([{
         "content_type": BOT_NOTES_TYPE,

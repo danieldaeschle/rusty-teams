@@ -2250,6 +2250,7 @@ conversation:
   loading_newer: "正在載入較新的訊息"
   beginning: "這是對話的開端"
   locked_moderated_reply: "只有頻道主持人可以回覆。"
+  suggested_by_bot: "建議的回覆由 Bot 產生"
   locked_chat_not_member: "您不是此聊天的成員，因此無法傳送訊息。"
   locked_chat_during_meeting: "只有在會議期間才能使用聊天"
   locked_chat_off: "此會議的聊天功能已關閉"
