@@ -14,8 +14,8 @@ use super::chat_target::{ChatTarget, ChatTargetEvent, Destination};
 use super::switcher::Candidate;
 use super::widgets::{icon, symbol};
 use crate::app_state::{AppState, Selection};
-use crate::i18n::tr;
-use crate::message_actions::{ForwardItem, ForwardSource};
+use crate::i18n::{tr, tr_with};
+use crate::message_actions::{ForwardItem, ForwardRequest, SharedRecap};
 use crate::notice::short_error;
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
@@ -39,15 +39,21 @@ const DISABLED_OPACITY: f32 = 0.4;
 
 pub enum ForwardDialogEvent {
     Close,
-    Sent { target: Selection, title: String },
+    /// `notice` says what went where.
+    Sent {
+        target: Selection,
+        notice: String,
+    },
 }
 
 pub struct ForwardDialog {
     app: Entity<AppState>,
-    source: ForwardSource,
+    request: ForwardRequest,
     target: Entity<ChatTarget>,
     comment: Entity<InputState>,
     sending: bool,
+    /// A new chat stays the target of these people when the message did not go through.
+    created: Option<(Vec<String>, String)>,
     error: Option<String>,
     _subscriptions: [Subscription; 2],
 }
@@ -57,7 +63,7 @@ impl EventEmitter<ForwardDialogEvent> for ForwardDialog {}
 impl ForwardDialog {
     pub fn new(
         app: Entity<AppState>,
-        source: ForwardSource,
+        request: ForwardRequest,
         candidates: Vec<(String, Candidate)>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -72,10 +78,11 @@ impl ForwardDialog {
         target.update(cx, |target, cx| target.focus(window, cx));
         ForwardDialog {
             app,
-            source,
+            request,
             target,
             comment,
             sending: false,
+            created: None,
             error: None,
             _subscriptions: subscriptions,
         }
@@ -120,7 +127,13 @@ impl ForwardDialog {
         let Some(destination) = self.target.read(cx).destination(cx) else {
             return;
         };
-        let title = self.target.read(cx).title();
+        let notice = match &self.request {
+            ForwardRequest::Messages(_) => tr_with(
+                "forward.sent_to",
+                &[("title", &self.target.read(cx).title())],
+            ),
+            ForwardRequest::Recap(_) => tr("recap.shared"),
+        };
         let comment = self.comment.read(cx).value().trim().to_owned();
         let state = self.app.read(cx);
         if state.mode.read_only {
@@ -131,11 +144,11 @@ impl ForwardDialog {
         let Some(engine) = state.engine.clone() else {
             match destination {
                 Destination::Existing(target) if state.mode.demo => {
-                    let source = self.source.clone();
+                    let request = self.request.clone();
                     self.app.update(cx, |state, cx| {
-                        state.forward_locally(&source, &target, &comment, cx)
+                        state.forward_locally(&request, &target, &comment, cx)
                     });
-                    cx.emit(ForwardDialogEvent::Sent { target, title });
+                    cx.emit(ForwardDialogEvent::Sent { target, notice });
                 }
                 Destination::New(_) if state.mode.demo => {
                     self.error = Some(tr("state.profile.no_chat_yet"));
@@ -150,19 +163,47 @@ impl ForwardDialog {
         };
         self.sending = true;
         self.error = None;
-        let source_id = self.source.conversation_id.clone();
-        let message_ids = self.source.message_ids();
+        let request = self.request.clone();
+        let known = self.created.clone();
+        let (created, was_created) = tokio::sync::oneshot::channel();
         let receiver = runtime::spawn(async move {
-            let target = match destination {
-                Destination::Existing(target) => target,
-                Destination::New(user_ids) => Selection::Chat(match user_ids.as_slice() {
-                    [user_id] => engine.create_one_on_one(user_id).await?,
-                    _ => engine.create_group(&user_ids, None).await?,
-                }),
+            let (target, new_people) = match destination {
+                Destination::Existing(target) => (target, Vec::new()),
+                Destination::New(user_ids) => {
+                    let known = known.filter(|(people, _)| *people == user_ids);
+                    let chat_id = match (known, user_ids.as_slice()) {
+                        (Some((_, chat_id)), _) => chat_id,
+                        (None, [user_id]) => engine.create_one_on_one(user_id).await?,
+                        (None, _) => engine.create_group(&user_ids, None).await?,
+                    };
+                    created.send((user_ids.clone(), chat_id.clone())).ok();
+                    (Selection::Chat(chat_id), user_ids)
+                }
             };
-            engine
-                .forward_messages(&source_id, target.conversation_id(), &message_ids, &comment)
-                .await?;
+            let target_id = target.conversation_id();
+            match request {
+                ForwardRequest::Messages(source) => {
+                    engine
+                        .forward_messages(
+                            &source.conversation_id,
+                            target_id,
+                            &source.message_ids(),
+                            &comment,
+                        )
+                        .await?;
+                }
+                ForwardRequest::Recap(recap) => {
+                    engine
+                        .share_recording(
+                            target_id,
+                            &new_people,
+                            (&recap.url, &recap.title),
+                            &comment,
+                            recap.can_grant,
+                        )
+                        .await?
+                }
+            }
             Ok::<_, teams_core::Error>(target)
         });
         cx.spawn(async move |this, cx| {
@@ -171,10 +212,12 @@ impl ForwardDialog {
                 Ok(Err(error)) => Err(short_error(&error)),
                 Err(_) => Err(tr("state.cancelled")),
             };
+            let created = was_created.await.ok();
             this.update(cx, |this, cx| {
+                this.created = created.or(this.created.take());
                 this.sending = false;
                 match outcome {
-                    Ok(target) => cx.emit(ForwardDialogEvent::Sent { target, title }),
+                    Ok(target) => cx.emit(ForwardDialogEvent::Sent { target, notice }),
                     Err(reason) => this.error = Some(reason),
                 }
                 cx.notify();
@@ -186,6 +229,13 @@ impl ForwardDialog {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
+        let (title, subtitle) = match &self.request {
+            ForwardRequest::Messages(_) => ("forward.title", "forward.subtitle"),
+            ForwardRequest::Recap(recap) if recap.can_grant => {
+                ("recap.share", "recap.share_subtitle")
+            }
+            ForwardRequest::Recap(_) => ("recap.share", "recap.share_link_only"),
+        };
         h_flex()
             .w_full()
             .items_center()
@@ -199,13 +249,13 @@ impl ForwardDialog {
                         div()
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr("forward.title")),
+                            .child(tr(title)),
                     )
                     .child(
                         div()
                             .text_size(theme::text_small())
                             .text_color(theme::text_muted())
-                            .child(tr("forward.subtitle")),
+                            .child(tr(subtitle)),
                     ),
             )
             .child(
@@ -239,7 +289,10 @@ impl ForwardDialog {
             .when(self.sending, |button| {
                 button.child(icon(IconName::Loader, 14., theme::on_accent()))
             })
-            .child(tr("forward.action"));
+            .child(tr(match self.request {
+                ForwardRequest::Messages(_) => "forward.action",
+                ForwardRequest::Recap(_) => "image_menu.share",
+            }));
         if enabled {
             button
                 .cursor_pointer()
@@ -251,7 +304,17 @@ impl ForwardDialog {
     }
 
     fn preview(&self) -> impl IntoElement + use<> {
-        let lines = preview_lines(self.source.messages.len());
+        let quotes: Vec<Div> = match &self.request {
+            ForwardRequest::Messages(source) => {
+                let lines = preview_lines(source.messages.len());
+                source
+                    .messages
+                    .iter()
+                    .map(|item| preview_quote(item, lines))
+                    .collect()
+            }
+            ForwardRequest::Recap(recap) => vec![recap_quote(recap)],
+        };
         v_flex()
             .id("forward-preview")
             .debug_selector(|| FORWARD_PREVIEW_TAG.into())
@@ -261,12 +324,7 @@ impl ForwardDialog {
             .max_h(px(PREVIEW_MAX_HEIGHT))
             .overflow_y_scrollbar()
             .gap(px(PREVIEW_GAP))
-            .children(
-                self.source
-                    .messages
-                    .iter()
-                    .map(|item| preview_quote(item, lines)),
-            )
+            .children(quotes)
     }
 }
 
@@ -278,11 +336,26 @@ pub fn preview_lines(message_count: usize) -> usize {
     }
 }
 
-fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
-    let text = match item.text.trim() {
-        "" => tr("forward.attachment"),
-        text => text.to_owned(),
-    };
+fn recap_quote(recap: &SharedRecap) -> Div {
+    quote_frame()
+        .child(
+            div()
+                .truncate()
+                .text_size(theme::text_small())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text_soft())
+                .child(recap.title.clone()),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(theme::text_caption())
+                .text_color(theme::text_muted())
+                .child(recap.date_line.clone()),
+        )
+}
+
+fn quote_frame() -> Div {
     v_flex()
         .w_full()
         .flex_none()
@@ -293,6 +366,14 @@ fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
         .border_color(theme::accent())
         .rounded_r(px(4.))
         .bg(theme::quote_fill())
+}
+
+fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
+    let text = match item.text.trim() {
+        "" => tr("forward.attachment"),
+        text => text.to_owned(),
+    };
+    quote_frame()
         .child(
             h_flex()
                 .gap(px(8.))
@@ -326,6 +407,7 @@ impl Render for ForwardDialog {
         let target = self.target.read(cx);
         let enabled = !target.is_empty() && !self.sending;
         let to_group = target.is_group_of_people();
+        let is_recap = matches!(self.request, ForwardRequest::Recap(_));
         div()
             .id("forward-layer")
             .absolute()
@@ -364,7 +446,7 @@ impl Render for ForwardDialog {
                     .on_key_down(cx.listener(Self::on_key_down))
                     .child(self.header(cx))
                     .child(self.target.clone())
-                    .when(to_group, |card| {
+                    .when(to_group && !is_recap, |card| {
                         card.child(
                             div()
                                 .text_size(theme::text_small())

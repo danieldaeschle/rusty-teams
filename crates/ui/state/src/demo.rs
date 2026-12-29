@@ -25,7 +25,7 @@ use teams_core::{
 use crate::app_state::{AppState, Selection};
 use crate::card_actions::{CardAnswer, CardTask};
 use crate::data::{AvatarState, FolderInfo, FolderKind, Person, PresenceKind};
-use crate::message_actions::ForwardSource;
+use crate::message_actions::{ForwardSource, SharedRecap};
 use crate::{demo_clip, demo_gifs};
 
 static SEARCHABLE_GIFS: OnceLock<Vec<Gif>> = OnceLock::new();
@@ -1739,6 +1739,21 @@ pub fn forwarded_message(
         .map(|item| item.text.as_str())
         .unwrap_or_default();
     send_in_chat(chat, preview, &format!("{comment_html}{quotes}"), now)
+}
+
+pub fn shared_recap_message(
+    chat: &ChatRecord,
+    recap: &SharedRecap,
+    comment: &str,
+    now: DateTime<Utc>,
+) -> (ChatRecord, MessageRecord) {
+    let title = teams_core::escape_html(&recap.title);
+    let body = format!(
+        "<p>{}</p><p><a href=\"{}\">{title}</a></p>",
+        teams_core::escape_html(comment),
+        teams_core::escape_html(&recap.url),
+    );
+    send_in_chat(chat, &recap.title, &body, now)
 }
 
 /// A 38 line config with one very long line, to try a code block that scrolls both ways.

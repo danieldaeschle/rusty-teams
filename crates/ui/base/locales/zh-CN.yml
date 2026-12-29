@@ -3278,6 +3278,11 @@ reactions:
   skin_tone_text: "选择肤色。选择后，表情符号将以此肤色显示。"
 recap:
   remove_expiration: "删除过期时间"
+  copy_link: "复制概括链接"
+  share: "共享概括"
+  share_subtitle: "共享链接并向你选择的特定人员或聊天授予概括访问权限。"
+  shared: "概括已共享"
+  share_link_only: "仅具有现有访问权限的人员可以查看概括。其他人则必须请求访问权限。"
   attendance: "出席"
   audio_only: "仅音频"
   download_docx: "下载 .docx"

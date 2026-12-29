@@ -3278,6 +3278,11 @@ reactions:
   skin_tone_text: "Choose a skin tone. After selection, reactions and emoji will appear with this skin tone."
 recap:
   remove_expiration: "Remove expiration"
+  copy_link: "Copy recap link"
+  share: "Share Recap"
+  share_subtitle: "Share link and grant recap access with specific people or chat you choose."
+  shared: "Recap has been shared"
+  share_link_only: "Only people with existing access can view the recap. Others must request access."
   attendance: "Attendance"
   audio_only: "Audio only"
   download_docx: "Download .docx"

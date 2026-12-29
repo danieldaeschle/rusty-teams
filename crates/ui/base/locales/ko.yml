@@ -3278,6 +3278,11 @@ reactions:
   skin_tone_text: "피부색 선택 선택 후, 이 피부색과 함께 반응과 이모지가 표시됩니다."
 recap:
   remove_expiration: "만료 제거"
+  copy_link: "요약 링크 복사"
+  share: "요약 공유"
+  share_subtitle: "링크를 공유하고 선택한 특정 사용자 또는 채팅과 요약 액세스 권한을 부여합니다."
+  shared: "요약이 공유되었음"
+  share_link_only: "기존 액세스 권한이 있는 사용자만 요약을 볼 수 있습니다. 그 외 사용자는 액세스를 요청해야 합니다."
   attendance: "참석"
   audio_only: "음성 전용"
   download_docx: ".docx 다운로드"

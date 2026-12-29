@@ -3278,6 +3278,11 @@ reactions:
   skin_tone_text: "Cilt tonu seçin. Seçimden sonra tepkiler ve emoji bu cilt tonuyla görüntülenecek."
 recap:
   remove_expiration: "Süre sonunu kaldır"
+  copy_link: "Özet bağlantısını kopyala"
+  share: "Özeti Paylaş"
+  share_subtitle: "Bağlantıyı paylaşın ve seçtiğiniz belirli kişilere veya sohbete özet erişim izni verin."
+  shared: "Özet paylaşıldı"
+  share_link_only: "Yalnızca mevcut erişime sahip kişiler özeti görüntüleyebilir. Diğerleri erişim istemelidir."
   attendance: Katılım
   audio_only: Yalnızca ses
   download_docx: .docx indir

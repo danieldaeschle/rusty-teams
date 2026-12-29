@@ -3278,6 +3278,11 @@ reactions:
   skin_tone_text: "Chọn tông màu da. Sau khi chọn, các phản ứng và biểu tượng cảm xúc sẽ xuất hiện với tông màu da này."
 recap:
   remove_expiration: "Bỏ thời hạn"
+  copy_link: "Sao chép liên kết tóm lược"
+  share: "Chia sẻ bản tóm lược"
+  share_subtitle: "Chia sẻ liên kết và cấp quyền truy nhập bản tóm lược với những người cụ thể hoặc cuộc trò chuyện bạn chọn."
+  shared: "Đã chia sẻ bản tóm lược"
+  share_link_only: "Chỉ những người có quyền truy nhập hiện có mới có thể xem bản tóm lược. Những người khác phải yêu cầu quyền truy nhập."
   attendance: "Tham dự"
   audio_only: "Chỉ âm thanh"
   download_docx: "Tải xuống .docx"

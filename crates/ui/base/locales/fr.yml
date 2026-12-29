@@ -3278,6 +3278,11 @@ reactions:
   skin_tone_text: "Choisissez une couleur de peau. Après la sélection, les réactions et les emojis s’affichent avec cette couleur de peau."
 recap:
   remove_expiration: "Supprimer l'expiration"
+  copy_link: "Copier le lien de résumé"
+  share: "Partager le résumé"
+  share_subtitle: "Partagez le lien et accordez l’accès au résumé aux contacts ou à la conversation de votre choix."
+  shared: "Le résumé a été partagé"
+  share_link_only: "Seules les personnes disposant d’un accès existant peuvent afficher le résumé.Les autres personnes doit demander l’accès."
   attendance: "Présence"
   audio_only: "Audio uniquement"
   download_docx: "Télécharger .docx"

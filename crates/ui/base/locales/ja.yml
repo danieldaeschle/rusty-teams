@@ -2893,6 +2893,11 @@ reactions:
   search_emoji: "絵文字を検索"
   skin_tone_text: "スキン トーンを選択します。選択後、リアクションと絵文字はこのスキン トーンで表示されます。"
 recap:
+  copy_link: "要約のリンクをコピーする"
+  share: "要約を共有する"
+  share_subtitle: "リンクを共有し、特定の連絡先または選択したチャットに要約へのアクセスを許可します。"
+  shared: "要約が共有されました"
+  share_link_only: "既存のアクセス許可を持つユーザーのみが要約を表示できます。他のユーザーはアクセスを要求する必要があります。"
   attendance: "出席"
   audio_only: "音声のみ"
   download_docx: ".docx をダウンロード"

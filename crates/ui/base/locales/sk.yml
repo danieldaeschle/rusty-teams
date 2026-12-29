@@ -3278,6 +3278,11 @@ reactions:
   skin_tone_text: "Vyberte odtieň pleti. Po výbere sa reakcie a emoji zobrazia s týmto odtieňom pleti."
 recap:
   remove_expiration: "Odstrániť vypršanie platnosti"
+  copy_link: "Kopírovať prepojenie na rekapituláciu"
+  share: "Zdieľať rekapituláciu"
+  share_subtitle: "Zdieľajte prepojenie a udeľte prístup k rekapitulácii konkrétnym osobám alebo chatom, ktoré si vyberiete."
+  shared: "Rekapitulácia bola zdieľaná"
+  share_link_only: "Rekapituláciu môžu zobraziť iba ľudia s existujúcim prístupom. Ostatní musia požiadať o prístup."
   attendance: "Účasť"
   audio_only: "Iba zvuk"
   download_docx: "Stiahnuť .docx"

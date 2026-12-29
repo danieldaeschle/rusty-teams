@@ -3278,6 +3278,11 @@ reactions:
   skin_tone_text: "Hautton auswählen. Nach der Auswahl werden Reaktionen und Emojis mit diesem Hautton angezeigt."
 recap:
   remove_expiration: "Ablaufdatum entfernen"
+  copy_link: "Zusammenfassungslink kopieren"
+  share: "Zusammenfassung teilen"
+  share_subtitle: "Teilen Sie den Link und gewähren Sie bestimmten Kontakten oder Chats Zugriff auf die Zusammenfassung."
+  shared: "Die Zusammenfassung wurde erfolgreich geteilt"
+  share_link_only: "Nur Personen mit vorhandenem Zugriff können die Zusammenfassung anzeigen. Andere müssen Zugriff anfordern."
   attendance: "Anwesenheit"
   audio_only: "Nur Audio"
   download_docx: "DOCX-Datei herunterladen"

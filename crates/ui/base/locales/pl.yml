@@ -3278,6 +3278,11 @@ reactions:
   skin_tone_text: "Wybierz odcień skóry. Po zaznaczeniu reakcje i emoji będą wyświetlane z tym odcieniem skóry."
 recap:
   remove_expiration: "Usuń wygaśnięcie"
+  copy_link: "Kopiuj link do podsumowania"
+  share: "Udostępnij podsumowanie"
+  share_subtitle: "Udostępnij link i udziel dostępu do podsumowania określonym osobom lub czatowi, który wybierzesz."
+  shared: "Podsumowanie zostało udostępnione"
+  share_link_only: "Podsumowanie mogą wyświetlać tylko osoby z istniejącym dostępem. Inne osoby muszą zażądać dostępu."
   attendance: "Obecność"
   audio_only: "Tylko dźwięk"
   download_docx: "Pobierz .docx"

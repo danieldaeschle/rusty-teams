@@ -14,6 +14,7 @@ use crate::agents::AgentRun;
 use crate::app_state::AppState;
 use crate::data::{account_card_images, public_card_images};
 use crate::forward_selection::block_reason;
+use crate::message_actions::SharedRecap;
 use crate::rows::{Delivery, MessageRow, PostRow, ReactionChip, RecordingCard};
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
 use crate::sidebar_model::ChannelKind;
@@ -21,7 +22,7 @@ use crate::translation::TranslationLine;
 use crate::views::adaptive_card::{ensure_cards_inputs, request_card_refreshes};
 use crate::views::attachments::{FileActions, ImageActions};
 use crate::views::call_card::CallActions;
-use crate::views::call_notice::RecapActions;
+use crate::views::call_notice::{RecapActions, RecapShare};
 use crate::views::composer::Composer;
 use crate::views::jump_highlight::JumpHighlight;
 use crate::views::message_appear::Appear;
@@ -63,6 +64,21 @@ pub(super) struct RenderEnv {
 
 fn boxed(action: impl Fn(&mut App) + 'static) -> Box<dyn Fn(&mut App)> {
     Box::new(action)
+}
+
+pub(super) fn recap_share(app: Entity<AppState>, recap: SharedRecap) -> RecapShare {
+    let (copy_app, url) = (app.clone(), recap.url.clone());
+    RecapShare {
+        copy_link: Rc::new(move |cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+            copy_app.update(cx, |state, cx| {
+                state.raise_notice(tr("shell.link_copied"), None, cx)
+            });
+        }),
+        share: Rc::new(move |cx| {
+            app.update(cx, |state, cx| state.request_recap_share(recap.clone(), cx))
+        }),
+    }
 }
 
 impl RenderEnv {
@@ -605,19 +621,19 @@ impl RenderEnv {
             })
         };
         let recording = call.recap.as_ref().map(|recap| &recap.recording);
-        let share = recording
-            .and_then(|recording| recording.url.clone())
-            .map(|url| {
-                let app = self.app.clone();
-                boxed(move |cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-                    app.update(cx, |state, cx| {
-                        state.raise_notice(crate::i18n::tr("shell.link_copied"), None, cx)
-                    });
-                })
-            });
         let directory = &self.app.read(cx).directory;
         let me = directory.me.as_ref().map(|me| me.user_id.clone());
+        let share = call.recap.as_ref().and_then(|card| {
+            Some(recap_share(
+                self.app.clone(),
+                SharedRecap {
+                    url: card.recording.url.clone()?,
+                    title: card.title.clone(),
+                    date_line: card.date_line.clone(),
+                    can_grant: me.is_some() && card.recording.organizer_id == me,
+                },
+            ))
+        });
         let remove_expiration = recording
             .filter(|recording| me.is_some() && recording.organizer_id == me)
             .filter(|recording| recording.expires_in_days.is_some())

@@ -3278,6 +3278,11 @@ reactions:
   skin_tone_text: "Scegli una tonalità della pelle. Dopo la selezione, le reazioni e le emoji verranno visualizzate con questa tonalità di pelle."
 recap:
   remove_expiration: "Rimuovi scadenza"
+  copy_link: "Copia collegamento di riepilogo"
+  share: "Riepilogo condivisione"
+  share_subtitle: "Condividi il collegamento e concedi l'accesso al riepilogo a persone specifiche o chat di tua scelta."
+  shared: "Il riepilogo è stato condiviso"
+  share_link_only: "Solo gli utenti con accesso esistente possono visualizzare il riepilogo. Gli altri devono richiedere l'accesso."
   attendance: Partecipazione
   audio_only: Solo audio
   download_docx: Scarica .docx

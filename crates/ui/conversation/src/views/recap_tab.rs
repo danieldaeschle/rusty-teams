@@ -11,6 +11,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -52,6 +53,8 @@ pub enum RecapDownload {
 pub enum RecapCommand {
     Occurrence(usize),
     Play,
+    CopyLink,
+    Share,
     Download(RecapDownload),
     AskDelete,
     KeepForever,
@@ -260,6 +263,7 @@ fn recording_section(view: &RecapView, run: &RecapRun) -> Div {
                             RecapCommand::Play,
                             run,
                         ))
+                        .child(share_action(run))
                         .child(download_action(
                             "recap-download",
                             tr("text_viewer.download"),
@@ -284,6 +288,25 @@ fn recording_section(view: &RecapView, run: &RecapRun) -> Div {
         }
     };
     section(tr("recap.recording")).child(body)
+}
+
+fn share_action(run: &RecapRun) -> impl IntoElement + use<> {
+    let run = run.clone();
+    Button::new("recap-share")
+        .ghost()
+        .compact()
+        .icon(IconName::Share2)
+        .label(tr("image_menu.share"))
+        .dropdown_menu(move |popup, _, _| {
+            let item = |label: &str, command| {
+                let run = run.clone();
+                PopupMenuItem::new(tr(label))
+                    .on_click(move |_, window, cx| run(command, window, cx))
+            };
+            popup
+                .item(item("recap.copy_link", RecapCommand::CopyLink))
+                .item(item("recap.share", RecapCommand::Share))
+        })
 }
 
 fn failure(reason: String, run: &RecapRun) -> AnyElement {

@@ -1,6 +1,15 @@
+use std::rc::Rc;
+
 use crate::i18n::{tr, tr_with};
 use crate::views::image_memory::bounded;
-use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{
+    Disableable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    tooltip::Tooltip,
+    v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -49,9 +58,45 @@ pub struct RecapActions {
     pub view_recap: RowAction,
     pub open_recording: RowAction,
     pub transcript: RowAction,
-    pub share: RowAction,
+    pub share: Option<RecapShare>,
     /// Only for the person whose recording it is.
     pub remove_expiration: RowAction,
+}
+
+#[derive(Clone)]
+pub struct RecapShare {
+    pub copy_link: Rc<dyn Fn(&mut App)>,
+    pub share: Rc<dyn Fn(&mut App)>,
+}
+
+fn share_button(index: usize, share: Option<RecapShare>) -> Div {
+    let button = Button::new(ElementId::Name(format!("recap-share-{index}").into()))
+        .ghost()
+        .size(px(BUTTON_HEIGHT))
+        .tooltip(tr("recap.share"))
+        .child(symbol("ios_share", ICON_SIZE, theme::text_soft()));
+    div()
+        .debug_selector(|| RECAP_SHARE_TAG.into())
+        .flex_none()
+        .mt(px(2.))
+        .size(px(BUTTON_HEIGHT))
+        .child(match share {
+            Some(share) => button
+                .dropdown_menu(move |popup, _, _| {
+                    let (copy_link, share) = (share.copy_link.clone(), share.share.clone());
+                    popup
+                        .item(
+                            PopupMenuItem::new(tr("recap.copy_link"))
+                                .on_click(move |_, _, cx| copy_link(cx)),
+                        )
+                        .item(
+                            PopupMenuItem::new(tr("recap.share"))
+                                .on_click(move |_, _, cx| share(cx)),
+                        )
+                })
+                .into_any_element(),
+            None => button.disabled(true).into_any_element(),
+        })
 }
 
 fn notice_icon(icon: CallIcon) -> (&'static str, Hsla) {
@@ -98,7 +143,12 @@ fn plain_button(id: String, action: RowAction) -> Stateful<Div> {
         })
 }
 
-fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowAction) -> Div {
+fn recap_header(
+    recap: &RecapCard,
+    index: usize,
+    open: RowAction,
+    share: Option<RecapShare>,
+) -> Div {
     h_flex()
         .w_full()
         .flex_wrap()
@@ -126,15 +176,7 @@ fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowActi
                         .child(recap.date_line.clone()),
                 ),
         )
-        .child(
-            plain_button(format!("recap-share-{index}"), share)
-                .debug_selector(|| RECAP_SHARE_TAG.into())
-                .mt(px(2.))
-                .w(px(BUTTON_HEIGHT))
-                .hover(|button| button.bg(theme::popup_hover()))
-                .tooltip(|window, cx| Tooltip::new(tr("common.copy_link")).build(window, cx))
-                .child(symbol("ios_share", ICON_SIZE, theme::text_soft())),
-        )
+        .child(share_button(index, share))
         .child(
             plain_button(format!("recap-view-{index}"), open)
                 .debug_selector(|| RECAP_VIEW_TAG.into())

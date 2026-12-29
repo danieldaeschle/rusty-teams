@@ -3278,6 +3278,11 @@ reactions:
   skin_tone_text: "選擇膚色。選取後，表情符號和表情圖示將以此膚色顯示。"
 recap:
   remove_expiration: "移除到期日"
+  copy_link: "複製回顧連結"
+  share: "分享回顧"
+  share_subtitle: "與您選擇的特定人員或聊天分享連結並授與回顧存取權。"
+  shared: "已分享回顧"
+  share_link_only: "只有具有現有存取權的人員才可以檢視回顧。其他人必須要求存取權。"
   attendance: "出席"
   audio_only: "僅限音訊"
   download_docx: "下載 .docx"
