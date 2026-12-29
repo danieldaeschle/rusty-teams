@@ -89,6 +89,8 @@ pub const COMPACT_HEADER_WIDTH: f32 = 960.;
 const SECONDARY_LABELS_WIDTH: f32 = 1080.;
 const PRIMARY_LABELS_WIDTH: f32 = 780.;
 const FILTER_LABEL_WIDTH: f32 = 140.;
+/// The date these widths have room for, such as "December 2026".
+const USUAL_TITLE_WIDTH: f32 = 110.;
 
 pub fn bind_keys(cx: &mut App) {
     bind_scopes(cx, &[Scope::Calendar]);
@@ -103,10 +105,12 @@ pub struct HeaderLabels {
     pub secondary: bool,
 }
 
-pub fn header_labels(header_width: f32) -> HeaderLabels {
+/// `title_width` is the width of the date in the header.
+pub fn header_labels(header_width: f32, title_width: f32) -> HeaderLabels {
+    let width = header_width - (title_width - USUAL_TITLE_WIDTH).max(0.);
     HeaderLabels {
-        primary: header_width >= PRIMARY_LABELS_WIDTH,
-        secondary: header_width >= SECONDARY_LABELS_WIDTH,
+        primary: width >= PRIMARY_LABELS_WIDTH,
+        secondary: width >= SECONDARY_LABELS_WIDTH,
     }
 }
 const BUSY_FILL_OPACITY: f32 = 0.28;
@@ -1038,18 +1042,24 @@ impl CalendarView {
                         forward.update(cx, |state, cx| state.shift_calendar_week(1, cx))
                     }),
             )
-            .child(h_flex().flex_1().min_w_0().child(date_picker_button(
-                &self.calendar,
-                span.title(start, layout),
-                dates.to_vec(),
-                layout.first_day,
-                if span == CalendarSpan::Month {
-                    month_shown(start)
-                } else {
-                    start
-                },
-                self.calendar.read(cx).calendar_prefs.show_week_numbers,
-            )))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(date_picker_button(
+                        &self.calendar,
+                        span.title(start, layout),
+                        dates.to_vec(),
+                        layout.first_day,
+                        if span == CalendarSpan::Month {
+                            month_shown(start)
+                        } else {
+                            start
+                        },
+                        self.calendar.read(cx).calendar_prefs.show_week_numbers,
+                    )),
+            )
             .children(merged.map(|merged| {
                 Button::new("calendar-merge")
                     .debug_selector(|| CALENDAR_MERGE_TAG.into())
@@ -3069,7 +3079,14 @@ impl Render for CalendarView {
             } else {
                 0.
             };
-        let labels = header_labels(header_width);
+        let title_width = {
+            let title = span.title(start, &layout);
+            let run = window.text_style().to_run(title.len());
+            let line =
+                (window.text_system()).shape_line(title.into(), theme::text_label(), &[run], None);
+            f32::from(line.width)
+        };
+        let labels = header_labels(header_width, title_width);
         // Fewer or wider calendars shorten the sideways scroll only after this frame is laid
         // out. The hour labels were placed for the old offset, so draw them again.
         let drawn_offset = self.panel_offset();
@@ -3869,11 +3886,13 @@ mod tests {
 
     #[test]
     fn header_buttons_drop_their_text_as_the_header_narrows() {
-        let wide = header_labels(1300.);
+        let wide = header_labels(1300., 100.);
         assert!(wide.primary && wide.secondary);
-        let middle = header_labels(900.);
+        let middle = header_labels(900., 100.);
         assert!(middle.primary && !middle.secondary);
-        let narrow = header_labels(600.);
+        let long_date = header_labels(800., 260.);
+        assert!(!long_date.primary && header_labels(800., 100.).primary);
+        let narrow = header_labels(600., 100.);
         assert!(!narrow.primary && !narrow.secondary);
     }
 

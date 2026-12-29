@@ -5933,7 +5933,7 @@ pub(crate) mod frames {
             .expect("view button");
         let header = visual.debug_bounds(CALENDAR_HEADER_TAG).expect("header");
         assert!(
-            !crate::views::calendar_view::header_labels(f32::from(header.size.width)).primary,
+            !crate::views::calendar_view::header_labels(f32::from(header.size.width), 0.).primary,
             "the view button must be icon-only at {width} px for this test"
         );
         // An icon-only small button is a 1.5 rem square, too narrow for the icon, the gap
