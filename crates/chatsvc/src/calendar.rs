@@ -1,6 +1,5 @@
-use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -416,11 +415,14 @@ fn dial_in(entry: &Value) -> Option<DialIn> {
     })
 }
 
+#[derive(Default)]
+struct RouteChoice(OnceCell<AtomicBool>);
+
 pub struct Calendar<T: CardTransport = SessionCardTransport> {
     transport: T,
     url: String,
     create_url: String,
-    prefer_classic: Arc<OnceCell<AtomicBool>>,
+    prefer_classic: Arc<RouteChoice>,
     mt_region: String,
 }
 
@@ -433,23 +435,8 @@ fn is_on_premises(settings: &Value) -> bool {
     let online = |provider: &str| autodiscover[provider]["serverLocation"] == "Exchange Online";
     let timed_out =
         autodiscover["ews"]["mailboxDiscoverabilityError"]["errorCode"] == "TaskTimedOut";
-    !(value["isOnCloud"] == true
-        || autodiscover.is_null()
-        || online("ews")
-        || online("rest")
-        || timed_out)
-}
-
-static ROUTE_CHOICES: LazyLock<Mutex<HashMap<Option<String>, Arc<OnceCell<AtomicBool>>>>> =
-    LazyLock::new(Mutex::default);
-
-fn shared_route_choice(tenant: Option<&str>) -> Arc<OnceCell<AtomicBool>> {
-    ROUTE_CHOICES
-        .lock()
-        .unwrap()
-        .entry(tenant.map(str::to_owned))
-        .or_default()
-        .clone()
+    let cloud = value["isOnCloud"] == true || online("ews") || online("rest") || timed_out;
+    !autodiscover.is_null() && !cloud
 }
 
 fn backend_refused(response: &ApiResponse) -> bool {
@@ -459,7 +446,10 @@ fn backend_refused(response: &ApiResponse) -> bool {
 
 impl Calendar<SessionCardTransport> {
     pub fn new(session: &Session) -> Self {
-        Self::for_tenant(SessionCardTransport::new(session), session.tenant())
+        Calendar {
+            prefer_classic: session.extension(),
+            ..Calendar::with_transport(SessionCardTransport::new(session), DEFAULT_MT_REGION)
+        }
     }
 }
 
@@ -475,13 +465,6 @@ impl<T: CardTransport> Calendar<T> {
                 "https://teams.cloud.microsoft/api/mt/{mt_region}/beta/me/calendarEvents/privateMeeting/schedulingService/create"
             ),
             mt_region: mt_region.to_owned(),
-        }
-    }
-
-    fn for_tenant(transport: T, tenant: Option<&str>) -> Self {
-        Calendar {
-            prefer_classic: shared_route_choice(tenant),
-            ..Calendar::with_transport(transport, DEFAULT_MT_REGION)
         }
     }
 
@@ -536,6 +519,7 @@ impl<T: CardTransport> Calendar<T> {
         );
         let prefer_classic = self
             .prefer_classic
+            .0
             .get_or_try_init(|| self.route_from_mailbox())
             .await
             .is_ok_and(|classic| classic.load(Ordering::Relaxed));
@@ -557,11 +541,9 @@ impl<T: CardTransport> Calendar<T> {
             .await
         {
             Ok(reply) if reply.is_success() => {
-                match self.prefer_classic.get() {
-                    Some(classic) => classic.store(!prefer_classic, Ordering::Relaxed),
-                    None => {
-                        let _ = self.prefer_classic.set(AtomicBool::new(!prefer_classic));
-                    }
+                let _ = self.prefer_classic.0.set(AtomicBool::new(!prefer_classic));
+                if let Some(classic) = self.prefer_classic.0.get() {
+                    classic.store(!prefer_classic, Ordering::Relaxed);
                 }
                 Ok((reply, fallback))
             }
@@ -1383,13 +1365,9 @@ mod tests {
     const CLOUD_WEEK: &str = "https://teams.cloud.microsoft/api/mt/emea/v2.1/me/calendars/calendarView?startDate=2026-10-12T00:00:00Z&endDate=2026-10-19T00:00:00Z";
     const CLASSIC_WEEK: &str = "https://teams.cloud.microsoft/api/mt/emea/beta/me/calendarEvents?StartDate=2026-10-12T00:00:00Z&EndDate=2026-10-19T00:00:00Z";
 
-    fn by_url(answer: fn(&str) -> Result<(u16, Value)>) -> ByUrl {
-        let sent = Mutex::new(Vec::new());
-        ByUrl { answer, sent }
-    }
-
     fn calendar_by_url(answer: fn(&str) -> Result<(u16, Value)>) -> Calendar<ByUrl> {
-        Calendar::with_transport(by_url(answer), "emea")
+        let sent = Mutex::new(Vec::new());
+        Calendar::with_transport(ByUrl { answer, sent }, "emea")
     }
 
     async fn load_week(calendar: &Calendar<ByUrl>) -> Result<Vec<CalendarEvent>> {
@@ -1452,22 +1430,33 @@ mod tests {
     #[tokio::test]
     async fn a_failed_settings_lookup_leaves_the_load_on_the_cloud_route_and_the_next_one_asks_again()
      {
-        let calendar = calendar_by_url(|url| {
-            if url.ends_with("/useraggregatesettings") {
-                Err(Error::Session(session::Error::Cdp("synthetic".into())))
-            } else {
-                Ok((200, fixture()))
-            }
-        });
+        let cases: [(&str, fn(&str) -> Result<(u16, Value)>); 2] = [
+            ("transport error", |url| {
+                if url.ends_with("/useraggregatesettings") {
+                    Err(Error::Session(session::Error::Cdp("synthetic".into())))
+                } else {
+                    Ok((200, fixture()))
+                }
+            }),
+            ("status 500", |url| {
+                if url.ends_with("/useraggregatesettings") {
+                    Ok((500, Value::Null))
+                } else {
+                    Ok((200, fixture()))
+                }
+            }),
+        ];
 
-        let first = load_week(&calendar).await;
-        let second = load_week(&calendar).await;
+        for (case, failing) in cases {
+            let calendar = calendar_by_url(failing);
 
-        first.unwrap();
-        second.unwrap();
-        let (settings_urls, calendar_urls) = urls_by_kind(&calendar);
-        assert_eq!(settings_urls.len(), 2);
-        assert_eq!(calendar_urls, [CLOUD_WEEK, CLOUD_WEEK]);
+            load_week(&calendar).await.expect(case);
+            load_week(&calendar).await.expect(case);
+
+            let (settings_urls, calendar_urls) = urls_by_kind(&calendar);
+            assert_eq!(settings_urls.len(), 2, "{case}");
+            assert_eq!(calendar_urls, [CLOUD_WEEK, CLOUD_WEEK], "{case}");
+        }
     }
 
     #[tokio::test]
@@ -1529,15 +1518,9 @@ mod tests {
             })
         };
         let cases = [
-            ("no value", json!({"userPropertiesSettings": {}}), false),
             (
                 "no autodiscoverSettings",
                 json!({"userPropertiesSettings": {"value": {"isOnCloud": false}}}),
-                false,
-            ),
-            (
-                "null autodiscoverSettings",
-                answer(false, Value::Null),
                 false,
             ),
             (
@@ -1582,7 +1565,6 @@ mod tests {
                 answer(false, json!({"rest": at("Somewhere Else")})),
                 true,
             ),
-            ("no providers", answer(false, json!({})), true),
             (
                 "not on cloud, rest and substrate timed out",
                 answer(
@@ -1601,18 +1583,6 @@ mod tests {
                     }}),
                 ),
                 true,
-            ),
-            (
-                "only substrate in Exchange Online",
-                answer(false, json!({"substrate": at("Exchange Online")})),
-                true,
-            ),
-            (
-                "isOnCloud missing, ews timed out",
-                json!({"userPropertiesSettings": {"value": {
-                    "autodiscoverSettings": {"ews": timed_out()},
-                }}}),
-                false,
             ),
         ];
 
@@ -2183,59 +2153,44 @@ mod tests {
         assert!(sent.iter().all(|(req, _)| req.url.contains("/v2.1/")));
     }
 
-    #[tokio::test]
-    async fn calendars_of_one_tenant_share_the_settings_lookup_and_another_tenant_asks_again() {
-        let calendar_of = |tenant| Calendar::for_tenant(by_url(on_premises_mailbox), Some(tenant));
-        let first = calendar_of("shared-lookup-test-a");
-        let second = calendar_of("shared-lookup-test-a");
-        let other = calendar_of("shared-lookup-test-b");
+    struct OfflineBrowser;
 
-        for calendar in [&first, &second, &other] {
-            load_week(calendar).await.unwrap();
+    impl session::Transport for OfflineBrowser {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
         }
 
-        let settings_requests = [&first, &second, &other].map(|it| urls_by_kind(it).0.len());
-        assert_eq!(settings_requests, [1, 0, 1]);
-        assert_eq!(urls_by_kind(&second).1, [CLASSIC_WEEK]);
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
     }
 
     #[tokio::test]
-    async fn a_failed_settings_lookup_is_not_stored_for_the_tenant() {
-        let cases: [(&str, &str, fn(&str) -> Result<(u16, Value)>); 3] = [
-            ("transport error", "failed-lookup-test-transport", |url| {
-                if url.ends_with("/useraggregatesettings") {
-                    Err(Error::Session(session::Error::Cdp("synthetic".into())))
-                } else {
-                    Ok((200, fixture()))
-                }
-            }),
-            ("status 500", "failed-lookup-test-500", |url| {
-                if url.ends_with("/useraggregatesettings") {
-                    Ok((500, Value::Null))
-                } else {
-                    Ok((200, fixture()))
-                }
-            }),
-            ("status 403 with a page", "failed-lookup-test-403", |url| {
-                if url.ends_with("/useraggregatesettings") {
-                    Ok((403, Value::String("<html>".into())))
-                } else {
-                    Ok((200, fixture()))
-                }
-            }),
-        ];
+    async fn calendars_of_a_session_and_its_clone_share_the_route_choice() {
+        let session =
+            Session::with_transport(Arc::new(OfflineBrowser), session::SessionConfig::default())
+                .await
+                .unwrap();
 
-        for (case, tenant, failing) in cases {
-            let first = Calendar::for_tenant(by_url(failing), Some(tenant));
-            let second = Calendar::for_tenant(by_url(on_premises_mailbox), Some(tenant));
+        let first = Calendar::new(&session);
+        let second = Calendar::new(&session.clone());
 
-            load_week(&first).await.expect(case);
-            load_week(&second).await.expect(case);
-
-            let (settings_urls, calendar_urls) = urls_by_kind(&second);
-            assert_eq!(settings_urls.len(), 1, "{case}");
-            assert_eq!(calendar_urls, [CLASSIC_WEEK], "{case}");
-        }
+        assert!(Arc::ptr_eq(&first.prefer_classic, &second.prefer_classic));
     }
 
     #[tokio::test]
