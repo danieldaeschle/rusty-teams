@@ -32,10 +32,10 @@ common:
   upload: Cargar
   copy: Copiar
   open_link: Abrir enlace
-  copy_link: Copiar enlace
+  copy_link: "Copiar vínculo"
   open_in: Abrir en
-  open_in_app: Abrir en la aplicación de escritorio
-  open_in_browser: Abrir en el navegador
+  open_in_app: "Abrir en aplicación de escritorio"
+  open_in_browser: "Abrir en explorador"
   preview: Vista previa
   stop_preview: "Detener vista previa"
   search: Buscar
@@ -163,7 +163,7 @@ settings:
     connect_hint: Abre un navegador para iniciar sesión. Si Google indica que la aplicación no está verificada, elige Avanzada y luego continuar.
     finish_in_browser: Termina el inicio de sesión en el navegador.
     open_browser_again: Abrir el navegador de nuevo
-    copy_link: Copiar enlace
+    copy_link: "Copiar vínculo"
     connected_detail: Las cuentas conectadas aparecen abajo. Desconectar quita los tokens de este dispositivo.
     google_account: Cuenta de Google
     disconnect: Desconectar
@@ -230,28 +230,28 @@ settings:
     up_arrow_detail: Elige qué ocurre al pulsar la flecha arriba al principio del cuadro de redacción.
     translation_not_loaded: La configuración de traducción aún no se ha cargado
     translation_title: Traducción
-    translate_into: Traducir los mensajes a este idioma
-    behavior_title: Qué hacer con los mensajes en otros idiomas
+    translate_into: "Traducir mensajes a este idioma"
+    behavior_title: "Cómo administrar mensajes en otros idiomas"
     behavior_ask: Preguntarme antes de traducir
     behavior_auto: Traducir automáticamente todos los mensajes
     behavior_never: No traducir nunca
-    never_translate: No traducir nunca los mensajes en estos idiomas
+    never_translate: "No traducir nunca mensajes en estos idiomas"
   notifications:
     weekly_pause: "Pausa semanal"
     pause_detail: "Pausar las notificaciones en este dispositivo a las horas locales seleccionadas."
     pause_days: "Días en que empieza la pausa"
     pause_start: "Hora de inicio"
-    pause_end: "Hora de fin"
+    pause_end: "Hora de finalización"
     next_day: "Termina al día siguiente"
     scheduled_now: "Pausa programada activa"
     end_manual: "Finalizar pausa manual"
     schedule_error: "No se pudo guardar la pausa semanal."
-    flash_taskbar: Hacer parpadear la barra de tareas al recibir notificaciones
+    flash_taskbar: "Parpadeo de la barra de tareas al recibir notificaciones"
     flash_taskbar_detail: Con mensajes nuevos, hasta que abras la ventana
-    play_sounds: Reproducir sonidos con las notificaciones
-    urgent_sounds: Reproducir sonidos con notificaciones urgentes y de contactos prioritarios
-    call_sounds: Reproducir sonidos con llamadas entrantes, solicitudes para unirse y avisos de inicio de reunión
-    busy_sounds: Reproducir sonidos cuando estoy ocupado o en una reunión
+    play_sounds: "Reproducir sonidos con notificaciones"
+    urgent_sounds: "Reproducir sonidos con notificaciones de contacto urgentes y prioritarias"
+    call_sounds: "Reproducir sonidos con llamadas entrantes, solicitudes para unirse y notificaciones de inicio de reunión"
+    busy_sounds: "Reproducir sonidos cuando esté ocupado o en una reunión"
     hide_in_calls: Ocultar notificaciones durante llamadas y reuniones
     hide_in_calls_detail: Sin avisos de mensajes mientras hay una llamada activa
     position: Posición en la pantalla
@@ -265,7 +265,7 @@ settings:
     notification_sound: Sonido de notificación
     urgent_sound: Sonido urgente
     chat_messages: Notificaciones de mensajes de chat
-    meeting_chats: Notificaciones del chat de la reunión
+    meeting_chats: "Notificaciones de chat de la reunión"
     likes_reactions: Me gusta y reacciones
     teams_channels: Teams y canales
     show_preview: Mostrar vista previa del mensaje
@@ -273,7 +273,7 @@ settings:
     color_scheme: Esquema de colores
     color_scheme_detail: Los colores de Rusty Teams
     theme: Tema
-    theme_detail: El tema de Teams
+    theme_detail: "Tema que se va a usar para Teams"
     theme_follow_os: Seguir el tema del sistema operativo
     theme_light: Claro
     theme_dark: Oscuro
@@ -309,8 +309,8 @@ settings:
     status_icons_teams: "Teams (círculo y ojo)"
     status_icons_ticks: "Marcas de verificación"
     message_actions: Mostrar acciones del mensaje con el clic derecho
-    meeting_section: "Mostrar los chats de reunión en su propia sección"
-    muted_section: Mostrar los elementos silenciados en su propia sección
+    meeting_section: "Mostrar chats de reunión en su propia sección"
+    muted_section: "Mostrar elementos silenciados en su propia sección"
     enter_to: Al escribir un mensaje, pulsa Entrar para
     markdown: Dar formato a los mensajes con Markdown
     markdown_detail: Usa el lenguaje Markdown para definir la estructura y el aspecto de los mensajes. El formato se aplica al enviar el mensaje. Si está activado, el menú de opciones de formato no se muestra.
@@ -520,8 +520,8 @@ calls:
     title: Llamadas
     history: Historial
     speed_dial: Marcación rápida
-    speed_dial_empty: Añade personas a la marcación rápida para acceder enseguida.
-    speed_dial_add: Añadir a marcación rápida
+    speed_dial_empty: "Agregue personas a la marcación rápida para obtener acceso rápido."
+    speed_dial_add: "Agregar a marcación rápida"
     pick_one: Elige una persona a la que llamar
   chrome:
     video_call: Videollamada
@@ -550,8 +550,8 @@ calls:
     present_instead_confirm: "Presentar"
     no_windows: No se han encontrado ventanas
     lobby_waiting: Esperando en la sala de espera...
-    include_computer_sound: Incluir el sonido del equipo
-    optimize_motion: Optimizar para el movimiento
+    include_computer_sound: "Incluir sonido del equipo"
+    optimize_motion: "Optimizar para la reproducción de vídeo"
     show_me_over_content: Mostrarme sobre mi contenido
     camera_on_first: Enciende primero la cámara
     noise_suppression: Supresión de ruido
@@ -564,7 +564,7 @@ calls:
     speaker: Altavoz
     mute_speaker: "Silenciar altavoz"
     unmute_speaker: "Activar el sonido del altavoz"
-    return_main: Volver a la reunión principal
+    return_main: "Regresar a la reunión principal"
     breakout_room: Sala para grupos pequeños
     on_hold: En espera
     you_on_hold: Estás en espera
@@ -604,7 +604,7 @@ calls:
   meeting:
     new_title: Nueva reunión
     title_label: Título
-    title_placeholder: Añadir un título
+    title_placeholder: "Agregar un título"
     people: Personas
     date: Fecha
     start: Inicio
@@ -676,13 +676,13 @@ calendar:
     tentative: Provisional
     no_response: No ha respondido
     email_organizer: Enviar correo al organizador
-    message_placeholder: Añadir un mensaje (opcional)
+    message_placeholder: "Agregar un mensaje (opcional)"
     accept: Aceptar
     decline: Rechazar
     tentative_action: Provisional
     this_occurrence: Esta repetición
     entire_series: Toda la serie
-    join_link: Enlace para unirse
+    join_link: "Vínculo de unión"
     tracking: Seguimiento
     organizer: Organizador
     required: Obligatorio
@@ -720,8 +720,8 @@ calendar:
     loading: Cargando…
     source_failed: "No se ha podido cargar %{source}."
     more: "+%{count} más"
-    copy_join_info: Copiar información para unirse
-    chat_with_participants: Chatear con los participantes
+    copy_join_info: "Copiar información de unión"
+    chat_with_participants: "Chat con participantes"
     previous_month_short: Mes anterior
     next_month_short: Mes siguiente
     add_calendar: Añadir calendario
@@ -877,7 +877,7 @@ status_menu:
   view_account: Ver cuenta
   sign_out: "Cerrar sesión"
   switch_account: "Cambiar de cuenta"
-  set_status_message: Establecer mensaje de estado
+  set_status_message: "Definir mensaje de estado"
   resume_notifications: Reanudar notificaciones
   chat_list: Lista de chats
   translation: Traducción
@@ -888,13 +888,13 @@ status_menu:
   reset_status: Restablecer estado
   work_location_today: Establecer la ubicación de trabajo para hoy
   office: Oficina
-  remote: A distancia
-  clear_work_location: Borrar la ubicación de trabajo
+  remote: "Remoto"
+  clear_work_location: "Borrar ubicación de trabajo"
 sidebar:
   general_channel: "General"
   pinned: Anclados
   quick_views: Vistas rápidas
-  teams: Teams
+  teams: "Equipos"
   proposal_from: "Propuesta de %{agent}"
   show_message_previews: Mostrar vistas previas de los mensajes
   mark_all_read: Marcar todo como leído
@@ -936,21 +936,21 @@ sidebar:
   notify_off: Desactivado
   include_thread_replies: Incluir respuestas del hilo
   filter:
-    placeholder: Filtrar por persona o nombre del chat
-    channel_placeholder: Filtrar por nombre del canal
-    no_matches: No se ha encontrado ninguna coincidencia.
+    placeholder: "Filtrar por persona o nombre de chat"
+    channel_placeholder: "Filtrar por nombre de canal"
+    no_matches: "No se han encontrado coincidencias."
     clear: Borrar filtros
-    clear_text: Borrar el texto del filtro
-    show_box: Mostrar el cuadro de texto del filtro
-    close_box: Cerrar el cuadro de texto del filtro
+    clear_text: "Borrar texto del filtro"
+    show_box: "Mostrar cuadro de texto de filtro"
+    close_box: "Cerrar cuadro de texto de filtro"
     show_shortcut: "%{label} (Ctrl+Mayús+F)"
-    unread: No leídos
+    unread: "No leído"
   pill:
-    unread: No leídos
+    unread: "No leído"
     mentions: "@Menciones"
     chats: Chats
     meetings: Chats de reunión
-    muted: Silenciados
+    muted: "Silenciado"
   quick_view:
     mentions: Menciones
     drafts: Borradores
@@ -965,7 +965,7 @@ shortcuts:
   reserved: "Este atajo está reservado. Elige otro."
   needs_modifier: "Añade una tecla como Ctrl o Alt."
   in_use: "Ya se usa para: %{name}. Si guardas, se quitará de ahí."
-  reset: "Restablecer valor predeterminado"
+  reset: "Restablecer predeterminados"
   reset_all: "Restablecer todos"
   search: "Buscar por acción o teclas"
   empty: "No hay atajos que coincidan"
@@ -1018,7 +1018,7 @@ shared_tab:
   access_open_sharepoint: "Abrir en SharePoint"
   access_no_match: "No hay resultados coincidentes"
   access_upload_blocked: "Cierra la vista general de acceso antes de cargar archivos."
-  access_remove_direct: "Quitar acceso directo"
+  access_remove_direct: "Quitar el acceso inmediato"
   access_confirm_remove: "¿Quitar el permiso devuelto para %{name}? Puede conservar otros accesos, incluidos los de grupo."
   access_confirm_self: "¿Cambiar tu propio acceso (%{name})? Podrías perder el acceso a este archivo."
   access_removed_grant: "Permiso quitado. Pueden conservarse otros accesos, incluidos los de grupo."
@@ -1067,7 +1067,7 @@ shared_tab:
   color_red: "Rojo"
   color_orange: "Naranja"
   color_green: "Verde"
-  color_teal: "Turquesa"
+  color_teal: "Verde azulado"
   color_blue: "Azul"
   color_purple: "Morado"
   color_pink: "Rosa"
@@ -1145,7 +1145,7 @@ proposal:
 chat_pop_out:
   close_again: "El archivo, el mensaje de voz, la edición o la respuesta de esta ventana aún no se ha enviado. Ciérrala de nuevo para descartarlo."
   new_window: "Abrir en una ventana nueva"
-  new_window_thread: "Abrir la conversación en una ventana nueva"
+  new_window_thread: "Abrir conversación en una ventana nueva"
   not_sent: "Primero envía o quita el archivo, el mensaje de voz, la edición o la respuesta de esta ventana."
 members:
   participants: "Participantes"

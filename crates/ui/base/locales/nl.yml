@@ -24,7 +24,7 @@ common:
   you: Jij
   create: Maken
   attach: Bijvoegen
-  chat: Chat
+  chat: "Chatten"
   call: Gesprek
   settings: Instellingen
   open: Openen
@@ -44,8 +44,8 @@ settings:
   nav:
     files: "Bestanden en koppelingen"
     general: Algemeen
-    notifications: Meldingen en activiteit
-    appearance: Uiterlijk en toegankelijkheid
+    notifications: "Meldingen en activiteiten"
+    appearance: "Vormgeving en toegankelijkheid"
     chats: Chats en kanalen
     calls: Gesprekken
     calendar: Agenda
@@ -195,7 +195,7 @@ settings:
     reopen_last_view_detail: "Opent bij het starten de laatste chat, het laatste kanaal of de laatste weergave. Uit start in Chat. Geldt alleen voor deze organisatie"
     show_in_tray: Pictogram in het systeemvak tonen
     show_in_tray_detail: In de menubalk van macOS of in het systeemvak. Zonder pictogram sluit je de app als je het venster sluit
-    close_to_tray: Bij sluiten de toepassing actief houden
+    close_to_tray: "Toepassing actief houden na sluiten"
     close_to_tray_detail: De X in de titelbalk verbergt het venster in het systeemvak
     confirm_quit_in_call: Vragen voordat je afsluit tijdens een gesprek
     confirm_quit_in_call_detail: Vraagt voordat Afsluiten of het sluiten van het venster een lopend gesprek beëindigt
@@ -207,7 +207,7 @@ settings:
     sign_in_user_agent_detail: "Optionele aangepaste User-Agent voor de sessiebrowser. Laat leeg om de standaard te gebruiken. Wijzigen herstart de app."
     sign_in_user_agent_placeholder: "Standaard (automatisch)"
     sign_in_user_agent_save: "Opslaan"
-    sign_in_user_agent_reset: "Herstellen"
+    sign_in_user_agent_reset: "Opnieuw instellen"
     sign_in_user_agent_invalid: "De User-Agent mag alleen afdrukbare ASCII-tekens bevatten."
     sign_in_user_agent_too_long: "De User-Agent mag maximaal 512 tekens lang zijn."
     sign_in_user_agent_save_failed: "Kan de User-Agent niet opslaan."
@@ -219,12 +219,12 @@ settings:
     up_arrow_detail: Kies wat er gebeurt als je Pijl-omhoog indrukt aan het begin van het opstelvak.
     translation_not_loaded: Vertaalinstellingen zijn nog niet geladen
     translation_title: Vertaling
-    translate_into: Berichten naar deze taal vertalen
-    behavior_title: Wat te doen met berichten in andere talen
-    behavior_ask: Vragen voordat er vertaald wordt
+    translate_into: "Vertaal berichten in deze taal"
+    behavior_title: "Hoe kunt u berichten verwerken in een andere taal"
+    behavior_ask: "Vragen vóór vertalen"
     behavior_auto: Alle berichten automatisch vertalen
     behavior_never: Nooit vertalen
-    never_translate: Berichten in deze talen nooit vertalen
+    never_translate: "Berichten nooit vertalen in deze talen"
   notifications:
     weekly_pause: "Wekelijkse pauze"
     pause_detail: "Pauzeer meldingen op dit apparaat op de gekozen lokale tijden."
@@ -235,12 +235,12 @@ settings:
     scheduled_now: "Geplande pauze actief"
     end_manual: "Handmatige pauze beëindigen"
     schedule_error: "Kan de wekelijkse pauze niet opslaan."
-    flash_taskbar: Taakbalk laten knipperen bij meldingen
+    flash_taskbar: "Taakbalk laten knipperen bij ontvangst van meldingen"
     flash_taskbar_detail: Bij nieuwe berichten, tot je het venster opent
-    play_sounds: Geluiden afspelen bij meldingen
-    urgent_sounds: Geluiden afspelen bij urgente meldingen en prioriteitscontacten
-    call_sounds: Geluiden afspelen bij inkomende gesprekken, verzoeken om deel te nemen en meldingen dat een vergadering begint
-    busy_sounds: Geluiden afspelen wanneer ik bezet ben of in een vergadering zit
+    play_sounds: "Geluiden afspelen met meldingen"
+    urgent_sounds: "Geluiden afspelen met urgente en prioriteitsmeldingen voor contactpersonen"
+    call_sounds: "Speel geluiden af met binnenkomende oproepen, aanvragen om deel te nemen en meldingen over het starten van vergaderingen"
+    busy_sounds: "Geluiden afspelen wanneer ik bezig ben of in een vergadering"
     hide_in_calls: Meldingen verbergen tijdens gesprekken en vergaderingen
     hide_in_calls_detail: Geen berichtmeldingen terwijl een gesprek actief is
     position: Positie op het scherm
@@ -253,17 +253,17 @@ settings:
     send_test: Testmelding verzenden
     notification_sound: Meldingsgeluid
     urgent_sound: Urgent geluid
-    chat_messages: Meldingen voor chatberichten
-    meeting_chats: Meldingen voor vergaderingschat
+    chat_messages: "Chatberichtmeldingen"
+    meeting_chats: "Meldingen voor vergaderchat"
     likes_reactions: Vind-ik-leuks en reacties
     teams_channels: Teams en kanalen
-    show_preview: Berichtvoorbeeld tonen
+    show_preview: "Voorbeeld van bericht weergeven"
   appearance:
     color_scheme: Kleurenschema
     color_scheme_detail: De kleuren voor Rusty Teams
     theme: Thema
-    theme_detail: Het thema voor Teams
-    theme_follow_os: Thema van het besturingssysteem volgen
+    theme_detail: "Thema voor gebruik in Teams"
+    theme_follow_os: "Thema van besturingssysteem volgen"
     theme_light: Licht
     theme_dark: Donker
     theme_high_contrast: Hoog contrast
@@ -298,8 +298,8 @@ settings:
     status_icons_teams: "Teams (cirkel en oog)"
     status_icons_ticks: "Vinkjes"
     message_actions: Berichtacties tonen bij rechtsklikken
-    meeting_section: "Vergaderingschats in een eigen sectie tonen"
-    muted_section: Gedempte items in een eigen sectie tonen
+    meeting_section: "Vergaderchats weergeven in een eigen sectie"
+    muted_section: "Gedempte items weergeven in hun eigen sectie"
     enter_to: Als je een bericht schrijft, druk op Enter om
     markdown: Berichten opmaken met Markdown
     markdown_detail: Gebruik Markdown om de structuur en het uiterlijk van berichten te bepalen. De opmaak geldt zodra je het bericht verzendt. Als dit aan staat, is het menu met opmaakopties niet zichtbaar.
@@ -307,7 +307,7 @@ settings:
     ringtones: Beltonen
 rail:
   activity: Activiteit
-  chat: Chat
+  chat: "Chatten"
   teams: Teams
   calendar: Agenda
   calls: Gesprekken
@@ -477,7 +477,7 @@ calls:
     resume_failed: Het gesprek kon niet worden hervat
     transfer_not_allowed: Dit gesprek kan niet worden doorverbonden
     transfer_call_failed: Het gesprek kon niet worden doorverbonden
-    transferring: "Doorverbinden naar %{detail}..."
+    transferring: "Overdragen naar %{detail}..."
     whiteboards_meetings_only: Whiteboards horen bij vergaderingen
     whiteboard_open_failed: Het whiteboard kon niet worden geopend
     reaction_failed: De reactie kon niet worden verzonden
@@ -509,8 +509,8 @@ calls:
     title: Gesprekken
     history: Geschiedenis
     speed_dial: Snelkiezen
-    speed_dial_empty: Voeg personen toe aan snelkiezen voor snelle toegang.
-    speed_dial_add: Toevoegen aan snelkiezen
+    speed_dial_empty: "Voeg personen toe aan snelkeuze voor snelle toegang."
+    speed_dial_add: "Toevoegen aan snelkeuze"
     pick_one: Kies één persoon om te bellen
   chrome:
     video_call: Videogesprek
@@ -519,8 +519,8 @@ calls:
     meet_now: Nu vergaderen
     stop_sharing: Stoppen met delen
     raise_hand: Hand opsteken
-    lower_hand: Hand neerhalen
-    lower_all_hands: Alle handen neerhalen
+    lower_hand: "Hand laten zakken"
+    lower_all_hands: "Alle handen laten zakken"
     end_meeting_for_all: Vergadering voor iedereen beëindigen
     open_chat: Chat openen
     close_chat: Chat sluiten
@@ -538,9 +538,9 @@ calls:
     present_instead_detail: "%{name} presenteert nu. Als je nu deelt, stopt die presentatie."
     present_instead_confirm: "Presenteren"
     no_windows: Geen vensters gevonden
-    lobby_waiting: Wachten in de lobby...
-    include_computer_sound: Computergeluid opnemen
-    optimize_motion: Optimaliseren voor beweging
+    lobby_waiting: "Wacht in de lobby..."
+    include_computer_sound: "Met computergeluid"
+    optimize_motion: "Optimaliseren voor het afspelen van video"
     show_me_over_content: Mij boven mijn inhoud tonen
     camera_on_first: Zet eerst je camera aan
     noise_suppression: Ruisonderdrukking
@@ -553,7 +553,7 @@ calls:
     speaker: Luidspreker
     mute_speaker: "Luidspreker dempen"
     unmute_speaker: "Dempen van luidspreker opheffen"
-    return_main: Terug naar de hoofdvergadering
+    return_main: "Terugkeren naar hoofdvergadering"
     breakout_room: Deelsessie
     on_hold: In de wacht
     you_on_hold: Je staat in de wacht
@@ -664,7 +664,7 @@ calendar:
     tentative: Voorlopig
     no_response: Niet gereageerd
     email_organizer: E-mail naar organisator
-    message_placeholder: Een bericht toevoegen (optioneel)
+    message_placeholder: "Bericht toevoegen (optioneel)"
     accept: Accepteren
     decline: Weigeren
     tentative_action: Voorlopig
@@ -726,8 +726,8 @@ calendar:
     color_hue: "Tint"
     color_saturation: "Verzadiging"
     color_brightness: "Helderheid"
-    move_up: "Omhoog"
-    move_down: "Omlaag"
+    move_up: "Omhoog verplaatsen"
+    move_down: "Omlaag verplaatsen"
     move_to: "Verplaatsen naar"
     rename_group: "Naam wijzigen"
     delete_group: "Verwijderen"
@@ -871,13 +871,13 @@ status_menu:
   chat_list: Chatlijst
   translation: Vertaling
   notification_settings: Meldingsinstellingen
-  test_call: Een testgesprek voeren
+  test_call: "Testgesprek starten"
   simulate_incoming: Inkomend gesprek simuleren
   duration: Duur
   reset_status: Status opnieuw instellen
-  work_location_today: Werklocatie voor vandaag instellen
+  work_location_today: "Werklocatie instellen voor vandaag"
   office: Kantoor
-  remote: Op afstand
+  remote: "Extern"
   clear_work_location: Werklocatie wissen
 sidebar:
   general_channel: "Algemeen"
@@ -891,7 +891,7 @@ sidebar:
   hidden_teams: Verborgen teams
   shared_channel: "Gedeeld kanaal"
   shared_with_other_orgs: "Dit kanaal wordt gedeeld met leden in andere organisaties"
-  see_all_channels: Alle kanalen zien
+  see_all_channels: "Alle kanalen weergeven"
   see_fewer_channels: Minder kanalen zien
   loading_older: Oudere chats laden
   new_chat: Nieuwe chat
@@ -923,14 +923,14 @@ sidebar:
   notify_banner_activity: Banner en activiteit
   notify_activity_only: Alleen activiteit
   notify_off: Uit
-  include_thread_replies: Threadantwoorden opnemen
+  include_thread_replies: "Antwoorden op threads opnemen"
   filter:
     placeholder: Filteren op persoon of chatnaam
     channel_placeholder: Filteren op kanaalnaam
-    no_matches: We hebben geen overeenkomsten gevonden.
+    no_matches: "Er zijn geen overeenkomsten gevonden."
     clear: Filters wissen
     clear_text: Filtertekst wissen
-    show_box: Filtertekstvak tonen
+    show_box: "Filtertekstvak weergeven"
     close_box: Filtertekstvak sluiten
     show_shortcut: "%{label} (Ctrl+Shift+F)"
     unread: Ongelezen
@@ -954,7 +954,7 @@ shortcuts:
   reserved: "Deze sneltoets is gereserveerd. Kies een andere."
   needs_modifier: "Voeg een toets toe, zoals Ctrl of Alt."
   in_use: "Al in gebruik voor: %{name}. Als je opslaat, wordt de sneltoets daar verwijderd."
-  reset: "Standaard herstellen"
+  reset: "Standaardinstellingen"
   reset_all: "Alles naar standaard herstellen"
   search: "Zoeken op actie of toetsen"
   empty: "Geen overeenkomende sneltoetsen"
@@ -1056,7 +1056,7 @@ shared_tab:
   color_red: "Rood"
   color_orange: "Oranje"
   color_green: "Groen"
-  color_teal: "Turquoise"
+  color_teal: "Groenblauw"
   color_blue: "Blauw"
   color_purple: "Paars"
   color_pink: "Roze"
@@ -1130,7 +1130,7 @@ attachments:
 chat_pop_out:
   close_again: "Het bestand, spraakbericht, de bewerking of het antwoord in dit venster is nog niet verstuurd. Sluit het venster nog een keer om dit te verwijderen."
   new_window: "Openen in nieuw venster"
-  new_window_thread: "Gesprek openen in nieuw venster"
+  new_window_thread: "Gesprek openen in een nieuw venster"
   not_sent: "Verstuur of verwijder eerst het bestand, spraakbericht, de bewerking of het antwoord in dit venster."
 members:
   participants: "Deelnemers"
@@ -1164,7 +1164,7 @@ team_page:
   add_to_tag: "Personen toevoegen"
   add_to_tag_title: "Personen toevoegen aan %{tag}"
   tag_name: "Naam van de tag"
-  search_tags: "Tags zoeken"
+  search_tags: "Zoeken naar tags"
   loading_tags: "Tags laden..."
   no_tags: "Dit team heeft nog geen tags."
   no_tag_match: "Geen tags komen overeen met \"%{query}\""
