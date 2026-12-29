@@ -96,6 +96,7 @@ use super::message_row::{
 use super::new_chat::NewChatDraft;
 use super::pin_banner::{pin_banner_inset, pin_banner_overlay};
 use super::post_card::render_post;
+use super::post_fold::PostFolds;
 use super::profile_card::opens_profile_on_avatar;
 use super::proposal_card;
 use super::reaction_picker::{PickHandler, ReactionPicker};
@@ -413,6 +414,7 @@ pub struct ConversationView {
     context_serial: u64,
     timeline_bounds: TimelineBounds,
     post_message_bounds: PostMessageBounds,
+    post_folds: PostFolds,
     transcript: Entity<transcript::Transcript>,
     /// Whether the cached rows need to be redrawn.
     transcript_changed: bool,
@@ -1217,6 +1219,7 @@ impl ConversationView {
             context_serial: 0,
             timeline_bounds: TimelineBounds::default(),
             post_message_bounds,
+            post_folds: PostFolds::default(),
             transcript,
             transcript_changed: true,
             transcript_look: None,
@@ -2406,6 +2409,7 @@ impl Render for ConversationView {
                 .zip(self.reply_composer().cloned()),
             timeline: self.timeline_bounds.clone(),
             post_message_bounds: self.post_message_bounds.clone(),
+            post_folds: self.post_folds.clone(),
             agent_runs: self.agent_runs.clone(),
             reaction_proposals: self.reaction_proposals.clone(),
             forward_selection: forward_selection.clone(),

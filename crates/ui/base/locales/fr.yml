@@ -2231,6 +2231,8 @@ conversation:
     folder_name: "Nom du dossier"
     not_uploaded: "Impossible de charger %{name}"
   too_many_quotes: "Vous pouvez ajouter jusqu'à %{count} réponses citées à la fois."
+  see_more: "Afficher plus"
+  see_less: "Afficher moins"
   jump_to_newest: "Passer à la plus récente"
   select_chat: "Sélectionnez une conversation ou un canal"
   loading_older: "Chargement des messages plus anciens"

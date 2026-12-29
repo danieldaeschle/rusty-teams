@@ -30,6 +30,7 @@ use crate::views::message_row::{
     DeliveryActions, RightPress, RowActions, RowSelect, SharedRowAction,
 };
 use crate::views::post_card::{PostAction, PostActions};
+use crate::views::post_fold::{PostFold, PostFolds};
 use crate::views::reaction_proposal_pill::ReactionPill;
 use crate::views::toolbar_placement::{PostMessageBounds, TimelineBounds};
 use crate::views::translation_line::{LineAction, TranslationActions};
@@ -52,6 +53,7 @@ pub(super) struct RenderEnv {
     pub reply_editor: Option<(String, Entity<Composer>)>,
     pub timeline: TimelineBounds,
     pub post_message_bounds: PostMessageBounds,
+    pub post_folds: PostFolds,
     pub agent_runs: Rc<RefCell<HashMap<String, AgentRun>>>,
     pub reaction_proposals: Rc<RefCell<HashMap<String, ReactionProposal>>>,
     pub forward_selection: Option<SelectionSnapshot>,
@@ -757,6 +759,7 @@ impl RenderEnv {
             // Teams has only Reply in thread on a post of a Threads channel.
             menu.reply = None;
         }
+        let (fold_view, fold_root) = (self.view.clone(), root_key);
         PostActions {
             root,
             replies,
@@ -764,6 +767,15 @@ impl RenderEnv {
             open_reply,
             reply_editor,
             message_bounds: self.post_message_bounds.clone(),
+            fold: PostFold {
+                folds: self.post_folds.clone(),
+                refresh: Rc::new(move |cx| {
+                    let root_key = fold_root.clone();
+                    fold_view
+                        .update(cx, |this, cx| this.remeasure_post(root_key, cx))
+                        .ok();
+                }),
+            },
         }
     }
 

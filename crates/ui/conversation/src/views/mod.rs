@@ -21,6 +21,7 @@ pub mod message_context_menu;
 pub mod message_row;
 pub mod pin_banner;
 pub mod post_card;
+pub mod post_fold;
 pub mod proposal_card;
 pub mod quick_view_pane;
 pub mod reaction_picker;

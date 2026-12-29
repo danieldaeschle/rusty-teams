@@ -2231,6 +2231,8 @@ conversation:
     folder_name: "Názov priečinka"
     not_uploaded: "%{name} nebol nahraný"
   too_many_quotes: "Naraz možno pridať najviac %{count} citovaných odpovedí."
+  see_more: "Zobraziť viac"
+  see_less: "Zobraziť menej"
   jump_to_newest: "Prejsť na najnovšie"
   select_chat: "Vyberte chat alebo kanál"
   loading_older: "Načítavajú sa staršie správy"

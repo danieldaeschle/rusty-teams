@@ -16,6 +16,7 @@ use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
     mention_mark, on_right_click, reminder_mark, subject_heading,
 };
+use super::post_fold::{POST_HEIGHT, PostFold, REPLY_HEIGHT, folded};
 use super::profile_card::opens_profile;
 use super::reaction_pills::{PILL_HEIGHT, reaction_pills};
 use super::reaction_proposal_pill::reaction_pill;
@@ -63,6 +64,7 @@ pub struct PostActions {
     pub open_reply: Option<PostAction>,
     pub reply_editor: Option<AnyElement>,
     pub message_bounds: PostMessageBounds,
+    pub fold: PostFold,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,6 +100,8 @@ fn message_content(
     index: usize,
     directory: &Directory,
     actions: &mut RowActions,
+    limit: f32,
+    fold: &PostFold,
     cx: &App,
 ) -> Div {
     let mut content = v_flex().gap(px(6.));
@@ -163,6 +167,10 @@ fn message_content(
             .and_then(|actions| actions.share.clone()),
         cx,
     ));
+    if actions.highlight.is_some() {
+        fold.folds.open(&row.key);
+    }
+    let mut content = folded(content, &row.key, index, limit, fold);
     if !row.reactions.is_empty() {
         content = content.child(
             h_flex()
@@ -237,6 +245,7 @@ fn message_block(
     index: usize,
     role: Role,
     mut actions: RowActions,
+    fold: &PostFold,
     directory: &Directory,
     cx: &App,
 ) -> Stateful<Div> {
@@ -280,7 +289,14 @@ fn message_block(
             std::mem::replace(&mut actions.call, CallActions::none()),
             directory,
         )),
-        None => message_content(row, index, directory, &mut actions, cx),
+        None => {
+            let limit = if role == Role::Root {
+                POST_HEIGHT
+            } else {
+                REPLY_HEIGHT
+            };
+            message_content(row, index, directory, &mut actions, limit, fold, cx)
+        }
     };
     let saved = actions.saved;
     let reminder = actions.reminder.clone();
@@ -606,6 +622,7 @@ pub fn render_post(
         open_reply,
         reply_editor,
         message_bounds,
+        fold,
     } = actions;
     let mut card = v_flex()
         .debug_selector(|| POST_CARD_TAG.into())
@@ -619,6 +636,7 @@ pub fn render_post(
                 message_index(index, 0),
                 Role::Root,
                 root,
+                &fold,
                 directory,
                 cx,
             )
@@ -637,6 +655,7 @@ pub fn render_post(
                 message_index(index, position + 1),
                 Role::Reply,
                 actions,
+                &fold,
                 directory,
                 cx,
             )

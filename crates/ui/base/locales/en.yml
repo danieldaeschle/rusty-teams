@@ -2233,6 +2233,8 @@ conversation:
   jump_to_newest: "Jump to newest"
   select_chat: "Select a chat or channel"
   too_many_quotes: "Up to %{count} quoted replies can be added at a time."
+  see_more: "See more"
+  see_less: "See less"
   loading_older: "Loading older messages"
   loading_newer: "Loading newer messages"
   beginning: "This is the beginning of the conversation"

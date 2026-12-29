@@ -403,7 +403,7 @@ impl ConversationView {
         }
     }
 
-    fn remeasure_post(&mut self, root_id: String, cx: &mut Context<Self>) {
+    pub(super) fn remeasure_post(&mut self, root_id: String, cx: &mut Context<Self>) {
         let index = self
             .rows
             .borrow()

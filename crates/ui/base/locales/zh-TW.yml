@@ -2231,6 +2231,8 @@ conversation:
     folder_name: "資料夾名稱"
     not_uploaded: "未上傳 %{name}"
   too_many_quotes: "一次最多可新增 %{count} 則引用回覆。"
+  see_more: "查看更多"
+  see_less: "查看較少"
   jump_to_newest: "跳至最新"
   select_chat: "請選擇一個聊天或頻道"
   loading_older: "正在載入較舊的訊息"

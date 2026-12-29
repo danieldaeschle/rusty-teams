@@ -2233,6 +2233,8 @@ conversation:
   jump_to_newest: "Zum Neuesten springen"
   select_chat: "Wählen Sie einen Chat oder Kanal aus"
   too_many_quotes: "Es können maximal %{count} zitierte Antworten gleichzeitig hinzugefügt werden."
+  see_more: "Mehr anzeigen"
+  see_less: "Weniger anzeigen"
   loading_older: "Ältere Nachrichten werden geladen"
   loading_newer: "Neuere Nachrichten werden geladen"
   beginning: "Dies ist der Anfang der Unterhaltung"
