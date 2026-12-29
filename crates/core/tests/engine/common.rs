@@ -202,6 +202,8 @@ pub(crate) struct Fake {
     pub(crate) timed_hides: Mutex<Vec<(String, i64)>>,
     pub(crate) next_hide_error: Mutex<Option<Error>>,
     pub(crate) next_clear_history_error: Mutex<Option<Error>>,
+    /// Chats whose history another client removed, up to a time in milliseconds.
+    pub(crate) cleared_histories: Mutex<HashMap<String, i64>>,
     pub(crate) read_states: Mutex<Vec<(String, chatsvc::ReadHorizon)>>,
     /// Conversations too old for the first page of the states.
     pub(crate) old_states: Mutex<Vec<String>>,
@@ -1003,6 +1005,16 @@ impl Remote for Handle {
                     notification_settings: None,
                     history_cleared_ms: None,
                     hidden_at_ms: None,
+                }),
+        );
+        let cleared = self.cleared_histories.lock().unwrap().clone();
+        states.extend(
+            cleared
+                .into_iter()
+                .map(|(id, cleared_ms)| chatsvc::ConversationState {
+                    id,
+                    history_cleared_ms: Some(cleared_ms),
+                    ..chatsvc::ConversationState::default()
                 }),
         );
         let timed = self.timed_hides.lock().unwrap().clone();

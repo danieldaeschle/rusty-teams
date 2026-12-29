@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Обезличенная диагностика и недавние отчеты о звонках на этом компьютере
     create_bundle_button: Создать
     open_issue: Обращение на GitHub
-    open_issue_detail: Открывает danieldaeschle/rusty-teams с заранее заполненным черновиком
+    open_issue_detail: "Открывает %{repository} с заранее заполненным черновиком"
     open_issue_button: Открыть
     copy_summary: Сводка о клиенте
     copy_summary_detail: Копирует тот же английский блок, что и в обращении
@@ -3239,7 +3239,7 @@ shared_tab:
   modified_by: "Кем изменено"
   name: "Имя"
   new_folder: "Новая папка"
-  open_sharepoint: "Открыть в SharePoint ↗"
+  open_sharepoint: "Открыть в SharePoint"
   saved: "Сохранено"
   size: "Размер"
   move_to: "Переместить в"
