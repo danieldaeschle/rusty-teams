@@ -134,6 +134,62 @@ mod tests {
         );
     }
 
+    /// An account can be at home in another region than `global` (#984). Its sign-in names the
+    /// place, and the service can name another one with a 404. A foreign one gets no bearer.
+    #[test]
+    fn presence_goes_to_the_region_of_the_account() {
+        let sent = |named: &str, moved: &str| {
+            let script = format!(
+                r#"{page}
+                const token = (secret, host) => [secret, {{credentialType: 'AccessToken', tokenType: 'Bearer', secret,
+                  homeAccountId: 'home-a', expiresOn: String(Date.now() / 1000 + 3600), target: `https://${{host}}/.default`}}];
+                const asked = [];
+                global.fetch = async (url) => {{
+                  if (url.includes('/authz/')) return new Response(JSON.stringify({{
+                    skypeToken: {{skypetoken: 'skype', expiresIn: 3600}}, regionGtms: {{presenceUPS: {named:?}}}}}));
+                  asked.push(url);
+                  return url.includes('/ups/emea/')
+                    ? new Response('{{}}')
+                    : new Response(null, {{status: 404, headers: {moved:?} ? {{Location: {moved:?}}} : {{}}}});
+                }};
+                const args = {{url: 'https://teams.live.com/ups/global/v1/me/forceavailability/', method: 'PUT'}};
+                const run = async () => {{ {fetch} }};
+                sealedPage([token('auth', 'auth.fl.teams.microsoft.com'), token('middle', 'mtsvc.fl.teams.microsoft.com')])
+                  .then(async () => [(await run()).status, (await run()).status])
+                  .then((statuses) => process.stdout.write(JSON.stringify([...statuses, ...asked])));"#,
+                page = include_str!("../../../session/tests/sealed_page.js"),
+                fetch = *PERSONAL_COOKIE_FETCH,
+            );
+            let output = std::process::Command::new("node")
+                .args(["-e", &script])
+                .output()
+                .expect("node runs the Teams Free page script");
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap_or_else(|_| {
+                panic!("{}", String::from_utf8_lossy(&output.stderr));
+            })
+        };
+        let at =
+            |region: &str| format!("https://teams.live.com/ups/{region}/v1/me/forceavailability/");
+        assert_eq!(
+            sent("https://teams.live.com/ups/emea", ""),
+            json!([200, 200, at("emea"), at("emea")])
+        );
+        assert_eq!(
+            sent(
+                "https://teams.live.com/ups/global",
+                "https://teams.live.com/ups/emea/v1/me/forceavailability/"
+            ),
+            json!([200, 200, at("global"), at("emea"), at("emea")])
+        );
+        assert_eq!(
+            sent(
+                "https://evil.example/ups/emea",
+                "https://evil.example/ups/emea"
+            ),
+            json!([404, 404, at("global"), at("global")])
+        );
+    }
+
     #[test]
     fn personal_fetch_script_rethrows_security_error_and_retries_401() {
         assert!(PERSONAL_COOKIE_FETCH.contains(r#"error.name === "SecurityError""#));
