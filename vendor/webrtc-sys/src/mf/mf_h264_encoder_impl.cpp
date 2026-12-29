@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <mutex>
 #include <string>
 
 #include "api/video/i420_buffer.h"
@@ -102,6 +103,164 @@ uint32_t AlignedSize(uint32_t size) {
   return (size + kEncoderBlock - 1) / kEncoderBlock * kEncoderBlock;
 }
 
+// Keep COM MTA and Media Foundation alive for the lifetime of the process.
+// Hardware async MFTs (NVIDIA/Intel) schedule work on RTWorkQ; dropping the
+// process-wide MF refcount back to 0 in MFShutdown() on encoder teardown races
+// with in-flight RTWorkQ callbacks and crashes in RtlEnterCriticalSection.
+bool EnsureMfInitialized() {
+  static std::mutex init_mutex;
+  static bool initialized = false;
+  std::lock_guard<std::mutex> lock(init_mutex);
+  if (initialized) {
+    return true;
+  }
+  CO_MTA_USAGE_COOKIE cookie = nullptr;
+  if (FAILED(CoIncrementMTAUsage(&cookie))) {
+    RTC_LOG(LS_WARNING) << "MFH264: CoIncrementMTAUsage failed";
+    return false;
+  }
+  if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) {
+    RTC_LOG(LS_WARNING) << "MFH264: MFStartup failed";
+    CoDecrementMTAUsage(cookie);
+    return false;
+  }
+  initialized = true;
+  return true;
+}
+
+// NVIDIA's async H.264 MFT (nvEncMFTH264x.dll) passes a non-owning raw pointer
+// to its MFT object into its RTWorkQ IMFAsyncCallback::Invoke, releasing the
+// callback lock before calling EnterCriticalSection(&mft->m_cs). During Drain
+// or IMFShutdown::Shutdown, MFCancelWorkItem does not wait for a callback that
+// RTWorkQ has already dispatched; that RTWorkQ thread can still be contending
+// on mft->m_cs when Shutdown() returns. Calling IMFActivate::ShutdownObject()
+// synchronously invokes IMFShutdown::Shutdown() once—freeing the GPU/NVENC
+// session and nulling the callback's owner pointer so no new Invoke can
+// enter—while deferring the final COM Release (which calls
+// DeleteCriticalSection(&mft->m_cs)) via MFScheduleWorkItem gives any already-
+// dispatched RTWorkQ thread time to observe m_bShutdown and exit cleanly.
+constexpr INT64 kAsyncMftReleaseDelayMs = -250;
+
+class DeferredMftRelease final : public IMFAsyncCallback {
+ public:
+  DeferredMftRelease(ComPtr<IMFMediaEventGenerator> event_gen,
+                     ComPtr<ICodecAPI> codec_api,
+                     ComPtr<IMFTransform> mft)
+      : event_gen_(std::move(event_gen)),
+        codec_api_(std::move(codec_api)),
+        mft_(std::move(mft)) {}
+
+  STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+    if (!ppv) {
+      return E_POINTER;
+    }
+    if (riid == __uuidof(IUnknown) || riid == __uuidof(IMFAsyncCallback)) {
+      *ppv = static_cast<IMFAsyncCallback*>(this);
+      AddRef();
+      return S_OK;
+    }
+    *ppv = nullptr;
+    return E_NOINTERFACE;
+  }
+
+  STDMETHODIMP_(ULONG) AddRef() override {
+    return InterlockedIncrement(&refs_);
+  }
+
+  STDMETHODIMP_(ULONG) Release() override {
+    ULONG count = InterlockedDecrement(&refs_);
+    if (count == 0) {
+      delete this;
+    }
+    return count;
+  }
+
+  STDMETHODIMP GetParameters(DWORD* flags, DWORD* queue) override {
+    if (flags) {
+      *flags = 0;
+    }
+    if (queue) {
+      *queue = MFASYNC_CALLBACK_QUEUE_MULTITHREADED;
+    }
+    return S_OK;
+  }
+
+  STDMETHODIMP Invoke(IMFAsyncResult* /*result*/) override {
+    ReleaseObjects();
+    return S_OK;
+  }
+
+  void ReleaseObjects() {
+    event_gen_.Reset();
+    codec_api_.Reset();
+    mft_.Reset();
+  }
+
+ private:
+  ~DeferredMftRelease() { ReleaseObjects(); }
+
+  LONG refs_ = 1;
+  ComPtr<IMFMediaEventGenerator> event_gen_;
+  ComPtr<ICodecAPI> codec_api_;
+  ComPtr<IMFTransform> mft_;
+};
+
+// Consumes one METransformHaveOutput event during shutdown. Returns true when
+// an output sample was discarded, or false on stream-change renegotiation or
+// error so callers only count consumed frames.
+bool DiscardOneMftOutput(IMFTransform* mft,
+                         DWORD out_stream_id,
+                         bool& output_provides_samples,
+                         uint32_t width,
+                         uint32_t height) {
+  MFT_OUTPUT_DATA_BUFFER out_buf = {};
+  out_buf.dwStreamID = out_stream_id;
+  ComPtr<IMFSample> owned_sample;
+  if (!output_provides_samples) {
+    MFT_OUTPUT_STREAM_INFO info = {};
+    if (FAILED(mft->GetOutputStreamInfo(out_stream_id, &info))) {
+      return false;
+    }
+    const uint64_t frame_bytes =
+        static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 3 / 2;
+    const uint64_t alloc_size = std::max<uint64_t>(info.cbSize, frame_bytes);
+    if (alloc_size == 0 || alloc_size > MAXDWORD) {
+      return false;
+    }
+    ComPtr<IMFMediaBuffer> buf;
+    if (FAILED(MFCreateMemoryBuffer(static_cast<DWORD>(alloc_size), &buf)) ||
+        FAILED(MFCreateSample(&owned_sample))) {
+      return false;
+    }
+    owned_sample->AddBuffer(buf.Get());
+    out_buf.pSample = owned_sample.Get();
+  }
+  DWORD status = 0;
+  HRESULT hr_out = mft->ProcessOutput(0, 1, &out_buf, &status);
+  if (out_buf.pEvents) {
+    out_buf.pEvents->Release();
+  }
+  if (hr_out == MF_E_TRANSFORM_STREAM_CHANGE) {
+    ComPtr<IMFMediaType> new_type;
+    if (SUCCEEDED(mft->GetOutputAvailableType(out_stream_id, 0, &new_type)) &&
+        new_type &&
+        SUCCEEDED(mft->SetOutputType(out_stream_id, new_type.Get(), 0))) {
+      MFT_OUTPUT_STREAM_INFO out_info = {};
+      if (SUCCEEDED(mft->GetOutputStreamInfo(out_stream_id, &out_info))) {
+        output_provides_samples =
+            (out_info.dwFlags &
+             (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES |
+              MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
+      }
+    }
+    return false;
+  }
+  if (SUCCEEDED(hr_out) && output_provides_samples && out_buf.pSample) {
+    out_buf.pSample->Release();
+  }
+  return SUCCEEDED(hr_out);
+}
+
 }  // namespace
 
 MFH264EncoderImpl::MFH264EncoderImpl(const Environment& env,
@@ -146,6 +305,9 @@ bool MFH264EncoderImpl::ConfigureMft(uint32_t width,
   async_inputs_ = 0;
   outputs_ = 0;
   outputs_ready_before_input_ = 0;
+  in_stream_id_ = 0;
+  out_stream_id_ = 0;
+  output_provides_samples_ = false;
 
   MFT_REGISTER_TYPE_INFO output_filter = {MFMediaType_Video,
                                           MFVideoFormat_H264};
@@ -172,6 +334,7 @@ bool MFH264EncoderImpl::ConfigureMft(uint32_t width,
     if (SUCCEEDED(activates[i]->ActivateObject(IID_PPV_ARGS(&candidate))) &&
         candidate) {
       mft_ = candidate;
+      activate_ = activates[i];
     }
   }
   for (UINT32 i = 0; i < count; ++i) {
@@ -296,6 +459,7 @@ bool MFH264EncoderImpl::ConfigureMft(uint32_t width,
   if (FAILED(hr)) {
     RTC_LOG(LS_WARNING) << "MFH264: START_OF_STREAM failed: 0x" << std::hex
                         << hr;
+    mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
     return false;
   }
 
@@ -330,14 +494,9 @@ int32_t MFH264EncoderImpl::InitEncode(const VideoCodec* inst,
 
   Release();
 
-  HRESULT hr_com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  com_initialized_ = SUCCEEDED(hr_com);
-
-  if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) {
-    Release();
+  if (!EnsureMfInitialized()) {
     return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
   }
-  mf_started_ = true;
 
   width_ = EvenSize(inst->width);
   height_ = EvenSize(inst->height);
@@ -370,28 +529,123 @@ int32_t MFH264EncoderImpl::RegisterEncodeCompleteCallback(
   return WEBRTC_VIDEO_CODEC_OK;
 }
 
-int32_t MFH264EncoderImpl::Release() {
-  LogTimestampSummary();
+void MFH264EncoderImpl::ShutdownMft() {
+  const bool was_async = is_async_;
   if (mft_) {
-    mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
-    mft_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+    if (initialized_) {
+      // Let in-flight async frames finish naturally on RTWorkQ before sending
+      // DRAIN so the MFT does not have to race MFCancelWorkItem against an
+      // already-signaled GPU completion event.
+      if (is_async_ && event_gen_ && !pending_meta_.empty()) {
+        size_t remaining = pending_meta_.size();
+        const auto settle_deadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+        while (remaining > 0 &&
+               std::chrono::steady_clock::now() < settle_deadline) {
+          ComPtr<IMFMediaEvent> event;
+          HRESULT hr = event_gen_->GetEvent(MF_EVENT_FLAG_NO_WAIT, &event);
+          if (hr == MF_E_NO_EVENTS_AVAILABLE) {
+            Sleep(1);
+            continue;
+          }
+          if (FAILED(hr) || !event) {
+            break;
+          }
+          MediaEventType type = MEUnknown;
+          event->GetType(&type);
+          if (type == METransformHaveOutput &&
+              DiscardOneMftOutput(mft_.Get(), out_stream_id_,
+                                  output_provides_samples_, width_, height_)) {
+            --remaining;
+          }
+        }
+      }
+
+      const ULONG_PTR in_stream = static_cast<ULONG_PTR>(in_stream_id_);
+      mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, in_stream);
+      bool drained = false;
+      if (is_async_ && event_gen_) {
+        HRESULT hr_drain =
+            mft_->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, in_stream);
+        if (SUCCEEDED(hr_drain)) {
+          const auto deadline =
+              std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+          while (std::chrono::steady_clock::now() < deadline) {
+            ComPtr<IMFMediaEvent> event;
+            HRESULT hr = event_gen_->GetEvent(MF_EVENT_FLAG_NO_WAIT, &event);
+            if (hr == MF_E_NO_EVENTS_AVAILABLE) {
+              Sleep(1);
+              continue;
+            }
+            if (FAILED(hr) || !event) {
+              break;
+            }
+            MediaEventType type = MEUnknown;
+            event->GetType(&type);
+            if (type == METransformDrainComplete) {
+              drained = true;
+              break;
+            }
+            if (type == METransformHaveOutput) {
+              DiscardOneMftOutput(mft_.Get(), out_stream_id_,
+                                  output_provides_samples_, width_, height_);
+            }
+          }
+        }
+        if (!drained) {
+          RTC_LOG(LS_WARNING)
+              << "MFH264: async drain did not complete (hr=0x" << std::hex
+              << hr_drain << std::dec << ", frames=" << frame_index_ << ")";
+        }
+      } else if (!is_async_) {
+        mft_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+      }
+      mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+    }
+
+    // Call ShutdownObject() once synchronously while mft_ is still held so
+    // IMFShutdown::Shutdown() runs once (freeing the NVENC session and
+    // detaching future RTWorkQ callbacks) without running a second time when
+    // deferred COM release runs.
+    if (activate_) {
+      activate_->ShutdownObject();
+      activate_.Reset();
+    } else {
+      ComPtr<IMFShutdown> shutdown;
+      if (SUCCEEDED(mft_.As(&shutdown)) && shutdown) {
+        shutdown->Shutdown();
+      }
+    }
+  } else if (activate_) {
+    activate_->ShutdownObject();
+    activate_.Reset();
   }
-  event_gen_.Reset();
-  codec_api_.Reset();
-  mft_.Reset();
+
+  if (was_async && mft_) {
+    ComPtr<DeferredMftRelease> releaser;
+    releaser.Attach(new DeferredMftRelease(
+        std::move(event_gen_), std::move(codec_api_), std::move(mft_)));
+    MFWORKITEM_KEY work_item_key = 0;
+    if (FAILED(MFScheduleWorkItem(releaser.Get(), nullptr,
+                                  kAsyncMftReleaseDelayMs, &work_item_key))) {
+      Sleep(50);
+      releaser->ReleaseObjects();
+    }
+  } else {
+    event_gen_.Reset();
+    codec_api_.Reset();
+    mft_.Reset();
+  }
   pending_meta_.clear();
   initialized_ = false;
   is_async_ = false;
+  output_provides_samples_ = false;
   async_need_input_ = 0;
+}
 
-  if (mf_started_) {
-    MFShutdown();
-    mf_started_ = false;
-  }
-  if (com_initialized_) {
-    CoUninitialize();
-    com_initialized_ = false;
-  }
+int32_t MFH264EncoderImpl::Release() {
+  LogTimestampSummary();
+  ShutdownMft();
   return WEBRTC_VIDEO_CODEC_OK;
 }
 
@@ -750,20 +1004,18 @@ int32_t MFH264EncoderImpl::Encode(
     return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
   }
   if (frame_width != width_ || frame_height != height_) {
-    // Resolution changed dynamically: re-init MFT or fall back cleanly.
+    // Resolution changed dynamically: drain/shut down the old MFT first, then
+    // re-init for the new dimensions or fall back cleanly.
+    RTC_LOG(LS_INFO) << "MFH264: input size changed to " << frame_width << "x"
+                     << frame_height;
+    ShutdownMft();
     width_ = frame_width;
     height_ = frame_height;
-    RTC_LOG(LS_INFO) << "MFH264: input size changed to " << width_ << "x"
-                     << height_;
-    mft_.Reset();
-    codec_api_.Reset();
-    event_gen_.Reset();
-    is_async_ = false;
-    async_need_input_ = 0;
-    pending_meta_.clear();
     if (!ConfigureMft(width_, height_, max_fps_, target_bps_)) {
+      ShutdownMft();
       return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
     }
+    initialized_ = true;
     key_frame_request_ = true;
   }
 
