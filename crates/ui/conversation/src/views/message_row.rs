@@ -137,7 +137,7 @@ pub struct RowActions {
     pub bot: Option<BotIdentity>,
     pub delivery: DeliveryActions,
     pub reply: RowAction,
-    pub open_context: Option<OpenMessageContext>,
+    pub open_context: Option<RightClickMenu>,
     pub right_press: RightPress,
     pub context_menu: Option<AnyElement>,
     pub hovered: Option<HoverChange>,
@@ -165,6 +165,12 @@ pub struct RowActions {
     pub appear: Option<Appear>,
     /// A line under the name of the author, above the bubble: "Replied in thread".
     pub under_author: Option<AnyElement>,
+}
+
+/// The menu of a right click. Without `always` it opens only on selected text, to copy it.
+pub struct RightClickMenu {
+    pub always: bool,
+    pub open: OpenMessageContext,
 }
 
 /// The message a right press landed on. Where right-click acts on the release (see `on_right_click`),
@@ -208,11 +214,23 @@ pub fn on_right_click<E: InteractiveElement>(
     element: E,
     key: &str,
     press: RightPress,
-    open_context: Option<OpenMessageContext>,
+    open_context: Option<RightClickMenu>,
     reply: RowAction,
 ) -> E {
     let (menu, act): (bool, OpenMessageContext) = match (open_context, reply) {
-        (Some(open_context), _) => (true, open_context),
+        (Some(menu), _) if menu.always => (true, menu.open),
+        (Some(menu), reply) => (
+            false,
+            Rc::new(move |position, window, cx| {
+                let selected =
+                    gpui_kit::base::TextSelection::selected_text_at(position, window, cx);
+                if selected.is_some_and(|text| !text.trim().is_empty()) {
+                    (menu.open)(position, window, cx);
+                } else if let Some(reply) = &reply {
+                    reply(cx);
+                }
+            }),
+        ),
         (None, Some(reply)) => (false, Rc::new(move |_, _, cx| reply(cx))),
         (None, None) => return element,
     };

@@ -332,16 +332,22 @@ impl RenderEnv {
             self.request_quick_reaction_images(&menu.quick, cx);
         }
         let right_click_opens_actions = self.app.read(cx).actions_on_right_click;
-        let open_context = (right_click_opens_actions && actionable).then(|| {
+        let open_context = actionable.then(|| {
             let (view, key) = (view.clone(), message.key.clone());
-            Rc::new(move |position, window: &Window, cx: &mut App| {
-                let selection =
-                    gpui_kit::base::TextSelection::selected_text_at(position, window, cx);
-                view.update(cx, |this, cx| {
-                    this.open_context_menu(&key, position, selection, cx)
-                })
-                .ok();
-            }) as crate::views::message_row::OpenMessageContext
+            let open = Rc::new(
+                move |position: Point<Pixels>, window: &Window, cx: &mut App| {
+                    let selection =
+                        gpui_kit::base::TextSelection::selected_text_at(position, window, cx);
+                    view.update(cx, |this, cx| {
+                        this.open_context_menu(&key, position, selection, cx)
+                    })
+                    .ok();
+                },
+            );
+            crate::views::message_row::RightClickMenu {
+                always: right_click_opens_actions,
+                open,
+            }
         });
         let context_menu = view
             .upgrade()
