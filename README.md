@@ -10,9 +10,9 @@
 [![GPUI](https://img.shields.io/badge/UI-GPUI-c4642d)](https://www.gpui.rs/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-3b3b3b)](#platforms)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea043)](LICENSE)
-[![Discord](https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white)](https://discord.gg/SPQQp3DCH)
+[![Discord](https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white)](https://discord.gg/ZWcdwRXhJs)
 
-[Website](https://rusty-teams.app/) · [Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Planned](https://github.com/danieldaeschle/rusty-teams/issues?q=is%3Aissue+is%3Aopen+label%3A%22status%3A+accepted%22) · [Discord](https://discord.gg/SPQQp3DCH)
+[Website](https://rusty-teams.app/) · [Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Planned](https://github.com/danieldaeschle/rusty-teams/issues?q=is%3Aissue+is%3Aopen+label%3A%22status%3A+accepted%22) · [Discord](https://discord.gg/ZWcdwRXhJs)
 
 <a href="https://youtu.be/TbThfI_MqEI"><img src="site/assets/img/promo-youtube.jpg" alt="Rusty Teams product tour on YouTube" width="800"></a>
 
