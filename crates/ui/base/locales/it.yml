@@ -3007,6 +3007,13 @@ activity:
   unshared_channel_team: "%{actor} ha interrotto la condivisione di un canale con il tuo team"
   unshared_channel: "%{actor} ha interrotto la condivisione del canale con un team"
   a_team: un team
+  message_blocked: "Il tuo messaggio è stato bloccato"
+  message_flagged: "Il tuo messaggio è stato contrassegnato"
+  sent_urgent: "%{actor} ha inviato un messaggio urgente"
+  reminder_due: "Scadenza del promemoria"
+  moved_to_channel: "%{actor} ha spostato i messaggi da una chat a un canale"
+  converted_chat: "%{actor} ha convertito la chat in un canale"
+  has_joined: "%{actor} sta partecipando."
   added_you: "%{actor} ti ha aggiunto a %{team}"
   agent_proposals: Proposte degli agenti
   asked_join_meeting: "%{actor} ti ha invitato a partecipare a una riunione"

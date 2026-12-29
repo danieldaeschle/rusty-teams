@@ -1190,6 +1190,18 @@ pub fn activity_snapshot() -> ActivitySnapshot {
                 true,
             )
         },
+        item(
+            "demo-activity-9",
+            "dLP",
+            "notifySender",
+            RELEASE_CHAT,
+            "chat",
+            "",
+            ("", ""),
+            "The account number of the supplier",
+            at(1, 15, 20),
+            true,
+        ),
         // A Calendar app item for "Design review" in the demo calendar: clicking it opens the
         // event in the app calendar.
         ActivityItem {

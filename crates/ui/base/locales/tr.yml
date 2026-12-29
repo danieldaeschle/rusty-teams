@@ -3007,6 +3007,13 @@ activity:
   unshared_channel_team: "%{actor} bir kanalın ekibinizle paylaşımını durdurdu"
   unshared_channel: "%{actor}, kanalı bir ekiple paylaşmayı durdurdu"
   a_team: bir ekip
+  message_blocked: "İletiniz engellendi"
+  message_flagged: "Mesajınıza bayrak eklendi"
+  sent_urgent: "%{actor} acil bir ileti gönderdi"
+  reminder_due: "Anımsatma son tarihi"
+  moved_to_channel: "%{actor} bir sohbetteki iletileri bir kanala taşıdı"
+  converted_chat: "%{actor} sohbetinizi bir kanala dönüştürdü"
+  has_joined: "%{actor} katıldı."
   added_you: "%{actor}, sizi %{team} adlı ekibe ekledi"
   agent_proposals: Agent önerileri
   asked_join_meeting: "%{actor} bir toplantıya katılmanızı istedi"
