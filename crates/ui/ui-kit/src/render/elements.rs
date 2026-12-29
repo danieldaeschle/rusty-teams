@@ -1200,6 +1200,9 @@ fn is_word_char(c: char) -> bool {
         || matches!(c, '\u{00C0}'..='\u{00FF}')
         || matches!(c, '\u{0100}'..='\u{017F}')
         || matches!(c, '\u{0180}'..='\u{024F}')
+        || matches!(c, '\u{0370}'..='\u{03FF}')
+        || matches!(c, '\u{1F00}'..='\u{1FFF}')
+        || matches!(c, '\u{00B7}')
         || matches!(c, '\u{0400}'..='\u{04FF}')
         || matches!(c, '\u{1E00}'..='\u{1EFF}')
         || matches!(c, '\u{0300}'..='\u{036F}')
@@ -2158,6 +2161,7 @@ mod tests {
         assert_eq!(line_and_word_width(&tens("ab cdef?")).1, 51.);
         assert_eq!(line_and_word_width(&tens("好world")).1, 61.);
         assert_eq!(line_and_word_width(&tens("ab (cd)")).1, 41.);
+        assert_eq!(line_and_word_width(&tens("Κοινή χρήση")).1, 61.);
         assert_eq!(line_and_word_width(&[]), (0., 0.));
     }
 

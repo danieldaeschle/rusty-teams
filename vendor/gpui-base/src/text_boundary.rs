@@ -13,6 +13,7 @@ impl From<char> for CharacterKind {
         if character == '_'
             || character.is_ascii_alphanumeric()
             || matches!(character, '\u{00C0}'..='\u{024F}' | '\u{0400}'..='\u{04FF}' | '\u{1E00}'..='\u{1EFF}' | '\u{0300}'..='\u{036F}')
+            || is_greek_letter(character)
             || is_right_to_left_word_character(character)
         {
             Self::Word
@@ -24,6 +25,12 @@ impl From<char> for CharacterKind {
             Self::Other
         }
     }
+}
+
+/// The Greek question mark and the raised dot lie among the letters.
+fn is_greek_letter(character: char) -> bool {
+    matches!(character, '\u{0370}'..='\u{03FF}' | '\u{1F00}'..='\u{1FFF}')
+        && character.is_alphabetic()
 }
 
 fn is_right_to_left_word_character(character: char) -> bool {
