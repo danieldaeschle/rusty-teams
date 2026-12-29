@@ -975,12 +975,12 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Teams' "Remove chat history": the chat stays hidden until a message newer than the last one.
     pub async fn remove_chat_history(&self, chat_id: &str) -> Result<()> {
-        let last_message_at = self.store.newest_listed_at(chat_id)?;
+        let last_message_at = self.store.newest_known_at(chat_id)?;
         self.remove_chat_history_until(chat_id, last_message_at)
             .await
     }
 
-    /// `last_message_at`: from before the caller took the chat off the list (`newest_listed_at`).
+    /// `last_message_at`: from before the caller took the chat off the list (`newest_known_at`).
     pub async fn remove_chat_history_until(
         &self,
         chat_id: &str,

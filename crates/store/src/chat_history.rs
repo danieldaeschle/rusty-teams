@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::error::Result;
@@ -11,14 +12,18 @@ impl Store {
     /// "Remove chat history", per chat up to a time in milliseconds. The messages up to it go from
     /// the database and the search, and none of them is stored again: the service still lists them
     /// when a newer message brings the chat back. An earlier time than the known one changes nothing.
-    /// Returns the chats that lost messages.
-    pub fn clear_histories(&self, cleared: &[(String, i64)]) -> Result<Vec<String>> {
+    /// `changed` gets each chat that lost messages or its line in the chat list, also those before
+    /// one that fails.
+    pub fn clear_histories(
+        &self,
+        cleared: &[(String, i64)],
+        mut changed: impl FnMut(&str),
+    ) -> Result<()> {
         let known = self.cleared_histories()?;
         let newer: Vec<&(String, i64)> = cleared
             .iter()
             .filter(|(chat_id, until)| known.get(chat_id).is_none_or(|known| known < until))
             .collect();
-        let mut emptied = Vec::new();
         for (chat_id, until) in newer {
             // One lock per chat: the first sync can find the removed histories of years.
             let mut connection = self.lock()?;
@@ -31,17 +36,34 @@ impl Store {
                 params![chat_id, until],
             )?;
             let deleted = delete_messages(&transaction, chat_id, *until)?;
+            // A newer call keeps the chat listed without a line of its own.
+            let line = transaction.execute(
+                "UPDATE chats SET preview_at = NULL, last_message_preview = NULL,
+                    last_message_sender_id = NULL, last_message_sender_name = NULL,
+                    last_message_deleted = 0
+                 WHERE id = ?1 AND preview_at <= ?2",
+                params![chat_id, until],
+            )?;
             if let Some(mut state) = read_sync_state(&transaction, chat_id)? {
                 // The next catch-up need not walk through the removed messages.
                 state.newest_seen = state.newest_seen.max(Some(from_millis(*until)));
                 write_sync_state(&transaction, chat_id, &state)?;
             }
             transaction.commit()?;
-            if deleted {
-                emptied.push(chat_id.clone());
+            drop(connection);
+            if deleted || line > 0 {
+                changed(chat_id);
             }
         }
-        Ok(emptied)
+        Ok(())
+    }
+
+    /// The newest thing known of a chat, listed or stored: a departure can be stored before the
+    /// list has it.
+    pub fn newest_known_at(&self, chat_id: &str) -> Result<Option<DateTime<Utc>>> {
+        let stored = self.messages(chat_id, None, 1)?;
+        let stored = stored.last().map(|message| message.created_at);
+        Ok(self.newest_listed_at(chat_id)?.max(stored))
     }
 
     /// The time in milliseconds up to which the chat's history was removed.

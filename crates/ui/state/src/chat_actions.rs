@@ -417,7 +417,7 @@ impl AppState {
             return;
         };
         // Teams removes the history up to the last message, which only the chat's row knows.
-        let last_message_at = self.store.newest_listed_at(chat_id).ok().flatten();
+        let last_message_at = self.store.newest_known_at(chat_id).ok().flatten();
         self.remove_chat_locally(chat_id, cx);
         let Some(engine) = engine_or_demo else {
             return;

@@ -569,7 +569,6 @@ async fn sync_once(
     let mut name_hints = HashMap::new();
     let updates = match csa_result {
         Ok(updates) => {
-            remember_sync_token(store, &updates);
             remember_me(store, &updates);
             infer_me_from_chats(store, &updates);
             name_hints = name_hints_from_updates(&updates);
@@ -648,10 +647,21 @@ async fn sync_once(
         collect_until(updates.as_ref(), &conversations, &["clearHistoryTime"])
             .into_iter()
             .collect();
-    for conversation_id in store.clear_histories(&cleared).unwrap_or_default() {
-        let _ = events.send(BackendEvent::Core(CoreEvent::MessagesChanged {
-            conversation_id,
-        }));
+    let cleared = store.clear_histories(&cleared, |conversation_id| {
+        for event in [
+            CoreEvent::MessagesChanged {
+                conversation_id: conversation_id.to_owned(),
+            },
+            CoreEvent::SidebarChanged,
+        ] {
+            let _ = events.send(BackendEvent::Core(event));
+        }
+    });
+    match (cleared, &updates) {
+        (Ok(()), Some(updates)) => remember_sync_token(store, updates),
+        (Ok(()), None) => {}
+        // Without the new token the next pass gets the same changes again.
+        (Err(error), _) => log::warn!("a removed chat history was not deleted here: {error}"),
     }
     let mut hidden_ids = Vec::new();
     chats.retain(|chat| {
@@ -1875,11 +1885,12 @@ pub async fn load_older_personal(
             message_record(&conversation_id, &graph)
         })
         .collect();
-    let oldest = records.iter().map(|record| record.created_at).min();
-    // The service still lists the messages of a removed history.
+    // The service still lists the messages of a removed history. They say nothing about where
+    // this page ends either: one changed lately can come before newer messages.
     if let Some(until) = store.history_cleared_until(&conversation_id)? {
         records.retain(|record| record.created_at.timestamp_millis() > until);
     }
+    let oldest = records.iter().map(|record| record.created_at).min();
     store.upsert_messages_with_sync_state(
         &conversation_id,
         &records,

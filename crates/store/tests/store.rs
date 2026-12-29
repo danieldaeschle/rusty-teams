@@ -3644,10 +3644,24 @@ fn a_cleared_history_goes_from_the_messages_and_the_search_and_stays_away() {
     store.set_sync_state("a", &state).unwrap();
 
     let until = at(2).timestamp_millis();
-    store.clear_histories(&[("a".to_owned(), until)]).unwrap();
+    let mut row = store.chat("a").unwrap().unwrap();
+    row.last_message_preview = Some("message m2".to_owned());
+    row.preview_at = Some(at(2));
+    store.upsert_chats(&[row]).unwrap();
+    assert_eq!(store.newest_known_at("a").unwrap(), Some(at(3)));
+    let mut changed = Vec::new();
+    store
+        .clear_histories(&[("a".to_owned(), until)], |id| changed.push(id.to_owned()))
+        .unwrap();
+    assert_eq!(changed, ["a"]);
+    let row = store.chat("a").unwrap().unwrap();
+    assert_eq!((row.last_message_preview, row.preview_at), (None, None));
+    assert_eq!(row.last_message_at, Some(at(3)));
     // An earlier time from a late answer brings nothing back.
     store
-        .clear_histories(&[("a".to_owned(), at(1).timestamp_millis())])
+        .clear_histories(&[("a".to_owned(), at(1).timestamp_millis())], |_| {
+            panic!("nothing changed")
+        })
         .unwrap();
     assert_eq!(ids("a"), ["m3"]);
     assert_eq!(ids("b"), ["other"]);
