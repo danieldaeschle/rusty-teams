@@ -1169,6 +1169,15 @@ channel_dialog:
   layout_unavailable: "Het team, het standaardkanaaltype of de bewerkingsrechten konden niet worden bevestigd. Controleer het kanaal in Teams en probeer het opnieuw."
   layout_shared: "De indeling verandert voor iedereen in dit kanaal."
   layout_failed: "Teams kon de wijziging niet bevestigen. Vernieuw het kanaal."
+team_dialog:
+  name: "Teamnaam"
+  description: "Beschrijving"
+  archive_title: "Wilt u het team %{team} archiveren?"
+  archive_text: "Hierdoor worden alle teamactiviteiten geblokkeerd, maar kunt u nog steeds leden verwijderen en rollen bijwerken."
+  archive: "Archiveren"
+  archive_check: "De SharePoint-site alleen-lezen maken voor teamleden"
+  delete_title: "Het team %{team} verwijderen"
+  delete_check: "Ik begrijp dat alles wordt verwijderd"
 team_page:
   tags: "Tags"
   create_tag: "Tag maken"

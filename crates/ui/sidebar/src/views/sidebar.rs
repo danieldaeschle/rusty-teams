@@ -34,6 +34,7 @@ use super::section_icon::section_icon_picture;
 use super::shortcuts::{
     COLLAPSE_ALL_LABEL, MARK_ALL_READ_LABEL, keys_for_label, with_current_keys,
 };
+use super::team_dialogs::{confirm_end_team, open_edit_team_dialog};
 use super::widgets::{
     Unread, count_badge, icon, menu_hint_row, menu_icon, page_header, page_header_with_note,
     symbol, unread_marker,
@@ -62,6 +63,7 @@ use crate::sidebar_model::{
 use crate::theme::{self, ElevatedSurface as _};
 use app_ui_kit::render::elements::{emoji_label, emoji_text};
 use gpui_kit::component::input::InputState;
+use teams_core::TeamChange;
 
 pub(crate) mod channel_filter_bar;
 mod chat_drop;
@@ -2407,6 +2409,7 @@ impl SidebarView {
                 can_add_channel: entry.rights.add_channel,
                 can_leave: entry.rights.leave,
                 tags_off: !state.offers_tags(),
+                owner: state.owner_menu(&team_id),
             };
             h_flex()
                 .id(SharedString::from(format!(
@@ -3032,6 +3035,10 @@ fn team_menu(
                     TeamMenuItem::ManageTags => IconName::Tag,
                     TeamMenuItem::CopyLink => IconName::Link,
                     TeamMenuItem::Leave => IconName::LogOut,
+                    TeamMenuItem::Edit => IconName::Pencil,
+                    TeamMenuItem::Archive => IconName::Archive,
+                    TeamMenuItem::Restore => IconName::ArchiveRestore,
+                    TeamMenuItem::Delete => IconName::Trash,
                 }))
                 .on_click(move |_, window, cx| {
                     if item == TeamMenuItem::AddChannel {
@@ -3042,8 +3049,24 @@ fn team_menu(
                         confirm_leave_team(action_state.clone(), &action_id, window, cx);
                         return;
                     }
+                    if item == TeamMenuItem::Edit {
+                        open_edit_team_dialog(action_state.clone(), &action_id, window, cx);
+                        return;
+                    }
+                    if matches!(item, TeamMenuItem::Archive | TeamMenuItem::Delete) {
+                        let delete = item == TeamMenuItem::Delete;
+                        confirm_end_team(action_state.clone(), &action_id, delete, window, cx);
+                        return;
+                    }
                     action_state.update(cx, |state, cx| match item {
-                        TeamMenuItem::AddChannel | TeamMenuItem::Leave => {}
+                        TeamMenuItem::AddChannel
+                        | TeamMenuItem::Leave
+                        | TeamMenuItem::Edit
+                        | TeamMenuItem::Archive
+                        | TeamMenuItem::Delete => {}
+                        TeamMenuItem::Restore => {
+                            state.change_team(&action_id, TeamChange::Restore, cx)
+                        }
                         TeamMenuItem::Show => state.set_team_shown(&action_id, true, cx),
                         TeamMenuItem::Hide => state.set_team_shown(&action_id, false, cx),
                         TeamMenuItem::ManageTeam => state.open_manage_team(&action_id, cx),
