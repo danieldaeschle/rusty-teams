@@ -975,16 +975,29 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Teams' "Remove chat history": the chat stays hidden until a message newer than the last one.
     pub async fn remove_chat_history(&self, chat_id: &str) -> Result<()> {
-        let last_message_at = self.store.newest_listed_at(chat_id)?;
+        let last_message_at = self.store.newest_known_at(chat_id)?;
+        self.remove_chat_history_until(chat_id, last_message_at)
+            .await
+    }
+
+    /// `last_message_at`: from before the caller took the chat off the list (`newest_known_at`).
+    pub async fn remove_chat_history_until(
+        &self,
+        chat_id: &str,
+        last_message_at: Option<DateTime<Utc>>,
+    ) -> Result<()> {
         let cleared_until_ms = cleared_until_ms(last_message_at, Utc::now());
         match self
             .remote
             .clear_chat_history(chat_id, cleared_until_ms)
             .await
         {
-            Ok(()) => self.with_locally_hidden(|locally| {
-                locally.hide(chat_id, last_message_at.unwrap_or_else(Utc::now))
-            })?,
+            Ok(()) => {
+                self.with_locally_hidden(|locally| {
+                    locally.hide(chat_id, last_message_at.unwrap_or_else(Utc::now))
+                })?;
+                self.clear_histories(&[(chat_id.to_owned(), cleared_until_ms)])?;
+            }
             Err(error) if self.is_missing_stored_unconfirmed_one_on_one(chat_id, &error)? => {}
             Err(error) => return Err(error),
         }
@@ -1042,6 +1055,7 @@ impl<R: Remote> SyncEngine<R> {
             .unwrap_or_else(Utc::now);
         self.with_locally_hidden(|locally| locally.hide(chat_id, hidden_after))?;
         self.store.remove_chats(&[chat_id.to_owned()])?;
+        self.store.forget_history(chat_id)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }
