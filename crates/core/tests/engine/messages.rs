@@ -866,6 +866,83 @@ async fn one_message_quotes_several_others_in_order() {
 }
 
 #[tokio::test]
+async fn a_channel_edit_keeps_a_picture_read_through_graph_as_its_teams_image() {
+    use base64::Engine as _;
+
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let ams = "https://eu-api.asm.skype.com/v1/objects/0-neu-d5-abc/views/imgpsh_fullsize";
+    let id = base64::engine::general_purpose::STANDARD.encode(format!("id=x,type=1,url={ams}"));
+    let picture = format!(
+        "<img src=\"https://graph.microsoft.com/v1.0/teams/team-1/channels/c/messages/m0030/hostedContents/{id}/$value\">"
+    );
+    let mut record = engine
+        .store()
+        .messages_by_id(CHANNEL, &["m0030".to_owned()])
+        .unwrap()
+        .remove("m0030")
+        .unwrap();
+    record.body_html = format!("<p>before</p><p>{picture}</p>");
+    engine.store().upsert_messages(&[record]).unwrap();
+    engine
+        .edit_post_html(CHANNEL, "m0030", "<p>after</p>", &[], None)
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    let body = calls
+        .iter()
+        .find_map(|call| call.strip_prefix("edit "))
+        .unwrap();
+    assert!(
+        body.contains("src=\"https://eu-api.asm.skype.com/v1/objects/0-neu-d5-abc/views/imgo\" itemid=\"0-neu-d5-abc\""),
+        "{body}"
+    );
+    assert!(!body.contains("graph.microsoft.com"), "{body}");
+}
+
+#[tokio::test]
+async fn a_channel_edit_through_graph_keeps_the_graph_picture_as_it_is() {
+    use base64::Engine as _;
+
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let ams = "https://eu-api.asm.skype.com/v1/objects/0-neu-d5-abc/views/imgo";
+    let id = base64::engine::general_purpose::STANDARD.encode(format!("id=x,type=1,url={ams}"));
+    let link = format!(
+        "https://graph.microsoft.com/v1.0/teams/team-1/channels/c/messages/m0030/hostedContents/{id}/$value"
+    );
+    let picture = format!("<img src=\"{link}\">");
+    let mut record = engine
+        .store()
+        .messages_by_id(CHANNEL, &["m0030".to_owned()])
+        .unwrap()
+        .remove("m0030")
+        .unwrap();
+    record.body_html = format!("<p>before</p><p>{picture}</p>");
+    engine.store().upsert_messages(&[record]).unwrap();
+    // A team mention sends the edit through Graph, which knows its own links.
+    engine
+        .edit_post_html(
+            CHANNEL,
+            "m0030",
+            "<p>@Squad</p>",
+            &[MentionInput::team("team-1", "Squad")],
+            None,
+        )
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    let body = calls
+        .iter()
+        .find_map(|call| call.strip_prefix("edit "))
+        .unwrap();
+    assert!(body.contains(&link), "{body}");
+    assert!(!body.contains("itemid=\"0-neu-d5-abc\""), "{body}");
+}
+
+#[tokio::test]
 async fn can_edit_and_delete_need_an_own_live_chat_message() {
     let fake = Arc::new(Fake::default());
     let mut own = message(1, 1, "<p>mine</p>");
