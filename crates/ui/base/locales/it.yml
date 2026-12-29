@@ -1226,6 +1226,10 @@ calls:
     call_ended_after: "Chiamata terminata %{elapsed}"
     call_ended: Chiamata terminata
     call_cancelled: Chiamata annullata
+    denied_from_lobby: "L'accesso alla riunione è stato negato."
+    lobby_timed_out: "Nessuno ha risposto alla richiesta di partecipazione. Riprova."
+    meeting_full: "Questa riunione è al completo"
+    lobby_full: "La sala d'attesa della riunione è al completo. Riprova tra qualche minuto."
     call_failed: "Chiamata non riuscita: %{message}"
     unexpected_stop: La chiamata si è interrotta in modo imprevisto
     peer_declined: "%{name} ha rifiutato"

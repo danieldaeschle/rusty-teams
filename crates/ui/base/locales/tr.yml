@@ -1226,6 +1226,10 @@ calls:
     call_ended_after: Arama sona erdi %{elapsed}
     call_ended: Arama sona erdi
     call_cancelled: Arama iptal edildi
+    denied_from_lobby: "Üzgünüz, toplantıya erişiminiz reddedildi."
+    lobby_timed_out: "Üzgünüz, katılma isteğinize kimse yanıt vermedi. Lütfen yeniden deneyin."
+    meeting_full: "Bu toplantı dolu"
+    lobby_full: "Toplantı lobisi şu anda dolu. Lütfen birkaç dakika sonra yeniden deneyin."
     call_failed: "Arama başarısız oldu: %{message}"
     unexpected_stop: "Arama beklenmedik bir şekilde sona erdi"
     peer_declined: "%{name} reddetti"

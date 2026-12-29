@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -404,7 +404,7 @@ pub struct CallModel {
     pub own_role: Option<MeetingRole>,
     pub capability: MeetingCapability,
     pub pinned: Option<String>,
-    pub fitted: HashSet<String>,
+    pub fit_choices: HashMap<String, bool>,
     pub captions: CaptionState,
     pub caption_lines: Vec<CaptionLine>,
     pub transcript: Transcript,
@@ -489,7 +489,7 @@ impl CallModel {
             own_role: None,
             capability: MeetingCapability::default(),
             pinned: None,
-            fitted: HashSet::new(),
+            fit_choices: HashMap::new(),
             captions: CaptionState::Off,
             caption_lines: Vec::new(),
             transcript: Transcript::default(),
@@ -981,13 +981,15 @@ impl CallModel {
     }
 
     pub fn is_fitted(&self, mri: &str) -> bool {
-        self.fitted.contains(mri)
+        self.fit_choices
+            .get(mri)
+            .copied()
+            .unwrap_or_else(|| self.is_one_to_one())
     }
 
     pub fn toggle_fit(&mut self, mri: &str) {
-        if !self.fitted.remove(mri) {
-            self.fitted.insert(mri.to_owned());
-        }
+        let fitted = !self.is_fitted(mri);
+        self.fit_choices.insert(mri.to_owned(), fitted);
     }
 
     pub fn is_spotlighted(&self, mri: &str) -> bool {
@@ -1056,8 +1058,8 @@ impl CallModel {
         if self.pinned.as_deref() == Some(old) {
             self.pinned = Some(new.to_owned());
         }
-        if self.fitted.remove(old) {
-            self.fitted.insert(new.to_owned());
+        if let Some(fitted) = self.fit_choices.remove(old) {
+            self.fit_choices.insert(new.to_owned(), fitted);
         }
         if self.screen_sharer.as_deref() == Some(old) {
             self.screen_sharer = Some(new.to_owned());
@@ -1681,6 +1683,10 @@ pub fn ended_notice(reason: &EndReason, elapsed: Option<Duration>, peer_name: &s
         EndReason::Remote(EndKind::Unavailable) => {
             tr_with("calls.model.peer_unavailable", &[("name", peer_name)])
         }
+        EndReason::Remote(EndKind::DeniedFromLobby) => tr("calls.model.denied_from_lobby"),
+        EndReason::Remote(EndKind::LobbyTimedOut) => tr("calls.model.lobby_timed_out"),
+        EndReason::Remote(EndKind::MeetingFull) => tr("calls.model.meeting_full"),
+        EndReason::Remote(EndKind::LobbyFull) => tr("calls.model.lobby_full"),
         EndReason::Remote(_) => ended(),
     }
 }
@@ -2230,6 +2236,15 @@ mod tests {
             .iter()
             .map(|tile| tile.mri.clone())
             .collect()
+    }
+
+    #[test]
+    fn the_only_other_picture_is_shown_whole_until_the_user_chooses() {
+        let mut model = CallModel::people("Bea", &[("8:orgid:b".into(), "Bea".into())]);
+        assert!(model.is_one_to_one());
+        assert!(model.is_fitted("8:orgid:b"));
+        model.toggle_fit("8:orgid:b");
+        assert!(!model.is_fitted("8:orgid:b"));
     }
 
     #[test]
