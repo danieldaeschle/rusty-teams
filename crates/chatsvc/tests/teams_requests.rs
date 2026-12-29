@@ -29,6 +29,7 @@ const SERVICE: &str = "https://teams.cloud.microsoft/api/chatsvc/emea/";
 const PRESENCE_SERVICE: &str = "https://presence.teams.microsoft.com/";
 const MIDDLE_TIER: &str = "https://teams.cloud.microsoft/api/mt/emea/";
 const PERSONAL_PRESENCE_SERVICE: &str = "https://teams.live.com/ups/global/";
+const PERSONAL_PRESENCE_APAC_SERVICE: &str = "https://teams.live.com/ups/apac/";
 const PERSONAL_SERVICE: &str = "https://teams.live.com/api/chatsvc/consumer/";
 
 #[derive(Default)]
@@ -113,6 +114,7 @@ fn check(name: &str, request: &Request) {
         Some("presence") => PRESENCE_SERVICE,
         Some("personal") => PERSONAL_SERVICE,
         Some("personal presence") => PERSONAL_PRESENCE_SERVICE,
+        Some("personal presence apac") => PERSONAL_PRESENCE_APAC_SERVICE,
         Some("middle tier") => MIDDLE_TIER,
         _ => SERVICE,
     };
@@ -372,6 +374,73 @@ async fn a_personal_status_is_set_as_teams_does() {
     let me = ["8:live:someone".to_owned()];
     presence.follow_only(&endpoint, &me).await.unwrap();
     check("follow the own personal status", &recorder.only());
+
+    // Live DevTools capture (2026-12-29, #1940): global returns 404 and Teams web falls back
+    // to /ups/apac/v1/ for both forceavailability (200) and endpoints (201).
+    struct ApacOnly {
+        requests: Mutex<Vec<Request>>,
+    }
+    impl MessageTransport for &ApacOnly {
+        async fn send(&self, request: Request) -> Result<ApiResponse> {
+            let status = if request.url.starts_with(PERSONAL_PRESENCE_APAC_SERVICE) {
+                200
+            } else {
+                404
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(ApiResponse {
+                status,
+                body: json!(null),
+                retry_after: None,
+            })
+        }
+    }
+
+    let apac_transport = ApacOnly {
+        requests: Mutex::new(Vec::new()),
+    };
+    let apac_presence =
+        chatsvc::personal::presence_service_with(&apac_transport, Some("device".to_owned()));
+    apac_presence.set_availability(Some(&busy)).await.unwrap();
+    let requests = apac_transport.requests.lock().unwrap().clone();
+    let apac_put = requests
+        .iter()
+        .find(|req| req.url.starts_with(PERSONAL_PRESENCE_APAC_SERVICE))
+        .expect("apac fallback request");
+    check(
+        "set the status of a personal account (regional fallback)",
+        apac_put,
+    );
+    for (name, value) in [
+        ("x-ms-client-consumer-type", "teams4life"),
+        ("x-ms-client-type", "cdlworker"),
+        ("behavioroverride", "redirectAs404"),
+        ("x-ms-endpoint-id", "device"),
+    ] {
+        assert!(
+            apac_put
+                .headers
+                .iter()
+                .any(|(sent, sent_value)| sent == name && sent_value == value),
+            "{name}: {:?}",
+            apac_put.headers
+        );
+    }
+
+    apac_transport.requests.lock().unwrap().clear();
+    apac_presence
+        .register_endpoint("device", ActivityReporting::Transport)
+        .await
+        .unwrap();
+    let reg_requests = apac_transport.requests.lock().unwrap().clone();
+    let apac_reg = reg_requests
+        .iter()
+        .find(|req| req.url.starts_with(PERSONAL_PRESENCE_APAC_SERVICE))
+        .expect("apac register request");
+    check(
+        "register this device for a personal account (regional fallback)",
+        apac_reg,
+    );
 }
 
 #[tokio::test]

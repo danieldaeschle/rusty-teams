@@ -449,6 +449,28 @@
         "availability": "<string>"
       }
     },
+    "set the status of a personal account (regional fallback)": {
+      "source": "live DevTools capture of Teams web on teams.live.com/v2/ (global 404 -> apac 200), 2026-12-29 (#1940)",
+      "service": "personal presence apac",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": {
+        "availability": "<string>"
+      }
+    },
+    "register this device for a personal account (regional fallback)": {
+      "source": "live DevTools capture of Teams web on teams.live.com/v2/ (global 404 -> apac 201), 2026-12-29 (#1940)",
+      "service": "personal presence apac",
+      "method": "PUT",
+      "path": "v1/me/endpoints/",
+      "body": {
+        "id": "<string>",
+        "activity": "Available",
+        "availability": "Available",
+        "activityReporting": "Transport",
+        "deviceType": "Web"
+      }
+    },
     "reset the status of a personal account": {
       "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
       "service": "personal presence",
