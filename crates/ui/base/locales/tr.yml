@@ -2714,6 +2714,7 @@ state:
     delete: Kanalı sil
     add: Kanal ekle
     manage_team: Ekibi yönet
+    manage_tags: "Etiketleri yönet"
     leave_team: "Ekipten ayrıl"
     copy_failed: "Bağlantı kopyalanamadı: %{reason}"
     open_web_failed: "Teams web'de açılamadı: %{reason}"
@@ -2788,6 +2789,11 @@ state:
     google_account_missing: Google hesabı eksik
     google_credentials_missing: kimlik bilgileri eksik; yeniden oturum açın
     google_refresh_failed: "google belirteci yenilenemedi: %{error}"
+  tags:
+    name_taken: "Ekipte bu adda bir etiket zaten var."
+    not_allowed: "Bu ekibin etiketlerini değiştiremezsiniz."
+    limit_reached: "Bu ekipteki etiket veya bir etiketteki kişi sınırına ulaşıldı."
+    outdated: "Bu etiketi başka biri değiştirdi. Etiketler yeniden yüklendi."
   team:
     not_connected: Henüz bağlı değil
     members_failed: Üyeler yüklenemedi. Daha sonra yeniden deneyin.
@@ -3327,6 +3333,23 @@ team_page:
   search_placeholder: Üye ara
   guest: "Konuk"
   remove: "Kaldır: %{name}"
+  tags: "Etiketler"
+  create_tag: "Etiket oluştur"
+  rename_tag: "Etiketi yeniden adlandır"
+  delete_tag: "Etiketi sil"
+  add_to_tag: "Kişi ekle"
+  add_to_tag_title: "%{tag} etiketine kişi ekle"
+  tag_name: "Etiket adı"
+  search_tags: "Etiket ara"
+  loading_tags: "Etiketler yükleniyor..."
+  no_tags: "Bu ekibin henüz etiketi yok."
+  no_tag_match: "\"%{query}\" ile eşleşen etiket yok"
+  tags_off: "Kuruluşunuz etiketleri kapattı."
+  tags_failed: "Etiketler yüklenemedi. Daha sonra yeniden deneyin."
+  tag_person: "%{count} kişi"
+  tag_people: "%{count} kişi"
+  delete_tag_title: "%{tag} etiketi silinsin mi?"
+  delete_tag_text: "Artık kimse ondan @bahsedemez. Kişiler ekipte kalır."
 title_bar:
   back: "Geri"
   demo: Demo

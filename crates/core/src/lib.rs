@@ -86,6 +86,7 @@ mod spans;
 mod stored;
 mod table;
 mod team_admin;
+mod team_tags;
 mod teams_quote;
 mod time_zone;
 mod translate_sync;
@@ -142,6 +143,7 @@ pub use card_width::{TargetWidth, WidthClass};
 pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
+pub use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTags};
 pub use chatsvc::substrate_search;
 pub use chatsvc::{
     ActivityAlert, ChatAccountSettings, ChatNotificationMode, ChatSettingChange,

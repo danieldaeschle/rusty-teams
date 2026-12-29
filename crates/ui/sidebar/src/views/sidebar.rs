@@ -2239,6 +2239,7 @@ impl SidebarView {
                 hidden: entry.hidden,
                 can_add_channel: entry.rights.add_channel,
                 can_leave: entry.rights.leave,
+                tags_off: !state.offers_tags(),
             };
             h_flex()
                 .id(SharedString::from(format!("team-{team_id}")))
@@ -2832,6 +2833,7 @@ fn team_menu(
                     TeamMenuItem::Show => IconName::Eye,
                     TeamMenuItem::Hide => IconName::EyeOff,
                     TeamMenuItem::ManageTeam => IconName::Settings,
+                    TeamMenuItem::ManageTags => IconName::Tag,
                     TeamMenuItem::CopyLink => IconName::Link,
                     TeamMenuItem::Leave => IconName::LogOut,
                 }))
@@ -2849,6 +2851,7 @@ fn team_menu(
                         TeamMenuItem::Show => state.set_team_shown(&action_id, true, cx),
                         TeamMenuItem::Hide => state.set_team_shown(&action_id, false, cx),
                         TeamMenuItem::ManageTeam => state.open_manage_team(&action_id, cx),
+                        TeamMenuItem::ManageTags => state.open_manage_tags(&action_id, cx),
                         TeamMenuItem::CopyLink => state.copy_team_link(&action_id, cx),
                     });
                 }),

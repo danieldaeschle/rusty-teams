@@ -407,6 +407,9 @@ pub struct AppState {
     /// `None` when the organization does not let the user create teams, or did not tell yet.
     pub team_creation: Option<teams_core::TeamCreation>,
     pub(crate) team_creation_known: bool,
+    /// What the organization allows with the tags of teams, once Teams told.
+    pub(crate) tag_policy: Option<teams_core::TagPolicy>,
+    pub(crate) tag_loads: crate::manage_team_tags::TagLoads,
     /// Teams was asked for a new team and has not answered. Closing the form does not take it back.
     pub creating_team: bool,
     pub search_page: Option<crate::search_page::SearchPage>,
@@ -939,6 +942,8 @@ impl AppState {
             join_teams: None,
             team_creation: None,
             team_creation_known: false,
+            tag_policy: None,
+            tag_loads: Default::default(),
             creating_team: false,
             search_page: None,
             scheduled: Vec::new(),
@@ -3568,6 +3573,7 @@ impl AppState {
                     self.cancel_org_foreground_operations();
                     self.team_creation = None;
                     self.team_creation_known = false;
+                    self.tag_policy = None;
                     self.creating_team = false;
                 }
                 self.engine = Some(engine);
@@ -3583,6 +3589,7 @@ impl AppState {
                 self.refresh_scheduled(cx);
                 self.refresh_copilot_licence(cx);
                 self.refresh_team_creation(cx);
+                self.refresh_tag_policy(cx);
                 self.refresh_account_settings(cx);
                 let waiting = self.directory.waiting_presence_ids();
                 self.request_presence(waiting, cx);
@@ -3787,6 +3794,7 @@ impl AppState {
                     // Teams may not have answered before the sign-in; an answer it gave is reused.
                     self.refresh_copilot_licence(cx);
                     self.refresh_team_creation(cx);
+                    self.refresh_tag_policy(cx);
                 }
                 let first = self.last_sync.is_none();
                 self.last_sync = Some(at);

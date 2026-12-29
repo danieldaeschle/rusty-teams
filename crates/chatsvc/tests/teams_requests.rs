@@ -114,6 +114,7 @@ fn check(name: &str, request: &Request) {
         Some("personal") => PERSONAL_SERVICE,
         Some("personal presence") => PERSONAL_PRESENCE_SERVICE,
         Some("middle tier") => MIDDLE_TIER,
+        Some("chat list service") => "https://teams.cloud.microsoft/api/csa/emea/api/v1/",
         Some("provisioning") => "https://teams.cloud.microsoft/fabric/emea/templates/api/",
         _ => SERVICE,
     };
@@ -425,6 +426,63 @@ async fn a_team_is_created_as_teams_does() {
         }
     );
     check("create a team", &recorder.only());
+}
+
+#[tokio::test]
+async fn tag_changes_are_written_as_teams_does() {
+    use chatsvc::pins::{Pins, TagChange};
+
+    let (tag_id, people) = ("design".to_owned(), vec![PERSON.to_owned()]);
+    for (fixture, change) in [
+        (
+            "create a tag",
+            TagChange::Create {
+                name: "Design".into(),
+                people: people.clone(),
+            },
+        ),
+        (
+            "rename a tag",
+            TagChange::Rename {
+                tag_id: tag_id.clone(),
+                version: 7,
+                name: "Design".into(),
+            },
+        ),
+        (
+            "delete a tag",
+            TagChange::Delete {
+                tag_id: tag_id.clone(),
+            },
+        ),
+        (
+            "add people to a tag",
+            TagChange::AddPeople {
+                tag_id: tag_id.clone(),
+                tag_name: "Design".into(),
+                people: people.clone(),
+            },
+        ),
+        (
+            "remove people from a tag",
+            TagChange::RemovePeople { tag_id, people },
+        ),
+    ] {
+        let recorder = Recorder::answering(json!({}));
+        let pins = Pins::with_transport(&recorder, "emea");
+        pins.change_tag("19:team@thread.tacv2", &change)
+            .await
+            .unwrap();
+        let request = recorder.only();
+        check(fixture, &request);
+        let version = (fixture == "rename a tag").then(|| ("if-match".to_owned(), "7".to_owned()));
+        assert_eq!(request.headers, Vec::from_iter(version), "{fixture}");
+        if let Some(body) = &request.body
+            && let Some(sent) = body.get("memberIds")
+        {
+            assert_eq!(sent, &json!([format!("8:orgid:{PERSON}")]));
+        }
+    }
 }
 
 #[tokio::test]

@@ -2714,6 +2714,7 @@ state:
     delete: Elimina canale
     add: Aggiungi canale
     manage_team: Gestisci team
+    manage_tags: "Gestisci tag"
     leave_team: "Lascia il team"
     copy_failed: "Copia del link non riuscita: %{reason}"
     open_web_failed: "Impossibile aprire Teams sul web: %{reason}"
@@ -2788,6 +2789,11 @@ state:
     google_account_missing: Account Google mancante
     google_credentials_missing: credenziali mancanti; accedi di nuovo
     google_refresh_failed: "aggiornamento del token Google non riuscito: %{error}"
+  tags:
+    name_taken: "Il team ha già un tag con questo nome."
+    not_allowed: "Non puoi modificare i tag di questo team."
+    limit_reached: "È stato raggiunto il limite di tag in questo team o di persone in un tag."
+    outdated: "Qualcun altro ha modificato questo tag. I tag sono stati ricaricati."
   team:
     not_connected: Non ancora connesso
     members_failed: Impossibile caricare i membri. Riprova più tardi.
@@ -3327,6 +3333,23 @@ team_page:
   search_placeholder: Cerca membri
   guest: "Guest"
   remove: "Rimuovi %{name}"
+  tags: "Tag"
+  create_tag: "Crea tag"
+  rename_tag: "Rinomina tag"
+  delete_tag: "Elimina tag"
+  add_to_tag: "Aggiungi persone"
+  add_to_tag_title: "Aggiungi persone a %{tag}"
+  tag_name: "Nome del tag"
+  search_tags: "Cerca tag"
+  loading_tags: "Caricamento dei tag..."
+  no_tags: "Questo team non ha ancora tag."
+  no_tag_match: "Nessun tag corrisponde a \"%{query}\""
+  tags_off: "La tua organizzazione ha disattivato i tag."
+  tags_failed: "Impossibile caricare i tag. Riprova più tardi."
+  tag_person: "%{count} persona"
+  tag_people: "%{count} persone"
+  delete_tag_title: "Eliminare il tag %{tag}?"
+  delete_tag_text: "Nessuno potrà più menzionarlo con @. Le persone restano nel team."
 title_bar:
   back: Indietro
   demo: Demo

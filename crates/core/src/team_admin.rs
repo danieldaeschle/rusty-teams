@@ -299,7 +299,7 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
-    fn team_thread(&self, team_id: &str) -> Result<String> {
+    pub(crate) fn team_thread(&self, team_id: &str) -> Result<String> {
         self.store
             .team_thread_id(team_id)?
             .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))

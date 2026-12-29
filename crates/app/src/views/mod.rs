@@ -5,6 +5,9 @@ pub mod cold_start_email;
 pub mod connection_banner;
 pub mod join_team_page;
 pub mod manage_team_page;
+mod manage_team_tags;
+#[cfg(test)]
+mod manage_team_tags_tests;
 #[cfg(test)]
 mod message_context_menu_tests;
 pub mod notice_toast;
@@ -15,6 +18,7 @@ pub mod shortcuts_dialog;
 #[cfg(test)]
 mod shortcuts_tests;
 pub mod splash;
+mod tag_dialog;
 
 #[cfg(test)]
 pub(crate) use app_calendar::views::calendar_picker;

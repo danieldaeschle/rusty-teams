@@ -74,7 +74,7 @@ impl AppState {
         .detach();
     }
 
-    fn is_open_engine(&self, engine: &Arc<Engine>) -> bool {
+    pub(crate) fn is_open_engine(&self, engine: &Arc<Engine>) -> bool {
         self.engine
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(current, engine))

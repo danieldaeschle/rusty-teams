@@ -3728,6 +3728,33 @@ pub fn joinable_teams(query: &str) -> Vec<teams_core::JoinableTeam> {
     .collect()
 }
 
+pub fn team_tags() -> Vec<teams_core::TeamTag> {
+    [("Design", 3), ("On call", 2), ("Release", 4)]
+        .into_iter()
+        .map(|(name, count)| teams_core::TeamTag {
+            tag_id: name.to_lowercase(),
+            tag_name: name.to_owned(),
+            member_count: Some(count),
+            version: Some(1),
+        })
+        .collect()
+}
+
+pub fn tag_people(tag_id: &str) -> Vec<String> {
+    let (skipped, count) = match tag_id {
+        "design" => (1, 3),
+        "on call" => (3, 2),
+        "release" => (0, 4),
+        _ => (0, 0),
+    };
+    team_members()
+        .into_iter()
+        .filter_map(|member| member.user_id)
+        .skip(skipped)
+        .take(count)
+        .collect()
+}
+
 pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
     std::iter::once((DEMO_USER_ID, DEMO_USER_NAME, DEMO_USER_EMAIL))
         .chain(
