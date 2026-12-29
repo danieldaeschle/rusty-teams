@@ -1967,6 +1967,11 @@ impl AppState {
         })
     }
 
+    /// `None` for the default yellow, as Teams sends it.
+    fn chosen_skin_tone(&self) -> Option<u8> {
+        Some(teams_core::skin_tone(&self.store)).filter(|tone| *tone > 0)
+    }
+
     pub fn toggle_call_hand(&mut self, cx: &mut Context<Self>) {
         let Some(call) = self
             .call
@@ -1977,7 +1982,11 @@ impl AppState {
         };
         let raised = call.model.own_hand.is_none();
         call.model.own_hand = raised.then_some(u64::MAX);
-        self.send_call_command(CallCommand::SetHand(raised));
+        self.send_call_command(if raised {
+            CallCommand::RaiseHand(self.chosen_skin_tone())
+        } else {
+            CallCommand::LowerOwnHand
+        });
         if raised {
             self.raise_notice(tr("calls.notice.hand_raised"), None, cx);
         }
@@ -2017,7 +2026,8 @@ impl AppState {
             call.model
                 .note_reaction(own_mri, reaction.clone(), Instant::now());
         }
-        self.send_call_command(CallCommand::SendReaction(reaction));
+        let skin_tone = self.chosen_skin_tone();
+        self.send_call_command(CallCommand::SendReaction(reaction, skin_tone));
         cx.emit(AppEvent::Call);
         cx.notify();
     }
@@ -3996,10 +4006,13 @@ mod tests {
                 state.lower_all_call_hands(cx);
             })
         });
-        assert_eq!(control.try_recv_command(), Some(CallCommand::SetHand(true)));
         assert_eq!(
             control.try_recv_command(),
-            Some(CallCommand::SendReaction(Reaction::Heart))
+            Some(CallCommand::RaiseHand(None))
+        );
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SendReaction(Reaction::Heart, None))
         );
         assert_eq!(control.try_recv_command(), None);
         let (organizer, mut organizer_control) = app_with_commands(cx, live_meeting(true), None);

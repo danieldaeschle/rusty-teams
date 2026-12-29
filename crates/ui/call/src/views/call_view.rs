@@ -130,8 +130,33 @@ const PUSH_TO_TALK_TOP: f32 = 12.;
 pub fn reaction_glyph(reaction: &Reaction) -> String {
     match reaction {
         Reaction::Applause => "\u{1F44F}".to_owned(),
-        other => emoji_presentation(&chat_reaction_glyph(other.name())),
+        other => expanded_reaction_glyph(other.name()).map_or_else(
+            || emoji_presentation(&chat_reaction_glyph(other.name())),
+            str::to_owned,
+        ),
     }
+}
+
+/// The reactions under "More reactions" in Teams that go by another name in chats.
+fn expanded_reaction_glyph(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "celebrate" => "\u{1F389}",
+        "hundred" => "\u{1F4AF}",
+        "fire" => "\u{1F525}",
+        "starstruck" => "\u{1F929}",
+        "rocket" => "\u{1F680}",
+        "handshake" => "\u{1F91D}",
+        "okay" => "\u{1F44C}",
+        "wave" => "\u{1F44B}",
+        "mindblown" => "\u{1F92F}",
+        "thinking" => "\u{1F914}",
+        "confused" => "\u{1F615}",
+        "no" => "\u{1F645}",
+        "sad" => "\u{1F622}",
+        "luck" => "\u{1F91E}",
+        "coffee" => "\u{2615}",
+        _ => return None,
+    })
 }
 
 fn is_emoji_glyph(glyph: &str) -> bool {
@@ -2116,6 +2141,18 @@ mod tests {
 
     /// The old fixed 460 px showed about four windows. The menu now grows with the call window
     /// and, from the smallest call window up, ends above the window's bottom edge.
+    #[test]
+    fn reactions_from_the_picker_of_teams_are_pictures() {
+        for (name, glyph) in [
+            ("mindblown", "\u{1F92F}"),
+            ("no", "\u{1F645}"),
+            ("sad", "\u{1F622}"),
+        ] {
+            let reaction = calling::Reaction::from_name(name).unwrap();
+            assert_eq!(super::reaction_glyph(&reaction), glyph);
+        }
+    }
+
     #[test]
     fn the_share_menu_fills_the_call_window_and_stays_inside_it() {
         let menu_top = TITLE_BAR_HEIGHT + super::HEADER_HEIGHT;

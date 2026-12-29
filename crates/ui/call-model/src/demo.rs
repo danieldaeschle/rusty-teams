@@ -794,7 +794,8 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::LocalShare(None))
                 }
                 Some(CallCommand::SetShareSound(on)) => share_sound = on,
-                Some(CallCommand::SetHand(raised)) => {
+                Some(command @ (CallCommand::RaiseHand(_) | CallCommand::LowerOwnHand)) => {
+                    let raised = matches!(command, CallCommand::RaiseHand(_));
                     set_demo_hand(&mut roster, DEMO_OWN_MRI, raised);
                     control.send(CallUpdate::Roster(roster.clone()));
                 }
@@ -806,7 +807,7 @@ async fn speak_until_hangup(
                     roster.iter_mut().for_each(|entry| entry.hand = None);
                     control.send(CallUpdate::Roster(roster.clone()));
                 }
-                Some(CallCommand::SendReaction(reaction)) => {
+                Some(CallCommand::SendReaction(reaction, _)) => {
                     control.send(CallUpdate::Reaction { mri: DEMO_OWN_MRI.to_owned(), reaction });
                 }
                 Some(CallCommand::Admit { mri }) => {
