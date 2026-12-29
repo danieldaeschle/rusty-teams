@@ -22,7 +22,12 @@ Options were:
 - Failed downloads can be retried from the dialog while the app runs; requests are kept in memory for that, and library retries resolve a fresh download URL.
 - Meeting recording and transcript downloads stay on the Recap tab's own state, and image saves stay on their viewer or menu, for now. They do not appear in the dialog yet.
 
+- Folder ZIP downloads use separate, process-wide single-operation admission, including across organizations, to bound concurrent manifest and staging resources; per-organization admission could multiply these resources. Repeating requires a fresh selection, manifest and approved destination.
+- Cancel and the archive deadline stop new source work and request that the local writer refuse publication, but cannot interrupt a filesystem call already running. A stopping archive remains active and retains its permit until the worker returns. If the atomic no-clobber publication wins the last cancellation race, report its actual saved path, not a cancellation.
+
 ## Consequences
+
+- The stopping indicator is transient and may remain visible if the operating system does not return from filesystem I/O. There is no promise of hard cancellation time or early permit release.
 
 - Saved downloads can be revealed after a restart; active downloads still disappear on quit.
 - The dialog's empty-state text names chats and channels so it does not promise the Recap and image paths.

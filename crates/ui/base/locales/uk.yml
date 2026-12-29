@@ -3232,6 +3232,7 @@ shared_tab:
   color_light_blue: "Світло-синій"
   color_light_purple: "Світло-фіолетовий"
   color_light_pink: "Світло-рожевий"
+  folder_archive_stopping: "Зупинення… очікування файлової системи"
   folder_archive_download: "Завантажити папку (ZIP)"
   folder_archive_destination: "Виберіть папку для ZIP (%{count} файлів, %{size})"
   folder_archive_busy: "Уже завантажується інша папка."

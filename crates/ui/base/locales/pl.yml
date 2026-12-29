@@ -3232,6 +3232,7 @@ shared_tab:
   color_light_blue: "Jasnoniebieski"
   color_light_purple: "Jasnofioletowy"
   color_light_pink: "Jasnoróżowy"
+  folder_archive_stopping: "Zatrzymywanie… oczekiwanie na system plików"
   folder_archive_download: "Pobierz folder (ZIP)"
   folder_archive_destination: "Wybierz folder dla ZIP (%{count} plików, %{size})"
   folder_archive_busy: "Trwa pobieranie innego folderu."

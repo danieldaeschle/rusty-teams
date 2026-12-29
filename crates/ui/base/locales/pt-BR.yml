@@ -3232,6 +3232,7 @@ shared_tab:
   color_light_blue: "Azul-claro"
   color_light_purple: "Roxo-claro"
   color_light_pink: "Rosa-claro"
+  folder_archive_stopping: "Interrompendo… aguardando o sistema de arquivos"
   folder_archive_download: "Baixar pasta (ZIP)"
   folder_archive_destination: "Escolha uma pasta para o ZIP (%{count} arquivos, %{size})"
   folder_archive_busy: "Outra pasta já está sendo baixada."

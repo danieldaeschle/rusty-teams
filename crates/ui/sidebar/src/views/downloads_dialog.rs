@@ -364,6 +364,15 @@ impl DownloadsDialog {
     ) -> AnyElement {
         match &entry.state {
             DownloadState::Saving(percent) => {
+                if self.app.read(cx).folder_archive_stopping(&entry.key) {
+                    return div()
+                        .flex_none()
+                        .max_w(px(140.))
+                        .text_size(theme::text_caption())
+                        .text_color(theme::text_muted())
+                        .child(tr("shared_tab.folder_archive_stopping"))
+                        .into_any_element();
+                }
                 let fraction = downloads::progress_fraction(Some(&entry.state)).unwrap_or(0.);
                 let can_cancel = self.app.read(cx).can_cancel_folder_archive(&entry.key);
                 let key = entry.key.clone();

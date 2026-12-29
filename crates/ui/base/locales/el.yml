@@ -3232,6 +3232,7 @@ shared_tab:
   color_light_blue: "Ανοιχτό μπλε"
   color_light_purple: "Ανοιχτό μοβ"
   color_light_pink: "Ανοιχτό ροζ"
+  folder_archive_stopping: "Διακοπή… αναμονή για το σύστημα αρχείων"
   folder_archive_download: "Λήψη φακέλου (ZIP)"
   folder_archive_destination: "Επιλέξτε φάκελο αποθήκευσης για το ZIP (%{count} αρχεία, %{size})"
   folder_archive_busy: "Βρίσκεται σε εξέλιξη λήψη άλλου φακέλου."

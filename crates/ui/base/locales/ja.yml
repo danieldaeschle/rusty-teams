@@ -2854,6 +2854,7 @@ shared_tab:
   color_light_blue: "水色"
   color_light_purple: "薄い紫"
   color_light_pink: "薄いピンク"
+  folder_archive_stopping: "停止中… ファイルシステムの応答を待っています"
   folder_archive_download: "フォルダーをダウンロード (ZIP)"
   folder_archive_destination: "ZIP の保存先を選択 (%{count} ファイル、%{size})"
   folder_archive_busy: "別のフォルダーをダウンロードしています。"

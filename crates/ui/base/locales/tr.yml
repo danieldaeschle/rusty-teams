@@ -3232,6 +3232,7 @@ shared_tab:
   color_light_blue: "Açık mavi"
   color_light_purple: "Açık mor"
   color_light_pink: "Açık pembe"
+  folder_archive_stopping: "Durduruluyor… dosya sistemi bekleniyor"
   folder_archive_download: "Klasörü indir (ZIP)"
   folder_archive_destination: "ZIP için bir klasör seç (%{count} dosya, %{size})"
   folder_archive_busy: "Başka bir klasör indiriliyor."
