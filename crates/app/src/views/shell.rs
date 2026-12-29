@@ -122,19 +122,17 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
             }
         },
         pop_out: chat_pop_out::pop_out,
-        loaded_orgs: |cx| {
-            crate::loaded_orgs::handle(cx)
-                .map(|orgs| orgs.read(cx).states())
-                .unwrap_or_default()
-        },
+        loaded_orgs: crate::loaded_accounts::states,
         activity_for,
         confirm_sign_out: crate::sign_out::confirm,
         quit_would_ask: crate::quit::would_ask,
         request_quit: |cx| crate::quit::request(crate::quit::QuitFrom::MainWindow, cx),
         main_window: |cx| {
-            cx.windows()
-                .into_iter()
-                .find(|handle| handle.downcast::<crate::loaded_orgs::MainRoot>().is_some())
+            cx.windows().into_iter().find(|handle| {
+                handle
+                    .downcast::<crate::loaded_accounts::MainRoot>()
+                    .is_some()
+            })
         },
     });
     cx.set_global(RenderHooks {
@@ -1022,7 +1020,7 @@ impl AppShell {
         let idle = updater::is_idle(IdleInputs {
             window_active: window.is_window_active() || cx.active_window().is_some(),
             unsent_message: any_unsent_message(cx) || self.state.read(cx).document.is_some(),
-            in_call: crate::loaded_orgs::call_holder(cx).is_some(),
+            in_call: crate::loaded_accounts::call_holder(cx).is_some(),
         });
         // On Linux and macOS only the user restarts: the update dialog or the title bar button.
         if idle && cfg!(windows) {
@@ -1068,7 +1066,8 @@ impl AppShell {
     }
 
     pub(crate) fn restart_into_update(&mut self, cx: &mut Context<Self>) {
-        if self.update == UpdateStatus::Installing || crate::loaded_orgs::call_holder(cx).is_some()
+        if self.update == UpdateStatus::Installing
+            || crate::loaded_accounts::call_holder(cx).is_some()
         {
             return;
         }

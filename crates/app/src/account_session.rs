@@ -436,7 +436,7 @@ impl SessionEvents {
                 let waits_for_call = matches!(
                     event,
                     BackendEvent::Connection(crate::backend::ConnectionState::LoginRequired)
-                ) && cx.update(|cx| crate::loaded_orgs::any_in_call(cx));
+                ) && cx.update(|cx| crate::loaded_accounts::any_in_call(cx));
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 if let Some(browser) = &browser
                     && !guest
@@ -500,7 +500,7 @@ impl SessionEvents {
                     && !state.read_with(cx, |state, _| state.in_call())
                 {
                     // Another org's call needs the browser. The refusal comes again after it.
-                    if cx.update(|cx| crate::loaded_orgs::any_in_call(cx))
+                    if cx.update(|cx| crate::loaded_accounts::any_in_call(cx))
                         || browser.request_guest_sign_in(tenant_id)
                     {
                         continue;
