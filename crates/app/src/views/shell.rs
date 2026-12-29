@@ -934,7 +934,7 @@ impl AppShell {
                 });
             });
         }
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(updater::POLL_INTERVAL).await;
@@ -958,7 +958,10 @@ impl AppShell {
         shell
     }
 
-    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(windows, target_os = "linux", target_os = "macos")),
+        allow(dead_code)
+    )]
     fn poll_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.state.read(cx).shown {
             return;
@@ -970,7 +973,7 @@ impl AppShell {
         ) {
             return;
         }
-        if updater::updates_disabled() {
+        if updater::swap_forbidden() {
             return;
         }
         let include_prereleases = crate::linux_update::nightly(cx);
@@ -1021,8 +1024,8 @@ impl AppShell {
             unsent_message: any_unsent_message(cx) || self.state.read(cx).document.is_some(),
             in_call: crate::loaded_orgs::call_holder(cx).is_some(),
         });
-        // On Linux only the user restarts: the update dialog or the title bar button.
-        if idle && cfg!(not(target_os = "linux")) {
+        // On Linux and macOS only the user restarts: the update dialog or the title bar button.
+        if idle && cfg!(windows) {
             self.restart_into_update(cx);
         }
     }
@@ -1065,7 +1068,8 @@ impl AppShell {
     }
 
     pub(crate) fn restart_into_update(&mut self, cx: &mut Context<Self>) {
-        if self.update == UpdateStatus::Installing {
+        if self.update == UpdateStatus::Installing || crate::loaded_orgs::call_holder(cx).is_some()
+        {
             return;
         }
         let Some(paths) = updater::current_paths() else {
@@ -1076,7 +1080,7 @@ impl AppShell {
         let include_prereleases = crate::linux_update::nightly(cx);
         let running_tag = app_base::version::release_tag();
         if !demo_ready
-            && (updater::updates_disabled()
+            && (updater::swap_forbidden()
                 || !paths.update_exe.exists()
                 || !paths.version_file.exists()
                 || crate::linux_update::discard_unallowed_staged(cx)
@@ -1096,17 +1100,21 @@ impl AppShell {
             .read(cx)
             .pending_link_to_keep()
             .map(str::to_owned);
+        let may_restart = crate::linux_update::ask_before_restart(cx);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
                     if demo_ready {
-                        updater::install_and_relaunch(&paths, open_link.as_deref()).map(|()| true)
+                        updater::install_and_relaunch(&paths, open_link.as_deref(), || {
+                            may_restart().then_some(())
+                        })
                     } else {
                         app_base::release_feed::install_allowed_staged(
                             &paths,
                             running_tag,
                             include_prereleases,
                             open_link.as_deref(),
+                            may_restart,
                         )
                     }
                 })

@@ -726,6 +726,7 @@ install:
   hide: 隐藏
   update_ready_title: 更新已就绪
   update_ready_body: "已下载 %{version}。请重启 Rusty Teams 以完成更新。"
+  update_ready_body_macos: "已下载 %{version}。请重启 Rusty Teams 以完成更新。更新后 macOS 将重新请求麦克风、摄像头和屏幕权限。"
   later: 稍后
   restart_now: 立即重启
   open_release: 打开发布页面

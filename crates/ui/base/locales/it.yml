@@ -726,6 +726,7 @@ install:
   hide: Nascondi
   update_ready_title: Aggiornamento pronto
   update_ready_body: "%{version} è stata scaricata. Riavvia Rusty Teams per completare l'aggiornamento."
+  update_ready_body_macos: "%{version} è stata scaricata. Riavvia Rusty Teams per completare l'aggiornamento. Dopo l'aggiornamento macOS chiederà di nuovo le autorizzazioni per microfono, fotocamera e schermo."
   later: Più tardi
   restart_now: Riavvia ora
   open_release: Apri versione

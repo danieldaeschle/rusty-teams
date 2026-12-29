@@ -723,6 +723,7 @@ install:
   hide: إخفاء
   update_ready_title: التحديث جاهز
   update_ready_body: "%{version} تم تنزيله. أعد تشغيل Rusty Teams لإكمال التحديث."
+  update_ready_body_macos: "%{version} تم تنزيله. أعد تشغيل Rusty Teams لإكمال التحديث. سيطلب macOS أذونات الميكروفون والكاميرا والشاشة مرة أخرى بعد التحديث."
   later: لاحقًا
   restart_now: إعادة تشغيل الآن
   open_release: فتح الإصدار

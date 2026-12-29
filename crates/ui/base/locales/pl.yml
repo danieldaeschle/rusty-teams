@@ -726,6 +726,7 @@ install:
   hide: Ukryj
   update_ready_title: Aktualizacja gotowa
   update_ready_body: "Pobrano %{version}. Uruchom Rusty Teams ponownie, aby dokończyć aktualizację."
+  update_ready_body_macos: "Pobrano %{version}. Uruchom Rusty Teams ponownie, aby dokończyć aktualizację. Po aktualizacji system macOS ponownie poprosi o uprawnienia do mikrofonu, kamery i ekranu."
   later: Później
   restart_now: Uruchom ponownie
   open_release: Otwórz wydanie

@@ -726,6 +726,7 @@ install:
   hide: Приховати
   update_ready_title: Оновлення готове
   update_ready_body: "%{version} завантажено. Перезапустіть Rusty Teams, щоб завершити оновлення."
+  update_ready_body_macos: "%{version} завантажено. Перезапустіть Rusty Teams, щоб завершити оновлення. Після оновлення macOS знову запитає дозволи для мікрофона, камери та екрана."
   later: Пізніше
   restart_now: Перезапустити зараз
   open_release: Відкрити випуск
