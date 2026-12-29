@@ -98,9 +98,11 @@ fn parse_gif(entry: &Value) -> Option<Gif> {
     let number = |name: &str| field(name)?.parse::<u32>().ok().filter(|size| *size > 0);
     let url = entry.get("composeValue")?.as_str()?.to_owned();
     Some(Gif {
+        // The answer names the GIF. The WebP next to it is usually far smaller, and the Teams web client shows WebP too.
         preview_url: field("previewImageFW")
-            .or_else(|| field("previewImage"))
-            .map_or_else(|| url.clone(), str::to_owned),
+            .map(|preview| preview.replace("200w.gif", "200w.webp"))
+            .or_else(|| field("previewImage").map(str::to_owned))
+            .unwrap_or_else(|| url.clone()),
         title: field("title").unwrap_or_default().to_owned(),
         width: number("width")?,
         height: number("height")?,
@@ -172,7 +174,7 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].title, "Baby Thank You GIF");
         assert!(found[0].url.ends_with("/giphy.gif"));
-        assert!(found[0].preview_url.ends_with("/200w.gif"));
+        assert!(found[0].preview_url.ends_with("/200w.webp"));
         assert_eq!((found[0].width, found[0].height), (358, 360));
         assert_eq!(
             (found[0].preview_width, found[0].preview_height),
