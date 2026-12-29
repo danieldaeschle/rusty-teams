@@ -25,8 +25,7 @@ impl MailboxTab {
         } else if url.contains("action=GetUserConfiguration&") {
             (200, json!({}))
         } else {
-            let path = url.split('?').next().unwrap_or_default();
-            self.checks.lock().unwrap().push(path.to_owned());
+            self.checks.lock().unwrap().push(url.to_owned());
             let Some(answer) = self.calendar_view.clone() else {
                 return Value::Null;
             };
@@ -88,10 +87,17 @@ async fn an_on_premises_mailbox_has_no_peoples_calendars_and_no_error() {
 
     let people = read(&mailbox).await;
 
+    let checks = mailbox.checks.lock().unwrap().clone();
+    let [check] = checks.as_slice() else {
+        panic!("{checks:?}")
+    };
+    let (path, range) = check.split_once("?startDate=").unwrap();
+    let (start, end) = range.split_once("&endDate=").unwrap();
     assert_eq!(
-        *mailbox.checks.lock().unwrap(),
-        ["https://teams.cloud.microsoft/api/mt/emea/v2.1/me/calendars/calendarView"]
+        path,
+        "https://teams.cloud.microsoft/api/mt/emea/v2.1/me/calendars/calendarView"
     );
+    assert!(start < end, "{check}");
     assert_eq!(people.unwrap(), PeopleList::default());
 }
 

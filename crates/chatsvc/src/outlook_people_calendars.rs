@@ -810,6 +810,7 @@ pub async fn read_people_calendars(session: &Session) -> Result<PeopleList> {
     );
     let mut list = match list.and_then(|body| listed(&body)) {
         Ok(list) => list,
+        // For an on-premises mailbox, Outlook answers with a general 500.
         Err(_) if Calendar::new(session).mailbox_is_refused().await => {
             return Ok(PeopleList::default());
         }
