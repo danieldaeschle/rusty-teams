@@ -735,6 +735,16 @@ install:
   update_failed: "La recherche de mises à jour a échoué : %{detail}"
   download_failed: "Le téléchargement de la mise à jour a échoué : %{detail}"
 calls:
+  capture:
+    started_by: "Démarré par %{name}."
+    started_by_you: "Démarré par vous."
+    consent_recording: "En participant à cette réunion, vous acceptez d’être enregistré."
+    consent_transcript: "En participant à cette réunion, vous acceptez d’être transcrit."
+    consent_both: "En participant à cette réunion, vous acceptez d’être enregistré et transcrit."
+    tell_recording: "Informez tout le monde de l’enregistrement."
+    tell_transcript: "Informez tout le monde de la transcription."
+    tell_both: "Informez tout le monde de l’enregistrement et de la transcription."
+    privacy: "Politique de confidentialité"
   confirm:
     end_title: "Mettre fin à la réunion ?"
     end_detail: "Vous mettrez fin à la réunion pour tout le monde."

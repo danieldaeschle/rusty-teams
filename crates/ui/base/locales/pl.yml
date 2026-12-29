@@ -735,6 +735,16 @@ install:
   update_failed: "Sprawdzanie aktualizacji nie powiodło się: %{detail}"
   download_failed: "Pobieranie aktualizacji nie powiodło się: %{detail}"
 calls:
+  capture:
+    started_by: "Rozpoczęte przez: %{name}."
+    started_by_you: "Rozpoczęte przez Ciebie."
+    consent_recording: "Biorąc udział w tym spotkaniu, wyrażasz zgodę na nagrywanie."
+    consent_transcript: "Biorąc udział w tym spotkaniu, wyrażasz zgodę na transkrypcję."
+    consent_both: "Biorąc udział w tym spotkaniu, wyrażasz zgodę na nagrywanie i transkrypcję."
+    tell_recording: "Poinformuj wszystkich, że są nagrywani."
+    tell_transcript: "Poinformuj wszystkich, że trwa transkrypcja."
+    tell_both: "Poinformuj wszystkich, że trwa nagrywanie i transkrypcja."
+    privacy: "Zasady ochrony prywatności"
   confirm:
     end_title: "Zakończyć spotkanie?"
     end_detail: "Zakończysz spotkanie dla wszystkich."

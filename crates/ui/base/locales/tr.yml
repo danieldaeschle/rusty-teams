@@ -735,6 +735,16 @@ install:
   update_failed: "Güncelleme denetimi başarısız oldu: %{detail}"
   download_failed: "Güncelleme indirilemedi: %{detail}"
 calls:
+  capture:
+    started_by: "%{name} tarafından başlatıldı."
+    started_by_you: "Sizin tarafınızdan başlatıldı."
+    consent_recording: "Bu toplantıya katılarak kaydedilmeyi kabul edersiniz."
+    consent_transcript: "Bu toplantıya katılarak konuşmalarınızın yazıya dökülmesini kabul edersiniz."
+    consent_both: "Bu toplantıya katılarak kaydedilmeyi ve konuşmalarınızın yazıya dökülmesini kabul edersiniz."
+    tell_recording: "Herkese kaydedildiklerini bildirin."
+    tell_transcript: "Herkese konuşmalarının yazıya döküldüğünü bildirin."
+    tell_both: "Herkese kaydedildiklerini ve konuşmalarının yazıya döküldüğünü bildirin."
+    privacy: "Gizlilik ilkesi"
   confirm:
     end_title: "Toplantı bitirilsin mi?"
     end_detail: "Toplantıyı herkes için bitireceksiniz."

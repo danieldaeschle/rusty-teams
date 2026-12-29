@@ -735,6 +735,16 @@ install:
   update_failed: "检查更新失败：%{detail}"
   download_failed: "下载更新失败：%{detail}"
 calls:
+  capture:
+    started_by: "由 %{name} 启动。"
+    started_by_you: "由你启动。"
+    consent_recording: "参加此会议即表示你同意被录制。"
+    consent_transcript: "参加此会议即表示你同意被听录。"
+    consent_both: "参加此会议即表示你同意被录制和听录。"
+    tell_recording: "请告知所有人他们正在被录制。"
+    tell_transcript: "请告知所有人他们正在被听录。"
+    tell_both: "请告知所有人他们正在被录制和听录。"
+    privacy: "隐私策略"
   confirm:
     end_title: "结束会议?"
     end_detail: "你将为所有人结束会议。"

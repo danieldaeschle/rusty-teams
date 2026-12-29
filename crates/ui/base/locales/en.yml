@@ -735,6 +735,16 @@ install:
   update_failed: "Update check failed: %{detail}"
   download_failed: "Update download failed: %{detail}"
 calls:
+  capture:
+    started_by: "Started by %{name}."
+    started_by_you: "Started by you."
+    consent_recording: "By attending this meeting, you consent to being recorded."
+    consent_transcript: "By attending this meeting, you consent to being transcribed."
+    consent_both: "By attending this meeting, you consent to being recorded and transcribed."
+    tell_recording: "Let everyone know they're being recorded."
+    tell_transcript: "Let everyone know they're being transcribed."
+    tell_both: "Let everyone know they're being recorded and transcribed."
+    privacy: "Privacy policy"
   confirm:
     end_title: "End the meeting?"
     end_detail: "You'll end the meeting for everyone."

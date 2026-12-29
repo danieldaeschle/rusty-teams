@@ -735,6 +735,16 @@ install:
   update_failed: "업데이트를 확인하지 못했습니다: %{detail}"
   download_failed: "업데이트를 다운로드하지 못했습니다: %{detail}"
 calls:
+  capture:
+    started_by: "%{name}님이 시작했습니다."
+    started_by_you: "내가 시작했습니다."
+    consent_recording: "이 모임에 참석하면 녹화에 동의하는 것입니다."
+    consent_transcript: "이 모임에 참석하면 전사에 동의하는 것입니다."
+    consent_both: "이 모임에 참석하면 녹화 및 전사에 동의하는 것입니다."
+    tell_recording: "녹화 중임을 모두에게 알리세요."
+    tell_transcript: "전사 중임을 모두에게 알리세요."
+    tell_both: "녹화 및 전사 중임을 모두에게 알리세요."
+    privacy: "개인정보처리방침"
   confirm:
     end_title: "모임을 종료하시겠습니까?"
     end_detail: "모든 사람의 모임이 종료됩니다."

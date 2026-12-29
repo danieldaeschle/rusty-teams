@@ -117,6 +117,13 @@ pub(super) async fn on_stats(
             "Captions did not start".into(),
         )));
     }
+    if let Some(start) = s.capture_notice.due(
+        &s.recording_status,
+        s.roster.caption_bot(),
+        std::time::Instant::now(),
+    ) {
+        control.send(CallUpdate::CaptureStarted(start));
+    }
     if s.recording_deadline
         .is_some_and(|deadline| Instant::now() >= deadline)
     {

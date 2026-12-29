@@ -43,6 +43,8 @@ use crate::notice::NoticeAction;
 use app_call_model::speaker_level::SpeakerLevel;
 
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
+const PRIVACY_URL: &str = "https://aka.ms/teamsprivacy";
+const CAPTURE_NOTICE: Duration = Duration::from_secs(20);
 const TIMER_REFRESH: Duration = Duration::from_millis(500);
 const PICTURES_EVERY: Duration = Duration::from_millis(16);
 const SHARE_SOURCES_EVERY_TICKS: u32 = 10;
@@ -1073,6 +1075,18 @@ impl AppState {
                 self.raise_notice(localize_notice(&text), unmute, cx);
                 return;
             }
+            CallUpdate::CaptureStarted(start) => {
+                if call.model.consent_required {
+                    return;
+                }
+                let own = start.by.is_some() && start.by == call.model.own_mri;
+                let name = start.by.as_ref().and_then(|mri| {
+                    let tile = call.model.tiles.iter().find(|tile| tile.mri == *mri)?;
+                    (!tile.name.is_empty()).then(|| tile.name.clone())
+                });
+                self.tell_capture_started(&start, own, name, cx);
+                return;
+            }
             CallUpdate::WhiteboardUrl(url) => {
                 app_base::open_link::open_url(cx, &url);
                 return;
@@ -1734,6 +1748,41 @@ impl AppState {
             info.fill_missing(super::MeetingInfo::demo(now));
         }
         info
+    }
+
+    fn tell_capture_started(
+        &mut self,
+        start: &calling::recording::CaptureStart,
+        own: bool,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let what = match (start.recording, start.transcription) {
+            (true, true) => "both",
+            (true, false) => "recording",
+            (false, _) => "transcript",
+        };
+        if own {
+            let text = format!(
+                "{} {}",
+                tr("calls.capture.started_by_you"),
+                tr(&format!("calls.capture.tell_{what}"))
+            );
+            self.raise_notice(text, None, cx);
+            return;
+        }
+        let consent = tr(&format!("calls.capture.consent_{what}"));
+        let text = match name {
+            Some(name) => format!(
+                "{} {consent}",
+                tr_with("calls.capture.started_by", &[("name", &name)])
+            ),
+            None => consent,
+        };
+        let privacy = NoticeAction::new(&tr("calls.capture.privacy"), |_, cx| {
+            app_base::open_link::open_url(cx, PRIVACY_URL)
+        });
+        self.raise_lasting_notice(CAPTURE_NOTICE, text, privacy, cx);
     }
 
     fn sync_conversation_start(&mut self) {
@@ -3243,6 +3292,42 @@ mod tests {
                 state.toggle_call_mute(cx);
                 assert_eq!(control.try_recv_command(), Some(CallCommand::Mute(sent)));
             }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn everybody_is_told_who_started_a_recording(cx: &mut TestAppContext) {
+        let _lock = app_base::ui_locale::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (app, _control) = app_with_commands(cx, live_meeting(false), None);
+        app.update(cx, |state, cx| {
+            let model = &mut state.call.as_mut().unwrap().model;
+            model.own_mri = Some("8:orgid:me".into());
+            let mut tell = |recording, by: Option<&str>| {
+                let start = calling::recording::CaptureStart {
+                    recording,
+                    transcription: true,
+                    by: by.map(str::to_owned),
+                };
+                state.apply_call_update(7, CallUpdate::CaptureStarted(start), cx);
+                let notice = state.notice.as_ref().unwrap();
+                (notice.text.clone(), notice.action.is_some())
+            };
+            assert_eq!(
+                tell(true, Some("8:orgid:me")),
+                (
+                    "Started by you. Let everyone know they're being recorded and transcribed."
+                        .into(),
+                    false
+                )
+            );
+            assert_eq!(
+                tell(false, None),
+                (
+                    "By attending this meeting, you consent to being transcribed.".into(),
+                    true
+                )
+            );
         });
     }
 

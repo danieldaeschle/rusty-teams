@@ -641,6 +641,16 @@ install:
   update_failed: "更新を確認できませんでした: %{detail}"
   download_failed: "更新をダウンロードできませんでした: %{detail}"
 calls:
+  capture:
+    started_by: "%{name} さんが開始しました。"
+    started_by_you: "あなたが開始しました。"
+    consent_recording: "この会議に参加すると、記録されることに同意したことになります。"
+    consent_transcript: "この会議に参加すると、文字起こしされることに同意したことになります。"
+    consent_both: "この会議に参加すると、記録と文字起こしに同意したことになります。"
+    tell_recording: "記録中であることを全員に知らせてください。"
+    tell_transcript: "文字起こし中であることを全員に知らせてください。"
+    tell_both: "記録と文字起こしを行っていることを全員に知らせてください。"
+    privacy: "プライバシー ポリシー"
   confirm:
     end_title: "会議を終了しますか?"
     end_detail: "全員の会議が終了します。"

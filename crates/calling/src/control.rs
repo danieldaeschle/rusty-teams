@@ -20,7 +20,7 @@ use crate::mic_processing::MicSettings;
 use crate::mute::MuteCommand;
 use crate::organizer::{MeetingCapability, Modality};
 use crate::reaction::Reaction;
-use crate::recording::{RecordingKind, StopScope};
+use crate::recording::{CaptureStart, RecordingKind, StopScope};
 use crate::roster::{MeetingRole, RosterEntry};
 use crate::screen::{ShareKind, SharePicker, ShareSource};
 use crate::signaling::{Callee, MeetingTarget};
@@ -219,6 +219,8 @@ pub enum CallUpdate {
     IncomingVideo(bool),
     Recording(bool),
     RecordingPending(bool),
+    /// Somebody started to record or to transcribe, or already did when we joined.
+    CaptureStarted(CaptureStart),
     RecordingAudioOnly(bool),
     Transcribing(bool),
     /// The spoken language the recorder works with, for captions and the transcript alike.

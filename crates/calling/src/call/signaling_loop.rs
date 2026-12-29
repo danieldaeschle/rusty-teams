@@ -2209,6 +2209,7 @@ pub(super) fn apply_conversation_update(
     }
     follow_roster_consent(s, live, control, timeline);
     let change = s.recording_status.apply(body);
+    s.capture_notice.observe(change, std::time::Instant::now());
     if let Some(on) = change.recording {
         control.send(CallUpdate::Recording(on));
         if on {

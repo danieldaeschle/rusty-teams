@@ -735,6 +735,16 @@ install:
   nightly_updates_detail: "عرض الإصدارات الليلية والتجريبية أيضًا"
   nightly_updates_stay_detail: "يبقى على هذا الإصدار حتى صدور إصدار مستقر أحدث"
 calls:
+  capture:
+    started_by: "بدأه %{name}."
+    started_by_you: "بدأته أنت."
+    consent_recording: "بحضورك هذا الاجتماع، فإنك توافق على تسجيلك."
+    consent_transcript: "بحضورك هذا الاجتماع، فإنك توافق على نسخ كلامك."
+    consent_both: "بحضورك هذا الاجتماع، فإنك توافق على تسجيلك ونسخ كلامك."
+    tell_recording: "أخبر الجميع أنه يتم تسجيلهم."
+    tell_transcript: "أخبر الجميع أنه يتم نسخ كلامهم."
+    tell_both: "أخبر الجميع أنه يتم تسجيلهم ونسخ كلامهم."
+    privacy: "سياسة الخصوصية"
   confirm:
     end_title: "هل تريد إنهاء الاجتماع؟"
     end_detail: "ستُنهي الاجتماع للجميع."

@@ -716,6 +716,7 @@ impl CallModel {
                 }
             }
             CallUpdate::RecordingPending(pending) => self.record_pending = pending,
+            CallUpdate::CaptureStarted(_) => {}
             CallUpdate::MeetingTenant(tenant) => self.meeting_tenant = Some(tenant),
             CallUpdate::ConsentRequired(required) => self.consent_required = required,
             CallUpdate::Hold(hold) => {

@@ -735,6 +735,16 @@ install:
   nightly_updates_detail: "Oferecer também versões nightly e de pré-lançamento"
   nightly_updates_stay_detail: "Permanece nesta versão até sair uma versão estável mais recente"
 calls:
+  capture:
+    started_by: "Iniciado por %{name}."
+    started_by_you: "Iniciado por você."
+    consent_recording: "Ao participar desta reunião, você concorda em ser gravado."
+    consent_transcript: "Ao participar desta reunião, você concorda em ser transcrito."
+    consent_both: "Ao participar desta reunião, você concorda em ser gravado e transcrito."
+    tell_recording: "Informe a todos que estão sendo gravados."
+    tell_transcript: "Informe a todos que estão sendo transcritos."
+    tell_both: "Informe a todos que estão sendo gravados e transcritos."
+    privacy: "Política de privacidade"
   confirm:
     end_title: "Encerrar a reunião?"
     end_detail: "Você encerrará a reunião para todos."

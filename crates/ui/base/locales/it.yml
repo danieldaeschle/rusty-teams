@@ -735,6 +735,16 @@ install:
   update_failed: "Controllo degli aggiornamenti non riuscito: %{detail}"
   download_failed: "Download dell'aggiornamento non riuscito: %{detail}"
 calls:
+  capture:
+    started_by: "Avviata da %{name}."
+    started_by_you: "Avviata da te."
+    consent_recording: "Partecipando a questa riunione, acconsenti alla registrazione."
+    consent_transcript: "Partecipando a questa riunione, acconsenti alla trascrizione."
+    consent_both: "Partecipando a questa riunione, acconsenti alla registrazione e alla trascrizione."
+    tell_recording: "Informa tutti che la riunione viene registrata."
+    tell_transcript: "Informa tutti che la riunione viene trascritta."
+    tell_both: "Informa tutti che la riunione viene registrata e trascritta."
+    privacy: "Informativa sulla privacy"
   confirm:
     end_title: "Terminare la riunione?"
     end_detail: "La riunione terminerà per tutti."

@@ -735,6 +735,16 @@ install:
   update_failed: "Kiểm tra bản cập nhật không thành công: %{detail}"
   download_failed: "Tải xuống bản cập nhật không thành công: %{detail}"
 calls:
+  capture:
+    started_by: "Do %{name} bắt đầu."
+    started_by_you: "Do bạn bắt đầu."
+    consent_recording: "Khi tham dự cuộc họp này, bạn đồng ý được ghi lại."
+    consent_transcript: "Khi tham dự cuộc họp này, bạn đồng ý được chép lời."
+    consent_both: "Khi tham dự cuộc họp này, bạn đồng ý được ghi lại và chép lời."
+    tell_recording: "Hãy cho mọi người biết họ đang được ghi lại."
+    tell_transcript: "Hãy cho mọi người biết họ đang được chép lời."
+    tell_both: "Hãy cho mọi người biết họ đang được ghi lại và chép lời."
+    privacy: "Chính sách quyền riêng tư"
   confirm:
     end_title: "Kết thúc cuộc họp?"
     end_detail: "Bạn sẽ kết thúc cuộc họp cho mọi người."

@@ -735,6 +735,16 @@ install:
   update_failed: "Kontrola aktualizácií zlyhala: %{detail}"
   download_failed: "Sťahovanie aktualizácie zlyhalo: %{detail}"
 calls:
+  capture:
+    started_by: "Spustil(a) %{name}."
+    started_by_you: "Spustili ste vy."
+    consent_recording: "Účasťou na tejto schôdzi súhlasíte s nahrávaním."
+    consent_transcript: "Účasťou na tejto schôdzi súhlasíte s prepisom."
+    consent_both: "Účasťou na tejto schôdzi súhlasíte s nahrávaním a prepisom."
+    tell_recording: "Informujte všetkých, že sú nahrávaní."
+    tell_transcript: "Informujte všetkých, že prebieha prepis."
+    tell_both: "Informujte všetkých, že prebieha nahrávanie a prepis."
+    privacy: "Zásady ochrany osobných údajov"
   confirm:
     end_title: "Ukončiť schôdzu?"
     end_detail: "Ukončíte schôdzu pre všetkých."

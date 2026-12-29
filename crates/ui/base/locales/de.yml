@@ -735,6 +735,16 @@ install:
   update_failed: "Update-Prüfung fehlgeschlagen: %{detail}"
   download_failed: "Update-Download fehlgeschlagen: %{detail}"
 calls:
+  capture:
+    started_by: "Gestartet von %{name}."
+    started_by_you: "Von Ihnen gestartet."
+    consent_recording: "Mit Ihrer Teilnahme an dieser Besprechung stimmen Sie der Aufzeichnung zu."
+    consent_transcript: "Mit Ihrer Teilnahme an dieser Besprechung stimmen Sie der Transkription zu."
+    consent_both: "Mit Ihrer Teilnahme an dieser Besprechung stimmen Sie der Aufzeichnung und Transkription zu."
+    tell_recording: "Informieren Sie alle, dass sie aufgezeichnet werden."
+    tell_transcript: "Informieren Sie alle, dass sie transkribiert werden."
+    tell_both: "Informieren Sie alle, dass sie aufgezeichnet und transkribiert werden."
+    privacy: "Datenschutzrichtlinie"
   confirm:
     end_title: "Besprechung beenden?"
     end_detail: "Sie beenden die Besprechung für alle."

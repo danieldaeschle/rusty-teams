@@ -373,6 +373,8 @@ mod tests {
             recording: false,
             audio_only: false,
             spoken_language: None,
+            recording_by: None,
+            transcript_by: None,
         }
     }
 

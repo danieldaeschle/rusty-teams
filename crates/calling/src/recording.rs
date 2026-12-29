@@ -1,6 +1,9 @@
+use std::time::{Duration, Instant};
+
 use serde_json::{Value, json};
 
 use crate::captions::recorder_features;
+use crate::roster::CaptionBot;
 use crate::trouter_events::find_key;
 
 const CLOUD_RECORDING: &str = "cloudRecording";
@@ -115,6 +118,54 @@ impl RecordingStatus {
             change.consent_required = self.changed_requirement();
         }
         change
+    }
+}
+
+/// `by` is the MRI of the starter, when the recorder names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureStart {
+    pub recording: bool,
+    pub transcription: bool,
+    pub by: Option<String>,
+}
+
+/// Recording and transcript start with one press but arrive one after the other, and the starter
+/// comes with the roster.
+const CAPTURE_SETTLES: Duration = Duration::from_secs(1);
+const STARTER_COMES_WITHIN: Duration = Duration::from_secs(4);
+
+#[derive(Debug, Default)]
+pub struct CaptureNotice {
+    since: Option<Instant>,
+}
+
+impl CaptureNotice {
+    pub fn observe(&mut self, change: StateChange, now: Instant) {
+        if change.recording == Some(true) || change.transcription == Some(true) {
+            self.since.get_or_insert(now);
+        }
+    }
+
+    pub fn due(
+        &mut self,
+        status: &RecordingStatus,
+        bot: Option<&CaptionBot>,
+        now: Instant,
+    ) -> Option<CaptureStart> {
+        let waited = now.saturating_duration_since(self.since?);
+        let by = bot.and_then(|bot| match status.active() {
+            true => bot.recording_by.clone(),
+            false => bot.transcript_by.clone(),
+        });
+        if waited < CAPTURE_SETTLES || (by.is_none() && waited < STARTER_COMES_WITHIN) {
+            return None;
+        }
+        self.since = None;
+        (status.active() || status.transcribing()).then(|| CaptureStart {
+            recording: status.active(),
+            transcription: status.transcribing(),
+            by,
+        })
     }
 }
 
@@ -287,6 +338,37 @@ pub fn consent_body(from: Value, sequence_number: u32, consent: Consent) -> Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_is_told_once_with_its_starter() {
+        let state = |name: &str| json!({"meetingStates": {name: {"value": {"State": "Active"}, "sequenceNumber": 1}}});
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let bot = CaptionBot {
+            mri: "28:bot".into(),
+            command_url: None,
+            active: false,
+            recording: true,
+            audio_only: false,
+            spoken_language: None,
+            recording_by: Some("8:orgid:ann".into()),
+            transcript_by: None,
+        };
+        let (mut status, mut notice) = (RecordingStatus::default(), CaptureNotice::default());
+        notice.observe(status.apply(&state(CLOUD_RECORDING)), start);
+        assert_eq!(notice.due(&status, Some(&bot), start), None);
+        notice.observe(status.apply(&state(TRANSCRIPTION)), start);
+        assert_eq!(notice.due(&status, None, after(2)), None);
+        let told = notice.due(&status, Some(&bot), after(2)).unwrap();
+        assert!(told.recording && told.transcription);
+        assert_eq!(told.by.as_deref(), Some("8:orgid:ann"));
+        assert_eq!(notice.due(&status, Some(&bot), after(9)), None);
+
+        let (mut status, mut notice) = (RecordingStatus::default(), CaptureNotice::default());
+        notice.observe(status.apply(&state(TRANSCRIPTION)), start);
+        let told = notice.due(&status, None, after(4)).unwrap();
+        assert!(!told.recording && told.transcription && told.by.is_none());
+    }
 
     fn update(state: &str, sequence: u64) -> Value {
         json!({"meetingStates": {"cloudRecording": {"value": {"State": state}, "sequenceNumber": sequence}, "transcription": {"value": {"State": state}, "sequenceNumber": sequence}}})
