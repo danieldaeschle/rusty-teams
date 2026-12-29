@@ -63,6 +63,64 @@ try {
     return bearer;
   };
 
+  const BEARER_SCOPES = {
+    "auth.fl": "https://auth.fl.teams.microsoft.com/teams.auth.readwrite",
+    "mtsvc.fl": "https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite",
+  };
+
+  // Teams web renews a token only when it asks for something itself, which a hidden page may never
+  // do. Then the page's own refresh token gets one, as MSAL would, kept in this page only.
+  const renewBearer = async (service, identity) => {
+    const now = Date.now();
+    const refreshToken = entries
+      .map(([, entry]) => entry)
+      .filter(
+        (entry) =>
+          entry.credentialType === "RefreshToken" &&
+          entry.homeAccountId === identity.home &&
+          entry.secret &&
+          (!entry.expiresOn || Number(entry.expiresOn) * 1000 > now),
+      )
+      .sort((first, second) => Number(second.lastUpdatedAt || 0) - Number(first.lastUpdatedAt || 0))[0];
+    const tenant = (identity.home || "").split(".")[1];
+    if (!refreshToken || !tenant) return null;
+    const response = await fetch("https://login.microsoftonline.com/" + tenant + "/oauth2/v2.0/token", {
+      method: "POST",
+      body: new URLSearchParams({
+        client_id: refreshToken.clientId,
+        grant_type: "refresh_token",
+        refresh_token: refreshToken.secret,
+        scope: BEARER_SCOPES[service] + " openid profile offline_access",
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) return null;
+    const answer = await response.json();
+    return answer.access_token
+      ? { token: answer.access_token, until: now + Number(answer.expires_in || 0) * 1000 }
+      : null;
+  };
+
+  const bearerFor = async (service, identity) => {
+    const pattern = new RegExp(service.replace(".", "\\.") + "\\.teams\\.microsoft\\.com", "i");
+    const stored = findBearer(pattern, Date.now(), identity);
+    if (stored || !identity || identity.ambiguous || !identity.home) return stored;
+    const renewals = (cache.renewals = cache.renewals || {});
+    const key = service + "|" + identity.home;
+    const known = renewals[key];
+    if (!known || (!known.running && known.until <= Date.now() + 60000)) {
+      const renewal = { running: true, token: null, until: 0 };
+      renewals[key] = renewal;
+      renewal.done = renewBearer(service, identity)
+        .catch(() => null)
+        .then((renewed) => {
+          Object.assign(renewal, renewed || { until: Date.now() + 5 * 60000 }, { running: false });
+        });
+    }
+    await renewals[key].done;
+    return renewals[key].token;
+  };
+
   // Requests run side by side; those without a token wait for the one that is fetching it.
   // Bind cached tokens to the active MSAL homeAccountId so an account switch never reuses
   // another account's SkypeToken or bearer.
@@ -137,7 +195,7 @@ try {
   const fetchSkype = async (identity) => {
     const now = Date.now();
     await readEntries();
-    const bearer = findBearer(/auth\.fl\.teams\.microsoft\.com/i, now, identity);
+    const bearer = await bearerFor("auth.fl", identity);
     if (!bearer) {
       return { error: { status: 0, body: "no auth.fl.teams access token on the personal page" } };
     }
@@ -192,7 +250,7 @@ try {
     if (!forceRefresh && cache.imageAuthExpires && cache.imageAuthExpires > now + 60000) {
       return { ok: true };
     }
-    const mtBearer = findBearer(/mtsvc\.fl\.teams\.microsoft\.com/i, now, currentIdentity);
+    const mtBearer = await bearerFor("mtsvc.fl", currentIdentity);
     if (!mtBearer) {
       return { error: { status: 0, body: "no mtsvc.fl.teams access token on the personal page" } };
     }
@@ -216,8 +274,7 @@ try {
     }
   };
 
-  const buildInit = (skypeToken) => {
-    const now = Date.now();
+  const buildInit = async (skypeToken) => {
     const headers = { ...(args.headers || {}) };
     if (args.authMode === "cookie") {
       return {
@@ -261,7 +318,7 @@ try {
     // another host can never receive the middle-tier bearer.
     const sameOrigin = /^https:\/\/teams\.live\.com\//i.test(args.url || "");
     if (sameOrigin && /^https:\/\/teams\.live\.com\/(?:api\/mt|ups)\//i.test(args.url || "")) {
-      const mtBearer = findBearer(/mtsvc\.fl\.teams\.microsoft\.com/i, now, currentIdentity);
+      const mtBearer = await bearerFor("mtsvc.fl", currentIdentity);
       if (!mtBearer) {
         return { error: { status: 0, body: "no mtsvc.fl.teams access token on the personal page" } };
       }
@@ -341,7 +398,7 @@ try {
     if (primed.error) return primed.error;
   }
   const fetchInit = (init) => (signal ? { ...init, signal } : init);
-  let built = buildInit(acquired.token);
+  let built = await buildInit(acquired.token);
   if (built.error) return built.error;
   let response = await send(fetchInit(built.init));
   if (response.status === 401 && (!acquired.fresh || args.authMode === "cookie")) {
@@ -360,7 +417,7 @@ try {
       if (primed.error) return primed.error;
     }
     await readEntries();
-    built = buildInit(acquired.token);
+    built = await buildInit(acquired.token);
     if (built.error) return built.error;
     response = await send(fetchInit(built.init));
   }
