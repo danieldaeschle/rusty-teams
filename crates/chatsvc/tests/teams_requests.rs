@@ -447,6 +447,17 @@ async fn a_team_is_created_as_teams_does() {
 }
 
 #[tokio::test]
+async fn a_channel_is_left_as_teams_does() {
+    let recorder = Recorder::answering(json!({}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    admin
+        .leave_channel("19:team@thread.tacv2", CHAT, PERSON)
+        .await
+        .unwrap();
+    check("leave a channel", &recorder.only());
+}
+
+#[tokio::test]
 async fn tag_changes_are_written_as_teams_does() {
     use chatsvc::pins::{Pins, TagChange};
 

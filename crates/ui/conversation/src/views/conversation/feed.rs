@@ -14,6 +14,7 @@ use crate::app_state::Selection;
 use crate::chat_settings_actions::ChannelPostOrder;
 use crate::sidebar_model::{ChannelKind, channel_kind_of};
 
+use super::channel_lock::lock_notice;
 use super::{ConversationView, ViewMode};
 use crate::i18n::tr;
 use crate::notice::short_error;
@@ -492,7 +493,17 @@ impl ConversationView {
                     .w_full()
                     .flex_none()
                     .children(proposal_card)
-                    .child(div().w_full().pt(px(12.)).child(self.composer.clone()))
+                    .child(div().w_full().pt(px(12.)).child(self.composer_or_lock(cx)))
+                    .into_any_element(),
+            );
+        }
+        if let Some(lock) = self.write_lock(cx) {
+            return Some(
+                v_flex()
+                    .w_full()
+                    .flex_none()
+                    .children(proposal_card)
+                    .child(div().px(px(20.)).py(px(12.)).child(lock_notice(lock)))
                     .into_any_element(),
             );
         }

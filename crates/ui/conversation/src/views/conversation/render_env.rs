@@ -484,12 +484,17 @@ impl RenderEnv {
                 voice_note_card(&self.app, note, &id, !selecting, cx)
             })
             .collect();
+        let locked = self.reply_lock(cx).is_some();
+        let mut menu = menu;
+        if let Some(menu) = menu.as_mut().filter(|_| locked) {
+            menu.reply = None;
+        }
         RowActions {
             under_author: None,
             select,
             bot,
             delivery,
-            reply: reply.filter(|_| !selecting),
+            reply: reply.filter(|_| !selecting && !locked),
             open_context: open_context.filter(|_| !selecting),
             right_press: self.right_press.clone(),
             context_menu: context_menu.filter(|_| !selecting),
@@ -708,6 +713,12 @@ impl RenderEnv {
         });
     }
 
+    fn reply_lock(&self, cx: &App) -> Option<String> {
+        let view = self.view.upgrade()?;
+        let lock = view.read(cx).channel_lock(true, cx)?;
+        Some(lock.text())
+    }
+
     pub fn post_actions(&self, post: &PostRow, window: &mut Window, cx: &mut App) -> PostActions {
         self.request_author_presence(&post.root, cx);
         let message_key = post.root.key.clone();
@@ -734,6 +745,7 @@ impl RenderEnv {
             .as_ref()
             .filter(|(open_root, _)| *open_root == root_key)
             .map(|(_, composer)| self.inline_reply_editor(composer));
+        let reply_lock = self.reply_lock(cx);
         let mut root = self.message_actions(&post.root, window, cx);
         let mut replies: Vec<RowActions> = post
             .replies
@@ -764,8 +776,9 @@ impl RenderEnv {
             root,
             replies,
             open_thread,
-            open_reply,
-            reply_editor,
+            open_reply: open_reply.filter(|_| reply_lock.is_none()),
+            reply_editor: reply_editor.filter(|_| reply_lock.is_none()),
+            reply_lock,
             message_bounds: self.post_message_bounds.clone(),
             fold: PostFold {
                 folds: self.post_folds.clone(),

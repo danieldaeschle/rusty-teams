@@ -56,6 +56,7 @@ mod header_fit;
 pub use header::BACK_TO_CHANNEL_TAG;
 #[cfg(any(test, feature = "test-support"))]
 pub use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
+mod channel_lock;
 mod chat_request;
 mod jump;
 mod notes_space;
@@ -2831,7 +2832,7 @@ impl Render for ConversationView {
                                     .flatten(),
                             )
                             .children(self.render_pane_send_to(cx))
-                            .child(self.composer.clone()),
+                            .child(self.composer_or_lock(cx)),
                         comfy,
                     )),
                 },
@@ -4034,6 +4035,61 @@ mod tests {
             Some("https://contoso.sharepoint.com/sites/demo/beach.jpg"),
             "without a connection it goes to the browser"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_locked_channel_says_why_nobody_can_write(cx: &mut TestAppContext) {
+        use store::{ChannelAccess, ChannelLock};
+
+        const CHANNEL: &str = "demo-channel-1-1";
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (handle, app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, mode);
+                crate::demo::seed_directory(&mut state);
+                state.sidebar = state.store.sidebar().unwrap();
+                state.selection = Some(Selection::Channel(CHANNEL.into()));
+                state
+            });
+            let shared = app.clone();
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(shared, window, cx))
+                })
+                .unwrap();
+            (handle, app, view)
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let shown = |visual: &mut gpui_kit::VisualTestContext| {
+            visual.run_until_parked();
+            [
+                visual.debug_bounds(super::channel_lock::CHANNEL_LOCK_TAG),
+                visual.debug_bounds(crate::views::post_card::POST_LOCK_TAG),
+            ]
+            .map(|bounds| bounds.is_some())
+        };
+        assert_eq!(shown(&mut visual), [false, false]);
+        app.update(&mut visual, |state, cx| {
+            for team in &mut state.sidebar.teams {
+                team.access.insert(
+                    CHANNEL.into(),
+                    ChannelAccess {
+                        can_leave: false,
+                        post_lock: Some(ChannelLock::Moderated),
+                        reply_lock: Some(ChannelLock::Moderated),
+                    },
+                );
+            }
+            cx.notify();
+        });
+        view.update(&mut visual, |_, cx| cx.notify());
+        assert_eq!(shown(&mut visual), [true, true]);
     }
 
     #[gpui_kit::test]

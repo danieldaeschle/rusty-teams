@@ -5809,6 +5809,7 @@ mod tests {
             app.update(cx, |state, cx| {
                 state.mode.demo = true;
                 state.sidebar.teams.push(store::SidebarTeam {
+                    access: Default::default(),
                     team: store::TeamRecord {
                         id: "team".into(),
                         name: "Design".into(),

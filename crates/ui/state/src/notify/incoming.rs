@@ -509,6 +509,7 @@ mod tests {
         hidden_channel_ids: &[&str],
     ) -> SidebarTeam {
         SidebarTeam {
+            access: Default::default(),
             rights: Default::default(),
             team: TeamRecord {
                 id: team_id.into(),

@@ -142,9 +142,9 @@ pub use messages::{
     ConversationRef, EditChanges, Messages, client_message_id, new_client_message_id,
 };
 pub use pins::{
-    ChannelFeed, ChannelLayout, ChannelTab, ChatPinbar, FeedFollow, Folder, FolderKind, Folders,
-    ListedChannel, ListedTeam, PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout,
-    TeamRights, ThreadState,
+    ChannelAccess, ChannelFeed, ChannelLayout, ChannelLock, ChannelTab, ChatPinbar, FeedFollow,
+    Folder, FolderKind, Folders, ListedChannel, ListedTeam, PinnedChannels, PinnedChats,
+    PinnedMessage, Pins, TeamLayout, TeamRights, ThreadState,
 };
 pub use post_follow::PostFollowState;
 pub use presence::{

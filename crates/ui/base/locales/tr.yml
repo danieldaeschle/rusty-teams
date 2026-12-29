@@ -2249,6 +2249,12 @@ conversation:
   loading_older: Eski iletiler yükleniyor
   loading_newer: Yeni iletiler yükleniyor
   beginning: Konuşmanın başlangıcı burası
+  locked_moderated_reply: "Sadece kanal moderatörleri cevap verebilir."
+  locked_moderated_post: "Yalnızca kanal moderatörleri bu kanala öğe gönderebilir."
+  locked_muted_reply: "Sessize alındığınızdan görüşme başlatamazsınız."
+  locked_muted_post: "Sessize alındığınızdan görüşme başlatamazsınız."
+  locked_channel_archived: "Bu kanal arşivlendiğinden başka ileti gönderemezsiniz."
+  locked_team_archived: "Bu ekip arşivlendiğinden başka ileti gönderemezsiniz."
   no_posts: Bu kanalda henüz gönderi yok
 proposal:
   no_urgent: "Bu sohbette acil ileti gönderilemez"
@@ -2796,6 +2802,7 @@ state:
     edit: Kanalı düzenle
     manage: Kanalı yönet
     delete: Kanalı sil
+    leave: "Kanaldan ayrıl"
     add: Kanal ekle
     manage_team: Ekibi yönet
     manage_tags: "Etiketleri yönet"
@@ -2829,6 +2836,8 @@ state:
     deleted: "%{name} silindi"
     leave_failed: "Ekipten ayrılma başarısız oldu"
     leave_last_owner: "%{team} ekibinin son sahibi sizsiniz. Ekipten ayrılmadan önce en az bir sahip daha olmalıdır."
+    leave_channel_last_owner: "%{channel} kanalının son sahibisiniz. Kanaldan ayrılabilmeniz için en az bir sahip daha olmalıdır."
+    leave_channel_failed: "Ayrılmaya çalıştığınızda bir hata oluştu."
   filters:
     more: "Diğer filtreler"
     fewer: Daha az filtre
@@ -3038,6 +3047,9 @@ channel_dialog:
   leave_title: "%{team} ekibinden ayrılmak istediğinizden emin misiniz?"
   leave_no: "Hayır"
   leave_yes: "Evet"
+  leave_channel_title: "Kanaldan ayrılmak istiyor musunuz?"
+  leave_channel_text: "\"%{channel}\" kanalından ayrılmak istediğinizden emin misiniz?"
+  leave_channel_confirm: "Ayrıl"
   description: Açıklama
   description_optional: Açıklama (isteğe bağlı)
   description_placeholder: "Bir açıklama girerek başkalarının doğru kanalı bulmasına yardımcı olun"

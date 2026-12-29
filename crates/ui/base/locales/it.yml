@@ -2249,6 +2249,12 @@ conversation:
   loading_older: Caricamento dei messaggi meno recenti
   loading_newer: Caricamento dei messaggi più recenti
   beginning: "Questo è l'inizio della conversazione"
+  locked_moderated_reply: "Solo i moderatori del canale possono rispondere."
+  locked_moderated_post: "Solo i moderatori dei canali possono pubblicare post in questo canale."
+  locked_muted_reply: "Sei stato silenziato, quindi non puoi rispondere."
+  locked_muted_post: "Sei stato silenziato, quindi non puoi iniziare una conversazione."
+  locked_channel_archived: "Questo canale è stato archiviato, quindi non puoi pubblicare altri messaggi."
+  locked_team_archived: "Questo team è stato archiviato, quindi non puoi più pubblicare messaggi."
   no_posts: Non ci sono ancora post in questo canale
 proposal:
   no_urgent: "In questa chat non è possibile inviare messaggi urgenti"
@@ -2796,6 +2802,7 @@ state:
     edit: Modifica canale
     manage: Gestisci canale
     delete: Elimina canale
+    leave: "Abbandona canale"
     add: Aggiungi canale
     manage_team: Gestisci team
     manage_tags: "Gestisci tag"
@@ -2829,6 +2836,8 @@ state:
     deleted: "%{name} è stato eliminato"
     leave_failed: "Uscita dal team non è riuscita"
     leave_last_owner: "Sei l'ultimo proprietario del team %{team}. Non è possibile lasciare il team se non è presente almeno un altro proprietario."
+    leave_channel_last_owner: "Sei l'ultimo proprietario del canale %{channel}. Deve esistere almeno un altro proprietario affinché tu possa abbandonare il canale."
+    leave_channel_failed: "Si è verificato un problema durante il tentativo di uscire."
   filters:
     more: Altri filtri
     fewer: Meno filtri
@@ -3038,6 +3047,9 @@ channel_dialog:
   leave_title: "Vuoi uscire dal team %{team}?"
   leave_no: "No"
   leave_yes: "Sì"
+  leave_channel_title: "Abbandonare il canale?"
+  leave_channel_text: "Vuoi davvero abbandonare il canale \"%{channel}\"?"
+  leave_channel_confirm: "Abbandona"
   description: Descrizione
   description_optional: Descrizione (facoltativa)
   description_placeholder: "Aiuta gli altri nella ricerca del canale corretto fornendo una descrizione"

@@ -56,13 +56,14 @@ pub use meta::read_meta;
 pub use migrations::latest_version;
 pub use models::{
     ActivityRecord, AgentMeetingRecord, AgentProposalMention, AgentProposalRecord,
-    AgentReactionRecord, AttachmentImage, AvatarRecord, BOT_MRI_PREFIX, ChannelLayoutRecord,
-    ChannelMentions, ChannelNotificationLevel, ChannelNotifications, ChannelReadState,
-    ChannelRecord, ChannelTabRecord, ChatPreview, ChatRecord, ConversationHit, DraftRecord,
-    FolderRecord, GifRecord, ImageRecord, MemberRecord, MessageImportance, MessageRecord,
-    OutboxRecord, OutboxState, OutboxTarget, ReadHorizonRecord, RecentScope, ReminderRecord,
-    SavedRecording, SearchHit, Sidebar, SidebarTeam, SyncState, TeamLayoutRecord, TeamRecord,
-    TeamRights, UNKNOWN_USER_NAME, UNRESOLVED_NAME_PREFIX, is_bot_id, resolved_name,
+    AgentReactionRecord, AttachmentImage, AvatarRecord, BOT_MRI_PREFIX, ChannelAccess,
+    ChannelLayoutRecord, ChannelLock, ChannelMentions, ChannelNotificationLevel,
+    ChannelNotifications, ChannelReadState, ChannelRecord, ChannelTabRecord, ChatPreview,
+    ChatRecord, ConversationHit, DraftRecord, FolderRecord, GifRecord, ImageRecord, MemberRecord,
+    MessageImportance, MessageRecord, OutboxRecord, OutboxState, OutboxTarget, ReadHorizonRecord,
+    RecentScope, ReminderRecord, SavedRecording, SearchHit, Sidebar, SidebarTeam, SyncState,
+    TeamLayoutRecord, TeamRecord, TeamRights, UNKNOWN_USER_NAME, UNRESOLVED_NAME_PREFIX, is_bot_id,
+    resolved_name,
 };
 pub use search::{HIGHLIGHT_END, HIGHLIGHT_START, MessageScope, is_cjk};
 pub use sidebar::{NameSortKey, folded_name, name_sort_key};

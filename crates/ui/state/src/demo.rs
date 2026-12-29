@@ -38,6 +38,8 @@ pub const DEMO_NORTHWIND_ORG: &str = "00000000-0000-4000-8000-0000000000aa";
 pub const DEMO_USER_NAME: &str = "Dana Demo";
 /// The id of the demo chat that is shown as a request of somebody new.
 const CHAT_REQUEST_VARIABLE: &str = "TEAMS_DEMO_CHAT_REQUEST";
+/// The id of the demo channel that is shown as archived.
+const ARCHIVED_CHANNEL_VARIABLE: &str = "TEAMS_DEMO_ARCHIVED_CHANNEL";
 const DEMO_USER_EMAIL: &str = "dana.demo@example.com";
 const DEMO_TIME_ZONE: &str = "W. Europe Standard Time";
 pub const PHOTO_SIZE: usize = 48;
@@ -2933,6 +2935,16 @@ fn demo_channel_tabs(channel_id: &str) -> Vec<ChannelTabRecord> {
     tabs
 }
 
+fn demo_access(channel: &ChannelRecord) -> store::ChannelAccess {
+    let archived = std::env::var(ARCHIVED_CHANNEL_VARIABLE).is_ok_and(|id| id == channel.id);
+    let lock = archived.then_some(store::ChannelLock::ChannelArchived);
+    store::ChannelAccess {
+        can_leave: channel.name == DEMO_PRIVATE_CHANNEL,
+        post_lock: lock,
+        reply_lock: lock,
+    }
+}
+
 fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
     DEMO_TEAM_ORDER
         .iter()
@@ -2957,6 +2969,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
                     hidden: channel.id == DEMO_HIDDEN_CHANNEL,
                     threaded: channel.id == DEMO_THREADS_CHANNEL,
                     external_members: channel.id == DEMO_SHARED_CHANNEL,
+                    access: demo_access(channel),
                     tabs: demo_channel_tabs(&channel.id),
                     notifications: DEMO_CHANNEL_NOTIFICATIONS
                         .iter()

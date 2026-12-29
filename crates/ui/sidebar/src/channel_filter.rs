@@ -36,6 +36,7 @@ impl ChannelFilter {
                     .cloned()
                     .collect();
                 (!channels.is_empty()).then(|| SidebarTeam {
+                    access: team.access.clone(),
                     channels,
                     hidden: false,
                     hidden_channel_ids: Vec::new(),
@@ -67,6 +68,7 @@ mod tests {
 
     fn team(name: &str, channels: Vec<ChannelRecord>) -> SidebarTeam {
         SidebarTeam {
+            access: Default::default(),
             team: TeamRecord {
                 id: name.to_owned(),
                 name: name.to_owned(),

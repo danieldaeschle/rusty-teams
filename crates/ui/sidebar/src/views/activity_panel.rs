@@ -1410,6 +1410,7 @@ mod tests {
         let sidebar = Sidebar {
             chats: Vec::new(),
             teams: vec![store::SidebarTeam {
+                access: Default::default(),
                 rights: Default::default(),
                 team: store::TeamRecord {
                     id: "team".into(),

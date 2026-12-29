@@ -55,6 +55,8 @@ pub const POST_IN_CHANNEL_TAG: &str = "post-in-channel";
 
 const CARD_SUBJECT_SIZE: f32 = 14.;
 
+pub const POST_LOCK_TAG: &str = "post-reply-locked";
+
 pub type PostAction = Box<dyn Fn(&mut Window, &mut App)>;
 
 pub struct PostActions {
@@ -63,6 +65,8 @@ pub struct PostActions {
     pub open_thread: Option<PostAction>,
     pub open_reply: Option<PostAction>,
     pub reply_editor: Option<AnyElement>,
+    /// Why nobody can reply here, in place of the reply button.
+    pub reply_lock: Option<String>,
     pub message_bounds: PostMessageBounds,
     pub fold: PostFold,
 }
@@ -440,6 +444,18 @@ fn replies_link(label: String, post_index: usize, open: Option<PostAction>) -> S
         .child(label)
 }
 
+fn locked_footer(text: String) -> Div {
+    v_flex()
+        .debug_selector(|| POST_LOCK_TAG.into())
+        .w_full()
+        .p(px(CARD_PADDING))
+        .rounded_b(px(CARD_RADIUS))
+        .bg(theme::reply_surface())
+        .text_size(theme::text_label())
+        .text_color(theme::text_soft())
+        .child(text)
+}
+
 fn reply_footer(
     post_index: usize,
     open: Option<PostAction>,
@@ -621,6 +637,7 @@ pub fn render_post(
         open_thread,
         open_reply,
         reply_editor,
+        reply_lock,
         message_bounds,
         fold,
     } = actions;
@@ -645,7 +662,7 @@ pub fn render_post(
     if let Some(label) = post.hidden_replies_label() {
         card = card.child(replies_link(label, index, open_thread));
     }
-    let has_footer = open_reply.is_some() || reply_editor.is_some();
+    let has_footer = open_reply.is_some() || reply_editor.is_some() || reply_lock.is_some();
     let reply_count = post.replies.len();
     for (position, (reply, actions)) in post.replies.iter().zip(replies).enumerate() {
         let closes_card = !has_footer && position + 1 == reply_count;
@@ -664,7 +681,10 @@ pub fn render_post(
             .when(closes_card, |block| block.rounded_b(px(CARD_RADIUS))),
         );
     }
-    card = card.children(reply_footer(index, open_reply, reply_editor, directory));
+    card = card.children(match reply_lock {
+        Some(text) => Some(locked_footer(text)),
+        None => reply_footer(index, open_reply, reply_editor, directory),
+    });
     if post.is_new {
         card = card.child(new_post_stripe()).child(new_post_badge());
     }

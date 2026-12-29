@@ -283,9 +283,14 @@ pub struct SidebarTeam {
     pub threaded_channel_ids: Vec<String>,
     pub notifications: HashMap<String, ChannelNotifications>,
     pub mentions: HashMap<String, ChannelMentions>,
+    pub access: HashMap<String, ChannelAccess>,
 }
 
 impl SidebarTeam {
+    pub fn channel_access(&self, channel_id: &str) -> ChannelAccess {
+        self.access.get(channel_id).copied().unwrap_or_default()
+    }
+
     pub fn channel_notifications(&self, channel_id: &str) -> ChannelNotifications {
         self.notifications
             .get(channel_id)
@@ -362,6 +367,45 @@ pub struct ChannelLayoutRecord {
     pub substrate_group_id: Option<String>,
     pub threaded: bool,
     pub external_members: bool,
+    pub access: ChannelAccess,
+}
+
+/// Why nobody, or not this user, can write in a channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelLock {
+    TeamArchived,
+    ChannelArchived,
+    Muted,
+    Moderated,
+}
+
+impl ChannelLock {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            ChannelLock::TeamArchived => "team_archived",
+            ChannelLock::ChannelArchived => "channel_archived",
+            ChannelLock::Muted => "muted",
+            ChannelLock::Moderated => "moderated",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        [
+            ChannelLock::TeamArchived,
+            ChannelLock::ChannelArchived,
+            ChannelLock::Muted,
+            ChannelLock::Moderated,
+        ]
+        .into_iter()
+        .find(|lock| lock.key() == key)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChannelAccess {
+    pub can_leave: bool,
+    pub post_lock: Option<ChannelLock>,
+    pub reply_lock: Option<ChannelLock>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

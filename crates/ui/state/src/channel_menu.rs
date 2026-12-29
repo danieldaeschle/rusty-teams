@@ -21,6 +21,7 @@ pub enum ChannelMenuItem {
     EditChannel,
     ManageChannel,
     CopyLink,
+    LeaveChannel,
     DeleteChannel,
 }
 
@@ -59,6 +60,7 @@ impl ChannelMenuItem {
             ChannelMenuItem::EditChannel => app_base::ui_locale::tr("state.channel.edit"),
             ChannelMenuItem::ManageChannel => app_base::ui_locale::tr("state.channel.manage"),
             ChannelMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
+            ChannelMenuItem::LeaveChannel => app_base::ui_locale::tr("state.channel.leave"),
             ChannelMenuItem::DeleteChannel => app_base::ui_locale::tr("state.channel.delete"),
         }
     }
@@ -106,6 +108,8 @@ pub struct ChannelMenuState {
     pub can_move: bool,
     pub shown: bool,
     pub admin: ChannelAdmin,
+    /// Only a private or shared channel has members of its own.
+    pub can_leave: bool,
 }
 
 impl ChannelMenuState {
@@ -146,11 +150,14 @@ pub fn channel_menu_entries(state: ChannelMenuState) -> Vec<MenuEntry<ChannelMen
         MenuEntry::Item(ChannelMenuItem::ManageChannel),
         MenuEntry::Item(ChannelMenuItem::CopyLink),
     ]);
+    if state.can_leave || state.admin.can_delete {
+        entries.push(MenuEntry::Separator);
+    }
+    if state.can_leave {
+        entries.push(MenuEntry::Item(ChannelMenuItem::LeaveChannel));
+    }
     if state.admin.can_delete {
-        entries.extend([
-            MenuEntry::Separator,
-            MenuEntry::Item(ChannelMenuItem::DeleteChannel),
-        ]);
+        entries.push(MenuEntry::Item(ChannelMenuItem::DeleteChannel));
     }
     entries
 }
@@ -269,6 +276,7 @@ impl AppState {
                 .find(|team| team.channels.iter().any(|channel| channel.id == channel_id))
                 .is_none_or(|team| channel_shown(team, channel_id)),
             admin: self.channel_admin(channel_id),
+            can_leave: self.channel_access(channel_id).can_leave,
         }
     }
 
@@ -684,6 +692,7 @@ mod tests {
                 can_edit: true,
                 can_delete: true,
             },
+            can_leave: true,
         };
         assert_eq!(
             channel_labels(&channel_menu_entries(admin)),
@@ -696,6 +705,7 @@ mod tests {
                 "Manage channel",
                 "Copy link",
                 "-",
+                "Leave channel",
                 "Delete channel"
             ]
         );
