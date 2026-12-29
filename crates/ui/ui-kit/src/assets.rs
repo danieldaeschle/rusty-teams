@@ -8,7 +8,7 @@ macro_rules! symbols {
     };
 }
 
-const SYMBOLS: [(&str, &[u8]); 217] = symbols![
+const SYMBOLS: [(&str, &[u8]); 219] = symbols![
     "account_circle",
     "add",
     "alarm",
@@ -188,8 +188,10 @@ const SYMBOLS: [(&str, &[u8]); 217] = symbols![
     "star",
     "star_fill",
     "status_available",
+    "status_available_oof",
     "status_away",
     "status_dnd",
+    "status_dnd_oof",
     "status_dot",
     "status_offline",
     "status_ring",
