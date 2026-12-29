@@ -183,7 +183,7 @@ impl ReadPlan {
 
     fn item_get(&self) -> String {
         format!(
-            "{}?$select=Id,GUID,HasUniqueRoleAssignments,EffectiveBasePermissions",
+            "{}?$select=Id,UniqueId,HasUniqueRoleAssignments,EffectiveBasePermissions",
             self.base
         )
     }
@@ -213,7 +213,7 @@ impl ReadPlan {
         let _ = high; // both halves must parse; ManagePermissions is Low bit 26 (1-based).
         item.get("Id").and_then(positive_number) == Some(self.list_item_id)
             && item
-                .get("GUID")
+                .get("UniqueId")
                 .and_then(Value::as_str)
                 .and_then(guid)
                 .as_deref()
@@ -1365,7 +1365,7 @@ mod tests {
             "grantedToV2":{"user":{"id":USER},"siteUser":{"id":"8","loginName":LOGIN}}})]
     }
     fn item_observation() -> Value {
-        json!({"d":{"Id":42,"GUID":UNIQUE,"HasUniqueRoleAssignments":true,
+        json!({"d":{"Id":42,"UniqueId":UNIQUE,"HasUniqueRoleAssignments":true,
             "EffectiveBasePermissions":{"High":"0","Low":"33554432"}}})
     }
     fn assignment_observation() -> Value {
@@ -1383,7 +1383,7 @@ mod tests {
         assert_eq!(
             plan.item_get(),
             format!(
-                "{SITE}/_api/web/lists(guid'{LIST}')/items(42)?$select=Id,GUID,HasUniqueRoleAssignments,EffectiveBasePermissions"
+                "{SITE}/_api/web/lists(guid'{LIST}')/items(42)?$select=Id,UniqueId,HasUniqueRoleAssignments,EffectiveBasePermissions"
             )
         );
         let person = SinglePerson::from_complete_graph(&permissions(), 0, CALLER).unwrap();
@@ -1440,7 +1440,7 @@ mod tests {
         let plan = plan(&metadata()).unwrap();
         for (field, value) in [
             ("Id", json!(43)),
-            ("GUID", json!(LIST)),
+            ("UniqueId", json!(LIST)),
             ("HasUniqueRoleAssignments", json!(false)),
             (
                 "EffectiveBasePermissions",
