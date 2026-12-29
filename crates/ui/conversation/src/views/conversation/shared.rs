@@ -4555,7 +4555,10 @@ impl ConversationView {
         let guard = if state.mode.demo {
             None
         } else {
-            let Some(guard) = state.engine.as_ref().and_then(|engine| engine.access_overview_guard())
+            let Some(guard) = state
+                .engine
+                .as_ref()
+                .and_then(|engine| engine.access_overview_guard())
             else {
                 return None;
             };
@@ -4616,9 +4619,10 @@ enum ShareStep {
 impl ShareLinkDialog {
     fn owns_dialog(&self, window: &mut Window, cx: &mut App) -> bool {
         window.has_active_dialog(cx)
-            && self.focus.as_ref().is_some_and(|focus| {
-                focus.is_focused(window) || focus.contains_focused(window, cx)
-            })
+            && self
+                .focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window) || focus.contains_focused(window, cx))
     }
 
     fn can_close(&self, window: &mut Window, cx: &mut App) -> bool {
@@ -4800,7 +4804,9 @@ impl Render for ShareLinkDialog {
                         .label(tr("shared_tab.share_create_link"))
                         .disabled(creating)
                         .loading(creating)
-                        .on_click(cx.listener(|dialog, _, window, cx| dialog.create_link(window, cx))),
+                        .on_click(
+                            cx.listener(|dialog, _, window, cx| dialog.create_link(window, cx)),
+                        ),
                 ),
             );
         let line = |text: String, color: Hsla| {
@@ -4875,7 +4881,9 @@ fn open_share_link_dialog(
                     .label(tr("shared_tab.open_sharepoint"))
                     .disabled(creating)
                     .on_click(move |_, window, cx| {
-                        if owner.read(cx).current(cx) && owner.read(cx).can_close(window, cx) {
+                        if owner.update(cx, |dialog, cx| {
+                            dialog.current(cx) && dialog.can_close(window, cx)
+                        }) {
                             app_base::open_link::open_url(cx, &sharepoint_url);
                         }
                     }),
@@ -4887,7 +4895,7 @@ fn open_share_link_dialog(
                 .label(tr("common.close"))
                 .disabled(creating)
                 .on_click(move |_, window, cx| {
-                    if owner.read(cx).can_close(window, cx) {
+                    if owner.update(cx, |dialog, cx| dialog.can_close(window, cx)) {
                         window.close_dialog(cx);
                     }
                 }),
@@ -4902,8 +4910,12 @@ fn open_share_link_dialog(
             .overlay_closable(!creating)
             .child(dialog_entity.clone())
             .footer(footer)
-            .on_ok(move |_, window, cx| owner.read(cx).can_close(window, cx))
-            .on_cancel(move |_, window, cx| cancel_owner.read(cx).can_close(window, cx))
+            .on_ok(move |_, window, cx| {
+                owner.update(cx, |dialog, cx| dialog.can_close(window, cx))
+            })
+            .on_cancel(move |_, window, cx| {
+                cancel_owner.update(cx, |dialog, cx| dialog.can_close(window, cx))
+            })
     });
 }
 
@@ -6101,9 +6113,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn share_dialog_and_manage_access_reject_retained_callbacks(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    fn share_dialog_and_manage_access_reject_retained_callbacks(cx: &mut gpui_kit::TestAppContext) {
         use super::{ChannelPane, ConversationView, ShareStep};
         use crate::app_state::{AppState, Mode, Selection};
         use gpui_kit::component::WindowExt as _;
@@ -6116,26 +6126,40 @@ mod tests {
         crate::demo::seed(&store);
         let (handle, view) = cx.update(|cx| {
             let app = cx.new(|_| {
-                let mut state = AppState::new(store, Mode { demo: true, ..Default::default() });
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
                 state.sidebar.teams = state.store.sidebar().unwrap().teams;
                 state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
                 state
             });
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| ConversationView::new(app, window, cx))
-            }).unwrap()
+            })
+            .unwrap()
         });
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.update(|window, cx| {
             let (dialog, index, generation) = view.update(cx, |view, cx| {
                 view.select_pane(ChannelPane::Shared, cx);
-                let Listing::Ready(listed) = &view.shared.listing else { panic!("listing") };
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("listing")
+                };
                 let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
                 let generation = view.shared.generation;
-                let dialog = view.open_share_dialog(index, generation, window, cx).unwrap();
+                let dialog = view
+                    .open_share_dialog(index, generation, window, cx)
+                    .unwrap();
                 view.open_access_overview(index, generation, window, cx);
                 assert!(!view.access_overview_active(cx));
-                assert!(view.open_share_dialog(index, generation, window, cx).is_none());
+                assert!(
+                    view.open_share_dialog(index, generation, window, cx)
+                        .is_none()
+                );
                 (dialog, index, generation)
             });
             dialog.update(cx, |dialog, cx| {
@@ -6153,7 +6177,10 @@ mod tests {
             view.update(cx, |view, cx| {
                 view.open_access_overview(index, generation, window, cx);
                 assert!(view.access_overview_active(cx));
-                assert!(view.open_share_dialog(index, generation, window, cx).is_none());
+                assert!(
+                    view.open_share_dialog(index, generation, window, cx)
+                        .is_none()
+                );
             });
             dialog.update(cx, |dialog, cx| {
                 dialog.create_link(window, cx);
@@ -6161,7 +6188,8 @@ mod tests {
             });
             let successor = view.update(cx, |view, cx| {
                 view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
-                view.open_share_dialog(index, generation, window, cx).unwrap()
+                view.open_share_dialog(index, generation, window, cx)
+                    .unwrap()
             });
             dialog.update(cx, |dialog, cx| {
                 assert!(!dialog.owns_dialog(window, cx));
