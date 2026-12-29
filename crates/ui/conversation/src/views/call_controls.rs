@@ -66,7 +66,7 @@ pub fn header_call_controls(
         ));
         return controls;
     } else if running || meeting_chat {
-        controls.push(join_button(app, &conversation_id, running));
+        controls.push(join_button(app, &conversation_id, running, compact));
     }
     if let Selection::Channel(channel_id) = selection
         && !running
@@ -96,7 +96,12 @@ pub fn header_call_controls(
     controls
 }
 
-fn join_button(app: &Entity<AppState>, conversation_id: &str, running: bool) -> AnyElement {
+fn join_button(
+    app: &Entity<AppState>,
+    conversation_id: &str,
+    running: bool,
+    compact: bool,
+) -> AnyElement {
     let app = app.clone();
     let conversation_id = conversation_id.to_owned();
     let (background, foreground) = if running {
@@ -105,7 +110,7 @@ fn join_button(app: &Entity<AppState>, conversation_id: &str, running: bool) -> 
         (theme::accent(), theme::on_accent())
     };
     meeting_button(HEADER_JOIN_TAG, background, foreground)
-        .when(running, |button| {
+        .when(running && !compact, |button| {
             button.child(icon(IconName::Phone, 14., foreground))
         })
         .child(tr("common.join"))
