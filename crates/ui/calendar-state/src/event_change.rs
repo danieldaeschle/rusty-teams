@@ -92,7 +92,7 @@ fn series_times(
 }
 
 /// The iCalUId of an occurrence is the one of its series, so looking it up would find the series.
-fn lookup_uid(event: &CalendarEvent) -> Option<String> {
+pub(crate) fn lookup_uid(event: &CalendarEvent) -> Option<String> {
     let occurrence = event.series || event.series_master_id.is_some();
     event.ical_uid.clone().filter(|_| !occurrence)
 }
