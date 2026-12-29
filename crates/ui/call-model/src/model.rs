@@ -402,6 +402,7 @@ pub struct CallModel {
     pub own_spotlight: Option<u64>,
     pub organizer: bool,
     pub own_role: Option<MeetingRole>,
+    pub own_limits: AttendeeLimits,
     pub capability: MeetingCapability,
     pub pinned: Option<String>,
     pub fit_choices: HashMap<String, bool>,
@@ -487,6 +488,7 @@ impl CallModel {
             own_spotlight: None,
             organizer: false,
             own_role: None,
+            own_limits: AttendeeLimits::default(),
             capability: MeetingCapability::default(),
             pinned: None,
             fit_choices: HashMap::new(),
@@ -1091,6 +1093,7 @@ impl CallModel {
         if let Some(entry) = own_entry {
             self.organizer = entry.organizer;
             self.own_role = entry.role;
+            self.own_limits = entry.limits.clone();
         }
         let own_mri = self.own_mri.clone();
         for entry in entries
@@ -1574,7 +1577,7 @@ impl CallModel {
     }
 
     pub fn can_use_camera(&self) -> bool {
-        !self.cameras.is_empty()
+        !self.cameras.is_empty() && !self.turned_off_for_me(calling::Modality::Camera)
     }
 
     /// The camera choice the camera menu ticks: a saved camera that is not
@@ -1641,7 +1644,13 @@ impl CallModel {
     }
 
     pub fn can_unmute(&self) -> bool {
-        !self.listen_only && !self.audio_off
+        !self.listen_only && !self.audio_off && !self.turned_off_for_me(calling::Modality::Mic)
+    }
+
+    /// The organizer does not let this attendee speak or show a picture.
+    pub fn turned_off_for_me(&self, modality: calling::Modality) -> bool {
+        self.own_role == Some(MeetingRole::Attendee)
+            && !calling::modality_allowed(modality, self.capability, &self.own_limits)
     }
 }
 
@@ -2039,6 +2048,26 @@ mod tests {
         assert!(model.can_unmute());
         model.apply(CallUpdate::ListenOnly(true));
         assert!(!model.can_unmute());
+    }
+
+    #[test]
+    fn a_mic_turned_off_for_attendees_blocks_only_attendees() {
+        let mut model = connected_model();
+        model.apply(CallUpdate::Capability(MeetingCapability {
+            attendee_mic_off: true,
+            ..MeetingCapability::default()
+        }));
+        for (role, can_speak) in [
+            (MeetingRole::Organizer, true),
+            (MeetingRole::Presenter, true),
+            (MeetingRole::Attendee, false),
+        ] {
+            model.own_role = Some(role);
+            assert_eq!(model.can_unmute(), can_speak);
+        }
+        assert!(!model.turned_off_for_me(calling::Modality::Camera));
+        model.apply(CallUpdate::Capability(MeetingCapability::default()));
+        assert!(model.can_unmute());
     }
 
     #[test]

@@ -646,6 +646,8 @@ fn mic_action(button: Stateful<Div>, app: &Entity<AppState>, model: &CallModel) 
     if !model.can_unmute() {
         let hint = if model.audio_off {
             tr("calls.chrome.audio_off_meeting")
+        } else if model.turned_off_for_me(calling::Modality::Mic) {
+            tr("calls.notice.mic_turned_off")
         } else {
             tr("calls.chrome.no_microphone")
         };
@@ -756,10 +758,15 @@ fn camera_action(
     model: &CallModel,
 ) -> Stateful<Div> {
     if !model.can_use_camera() {
+        let hint = if model.turned_off_for_me(calling::Modality::Camera) {
+            tr("calls.notice.camera_turned_off")
+        } else {
+            tr("calls.chrome.no_camera")
+        };
         return button
             .opacity(DISABLED_OPACITY)
             .cursor_default()
-            .tooltip(|window, cx| Tooltip::new(tr("calls.chrome.no_camera")).build(window, cx));
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx));
     }
     let app = app.clone();
     on_tool_click(button, tr("calls.chrome.camera").into(), move |_, _, cx| {

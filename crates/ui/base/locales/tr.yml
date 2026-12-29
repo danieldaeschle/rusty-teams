@@ -864,6 +864,13 @@ calls:
     computer_sound_failed: Bilgisayar sesi başlatılamadı, ses olmadan paylaşılıyor
     mic_processing_failed: Mikrofon işleme başlatılamadı, standart mikrofon kullanılıyor
     mic_starting: Mikrofonunuz hâlâ başlıyor, diğerleri sizi henüz duyamıyor
+    mic_turned_off: "Mikrofonunuz devre dışı bırakıldı."
+    cannot_unmute: "Artık sesi açamazsınız."
+    mic_turned_on: "Mikrofonunuz etkinleştirildi."
+    unmute_to_speak: "Konuşmak isterseniz sesi açın."
+    camera_turned_off: "Kameranız devre dışı bırakıldı."
+    cannot_share_video: "Artık video paylaşamazsınız."
+    camera_turned_on: "Kameranız etkinleştirildi."
     mic_start_failed: Mikrofonunuz başlatılamadı, diğerleri sizi duyamıyor. Yeniden denemek için sesi kapatıp açın veya başka bir mikrofon seçin.
     device_disconnected: "%{detail} bağlantısı kesildi."
     device_disconnected_using: "%{detail} bağlantısı kesildi. %{detail2} kullanılıyor."
