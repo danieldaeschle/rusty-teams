@@ -94,9 +94,11 @@ impl UpdatePaths {
 
     #[cfg(any(target_os = "macos", test))]
     pub fn for_macos_bundle(bundle: &Path, staging_dir: &Path) -> UpdatePaths {
+        let name = bundle.file_stem().unwrap_or_default().to_string_lossy();
         UpdatePaths {
             exe: bundle.to_owned(),
-            old_exe: bundle.with_extension("old.app"),
+            // It is deleted at the next start, so not a name that someone gives a copy of their own.
+            old_exe: bundle.with_file_name(format!(".{name}.rusty-teams-previous.app")),
             update_exe: staging_dir.join(MACOS_BUNDLE_ARCHIVE),
             version_file: staging_dir.join(VERSION_FILE_NAME),
             pdb: staging_dir.join(PDB_NAME),
@@ -838,7 +840,10 @@ mod tests {
 
         let paths = UpdatePaths::for_macos_bundle(&bundle, &staging);
         fs::write(&paths.version_file, "v0.99.0").unwrap();
-        assert_eq!(paths.old_exe, apps.join("Rusty Teams.old.app"));
+        assert_eq!(
+            paths.old_exe,
+            apps.join(".Rusty Teams.rusty-teams-previous.app")
+        );
 
         let files = FailingRename {
             fail_on: extracted_app.clone(),
