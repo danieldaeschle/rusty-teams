@@ -547,7 +547,7 @@ impl BrowserHost {
     }
 
     /// The work or personal Teams Free browser, with account- and context-scoped profile names.
-    /// Personal opens `teams.live.com` and never parks: it has no MSAL cache to check (ADR 0031).
+    /// Personal opens `teams.live.com`, whose idle page gets light (`linux_park_personal`, ADR 0067).
     pub fn start(
         &self,
         store: Arc<store::Store>,
@@ -572,7 +572,7 @@ impl BrowserHost {
                 return Arc::new(browser::PipeTransport::without_browser());
             }
         };
-        let endpoint = &endpoint(browser.config().port);
+        let endpoint = &endpoint(browser.config().port());
         let expected_personal_account = if personal {
             AccountContext::path(&self.0.account)
                 .map(|path| AccountContext::load(&path).personal_account)
@@ -716,7 +716,7 @@ impl BrowserHost {
                     browser::BrowserEvent::Started | browser::BrowserEvent::Restarted => {
                         if supervisor_browser.port_taken().await {
                             let error =
-                                browser::BrowserError::PortTaken(supervisor_browser.config().port);
+                                browser::BrowserError::PortTaken(supervisor_browser.config().port());
                             log::warn!("{error}: not using it");
                             host.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
                             continue;
@@ -731,8 +731,10 @@ impl BrowserHost {
                 }
             }
         });
-        // Parking navigates over a raw CDP transport, so Chromium Work browsers only.
-        if browser.bidi().is_none() && !personal {
+        // Parking navigates over a raw CDP transport, so Chromium browsers only.
+        if browser.bidi().is_none() && personal {
+            crate::linux_park_personal::spawn(park.clone(), browser.clone(), endpoint);
+        } else if browser.bidi().is_none() {
             let host = self.clone();
             let on_guest_tenant = move || host.guest_session_tenant().is_some();
             #[cfg(target_os = "macos")]
@@ -1562,7 +1564,7 @@ impl LinuxTransport {
         if !self.browser.port_taken().await {
             return Ok(());
         }
-        let port = self.browser.config().port;
+        let port = self.browser.config().port();
         Err(session::Error::NoBrowser {
             endpoint: format!("127.0.0.1:{port}"),
             reason: browser::BrowserError::PortTaken(port).to_string(),
@@ -1577,7 +1579,7 @@ impl LinuxTransport {
             .wake_from_sleep(parked)
             .await
             .map_err(|error| session::Error::NoBrowser {
-                endpoint: format!("127.0.0.1:{}", self.browser.config().port),
+                endpoint: format!("127.0.0.1:{}", self.browser.config().port()),
                 reason: error.to_string(),
             })
     }
@@ -1610,7 +1612,7 @@ impl session::Transport for LinuxTransport {
                     return Ok(());
                 }
                 return Err(session::Error::NoBrowser {
-                    endpoint: format!("127.0.0.1:{}", self.browser.config().port),
+                    endpoint: format!("127.0.0.1:{}", self.browser.config().port()),
                     reason: "the sleeping browser profile is missing".into(),
                 });
             }
@@ -1738,7 +1740,20 @@ impl session::Transport for LinuxTransport {
         })
     }
 
+    fn lease_page(&self, app: session::App) -> session::BoxFuture<'_, Option<session::PageLease>> {
+        Box::pin(async move {
+            match app {
+                session::App::Personal => Some(self.park.lease().await),
+                session::App::Teams => None,
+            }
+        })
+    }
+
     fn hold(&self, app: session::App, held: bool) {
+        if !held && app == session::App::Personal {
+            // What ends a call would still run in the page, so the quiet period starts first.
+            self.park.touch();
+        }
         self.park.hold(held);
         self.inner.hold(app, held)
     }

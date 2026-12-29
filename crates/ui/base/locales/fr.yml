@@ -699,7 +699,7 @@ install:
   not_now: Pas maintenant
   dont_ask: Ne plus demander
   failed: "Impossible d'installer : %{detail}"
-  removed: Retiré du menu des applications
+  removed: "Retiré du menu des applications et du démarrage automatique. Votre connexion et vos messages restent sur cet appareil. Pour les supprimer, déconnectez-vous avant de quitter."
   remove_failed: "Impossible de retirer : %{detail}"
   menu_title: Menu des applications
   installed_detail: "Installé dans %{folder}"
@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: Autoriser et démarrer
     start: Démarrer
     message_placeholder: Saisissez le message à envoyer
-    chat_invisible: Les agents ne peuvent pas encore voir cette conversation.
+    chat_invisible: "Les agents ne peuvent pas encore lire ni écrire ici. Le démarrage active le serveur MCP, ouvre cette conversation aux agents et leur permet d'écrire dans toutes les conversations autorisées."
     extra_placeholder: "p. ex. seulement le backend, ouvrir une PR une fois terminé"
     action_default: "valeur par défaut de l'action"
     from_session: de la session
@@ -2917,6 +2917,18 @@ team_dialog:
   limit_reached: "L'équipe n'a pas été créée, car vous avez déjà atteint le nombre d'équipes autorisé."
   created_soon: "L'équipe %{team} a été créée. Elle apparaîtra bientôt dans la liste."
 channel_dialog:
+  layout: "Disposition du canal"
+  posts_detail: "Donnez un titre à la publication. Les réponses s’affichent dessous."
+  threads_detail: "Écrivez en bas et ouvrez les réponses dans un volet latéral."
+  layout_private: "Ce canal est privé. Seuls les canaux standard permettent de changer de disposition dans Rusty Teams."
+  layout_read_only: "Disposition verrouillée en lecture seule."
+  layout_offline: "Reconnectez-vous à Teams pour modifier la disposition."
+  layout_partial: "Détails enregistrés. La disposition n’a pas été confirmée. Actualisez le canal avant de réessayer."
+  layout_saving: "Enregistrement de la disposition du canal…"
+  layout_loading: "Vérification de la disposition du canal dans Teams…"
+  layout_unavailable: "Impossible de vérifier l’équipe, le type de canal standard ou les droits de modification. Vérifiez le canal dans Teams et réessayez."
+  layout_shared: "La disposition changera pour tous les membres du canal."
+  layout_failed: "Teams n’a pas pu confirmer le changement. Actualisez le canal."
   channel_name: "Nom du canal"
   choose_type: "Choisir un type de canal"
   create_title: "Créer un canal pour l'équipe « %{team} »"
@@ -3253,6 +3265,14 @@ shared_tab:
   version_restore_title: "Restaurer la version %{id} de « %{name} » ?"
   version_restore_body: "Cela crée une nouvelle version actuelle avec le contenu de la version sélectionnée."
   version_restored: "Version %{id} restaurée."
+  share: "Partager"
+  share_title: "Partager : %{name}"
+  share_role_view: "Peut consulter"
+  share_role_edit: "Peut modifier"
+  share_scope_org: "Membres de votre organisation"
+  share_scope_anyone: "Toute personne disposant du lien"
+  share_create_link: "Créer et copier le lien"
+  share_link_created: "Lien de partage créé et copié."
 switcher:
   created_by: "Créé par %{author}"
   find_in_this_channel: "Rechercher dans ce canal"

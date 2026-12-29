@@ -1,7 +1,8 @@
 //! The own status of a Teams Free account (#984).
 //!
 //! Teams web writes it to `teams.live.com/ups/global/v1` with the same bodies a work account uses.
-//! The page script adds the SkypeToken and the bearer of the middle tier.
+//! The page script adds the SkypeToken and the bearer of the middle tier, and puts the address of
+//! the account's own region in place of `global`.
 
 use chrono::Utc;
 use serde_json::Value;
