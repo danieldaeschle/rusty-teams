@@ -426,14 +426,7 @@ pub struct Calendar<T: CardTransport = SessionCardTransport> {
 /// In the 401 for a mailbox on an on-premises Exchange server, sent even when the token is valid.
 const BACKEND_REFUSAL: &str = "Office365 backend request";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mailbox {
-    Cloud,
-    OnPremises,
-}
-
-/// A timed-out server lookup counts as cloud. `isOnCloud` selects the providers, as in Teams web.
-fn mailbox_location(settings: &Value) -> Mailbox {
+fn is_on_premises(settings: &Value) -> bool {
     let value = &settings["userPropertiesSettings"]["value"];
     let autodiscover = &value["autodiscoverSettings"];
     let online = |provider: &str| autodiscover[provider]["serverLocation"] == "Exchange Online";
@@ -445,17 +438,12 @@ fn mailbox_location(settings: &Value) -> Mailbox {
     } else {
         timed_out("ews")
     };
-    if autodiscover.is_null() || online("ews") || online("rest") || lookup_timed_out {
-        Mailbox::Cloud
-    } else {
-        Mailbox::OnPremises
-    }
+    !(autodiscover.is_null() || online("ews") || online("rest") || lookup_timed_out)
 }
 
 static ROUTE_CHOICES: LazyLock<Mutex<HashMap<Option<String>, Arc<OnceCell<AtomicBool>>>>> =
     LazyLock::new(Mutex::default);
 
-/// Callers build a new `Calendar` per request, so the route that worked is kept per tenant.
 fn shared_route_choice(tenant: Option<&str>) -> Arc<OnceCell<AtomicBool>> {
     ROUTE_CHOICES
         .lock()
@@ -580,11 +568,11 @@ impl<T: CardTransport> Calendar<T> {
         );
         let body = serde_json::json!({"userPropertiesSettings": true});
         let request = with_headers(Request::with_body(Method::Post, url, body));
-        let mailbox = match self.transport.send(request, spaces_scope()).await {
-            Ok(answer) if answer.is_success() => mailbox_location(&answer.body),
-            _ => Mailbox::Cloud,
-        };
-        AtomicBool::new(mailbox == Mailbox::OnPremises)
+        let on_premises = matches!(
+            self.transport.send(request, spaces_scope()).await,
+            Ok(answer) if answer.is_success() && is_on_premises(&answer.body)
+        );
+        AtomicBool::new(on_premises)
     }
 }
 
@@ -1386,75 +1374,6 @@ mod tests {
         })
     }
 
-    #[tokio::test]
-    async fn an_on_premises_week_comes_from_the_classic_calendar_without_asking_the_cloud_one() {
-        let calendar = Calendar::with_transport(
-            ByUrl {
-                answer: on_premises_mailbox,
-                sent: Mutex::new(Vec::new()),
-            },
-            "emea",
-        );
-        let start = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
-
-        let events = calendar
-            .calendar_view(start, start + Duration::days(7))
-            .await
-            .unwrap();
-
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].object_id, "synthetic-event");
-        let sent = calendar.transport.sent.lock().unwrap();
-        let calendar_requests: Vec<&str> = sent
-            .iter()
-            .map(|(request, _)| request.url.as_str())
-            .filter(|url| !url.ends_with("/useraggregatesettings"))
-            .collect();
-        assert_eq!(
-            calendar_requests,
-            [
-                "https://teams.cloud.microsoft/api/mt/emea/beta/me/calendarEvents?StartDate=2026-10-12T00:00:00Z&EndDate=2026-10-19T00:00:00Z"
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn two_calendar_loads_ask_for_the_mailbox_settings_once() {
-        let calendar = Calendar::with_transport(
-            ByUrl {
-                answer: on_premises_mailbox,
-                sent: Mutex::new(Vec::new()),
-            },
-            "emea",
-        );
-        let start = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
-
-        for _ in 0..2 {
-            calendar
-                .calendar_view(start, start + Duration::days(7))
-                .await
-                .unwrap();
-        }
-
-        let sent = calendar.transport.sent.lock().unwrap();
-        let settings_requests: Vec<&(Request, Scope)> = sent
-            .iter()
-            .filter(|(request, _)| request.url.ends_with("/useraggregatesettings"))
-            .collect();
-        assert_eq!(settings_requests.len(), 1);
-        let (request, scope) = settings_requests[0];
-        assert_eq!(request.method, Method::Post);
-        assert_eq!(
-            request.url,
-            "https://teams.cloud.microsoft/api/mt/emea/beta/users/useraggregatesettings"
-        );
-        assert_eq!(
-            request.body,
-            Some(serde_json::json!({"userPropertiesSettings": true}))
-        );
-        assert_eq!(*scope, spaces_scope());
-    }
-
     const CLOUD_WEEK: &str = "https://teams.cloud.microsoft/api/mt/emea/v2.1/me/calendars/calendarView?startDate=2026-10-12T00:00:00Z&endDate=2026-10-19T00:00:00Z";
     const CLASSIC_WEEK: &str = "https://teams.cloud.microsoft/api/mt/emea/beta/me/calendarEvents?StartDate=2026-10-12T00:00:00Z&EndDate=2026-10-19T00:00:00Z";
 
@@ -1475,6 +1394,45 @@ mod tests {
         sent.iter()
             .map(|(request, _)| request.url.clone())
             .partition(|url| url.ends_with("/useraggregatesettings"))
+    }
+
+    #[tokio::test]
+    async fn an_on_premises_week_comes_from_the_classic_calendar_without_asking_the_cloud_one() {
+        let calendar = calendar_by_url(on_premises_mailbox);
+
+        let events = load_week(&calendar).await.unwrap();
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].object_id, "synthetic-event");
+        let (_, calendar_urls) = urls_by_kind(&calendar);
+        assert_eq!(calendar_urls, [CLASSIC_WEEK]);
+    }
+
+    #[tokio::test]
+    async fn two_calendar_loads_ask_for_the_mailbox_settings_once() {
+        let calendar = calendar_by_url(on_premises_mailbox);
+
+        for _ in 0..2 {
+            load_week(&calendar).await.unwrap();
+        }
+
+        let sent = calendar.transport.sent.lock().unwrap();
+        let settings_requests: Vec<&(Request, Scope)> = sent
+            .iter()
+            .filter(|(request, _)| request.url.ends_with("/useraggregatesettings"))
+            .collect();
+        assert_eq!(settings_requests.len(), 1);
+        let (request, scope) = settings_requests[0];
+        assert_eq!(request.method, Method::Post);
+        assert_eq!(
+            request.url,
+            "https://teams.cloud.microsoft/api/mt/emea/beta/users/useraggregatesettings"
+        );
+        assert_eq!(
+            request.body,
+            Some(serde_json::json!({"userPropertiesSettings": true}))
+        );
+        assert_eq!(*scope, spaces_scope());
     }
 
     #[tokio::test]
@@ -1556,73 +1514,65 @@ mod tests {
             })
         };
         let cases = [
-            (
-                "no value",
-                json!({"userPropertiesSettings": {}}),
-                Mailbox::Cloud,
-            ),
+            ("no value", json!({"userPropertiesSettings": {}}), false),
             (
                 "no autodiscoverSettings",
                 json!({"userPropertiesSettings": {"value": {"isOnCloud": false}}}),
-                Mailbox::Cloud,
+                false,
             ),
             (
                 "null autodiscoverSettings",
                 answer(false, Value::Null),
-                Mailbox::Cloud,
+                false,
             ),
             (
                 "ews in Exchange Online",
                 answer(true, json!({"ews": at("Exchange Online"), "rest": at("")})),
-                Mailbox::Cloud,
+                false,
             ),
             (
                 "rest in Exchange Online",
                 answer(false, json!({"ews": at(""), "rest": at("Exchange Online")})),
-                Mailbox::Cloud,
+                false,
             ),
             (
                 "on cloud, rest timed out",
                 answer(true, json!({"rest": timed_out()})),
-                Mailbox::Cloud,
+                false,
             ),
             (
                 "on cloud, substrate timed out",
                 answer(true, json!({"substrate": timed_out()})),
-                Mailbox::Cloud,
+                false,
             ),
             (
                 "not on cloud, ews timed out",
                 answer(false, json!({"ews": timed_out()})),
-                Mailbox::Cloud,
+                false,
             ),
             (
                 "empty server locations",
                 answer(false, json!({"ews": at(""), "rest": at("")})),
-                Mailbox::OnPremises,
+                true,
             ),
             (
                 "another server location",
                 answer(true, json!({"rest": at("Somewhere Else")})),
-                Mailbox::OnPremises,
+                true,
             ),
-            (
-                "no providers",
-                answer(false, json!({})),
-                Mailbox::OnPremises,
-            ),
+            ("no providers", answer(false, json!({})), true),
             (
                 "not on cloud, rest and substrate timed out",
                 answer(
                     false,
                     json!({"ews": at(""), "rest": timed_out(), "substrate": timed_out()}),
                 ),
-                Mailbox::OnPremises,
+                true,
             ),
             (
                 "on cloud, only ews timed out",
                 answer(true, json!({"ews": timed_out(), "rest": at("")})),
-                Mailbox::OnPremises,
+                true,
             ),
             (
                 "not on cloud, ews failed without a timeout",
@@ -1633,24 +1583,24 @@ mod tests {
                         "mailboxDiscoverabilityError": {"errorCode": "AnotherError"},
                     }}),
                 ),
-                Mailbox::OnPremises,
+                true,
             ),
             (
                 "only substrate in Exchange Online",
                 answer(true, json!({"substrate": at("Exchange Online")})),
-                Mailbox::OnPremises,
+                true,
             ),
             (
                 "isOnCloud missing, ews timed out",
                 json!({"userPropertiesSettings": {"value": {
                     "autodiscoverSettings": {"ews": timed_out()},
                 }}}),
-                Mailbox::Cloud,
+                false,
             ),
         ];
 
         for (case, settings, expected) in cases {
-            assert_eq!(mailbox_location(&settings), expected, "{case}");
+            assert_eq!(is_on_premises(&settings), expected, "{case}");
         }
     }
 
