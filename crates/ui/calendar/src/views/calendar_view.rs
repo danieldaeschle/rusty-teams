@@ -49,8 +49,8 @@ use crate::call::schedule::{DEFAULT_LENGTH_MINUTES, utc_of};
 use crate::call::slot_select::{FormTimes, SlotSelection, drop_slot, minute_at, resized_duration};
 use crate::call::week_grid::{
     CalendarSpan, EventLook, WeekBlock, WeekDay, WeekLayout, all_day_bars, all_day_dates,
-    all_day_lanes, calendar_index, event_look, hour_label, hours_in_zone, month_shown,
-    secondary_hour_label, week_days,
+    all_day_lanes, calendar_index, event_look, free_all_day_lane, hour_label, hours_in_zone,
+    month_shown, secondary_hour_label, week_days,
 };
 use crate::event_change::can_move_series;
 use crate::event_change::{can_change_own_copy, toggled_category};
@@ -1368,9 +1368,27 @@ impl CalendarView {
             .iter()
             .map(|panel| all_day_bars(&panel.days))
             .collect();
+        let dragging = self.all_day_drag.as_ref().filter(|drag| drag.moved);
+        // First and last column and the line of the dragged bar.
+        let dropped: Vec<Option<(usize, usize, usize)>> = panels
+            .iter()
+            .zip(&bars)
+            .map(|(panel, bars)| {
+                let drag = dragging.filter(|_| panel.person.is_none())?;
+                let first = drag.target?;
+                let end = first + chrono::Duration::days(drag.days);
+                let covered = |day: &WeekDay| day.date >= first && day.date < end;
+                let first = panel.days.iter().position(covered)?;
+                let last = panel.days.iter().rposition(covered)?;
+                let moving = panel.events.iter().position(|event| *event == drag.event);
+                let moving = moving.unwrap_or(usize::MAX);
+                Some((first, last, free_all_day_lane(bars, first, last, moving)))
+            })
+            .collect();
         let lanes = bars
             .iter()
             .map(|bars| all_day_lanes(bars))
+            .chain(dropped.iter().flatten().map(|(_, _, lane)| lane + 1))
             .max()
             .unwrap_or(0)
             // An empty row stays, to double-click in.
@@ -1378,7 +1396,6 @@ impl CalendarView {
         let chip_height = ALL_DAY_HEIGHT - 2. * BLOCK_GAP;
         let pitch = chip_height + BLOCK_GAP;
         let height = BLOCK_GAP + lanes as f32 * pitch;
-        let dragging = self.all_day_drag.as_ref().filter(|drag| drag.moved);
         let row_view = cx.entity().downgrade();
         h_flex()
             .id("calendar-all-day-row")
@@ -1402,24 +1419,13 @@ impl CalendarView {
                         let columns = days.len() as f32;
                         let own = panel.person.is_none();
                         let preview = dragging
-                            .filter(|drag| own && drag.target.is_some())
-                            .and_then(|drag| {
-                                let first = drag.target?;
-                                let end = first + chrono::Duration::days(drag.days);
-                                let shown: Vec<usize> = days
-                                    .iter()
-                                    .enumerate()
-                                    .filter(|(_, day)| day.date >= first && day.date < end)
-                                    .map(|(index, _)| index)
-                                    .collect();
-                                let first_col = *shown.first()?;
-                                let last_col = *shown.last()?;
+                            .zip(dropped[index])
+                            .map(|(drag, (first_col, last_col, lane))| {
                                 let span = (last_col - first_col + 1) as f32;
                                 let look = event_look(&drag.event);
-                                Some(
                                     div()
                                         .absolute()
-                                        .top(px(BLOCK_GAP))
+                                        .top(px(BLOCK_GAP + lane as f32 * pitch))
                                         .left(relative(first_col as f32 / columns))
                                         .w(relative(span / columns))
                                         .pl(px(BLOCK_GAP))
@@ -1445,8 +1451,7 @@ impl CalendarView {
                                                         .truncate()
                                                         .child(event_title(&drag.event)),
                                                 ),
-                                        ),
-                                )
+                                        )
                             });
                         panel_box(index).child(
                             div()
