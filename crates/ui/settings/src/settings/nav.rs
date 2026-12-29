@@ -629,6 +629,11 @@ mod tests {
             "\n",
             include_str!("sign_in_browser_form.rs"),
         );
+        let chats_source = concat!(
+            include_str!("chats.rs"),
+            "\n",
+            include_str!("blocked_contacts.rs"),
+        );
         let pages = [
             (SettingsSection::General, general_source),
             (
@@ -637,7 +642,7 @@ mod tests {
             ),
             (SettingsSection::Appearance, include_str!("appearance.rs")),
             (SettingsSection::Files, include_str!("files.rs")),
-            (SettingsSection::Chats, include_str!("chats.rs")),
+            (SettingsSection::Chats, chats_source),
             (SettingsSection::Devices, include_str!("devices.rs")),
             (SettingsSection::Calendar, include_str!("calendar.rs")),
             (SettingsSection::CalendarAccounts, calendar_accounts_source),
