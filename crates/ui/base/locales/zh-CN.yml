@@ -699,7 +699,7 @@ install:
   not_now: 以后再说
   dont_ask: "不再询问"
   failed: "无法安装：%{detail}"
-  removed: "已从应用程序菜单和自动启动中移除。登录信息和消息会保留在此设备上，直到你注销。"
+  removed: "已从应用程序菜单和自动启动中移除。登录信息和消息会保留在此设备上。若要删除，请在退出应用前注销。"
   remove_failed: "无法移除：%{detail}"
   menu_title: 应用程序菜单
   installed_detail: "已安装到 %{folder}"

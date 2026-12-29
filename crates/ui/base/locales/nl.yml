@@ -397,7 +397,7 @@ install:
   not_now: Niet nu
   dont_ask: Niet opnieuw vragen
   failed: "Installeren is mislukt: %{detail}"
-  removed: "Verwijderd uit het toepassingsmenu en uit automatisch starten. Je aanmelding en berichten blijven op dit apparaat tot je je afmeldt."
+  removed: "Verwijderd uit het toepassingsmenu en uit automatisch starten. Je aanmelding en berichten blijven op dit apparaat. Meld je af voordat je afsluit om ze te verwijderen."
   remove_failed: "Verwijderen is mislukt: %{detail}"
   menu_title: Toepassingsmenu
   installed_detail: "Geïnstalleerd in %{folder}"

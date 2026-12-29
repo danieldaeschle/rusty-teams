@@ -699,7 +699,7 @@ install:
   not_now: "나중에"
   dont_ask: "다시 묻지 않음"
   failed: "설치하지 못했습니다: %{detail}"
-  removed: "애플리케이션 메뉴와 자동 시작에서 제거되었습니다. 로그인 정보와 메시지는 로그아웃할 때까지 이 디바이스에 남습니다."
+  removed: "애플리케이션 메뉴와 자동 시작에서 제거되었습니다. 로그인 정보와 메시지는 이 디바이스에 남습니다. 삭제하려면 앱을 종료하기 전에 로그아웃하세요."
   remove_failed: "제거하지 못했습니다: %{detail}"
   menu_title: "애플리케이션 메뉴"
   installed_detail: "%{folder}에 설치됨"

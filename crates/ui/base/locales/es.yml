@@ -408,7 +408,7 @@ install:
   not_now: Ahora no
   dont_ask: No volver a preguntar
   failed: "No se ha podido instalar: %{detail}"
-  removed: "Quitado del menú de aplicaciones y del inicio automático. La sesión y los mensajes permanecen en este dispositivo hasta que cierres sesión."
+  removed: "Quitado del menú de aplicaciones y del inicio automático. La sesión y los mensajes permanecen en este dispositivo. Para eliminarlos, cierra sesión antes de salir."
   remove_failed: "No se ha podido quitar: %{detail}"
   menu_title: Menú de aplicaciones
   installed_detail: "Instalado en %{folder}"

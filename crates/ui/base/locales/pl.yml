@@ -699,7 +699,7 @@ install:
   not_now: Nie teraz
   dont_ask: "Nie pytaj więcej"
   failed: "Nie udało się zainstalować: %{detail}"
-  removed: "Usunięto z menu aplikacji i z autostartu. Logowanie i wiadomości pozostaną na tym urządzeniu do wylogowania."
+  removed: "Usunięto z menu aplikacji i z autostartu. Logowanie i wiadomości pozostają na tym urządzeniu. Aby je usunąć, wyloguj się przed zamknięciem aplikacji."
   remove_failed: "Nie udało się usunąć: %{detail}"
   menu_title: Menu aplikacji
   installed_detail: "Zainstalowano w %{folder}"
