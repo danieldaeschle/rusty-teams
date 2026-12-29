@@ -110,6 +110,14 @@ pub enum TaskContent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaticTab {
+    pub entity_id: String,
+    pub name: Option<String>,
+    pub content_url: String,
+    pub website_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatApp {
     pub app_id: String,
     pub name: String,
@@ -120,6 +128,7 @@ pub struct ChatApp {
     pub accent_color: Option<String>,
     pub web_application_resource: Option<String>,
     pub valid_domains: Vec<String>,
+    pub static_tabs: Vec<StaticTab>,
 }
 
 impl ChatApp {
@@ -151,6 +160,12 @@ impl ChatApp {
                 .iter()
                 .any(|domain| domain_allows(domain, &host));
         named.then(|| resource.to_owned())
+    }
+
+    pub fn static_tab(&self, entity_id: &str) -> Option<&StaticTab> {
+        self.static_tabs
+            .iter()
+            .find(|tab| tab.entity_id.eq_ignore_ascii_case(entity_id))
     }
 
     pub fn has_bot(&self, bot_id: &str) -> bool {
@@ -614,6 +629,42 @@ fn parse_app(definition: &Value) -> Option<ChatApp> {
             .flatten()
             .filter_map(|domain| domain.as_str().map(str::to_owned))
             .collect(),
+        static_tabs: definition
+            .get("staticTabs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(parse_static_tab)
+            .collect(),
+    })
+}
+
+fn parse_static_tab(tab: &Value) -> Option<StaticTab> {
+    let entity_id = tab
+        .get("entityId")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())?
+        .to_owned();
+    let content_url = tab
+        .get("contentUrl")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())?
+        .to_owned();
+    let name = tab
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    let website_url = tab
+        .get("websiteUrl")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    Some(StaticTab {
+        entity_id,
+        name,
+        content_url,
+        website_url,
     })
 }
 
@@ -632,6 +683,7 @@ mod tests {
             accent_color: None,
             web_application_resource: Some(resource.into()),
             valid_domains: vec!["*.bot.example".into()],
+            static_tabs: Vec::new(),
         };
         let page = "https://tasks.bot.example/dialog";
         for own in [
@@ -830,6 +882,7 @@ mod tests {
             accent_color: None,
             web_application_resource: None,
             valid_domains: domains.iter().map(|domain| (*domain).to_owned()).collect(),
+            static_tabs: Vec::new(),
         }
     }
 
@@ -1144,5 +1197,35 @@ mod tests {
         assert_eq!(bot_mri("abc"), "28:abc");
         assert_eq!(bot_mri("28:abc"), "28:abc");
         assert_eq!(bot_guid("28:abc"), "abc");
+    }
+
+    #[test]
+    fn user_apps_parse_static_tabs() {
+        let body = json!({
+            "value": {
+                "definitions": {
+                    "683f3525-d193-4a67-8d91-22093beab1ca": {
+                        "id": "683f3525-d193-4a67-8d91-22093beab1ca",
+                        "name": "Storyline",
+                        "staticTabs": [
+                            {
+                                "entityId": "storyline",
+                                "name": "Storyline",
+                                "contentUrl": "https://engage.cloud.microsoft/storyline",
+                                "websiteUrl": "https://engage.cloud.microsoft/web"
+                            }
+                        ]
+                    }
+                }
+            }
+        });
+        let apps = parse_user_apps(&body).unwrap();
+        assert_eq!(apps.len(), 1);
+        let tab = apps[0].static_tab("storyline").unwrap();
+        assert_eq!(tab.content_url, "https://engage.cloud.microsoft/storyline");
+        assert_eq!(
+            tab.website_url.as_deref(),
+            Some("https://engage.cloud.microsoft/web")
+        );
     }
 }

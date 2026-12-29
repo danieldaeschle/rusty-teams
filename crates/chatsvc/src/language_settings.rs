@@ -5,7 +5,8 @@ use crate::CLIENT_VERSION;
 use crate::error::{Error, Result};
 use crate::messages::ensure_success;
 use crate::messaging_policy::{
-    messaging_policy_body, parse_allow_paste_internet_image, parse_allow_priority_messages,
+    StorylinePolicy, messaging_policy_body, parse_allow_paste_internet_image,
+    parse_allow_priority_messages, parse_storyline_policy, storyline_policy_body,
 };
 use crate::pins::{CsaTransport, DEFAULT_REGION, SessionTransport};
 use crate::recording_policy::{RecordingPolicy, parse_recording_policy, recording_policy_body};
@@ -226,6 +227,20 @@ impl<T: CsaTransport> LanguageSettingsClient<T> {
         Ok(parse_allow_paste_internet_image(
             &self.read_messaging_policy().await?,
         ))
+    }
+
+    pub async fn read_storyline_policy(&self) -> Result<StorylinePolicy> {
+        let url = format!("{}/useraggregatesettings", self.base_url);
+        let answer = self
+            .transport
+            .send(with_headers(Request::with_body(
+                Method::Post,
+                url,
+                storyline_policy_body(),
+            )))
+            .await?;
+        ensure_success(&answer)?;
+        Ok(parse_storyline_policy(&answer.body))
     }
 
     async fn read_messaging_policy(&self) -> Result<Value> {

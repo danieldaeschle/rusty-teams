@@ -1,4 +1,4 @@
-use chatsvc::RecordingPolicy;
+use chatsvc::{RecordingPolicy, StorylinePolicy};
 
 use crate::engine::SyncEngine;
 use crate::error::Result;
@@ -15,5 +15,9 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn allow_priority_messages(&self) -> Result<bool> {
         self.remote.allow_priority_messages().await
+    }
+
+    pub async fn storyline_policy(&self) -> Result<StorylinePolicy> {
+        self.remote.storyline_policy().await
     }
 }

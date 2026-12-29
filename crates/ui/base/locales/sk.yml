@@ -2135,6 +2135,7 @@ conversation:
     shared: Zdieľané
     chat: "Chatovať"
     recap: "Rekapitulácia"
+    storyline: Storyline
   details:
     open_channel: "Otvoriť podrobnosti o kanáli"
     close_channel: "Zavrieť podrobnosti o kanáli"

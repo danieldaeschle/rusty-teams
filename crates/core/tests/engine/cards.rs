@@ -17,6 +17,7 @@ pub(crate) fn chat_app(app_id: &str, name: &str, bot_ids: &[&str]) -> chatsvc::C
         accent_color: None,
         web_application_resource: None,
         valid_domains: Vec::new(),
+        static_tabs: Vec::new(),
     }
 }
 fn bot_message(application_id: &str) -> Message {

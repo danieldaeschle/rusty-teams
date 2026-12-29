@@ -1662,6 +1662,11 @@ fn seed_message_actions(state: &mut AppState) {
         tabs.map(|name| demo_tab(RELEASE_CHAT, name, "app", Some("https://apps.example.com/")))
             .into(),
     );
+    state.storyline_policy = teams_core::StorylinePolicy {
+        yammer_enabled: true,
+        storyline_enabled: true,
+        allow_storyline_post: true,
+    };
     let ids: Vec<String> = SAVED_MESSAGES.iter().map(|id| (*id).to_owned()).collect();
     let records = state
         .store
@@ -2275,6 +2280,7 @@ fn bot_app() -> ChatApp {
         web_application_resource: None,
         // The demo page dialog shows example.com.
         valid_domains: vec!["example.com".to_owned()],
+        static_tabs: Vec::new(),
     }
 }
 

@@ -2135,6 +2135,7 @@ conversation:
     shared: Fichiers
     chat: Conversation
     recap: "Résumé"
+    storyline: Storyline
   details:
     open_channel: Ouvrir les détails du canal
     close_channel: Fermer les détails du canal

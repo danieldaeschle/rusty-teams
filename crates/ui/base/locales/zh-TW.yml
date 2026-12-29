@@ -2135,6 +2135,7 @@ conversation:
     shared: 共用
     chat: 聊天
     recap: 回顧
+    storyline: Storyline
   details:
     open_channel: 開啟頻道詳細資料
     close_channel: 關閉頻道詳細資料

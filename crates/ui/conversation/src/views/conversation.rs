@@ -1531,7 +1531,10 @@ impl ConversationView {
                 self.follow_chat_call(cx);
                 cx.notify();
             }
-            AppEvent::Refresh => cx.notify(),
+            AppEvent::Refresh => {
+                self.reload_channel_tabs(cx);
+                cx.notify();
+            }
             AppEvent::Saved | AppEvent::Reminders => cx.notify(),
             AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.refresh_rows(cx),

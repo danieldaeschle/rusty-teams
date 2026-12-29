@@ -709,12 +709,27 @@ impl ConversationView {
 
     pub(super) fn reload_channel_tabs(&mut self, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
-        let tabs = match self.current.as_ref().map(|current| &current.selection) {
+        let mut tabs = match self.current.as_ref().map(|current| &current.selection) {
             Some(Selection::Channel(channel_id)) => state.store.channel_tabs(channel_id).ok(),
             Some(Selection::Chat(chat_id)) => state.chat_tabs.get(chat_id).cloned(),
             None => None,
         }
         .unwrap_or_default();
+        if let Some(Selection::Chat(chat_id)) =
+            self.current.as_ref().map(|current| &current.selection)
+            && state.can_show_storyline_tab(chat_id)
+            && !tabs.iter().any(|tab| {
+                tab.definition_id
+                    .eq_ignore_ascii_case(state::storyline::STORYLINE_APP_ID)
+            })
+        {
+            tabs.push(ChannelTabRecord {
+                tab_id: state::storyline::STORYLINE_APP_ID.to_owned(),
+                name: tr("conversation.tab.storyline"),
+                definition_id: state::storyline::STORYLINE_APP_ID.to_owned(),
+                open_url: None,
+            });
+        }
         if tabs != self.channel_tabs {
             self.channel_tabs = tabs;
             cx.notify();
@@ -772,18 +787,34 @@ impl ConversationView {
             select: Rc::new(move |pane, cx| {
                 view.update(cx, |this, cx| this.select_pane(pane, cx)).ok();
             }),
-            open: Rc::new(move |index, _, cx| {
+            open: Rc::new(move |index, window, cx| {
                 tab_view
-                    .update(cx, |this, cx| this.open_channel_tab(index, cx))
+                    .update(cx, |this, cx| this.open_channel_tab(index, window, cx))
                     .ok();
             }),
         }
     }
 
-    fn open_channel_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn open_channel_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.channel_tabs.get(index).cloned() else {
             return;
         };
+        if tab
+            .definition_id
+            .eq_ignore_ascii_case(state::storyline::STORYLINE_APP_ID)
+        {
+            if let Some(Selection::Chat(chat_id)) = self
+                .current
+                .as_ref()
+                .map(|current| current.selection.clone())
+            {
+                let handle = window.window_handle();
+                self.app.update(cx, |state, cx| {
+                    state.open_storyline_tab(&chat_id, Some(handle), cx);
+                });
+            }
+            return;
+        }
         let resolved = self.tab_links.get(&tab.tab_id).map(String::as_str);
         match tab_action(&tab, resolved) {
             TabAction::Browser(url) => app_base::open_link::open_url(cx, &url),

@@ -93,8 +93,8 @@ pub use calendar::{
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{
-    CardActions, ChatApp, DialogLength, InvokeRequest, InvokeResponse, TaskContent, TaskContinue,
-    TaskResponse, bot_guid, bot_mri,
+    CardActions, ChatApp, DialogLength, InvokeRequest, InvokeResponse, StaticTab, TaskContent,
+    TaskContinue, TaskResponse, bot_guid, bot_mri,
 };
 pub use channel_notifications::{ChannelNotificationLevel, ChannelNotifications, ChannelSettings};
 pub use channel_visibility::{ChannelKind, ChannelMembership, ChannelTarget, ChannelVisibility};
@@ -141,6 +141,7 @@ pub use message_reminders::{MessageReminder, ReminderChange};
 pub use messages::{
     ConversationRef, EditChanges, Messages, client_message_id, new_client_message_id,
 };
+pub use messaging_policy::StorylinePolicy;
 pub use pins::{
     ChannelAccess, ChannelFeed, ChannelLayout, ChannelLock, ChannelTab, ChatPinbar, FeedFollow,
     Folder, FolderKind, Folders, ListedChannel, ListedTeam, PinnedChannels, PinnedChats,

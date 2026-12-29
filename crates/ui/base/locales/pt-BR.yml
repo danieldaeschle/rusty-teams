@@ -2135,6 +2135,7 @@ conversation:
     shared: "Compartilhado"
     chat: "Bater papo"
     recap: "Resumo"
+    storyline: Storyline
   details:
     open_channel: "Abrir os detalhes do canal"
     close_channel: "Fechar os detalhes do canal"

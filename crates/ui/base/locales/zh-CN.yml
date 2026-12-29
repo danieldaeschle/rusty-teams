@@ -2135,6 +2135,7 @@ conversation:
     shared: 共享
     chat: 聊天
     recap: 概括
+    storyline: Storyline
   details:
     open_channel: 打开频道详细信息
     close_channel: 关闭频道详细信息

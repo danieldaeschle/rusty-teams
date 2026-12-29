@@ -20,7 +20,8 @@ use chatsvc::{
     LanguageSettings, LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions,
     MessageLanguage, MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins,
     PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
-    SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers,
+    SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote, StorylinePolicy, ThreadActivity,
+    ThreadMembers,
     TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
     WorkLocationKind,
 };
@@ -890,6 +891,10 @@ pub trait Remote {
 
     async fn allow_priority_messages(&self) -> Result<bool> {
         Err(Error::Unsupported("messaging policy"))
+    }
+
+    async fn storyline_policy(&self) -> Result<StorylinePolicy> {
+        Err(Error::Unsupported("storyline policy"))
     }
 
     async fn allow_paste_internet_image(&self) -> Result<bool> {
@@ -2341,6 +2346,12 @@ impl Remote for Graph {
     async fn allow_priority_messages(&self) -> Result<bool> {
         Ok(LanguageSettingsClient::new(self.session())
             .read_allow_priority_messages()
+            .await?)
+    }
+
+    async fn storyline_policy(&self) -> Result<StorylinePolicy> {
+        Ok(LanguageSettingsClient::new(self.session())
+            .read_storyline_policy()
             .await?)
     }
 
