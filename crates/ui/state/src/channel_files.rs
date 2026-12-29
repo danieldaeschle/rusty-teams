@@ -437,61 +437,6 @@ pub fn grouped_items(
     groups
 }
 
-/// Keep the rendered Shared list bounded even when thousands of cached
-/// messages have attachments or links. Indices always refer to the unchanged
-/// source item slice rather than the visible page.
-pub const SHARED_RESULT_PAGE_SIZE: usize = 200;
-
-pub struct SharedResultPage {
-    pub groups: Vec<(SharedGroup, Vec<usize>)>,
-    pub matched: usize,
-    pub page: usize,
-    pub pages: usize,
-}
-
-pub fn shared_result_page(
-    items: &[SharedItem],
-    filter: MessageFilter,
-    query: &str,
-    today: NaiveDate,
-    offset: FixedOffset,
-    requested_page: usize,
-) -> SharedResultPage {
-    let groups = grouped_items(items, filter, query, today, offset);
-    let matched = groups
-        .iter()
-        .map(|(_, indices)| indices.len())
-        .sum::<usize>();
-    let pages = matched.div_ceil(SHARED_RESULT_PAGE_SIZE).max(1);
-    let page = requested_page.min(pages - 1);
-    let mut skip = page * SHARED_RESULT_PAGE_SIZE;
-    let mut remaining = SHARED_RESULT_PAGE_SIZE;
-    let mut visible = Vec::new();
-    for (group, indices) in groups {
-        if skip >= indices.len() {
-            skip -= indices.len();
-            continue;
-        }
-        let selected = indices
-            .into_iter()
-            .skip(skip)
-            .take(remaining)
-            .collect::<Vec<_>>();
-        remaining -= selected.len();
-        visible.push((group, selected));
-        skip = 0;
-        if remaining == 0 {
-            break;
-        }
-    }
-    SharedResultPage {
-        groups: visible,
-        matched,
-        page,
-        pages,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
@@ -674,7 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_result_page_preserves_indices_across_groups_and_filters() {
+    fn shared_result_groups_preserve_indices_across_the_continuous_list() {
         let (today, offset) = today();
         let items = (0..410)
             .map(|index| SharedItem {
@@ -690,35 +635,29 @@ mod tests {
                     .unwrap(),
             })
             .collect::<Vec<_>>();
-        let page0 = shared_result_page(&items, MessageFilter::All, "", today, offset, 0);
-        assert_eq!((page0.matched, page0.pages, page0.page), (410, 3, 0));
+        let groups = grouped_items(&items, MessageFilter::All, "", today, offset);
         assert_eq!(
-            page0.groups,
-            vec![(SharedGroup::ThisWeek, (0..200).collect::<Vec<usize>>())]
-        );
-        let page1 = shared_result_page(&items, MessageFilter::Links, "", today, offset, 1);
-        assert_eq!(
-            page1.groups,
+            groups,
             vec![
-                (SharedGroup::ThisWeek, (200..205).collect::<Vec<usize>>()),
-                (SharedGroup::Earlier, (205..400).collect::<Vec<usize>>()),
+                (SharedGroup::ThisWeek, (0..205).collect::<Vec<usize>>()),
+                (SharedGroup::Earlier, (205..410).collect::<Vec<usize>>()),
             ]
         );
-        let page2 = shared_result_page(&items, MessageFilter::All, "", today, offset, usize::MAX);
-        assert_eq!(page2.page, 2);
+        let filtered = grouped_items(&items, MessageFilter::Links, "even", today, offset);
         assert_eq!(
-            page2.groups,
-            vec![(SharedGroup::Earlier, (400..410).collect::<Vec<usize>>())]
+            filtered,
+            vec![
+                (
+                    SharedGroup::ThisWeek,
+                    (0..205).step_by(2).collect::<Vec<usize>>()
+                ),
+                (
+                    SharedGroup::Earlier,
+                    (206..410).step_by(2).collect::<Vec<usize>>()
+                ),
+            ]
         );
-        let filtered = shared_result_page(&items, MessageFilter::Links, "even", today, offset, 1);
-        assert_eq!((filtered.matched, filtered.pages), (205, 2));
-        assert_eq!(
-            filtered.groups,
-            vec![(SharedGroup::Earlier, vec![400, 402, 404, 406, 408])]
-        );
-        let empty = shared_result_page(&items, MessageFilter::Files, "", today, offset, usize::MAX);
-        assert_eq!((empty.matched, empty.pages, empty.page), (0, 1, 0));
-        assert!(empty.groups.is_empty());
+        assert!(grouped_items(&items, MessageFilter::Files, "", today, offset).is_empty());
     }
 
     #[test]

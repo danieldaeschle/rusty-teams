@@ -1014,15 +1014,8 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
-  cache_scanned: "Se han examinado %{count} mensajes en caché. Los resultados pueden estar incompletos."
-  cache_more: "Cargar más mensajes en caché"
-  cache_end: "Fin de la caché local"
-  cache_limit: "Se ha alcanzado el límite de búsqueda local"
-  cache_error: "No se ha podido leer la caché local."
-  cache_loading: "Leyendo la caché local…"
-  cache_page: "%{count} resultados · Página %{page} de %{pages}"
-  cache_previous: "Página anterior"
-  cache_next: "Página siguiente"
+  messages_error: "No se han podido cargar más elementos."
+  messages_loading: "Cargando…"
   access_overview: "Administrar acceso"
   access_people: "Personas"
   access_groups: "Grupos"

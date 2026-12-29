@@ -1,7 +1,10 @@
-use std::collections::{BTreeSet, HashMap};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use chrono::{FixedOffset, Local, NaiveDate, Offset as _};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::Scrollbar;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
     Disableable as _, Side,
@@ -25,8 +28,8 @@ use super::widgets::{icon, menu_icon};
 use crate::office_files::OfficeFile;
 
 use crate::channel_files::{
-    LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedItem,
-    SharedResultPage, size_label, visible_library_indices,
+    LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedGroup,
+    SharedItem, grouped_items, size_label, visible_library_indices,
 };
 use crate::downloads::{DownloadState, MAX_BULK_DOWNLOAD_FILES, percent_label};
 use crate::i18n::{tr, tr_with};
@@ -69,7 +72,6 @@ pub enum SharedCommand {
     Filter(MessageFilter),
     ExpandMessageCache(u64),
     RetryMessageCache(u64),
-    MessagePage(usize, u64),
     ToggleSearch,
     UploadToChat,
     Sort(LibrarySortField),
@@ -149,21 +151,164 @@ pub struct LibraryView<'a> {
     pub download_states: Vec<Option<DownloadState>>,
 }
 
+/// The virtual list retains only a row map and the shared source snapshot.
+/// Group and item rows keep exactly the same order as the original Shared UI.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MessageRow {
+    Group(SharedGroup),
+    Item(usize),
+    More,
+    Loading,
+    Failed,
+}
+
+struct MessageRows {
+    source: Rc<Vec<SharedItem>>,
+    rows: Vec<MessageRow>,
+    generation: u64,
+    day: NaiveDate,
+    offset: FixedOffset,
+    end: Option<MessageRow>,
+}
+
+pub struct MessageList {
+    scroll: ListState,
+    snapshot: RefCell<Option<Rc<MessageRows>>>,
+    hinted_width: Rc<Cell<Pixels>>,
+}
+
+impl Default for MessageList {
+    fn default() -> Self {
+        Self {
+            scroll: ListState::new(0, ListAlignment::Top, px(300.)),
+            snapshot: RefCell::new(None),
+            hinted_width: Rc::new(Cell::new(px(0.))),
+        }
+    }
+}
+
+impl MessageList {
+    pub fn reset(&self) {
+        self.snapshot.replace(None);
+        self.scroll.reset(0);
+        self.hinted_width.set(px(0.));
+    }
+
+    fn rows(&self, view: &MessagesView<'_>) -> Rc<MessageRows> {
+        let now = Local::now();
+        let day = now.date_naive();
+        let offset = now.offset().fix();
+        let end = if view.cache_failed {
+            Some(MessageRow::Failed)
+        } else if view.cache_loading {
+            Some(MessageRow::Loading)
+        } else if view.cache_can_expand {
+            Some(MessageRow::More)
+        } else {
+            None
+        };
+        let mut previous = self.snapshot.borrow_mut();
+        if let Some(old) = previous.as_ref()
+            && old.generation == view.generation
+            && Rc::ptr_eq(&old.source, &view.items)
+            && old.day == day
+            && old.offset == offset
+            && old.end == end
+        {
+            return old.clone();
+        }
+        let mut rows = Vec::new();
+        for (group, indices) in grouped_items(&view.items, view.filter, view.query, day, offset) {
+            rows.push(MessageRow::Group(group));
+            rows.extend(indices.into_iter().map(MessageRow::Item));
+        }
+        rows.extend(end);
+        let next = Rc::new(MessageRows {
+            source: view.items.clone(),
+            rows,
+            generation: view.generation,
+            day,
+            offset,
+            end,
+        });
+        if let Some(old) = previous.as_ref() {
+            self.update_scroll(old, &next);
+        } else {
+            self.scroll
+                .reset_with_uniform_height(next.rows.len(), px(ROW_HEIGHT));
+        }
+        *previous = Some(next.clone());
+        next
+    }
+
+    fn update_scroll(&self, old: &MessageRows, next: &MessageRows) {
+        // Keep row height estimates across append and incoming messages. Comparing by
+        // attachment identity, not source index, keeps scroll stable if new
+        // items are inserted above the viewport. The action generation still
+        // changes, so no old row callback can target the new snapshot.
+        let same = |a: MessageRow, b: MessageRow| match (a, b) {
+            (MessageRow::Item(a), MessageRow::Item(b)) => old.source[a] == next.source[b],
+            _ => a == b,
+        };
+        let prefix = old
+            .rows
+            .iter()
+            .zip(&next.rows)
+            .take_while(|(a, b)| same(**a, **b))
+            .count();
+        let suffix = old.rows[prefix..]
+            .iter()
+            .rev()
+            .zip(next.rows[prefix..].iter().rev())
+            .take_while(|(a, b)| same(**a, **b))
+            .count();
+        let top = self.scroll.logical_scroll_top();
+        if prefix == old.rows.len() && prefix == next.rows.len() {
+            return;
+        }
+        self.scroll.splice(
+            prefix..old.rows.len() - suffix,
+            next.rows.len() - prefix - suffix,
+        );
+        // New rows have no height yet. Keep the scrollbar usable across
+        // unmeasured items without measuring them eagerly.
+        self.scroll.clone().with_uniform_item_height(px(ROW_HEIGHT));
+        if top.item_ix == 0 && top.offset_in_item == px(0.) {
+            self.scroll.scroll_to(ListOffset::default());
+        } else if (prefix..old.rows.len() - suffix).contains(&top.item_ix)
+            && let Some(&row) = old.rows.get(top.item_ix)
+        {
+            // If a middle block changes on refresh, relocate the same anchor.
+            // If it disappeared, ListState has already clamped to the splice.
+            if let Some(index) = next.rows.iter().position(|&candidate| same(row, candidate))
+                && matches!(row, MessageRow::Item(_) | MessageRow::Group(_))
+            {
+                self.scroll.scroll_to(ListOffset {
+                    item_ix: index,
+                    ..top
+                });
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scroll(&self) -> ListState {
+        self.scroll.clone()
+    }
+}
+
 pub struct MessagesView<'a> {
-    pub items: &'a [SharedItem],
+    pub items: Rc<Vec<SharedItem>>,
     pub generation: u64,
     pub filter: MessageFilter,
     pub query: &'a str,
     pub search: Option<&'a Entity<InputState>>,
-    pub download_states: HashMap<usize, DownloadState>,
+    pub download: Rc<dyn Fn(&SharedItem, &App) -> Option<String>>,
     pub has_library: bool,
     /// Files can be sent to the chat from here.
     pub can_upload: bool,
     pub uploading: bool,
-    pub page: SharedResultPage,
-    pub scanned: usize,
-    pub cache_ready: bool,
-    pub cache_more: bool,
+    pub list: &'a MessageList,
     pub cache_can_expand: bool,
     pub cache_loading: bool,
     pub cache_failed: bool,
@@ -2046,118 +2191,9 @@ pub fn item_row(
 }
 
 pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
-    let SharedResultPage {
-        groups,
-        matched,
-        page,
-        pages,
-    } = view.page;
     let generation = view.generation;
-    let action_button = |id: &'static str, label: String, command: SharedCommand, enabled: bool| {
-        let run = run.clone();
-        Button::new(id)
-            .ghost()
-            .compact()
-            .label(label)
-            .tab_stop(true)
-            .disabled(!enabled)
-            .on_click(move |_, window, cx| run(command, window, cx))
-    };
-    let cache_status = view.cache_ready.then(|| {
-        let state = if view.cache_loading {
-            tr("shared_tab.cache_loading")
-        } else if view.cache_failed {
-            tr("shared_tab.cache_error")
-        } else if view.cache_more && !view.cache_can_expand {
-            tr("shared_tab.cache_limit")
-        } else if !view.cache_more {
-            tr("shared_tab.cache_end")
-        } else {
-            String::new()
-        };
-        v_flex()
-            .flex_none()
-            .w_full()
-            .px(px(SIDE_PADDING))
-            .pb(px(6.))
-            .child(
-                div()
-                    .text_size(theme::text_caption())
-                    .text_color(theme::text_muted())
-                    .child(tr_with(
-                        "shared_tab.cache_scanned",
-                        &[("count", &view.scanned.to_string())],
-                    )),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(px(8.))
-                    .items_center()
-                    .when(!state.is_empty(), |row| {
-                        row.child(
-                            div()
-                                .text_size(theme::text_caption())
-                                .text_color(theme::text_soft())
-                                .child(state),
-                        )
-                    })
-                    .when(view.cache_can_expand, |row| {
-                        row.child(action_button(
-                            "shared-cache-more",
-                            tr("shared_tab.cache_more"),
-                            SharedCommand::ExpandMessageCache(generation),
-                            true,
-                        ))
-                    })
-                    .when(view.cache_failed && !view.cache_loading, |row| {
-                        row.child(action_button(
-                            "shared-cache-retry",
-                            tr("common.retry"),
-                            SharedCommand::RetryMessageCache(generation),
-                            true,
-                        ))
-                    }),
-            )
-    });
-    let pager = view.cache_ready.then(|| {
-        h_flex()
-            .w_full()
-            .flex_none()
-            .px(px(SIDE_PADDING))
-            .py(px(6.))
-            .gap(px(8.))
-            .items_center()
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(theme::text_caption())
-                    .text_color(theme::text_muted())
-                    .child(tr_with(
-                        "shared_tab.cache_page",
-                        &[
-                            ("count", &matched.to_string()),
-                            ("page", &(page + 1).to_string()),
-                            ("pages", &pages.to_string()),
-                        ],
-                    )),
-            )
-            .when(pages > 1, |row| {
-                row.child(action_button(
-                    "shared-cache-previous",
-                    tr("shared_tab.cache_previous"),
-                    SharedCommand::MessagePage(page.saturating_sub(1), generation),
-                    page > 0,
-                ))
-                .child(action_button(
-                    "shared-cache-next",
-                    tr("shared_tab.cache_next"),
-                    SharedCommand::MessagePage(page + 1, generation),
-                    page + 1 < pages,
-                ))
-            })
-    });
-    let body = if groups.is_empty() {
+    let snapshot = view.list.rows(&view);
+    let body = if snapshot.rows.is_empty() {
         centered_note(tr(if view.query.trim().is_empty() {
             "shared_tab.empty_messages"
         } else {
@@ -2165,39 +2201,110 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
         }))
         .into_any_element()
     } else {
-        v_flex()
-            .id(("shared-messages", page))
+        let scroll = view.list.scroll.clone();
+        let tail = snapshot.rows.len() - 1;
+        let row_run = run.clone();
+        let download = view.download.clone();
+        div()
+            .id("shared-messages")
+            .relative()
             .w_full()
             .flex_1()
             .min_h_0()
-            .overflow_y_scrollbar()
-            .children(groups.into_iter().map(|(group, indices)| {
-                v_flex()
-                    .w_full()
-                    .child(
-                        div()
+            .child(
+                list(scroll.clone(), move |row, _, cx| {
+                    let Some(&row) = snapshot.rows.get(row) else {
+                        return div().into_any_element();
+                    };
+                    match row {
+                        MessageRow::Group(group) => div()
                             .px(px(SIDE_PADDING))
                             .pt(px(12.))
                             .pb(px(4.))
                             .text_size(theme::text_caption())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text_faint())
-                            .child(group.label()),
-                    )
-                    .children(indices.into_iter().map(|index| {
-                        let download = view
-                            .download_states
-                            .get(&index)
-                            .and_then(|state| download_label(Some(state)));
-                        item_row(
-                            index,
-                            &view.items[index],
-                            download,
-                            Some(view.generation),
-                            run,
-                        )
-                    }))
-            }))
+                            .child(group.label())
+                            .into_any_element(),
+                        MessageRow::Item(index) => {
+                            let item = &snapshot.source[index];
+                            item_row(index, item, download(item, cx), Some(generation), &row_run)
+                        }
+                        // A one-pixel sentinel marks the end for layout, never
+                        // presents an extra button or local cache terminology.
+                        MessageRow::More => div().h(px(1.)).into_any_element(),
+                        MessageRow::Loading => h_flex()
+                            .w_full()
+                            .justify_center()
+                            .items_center()
+                            .gap(px(8.))
+                            .py(px(8.))
+                            .child(app_ui_kit::spinner::spinner(16.))
+                            .child(tr("shared_tab.messages_loading"))
+                            .into_any_element(),
+                        MessageRow::Failed => {
+                            let run = row_run.clone();
+                            h_flex()
+                                .w_full()
+                                .justify_center()
+                                .items_center()
+                                .gap(px(8.))
+                                .py(px(8.))
+                                .child(tr("shared_tab.messages_error"))
+                                .child(
+                                    Button::new("shared-messages-retry")
+                                        .debug_selector(|| "shared-messages-retry".into())
+                                        .ghost()
+                                        .compact()
+                                        .label(tr("common.retry"))
+                                        .tab_stop(true)
+                                        .on_click(move |_, window, cx| {
+                                            run(
+                                                SharedCommand::RetryMessageCache(generation),
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                )
+                                .into_any_element()
+                        }
+                    }
+                })
+                .size_full(),
+            )
+            .child(Scrollbar::vertical(&scroll))
+            .child({
+                let run = run.clone();
+                let can_expand = view.cache_can_expand;
+                let hinted_width = view.list.hinted_width.clone();
+                // This runs after list layout, including the first frame and
+                // resizes. A short or empty filtered list therefore extends
+                // without requiring a scroll gesture.
+                canvas(
+                    move |_, _, _| {
+                        let viewport = scroll.viewport_bounds();
+                        let near_end = can_expand
+                            && viewport.size.height > px(0.)
+                            && scroll
+                                .bounds_for_item(tail)
+                                .is_some_and(|bounds| bounds.top() <= viewport.bottom() + px(160.));
+                        // GPUI discards height estimates when width changes
+                        // (see text_viewer.rs). Restore them once per width.
+                        if hinted_width.replace(viewport.size.width) != viewport.size.width {
+                            scroll.with_uniform_item_height(px(ROW_HEIGHT));
+                        }
+                        near_end
+                    },
+                    move |_, near_end, window, cx| {
+                        if near_end {
+                            window.defer(cx, move |window, cx| {
+                                run(SharedCommand::ExpandMessageCache(generation), window, cx);
+                            });
+                        }
+                    },
+                )
+                .absolute()
+            })
             .into_any_element()
     };
     v_flex()
@@ -2234,9 +2341,7 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
                     )
                 }),
         )
-        .children(cache_status)
         .child(body)
-        .children(pager)
         .into_any_element()
 }
 

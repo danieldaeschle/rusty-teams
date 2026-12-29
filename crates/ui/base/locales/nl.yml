@@ -1003,15 +1003,8 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
-  cache_scanned: "%{count} berichten in de cache doorzocht. Resultaten kunnen onvolledig zijn."
-  cache_more: "Meer berichten uit de cache laden"
-  cache_end: "Einde van de lokale cache"
-  cache_limit: "Lokale zoeklimiet bereikt"
-  cache_error: "De lokale cache kon niet worden gelezen."
-  cache_loading: "Lokale cache lezen…"
-  cache_page: "%{count} resultaten · Pagina %{page} van %{pages}"
-  cache_previous: "Vorige pagina"
-  cache_next: "Volgende pagina"
+  messages_error: "Er konden geen extra items worden geladen."
+  messages_loading: "Laden…"
   access_overview: "Toegang beheren"
   access_people: "Personen"
   access_groups: "Groepen"
