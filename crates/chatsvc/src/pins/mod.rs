@@ -11,6 +11,7 @@ pub(crate) mod transport;
 
 use session::Session;
 
+pub(crate) use channel_feed::number;
 pub use channel_feed::{
     ChannelFeed, FeedFollow, ThreadState, parse_shared_reply_ids, parse_thread_states,
 };

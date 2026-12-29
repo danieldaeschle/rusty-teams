@@ -117,7 +117,7 @@ pub fn render(
                 .child(os_sso_row(app, cx))
         })
         .children(external_browser_rows(app, sign_in_browser, cx))
-        .children(install_rows(cx))
+        .children(install_rows(center, cx))
         .children(update_rows(cx))
         .child(caption(tr("settings.caption.compose_box")))
         .child(account_select(
@@ -377,10 +377,10 @@ fn away_after_label(away_after: Option<Duration>) -> String {
 
 /// Linux only: the application menu install and the install question. A packaged app only gets
 /// the Remove of a copy installed before.
-fn install_rows(cx: &App) -> Vec<AnyElement> {
+fn install_rows(center: &Entity<NotificationCenter>, cx: &App) -> Vec<AnyElement> {
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = cx;
+        let _ = (center, cx);
         Vec::new()
     }
     #[cfg(target_os = "linux")]
@@ -421,9 +421,10 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
             );
         }
         if installation != Installation::NotInstalled {
+            let center = center.clone();
             buttons = buttons.child(
                 text_button("settings-install-remove", tr("install.remove"))
-                    .on_click(|_, _, cx| linux_install::remove(cx)),
+                    .on_click(move |_, _, cx| linux_install::remove(&center, cx)),
             );
         }
         let mut rows =
