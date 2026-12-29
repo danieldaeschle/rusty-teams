@@ -11,7 +11,7 @@ use crate::app_state::Mode;
 use crate::appearance::AppIcon;
 use crate::i18n::{platform_keys, tr};
 use crate::nav_history::Direction;
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 use crate::updater::UpdateStatus;
 
 pub const TITLE_BAR_HEIGHT: f32 = 48.;
@@ -346,6 +346,7 @@ fn search_box(span: SearchSpan, search: TitleSearch) -> impl IntoElement {
         .overflow_hidden()
         .rounded(px(6.))
         .bg(theme::surface())
+        .contrast_outline()
         .cursor_pointer()
         .text_size(theme::text_small())
         .text_color(theme::text_muted())

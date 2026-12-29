@@ -1083,6 +1083,8 @@ impl Render for Composer {
                             .border_1()
                             .border_color(if focused {
                                 theme::accent()
+                            } else if theme::shade() == theme::Shade::HighContrast {
+                                theme::border_strong()
                             } else {
                                 transparent_black()
                             })

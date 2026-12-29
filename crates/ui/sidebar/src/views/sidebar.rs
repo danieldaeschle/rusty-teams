@@ -59,7 +59,7 @@ use crate::sidebar_model::{
     team_channel_rows, team_hoisted, team_name_style, teams_badge, teams_have_unread,
     visible_channel_ids, visible_chat_ids, wants_older_chats,
 };
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 use app_ui_kit::render::elements::{emoji_label, emoji_text};
 use gpui_kit::component::input::InputState;
 
@@ -1235,6 +1235,10 @@ impl SidebarView {
     }
 
     fn draft_row(&self) -> impl IntoElement {
+        let pencil = match theme::shade() {
+            theme::Shade::HighContrast => theme::background(),
+            theme::Shade::Dark | theme::Shade::Light => theme::text(),
+        };
         h_flex()
             .id("new-chat-draft")
             .mx(px(6.))
@@ -1245,6 +1249,7 @@ impl SidebarView {
             .items_center()
             .rounded(px(8.))
             .bg(theme::surface_raised())
+            .contrast_outline()
             .child(
                 div()
                     .size(px(AVATAR_SIZE))
@@ -1254,7 +1259,7 @@ impl SidebarView {
                     .justify_center()
                     .rounded_full()
                     .bg(theme::border_strong())
-                    .child(icon(IconName::Pencil, 16., theme::text())),
+                    .child(icon(IconName::Pencil, 16., pencil)),
             )
             .child(
                 v_flex()
@@ -1432,7 +1437,9 @@ impl SidebarView {
             .accessibility_label(label.clone())
             .tooltip(label.clone())
             .toggled(selected)
-            .when(selected, |button| button.bg(theme::surface_raised()))
+            .when(selected, |button| {
+                button.bg(theme::surface_raised()).contrast_outline()
+            })
             .child(symbol(glyph, QUICK_ICON_SIZE, theme::text_soft()))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
@@ -1463,7 +1470,9 @@ impl SidebarView {
             .items_center()
             .rounded(px(8.))
             .cursor_pointer()
-            .when(selected, |row| row.bg(theme::surface_raised()))
+            .when(selected, |row| {
+                row.bg(theme::surface_raised()).contrast_outline()
+            })
             .when(!selected, |row| row.hover(|row| row.bg(theme::row_hover())))
             .child(symbol(glyph, QUICK_ICON_SIZE, theme::text_soft()))
             .child(
@@ -1717,7 +1726,9 @@ impl SidebarView {
             .items_center()
             .rounded(px(8.))
             .cursor_pointer()
-            .when(selected, |row| row.bg(theme::surface_raised()))
+            .when(selected, |row| {
+                row.bg(theme::surface_raised()).contrast_outline()
+            })
             .when(!selected, |row| row.hover(|row| row.bg(theme::row_hover())))
             .on_drag(dragged, |dragged, _, _, cx| {
                 let title = dragged.title.clone();
@@ -2123,7 +2134,9 @@ impl SidebarView {
             .items_center()
             .rounded(px(8.))
             .cursor_pointer()
-            .when(selected, |row| row.bg(theme::surface_raised()))
+            .when(selected, |row| {
+                row.bg(theme::surface_raised()).contrast_outline()
+            })
             .when(!selected, |row| row.hover(|row| row.bg(theme::row_hover())))
             .child(if compact {
                 team_avatar(team_photo, &team.name, &team.id, 20., 5.)

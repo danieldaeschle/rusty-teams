@@ -38,7 +38,7 @@ use crate::rows::{
     Corners, Delivery, MessageRow, Receipt, ScheduledState, Series, Skeleton, bubble_corners,
 };
 use crate::sidebar_model::deleted_preview;
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ROW_PADDING};
 
 pub type RowAction = Option<Box<dyn Fn(&mut App)>>;
@@ -460,11 +460,13 @@ fn bubble(
     let scheduled = matches!(row.delivery, Delivery::Scheduled(_));
     element = element
         .when(!scheduled && jumbo.is_none(), |bubble| {
-            bubble.bg(if own && !failed {
-                theme::bubble_own()
-            } else {
-                theme::bubble_other()
-            })
+            bubble
+                .bg(if own && !failed {
+                    theme::bubble_own()
+                } else {
+                    theme::bubble_other()
+                })
+                .contrast_outline()
         })
         .when(failed, |bubble| {
             bubble.border_1().border_color(theme::red())

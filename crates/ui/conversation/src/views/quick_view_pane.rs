@@ -32,7 +32,7 @@ use crate::local_previews::LocalPreview;
 use crate::reminders::ReminderSet;
 use crate::scheduled::{conversation_of, thread_root_of};
 use crate::sidebar_model::{AvatarSpec, avatar_for, chat_is_group, chat_presence_user};
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 
 const QUICK_VIEW_SCROLL_DIVIDER: &str = "shell/islands/main/quick-view-divider-scroll";
 pub const QUICK_VIEW_EMPTY: &str = "shell/islands/main/quick-view-empty";
@@ -756,7 +756,9 @@ impl QuickViewPane {
             .items_start()
             .rounded(px(8.))
             .cursor_pointer()
-            .when(selected, |row| row.bg(theme::surface_raised()))
+            .when(selected, |row| {
+                row.bg(theme::surface_raised()).contrast_outline()
+            })
             .when(!selected, |row| row.hover(|row| row.bg(theme::row_hover())))
             .child(div().flex_none().size(px(AVATAR_SIZE)).child(avatar))
             .child(

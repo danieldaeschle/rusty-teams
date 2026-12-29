@@ -31,7 +31,7 @@ use crate::emoticons::picture;
 use crate::format;
 use crate::people::resolve_names;
 use crate::rows::{custom_emoji_image, reaction_text};
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 use crate::views::app_hooks::LiveChatListWidth;
 
 const AVATAR_SIZE: f32 = 32.;
@@ -180,6 +180,7 @@ impl ActivityPanel {
             .flex_none()
             .items_center()
             .rounded_full()
+            .contrast_outline()
             .cursor_pointer()
             .text_size(theme::text_small())
             .when(selected, |pill| {

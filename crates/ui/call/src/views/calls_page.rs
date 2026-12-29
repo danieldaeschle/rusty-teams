@@ -18,7 +18,7 @@ use crate::call::{
     CALL_ROW_HEIGHT, CallRow, EMPTY_HEIGHT, HistoryFilter, ListEntry, SpeedDialEntry,
 };
 use crate::i18n::tr;
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 
 pub const CALLS_DIAL_TAG: &str = "shell/islands/main/calls-dial";
 pub const CALLS_HISTORY_TAG: &str = "shell/islands/main/calls-history";
@@ -113,7 +113,9 @@ fn call_row(
         .items_center()
         .rounded(px(8.))
         .cursor_pointer()
-        .when(selected, |row| row.bg(theme::surface_raised()))
+        .when(selected, |row| {
+            row.bg(theme::surface_raised()).contrast_outline()
+        })
         .hover(|row| row.bg(theme::row_hover()))
         .child(avatar)
         .child(
