@@ -308,6 +308,30 @@ async fn messages_are_published_while_link_previews_are_pending() {
 }
 
 #[tokio::test]
+async fn a_deleted_message_shows_deleted_while_teams_still_serves_it() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.set_chat_messages(vec![message(1, 1, "<p>oops</p>")]);
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut events = engine.subscribe();
+    engine.soft_delete_confirmed(CHAT, "m0001").await.unwrap();
+    let stored = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".to_owned()])
+        .unwrap()
+        .remove("m0001")
+        .unwrap();
+    assert!(stored.deleted);
+    assert!(stored.body_html.is_empty());
+    let events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert!(events.contains(&CoreEvent::SidebarChanged), "{events:?}");
+    assert!(events.into_iter().any(|event| matches!(
+        event,
+        CoreEvent::MessagesChanged { conversation_id } if conversation_id == CHAT
+    )));
+}
+
+#[tokio::test]
 async fn system_messages_are_not_cached() {
     let fake = Arc::new(Fake::default());
     let system: Message = serde_json::from_value(json!({
