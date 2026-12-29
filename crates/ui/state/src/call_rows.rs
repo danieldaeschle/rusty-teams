@@ -477,6 +477,25 @@ fn roster_text(
                 &[("initiator", &initiator), ("app", &app)],
             )
         }
+        RosterChange::AppRemoved => {
+            let app = event
+                .app_name
+                .clone()
+                .unwrap_or_else(|| tr("state.roster.unnamed_app"));
+            tr_with(
+                "state.roster.removed",
+                &[("initiator", &initiator), ("targets", &app)],
+            )
+        }
+        RosterChange::MessagePinned => tr_with("state.roster.pinned", &[("initiator", &initiator)]),
+        RosterChange::MessageUnpinned => {
+            tr_with("state.roster.unpinned", &[("initiator", &initiator)])
+        }
+        RosterChange::PictureChanged => {
+            tr_with("state.roster.picture_changed", &[("initiator", &initiator)])
+        }
+        RosterChange::RetentionDeleted => tr("state.roster.retention_deleted"),
+        RosterChange::EarlierHidden => tr("state.roster.earlier_hidden"),
         RosterChange::Added => {
             let args = [
                 ("initiator", initiator.as_str()),

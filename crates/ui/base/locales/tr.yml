@@ -2956,6 +2956,11 @@ state:
     meeting_named: "%{initiator} toplantıyı %{topic} olarak adlandırdı."
     unnamed_app: bir uygulama
     app_added: "%{initiator}, %{app} adlı kişiyi sohbete ekledi."
+    unpinned: "%{initiator} bir iletinin sabitlemesini kaldırdı."
+    pinned: "%{initiator} bir ileti sabitledi."
+    picture_changed: "%{initiator} grup profil resmini değiştirdi."
+    retention_deleted: "Kuruluşunuzun saklama ilkesi nedeniyle eski mesajlar silindi."
+    earlier_hidden: "Sohbete katılmadan önce gönderilen iletileri göremezsiniz."
     added: "%{initiator}, %{targets} adlı kişiyi sohbete ekledi."
     added_all_history: "%{initiator}, %{targets} kişisini sohbete ekledi ve tüm sohbet geçmişini paylaştı."
     added_history_day: "%{initiator}, %{targets} kişisini sohbete ekledi ve son bir günün sohbet geçmişini paylaştı."
