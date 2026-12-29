@@ -21,6 +21,7 @@ pub enum ChannelMenuItem {
     EditChannel,
     ManageChannel,
     CopyLink,
+    LeaveChannel,
     DeleteChannel,
 }
 
@@ -30,6 +31,7 @@ pub enum TeamMenuItem {
     Show,
     Hide,
     ManageTeam,
+    ManageTags,
     CopyLink,
     Leave,
 }
@@ -58,6 +60,7 @@ impl ChannelMenuItem {
             ChannelMenuItem::EditChannel => app_base::ui_locale::tr("state.channel.edit"),
             ChannelMenuItem::ManageChannel => app_base::ui_locale::tr("state.channel.manage"),
             ChannelMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
+            ChannelMenuItem::LeaveChannel => app_base::ui_locale::tr("state.channel.leave"),
             ChannelMenuItem::DeleteChannel => app_base::ui_locale::tr("state.channel.delete"),
         }
     }
@@ -70,6 +73,7 @@ impl TeamMenuItem {
             TeamMenuItem::Show => app_base::ui_locale::tr("state.channel.show"),
             TeamMenuItem::Hide => app_base::ui_locale::tr("state.channel.hide"),
             TeamMenuItem::ManageTeam => app_base::ui_locale::tr("state.channel.manage_team"),
+            TeamMenuItem::ManageTags => app_base::ui_locale::tr("state.channel.manage_tags"),
             TeamMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
             TeamMenuItem::Leave => app_base::ui_locale::tr("state.channel.leave_team"),
         }
@@ -104,6 +108,8 @@ pub struct ChannelMenuState {
     pub can_move: bool,
     pub shown: bool,
     pub admin: ChannelAdmin,
+    /// Only a private or shared channel has members of its own.
+    pub can_leave: bool,
 }
 
 impl ChannelMenuState {
@@ -144,11 +150,14 @@ pub fn channel_menu_entries(state: ChannelMenuState) -> Vec<MenuEntry<ChannelMen
         MenuEntry::Item(ChannelMenuItem::ManageChannel),
         MenuEntry::Item(ChannelMenuItem::CopyLink),
     ]);
+    if state.can_leave || state.admin.can_delete {
+        entries.push(MenuEntry::Separator);
+    }
+    if state.can_leave {
+        entries.push(MenuEntry::Item(ChannelMenuItem::LeaveChannel));
+    }
     if state.admin.can_delete {
-        entries.extend([
-            MenuEntry::Separator,
-            MenuEntry::Item(ChannelMenuItem::DeleteChannel),
-        ]);
+        entries.push(MenuEntry::Item(ChannelMenuItem::DeleteChannel));
     }
     entries
 }
@@ -158,6 +167,8 @@ pub struct TeamMenuState {
     pub hidden: bool,
     pub can_add_channel: bool,
     pub can_leave: bool,
+    /// The organization turned tags off.
+    pub tags_off: bool,
 }
 
 pub fn team_menu_entries(state: TeamMenuState) -> Vec<MenuEntry<TeamMenuItem>> {
@@ -173,8 +184,11 @@ pub fn team_menu_entries(state: TeamMenuState) -> Vec<MenuEntry<TeamMenuItem>> {
         }),
         MenuEntry::Separator,
         MenuEntry::Item(TeamMenuItem::ManageTeam),
-        MenuEntry::Item(TeamMenuItem::CopyLink),
     ]);
+    if !state.tags_off {
+        entries.push(MenuEntry::Item(TeamMenuItem::ManageTags));
+    }
+    entries.push(MenuEntry::Item(TeamMenuItem::CopyLink));
     if state.can_leave {
         entries.push(MenuEntry::Item(TeamMenuItem::Leave));
     }
@@ -262,6 +276,7 @@ impl AppState {
                 .find(|team| team.channels.iter().any(|channel| channel.id == channel_id))
                 .is_none_or(|team| channel_shown(team, channel_id)),
             admin: self.channel_admin(channel_id),
+            can_leave: self.channel_access(channel_id).can_leave,
         }
     }
 
@@ -501,13 +516,14 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let receiver = crate::runtime::spawn(call);
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let failed = match receiver.await {
                 Ok(Ok(())) => false,
                 Ok(Err(error)) => {
                     // The notice says only what failed; the reason goes to the diagnostics log.
-                    log::warn!("{failure}: {error}");
-                    crate::diagnostics::record(format!("channel action: {failure}: {error}"));
+                    log.record_debug(format!("{failure}: {error}"));
+                    log.record(format!("channel action: {failure}: {error}"));
                     true
                 }
                 Err(_) => true,
@@ -676,6 +692,7 @@ mod tests {
                 can_edit: true,
                 can_delete: true,
             },
+            can_leave: true,
         };
         assert_eq!(
             channel_labels(&channel_menu_entries(admin)),
@@ -688,6 +705,7 @@ mod tests {
                 "Manage channel",
                 "Copy link",
                 "-",
+                "Leave channel",
                 "Delete channel"
             ]
         );
@@ -698,7 +716,7 @@ mod tests {
         let shown = TeamMenuState::default();
         assert_eq!(
             labels(&team_menu_entries(shown), TeamMenuItem::label),
-            ["Hide", "-", "Manage team", "Copy link"]
+            ["Hide", "-", "Manage team", "Manage tags", "Copy link"]
         );
         let hidden = TeamMenuState {
             hidden: true,
@@ -706,7 +724,15 @@ mod tests {
         };
         assert_eq!(
             labels(&team_menu_entries(hidden), TeamMenuItem::label),
-            ["Show", "-", "Manage team", "Copy link"]
+            ["Show", "-", "Manage team", "Manage tags", "Copy link"]
+        );
+        let without_tags = TeamMenuState {
+            tags_off: true,
+            ..shown
+        };
+        assert_eq!(
+            labels(&team_menu_entries(without_tags), TeamMenuItem::label),
+            ["Hide", "-", "Manage team", "Copy link"]
         );
     }
 
@@ -718,7 +744,14 @@ mod tests {
         };
         assert_eq!(
             labels(&team_menu_entries(state), TeamMenuItem::label),
-            ["Add channel", "Hide", "-", "Manage team", "Copy link"]
+            [
+                "Add channel",
+                "Hide",
+                "-",
+                "Manage team",
+                "Manage tags",
+                "Copy link"
+            ]
         );
         let state = TeamMenuState {
             can_leave: true,
@@ -726,7 +759,14 @@ mod tests {
         };
         assert_eq!(
             labels(&team_menu_entries(state), TeamMenuItem::label),
-            ["Hide", "-", "Manage team", "Copy link", "Leave team"]
+            [
+                "Hide",
+                "-",
+                "Manage team",
+                "Manage tags",
+                "Copy link",
+                "Leave team"
+            ]
         );
     }
 

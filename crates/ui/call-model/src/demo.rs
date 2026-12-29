@@ -794,7 +794,8 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::LocalShare(None))
                 }
                 Some(CallCommand::SetShareSound(on)) => share_sound = on,
-                Some(CallCommand::SetHand(raised)) => {
+                Some(command @ (CallCommand::RaiseHand(_) | CallCommand::LowerOwnHand)) => {
+                    let raised = matches!(command, CallCommand::RaiseHand(_));
                     set_demo_hand(&mut roster, DEMO_OWN_MRI, raised);
                     control.send(CallUpdate::Roster(roster.clone()));
                 }
@@ -806,7 +807,7 @@ async fn speak_until_hangup(
                     roster.iter_mut().for_each(|entry| entry.hand = None);
                     control.send(CallUpdate::Roster(roster.clone()));
                 }
-                Some(CallCommand::SendReaction(reaction)) => {
+                Some(CallCommand::SendReaction(reaction, _)) => {
                     control.send(CallUpdate::Reaction { mri: DEMO_OWN_MRI.to_owned(), reaction });
                 }
                 Some(CallCommand::Admit { mri }) => {
@@ -893,7 +894,8 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::IncomingVideo(enabled));
                 }
                 Some(CallCommand::SetCameraEffects(_) | CallCommand::SetVideoQuality(_) | CallCommand::SetVideoWants(_) | CallCommand::SetShareMotion(_) | CallCommand::SetShareStandout(_)) => {}
-                Some(CallCommand::StartRecording { kind, .. }) => {
+                Some(CallCommand::StartRecording { kind, language, .. }) => {
+                    control.send(CallUpdate::SpokenLanguage(language));
                     recording_on = kind != RecordingKind::TranscriptOnly;
                     transcribing_on = true;
                     control.send(CallUpdate::Recording(recording_on));
@@ -906,7 +908,7 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::Recording(recording_on));
                     control.send(CallUpdate::Transcribing(transcribing_on));
                 }
-                Some(CallCommand::SetCaptionLanguage(_)) => {}
+                Some(CallCommand::SetCaptionLanguage(language)) => control.send(CallUpdate::SpokenLanguage(language)),
                 Some(CallCommand::ConsentToRecording) => control.send(CallUpdate::ConsentRequired(false)),
                 Some(command @ (CallCommand::Hold(_) | CallCommand::HoldForSwitch)) => {
                     let hold = command != CallCommand::Hold(false);

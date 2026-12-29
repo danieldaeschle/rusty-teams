@@ -44,7 +44,7 @@ Open these files first.
 | Adaptive cards | `crates/ui/cards/src/views/adaptive_card.rs` and `card_*.rs` |
 | Avatar, title bar, shortcuts | `crates/ui/widgets/src/views/` |
 | Demo data | Chats in `crates/ui/state/src/demo.rs`. Call scenes in `crates/ui/call-model/src/demo.rs` and `demo_scene.rs` |
-| Main window, start, quit, loaded orgs | `crates/app/src/views/shell.rs`, `main.rs`, `quit.rs`, `loaded_orgs.rs` |
+| Main window, start, quit, loaded orgs | `crates/app/src/views/shell.rs`, `main.rs`, `quit.rs`, `loaded_accounts.rs`, `loaded_orgs.rs` |
 | Settings | `crates/ui/settings/src/settings/` |
 | Notifications | `crates/ui/notify/src/notify/center.rs` |
 | Calendar | Views in `crates/ui/calendar/src/views/`, state in `crates/ui/calendar-state/src/`: grid `week.rs`, changes to events `events.rs`, accounts `accounts.rs`. Agenda and reminders in `crates/ui/state/src/call/calendar.rs` and `reminder.rs` |

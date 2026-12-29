@@ -162,7 +162,11 @@ async fn run(
         if started_or_dismissed || !still_open {
             return;
         }
-        app_base::diagnostics::record("task dialog: the page did not start in the main window");
+        state.read_with(cx, |state, _| {
+            state
+                .diagnostics
+                .record("task dialog: the page did not start in the main window")
+        });
     }
     // The separate window needs the sign-in host; without it the page opens in the browser.
     let Some(host) = host else {
@@ -414,9 +418,11 @@ async fn apply(
                 UrlDialogNext::Navigate { url, .. }
                     if !chatsvc::cards::task_url_allowed(&dialog.valid_domains, &url) =>
                 {
-                    app_base::diagnostics::record(
-                        "task dialog: refused a url outside the app's domains",
-                    );
+                    state.read_with(cx, |state, _| {
+                        state
+                            .diagnostics
+                            .record("task dialog: refused a url outside the app's domains")
+                    });
                     sink.close(state, cx);
                     return true;
                 }

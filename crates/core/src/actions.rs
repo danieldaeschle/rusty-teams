@@ -1037,6 +1037,37 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
+    /// Accepts a chat request. `person_id` is the other person of a 1:1 chat, `None` in a group.
+    pub async fn accept_chat(&self, chat_id: &str, person_id: Option<&str>) -> Result<()> {
+        match person_id {
+            Some(person_id) => self.remote.accept_chat_person(person_id).await?,
+            None => {
+                let own_user_id = self.my_user_id().await?;
+                self.remote.accept_group_chat(chat_id, &own_user_id).await?;
+            }
+        }
+        if let Some(mut chat) = self.store.chat(chat_id)? {
+            chat.request = Some(false);
+            self.store.upsert_chats(std::slice::from_ref(&chat))?;
+        }
+        let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
+    /// Blocks the person of a chat request; the chat leaves the list, as in Teams.
+    pub async fn block_chat_person(&self, chat_id: &str, person_id: &str) -> Result<()> {
+        self.remote.set_person_blocked(person_id, true).await?;
+        self.hide_chat(chat_id).await
+    }
+
+    pub async fn unblock_person(&self, user_id: &str) -> Result<()> {
+        self.remote.set_person_blocked(user_id, false).await
+    }
+
+    pub async fn blocked_people(&self) -> Result<Vec<String>> {
+        self.remote.blocked_people().await
+    }
+
     pub async fn leave_chat(&self, chat_id: &str) -> Result<()> {
         let user_id = self.my_user_id().await?;
         self.remote.remove_chat_member(chat_id, &user_id).await?;

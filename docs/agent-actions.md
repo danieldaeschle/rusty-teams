@@ -36,7 +36,7 @@ Delegate a message to a coding-agent CLI. Hover a message, click the robot butto
 | `{message_id}` | prompt, extra args | Teams message id |
 | `{session_id}` | all | New session id of the run |
 | `{agent}` | all | Agent id |
-| `{prompt}` | command | Rendered prompt as one argument. Without it the prompt goes to stdin |
+| `{prompt}` | command | Rendered prompt as one argument, which other users of the computer can read while the agent runs. Without it the prompt goes to stdin |
 | `{cwd}` | command, open session | Working dir of the action |
 
 ## Presets

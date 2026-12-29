@@ -38,7 +38,7 @@ use crate::rows::{
     Corners, Delivery, MessageRow, Receipt, ScheduledState, Series, Skeleton, bubble_corners,
 };
 use crate::sidebar_model::deleted_preview;
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ROW_PADDING};
 
 pub type RowAction = Option<Box<dyn Fn(&mut App)>>;
@@ -72,6 +72,7 @@ pub const BUBBLE_TAGS: [&str; 12] = [
     "message-bubble/10",
     "message-bubble/11",
 ];
+pub const BOT_NOTES_TAG: &str = "message-bot-notes";
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
 pub const SUBJECT_TAG: &str = "message-subject";
 /// Teams draws the title of a post in a bubble larger than its text.
@@ -137,7 +138,7 @@ pub struct RowActions {
     pub bot: Option<BotIdentity>,
     pub delivery: DeliveryActions,
     pub reply: RowAction,
-    pub open_context: Option<OpenMessageContext>,
+    pub open_context: Option<RightClickMenu>,
     pub right_press: RightPress,
     pub context_menu: Option<AnyElement>,
     pub hovered: Option<HoverChange>,
@@ -165,6 +166,12 @@ pub struct RowActions {
     pub appear: Option<Appear>,
     /// A line under the name of the author, above the bubble: "Replied in thread".
     pub under_author: Option<AnyElement>,
+}
+
+/// The menu of a right click. Without `always` it opens only on selected text, to copy it.
+pub struct RightClickMenu {
+    pub always: bool,
+    pub open: OpenMessageContext,
 }
 
 /// The message a right press landed on. Where right-click acts on the release (see `on_right_click`),
@@ -208,11 +215,23 @@ pub fn on_right_click<E: InteractiveElement>(
     element: E,
     key: &str,
     press: RightPress,
-    open_context: Option<OpenMessageContext>,
+    open_context: Option<RightClickMenu>,
     reply: RowAction,
 ) -> E {
     let (menu, act): (bool, OpenMessageContext) = match (open_context, reply) {
-        (Some(open_context), _) => (true, open_context),
+        (Some(menu), _) if menu.always => (true, menu.open),
+        (Some(menu), reply) => (
+            false,
+            Rc::new(move |position, window, cx| {
+                let selected =
+                    gpui_kit::base::TextSelection::selected_text_at(position, window, cx);
+                if selected.is_some_and(|text| !text.trim().is_empty()) {
+                    (menu.open)(position, window, cx);
+                } else if let Some(reply) = &reply {
+                    reply(cx);
+                }
+            }),
+        ),
         (None, Some(reply)) => (false, Rc::new(move |_, _, cx| reply(cx))),
         (None, None) => return element,
     };
@@ -460,11 +479,13 @@ fn bubble(
     let scheduled = matches!(row.delivery, Delivery::Scheduled(_));
     element = element
         .when(!scheduled && jumbo.is_none(), |bubble| {
-            bubble.bg(if own && !failed {
-                theme::bubble_own()
-            } else {
-                theme::bubble_other()
-            })
+            bubble
+                .bg(if own && !failed {
+                    theme::bubble_own()
+                } else {
+                    theme::bubble_other()
+                })
+                .contrast_outline()
         })
         .when(failed, |bubble| {
             bubble.border_1().border_color(theme::red())
@@ -488,6 +509,11 @@ fn bubble(
     let saved = extras.saved;
     let reminder = extras.reminder.as_ref();
     let mut content = v_flex().gap(px(6.));
+    content = content.children(
+        row.bot_notes
+            .as_ref()
+            .and_then(|notes| bot_notes_line(&row.key, notes)),
+    );
     content = content.children(importance_header(row.importance, extras.compact));
     content = content.children(
         row.banner
@@ -691,6 +717,49 @@ fn agent_chip(run: Option<AgentRun>) -> Option<Div> {
             .py(px(2.))
             .child(run_chip(&run, theme::row_hover()))
     })
+}
+
+/// Above the text: only you see it, AI wrote it, how sensitive it is.
+pub(super) fn bot_notes_line(key: &str, notes: &teams_core::BotNotes) -> Option<Div> {
+    if !notes.ai && !notes.only_me && notes.sensitivity.is_none() {
+        return None;
+    }
+    let label = |name: &str, text: String, hint: Option<String>| {
+        div()
+            .id(ElementId::Name(format!("{key}-{name}").into()))
+            .px(px(6.))
+            .rounded(px(4.))
+            .bg(theme::row_hover())
+            .child(text)
+            .when_some(hint, |label, hint| {
+                label.tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                })
+            })
+    };
+    Some(
+        h_flex()
+            .debug_selector(|| BOT_NOTES_TAG.into())
+            .flex_wrap()
+            .gap(px(6.))
+            .text_size(theme::text_caption())
+            .text_color(theme::text_muted())
+            .when(notes.only_me, |line| line.child(tr("message_row.only_you")))
+            .when(notes.ai, |line| {
+                line.child(label(
+                    "ai",
+                    tr("composer.rewrite.ai_generated"),
+                    Some(tr("composer.rewrite.disclaimer")),
+                ))
+            })
+            .children(notes.sensitivity.as_ref().map(|sensitivity| {
+                label(
+                    "sensitivity",
+                    sensitivity.title.clone(),
+                    sensitivity.description.clone(),
+                )
+            })),
+    )
 }
 
 /// Teams: bold "Important!" / "Urgent!" in capitals above the message text.
@@ -1452,6 +1521,7 @@ mod density_tests {
             receipt: Receipt::Hidden,
             receipt_label: None,
             forwarded: false,
+            bot_notes: None,
             translation: None,
             call: None,
         };

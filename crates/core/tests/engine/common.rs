@@ -480,7 +480,10 @@ impl Remote for Handle {
             return Err(graph::Error::Session(session::Error::api(
                 status,
                 "https://graph.microsoft.com/v1.0/me/joinedTeams",
-                json!({"error": {"message": "Forbidden"}}),
+                json!({"error": {"message": match status {
+                    401 => r#"Unauthorized: Additional claims required {"access_token":{"capolids":{"essential":true}}}"#,
+                    _ => "Forbidden",
+                }}}),
             ))
             .into());
         }

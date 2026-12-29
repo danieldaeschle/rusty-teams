@@ -1,5 +1,5 @@
 use gpui_kit::*;
-use store::TeamRights;
+use store::{ChannelAccess, TeamRights};
 use teams_core::{ChannelPrivacy, LeaveTeamOutcome, MAX_CHANNEL_NAME_LENGTH};
 
 use crate::app_state::{AppState, Selection};
@@ -337,6 +337,47 @@ impl AppState {
                     state.select(Selection::Channel(general_id), cx);
                 }
                 state.raise_notice(channel_deleted_notice(&channel_name), None, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn channel_access(&self, channel_id: &str) -> ChannelAccess {
+        (self.sidebar.teams.iter())
+            .find(|team| team.channels.iter().any(|channel| channel.id == channel_id))
+            .map(|team| team.channel_access(channel_id))
+            .unwrap_or_default()
+    }
+
+    pub fn leave_channel(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let channel_name = self.channel_name(channel_id).unwrap_or_default();
+        let channel_id = channel_id.to_owned();
+        let Some(engine) = engine else {
+            let _ = self.store.remove_channel(&channel_id);
+            self.after_leaving(cx);
+            return;
+        };
+        let receiver =
+            crate::runtime::spawn(async move { engine.leave_channel(&channel_id).await });
+        cx.spawn(async move |this, cx| {
+            let answer = receiver.await.ok().and_then(Result::ok);
+            this.update(cx, |state, cx| match answer {
+                Some(LeaveTeamOutcome::Left) => state.after_leaving(cx),
+                Some(LeaveTeamOutcome::LastOwner) => {
+                    let notice = app_base::ui_locale::tr_with(
+                        "state.team_admin.leave_channel_last_owner",
+                        &[("channel", &channel_name)],
+                    );
+                    state.raise_notice(notice, None, cx);
+                }
+                None => {
+                    let notice = app_base::ui_locale::tr("state.team_admin.leave_channel_failed");
+                    state.raise_notice(notice, None, cx);
+                }
             })
             .ok();
         })

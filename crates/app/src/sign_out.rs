@@ -126,9 +126,13 @@ fn confirm_with(
         state.update(cx, |state, cx| state.raise_notice(tr(key), None, cx));
         return;
     }
-    let state = crate::loaded_orgs::call_or_shown(cx).unwrap_or_else(|| state.clone());
+    let state = crate::loaded_accounts::call_or_shown(cx).unwrap_or_else(|| state.clone());
     let app = [("app", app_base::APP_NAME)];
-    let mut description = tr_with("sign_out.body", &app);
+    let mut description = format!(
+        "{}\n\n{}",
+        tr_with("sign_out.body", &app),
+        tr("sign_out.stays")
+    );
     if let Some(change) = &change {
         let accounts = [
             ("signed_in", change.signed_in.as_str()),
@@ -536,7 +540,7 @@ fn remove_work_files(
     let listed = profiles_gone()
         .and_then(|()| work_paths(data_dir))
         .and_then(|paths| {
-            remove_calendar_credentials(&paths);
+            remove_saved_credentials(&paths);
             // Listed again: opening a cache may have left its journal files.
             work_paths(data_dir)
         });
@@ -665,7 +669,7 @@ fn remove_account(account: &Account, data_dir: &Path) -> RemovalOutcome {
         data_dir,
         AccountContext::path(account),
         REMOVE_WAIT,
-        remove_calendar_credentials,
+        remove_saved_credentials,
     )
 }
 
@@ -691,7 +695,7 @@ fn remove_account(account: &Account, data_dir: &Path) -> RemovalOutcome {
     let mut others: Vec<PathBuf> = AccountContext::path(account).into_iter().collect();
     others.extend(browser_profiles(account, BOTH_CONTEXTS));
     others.retain(|path| !held_profiles.iter().any(|(held, _)| held == path));
-    let files = remove_account_files(data_dir, others, REMOVE_WAIT, remove_calendar_credentials);
+    let files = remove_account_files(data_dir, others, REMOVE_WAIT, remove_saved_credentials);
     let mut errors = Vec::new();
     let mut remaining = Vec::new();
     for (path, error) in held_profiles {
@@ -854,7 +858,7 @@ fn remove_remaining(paths: &[PathBuf]) -> RemovalOutcome {
         .cloned()
         .collect();
     // Credentials only when a cache path is still listed.
-    remove_calendar_credentials(&targets);
+    remove_saved_credentials(&targets);
     let mut errors = Vec::new();
     let mut remaining = Vec::new();
     for (path, error) in held {
@@ -925,9 +929,9 @@ fn cache_suffix(name: &str) -> Option<&str> {
     .then_some(suffix)
 }
 
-/// Calendar credentials sit in the OS keyring, outside the files, for every org.
-fn remove_calendar_credentials(targets: &[PathBuf]) {
-    let accounts: Vec<store::CalendarAccounts> = targets
+/// Calendar credentials and the keys of AI providers sit in the OS keyring, outside the files.
+fn remove_saved_credentials(targets: &[PathBuf]) {
+    let stores: Vec<store::Store> = targets
         .iter()
         .filter(|path| {
             path.file_name()
@@ -936,14 +940,34 @@ fn remove_calendar_credentials(targets: &[PathBuf]) {
                 == Some("")
         })
         .filter_map(|path| store::Store::open(path).ok())
-        .filter_map(|store| store.meta(store::CALENDAR_ACCOUNTS_KEY).ok().flatten())
+        .collect();
+    let saved = |key| {
+        stores
+            .iter()
+            .filter_map(move |store| store.meta(key).ok().flatten())
+    };
+    let accounts: Vec<_> = saved(store::CALENDAR_ACCOUNTS_KEY)
         .filter_map(|json| store::CalendarAccounts::from_json(&json).ok())
         .collect();
-    if accounts.is_empty() {
+    let agent_keys: Vec<_> = saved(agents::SETTINGS_KEY)
+        .filter_map(|json| agents::AgentSettings::from_json(&json).ok())
+        .flat_map(|settings| settings.agents)
+        .map(|agent| agent.key_id)
+        .filter(|key_id| !key_id.is_empty())
+        .collect();
+    drop(stores);
+    if accounts.is_empty() && agent_keys.is_empty() {
         return;
     }
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        for key_id in agent_keys {
+            if let Err(error) = app_agents_state::agents::provider_keys::delete(&key_id) {
+                app_base::diagnostics::record(format!(
+                    "sign-out: key of an AI provider not removed: {error}"
+                ));
+            }
+        }
         for accounts in accounts {
             for account in accounts.caldav_accounts {
                 if let Err(error) = crate::caldav_credentials::delete_password(&account.id) {

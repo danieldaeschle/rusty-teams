@@ -14,6 +14,7 @@ use crate::app_state::Selection;
 use crate::chat_settings_actions::ChannelPostOrder;
 use crate::sidebar_model::{ChannelKind, channel_kind_of};
 
+use super::channel_lock::lock_notice;
 use super::{ConversationView, ViewMode};
 use crate::i18n::tr;
 use crate::notice::short_error;
@@ -107,8 +108,10 @@ impl ConversationView {
 
     pub(super) fn open_new_post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mark_new_post_open(cx);
-        self.composer
-            .update(cx, |composer, cx| composer.focus(window, cx));
+        self.composer.update(cx, |composer, cx| {
+            composer.sync_subject_placeholder(window, cx);
+            composer.focus(window, cx)
+        });
     }
 
     pub(super) fn open_new_announcement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -205,6 +208,9 @@ impl ConversationView {
         let subject = subject.unwrap_or_default().to_owned();
         self.subject
             .update(cx, |input, cx| input.set_value(subject, window, cx));
+        self.composer.update(cx, |composer, cx| {
+            composer.sync_subject_placeholder(window, cx)
+        });
     }
 
     pub(super) fn has_subject(&self, cx: &App) -> bool {
@@ -398,7 +404,7 @@ impl ConversationView {
         }
     }
 
-    fn remeasure_post(&mut self, root_id: String, cx: &mut Context<Self>) {
+    pub(super) fn remeasure_post(&mut self, root_id: String, cx: &mut Context<Self>) {
         let index = self
             .rows
             .borrow()
@@ -487,7 +493,17 @@ impl ConversationView {
                     .w_full()
                     .flex_none()
                     .children(proposal_card)
-                    .child(div().w_full().pt(px(12.)).child(self.composer.clone()))
+                    .child(div().w_full().pt(px(12.)).child(self.composer_or_lock(cx)))
+                    .into_any_element(),
+            );
+        }
+        if let Some(lock) = self.write_lock(cx) {
+            return Some(
+                v_flex()
+                    .w_full()
+                    .flex_none()
+                    .children(proposal_card)
+                    .child(div().px(px(20.)).py(px(12.)).child(lock_notice(lock)))
                     .into_any_element(),
             );
         }
@@ -553,6 +569,9 @@ impl ConversationView {
     }
 
     pub(super) fn on_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.escape_access_panel(window, cx) {
+            return true;
+        }
         if self.close_new_folder(cx) {
             return true;
         }

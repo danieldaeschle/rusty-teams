@@ -89,6 +89,8 @@ pub const COMPACT_HEADER_WIDTH: f32 = 960.;
 const SECONDARY_LABELS_WIDTH: f32 = 1080.;
 const PRIMARY_LABELS_WIDTH: f32 = 780.;
 const FILTER_LABEL_WIDTH: f32 = 140.;
+/// The date these widths have room for, such as "December 2026".
+const USUAL_TITLE_WIDTH: f32 = 110.;
 
 pub fn bind_keys(cx: &mut App) {
     bind_scopes(cx, &[Scope::Calendar]);
@@ -103,10 +105,12 @@ pub struct HeaderLabels {
     pub secondary: bool,
 }
 
-pub fn header_labels(header_width: f32) -> HeaderLabels {
+/// `title_width` is the width of the date in the header.
+pub fn header_labels(header_width: f32, title_width: f32) -> HeaderLabels {
+    let width = header_width - (title_width - USUAL_TITLE_WIDTH).max(0.);
     HeaderLabels {
-        primary: header_width >= PRIMARY_LABELS_WIDTH,
-        secondary: header_width >= SECONDARY_LABELS_WIDTH,
+        primary: width >= PRIMARY_LABELS_WIDTH,
+        secondary: width >= SECONDARY_LABELS_WIDTH,
     }
 }
 const BUSY_FILL_OPACITY: f32 = 0.28;
@@ -114,6 +118,8 @@ const FREE_FILL_OPACITY: f32 = 0.12;
 const STATUS_BAR_WIDTH: f32 = 4.;
 const HATCH_STRIPE: f32 = 1.5;
 const HATCH_GAP: f32 = 2.5;
+/// The Join button gives way when the title would get less.
+const TITLE_ROOM: f32 = 80.;
 const SMALL_TITLE_HEIGHT: f32 = 20.;
 const TODAY_MARK_HEIGHT: f32 = 3.;
 const NOW_DOT_SIZE: f32 = 8.;
@@ -1036,18 +1042,24 @@ impl CalendarView {
                         forward.update(cx, |state, cx| state.shift_calendar_week(1, cx))
                     }),
             )
-            .child(h_flex().flex_1().min_w_0().child(date_picker_button(
-                &self.calendar,
-                span.title(start, layout),
-                dates.to_vec(),
-                layout.first_day,
-                if span == CalendarSpan::Month {
-                    month_shown(start)
-                } else {
-                    start
-                },
-                self.calendar.read(cx).calendar_prefs.show_week_numbers,
-            )))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(date_picker_button(
+                        &self.calendar,
+                        span.title(start, layout),
+                        dates.to_vec(),
+                        layout.first_day,
+                        if span == CalendarSpan::Month {
+                            month_shown(start)
+                        } else {
+                            start
+                        },
+                        self.calendar.read(cx).calendar_prefs.show_week_numbers,
+                    )),
+            )
             .children(merged.map(|merged| {
                 Button::new("calendar-merge")
                     .debug_selector(|| CALENDAR_MERGE_TAG.into())
@@ -1657,9 +1669,14 @@ impl CalendarView {
         // Title and organizer flow as one text; tall blocks wrap it over more lines.
         let lines = (((height - pad_y * 2.) / title_line).floor() as usize).clamp(1, 8);
         let look = event_look(event);
-        // Join on the block whenever a Teams link exists (same as detail dialog).
+        let in_meeting = (event.thread_id.as_deref())
+            .is_some_and(|thread_id| self.state.read(cx).is_in_meeting_of(thread_id));
         // Skip on tiny blocks — the button would crush the title.
-        let can_join = !compact && event.online && !event.cancelled && event.join_url.is_some();
+        let can_join = !compact
+            && event.online
+            && !event.cancelled
+            && event.join_url.is_some()
+            && (join_time_is_now(event, Utc::now()) || in_meeting);
         let open_state = self.calendar.clone();
         let open_event = event.clone();
         let (menu_state, menu_event) = (self.calendar.clone(), event.clone());
@@ -1713,59 +1730,73 @@ impl CalendarView {
                     .cursor_pointer()
                     .children(status_bar(look, color))
                     .child(
-                        div()
+                        // What does not fit beside the title goes to a second row, out of sight.
+                        h_flex()
                             .flex_1()
                             .min_w_0()
-                            .pl(px(5.))
-                            .pr(px(4.))
                             .h_full()
-                            .py(px(pad_y))
+                            .flex_wrap()
+                            .items_start()
                             .overflow_hidden()
-                            .text_size(px(title_size))
-                            .line_height(px(title_line))
-                            .text_color(detail_color)
-                            .line_clamp(lines)
-                            .text_ellipsis()
-                            .child(title_and_organizer(event, title_color)),
-                    )
-                    .when(event.series, |block| {
-                        block.child(div().flex_none().pt(px(pad_y + 1.)).pr(px(4.)).child(icon(
-                            IconName::Repeat,
-                            12.,
-                            detail_color,
-                        )))
-                    })
-                    .when(can_join, |block| {
-                        block.child(
-                            div()
-                                .flex_none()
-                                .pr(px(4.))
-                                .pt(px(3.))
-                                // A press on Join does not pick the meeting up.
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(
-                                    Button::new(SharedString::from(format!(
-                                        "calendar-join-{}-{}",
-                                        event.object_id, day
-                                    )))
-                                    .xsmall()
-                                    .primary()
-                                    .label(tr("common.join"))
-                                    .on_click(
-                                        move |_, _, cx| {
-                                            cx.stop_propagation();
-                                            join_state.update(cx, |state, cx| {
-                                                state.join_calendar_meeting(
-                                                    join_url.as_deref(),
-                                                    &subject,
-                                                    cx,
-                                                )
-                                            });
-                                        },
-                                    ),
-                                ),
-                        )
-                    }),
+                            .child(
+                                div()
+                                    .flex_grow(1.)
+                                    .flex_shrink(1.)
+                                    .flex_basis(px(TITLE_ROOM))
+                                    .min_w_0()
+                                    .pl(px(5.))
+                                    .pr(px(4.))
+                                    .h_full()
+                                    .py(px(pad_y))
+                                    .overflow_hidden()
+                                    .text_size(px(title_size))
+                                    .line_height(px(title_line))
+                                    .text_color(detail_color)
+                                    .line_clamp(lines)
+                                    .text_ellipsis()
+                                    .child(title_and_organizer(event, title_color)),
+                            )
+                            .when(event.series, |block| {
+                                block.child(
+                                    div().flex_none().pt(px(pad_y + 1.)).pr(px(4.)).child(icon(
+                                        IconName::Repeat,
+                                        12.,
+                                        detail_color,
+                                    )),
+                                )
+                            })
+                            .when(can_join, |block| {
+                                block.child(
+                                    div()
+                                        .flex_none()
+                                        .pr(px(4.))
+                                        .pt(px(3.))
+                                        // A press on Join does not pick the meeting up.
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .child(
+                                            Button::new(SharedString::from(format!(
+                                                "calendar-join-{}-{}",
+                                                event.object_id, day
+                                            )))
+                                            .xsmall()
+                                            .primary()
+                                            .label(tr("common.join"))
+                                            .on_click(move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                join_state.update(cx, |state, cx| {
+                                                    state.join_calendar_meeting(
+                                                        join_url.as_deref(),
+                                                        &subject,
+                                                        cx,
+                                                    )
+                                                });
+                                            }),
+                                        ),
+                                )
+                            }),
+                    ),
             )
             .when(movable, |block| {
                 block.child(
@@ -3053,7 +3084,14 @@ impl Render for CalendarView {
             } else {
                 0.
             };
-        let labels = header_labels(header_width);
+        let title_width = {
+            let title = span.title(start, &layout);
+            let run = window.text_style().to_run(title.len());
+            let line =
+                (window.text_system()).shape_line(title.into(), theme::text_label(), &[run], None);
+            f32::from(line.width)
+        };
+        let labels = header_labels(header_width, title_width);
         // Fewer or wider calendars shorten the sideways scroll only after this frame is laid
         // out. The hour labels were placed for the old offset, so draw them again.
         let drawn_offset = self.panel_offset();
@@ -3233,6 +3271,11 @@ impl Render for CalendarView {
     }
 }
 
+/// As in Teams from 5 minutes before the start until the end.
+fn join_time_is_now(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
+    event.start - chrono::Duration::minutes(5) < now && now < event.end
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -3373,8 +3416,8 @@ mod tests {
     fn a_long_filter_name_stays_inside_the_header(cx: &mut TestAppContext) {
         let (window, view) = open_calendar(cx);
         let mut visual = VisualTestContext::from_window(window, cx);
-        // About the narrowest header that still writes the filter's name.
-        visual.simulate_resize(size(px(1100.), px(640.)));
+        // Still writes the filter's name in a week with a long date, such as two months and years.
+        visual.simulate_resize(size(px(1400.), px(640.)));
         visual.run_until_parked();
         let unnamed = visual.debug_bounds(CALENDAR_FILTER_TAG).unwrap();
         let name = "A category with a very long name ".repeat(4);
@@ -3853,11 +3896,13 @@ mod tests {
 
     #[test]
     fn header_buttons_drop_their_text_as_the_header_narrows() {
-        let wide = header_labels(1300.);
+        let wide = header_labels(1300., 100.);
         assert!(wide.primary && wide.secondary);
-        let middle = header_labels(900.);
+        let middle = header_labels(900., 100.);
         assert!(middle.primary && !middle.secondary);
-        let narrow = header_labels(600.);
+        let long_date = header_labels(800., 260.);
+        assert!(!long_date.primary && header_labels(800., 100.).primary);
+        let narrow = header_labels(600., 100.);
         assert!(!narrow.primary && !narrow.secondary);
     }
 

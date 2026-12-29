@@ -121,7 +121,7 @@ pub use breakout::BreakoutMove;
 pub use breakout_rooms::{BreakoutRoom, MeetingRooms, RoomPerson, RoomSettings, RoomsRequest};
 pub use call::{AcceptMode, CallOptions, CallReport, CallSpec, Click, PreparedCall, run_test_call};
 pub use camera::{CameraCaptureStats, CameraDevice, camera_entries};
-pub use captions::{CaptionEntry, CaptionState, SPOKEN_LANGUAGES};
+pub use captions::{CaptionEntry, CaptionState, SPOKEN_LANGUAGES, spoken_language};
 pub use control::{
     CallCommand, CallControl, CallHandle, CallUpdate, MicStatus, Progress, call_channel,
 };

@@ -30,7 +30,7 @@ async fn main() {
         expected_user: None,
         login_hint: std::sync::Arc::new(|| None),
         window_title: "Rusty Teams probe - Sign in".into(),
-        log: |line| println!("{line}"),
+        log: std::sync::Arc::new(|line| println!("{line}")),
         apps: &session::App::ALL,
         runtime: tokio::runtime::Handle::current(),
     });

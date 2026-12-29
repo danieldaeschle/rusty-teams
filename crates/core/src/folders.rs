@@ -104,10 +104,13 @@ pub enum FolderChange {
     },
 }
 
+/// The teams, and of the chats in the same answer whether Teams forbids copying out of them.
+pub type TeamLayoutAnswer = (Vec<TeamLayoutRecord>, Vec<(String, bool)>);
+
 pub trait FolderSource: Send + Sync {
     fn folders(&self) -> BoxFuture<'_, Result<Vec<ChatFolder>>>;
     fn pinned_channels(&self) -> BoxFuture<'_, Result<Vec<String>>>;
-    fn team_layout(&self) -> BoxFuture<'_, Result<Vec<TeamLayoutRecord>>>;
+    fn team_layout(&self) -> BoxFuture<'_, Result<TeamLayoutAnswer>>;
     /// Teams and channels as Teams lists them, for when Graph refuses `/me/joinedTeams`.
     fn team_listing(&self) -> BoxFuture<'_, Result<Vec<chatsvc::ListedTeam>>> {
         Box::pin(async { Err(Error::Unsupported("team listing")) })
@@ -201,6 +204,14 @@ pub trait FolderSource: Send + Sync {
         _mailbox: Mailbox<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(Error::Unsupported("channel deletion without chatsvc")) })
+    }
+    fn leave_channel<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _channel_id: &'a str,
+        _my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
+        Box::pin(async { Err(Error::Unsupported("leaving a channel without chatsvc")) })
     }
     fn leave_team<'a>(
         &'a self,
@@ -398,6 +409,20 @@ impl FolderSource for ChatsvcFolderSource {
         Box::pin(async move { Ok(self.team_admin.delete_channel(channel, mailbox).await?) })
     }
 
+    fn leave_channel<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        channel_id: &'a str,
+        my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .leave_channel(team_thread_id, channel_id, my_user_id)
+                .await?)
+        })
+    }
+
     fn leave_team<'a>(
         &'a self,
         team_thread_id: &'a str,
@@ -481,9 +506,9 @@ impl FolderSource for ChatsvcFolderSource {
         Box::pin(async { Ok(self.pins.team_listing().await?) })
     }
 
-    fn team_layout(&self) -> BoxFuture<'_, Result<Vec<TeamLayoutRecord>>> {
+    fn team_layout(&self) -> BoxFuture<'_, Result<TeamLayoutAnswer>> {
         Box::pin(async {
-            let layout = self.pins.team_layout().await?;
+            let (layout, copy_blocks) = self.pins.teams_and_copy_blocks().await?;
             *self.group_ids.lock().unwrap() = group_ids_by_thread(&layout);
             let unknown: Vec<String> = layout
                 .iter()
@@ -499,10 +524,11 @@ impl FolderSource for ChatsvcFolderSource {
                     .await
                     .unwrap_or_default()
             };
-            Ok(layout
+            let teams = layout
                 .into_iter()
                 .map(|team| layout_record(team, &fallback))
-                .collect())
+                .collect();
+            Ok((teams, copy_blocks))
         })
     }
 
@@ -773,9 +799,24 @@ fn layout_record(
                 substrate_group_id: channel.substrate_group_id,
                 threaded: channel.threaded,
                 external_members: channel.external_members,
+                access: access_record(channel.access),
                 tabs: channel.tabs.into_iter().map(tab_record).collect(),
             })
             .collect(),
+    }
+}
+
+fn access_record(access: chatsvc::ChannelAccess) -> store::ChannelAccess {
+    let lock = |lock| match lock {
+        chatsvc::ChannelLock::TeamArchived => store::ChannelLock::TeamArchived,
+        chatsvc::ChannelLock::ChannelArchived => store::ChannelLock::ChannelArchived,
+        chatsvc::ChannelLock::Muted => store::ChannelLock::Muted,
+        chatsvc::ChannelLock::Moderated => store::ChannelLock::Moderated,
+    };
+    store::ChannelAccess {
+        can_leave: access.can_leave,
+        post_lock: access.post_lock.map(lock),
+        reply_lock: access.reply_lock.map(lock),
     }
 }
 
@@ -1091,7 +1132,7 @@ impl<R: Remote> SyncEngine<R> {
     /// that change, so it is dropped, and the next refresh reads again.
     async fn store_team_layout(&self, source: &Arc<dyn FolderSource>) -> Result<bool> {
         let mark = self.layout_writes.mark();
-        let mut layout = source.team_layout().await?;
+        let (mut layout, copy_blocks) = source.team_layout().await?;
         let before = self.store.sidebar()?.teams;
         let order = match source.teams_order().await {
             Ok(order) => order,
@@ -1107,6 +1148,7 @@ impl<R: Remote> SyncEngine<R> {
         }
         self.store.replace_team_layout(&layout)?;
         crate::copy_restriction::save_blocked_channels(&self.store, &layout)?;
+        crate::copy_restriction::save_blocked_chats(&self.store, &copy_blocks)?;
         self.store.set_meta_time(META_TEAM_LAYOUT_AT, Utc::now())?;
         if self.store.sidebar()?.teams != before {
             let _ = self.events.send(CoreEvent::SidebarChanged);
@@ -1241,6 +1283,7 @@ mod tests {
             followed,
             threaded: false,
             external_members: false,
+            access: Default::default(),
         }
     }
 

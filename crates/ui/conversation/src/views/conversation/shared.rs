@@ -17,11 +17,17 @@ use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use state::download_actions::{folder_archive_error_message, try_folder_archive_permit};
 use state::folder_archive::{FolderArchiveError, PreparedFolderArchive};
 use store::ChannelTabRecord;
-use teams_core::{DriveEntry, DriveFolder, DriveItemVersion, ShareLinkScope, ShareLinkType};
+use teams_core::{
+    AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessOverviewError,
+    AccessPermission, AccessPrincipal, AccessPrincipalKind, AccessRole, DriveEntry, DriveFolder,
+    DriveItemVersion, LibraryAccessOverview, PermissionChange, PermissionMutationProof,
+    PermissionMutationRefusal, PermissionMutationResult, ShareLinkScope, ShareLinkType,
+};
 
 use super::ConversationView;
 use super::transfer_picker::{TransferKind, open_transfer_picker};
@@ -47,8 +53,9 @@ use crate::views::channel_tabs::{
     tab_action,
 };
 use crate::views::shared_tab::{
-    LibraryView, Listing, MessageItemAction, MessagesView, SharedCommand, SharedRun, SharedScope,
-    render_library, render_messages,
+    AccessActions, AccessOverviewView, AccessTab, LibraryView, Listing, MessageItemAction,
+    MessagesView, SharedCommand, SharedRun, SharedScope, access_unique_change_role,
+    render_access_overview, render_library, render_messages,
 };
 
 const LIBRARY_KEY: &str = "library";
@@ -63,6 +70,100 @@ struct BulkDeleteCancellation {
 impl Drop for BulkDeleteCancellation {
     fn drop(&mut self) {
         self.flag.store(true, Ordering::Release);
+    }
+}
+
+enum AccessPanelState {
+    Loading,
+    Changing,
+    Ready(LibraryAccessOverview),
+    Failed(String),
+}
+#[derive(Clone)]
+struct AccessConfirmation {
+    index: usize,
+    revision: u64,
+    change: PermissionChange,
+    // Both the panel and callbacks share this unique, one-shot ticket. Only
+    // the focus root assigned to this particular modal can consume it.
+    focus: Rc<std::cell::RefCell<Option<FocusHandle>>>,
+}
+impl AccessConfirmation {
+    fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.focus, &other.focus)
+            && self.index == other.index
+            && self.revision == other.revision
+            && self.change == other.change
+    }
+    fn owns_dialog(&self, window: &mut Window, cx: &mut App) -> bool {
+        window.has_active_dialog(cx)
+            && self
+                .focus
+                .borrow()
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window) || focus.contains_focused(window, cx))
+    }
+    fn invalidate(&self) {
+        self.focus.borrow_mut().take();
+    }
+}
+
+struct AccessPanel {
+    context: FolderArchiveContext,
+    cancelled: Arc<AtomicBool>,
+    session_guard: Option<teams_core::SessionEpochGuard>,
+    state: AccessPanelState,
+    revision: u64,
+    confirmation: Option<AccessConfirmation>,
+    demo_mutable: Option<usize>,
+    notice: Option<String>,
+    tab: AccessTab,
+    search: Entity<InputState>,
+    _search_subscription: Subscription,
+}
+impl Drop for AccessPanel {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+        // Keep the focus ticket in the actual dialog callback so the original
+        // modal can still be dismissed after a forced org/cover cancellation.
+    }
+}
+
+// Settlement belongs to the original foreground session, not to the
+// transient file panel. No file or recipient information is retained here.
+struct AccessSettlement {
+    account: store::account::Account,
+    store: Weak<store::Store>,
+    engine: Weak<Engine>,
+    org_epoch: usize,
+    guard: teams_core::SessionEpochGuard,
+}
+
+impl AccessSettlement {
+    fn is_current(&self, state: &crate::app_state::AppState) -> bool {
+        state.shown
+            && !state.mode.demo
+            && state.org_visibility_epoch() == self.org_epoch
+            && state.account == self.account
+            && self.store.ptr_eq(&Arc::downgrade(&state.store))
+            && state
+                .engine
+                .as_ref()
+                .is_some_and(|engine| self.engine.ptr_eq(&Arc::downgrade(engine)))
+            && self.guard.is_current()
+    }
+
+    fn publish_if_unhandled(
+        &self,
+        handled: bool,
+        result: PermissionMutationResult,
+        change: PermissionChange,
+        state: &mut crate::app_state::AppState,
+        cx: &mut Context<crate::app_state::AppState>,
+    ) {
+        if !handled && self.is_current(state) {
+            state.raise_notice(tr(access_mutation_key(result, change)), None, cx);
+        }
     }
 }
 
@@ -172,6 +273,7 @@ pub(super) struct SharedState {
     mutation_running: Option<u64>,
     bulk_delete_cancel: Option<BulkDeleteCancellation>,
     pending_folder_archive: Option<PendingFolderArchive>,
+    access_overview: Option<AccessPanel>,
     bulk_delete_progress: Option<(usize, usize)>,
     uploads_running: usize,
     creations_running: usize,
@@ -201,6 +303,7 @@ impl Default for SharedState {
             mutation_running: None,
             bulk_delete_cancel: None,
             pending_folder_archive: None,
+            access_overview: None,
             bulk_delete_progress: None,
             uploads_running: 0,
             creations_running: 0,
@@ -218,6 +321,7 @@ impl Default for SharedState {
 impl SharedState {
     fn invalidate_library_generation(&mut self) {
         self.pending_folder_archive = None;
+        self.access_overview = None;
         self.generation += 1;
     }
 
@@ -246,6 +350,7 @@ impl SharedState {
 
     pub(super) fn cancel_bulk_delete(&mut self) {
         self.bulk_delete_cancel = None;
+        self.access_overview = None;
         self.bulk_delete_progress = None;
     }
 
@@ -780,6 +885,9 @@ impl ConversationView {
         earlier: Option<&DriveItemVersion>,
         cx: &mut Context<Self>,
     ) {
+        if self.access_overview_active(cx) {
+            return;
+        }
         let Some(conversation_id) = self.conversation_id() else {
             return;
         };
@@ -854,6 +962,47 @@ impl ConversationView {
         });
         let state = self.app.read(cx);
         let downloads = &state.downloads;
+        if let Some(panel) = self
+            .shared
+            .access_overview
+            .as_ref()
+            .filter(|panel| self.access_panel_current(panel, cx))
+        {
+            let view = match &panel.state {
+                AccessPanelState::Loading | AccessPanelState::Changing => {
+                    AccessOverviewView::Loading
+                }
+                AccessPanelState::Ready(overview) => AccessOverviewView::Ready(overview),
+                AccessPanelState::Failed(message) => AccessOverviewView::Failed(message),
+            };
+            let view_entity = cx.weak_entity();
+            let panel_flag = panel.cancelled.clone();
+            let panel_run: SharedRun = Rc::new(move |command, window, cx| {
+                view_entity
+                    .update(cx, |this, cx| {
+                        this.run_access_panel(&panel_flag, command, window, cx)
+                    })
+                    .ok();
+            });
+            return render_access_overview(
+                &panel.context.entry,
+                panel.context.demo,
+                view,
+                panel.tab,
+                &panel.search,
+                panel.search.read(cx).value().as_ref(),
+                !panel.context.demo
+                    && access_sharepoint_url(&panel.context.entry.web_url).is_some(),
+                AccessActions {
+                    writable: self.access_mutation_ready(cx),
+                    changing: matches!(panel.state, AccessPanelState::Changing),
+                    demo_mutable: panel.demo_mutable,
+                    revision: panel.revision,
+                    notice: panel.notice.as_deref(),
+                },
+                &panel_run,
+            );
+        }
         match self.shared.scope {
             SharedScope::Library => {
                 let status = self
@@ -898,6 +1047,11 @@ impl ConversationView {
                                 .shared
                                 .selected_mutable_files(self.shared.generation)
                                 .is_some(),
+                        access_overview_available: state.mode.demo
+                            || state
+                                .engine
+                                .as_ref()
+                                .is_some_and(|engine| engine.can_attempt_access_overview()),
                         folder_archive_available: state.mode.demo
                             || state
                                 .engine
@@ -939,12 +1093,59 @@ impl ConversationView {
         }
     }
 
+    fn run_access_panel(
+        &mut self,
+        flag: &Arc<AtomicBool>,
+        command: SharedCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.shared.access_overview.as_ref().is_some_and(|panel| {
+            Arc::ptr_eq(flag, &panel.cancelled) && self.access_panel_current(panel, cx)
+        }) {
+            return;
+        }
+        match command {
+            SharedCommand::AccessChange(index, revision, change) => {
+                self.request_access_change(flag, index, revision, change, window, cx);
+            }
+            SharedCommand::CloseAccessOverview
+            | SharedCommand::AccessTab(_)
+            | SharedCommand::OpenAccessInSharePoint => {
+                if !window.has_active_dialog(cx) {
+                    self.run_shared(command, window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn run_shared(
         &mut self,
         command: SharedCommand,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(panel) = self.shared.access_overview.as_ref() {
+            if self.access_panel_current(panel, cx) {
+                // The access panel replaces the visible library row actions.
+                // A late command from a hidden menu must not act on the row.
+                if !matches!(
+                    command,
+                    SharedCommand::CloseAccessOverview
+                        | SharedCommand::AccessTab(_)
+                        | SharedCommand::OpenAccessInSharePoint
+                ) {
+                    return;
+                }
+            } else {
+                // render_shared already falls back to the library when the
+                // original context is stale; don't let its stored panel
+                // suppress commands from the now-visible library.
+                self.shared.access_overview = None;
+                cx.notify();
+            }
+        }
         let conversation_id = self.conversation_id().unwrap_or_default();
         match command {
             SharedCommand::Scope(scope) => {
@@ -1081,11 +1282,48 @@ impl ConversationView {
                 self.open_version_history(index, generation, window, cx);
             }
             SharedCommand::Share(index, generation) => {
-                self.open_share_dialog(index, generation, window, cx);
+                let _ = self.open_share_dialog(index, generation, window, cx);
             }
             SharedCommand::DownloadFolder(index, generation) => {
                 self.download_folder_archive(index, generation, cx);
             }
+            SharedCommand::AccessOverview(index, generation) => {
+                if !window.has_active_dialog(cx) {
+                    self.open_access_overview(index, generation, window, cx);
+                }
+            }
+            SharedCommand::CloseAccessOverview => {
+                if self.access_change_in_flight(cx) {
+                    return;
+                }
+                self.shared.access_overview = None;
+                window.focus(&self.focus_handle, cx);
+                cx.notify();
+            }
+            SharedCommand::AccessTab(tab) => {
+                if self.access_overview_active(cx) {
+                    if let Some(panel) = self.shared.access_overview.as_mut() {
+                        panel.tab = tab;
+                    }
+                    cx.notify();
+                }
+            }
+            SharedCommand::OpenAccessInSharePoint => {
+                if !self.access_change_in_flight(cx) && self.access_overview_active(cx) {
+                    if let Some(panel) = self
+                        .shared
+                        .access_overview
+                        .as_ref()
+                        .filter(|panel| !panel.context.demo)
+                    {
+                        if let Some(url) = access_sharepoint_url(&panel.context.entry.web_url) {
+                            app_base::open_link::open_url(cx, &url);
+                        }
+                    }
+                }
+            }
+            // Only the original panel-run closure admits a permission action.
+            SharedCommand::AccessChange(..) => {}
             SharedCommand::CopyLink(index, generation) => {
                 if let Some(entry) = self.library_entry(index, generation) {
                     cx.write_to_clipboard(ClipboardItem::new_string(entry.web_url));
@@ -1138,9 +1376,21 @@ impl ConversationView {
                 }
             }
             SharedCommand::Retry => self.load_library(cx),
-            SharedCommand::ToggleNewFolder => self.toggle_new_folder(window, cx),
-            SharedCommand::NewDocument(kind) => self.create_library_document(kind, window, cx),
-            SharedCommand::NewLink => self.ask_for_library_link(window, cx),
+            SharedCommand::ToggleNewFolder => {
+                if !window.has_active_dialog(cx) {
+                    self.toggle_new_folder(window, cx);
+                }
+            }
+            SharedCommand::NewDocument(kind) => {
+                if !window.has_active_dialog(cx) {
+                    self.create_library_document(kind, window, cx);
+                }
+            }
+            SharedCommand::NewLink => {
+                if !window.has_active_dialog(cx) {
+                    self.ask_for_library_link(window, cx);
+                }
+            }
             SharedCommand::UploadFiles => self.pick_upload(false, window, cx),
             SharedCommand::UploadFolder => self.pick_upload(true, window, cx),
             SharedCommand::OpenSharePoint => {
@@ -1217,6 +1467,614 @@ impl ConversationView {
                 self.jump_to_message(&conversation_id, &message_id, cx);
             }
         }
+    }
+
+    pub(super) fn access_overview_active(&self, cx: &App) -> bool {
+        self.shared
+            .access_overview
+            .as_ref()
+            .is_some_and(|panel| self.access_panel_current(panel, cx))
+    }
+
+    fn access_panel_current(&self, panel: &AccessPanel, cx: &App) -> bool {
+        !panel.cancelled.load(Ordering::Acquire)
+            && (panel.context.demo
+                || panel
+                    .session_guard
+                    .as_ref()
+                    .is_some_and(|guard| guard.is_current()))
+            && self.folder_archive_context_matches(&panel.context, cx)
+    }
+
+    fn open_access_overview(
+        &mut self,
+        index: usize,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A visible dialog needs its own explicit answer, including New Link.
+        if self.shared.upload_conflict_open || window.has_active_dialog(cx) {
+            return;
+        }
+        let Some(entry) = self.library_entry(index, generation) else {
+            return;
+        };
+        let Some(folder) = self.shared.path.as_ref().map(|p| p.current().clone()) else {
+            return;
+        };
+        let Some(conversation) = self.conversation_id() else {
+            return;
+        };
+        if entry.is_folder()
+            || entry.drive_id != folder.drive_id
+            || entry.id == folder.item_id
+            || entry.parent_item_id.as_deref() != Some(folder.item_id.as_str())
+        {
+            return;
+        }
+        let (demo, engine, epoch, shown) = {
+            let state = self.app.read(cx);
+            (
+                state.mode.demo,
+                state.engine.clone(),
+                state.org_visibility_epoch(),
+                state.shown,
+            )
+        };
+        if !shown || self.covered {
+            return;
+        }
+        if !demo
+            && !engine
+                .as_ref()
+                .is_some_and(|engine| engine.can_attempt_access_overview())
+        {
+            self.show_notice(&tr("shared_tab.access_unavailable"), cx);
+            return;
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if !self.app.update(cx, |state, _| {
+            state.register_org_leave_cancellation(epoch, &cancelled)
+        }) {
+            return;
+        }
+        let guard = if demo {
+            None
+        } else {
+            engine
+                .as_ref()
+                .and_then(|engine| engine.access_overview_guard())
+        };
+        if !demo && guard.is_none() {
+            return;
+        }
+        let context = FolderArchiveContext {
+            conversation,
+            folder,
+            entry,
+            index,
+            generation,
+            org_epoch: epoch,
+            demo,
+            engine: if demo {
+                None
+            } else {
+                engine.as_ref().map(Arc::downgrade)
+            },
+        };
+        let (parent, listed) = (context.folder.clone(), context.entry.clone());
+        // This replaces the visible library pane. Cancel only unconfirmed
+        // ZIP preparation/picker, not the AppState-owned confirmed download.
+        self.shared.pending_folder_archive = None;
+        let search = localized_input(|| tr("shared_tab.access_search"), window, cx);
+        let subscription = cx.subscribe_in(&search, window, |this, input, event, _, cx| {
+            if matches!(event, InputEvent::Change)
+                && this
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .is_some_and(|panel| panel.search.entity_id() == input.entity_id())
+            {
+                cx.notify();
+            }
+        });
+        self.shared.access_overview = Some(AccessPanel {
+            context,
+            revision: 0,
+            confirmation: None,
+            demo_mutable: demo.then_some(0),
+            notice: None,
+            tab: AccessTab::People,
+            search,
+            _search_subscription: subscription,
+            cancelled: cancelled.clone(),
+            session_guard: guard.clone(),
+            state: if demo {
+                AccessPanelState::Ready(demo_access_overview())
+            } else {
+                AccessPanelState::Loading
+            },
+        });
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+        if demo {
+            return;
+        }
+        let Some(engine) = engine else {
+            return;
+        };
+        let flag = cancelled.clone();
+        let Some(guard) = guard else {
+            return;
+        };
+        let receiver = runtime::spawn(async move {
+            if !guard.is_current() {
+                return Err(AccessOverviewError::Stopped);
+            }
+            engine
+                .library_access_overview(&parent, &listed, guard.expected_key(), &flag)
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver
+                .await
+                .unwrap_or(Err(AccessOverviewError::Unavailable));
+            this.update(cx, |this, cx| {
+                let same = this
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .is_some_and(|p| Arc::ptr_eq(&p.cancelled, &cancelled));
+                if !same {
+                    return;
+                }
+                let current = this
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .is_some_and(|p| this.access_panel_current(p, cx));
+                if !current {
+                    this.shared.access_overview = None;
+                    cx.notify();
+                    return;
+                }
+                if let Some(panel) = this.shared.access_overview.as_mut() {
+                    panel.state = match result {
+                        Ok(overview) => AccessPanelState::Ready(overview),
+                        Err(error) => {
+                            AccessPanelState::Failed(tr(access_overview_error_key(error)))
+                        }
+                    };
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn access_change_in_flight(&self, cx: &App) -> bool {
+        self.shared.access_overview.as_ref().is_some_and(|panel| {
+            self.access_panel_current(panel, cx)
+                && matches!(panel.state, AccessPanelState::Changing)
+        })
+    }
+
+    pub(super) fn escape_access_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.access_overview_active(cx) || window.has_active_dialog(cx) {
+            return false;
+        }
+        if self.access_change_in_flight(cx) {
+            return true;
+        }
+        if let Some(panel) = self.shared.access_overview.as_ref() {
+            let search = panel.search.clone();
+            if search.read(cx).focus_handle(cx).is_focused(window)
+                && search.update(cx, |input, cx| {
+                    input.marked_text_range(window, cx).is_some()
+                })
+            {
+                // Let the input cancel its marked composition; the bubble
+                // handler guards that Escape from the underlying folder edit.
+                return false;
+            }
+        }
+        self.run_shared(SharedCommand::CloseAccessOverview, window, cx);
+        true
+    }
+
+    fn access_mutation_ready(&self, cx: &App) -> bool {
+        !self.app.read(cx).mode.read_only
+            && self.shared.mutation_running.is_none()
+            && self.shared.uploads_running == 0
+            && self.shared.creations_running == 0
+            && !self.shared.upload_conflict_open
+            && self.access_overview_active(cx)
+            && self
+                .shared
+                .access_overview
+                .as_ref()
+                .is_some_and(|panel| matches!(panel.state, AccessPanelState::Ready(_)))
+    }
+
+    fn access_change_target(
+        &self,
+        flag: &Arc<AtomicBool>,
+        index: usize,
+        revision: u64,
+        change: PermissionChange,
+        cx: &App,
+    ) -> Option<(Option<PermissionMutationProof>, String, bool)> {
+        if !self.access_mutation_ready(cx) {
+            return None;
+        }
+        let panel = self.shared.access_overview.as_ref()?;
+        if !Arc::ptr_eq(flag, &panel.cancelled) || panel.revision != revision {
+            return None;
+        }
+        let AccessPanelState::Ready(overview) = &panel.state else {
+            return None;
+        };
+        let permission = overview.permissions.get(index)?;
+        let demo_mutable = panel.context.demo && panel.demo_mutable == Some(index);
+        let role = access_unique_change_role(overview, index, demo_mutable)?;
+        if (role == AccessRole::Read && change == PermissionChange::Read)
+            || (role == AccessRole::Write && change == PermissionChange::Write)
+        {
+            return None;
+        }
+        let proof = if panel.context.demo {
+            if !demo_mutable || permission.mutation.is_some() {
+                return None;
+            }
+            None
+        } else {
+            Some(permission.mutation.clone()?)
+        };
+        let is_self = proof.as_ref().is_some_and(|proof| proof.is_self());
+        let name = permission
+            .principals
+            .first()?
+            .display_name
+            .clone()
+            .unwrap_or_else(|| tr("common.unknown"));
+        Some((proof, name, is_self))
+    }
+
+    // A callback may close only its own focused modal. Consume its ticket once
+    // before closing, and return separately whether its panel/action is current.
+    fn consume_access_confirmation(
+        &mut self,
+        flag: &Arc<AtomicBool>,
+        ticket: &AccessConfirmation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (bool, bool) {
+        if !ticket.owns_dialog(window, cx) {
+            return (false, false);
+        }
+        let same = self.shared.access_overview.as_ref().is_some_and(|panel| {
+            Arc::ptr_eq(flag, &panel.cancelled)
+                && panel.revision == ticket.revision
+                && panel
+                    .confirmation
+                    .as_ref()
+                    .is_some_and(|active| active.same(ticket))
+        });
+        let allowed = same
+            && self
+                .access_change_target(flag, ticket.index, ticket.revision, ticket.change, cx)
+                .is_some();
+        ticket.invalidate();
+        if same {
+            self.shared.access_overview.as_mut().unwrap().confirmation = None;
+        }
+        (true, allowed)
+    }
+
+    fn request_access_change(
+        &mut self,
+        flag: &Arc<AtomicBool>,
+        index: usize,
+        revision: u64,
+        change: PermissionChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let Some((_, name, is_self)) = self.access_change_target(flag, index, revision, change, cx)
+        else {
+            return;
+        };
+        let panel = self.shared.access_overview.as_mut().unwrap();
+        if let Some(old) = panel.confirmation.take() {
+            old.invalidate();
+        }
+        if !access_requires_confirmation(change, is_self) {
+            self.start_access_change(flag, index, revision, change, false, cx);
+            return;
+        }
+        let ticket = AccessConfirmation {
+            index,
+            revision,
+            change,
+            focus: Rc::new(std::cell::RefCell::new(None)),
+        };
+        panel.confirmation = Some(ticket.clone());
+        let view = cx.weak_entity();
+        let flag = flag.clone();
+        let body = tr_with(
+            if is_self {
+                "shared_tab.access_confirm_self"
+            } else {
+                "shared_tab.access_confirm_remove"
+            },
+            &[("name", &name)],
+        );
+        let title = tr(if change == PermissionChange::Remove {
+            "shared_tab.access_remove_direct"
+        } else {
+            "shared_tab.access_overview"
+        });
+        let modal_ticket = ticket.clone();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (cancel_view, confirm_view, escape_view) =
+                (view.clone(), view.clone(), view.clone());
+            let (cancel_flag, confirm_flag, escape_flag) =
+                (flag.clone(), flag.clone(), flag.clone());
+            let (cancel_ticket, confirm_ticket, escape_ticket) = (
+                modal_ticket.clone(),
+                modal_ticket.clone(),
+                modal_ticket.clone(),
+            );
+            let cancel = Button::new("access-change-cancel")
+                .label(tr("common.cancel"))
+                .on_click(move |_, window, cx| {
+                    let close = cancel_view
+                        .update(cx, |view, cx| {
+                            view.consume_access_confirmation(
+                                &cancel_flag,
+                                &cancel_ticket,
+                                window,
+                                cx,
+                            )
+                            .0
+                        })
+                        .unwrap_or_else(|_| {
+                            let owns = cancel_ticket.owns_dialog(window, cx);
+                            if owns {
+                                cancel_ticket.invalidate();
+                            }
+                            owns
+                        });
+                    if close {
+                        window.close_dialog(cx);
+                    }
+                });
+            let confirm = Button::new("access-change-confirm")
+                .label(tr(if change == PermissionChange::Remove {
+                    "common.remove"
+                } else {
+                    "common.save"
+                }))
+                .when(change == PermissionChange::Remove, |button| button.danger())
+                .on_click(move |_, window, cx| {
+                    let (close, allowed) = confirm_view
+                        .update(cx, |view, cx| {
+                            view.consume_access_confirmation(
+                                &confirm_flag,
+                                &confirm_ticket,
+                                window,
+                                cx,
+                            )
+                        })
+                        .unwrap_or((false, false));
+                    if !close {
+                        return;
+                    }
+                    window.close_dialog(cx);
+                    if allowed {
+                        confirm_view
+                            .update(cx, |view, cx| {
+                                view.start_access_change(
+                                    &confirm_flag,
+                                    index,
+                                    revision,
+                                    change,
+                                    true,
+                                    cx,
+                                )
+                            })
+                            .ok();
+                    }
+                });
+            alert
+                .title(title.clone())
+                .description(body.clone())
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            div()
+                                .debug_selector(|| "access-change-cancel".into())
+                                .child(cancel),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "access-change-confirm".into())
+                                .child(confirm),
+                        ),
+                )
+                .on_ok(|_, _, _| false)
+                .on_cancel(move |_, window, cx| {
+                    escape_view
+                        .update(cx, |view, cx| {
+                            view.consume_access_confirmation(
+                                &escape_flag,
+                                &escape_ticket,
+                                window,
+                                cx,
+                            )
+                            .0
+                        })
+                        .unwrap_or_else(|_| {
+                            let owns = escape_ticket.owns_dialog(window, cx);
+                            if owns {
+                                escape_ticket.invalidate();
+                            }
+                            owns
+                        })
+                })
+        });
+        // WindowState gives this modal a fresh root FocusHandle synchronously.
+        // Never substitute a later handle: that may belong to another dialog.
+        *ticket.focus.borrow_mut() = window.focused(cx);
+    }
+
+    fn start_access_change(
+        &mut self,
+        flag: &Arc<AtomicBool>,
+        index: usize,
+        revision: u64,
+        change: PermissionChange,
+        confirmed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((proof, _, is_self)) =
+            self.access_change_target(flag, index, revision, change, cx)
+        else {
+            return;
+        };
+        if access_requires_confirmation(change, is_self) && !confirmed {
+            return;
+        }
+        let Some(panel) = self.shared.access_overview.as_mut() else {
+            return;
+        };
+        let Some(next_revision) = panel.revision.checked_add(1) else {
+            return;
+        };
+        panel.revision = next_revision;
+        panel.notice = None;
+        if panel.context.demo {
+            let AccessPanelState::Ready(overview) = &mut panel.state else {
+                return;
+            };
+            match change {
+                PermissionChange::Read => {
+                    overview.permissions[index].roles = vec![AccessRole::Read]
+                }
+                PermissionChange::Write => {
+                    overview.permissions[index].roles = vec![AccessRole::Write]
+                }
+                PermissionChange::Remove => {
+                    overview.permissions.remove(index);
+                    panel.demo_mutable = None;
+                }
+            }
+            panel.notice = Some(tr(access_applied_key(change)));
+            cx.notify();
+            return;
+        }
+        let (Some(proof), Some(engine), Some(guard)) = (
+            proof,
+            panel.context.engine.as_ref().and_then(Weak::upgrade),
+            panel.session_guard.clone(),
+        ) else {
+            return;
+        };
+        let parent = panel.context.folder.clone();
+        let listed = panel.context.entry.clone();
+        let flag = flag.clone();
+        let worker_flag = flag.clone();
+        let settlement = {
+            let state = self.app.read(cx);
+            AccessSettlement {
+                account: state.account.clone(),
+                store: Arc::downgrade(&state.store),
+                engine: Arc::downgrade(&engine),
+                org_epoch: panel.context.org_epoch,
+                guard: guard.clone(),
+            }
+        };
+        let app = self.app.downgrade();
+        panel.state = AccessPanelState::Changing;
+        cx.notify();
+        let receiver = runtime::spawn(async move {
+            let result = engine
+                .mutate_library_permission(
+                    &parent,
+                    &listed,
+                    guard.expected_key(),
+                    proof,
+                    change,
+                    is_self && confirmed,
+                    &worker_flag,
+                )
+                .await;
+            // Do not retry mutations. Only a fresh read may follow, and refusal
+            // or ambiguity disables every returned mutation capability.
+            let refreshed = if guard.is_current() && !worker_flag.load(Ordering::Acquire) {
+                engine
+                    .library_access_overview(&parent, &listed, guard.expected_key(), &worker_flag)
+                    .await
+            } else {
+                Err(AccessOverviewError::Stopped)
+            };
+            (result, refreshed)
+        });
+        cx.spawn(async move |this, cx| {
+            let (result, refreshed) = receiver.await.unwrap_or((
+                PermissionMutationResult::Unconfirmed,
+                Err(AccessOverviewError::Unavailable),
+            ));
+            let handled = this
+                .update(cx, |this, cx| {
+                    let current = this.shared.access_overview.as_ref().is_some_and(|panel| {
+                        Arc::ptr_eq(&panel.cancelled, &flag)
+                            && panel.revision == next_revision
+                            && this.access_panel_current(panel, cx)
+                    });
+                    if !current || !settlement.is_current(this.app.read(cx)) {
+                        return false;
+                    }
+                    let panel = this.shared.access_overview.as_mut().unwrap();
+                    let applied = matches!(result, PermissionMutationResult::Applied);
+                    panel.notice = Some(tr(access_mutation_key(result, change)));
+                    panel.state = match refreshed {
+                        Ok(mut overview) => {
+                            if !applied {
+                                for permission in &mut overview.permissions {
+                                    permission.mutation = None;
+                                }
+                            }
+                            AccessPanelState::Ready(overview)
+                        }
+                        Err(error) => {
+                            AccessPanelState::Failed(tr(access_overview_error_key(error)))
+                        }
+                    };
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+            // Navigation can cancel the panel or destroy its view entirely;
+            // it cannot turn an already dispatched write into a known refusal.
+            // Report the settled outcome only to its still-current owner.
+            if !handled {
+                app.update(cx, |state, cx| {
+                    settlement.publish_if_unhandled(handled, result, change, state, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     fn folder_archive_context_matches(&self, context: &FolderArchiveContext, cx: &App) -> bool {
@@ -1630,6 +2488,14 @@ impl ConversationView {
     }
 
     pub(super) fn shared_search_has_focus(&self, window: &Window, cx: &App) -> bool {
+        if let Some(panel) = self
+            .shared
+            .access_overview
+            .as_ref()
+            .filter(|panel| self.access_panel_current(panel, cx))
+        {
+            return panel.search.read(cx).focus_handle(cx).is_focused(window);
+        }
         self.shared_active()
             && self
                 .shared
@@ -1643,6 +2509,9 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.access_overview_active(cx) {
+            return self.escape_access_panel(window, cx);
+        }
         if !self.shared_active() {
             return false;
         }
@@ -1852,6 +2721,7 @@ impl ConversationView {
 
     fn create_folder(&mut self, cx: &mut Context<Self>) {
         if !self.shared.new_folder_open
+            || self.access_overview_active(cx)
             || self.app.read(cx).mode.read_only
             || self.pane != ChannelPane::Shared
             || self.shared.scope != SharedScope::Library
@@ -1919,7 +2789,8 @@ impl ConversationView {
     }
 
     fn library_mutation_allowed(&self, cx: &App) -> bool {
-        self.pane == ChannelPane::Shared
+        !self.access_overview_active(cx)
+            && self.pane == ChannelPane::Shared
             && self.shared.scope == SharedScope::Library
             && self.channel_id().is_some()
             && !self.app.read(cx).mode.read_only
@@ -1949,6 +2820,14 @@ impl ConversationView {
     }
 
     pub(super) fn cancel_bulk_delete_if_session_changed(&mut self, cx: &App) {
+        if self
+            .shared
+            .access_overview
+            .as_ref()
+            .is_some_and(|panel| !self.access_panel_current(panel, cx))
+        {
+            self.shared.access_overview = None;
+        }
         let Some(batch) = self.shared.bulk_delete_cancel.as_ref() else {
             return;
         };
@@ -2166,7 +3045,9 @@ impl ConversationView {
         // The dialog reads this view, which is being changed until this returns.
         let view = cx.entity();
         window.defer(cx, move |window, cx| {
-            open_transfer_picker(view, kind, source_folder, path, entries, window, cx);
+            if !view.read(cx).access_overview_active(cx) && !window.has_active_dialog(cx) {
+                open_transfer_picker(view, kind, source_folder, path, entries, window, cx);
+            }
         });
     }
 
@@ -2550,6 +3431,12 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A drop or a previously opened file picker can bypass the row
+        // command dispatcher. Never start a new upload behind this panel.
+        if self.access_overview_active(cx) {
+            self.show_notice(&tr("shared_tab.access_upload_blocked"), cx);
+            return;
+        }
         if self.shared.mutation_running.is_some() {
             self.app.update(cx, |state, cx| {
                 state.raise_notice(tr("shared_tab.change_running"), None, cx)
@@ -2886,6 +3773,20 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.access_overview_active(cx) {
+            // Access cannot open with a visible upload conflict. Any retained
+            // answer is stale, including Skip and its batch-wide consent.
+            self.shared.upload_conflict_open = false;
+            if self.app.read(cx).mode.read_only {
+                self.open_next_upload_conflict(window, cx);
+                return;
+            }
+            self.shared.access_overview = None;
+            self.shared.upload_conflict_open = true;
+            confirm_upload_conflict(cx.entity(), conflict, window, cx);
+            cx.notify();
+            return;
+        }
         if let Some(batch) = conflict.batch.filter(|_| for_all) {
             self.shared.batch_answers.insert(batch, answer);
         }
@@ -2916,13 +3817,19 @@ impl ConversationView {
             match answer {
                 Some(ConflictAnswer::Skip) => {}
                 Some(answer) => {
+                    // The original upload already has explicit batch consent.
+                    self.shared.access_overview = None;
+                    cx.notify();
                     let replace = answer == ConflictAnswer::Replace;
                     self.resolve_upload_conflict(conflict, replace, window, cx);
                     return;
                 }
                 None => {
+                    // An existing upload now needs visible consent, never behind Access.
+                    self.shared.access_overview = None;
                     self.shared.upload_conflict_open = true;
                     confirm_upload_conflict(cx.entity(), conflict, window, cx);
+                    cx.notify();
                     return;
                 }
             }
@@ -2939,6 +3846,15 @@ impl ConversationView {
         self.shared.upload_conflict_open = false;
         if self.app.read(cx).mode.read_only {
             self.open_next_upload_conflict(window, cx);
+            return;
+        }
+        if self.access_overview_active(cx) {
+            // A stale dialog command cannot start a write behind Access. Ask
+            // again in the visible conflict dialog instead of replaying consent.
+            self.shared.access_overview = None;
+            self.shared.upload_conflict_open = true;
+            confirm_upload_conflict(cx.entity(), conflict, window, cx);
+            cx.notify();
             return;
         }
         let state = self.app.read(cx);
@@ -3133,6 +4049,9 @@ fn open_new_link_dialog(
         let view_for_submit = view.clone();
         let folder_for_submit = folder.clone();
         let submit = move |window: &mut Window, cx: &mut App| -> bool {
+            if view_for_submit.read(cx).access_overview_active(cx) {
+                return false;
+            }
             let url = url_for_submit.read(cx).value().to_string();
             let name = name_for_submit.read(cx).value().to_string();
             match build_internet_shortcut(&url, &name) {
@@ -3160,9 +4079,15 @@ fn open_new_link_dialog(
         };
         let on_click = submit.clone();
         let on_enter = submit;
+        let cancel_view = view.clone();
+        let escape_view = view.clone();
         let cancel = Button::new("library-new-link-cancel")
             .label(tr("common.cancel"))
-            .on_click(|_, window, cx| window.close_dialog(cx));
+            .on_click(move |_, window, cx| {
+                if !cancel_view.read(cx).access_overview_active(cx) {
+                    window.close_dialog(cx);
+                }
+            });
         let confirm = Button::new("library-new-link-create")
             .label(tr("common.save"))
             .primary()
@@ -3186,6 +4111,7 @@ fn open_new_link_dialog(
             )
             .footer(DialogFooter::new().child(cancel).child(confirm))
             .on_ok(move |_, window, cx| on_enter(window, cx))
+            .on_cancel(move |_, _, cx| !escape_view.read(cx).access_overview_active(cx))
     });
     first_input.update(cx, |input, cx| input.focus(window, cx));
 }
@@ -3198,6 +4124,9 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.access_overview_active(cx) || window.has_active_dialog(cx) {
+            return;
+        }
         let Some(entry) = self.library_entry(index, generation) else {
             return;
         };
@@ -3490,24 +4419,34 @@ fn open_version_history_dialog(
 ) {
     let title = tr_with("shared_tab.version_history_title", &[("name", &entry.name)]);
     let web_url = entry.web_url.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let view = dialog_entity.read(cx).view.clone();
         let mut footer = DialogFooter::new();
         if !web_url.is_empty() {
             let sharepoint_url = web_url.clone();
+            let open_view = view.clone();
             footer = footer.child(
                 Button::new("version-history-sharepoint")
                     .ghost()
                     .icon(IconName::ExternalLink)
                     .label(tr("shared_tab.open_sharepoint"))
                     .on_click(move |_, _, cx| {
-                        app_base::open_link::open_url(cx, &sharepoint_url);
+                        if !open_view.read(cx).access_overview_active(cx) {
+                            app_base::open_link::open_url(cx, &sharepoint_url);
+                        }
                     }),
             );
         }
+        let close_view = view.clone();
+        let okay_view = view.clone();
         footer = footer.child(
             Button::new("version-history-close")
                 .label(tr("common.close"))
-                .on_click(|_, window, cx| window.close_dialog(cx)),
+                .on_click(move |_, window, cx| {
+                    if !close_view.read(cx).access_overview_active(cx) {
+                        window.close_dialog(cx);
+                    }
+                }),
         );
 
         dialog
@@ -3515,10 +4454,14 @@ fn open_version_history_dialog(
             .width(px(520.))
             .child(dialog_entity.clone())
             .footer(footer)
-            .on_ok(|_, window, cx| {
+            .on_ok(move |_, window, cx| {
+                if okay_view.read(cx).access_overview_active(cx) {
+                    return false;
+                }
                 window.close_dialog(cx);
                 true
             })
+            .on_cancel(move |_, _, cx| !view.read(cx).access_overview_active(cx))
     });
 }
 
@@ -3530,6 +4473,9 @@ fn confirm_restore_version(
     window: &mut Window,
     cx: &mut App,
 ) {
+    if view.read(cx).access_overview_active(cx) {
+        return;
+    }
     let title = tr_with(
         "shared_tab.version_restore_title",
         &[("id", &version_id), ("name", &entry.name)],
@@ -3542,13 +4488,22 @@ fn confirm_restore_version(
             entry.clone(),
             version_id.clone(),
         );
+        let cancel_view = view.clone();
+        let escape_view = view.clone();
         let cancel = Button::new("version-cancel-restore")
             .label(tr("common.cancel"))
-            .on_click(|_, window, cx| window.close_dialog(cx));
+            .on_click(move |_, window, cx| {
+                if !cancel_view.read(cx).access_overview_active(cx) {
+                    window.close_dialog(cx);
+                }
+            });
         let confirm = Button::new("version-confirm-restore")
             .label(tr("shared_tab.version_restore"))
             .primary()
             .on_click(move |_, window, cx| {
+                if view.read(cx).access_overview_active(cx) {
+                    return;
+                }
                 window.close_dialog(cx);
                 window.close_dialog(cx);
                 view.update(cx, |view, cx| {
@@ -3565,6 +4520,7 @@ fn confirm_restore_version(
             .description(body.clone())
             .footer(DialogFooter::new().child(cancel).child(confirm))
             .on_ok(|_, _, _| false)
+            .on_cancel(move |_, _, cx| !escape_view.read(cx).access_overview_active(cx))
     });
 }
 
@@ -3575,28 +4531,78 @@ impl ConversationView {
         generation: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<Entity<ShareLinkDialog>> {
         let Some(entry) = self.library_entry(index, generation) else {
-            return;
+            return None;
         };
-        if !self.library_mutation_allowed(cx) {
-            return;
+        if !self.library_mutation_allowed(cx)
+            || self.covered
+            || self.shared.upload_conflict_open
+            || window.has_active_dialog(cx)
+        {
+            return None;
         }
+        let (Some(folder), Some(conversation)) = (
+            self.shared.path.as_ref().map(|path| path.current().clone()),
+            self.conversation_id(),
+        ) else {
+            return None;
+        };
+        let state = self.app.read(cx);
+        if !state.shown {
+            return None;
+        }
+        let guard = if state.mode.demo {
+            None
+        } else {
+            let Some(guard) = state
+                .engine
+                .as_ref()
+                .and_then(|engine| engine.access_overview_guard())
+            else {
+                return None;
+            };
+            Some(guard)
+        };
+        let context = FolderArchiveContext {
+            conversation,
+            folder,
+            entry: entry.clone(),
+            index,
+            generation,
+            org_epoch: state.org_visibility_epoch(),
+            demo: state.mode.demo,
+            engine: state.engine.as_ref().map(Arc::downgrade),
+        };
+        let account = state.account.clone();
+        let store = Arc::downgrade(&state.store);
         let view = cx.entity();
         let dialog = cx.new(|_| ShareLinkDialog {
             view,
-            entry: entry.clone(),
+            context,
+            account,
+            store,
+            guard,
+            focus: None,
             link_type: ShareLinkType::View,
             link_scope: ShareLinkScope::Organization,
             step: ShareStep::Choosing,
         });
-        open_share_link_dialog(dialog, entry, window, cx);
+        open_share_link_dialog(dialog.clone(), entry, window, cx);
+        dialog.update(cx, |dialog, cx| {
+            dialog.focus = window.focused(cx);
+        });
+        Some(dialog)
     }
 }
 
 struct ShareLinkDialog {
     view: Entity<ConversationView>,
-    entry: DriveEntry,
+    context: FolderArchiveContext,
+    account: store::account::Account,
+    store: Weak<store::Store>,
+    guard: Option<teams_core::SessionEpochGuard>,
+    focus: Option<FocusHandle>,
     link_type: ShareLinkType,
     link_scope: ShareLinkScope,
     step: ShareStep,
@@ -3611,6 +4617,28 @@ enum ShareStep {
 }
 
 impl ShareLinkDialog {
+    fn owns_dialog(&self, window: &mut Window, cx: &mut App) -> bool {
+        window.has_active_dialog(cx)
+            && self
+                .focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window) || focus.contains_focused(window, cx))
+    }
+
+    fn can_close(&self, window: &mut Window, cx: &mut App) -> bool {
+        !matches!(self.step, ShareStep::Creating) && self.owns_dialog(window, cx)
+    }
+
+    fn current(&self, cx: &App) -> bool {
+        let view = self.view.read(cx);
+        let state = view.app.read(cx);
+        view.folder_archive_context_matches(&self.context, cx)
+            && view.library_mutation_allowed(cx)
+            && state.account == self.account
+            && self.store.ptr_eq(&Arc::downgrade(&state.store))
+            && (self.context.demo || self.guard.as_ref().is_some_and(|guard| guard.is_current()))
+    }
+
     /// A link that is there already belongs to other settings, so it goes.
     fn choose(&mut self, change: impl FnOnce(&mut Self), cx: &mut Context<Self>) {
         if !matches!(self.step, ShareStep::Creating) {
@@ -3620,8 +4648,11 @@ impl ShareLinkDialog {
         }
     }
 
-    fn create_link(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.step, ShareStep::Creating) {
+    fn create_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.step, ShareStep::Creating)
+            || !self.owns_dialog(window, cx)
+            || !self.current(cx)
+        {
             return;
         }
         let (link_type, link_scope) = (self.link_type, self.link_scope);
@@ -3629,7 +4660,7 @@ impl ShareLinkDialog {
         let state = view.app.read(cx);
         if state.mode.demo {
             let library = &view.demo_library;
-            let url = library.create_sharing_link(&self.entry.id, link_type, link_scope);
+            let url = library.create_sharing_link(&self.context.entry.id, link_type, link_scope);
             self.show_created(url, cx);
             return;
         }
@@ -3640,23 +4671,32 @@ impl ShareLinkDialog {
         };
         self.step = ShareStep::Creating;
         cx.notify();
-        let entry = self.entry.clone();
+        let entry = self.context.entry.clone();
         let receiver = runtime::spawn(async move {
             engine
                 .create_library_sharing_link(&entry, link_type, link_scope)
                 .await
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let outcome = receiver.await;
-            this.update(cx, |dialog, cx| match outcome {
-                Ok(Ok(url)) => dialog.show_created(url, cx),
-                Ok(Err(error)) => {
-                    dialog.step = ShareStep::Failed(share_link_error(&error));
-                    cx.notify();
-                }
-                Err(_) => {
+            this.update_in(cx, |dialog, window, cx| {
+                if !dialog.current(cx) || !dialog.owns_dialog(window, cx) {
+                    // A dismissed/stale Share dialog must not copy a URL or
+                    // publish its result into a different foreground context.
                     dialog.step = ShareStep::Failed(tr("shared_tab.change_unconfirmed"));
                     cx.notify();
+                    return;
+                }
+                match outcome {
+                    Ok(Ok(url)) => dialog.show_created(url, cx),
+                    Ok(Err(error)) => {
+                        dialog.step = ShareStep::Failed(share_link_error(&error));
+                        cx.notify();
+                    }
+                    Err(_) => {
+                        dialog.step = ShareStep::Failed(tr("shared_tab.change_unconfirmed"));
+                        cx.notify();
+                    }
                 }
             })
             .ok();
@@ -3686,8 +4726,10 @@ impl ShareLinkDialog {
         cx: &mut Context<Self>,
     ) -> Button {
         self.option(id, label, self.link_scope == scope)
-            .on_click(cx.listener(move |dialog, _, _, cx| {
-                dialog.choose(|dialog| dialog.link_scope = scope, cx)
+            .on_click(cx.listener(move |dialog, _, window, cx| {
+                if dialog.current(cx) && dialog.owns_dialog(window, cx) {
+                    dialog.choose(|dialog| dialog.link_scope = scope, cx);
+                }
             }))
     }
 
@@ -3699,8 +4741,10 @@ impl ShareLinkDialog {
         cx: &mut Context<Self>,
     ) -> Button {
         self.option(id, label, self.link_type == link_type)
-            .on_click(cx.listener(move |dialog, _, _, cx| {
-                dialog.choose(|dialog| dialog.link_type = link_type, cx)
+            .on_click(cx.listener(move |dialog, _, window, cx| {
+                if dialog.current(cx) && dialog.owns_dialog(window, cx) {
+                    dialog.choose(|dialog| dialog.link_type = link_type, cx);
+                }
             }))
     }
 }
@@ -3760,7 +4804,9 @@ impl Render for ShareLinkDialog {
                         .label(tr("shared_tab.share_create_link"))
                         .disabled(creating)
                         .loading(creating)
-                        .on_click(cx.listener(|dialog, _, _, cx| dialog.create_link(cx))),
+                        .on_click(
+                            cx.listener(|dialog, _, window, cx| dialog.create_link(window, cx)),
+                        ),
                 ),
             );
         let line = |text: String, color: Hsla| {
@@ -3798,11 +4844,13 @@ impl Render for ShareLinkDialog {
                                     Button::new("share-copy-created-link")
                                         .ghost()
                                         .label(tr("common.copy_link"))
-                                        .on_click(move |_, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                copied.clone(),
-                                            ));
-                                        }),
+                                        .on_click(cx.listener(move |dialog, _, window, cx| {
+                                            if dialog.current(cx) && dialog.owns_dialog(window, cx)
+                                                && matches!(&dialog.step, ShareStep::Created(url) if url == &copied)
+                                            {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                                            }
+                                        })),
                                 ),
                         ),
                 )
@@ -3820,34 +4868,51 @@ fn open_share_link_dialog(
 ) {
     let title = tr_with("shared_tab.share_title", &[("name", &entry.name)]);
     let web_url = entry.web_url.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let creating = matches!(dialog_entity.read(cx).step, ShareStep::Creating);
         let mut footer = DialogFooter::new();
         if !web_url.is_empty() {
             let sharepoint_url = web_url.clone();
+            let owner = dialog_entity.clone();
             footer = footer.child(
                 Button::new("share-open-sharepoint")
                     .ghost()
                     .icon(IconName::ExternalLink)
                     .label(tr("shared_tab.open_sharepoint"))
-                    .on_click(move |_, _, cx| {
-                        app_base::open_link::open_url(cx, &sharepoint_url);
+                    .disabled(creating)
+                    .on_click(move |_, window, cx| {
+                        if owner.update(cx, |dialog, cx| {
+                            dialog.current(cx) && dialog.can_close(window, cx)
+                        }) {
+                            app_base::open_link::open_url(cx, &sharepoint_url);
+                        }
                     }),
             );
         }
+        let owner = dialog_entity.clone();
         footer = footer.child(
             Button::new("share-dialog-close")
                 .label(tr("common.close"))
-                .on_click(|_, window, cx| window.close_dialog(cx)),
+                .disabled(creating)
+                .on_click(move |_, window, cx| {
+                    if owner.update(cx, |dialog, cx| dialog.can_close(window, cx)) {
+                        window.close_dialog(cx);
+                    }
+                }),
         );
+        let owner = dialog_entity.clone();
+        let cancel_owner = dialog_entity.clone();
 
         dialog
             .title(title.clone())
             .width(px(500.))
+            .close_button(!creating)
+            .overlay_closable(!creating)
             .child(dialog_entity.clone())
             .footer(footer)
-            .on_ok(|_, window, cx| {
-                window.close_dialog(cx);
-                true
+            .on_ok(move |_, window, cx| owner.update(cx, |dialog, cx| dialog.can_close(window, cx)))
+            .on_cancel(move |_, window, cx| {
+                cancel_owner.update(cx, |dialog, cx| dialog.can_close(window, cx))
             })
     });
 }
@@ -3908,6 +4973,96 @@ fn confirm_bulk_delete(
             .footer(DialogFooter::new().child(cancel).child(confirm))
             .on_ok(|_, _, _| false)
     });
+}
+
+fn access_sharepoint_url(raw: &str) -> Option<String> {
+    session::trusted_url::library_sharepoint_browser_url(raw)
+}
+
+fn access_requires_confirmation(change: PermissionChange, is_self: bool) -> bool {
+    change == PermissionChange::Remove || is_self
+}
+
+fn access_mutation_key(result: PermissionMutationResult, change: PermissionChange) -> &'static str {
+    match result {
+        PermissionMutationResult::Applied => access_applied_key(change),
+        PermissionMutationResult::Unconfirmed => "shared_tab.access_mutation_unconfirmed",
+        PermissionMutationResult::Refused(reason) => access_refusal_key(reason),
+    }
+}
+
+fn access_applied_key(change: PermissionChange) -> &'static str {
+    if change == PermissionChange::Remove {
+        "shared_tab.access_removed_grant"
+    } else {
+        "shared_tab.access_updated_grant"
+    }
+}
+fn access_refusal_key(reason: PermissionMutationRefusal) -> &'static str {
+    match reason {
+        PermissionMutationRefusal::Forbidden => "shared_tab.access_mutation_forbidden",
+        PermissionMutationRefusal::Changed => "shared_tab.access_mutation_changed",
+        PermissionMutationRefusal::Unproven => "shared_tab.access_mutation_unproven",
+        PermissionMutationRefusal::Stopped => "shared_tab.access_mutation_stopped",
+        PermissionMutationRefusal::Unsupported => "shared_tab.access_unavailable",
+        PermissionMutationRefusal::Unavailable => "shared_tab.access_unavailable",
+    }
+}
+
+fn access_overview_error_key(error: AccessOverviewError) -> &'static str {
+    match error {
+        AccessOverviewError::Denied | AccessOverviewError::Unauthorized => {
+            "shared_tab.access_denied"
+        }
+        AccessOverviewError::Changed | AccessOverviewError::Stopped => "shared_tab.access_changed",
+        AccessOverviewError::Limit => "shared_tab.access_limit",
+        _ => "shared_tab.access_unavailable",
+    }
+}
+
+fn demo_access_overview() -> LibraryAccessOverview {
+    LibraryAccessOverview {
+        permissions: vec![
+            AccessPermission {
+                roles: vec![AccessRole::Read],
+                principals: vec![AccessPrincipal {
+                    kind: AccessPrincipalKind::Person,
+                    display_name: Some("Alex Demo".into()),
+                }],
+                link: None,
+                origin: AccessOrigin::Unknown,
+                mutation: None,
+            },
+            AccessPermission {
+                roles: vec![AccessRole::Write],
+                principals: vec![AccessPrincipal {
+                    kind: AccessPrincipalKind::Group,
+                    display_name: Some("Project Demo Team".into()),
+                }],
+                link: None,
+                origin: AccessOrigin::Unknown,
+                mutation: None,
+            },
+            AccessPermission {
+                roles: vec![AccessRole::Read],
+                principals: vec![],
+                link: Some(AccessLink {
+                    scope: AccessLinkScope::Organization,
+                    kind: AccessLinkType::View,
+                    prevents_download: Some(true),
+                }),
+                origin: AccessOrigin::Unknown,
+                mutation: None,
+            },
+            AccessPermission {
+                roles: vec![AccessRole::Unknown],
+                principals: vec![],
+                link: None,
+                origin: AccessOrigin::Unknown,
+                mutation: None,
+            },
+        ],
+    }
 }
 
 fn confirm_upload_conflict(
@@ -4072,10 +5227,56 @@ fn posts_label_of(kind: ChannelKind) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use crate::sidebar_model::ChannelKind;
+    use crate::views::shared_tab::SharedCommand;
 
     use super::{DriveEntry, Listing, SharedState, sorted_entries};
     use crate::demo_library::DemoLibrary;
+
+    #[test]
+    fn access_confirmation_covers_every_removal_and_any_own_access_change() {
+        use super::{PermissionChange, access_requires_confirmation};
+        assert!(access_requires_confirmation(
+            PermissionChange::Remove,
+            false
+        ));
+        for change in [
+            PermissionChange::Read,
+            PermissionChange::Write,
+            PermissionChange::Remove,
+        ] {
+            assert!(access_requires_confirmation(change, true));
+        }
+        assert!(!access_requires_confirmation(PermissionChange::Read, false));
+        assert!(!access_requires_confirmation(
+            PermissionChange::Write,
+            false
+        ));
+    }
+
+    #[test]
+    fn access_sharepoint_fallback_is_only_original_trusted_web_host() {
+        use super::access_sharepoint_url;
+        assert!(
+            access_sharepoint_url(
+                "https://tenant.sharepoint.com/sites/demo/Shared%20Documents/file.docx"
+            )
+            .is_some()
+        );
+        for bad in [
+            "http://tenant.sharepoint.com/x",
+            "https://tenant.sharepoint.com.evil.example/x",
+            "https://user@tenant.sharepoint.com/x",
+            "https://tenant.sharepoint.com:443/x",
+            "https://sharepoint.com/x",
+            "https://sub.tenant.sharepoint.com/x",
+            "https://tenant.sharepoint.com\\evil",
+        ] {
+            assert!(access_sharepoint_url(bad).is_none());
+        }
+    }
 
     #[test]
     fn shared_message_actions_reject_stale_hidden_and_replaced_rows() {
@@ -4334,16 +5535,73 @@ mod tests {
                 let file = entries.iter().find(|entry| !entry.is_folder());
                 let (folder, file) = (folder.unwrap().clone(), file.unwrap().clone());
                 view.open_transfer_dialog(TransferKind::Copy, vec![file.clone()], window, cx);
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("demo listing not ready")
+                };
+                let index = listed.iter().position(|entry| entry.id == file.id).unwrap();
+                let generation = view.shared.generation;
+                // The picker is deferred; opening Access first must suppress
+                // that pending picker before the next frame.
+                view.open_access_overview(index, generation, window, cx);
+                assert!(view.access_overview_active(cx));
                 (root, folder, file)
             })
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            assert!(!window.has_active_dialog(cx));
+            view.update(cx, |view, cx| {
+                view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
+                view.open_transfer_dialog(TransferKind::Copy, vec![file.clone()], window, cx);
+            });
         });
         visual.run_until_parked();
         visual.update(|window, cx| {
             assert!(window.has_active_dialog(cx));
             window.render_frame(cx);
         });
-        visual.update(|_, cx| {
+        visual.update(|window, cx| {
             view.update(cx, |view, cx| {
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("demo listing not ready")
+                };
+                let index = listed.iter().position(|entry| entry.id == file.id).unwrap();
+                let generation = view.shared.generation;
+                // A retained row action must not cover an already open picker.
+                view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
+                assert!(!view.access_overview_active(cx));
+                // The lower-level admission likewise refuses while the
+                // picker owns the dialog. Dismiss it before opening Access.
+                view.open_access_overview(index, generation, window, cx);
+                assert!(!view.access_overview_active(cx));
+                assert!(window.has_active_dialog(cx));
+                window.close_dialog(cx);
+                assert!(!window.has_active_dialog(cx));
+                view.open_access_overview(index, generation, window, cx);
+                assert!(view.access_overview_active(cx));
+                // Retained picker callbacks are now refused by the
+                // independent mutation admission even without a dialog.
+                for kind in [TransferKind::Copy, TransferKind::Move] {
+                    view.start_library_transfer(
+                        kind,
+                        root.clone(),
+                        vec![file.clone()],
+                        folder.folder(),
+                        cx,
+                    );
+                    assert!(
+                        view.demo_library
+                            .find_item(&folder.id, &file.name)
+                            .is_none()
+                    );
+                    assert!(
+                        view.demo_library
+                            .find_item(&root.item_id, &file.name)
+                            .is_some()
+                    );
+                }
+                assert!(view.access_overview_active(cx));
+                view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
                 let entries = vec![file.clone()];
                 view.start_library_transfer(TransferKind::Copy, root, entries, folder.folder(), cx);
                 assert!((view.demo_library.find_item(&folder.id, &file.name)).is_some());
@@ -4465,6 +5723,13 @@ mod tests {
         visual.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.select_pane(ChannelPane::Shared, cx);
+                let Listing::Ready(entries) = &view.shared.listing else {
+                    panic!("demo listing not ready")
+                };
+                let index = entries.iter().position(|entry| !entry.is_folder()).unwrap();
+                let generation = view.shared.generation;
+                view.open_access_overview(index, generation, window, cx);
+                assert!(view.access_overview_active(cx));
                 let root = view.demo_library.root("demo-channel-1-1", "General");
                 let folder = root.folder();
                 for name in ["a.docx", "b.docx"] {
@@ -4479,6 +5744,9 @@ mod tests {
                     view.queue_upload_conflict(conflict, window, cx);
                 }
                 assert_eq!(view.shared.pending_upload_conflicts.len(), 1);
+                assert!(view.shared.access_overview.is_none());
+                view.open_access_overview(index, generation, window, cx);
+                assert!(!view.access_overview_active(cx));
             });
         });
         for (open, waiting) in [(true, 0), (false, 0)] {
@@ -4492,6 +5760,89 @@ mod tests {
                 assert_eq!(shared.pending_upload_conflicts.len(), waiting);
             });
         }
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                use super::ConflictAnswer;
+                let root = view.demo_library.root("demo-channel-1-1", "General");
+                let folder = root.folder();
+                let existing = view
+                    .demo_library
+                    .find_item(&folder.item_id, "a.docx")
+                    .unwrap();
+                let before = view.demo_library.children(&folder.item_id).len();
+                let conflict = PendingUploadConflict {
+                    folder: folder.clone(),
+                    file_name: "a.docx".into(),
+                    source: UploadSource::Loaded(Arc::new(vec![1])),
+                    existing,
+                    batch: Some(901),
+                };
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("listing")
+                };
+                let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
+                view.open_access_overview(index, view.shared.generation, window, cx);
+                assert!(view.access_overview_active(cx));
+                view.shared.batch_answers.insert(901, ConflictAnswer::Copy);
+                view.queue_upload_conflict(conflict.clone(), window, cx);
+                assert!(!view.access_overview_active(cx));
+                assert!(!view.shared.upload_conflict_open);
+                assert!(view.shared.pending_upload_conflicts.is_empty());
+                assert_eq!(
+                    view.demo_library.children(&folder.item_id).len(),
+                    before + 1
+                );
+                // Simulate retained callback arriving while Access is visible:
+                // never record a *new* for-all consent or mutate behind Access.
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("listing")
+                };
+                let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
+                view.open_access_overview(index, view.shared.generation, window, cx);
+                assert!(view.access_overview_active(cx));
+                let conflict = PendingUploadConflict {
+                    batch: Some(902),
+                    ..conflict
+                };
+                view.answer_upload_conflict(
+                    conflict.clone(),
+                    ConflictAnswer::Copy,
+                    true,
+                    window,
+                    cx,
+                );
+                assert!(!view.shared.batch_answers.contains_key(&902));
+                assert!(!view.access_overview_active(cx));
+                assert!(view.shared.upload_conflict_open);
+                assert!(view.shared.pending_upload_conflicts.is_empty());
+                assert_eq!(
+                    view.demo_library.children(&folder.item_id).len(),
+                    before + 1
+                );
+                window.close_dialog(cx);
+                view.dismiss_upload_conflict(window, cx);
+                view.open_access_overview(index, view.shared.generation, window, cx);
+                assert!(view.access_overview_active(cx));
+                let conflict = PendingUploadConflict {
+                    batch: Some(903),
+                    ..conflict
+                };
+                view.answer_upload_conflict(conflict, ConflictAnswer::Skip, true, window, cx);
+                assert!(!view.shared.batch_answers.contains_key(&903));
+                assert!(!view.access_overview_active(cx));
+                assert!(view.shared.upload_conflict_open);
+                assert!(view.shared.pending_upload_conflicts.is_empty());
+                assert_eq!(
+                    view.demo_library.children(&folder.item_id).len(),
+                    before + 1
+                );
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| assert!(window.has_active_dialog(cx)));
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        visual.update(|window, cx| assert!(!window.has_active_dialog(cx)));
     }
 
     #[gpui_kit::test]
@@ -4631,6 +5982,727 @@ mod tests {
         assert!(semaphore.clone().try_acquire_owned().is_err());
         drop(confirmed);
         assert!(semaphore.clone().try_acquire_owned().is_ok());
+    }
+
+    #[gpui_kit::test]
+    fn detached_access_settlement_notifies_only_original_foreground_owner(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{AccessSettlement, PermissionChange, PermissionMutationResult};
+        use crate::app_state::{AppState, Mode};
+        use gpui_kit::AppContext as _;
+        use std::sync::Arc;
+        use store::{Store, account::Account};
+
+        struct Offline;
+        impl session::Transport for Offline {
+            fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn open(
+                &self,
+                _: session::App,
+                _: bool,
+            ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+                panic!("settlement must not open a tab")
+            }
+            fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+                panic!("settlement must not reload a tab")
+            }
+            fn diagnose(
+                &self,
+                _: &'static [session::App],
+            ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+                panic!("settlement must not access the browser")
+            }
+        }
+
+        let session = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(session::Session::with_transport(
+                Arc::new(Offline),
+                Default::default(),
+            ))
+            .unwrap();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        cx.update(|cx| {
+            let engine = Arc::new(teams_core::SyncEngine::new(
+                graph::Graph::new(session.clone()),
+                store.clone(),
+            ));
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store.clone(), Mode::default());
+                state.engine = Some(engine.clone());
+                state.shown = true;
+                state
+            });
+            app.update(cx, |state, cx| {
+                let settlement = AccessSettlement {
+                    account: state.account.clone(),
+                    store: Arc::downgrade(&store),
+                    engine: Arc::downgrade(&engine),
+                    org_epoch: state.org_visibility_epoch(),
+                    guard: session.epoch_guard(session.cache_key()).unwrap(),
+                };
+                let original_account = state.account.clone();
+                let publish = |handled,
+                               result,
+                               state: &mut AppState,
+                               cx: &mut gpui_kit::Context<AppState>| {
+                    settlement.publish_if_unhandled(
+                        handled,
+                        result,
+                        PermissionChange::Remove,
+                        state,
+                        cx,
+                    );
+                };
+                let unknown = PermissionMutationResult::Unconfirmed;
+                // Simulate the completion callback after the original panel
+                // disappears. The notice has no file, principal or action.
+                assert!(state.notice.is_none());
+                publish(true, unknown, state, cx);
+                assert!(state.notice.is_none());
+                for result in [
+                    unknown,
+                    PermissionMutationResult::Applied,
+                    PermissionMutationResult::Refused(super::PermissionMutationRefusal::Forbidden),
+                ] {
+                    publish(false, result, state, cx);
+                    let notice = state.notice.as_ref().unwrap();
+                    assert_eq!(
+                        notice.text,
+                        crate::i18n::tr(super::access_mutation_key(
+                            result,
+                            PermissionChange::Remove
+                        ))
+                    );
+                    assert!(notice.action.is_none());
+                    state.dismiss_notice(cx);
+                }
+                state.account = Account::named("other-settlement-test").unwrap();
+                publish(false, unknown, state, cx);
+                assert!(state.notice.is_none());
+                state.account = original_account;
+                state.store = Arc::new(Store::open_in_memory().unwrap());
+                publish(false, unknown, state, cx);
+                assert!(state.notice.is_none());
+                state.store = store.clone();
+                state.engine = None;
+                publish(false, unknown, state, cx);
+                assert!(state.notice.is_none());
+                state.engine = Some(engine.clone());
+                state.set_shown(false, cx);
+                publish(false, unknown, state, cx);
+                assert!(state.notice.is_none());
+                state.shown = true;
+                publish(false, unknown, state, cx);
+                assert!(state.notice.is_none());
+                let new_epoch = AccessSettlement {
+                    org_epoch: state.org_visibility_epoch(),
+                    ..settlement
+                };
+                session.end_token_cooldowns();
+                new_epoch.publish_if_unhandled(false, unknown, PermissionChange::Remove, state, cx);
+                assert!(state.notice.is_none());
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn share_dialog_and_manage_access_reject_retained_callbacks(cx: &mut gpui_kit::TestAppContext) {
+        use super::{ChannelPane, ConversationView, ShareStep};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| {
+            let (dialog, index, generation) = view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("listing")
+                };
+                let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
+                let generation = view.shared.generation;
+                let dialog = view
+                    .open_share_dialog(index, generation, window, cx)
+                    .unwrap();
+                view.open_access_overview(index, generation, window, cx);
+                assert!(!view.access_overview_active(cx));
+                assert!(
+                    view.open_share_dialog(index, generation, window, cx)
+                        .is_none()
+                );
+                (dialog, index, generation)
+            });
+            dialog.update(cx, |dialog, cx| {
+                assert!(dialog.current(cx));
+                assert!(dialog.owns_dialog(window, cx));
+                dialog.step = ShareStep::Creating;
+                assert!(!dialog.can_close(window, cx));
+                dialog.step = ShareStep::Choosing;
+                dialog.create_link(window, cx);
+                assert!(matches!(dialog.step, ShareStep::Created(_)));
+                // Retain the old callback, with a not-yet-submitted choice.
+                dialog.step = ShareStep::Choosing;
+            });
+            window.close_dialog(cx);
+            view.update(cx, |view, cx| {
+                view.open_access_overview(index, generation, window, cx);
+                assert!(view.access_overview_active(cx));
+                assert!(
+                    view.open_share_dialog(index, generation, window, cx)
+                        .is_none()
+                );
+            });
+            dialog.update(cx, |dialog, cx| {
+                dialog.create_link(window, cx);
+                assert!(matches!(dialog.step, ShareStep::Choosing));
+            });
+            let successor = view.update(cx, |view, cx| {
+                view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
+                view.open_share_dialog(index, generation, window, cx)
+                    .unwrap()
+            });
+            dialog.update(cx, |dialog, cx| {
+                assert!(!dialog.owns_dialog(window, cx));
+                assert!(!dialog.can_close(window, cx));
+                dialog.create_link(window, cx);
+                assert!(matches!(dialog.step, ShareStep::Choosing));
+            });
+            view.update(cx, |view, _| view.shared.invalidate_library_generation());
+            successor.update(cx, |dialog, cx| {
+                assert!(!dialog.current(cx));
+                dialog.create_link(window, cx);
+                assert!(matches!(dialog.step, ShareStep::Choosing));
+            });
+            window.close_dialog(cx);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn manage_access_demo_changes_and_confirms_removal_through_real_menu(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{
+            AccessPanelState, AccessRole, AccessTab, ChannelPane, ConversationView, OfficeFile,
+            PermissionChange,
+        };
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{AppContext as _, Focusable as _, VisualTestContext, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("listing")
+                };
+                let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
+                // A normal New Link dialog remains available, and a retained
+                // Access command cannot replace it before it is dismissed.
+                view.run_shared(SharedCommand::NewLink, window, cx);
+                assert!(window.has_active_dialog(cx));
+                view.run_shared(
+                    SharedCommand::AccessOverview(index, view.shared.generation),
+                    window,
+                    cx,
+                );
+                assert!(!view.access_overview_active(cx));
+                view.run_shared(SharedCommand::ToggleNewFolder, window, cx);
+                assert!(!view.shared.new_folder_open);
+                window.close_dialog(cx);
+                view.run_shared(
+                    SharedCommand::VersionHistory(index, view.shared.generation),
+                    window,
+                    cx,
+                );
+                assert!(window.has_active_dialog(cx));
+                view.open_access_overview(index, view.shared.generation, window, cx);
+                assert!(!view.access_overview_active(cx));
+                window.close_dialog(cx);
+                view.open_name_input(None, window, cx);
+                let input = view.new_folder_input.clone().unwrap();
+                input.update(cx, |input, cx| {
+                    input.set_value("Unsubmitted folder", window, cx)
+                });
+                view.run_shared(
+                    SharedCommand::AccessOverview(index, view.shared.generation),
+                    window,
+                    cx,
+                );
+                assert!(view.access_overview_active(cx));
+                // Retained New menu commands cannot open a new dialog or
+                // create an Office file behind Manage access.
+                let folder = view.shared.path.as_ref().unwrap().current().clone();
+                view.run_shared(SharedCommand::NewDocument(OfficeFile::Word), window, cx);
+                view.run_shared(SharedCommand::NewLink, window, cx);
+                view.run_shared(
+                    SharedCommand::VersionHistory(index, view.shared.generation),
+                    window,
+                    cx,
+                );
+                view.open_version_history(index, view.shared.generation, window, cx);
+                assert!(!window.has_active_dialog(cx));
+                assert!(
+                    view.demo_library
+                        .find_item(&folder.item_id, OfficeFile::Word.file_name())
+                        .is_none()
+                );
+                assert!(view.access_overview_active(cx));
+                assert!(!input.read(cx).focus_handle(cx).is_focused(window));
+                // A retained Enter handler cannot submit a hidden draft.
+                let folder = view.shared.path.as_ref().unwrap().current().clone();
+                view.create_folder(cx);
+                assert!(
+                    view.demo_library
+                        .find_item(&folder.item_id, "Unsubmitted folder")
+                        .is_none()
+                );
+                assert!(view.shared.new_folder_open);
+                assert_eq!(input.read(cx).value().to_string(), "Unsubmitted folder");
+            })
+        });
+        let draw = |visual: &mut VisualTestContext| {
+            visual.run_until_parked();
+            visual.update(|window, cx| window.render_frame(cx));
+        };
+        let open_menu = |visual: &mut VisualTestContext| {
+            draw(visual);
+            let button = visual
+                .debug_bounds("access-role-0")
+                .expect("mutable demo role");
+            visual.simulate_click(button.center(), Default::default());
+            visual.run_until_parked();
+        };
+        let permissions = |visual: &mut VisualTestContext| {
+            visual.update(|_, cx| {
+                let AccessPanelState::Ready(overview) =
+                    &view.read(cx).shared.access_overview.as_ref().unwrap().state
+                else {
+                    panic!("ready")
+                };
+                overview.permissions.clone()
+            })
+        };
+        let initial = permissions(&mut visual);
+        // Ambiguous displayed name disables both live UI and retained command.
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let panel = view.shared.access_overview.as_mut().unwrap();
+                let AccessPanelState::Ready(overview) = &mut panel.state else {
+                    panic!("ready")
+                };
+                let mut duplicate = overview.permissions[0].clone();
+                duplicate.principals[0].display_name = Some("aLEX De\u{200d}mo".into());
+                overview.permissions.push(duplicate);
+                let flag = panel.cancelled.clone();
+                let revision = panel.revision;
+                view.run_access_panel(
+                    &flag,
+                    SharedCommand::AccessChange(0, revision, PermissionChange::Write),
+                    window,
+                    cx,
+                );
+                let AccessPanelState::Ready(overview) =
+                    &view.shared.access_overview.as_ref().unwrap().state
+                else {
+                    panic!("ready")
+                };
+                assert_eq!(overview.permissions[0].roles, vec![AccessRole::Read]);
+                cx.notify();
+            })
+        });
+        draw(&mut visual);
+        assert!(visual.debug_bounds("access-role-0").is_none());
+        visual.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let AccessPanelState::Ready(overview) =
+                    &mut view.shared.access_overview.as_mut().unwrap().state
+                else {
+                    panic!("ready")
+                };
+                overview.permissions.pop();
+                cx.notify();
+            })
+        });
+        // A pending operation keeps the panel and draft intact on close and Escape.
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let panel = view.shared.access_overview.as_mut().unwrap();
+                panel.state = AccessPanelState::Changing;
+                let flag = panel.cancelled.clone();
+                view.run_access_panel(&flag, SharedCommand::CloseAccessOverview, window, cx);
+                view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
+                view.run_access_panel(&flag, SharedCommand::OpenAccessInSharePoint, window, cx);
+                assert!(view.escape_access_panel(window, cx));
+                assert!(view.access_change_in_flight(cx));
+                assert!(view.shared.new_folder_open);
+            })
+        });
+        draw(&mut visual);
+        visual.simulate_keystrokes("escape");
+        draw(&mut visual);
+        visual.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                assert!(view.access_change_in_flight(cx));
+                assert!(view.shared.new_folder_open);
+                view.shared.access_overview.as_mut().unwrap().state =
+                    AccessPanelState::Ready(super::demo_access_overview());
+                cx.notify();
+            })
+        });
+        assert!(
+            initial
+                .iter()
+                .all(|permission| permission.mutation.is_none())
+        );
+        open_menu(&mut visual);
+        visual.simulate_keystrokes("down enter");
+        visual.run_until_parked();
+        let changed = permissions(&mut visual);
+        assert_eq!(changed[0].roles, vec![AccessRole::Write]);
+        assert_eq!(changed[1..], initial[1..]);
+        // Open real Remove dialog, cancel without changing the displayed grant.
+        open_menu(&mut visual);
+        visual.simulate_keystrokes("down down enter");
+        draw(&mut visual);
+        visual.update(|window, cx| assert!(window.has_active_dialog(cx)));
+        let (old_flag, old_ticket) = visual.update(|_, cx| {
+            let panel = view.read(cx).shared.access_overview.as_ref().unwrap();
+            (
+                panel.cancelled.clone(),
+                panel.confirmation.clone().expect("first ticket"),
+            )
+        });
+        let cancel = visual.debug_bounds("access-change-cancel").expect("cancel");
+        visual.simulate_click(cancel.center(), Default::default());
+        draw(&mut visual);
+        assert_eq!(permissions(&mut visual), changed);
+        visual.update(|_, cx| {
+            assert!(
+                view.read(cx)
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .unwrap()
+                    .confirmation
+                    .is_none()
+            )
+        });
+        // Exercise Escape cancellation as a separate prompt.
+        open_menu(&mut visual);
+        visual.simulate_keystrokes("down down enter");
+        draw(&mut visual);
+        let escape_ticket = visual.update(|_, cx| {
+            view.read(cx)
+                .shared
+                .access_overview
+                .as_ref()
+                .unwrap()
+                .confirmation
+                .clone()
+                .unwrap()
+        });
+        visual.simulate_keystrokes("escape");
+        draw(&mut visual);
+        visual.update(|window, cx| {
+            assert!(!window.has_active_dialog(cx));
+            assert!(
+                view.read(cx)
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .unwrap()
+                    .confirmation
+                    .is_none()
+            );
+        });
+        assert_eq!(permissions(&mut visual), changed);
+        // Same action, explicitly confirm. Prior retained tickets can't consume
+        // or close this new modal, even with the same row/revision/change.
+        open_menu(&mut visual);
+        visual.simulate_keystrokes("down down enter");
+        draw(&mut visual);
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let current = view
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .unwrap()
+                    .confirmation
+                    .clone()
+                    .unwrap();
+                assert!(!current.same(&old_ticket));
+                assert!(!current.same(&escape_ticket));
+                assert_eq!(
+                    view.consume_access_confirmation(&old_flag, &old_ticket, window, cx),
+                    (false, false)
+                );
+                assert_eq!(
+                    view.consume_access_confirmation(&old_flag, &escape_ticket, window, cx),
+                    (false, false)
+                );
+                assert!(
+                    view.shared
+                        .access_overview
+                        .as_ref()
+                        .unwrap()
+                        .confirmation
+                        .as_ref()
+                        .unwrap()
+                        .same(&current)
+                );
+                assert!(window.has_active_dialog(cx));
+            });
+        });
+        let confirm = visual
+            .debug_bounds("access-change-confirm")
+            .expect("confirm");
+        visual.simulate_click(confirm.center(), Default::default());
+        draw(&mut visual);
+        assert_eq!(permissions(&mut visual), initial[1..]);
+        assert!(visual.debug_bounds("access-role-0").is_none());
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let panel = view.shared.access_overview.as_ref().unwrap();
+                assert!(panel.demo_mutable.is_none());
+                assert_eq!(
+                    panel.notice.as_deref(),
+                    Some(crate::i18n::tr("shared_tab.access_removed_grant").as_str())
+                );
+                let flag = panel.cancelled.clone();
+                view.run_access_panel(
+                    &flag,
+                    SharedCommand::AccessTab(AccessTab::Groups),
+                    window,
+                    cx,
+                );
+            })
+        });
+        draw(&mut visual);
+        assert!(visual.debug_bounds("access-role-0").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn access_overview_demo_read_only_closes_and_clears_on_org_switch(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{AccessPanelState, AccessTab, ChannelPane, ConversationView};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        read_only: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let Listing::Ready(entries) = &view.shared.listing else {
+                    panic!("demo listing not ready")
+                };
+                let index = entries.iter().position(|e| !e.is_folder()).unwrap();
+                let folder_index = entries.iter().position(DriveEntry::is_folder).unwrap();
+                let parent = view.shared.path.as_ref().unwrap().current().clone();
+                let generation = view.shared.generation;
+                view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
+                let panel = view.shared.access_overview.as_ref().unwrap();
+                let AccessPanelState::Ready(overview) = &panel.state else {
+                    panic!("demo overview not ready")
+                };
+                assert_eq!(overview.permissions.len(), 4);
+                assert_eq!(
+                    overview.permissions[0].principals[0]
+                        .display_name
+                        .as_deref(),
+                    Some("Alex Demo")
+                );
+                assert!(view.access_panel_current(panel, cx));
+                assert_eq!(panel.tab, AccessTab::People);
+                let search = panel.search.clone();
+                view.run_shared(SharedCommand::AccessTab(AccessTab::Groups), window, cx);
+                assert_eq!(
+                    view.shared.access_overview.as_ref().unwrap().tab,
+                    AccessTab::Groups
+                );
+                search.update(cx, |input, cx| input.set_value("Project", window, cx));
+                assert_eq!(search.read(cx).value().to_string(), "Project");
+                view.run_shared(SharedCommand::AccessTab(AccessTab::Links), window, cx);
+                assert_eq!(
+                    view.shared.access_overview.as_ref().unwrap().tab,
+                    AccessTab::Links
+                );
+                assert!(view.access_overview_active(cx));
+                // Demo cannot open the original browser route.
+                view.run_shared(SharedCommand::OpenAccessInSharePoint, window, cx);
+                assert!(view.access_overview_active(cx));
+                // In a writable view the read-only overview still blocks
+                // new drops, without cancelling existing upload work.
+                view.app.update(cx, |state, _| state.mode.read_only = false);
+                view.shared.uploads_running = 1;
+                view.upload_paths(
+                    vec![std::path::PathBuf::from("synthetic-blocked-drop")],
+                    window,
+                    cx,
+                );
+                assert_eq!(view.shared.uploads_running, 1);
+                assert!(view.access_overview_active(cx));
+                assert_eq!(
+                    view.app
+                        .read(cx)
+                        .notice
+                        .as_ref()
+                        .map(|notice| notice.text.as_str()),
+                    Some(crate::i18n::tr("shared_tab.access_upload_blocked").as_str()),
+                );
+                view.shared.uploads_running = 0;
+                view.app.update(cx, |state, _| state.mode.read_only = true);
+                // A stale row command behind the visible panel is ignored.
+                view.run_shared(SharedCommand::Open(folder_index, generation), window, cx);
+                assert_eq!(view.shared.path.as_ref().unwrap().current(), &parent);
+                assert!(view.shared.access_overview.is_some());
+                // Simulate cancellation/epoch invalidation without a separate
+                // AppState notification. A new visible row command must work.
+                let previous = view
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .unwrap()
+                    .cancelled
+                    .clone();
+                previous.store(true, Ordering::Release);
+                assert!(!view.access_overview_active(cx));
+                // Once the stored panel is stale, it no longer hides
+                // the library or prevents a new file drop.
+                view.app.update(cx, |state, _| state.mode.read_only = false);
+                let missing = tempfile::tempdir().unwrap().path().join("not-present");
+                view.upload_paths(vec![missing], window, cx);
+                assert_eq!(view.shared.uploads_running, 1);
+                view.app.update(cx, |state, _| state.mode.read_only = true);
+                view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
+                let current = view.shared.access_overview.as_ref().unwrap();
+                assert!(!Arc::ptr_eq(&previous, &current.cancelled));
+                assert!(view.access_panel_current(current, cx));
+                let current_flag = current.cancelled.clone();
+                // A retained callback from a closed panel cannot affect a new
+                // panel, even if it reopened on the same row and generation.
+                view.run_access_panel(
+                    &previous,
+                    SharedCommand::AccessTab(AccessTab::Links),
+                    window,
+                    cx,
+                );
+                view.run_access_panel(&previous, SharedCommand::OpenAccessInSharePoint, window, cx);
+                view.run_access_panel(&previous, SharedCommand::CloseAccessOverview, window, cx);
+                assert_eq!(
+                    view.shared.access_overview.as_ref().unwrap().tab,
+                    AccessTab::People
+                );
+                view.run_access_panel(
+                    &current_flag,
+                    SharedCommand::AccessTab(AccessTab::Groups),
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    view.shared.access_overview.as_ref().unwrap().tab,
+                    AccessTab::Groups
+                );
+                view.run_access_panel(
+                    &current_flag,
+                    SharedCommand::CloseAccessOverview,
+                    window,
+                    cx,
+                );
+                assert!(view.shared.access_overview.is_none());
+                view.run_shared(SharedCommand::AccessOverview(index, generation), window, cx);
+                let flag = view
+                    .shared
+                    .access_overview
+                    .as_ref()
+                    .unwrap()
+                    .cancelled
+                    .clone();
+                let app = view.app.clone();
+                app.update(cx, |state, cx| state.set_shown(false, cx));
+                assert!(flag.load(Ordering::Acquire));
+                view.cancel_bulk_delete_if_session_changed(cx);
+                assert!(view.shared.access_overview.is_none());
+                app.update(cx, |state, cx| state.set_shown(true, cx));
+                assert!(view.shared.access_overview.is_none());
+            });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -4799,7 +6871,37 @@ mod tests {
             input.update(cx, |input, cx| input.unmark_text(window, cx));
             window.press("escape", cx);
             window.render_frame(cx);
+            {
+                let read = view.read(cx);
+                assert!(read.shared.search.is_none());
+                assert!(read.shared.query.is_empty());
+                assert!(read.shared.new_folder_open);
+            }
+            // Manage access owns Escape while displayed, including marked
+            // input. The underlying unsubmitted New folder draft survives.
+            let access_search = view.update(cx, |view, cx| {
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("listing")
+                };
+                let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
+                view.open_access_overview(index, view.shared.generation, window, cx);
+                let input = view.shared.access_overview.as_ref().unwrap().search.clone();
+                input.update(cx, |input, cx| input.focus(window, cx));
+                input
+            });
+            window.render_frame(cx);
+            access_search.update(cx, |input, cx| {
+                input.replace_and_mark_text_in_range(None, "ka", None, window, cx);
+            });
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(view.read(cx).shared.access_overview.is_some());
+            assert!(view.read(cx).shared.new_folder_open);
+            access_search.update(cx, |input, cx| input.unmark_text(window, cx));
+            window.press("escape", cx);
+            window.render_frame(cx);
             let view = view.read(cx);
+            assert!(view.shared.access_overview.is_none());
             assert!(view.shared.search.is_none());
             assert!(view.shared.query.is_empty());
             assert!(view.shared.new_folder_open);

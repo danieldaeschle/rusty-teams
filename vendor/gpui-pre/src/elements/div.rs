@@ -3257,6 +3257,10 @@ impl Interactivity {
                     .long_press_tooltip_active
                     .get_or_insert_with(Default::default)
                     .clone();
+                let tooltip_dismissed = element_state
+                    .tooltip_dismissed
+                    .get_or_insert_with(Default::default)
+                    .clone();
 
                 let tooltip_is_hoverable = tooltip_builder.hoverable;
                 let build_tooltip = Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -3265,17 +3269,45 @@ impl Interactivity {
                 // Use bounds instead of testing hitbox since this is called during prepaint.
                 let check_is_hovered_during_prepaint = Rc::new({
                     let pending_mouse_down = pending_mouse_down.clone();
+                    let tooltip_dismissed = tooltip_dismissed.clone();
                     let source_bounds = hitbox.bounds;
                     move |window: &Window| {
                         !window.last_input_was_keyboard()
+                            && !tooltip_dismissed.get()
                             && pending_mouse_down.borrow().is_none()
                             && source_bounds.contains(&window.mouse_position())
                     }
                 });
                 let check_is_hovered = Rc::new({
                     let hitbox = hitbox.clone();
+                    let tooltip_dismissed = tooltip_dismissed.clone();
                     move |window: &Window| {
-                        pending_mouse_down.borrow().is_none() && hitbox.is_hovered(window)
+                        !tooltip_dismissed.get()
+                            && pending_mouse_down.borrow().is_none()
+                            && hitbox.is_hovered(window)
+                    }
+                });
+                // A press ends the tooltip until the mouse has left the element.
+                window.on_mouse_event({
+                    let (active_tooltip, tooltip_dismissed) =
+                        (active_tooltip.clone(), tooltip_dismissed.clone());
+                    let hitbox = hitbox.clone();
+                    move |_: &MouseDownEvent, phase, window, _| {
+                        if phase.capture() && hitbox.is_hovered(window) {
+                            tooltip_dismissed.set(true);
+                            let mut tooltip = active_tooltip.borrow_mut();
+                            if matches!(*tooltip, Some(ActiveTooltip::WaitingForShow { .. })) {
+                                tooltip.take();
+                            }
+                        }
+                    }
+                });
+                window.on_mouse_event({
+                    let hitbox = hitbox.clone();
+                    move |_: &MouseMoveEvent, phase, window, _| {
+                        if phase.capture() && !hitbox.is_hovered(window) {
+                            tooltip_dismissed.set(false);
+                        }
                     }
                 });
                 register_tooltip_mouse_handlers(
@@ -3687,6 +3719,7 @@ pub struct InteractiveElementState {
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
+    pub(crate) tooltip_dismissed: Option<Rc<Cell<bool>>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
 }
 

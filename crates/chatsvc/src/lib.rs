@@ -12,6 +12,7 @@ pub mod channel_notifications;
 pub mod channel_visibility;
 pub mod chat_listing;
 pub mod chat_notifications;
+pub mod chat_requests;
 pub mod chat_settings;
 pub mod compose_copilot;
 pub mod conversations;
@@ -44,6 +45,7 @@ pub mod personal;
 pub mod pins;
 pub mod post_follow;
 pub mod presence;
+pub mod priority_contacts;
 pub mod rc_list;
 pub mod reactions;
 pub mod read_horizon;
@@ -98,6 +100,7 @@ pub use channel_notifications::{ChannelNotificationLevel, ChannelNotifications, 
 pub use channel_visibility::{ChannelKind, ChannelMembership, ChannelTarget, ChannelVisibility};
 pub use chat_listing::{ChatListing, ConversationPage, MessagePage, aggregator_chat};
 pub use chat_notifications::{ChatNotificationMode, ChatNotificationWrite, DesktopNotifications};
+pub use chat_requests::{ChatRequests, is_chat_request};
 pub use chat_settings::{
     ActivityAlert, ChatAccountSettings, ChatSettingChange, ChatSettingsClient,
     ChatSettingsDocument, EnterKeyBehavior, MeetingChatNotifications, MessageDensity,
@@ -139,9 +142,9 @@ pub use messages::{
     ConversationRef, EditChanges, Messages, client_message_id, new_client_message_id,
 };
 pub use pins::{
-    ChannelFeed, ChannelLayout, ChannelTab, ChatPinbar, FeedFollow, Folder, FolderKind, Folders,
-    ListedChannel, ListedTeam, PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout,
-    TeamRights, ThreadState,
+    ChannelAccess, ChannelFeed, ChannelLayout, ChannelLock, ChannelTab, ChatPinbar, FeedFollow,
+    Folder, FolderKind, Folders, ListedChannel, ListedTeam, PinnedChannels, PinnedChats,
+    PinnedMessage, Pins, TeamLayout, TeamRights, ThreadState,
 };
 pub use post_follow::PostFollowState;
 pub use presence::{
@@ -149,6 +152,7 @@ pub use presence::{
     PresenceService, PresenceStatus, StatusNote, UserPresence, WorkLocation, WorkLocationKind,
     WorkLocationSource, error_status, is_endpoint_missing,
 };
+pub use priority_contacts::list_priority_contacts;
 pub use rc_list::RcList;
 pub use reactions::{
     CustomEmoji, custom_emoji, emotion_glyph, emotion_key, emotion_keys, insert_skin_tone,

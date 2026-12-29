@@ -172,15 +172,16 @@ impl AppState {
             return receiver;
         };
         let address = trimmed.to_owned();
+        let log = self.diagnostics.clone();
         runtime::spawn(async move {
             let resolved = match launcher.room_user_id(&address).await {
                 Ok(Some(id)) => Some(id),
                 Ok(None) => {
-                    crate::diagnostics::record("rooms: user id not found in directory");
+                    log.record("rooms: user id not found in directory");
                     None
                 }
                 Err(_) => {
-                    crate::diagnostics::record("rooms: user id lookup failed");
+                    log.record("rooms: user id lookup failed");
                     None
                 }
             };
@@ -211,6 +212,7 @@ impl AppState {
         };
         // A meeting can be shorter than one slot of the answer. `statuses` looks at the real end.
         let asked_end = end.max(start + Duration::minutes(SHORTEST_WINDOW_MINUTES));
+        let log = self.diagnostics.clone();
         runtime::spawn(async move {
             let answers = join_all(
                 addresses
@@ -222,7 +224,7 @@ impl AppState {
             for answer in answers {
                 match answer {
                     Ok(schedules) => all.extend(statuses(&schedules, start, end)),
-                    Err(_) => crate::diagnostics::record("rooms: availability request failed"),
+                    Err(_) => log.record("rooms: availability request failed"),
                 }
             }
             let _ = sender.send(all);

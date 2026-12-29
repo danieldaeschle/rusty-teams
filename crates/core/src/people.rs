@@ -294,6 +294,15 @@ impl<R: Remote> SyncEngine<R> {
         .unwrap_or_default())
     }
 
+    /// After a change here: the `@` picker reads the tags of the team again.
+    pub(crate) fn forget_team_tags(&self, team_id: &str) {
+        let teams = &self.mention_cache.teams;
+        teams
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(team_id);
+    }
+
     async fn load_team_tags(&self, team_id: &str) -> Result<Vec<Tag>> {
         match self.remote.team_tags(team_id).await {
             Err(error) if missing_graph_scope(&error) => {
@@ -392,7 +401,7 @@ impl<R: Remote> SyncEngine<R> {
                 .await;
         }
         let apps = self.mentionable_apps(conversation_id).await;
-        let everyone = self.everyone_entry(conversation_id)?;
+        let everyone = everyone_entry(&self.store, conversation_id)?;
         let mut local_seen: HashSet<String> = HashSet::from([my_user_id.clone()]);
         let mut local_member_names: HashMap<String, String> = HashMap::new();
         let mut bot_member_ids: HashSet<String> = HashSet::new();
@@ -910,12 +919,7 @@ impl<R: Remote> SyncEngine<R> {
                 .chain(&chat.bots)
                 .filter_map(|record| Some(member(record.user_id.as_deref()?, &record.display_name)))
                 .collect();
-            let unnamed = |person: &PersonCandidate| {
-                matches!(
-                    person.display_name.trim(),
-                    "" | "?" | store::UNKNOWN_USER_NAME
-                )
-            };
+            let unnamed = |person: &PersonCandidate| is_unnamed(&person.display_name);
             // The chat list leaves out a member the directory has no profile for, such as a
             // person of another organization. The roster has them, their messages have the name.
             let unlisted = unlisted_ids(self.service_roster(conversation_id), &chat.members);
@@ -950,19 +954,6 @@ impl<R: Remote> SyncEngine<R> {
                 ))
             })
             .collect())
-    }
-
-    /// Teams offers Everyone in group and meeting chats whatever is typed.
-    fn everyone_entry(&self, conversation_id: &str) -> Result<Option<MentionCandidate>> {
-        Ok(self
-            .store
-            .chat(conversation_id)?
-            .filter(|chat| {
-                [GROUP_CHAT_KIND, MEETING_CHAT_KIND]
-                    .iter()
-                    .any(|kind| chat.kind.eq_ignore_ascii_case(kind))
-            })
-            .map(|chat| MentionCandidate::Everyone { chat_id: chat.id }))
     }
 
     fn scope_entries(
@@ -1093,12 +1084,41 @@ fn directory_person(user: User) -> PersonCandidate {
 /// The directory matched it on a field we do not hold, like the alias "bto"; Teams lists it too.
 const DIRECTORY_MATCH_TIER: u8 = 5;
 
-fn normalized(query: &str) -> String {
+/// Teams offers Everyone up to these sizes: `maxAtMentionEveryoneGroupChatRosterSize` and
+/// `maxAtMentionEveryoneMeetingChatRosterSize`.
+const MAX_EVERYONE_IN_GROUP: usize = 250;
+const MAX_EVERYONE_IN_MEETING: usize = 1000;
+
+/// Teams offers Everyone in group and meeting chats whatever is typed.
+pub(crate) fn everyone_entry(
+    store: &store::Store,
+    conversation_id: &str,
+) -> Result<Option<MentionCandidate>> {
+    Ok(store
+        .chat(conversation_id)?
+        .filter(|chat| {
+            [
+                (GROUP_CHAT_KIND, MAX_EVERYONE_IN_GROUP),
+                (MEETING_CHAT_KIND, MAX_EVERYONE_IN_MEETING),
+            ]
+            .iter()
+            .any(|(kind, limit)| {
+                chat.kind.eq_ignore_ascii_case(kind) && chat.members.len() <= *limit
+            })
+        })
+        .map(|chat| MentionCandidate::Everyone { chat_id: chat.id }))
+}
+
+pub(crate) fn is_unnamed(display_name: &str) -> bool {
+    matches!(display_name.trim(), "" | "?" | store::UNKNOWN_USER_NAME)
+}
+
+pub(crate) fn normalized(query: &str) -> String {
     query.trim().trim_start_matches('@').trim().to_lowercase()
 }
 
 /// Keeps matches only. Best match first, the incoming order breaks ties.
-fn ranked(
+pub(crate) fn ranked(
     candidates: impl Iterator<Item = MentionCandidate>,
     query: &str,
 ) -> Vec<MentionCandidate> {

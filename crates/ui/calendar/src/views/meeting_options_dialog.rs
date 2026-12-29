@@ -106,6 +106,7 @@ pub fn open_meeting_options(
             .title(tr("calls.options.title"))
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
 }

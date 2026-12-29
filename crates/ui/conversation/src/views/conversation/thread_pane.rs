@@ -25,7 +25,7 @@ pub const THREAD_PANE_HANDLE_TAG: &str = "shell/islands/main/thread-pane/handle"
 pub const THREAD_PANE_WIDTH: f32 = 360.;
 pub const THREAD_PANE_MIN_WIDTH: f32 = 280.;
 /// Narrower than the pane plus this, the pane covers the posts instead of squeezing them.
-const MIN_TIMELINE_WIDTH: f32 = 360.;
+pub(super) const MIN_TIMELINE_WIDTH: f32 = 360.;
 /// The grip on the pane's left edge, wider than the line it draws.
 const HANDLE_WIDTH: f32 = 8.;
 const META_THREAD_PANE_WIDTH: &str = "ui.thread_pane_width";

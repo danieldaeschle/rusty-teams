@@ -217,6 +217,15 @@ pub struct Chat {
     /// Whether messages have threads here; only the chat service says so.
     #[serde(default)]
     pub threaded: Option<bool>,
+    /// Whether the chat waits for the account to accept or block it; only the chat service says so.
+    #[serde(default)]
+    pub request: Option<bool>,
+    /// The key of the store's `ChatWriting`; only the chat service says so.
+    #[serde(default)]
+    pub writing: Option<String>,
+    /// Who may write in the chat of a meeting also outside it: its organizer.
+    #[serde(default)]
+    pub writes_always: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -377,4 +386,5 @@ pub struct Presence {
     pub user_id: String,
     pub availability: String,
     pub activity: Option<String>,
+    pub out_of_office: bool,
 }

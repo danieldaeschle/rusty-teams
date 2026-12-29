@@ -51,11 +51,14 @@ impl AppState {
         };
         let asked = engine.clone();
         let receiver = runtime::spawn(async move { asked.team_creation().await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let creation = match receiver.await {
                 Ok(Ok(creation)) => creation,
                 Ok(Err(error)) => {
-                    log::debug!("create team: the settings of the organization not read: {error}");
+                    log.record_debug(format!(
+                        "create team: the settings of the organization not read: {error}"
+                    ));
                     return;
                 }
                 Err(_) => return,
@@ -74,7 +77,7 @@ impl AppState {
         .detach();
     }
 
-    fn is_open_engine(&self, engine: &Arc<Engine>) -> bool {
+    pub(crate) fn is_open_engine(&self, engine: &Arc<Engine>) -> bool {
         self.engine
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(current, engine))
@@ -113,11 +116,12 @@ impl AppState {
                 .create_team(&asked, &description, privacy, check_name)
                 .await
         });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
                 Ok(Ok(outcome)) => Some(outcome),
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("create team failed: {error}"));
+                    log.record(format!("create team failed: {error}"));
                     None
                 }
                 Err(_) => None,

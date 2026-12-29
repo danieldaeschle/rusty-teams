@@ -42,6 +42,7 @@ impl ConversationView {
             || self.send_in_flight()
             || self.has_draft_pending()
             || self.unsent_new_chat.is_some()
+            || self.app.read(cx).new_chat_kept
     }
 
     /// Saves what is typed here and in the thread beside it. False when that fails, or when a
@@ -72,7 +73,7 @@ impl ConversationView {
             || pane.is_some_and(|pane| pane.view.read(cx).holds_unstored(cx))
     }
 
-    fn is_out_of_sight(&self, cx: &App) -> bool {
+    pub(super) fn is_out_of_sight(&self, cx: &App) -> bool {
         self.covered || !(self.popped_out || self.app.read(cx).shown)
     }
 
@@ -203,6 +204,37 @@ mod tests {
                 assert!(view.has_unsent_message(cx));
                 view.delete_pending(&key, cx);
                 assert!(!view.has_unsent_message(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_started_new_chat_waits_until_it_is_opened_again(cx: &mut TestAppContext) {
+        let (_, window, view) = open_channel(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                let chat = || Selection::Chat("demo-chat-mara".into());
+                let kept = |view: &ConversationView, cx: &App| view.app.read(cx).new_chat_kept;
+                view.enter_draft(window, cx);
+                view.leave_draft(window, cx);
+                assert!(!kept(view, cx), "nothing was typed");
+
+                view.enter_draft(window, cx);
+                view.draft.update(cx, |draft, cx| {
+                    draft.set_group_name("Launch", window, cx);
+                });
+                view.set_composer_text("Hello", window, cx);
+                view.leave_draft(window, cx);
+                view.open(chat(), window, cx);
+                assert!(kept(view, cx));
+                assert!(view.has_unsent_message(cx));
+
+                view.enter_draft(window, cx);
+                assert!(!kept(view, cx));
+                assert_eq!(view.draft.read(cx).group_name(cx), "Launch");
+                let text = view.composer.read(cx).unsent(cx).unwrap();
+                assert_eq!(text.text(), "Hello");
             });
         })
         .unwrap();

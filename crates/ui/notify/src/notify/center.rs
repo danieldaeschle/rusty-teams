@@ -1099,7 +1099,10 @@ impl NotificationCenter {
                 .as_ref()
                 .is_some_and(|selection| selection.conversation_id() == conversation_id);
         let own_do_not_disturb = own_do_not_disturb(state);
-        let own_busy = own_presence(state) == PresenceKind::Busy;
+        let own_busy = matches!(
+            own_presence(state),
+            PresenceKind::Busy | PresenceKind::BusyOutOfOffice
+        );
         let server_in_call = match (state.engine.as_ref(), state.directory.me.as_ref()) {
             (Some(engine), Some(me)) => data::in_call(engine, &me.user_id),
             _ => false,
@@ -1132,6 +1135,13 @@ impl NotificationCenter {
         incoming.chat.desktop = source
             .read(cx)
             .chat_desktop_notifications(&incoming.conversation_id);
+        incoming.chat.from_priority_contact = incoming
+            .sender_id
+            .as_ref()
+            .is_some_and(|sender| source.read(cx).priority_contacts.contains(sender));
+        if source.read(cx).is_chat_request(&incoming.conversation_id) {
+            incoming.preview = Preview::Text(tr("conversation.request.toast"));
+        }
         let bubble_text = match incoming.preview.text() {
             Some(text) => text.replace('\n', " "),
             None => tr("notify.sent_picture"),
@@ -3302,6 +3312,11 @@ impl NotificationCenter {
             done(self, sent, cx);
             return;
         }
+        // The text is kept, and the chat asks to accept it first.
+        if state.is_chat_request(&conversation_id) {
+            done(self, false, cx);
+            return;
+        }
         let receiver = if let Some(engine) = state.engine.clone() {
             runtime::spawn(async move {
                 if is_channel {
@@ -4018,14 +4033,19 @@ fn own_presence(state: &AppState) -> PresenceKind {
 }
 
 fn own_do_not_disturb(state: &AppState) -> bool {
-    own_presence(state) == PresenceKind::DoNotDisturb
+    matches!(
+        own_presence(state),
+        PresenceKind::DoNotDisturb | PresenceKind::DoNotDisturbOutOfOffice
+    )
 }
 
 fn tray_presence_kind(kind: PresenceKind) -> TrayPresenceKind {
     match kind {
-        PresenceKind::Available => TrayPresenceKind::Available,
-        PresenceKind::Busy => TrayPresenceKind::Busy,
-        PresenceKind::DoNotDisturb => TrayPresenceKind::DoNotDisturb,
+        PresenceKind::Available | PresenceKind::AvailableOutOfOffice => TrayPresenceKind::Available,
+        PresenceKind::Busy | PresenceKind::BusyOutOfOffice => TrayPresenceKind::Busy,
+        PresenceKind::DoNotDisturb | PresenceKind::DoNotDisturbOutOfOffice => {
+            TrayPresenceKind::DoNotDisturb
+        }
         PresenceKind::Away => TrayPresenceKind::Away,
         PresenceKind::OutOfOffice => TrayPresenceKind::OutOfOffice,
         PresenceKind::Offline => TrayPresenceKind::Offline,
@@ -4531,6 +4551,7 @@ mod tests {
                 },
             ],
             teams: vec![SidebarTeam {
+                access: Default::default(),
                 rights: Default::default(),
                 team: TeamRecord {
                     id: "t".into(),

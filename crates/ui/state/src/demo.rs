@@ -15,9 +15,10 @@ use teams_core::substrate_search::{
 };
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
-    CallEvent, CallPhase, CallType, CardActionOutcome, ChatApp, FolderSort, Gif, Language,
-    LanguageSettings, LinkPreview, MentionCandidate, NOTES_CHAT_ID, PersonCandidate, PersonSource,
-    PinnedMessage, SavedMessage, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
+    BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, CallEvent, CallPhase, CallType,
+    CardActionOutcome, ChatApp, Citation, FolderSort, Gif, Language, LanguageSettings, LinkPreview,
+    MentionCandidate, NOTES_CHAT_ID, PersonCandidate, PersonSource, PinnedMessage, SavedMessage,
+    SuggestedReply, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
     TranslationStatus,
 };
 
@@ -36,6 +37,10 @@ pub const DEMO_HOME_ORG: &str = "00000000-0000-4000-8000-00000000c050";
 pub const DEMO_FABRIKAM_ORG: &str = "00000000-0000-4000-8000-00000000fab1";
 pub const DEMO_NORTHWIND_ORG: &str = "00000000-0000-4000-8000-0000000000aa";
 pub const DEMO_USER_NAME: &str = "Dana Demo";
+/// The id of the demo chat that is shown as a request of somebody new.
+const CHAT_REQUEST_VARIABLE: &str = "TEAMS_DEMO_CHAT_REQUEST";
+/// The id of the demo channel that is shown as archived.
+const ARCHIVED_CHANNEL_VARIABLE: &str = "TEAMS_DEMO_ARCHIVED_CHANNEL";
 const DEMO_USER_EMAIL: &str = "dana.demo@example.com";
 const DEMO_TIME_ZONE: &str = "W. Europe Standard Time";
 pub const PHOTO_SIZE: usize = 48;
@@ -1220,6 +1225,7 @@ pub fn activity_snapshot() -> ActivitySnapshot {
 }
 
 fn seed_chats(store: &Store) {
+    let chat_request = std::env::var(CHAT_REQUEST_VARIABLE).ok();
     let chats: Vec<ChatRecord> = demo_chats()
         .into_iter()
         .map(|demo| ChatRecord {
@@ -1257,6 +1263,7 @@ fn seed_chats(store: &Store) {
             last_message_sender_name: demo.preview.map(|(_, name, _)| name.to_owned()),
             last_message_deleted: demo.deleted,
             threaded: Some(demo.id == UNREAD_CHAT),
+            request: Some(chat_request.as_deref() == Some(demo.id)),
             picture_url: (demo.id == RELEASE_CHAT).then(|| RELEASE_PICTURE_URL.to_owned()),
             picture_known: true,
             ..Default::default()
@@ -1565,7 +1572,7 @@ pub fn seed_directory(state: &mut AppState) {
         (JONAS_ID, PresenceKind::Busy),
         (PRIYA_ID, PresenceKind::Away),
         (TOBIAS_ID, PresenceKind::Offline),
-        (LEA_ID, PresenceKind::Busy),
+        (LEA_ID, PresenceKind::BusyOutOfOffice),
         (DEMO_USER_ID, PresenceKind::Available),
     ] {
         directory.set_presence(user_id, kind);
@@ -2048,6 +2055,7 @@ fn bot_messages() -> Vec<MessageRecord> {
         at(0, 16, 7),
         &full_width_card(),
     ));
+    messages.push(bot_answer());
     messages
 }
 
@@ -2124,6 +2132,73 @@ fn connector_card() -> serde_json::Value {
             "targets": [{"os": "default", "uri": "https://example.com/ci/128"}]
         }]
     })
+}
+
+/// An answer with the label, the sensitivity and the sources that Teams shows for AI.
+fn bot_answer() -> MessageRecord {
+    const ID: &str = "answer";
+    let source = |number: u32| {
+        format!("<a href=\"{CITATION_LINK_PREFIX}{BOT_CHAT}|{ID}|{number}\">[{number}]</a>")
+    };
+    let notes = BotNotes {
+        ai: true,
+        only_me: true,
+        sensitivity: Some(BotSensitivity {
+            title: "Confidential".to_owned(),
+            description: Some("Only for people at Contoso".to_owned()),
+        }),
+        citations: vec![
+            Citation {
+                number: 1,
+                title: "Release handbook".to_owned(),
+                excerpt: Some(
+                    "The code freeze starts two weeks before a release. Only fixes for blockers go in after that."
+                        .to_owned(),
+                ),
+                link: Some("https://contoso.sharepoint.com/release-handbook".to_owned()),
+            },
+            Citation {
+                number: 2,
+                title: "Notes of the release meeting".to_owned(),
+                excerpt: None,
+                link: None,
+            },
+        ],
+        replies: ["Remind me on Wednesday", "Show the open changes"]
+            .map(|text| SuggestedReply {
+                title: text.to_owned(),
+                text: text.to_owned(),
+            })
+            .into(),
+        replies_for: None,
+    };
+    let attachments = serde_json::json!([{
+        "content_type": BOT_NOTES_TYPE,
+        "name": null,
+        "url": null,
+        "text": null,
+        "content": serde_json::to_string(&notes).unwrap(),
+    }]);
+    let mut record = with_attachments(
+        message(
+            BOT_CHAT,
+            ID,
+            None,
+            ("", BOT_NAME),
+            at(0, 16, 20),
+            &format!(
+                "<p>The code freeze starts two weeks before the release {}. The next one is on Thursday {}.</p>",
+                source(1),
+                source(2)
+            ),
+            "[]",
+            false,
+        ),
+        &attachments.to_string(),
+    );
+    record.sender_id = None;
+    record.sender_application_id = Some(BOT_ID.to_owned());
+    record
 }
 
 fn bot_card_message(id: &str, time: DateTime<Utc>, card: &serde_json::Value) -> MessageRecord {
@@ -2929,6 +3004,16 @@ fn demo_channel_tabs(channel_id: &str) -> Vec<ChannelTabRecord> {
     tabs
 }
 
+fn demo_access(channel: &ChannelRecord) -> store::ChannelAccess {
+    let archived = std::env::var(ARCHIVED_CHANNEL_VARIABLE).is_ok_and(|id| id == channel.id);
+    let lock = archived.then_some(store::ChannelLock::ChannelArchived);
+    store::ChannelAccess {
+        can_leave: channel.name == DEMO_PRIVATE_CHANNEL,
+        post_lock: lock,
+        reply_lock: lock,
+    }
+}
+
 fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
     DEMO_TEAM_ORDER
         .iter()
@@ -2953,6 +3038,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
                     hidden: channel.id == DEMO_HIDDEN_CHANNEL,
                     threaded: channel.id == DEMO_THREADS_CHANNEL,
                     external_members: channel.id == DEMO_SHARED_CHANNEL,
+                    access: demo_access(channel),
                     tabs: demo_channel_tabs(&channel.id),
                     notifications: DEMO_CHANNEL_NOTIFICATIONS
                         .iter()
@@ -3726,6 +3812,33 @@ pub fn joinable_teams(query: &str) -> Vec<teams_core::JoinableTeam> {
         description: description.to_owned(),
     })
     .collect()
+}
+
+pub fn team_tags() -> Vec<teams_core::TeamTag> {
+    [("Design", 3), ("On call", 2), ("Release", 4)]
+        .into_iter()
+        .map(|(name, count)| teams_core::TeamTag {
+            tag_id: name.to_lowercase(),
+            tag_name: name.to_owned(),
+            member_count: Some(count),
+            version: Some(1),
+        })
+        .collect()
+}
+
+pub fn tag_people(tag_id: &str) -> Vec<String> {
+    let (skipped, count) = match tag_id {
+        "design" => (1, 3),
+        "on call" => (3, 2),
+        "release" => (0, 4),
+        _ => (0, 0),
+    };
+    team_members()
+        .into_iter()
+        .filter_map(|member| member.user_id)
+        .skip(skipped)
+        .take(count)
+        .collect()
 }
 
 pub fn team_members() -> Vec<crate::manage_team::TeamMember> {

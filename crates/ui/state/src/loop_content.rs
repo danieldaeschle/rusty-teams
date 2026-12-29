@@ -86,6 +86,7 @@ impl AppState {
                 continue;
             };
             let asked = url.clone();
+            let log = self.diagnostics.clone();
             let reading = runtime::spawn(async move { engine.file_as_html(&asked).await });
             cx.spawn(async move |this, cx| {
                 match reading.await {
@@ -98,7 +99,7 @@ impl AppState {
                         let error = error.to_string();
                         // The rest is the address of the file.
                         let reason = error.split(" (http").next().unwrap_or_default();
-                        log::warn!("loop component not read: {reason}");
+                        log.record_debug(format!("loop component not read: {reason}"));
                     }
                     Err(_) => {}
                 }

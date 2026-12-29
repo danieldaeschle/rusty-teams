@@ -226,8 +226,9 @@ async fn pump<S: FolderZipSource>(
                     result = source.verify_final() => result.map_err(FolderZipBridgeError::Source)?,
                 };
                 current(source, cancelled)?;
-                let guarded: ZipPublicationCheck =
-                    Box::new(move || Instant::now() < deadline && check());
+                let guarded: ZipPublicationCheck = Box::new(move || {
+                    Instant::now() < deadline && check() && Instant::now() < deadline
+                });
                 if !guarded() {
                     return Err(FolderZipBridgeError::Cancelled);
                 }
@@ -262,8 +263,34 @@ pub async fn download_folder_zip<S: FolderZipSource>(
     destination: BulkDestination,
     cancelled: Arc<AtomicBool>,
     deadline: Instant,
+    source: S,
+    progress: impl FnMut(u64, u64) + Send,
+) -> Result<PathBuf, FolderZipBridgeError<S::Error>> {
+    download_folder_zip_with_stopping(
+        plan,
+        target,
+        destination,
+        cancelled,
+        deadline,
+        source,
+        progress,
+        || {},
+    )
+    .await
+}
+
+/// Report that the source has stopped and the local writer must settle.
+/// The callback is a non-terminal notification; the worker and its actual
+/// publication result remain authoritative even if a filesystem call blocks.
+pub async fn download_folder_zip_with_stopping<S: FolderZipSource>(
+    plan: FolderZipPlan,
+    target: PathBuf,
+    destination: BulkDestination,
+    cancelled: Arc<AtomicBool>,
+    deadline: Instant,
     mut source: S,
     mut progress: impl FnMut(u64, u64) + Send,
+    mut on_stopping: impl FnMut() + Send,
 ) -> Result<PathBuf, FolderZipBridgeError<S::Error>> {
     current(&source, &cancelled)?;
     if Instant::now() >= deadline {
@@ -316,8 +343,10 @@ pub async fn download_folder_zip<S: FolderZipSource>(
         _ = sleep_until(deadline) => Err(FolderZipBridgeError::TimedOut),
         result = pump(&mut source, &expected, total, request_rx, &cancelled, deadline, &mut progress) => result,
     };
-    if outcome.is_err() {
+    let already_stopping = outcome.is_err();
+    if already_stopping {
         cancelled.store(true, Ordering::Release);
+        on_stopping();
     }
     // A successful graph gate is not proof of local publication. Also
     // keep the deadline active while the local no-clobber claim settles.
@@ -326,9 +355,15 @@ pub async fn download_folder_zip<S: FolderZipSource>(
         result = &mut worker => (result, None),
         _ = sleep_until(deadline) => {
             cancelled.store(true, Ordering::Release);
+            if !already_stopping {
+                on_stopping();
+            }
             (worker.await, Some(FolderZipBridgeError::TimedOut))
         }
         _ = wait_cancelled(&cancelled) => {
+            if !already_stopping {
+                on_stopping();
+            }
             (worker.await, Some(FolderZipBridgeError::Cancelled))
         }
     };
@@ -612,6 +647,94 @@ mod tests {
         .await
         .unwrap();
         assert!(matches!(result, Err(FolderZipBridgeError::TimedOut)));
+        clean(dir.path());
+    }
+
+    struct ParkedGate {
+        entered: Option<oneshot::Sender<()>>,
+        release: Option<std::sync::mpsc::Receiver<()>>,
+    }
+    impl FolderZipSource for ParkedGate {
+        type Error = &'static str;
+        async fn open(&mut self, _: &FolderZipEntry) -> Result<(), Self::Error> {
+            Err("empty")
+        }
+        async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, Self::Error> {
+            Err("empty")
+        }
+        async fn verify_final(&mut self) -> Result<ZipPublicationCheck, Self::Error> {
+            let entered = std::sync::Mutex::new(self.entered.take());
+            let release = std::sync::Mutex::new(self.release.take());
+            let count = std::sync::atomic::AtomicUsize::new(0);
+            Ok(Box::new(move || {
+                if count.fetch_add(1, Ordering::AcqRel) == 1 {
+                    if let Some(entered) = entered.lock().unwrap().take() {
+                        let _ = entered.send(());
+                    }
+                    if let Some(release) = release.lock().unwrap().take() {
+                        return release.recv_timeout(Duration::from_secs(8)).is_ok();
+                    }
+                }
+                true
+            }))
+        }
+        fn is_current(&self) -> bool {
+            true
+        }
+    }
+
+    #[tokio::test]
+    async fn folder_zip_bridge_reports_stopping_before_real_worker_settles() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("Archive.zip");
+        let destination = BulkDestination::confirm(dir.path()).unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let (stopping_tx, mut stopping_rx) = mpsc::unbounded_channel();
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(1));
+        let permit = semaphore.clone().try_acquire_owned().unwrap();
+        let cancel_for_job = cancelled.clone();
+        let target_for_job = target.clone();
+        let job = tokio::spawn(async move {
+            let _permit = permit;
+            download_folder_zip_with_stopping(
+                plan(None),
+                target_for_job,
+                destination,
+                cancel_for_job,
+                Instant::now() + Duration::from_secs(10),
+                ParkedGate {
+                    entered: Some(entered_tx),
+                    release: Some(release_rx),
+                },
+                |_, _| {},
+                || {
+                    let _ = stopping_tx.send(());
+                },
+            )
+            .await
+        });
+        tokio::time::timeout(Duration::from_secs(3), entered_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        cancelled.store(true, Ordering::Release);
+        tokio::time::timeout(Duration::from_secs(3), stopping_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!job.is_finished());
+        assert!(semaphore.clone().try_acquire_owned().is_err());
+        assert!(!target.exists());
+        release_tx.send(()).unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(5), job)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(outcome, Err(FolderZipBridgeError::Cancelled)));
+        assert!(stopping_rx.recv().await.is_none());
+        assert!(semaphore.try_acquire_owned().is_ok());
         clean(dir.path());
     }
 

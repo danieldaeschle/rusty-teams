@@ -314,6 +314,13 @@ mod tests {
         let channel = open_channel_with_long_post(cx);
         channel.activate_window(cx);
         channel.view.update(cx, |view, cx| {
+            for reply in ["first-reply", "last-reply"] {
+                view.post_folds.open(reply);
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+        channel.view.update(cx, |view, cx| {
             view.scroller
                 .update(cx, |scroller, cx| scroller.scroll_to_end(cx))
         });

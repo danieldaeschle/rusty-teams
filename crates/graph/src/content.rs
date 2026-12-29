@@ -7,6 +7,8 @@ use crate::people::decode_binary;
 
 const CHANNEL_PATH: &str = "/v1.0/teams/";
 const SHARES_PATH: &str = "/v1.0/shares/";
+const HOSTED_CONTENTS: &str = "/hostedContents/";
+const THUMBNAIL: &str = "driveItem/thumbnails/0/large/content";
 const SHARES_SCOPE: &str = "Files.ReadWrite.All";
 const EXTERNAL_IMAGE_SCOPE: &str = "User.ReadBasic.All";
 
@@ -37,9 +39,24 @@ impl Graph {
 
 pub fn hosted_content_scope(url: &str) -> Option<Scope> {
     let path = url.strip_prefix(GRAPH)?;
-    if path.starts_with(CHANNEL_PATH) {
+    if path.contains(['?', '#', '\\'])
+        || path.split('/').any(|segment| {
+            matches!(
+                segment.replace("%2e", ".").replace("%2E", ".").as_str(),
+                "." | ".."
+            )
+        })
+    {
+        return None;
+    }
+    if path.starts_with(CHANNEL_PATH) && path.contains(HOSTED_CONTENTS) && path.ends_with("/$value")
+    {
         Some(Scope::graph("ChannelMessage.Read.All"))
-    } else if path.starts_with(SHARES_PATH) {
+    } else if path
+        .strip_prefix(SHARES_PATH)
+        .and_then(|share| share.split_once('/'))
+        .is_some_and(|(_, item)| item == THUMBNAIL)
+    {
         Some(Scope::graph(SHARES_SCOPE))
     } else {
         None
@@ -66,6 +83,17 @@ mod tests {
             hosted_content_scope(thumbnail).unwrap().name,
             "Files.ReadWrite.All"
         );
-        assert!(hosted_content_scope("https://graph.microsoft.com/v1.0/me").is_none());
+        for other in [
+            "me",
+            "teams/t/channels",
+            "teams/t/channels/c/messages/1/hostedContents/2/$value?x=1",
+            "teams/t/../../me/hostedContents/2/$value",
+            "teams/t/%2e%2E/hostedContents/2/$value",
+            "shares/u!aHR0cA/driveItem",
+            "shares/u!aHR0cA/driveItem/content",
+        ] {
+            let url = format!("https://graph.microsoft.com/v1.0/{other}");
+            assert!(hosted_content_scope(&url).is_none(), "{other}");
+        }
     }
 }

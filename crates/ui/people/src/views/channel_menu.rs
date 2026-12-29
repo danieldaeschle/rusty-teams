@@ -4,7 +4,9 @@ use gpui_kit::*;
 use store::{ChannelNotificationLevel, ChannelNotifications};
 
 use super::app_hooks::pop_out_conversation;
-use super::channel_admin_dialogs::{confirm_delete_channel, open_edit_channel_dialog};
+use super::channel_admin_dialogs::{
+    confirm_delete_channel, confirm_leave_channel, open_edit_channel_dialog,
+};
 use super::widgets::menu_icon;
 use crate::app_state::AppState;
 use crate::channel_menu::{ChannelMenuItem, MenuEntry, channel_menu_entries};
@@ -51,6 +53,10 @@ pub fn channel_menu(
                             open_edit_channel_dialog(action_state.clone(), &action_id, window, cx);
                             return;
                         }
+                        ChannelMenuItem::LeaveChannel => {
+                            confirm_leave_channel(action_state.clone(), &action_id, window, cx);
+                            return;
+                        }
                         ChannelMenuItem::DeleteChannel => {
                             confirm_delete_channel(action_state.clone(), &action_id, window, cx);
                             return;
@@ -71,6 +77,7 @@ pub fn channel_menu(
                         | ChannelMenuItem::Notifications
                         | ChannelMenuItem::MoveTo
                         | ChannelMenuItem::EditChannel
+                        | ChannelMenuItem::LeaveChannel
                         | ChannelMenuItem::DeleteChannel => {}
                     });
                 }),
@@ -121,6 +128,7 @@ fn channel_menu_icon(item: ChannelMenuItem) -> IconName {
         ChannelMenuItem::EditChannel => IconName::Pencil,
         ChannelMenuItem::ManageChannel => IconName::Settings,
         ChannelMenuItem::CopyLink => IconName::Link,
+        ChannelMenuItem::LeaveChannel => IconName::LogOut,
         ChannelMenuItem::DeleteChannel => IconName::Trash,
     }
 }

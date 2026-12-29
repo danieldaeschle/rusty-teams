@@ -9,6 +9,7 @@ use gpui_kit::*;
 use store::MessageRecord;
 use teams_core::FileKind;
 
+use super::thread_pane::MIN_TIMELINE_WIDTH;
 use super::{ChannelPane, ConversationView};
 use crate::app_state::Selection;
 use crate::channel_files::{SharedContent, SharedItem};
@@ -204,7 +205,11 @@ impl ConversationView {
         cx.notify();
     }
 
-    pub(super) fn render_channel_details(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_channel_details(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.channel_details_open {
             return None;
         }
@@ -345,6 +350,7 @@ impl ConversationView {
                 });
             });
         }
+        let overlays = self.header_width(window, cx) < PANE_WIDTH + MIN_TIMELINE_WIDTH;
         let header = if expanded {
             h_flex()
                 .gap(px(8.))
@@ -368,6 +374,14 @@ impl ConversationView {
             h_flex()
                 .h_full()
                 .flex_none()
+                .when(overlays, |pane| {
+                    pane.absolute()
+                        .top_0()
+                        .right_0()
+                        .bottom_0()
+                        .max_w_full()
+                        .occlude()
+                })
                 .child(div().w(px(1.)).h_full().flex_none().bg(theme::border()))
                 .child(
                     v_flex()

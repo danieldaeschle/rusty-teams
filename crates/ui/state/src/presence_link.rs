@@ -1,3 +1,4 @@
+use app_base::diagnostics::SessionDiagnostics;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -47,6 +48,7 @@ pub fn start(
     call_presence: watch::Receiver<EndpointPresence>,
     resend: Arc<Notify>,
     unregister: &Unregister,
+    log: SessionDiagnostics,
 ) -> mpsc::UnboundedSender<LinkSignal> {
     let (signals, receiver) = mpsc::unbounded_channel();
     let unregisters = unregister.listen();
@@ -55,6 +57,7 @@ pub fn start(
         activity,
         call_presence,
         resend,
+        log,
     );
     tokio::spawn(link.run(receiver, unregisters));
     signals
@@ -66,13 +69,14 @@ pub fn start_personal(
     activity: watch::Receiver<bool>,
     resend: Arc<Notify>,
     unregister: &Unregister,
+    log: SessionDiagnostics,
 ) -> mpsc::UnboundedSender<LinkSignal> {
     let (signals, receiver) = mpsc::unbounded_channel();
     let unregisters = unregister.listen();
     // What Teams Free sends during a call is not known.
     let call_presence = watch::channel(EndpointPresence::Available).1;
     let service = chatsvc::personal::presence_service(session, None);
-    let link = Link::new(service, activity, call_presence, resend);
+    let link = Link::new(service, activity, call_presence, resend, log);
     tokio::spawn(link.run(receiver, unregisters));
     signals
 }
@@ -184,6 +188,7 @@ struct Link<T: CardTransport> {
     last_report: Option<Instant>,
     retry: RetryState,
     endpoint_logged: bool,
+    log: SessionDiagnostics,
 }
 
 impl<T: CardTransport> Link<T> {
@@ -192,6 +197,7 @@ impl<T: CardTransport> Link<T> {
         activity: watch::Receiver<bool>,
         call_presence: watch::Receiver<EndpointPresence>,
         resend: Arc<Notify>,
+        log: SessionDiagnostics,
     ) -> Self {
         Link {
             service,
@@ -207,6 +213,7 @@ impl<T: CardTransport> Link<T> {
             last_report: None,
             retry: RetryState::default(),
             endpoint_logged: false,
+            log,
         }
     }
 
@@ -263,7 +270,8 @@ impl<T: CardTransport> Link<T> {
         }
         if self.retired_endpoints.len() >= MAX_RETIRED_ENDPOINTS {
             self.retired_endpoints.remove(0);
-            app_base::diagnostics::record("presence: retired endpoint queue full; dropped oldest");
+            self.log
+                .record("presence: retired endpoint queue full; dropped oldest");
         }
         self.retired_endpoints.push(RetiredEndpoint {
             id: endpoint_id,
@@ -301,9 +309,8 @@ impl<T: CardTransport> Link<T> {
                 Err(error) => {
                     let permanent = is_permanent_failure(error_status(&error));
                     if let Some(message) = self.retired_endpoints[index].retry.failed(now, &error) {
-                        app_base::diagnostics::record(format!(
-                            "presence: retired endpoint not removed: {message}"
-                        ));
+                        self.log
+                            .record(format!("presence: retired endpoint not removed: {message}"));
                     }
                     if permanent {
                         // Keep retrying after PERMANENT_FAILURE_RETRY without blocking other endpoints.
@@ -407,7 +414,7 @@ impl<T: CardTransport> Link<T> {
         if !self.endpoint_logged {
             self.endpoint_logged = true;
             let endpoint = self.service.endpoint().await;
-            app_base::diagnostics::record(format!(
+            self.log.record(format!(
                 "presence: service {} with a token for {}",
                 endpoint.base, endpoint.resource
             ));
@@ -439,9 +446,8 @@ impl<T: CardTransport> Link<T> {
                 // so treat the remote presence as unknown until a later PUT succeeds.
                 self.applied_presence = None;
                 if let Some(message) = self.retry.failed(now, &error) {
-                    app_base::diagnostics::record(format!(
-                        "presence: endpoint not registered: {message}"
-                    ));
+                    self.log
+                        .record(format!("presence: endpoint not registered: {message}"));
                 }
             }
         }
@@ -478,7 +484,8 @@ impl<T: CardTransport> Link<T> {
                 }
             }
         }
-        app_base::diagnostics::record(format!("presence: activity not reported: {error}"));
+        self.log
+            .record(format!("presence: activity not reported: {error}"));
     }
 
     async fn unregister_now(&mut self) {
@@ -566,7 +573,13 @@ mod tests {
             sent: sent.clone(),
         });
         (
-            Link::new(service, activity, call_presence_rx, resend.clone()),
+            Link::new(
+                service,
+                activity,
+                call_presence_rx,
+                resend.clone(),
+                Default::default(),
+            ),
             call_presence_tx,
             sent,
             resend,
@@ -1002,7 +1015,13 @@ mod tests {
             delete_started: delete_started.clone(),
             release_delete: release_delete.clone(),
         });
-        let mut link = Link::new(service, activity, call_presence_rx, resend);
+        let mut link = Link::new(
+            service,
+            activity,
+            call_presence_rx,
+            resend,
+            Default::default(),
+        );
 
         link.apply(LinkSignal::Endpoint("a".into())).await;
         call_presence_tx.send_replace(EndpointPresence::InACall);

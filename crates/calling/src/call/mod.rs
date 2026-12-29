@@ -111,14 +111,15 @@ use crate::notices::{
     HOLD_FAILED_NOTICE, INVITE_PERSON_FAILED_NOTICE, LOWER_ALL_HANDS_FAILED_NOTICE,
     LOWER_HAND_FAILED_NOTICE, LOWER_THAT_HAND_FAILED_NOTICE, MEETING_LOCK_FAILED_NOTICE,
     MEETING_TIMER_FAILED_NOTICE, MIC_SETTING_FAILED_NOTICE, MUTE_ALL_FAILED_NOTICE,
-    MUTE_PARTICIPANT_FAILED_NOTICE, NOT_CONNECTED_FOR_VIDEO, ON_HOLD_NOTICE,
-    RAISE_HAND_FAILED_NOTICE, REACTION_FAILED_NOTICE, RECORDING_JOIN_FAILED_NOTICE,
+    MUTE_PARTICIPANT_FAILED_NOTICE, MUTED_BY_SOMEONE_NOTICE, NOT_CONNECTED_FOR_VIDEO,
+    ON_HOLD_NOTICE, RAISE_HAND_FAILED_NOTICE, REACTION_FAILED_NOTICE, RECORDING_JOIN_FAILED_NOTICE,
     RECORDING_NOT_STARTED_NOTICE, RECORDING_START_FAILED_NOTICE, RECORDING_STOP_FAILED_NOTICE,
     REMOVE_PARTICIPANT_FAILED_NOTICE, RESUME_FAILED_NOTICE, SHARE_QUEUED_NOTICE,
     SHARE_REFUSED_NOTICE, SHARE_STOPPED_GROUP_CALL_NOTICE, SHARING_START_NOTICE,
-    SPOTLIGHT_FAILED_NOTICE, STOP_SPOTLIGHT_FAILED_NOTICE, TRANSFER_CALL_FAILED_NOTICE,
-    TRANSFER_FAILED_NOTICE, TRANSFER_NOT_ALLOWED_NOTICE, TRANSFERRING_NOTICE, VIDEO_FAILED_NOTICE,
-    WHITEBOARD_OPEN_FAILED_NOTICE, WHITEBOARDS_MEETINGS_ONLY_NOTICE, notice_with_detail,
+    SPEAKING_WHILE_MUTED_NOTICE, SPOTLIGHT_FAILED_NOTICE, STOP_SPOTLIGHT_FAILED_NOTICE,
+    TRANSFER_CALL_FAILED_NOTICE, TRANSFER_FAILED_NOTICE, TRANSFER_NOT_ALLOWED_NOTICE,
+    TRANSFERRING_NOTICE, VIDEO_FAILED_NOTICE, WHITEBOARD_OPEN_FAILED_NOTICE,
+    WHITEBOARDS_MEETINGS_ONLY_NOTICE, notice_with_detail,
 };
 use crate::organizer::{Invitee, MeetingCapability, Modality, StateStep, Target, modality_steps};
 use crate::outcome::{embedded_end, failed_participant_count, outcome_summary};
@@ -461,7 +462,7 @@ impl CallEngine {
     pub(crate) async fn run(
         &self,
         plan: Plan,
-        options: CallOptions,
+        mut options: CallOptions,
         mut control: CallControl,
     ) -> Result<CallReport> {
         let inner = self.inner.as_ref();
@@ -504,7 +505,11 @@ impl CallEngine {
         advance(&mut state, CallSignal::Dial, &control);
         let mut live = Live::default();
         let recording = Arc::new(Mutex::new(Recording::default()));
-        let outcome = on_heap(|| {
+        let prepared_meeting = match &plan {
+            Plan::Outgoing(spec) if control.clicked.is_some() => Some(spec.clone()),
+            _ => None,
+        };
+        let mut outcome = on_heap(|| {
             drive(
                 inner,
                 &options,
@@ -520,6 +525,33 @@ impl CallEngine {
             )
         })
         .await;
+        if let (Err(error), Some(spec), Some((start_camera, camera))) =
+            (&outcome, prepared_meeting, live.entry_refused.take())
+        {
+            timeline.record("prepared join", format!("refused, joining anew: {error}"));
+            let mut refused = std::mem::take(&mut live);
+            refused.callbacks = None;
+            let mut unused = CallReport::default();
+            tear_down(refused, inner, &timeline, &mut unused, false).await;
+            options.start_camera = start_camera;
+            options.camera = camera;
+            outcome = on_heap(|| {
+                drive(
+                    inner,
+                    &options,
+                    &timeline,
+                    &recording,
+                    Plan::Outgoing(spec),
+                    &mut live,
+                    &mut control,
+                    &mut state,
+                    &mut report,
+                    #[cfg(test)]
+                    |_, _, _| {},
+                )
+            })
+            .await;
+        }
         // Leaving can take seconds, and a call that failed early never used this camera.
         control.running_camera = None;
         control.clicked = None;

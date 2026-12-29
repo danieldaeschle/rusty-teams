@@ -1,7 +1,10 @@
+use std::collections::{HashMap, HashSet};
+
 use gpui_kit::*;
 use teams_core::{TeamMemberChange, TeamMemberOutcome};
 
 use crate::app_state::{AppEvent, AppState};
+use crate::manage_team_tags::{TagPeople, TagsLoad, TeamPageTab};
 use crate::runtime;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +28,11 @@ pub struct ManageTeam {
     pub team_id: String,
     pub team_name: String,
     pub members: MembersLoad,
+    pub tab: TeamPageTab,
+    pub tags: TagsLoad,
+    /// Who is in a tag, for the tags that were opened.
+    pub tag_people: HashMap<String, TagPeople>,
+    pub open_tags: HashSet<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -128,12 +136,13 @@ impl AppState {
         let (team, user_id) = (team_id.clone(), user_id.to_owned());
         let receiver =
             runtime::spawn(async move { engine.change_team_member(&team, &user_id, change).await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let notice = match receiver.await {
                 Ok(Ok(TeamMemberOutcome::Changed)) => return,
                 Ok(Ok(TeamMemberOutcome::LastOwner)) => "state.team.last_owner",
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("manage team: change failed: {error}"));
+                    log.record(format!("manage team: change failed: {error}"));
                     "state.team.change_failed"
                 }
                 Err(_) => "state.team.change_failed",
@@ -171,6 +180,10 @@ impl AppState {
             team_id: team_id.to_owned(),
             team_name,
             members: MembersLoad::Loading,
+            tab: TeamPageTab::Members,
+            tags: TagsLoad::Loading,
+            tag_people: HashMap::new(),
+            open_tags: HashSet::new(),
         });
         cx.emit(AppEvent::Sidebar);
         cx.notify();
@@ -237,7 +250,9 @@ impl AppState {
                     state.load_team_members(&team_id, cx);
                 }
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("manage team: add failed: {error}"));
+                    state
+                        .diagnostics
+                        .record(format!("manage team: add failed: {error}"));
                     let notice = app_base::ui_locale::tr("state.team.change_failed");
                     state.raise_notice(notice, None, cx);
                 }
@@ -291,7 +306,8 @@ impl AppState {
                 MembersLoad::Loaded(members)
             }
             Err(error) => {
-                app_base::diagnostics::record(format!("manage team: members failed: {error}"));
+                self.diagnostics
+                    .record(format!("manage team: members failed: {error}"));
                 MembersLoad::Failed(app_base::ui_locale::tr("state.team.members_failed"))
             }
         };

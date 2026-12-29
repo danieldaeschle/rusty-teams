@@ -20,7 +20,7 @@ use crate::mic_processing::MicSettings;
 use crate::mute::MuteCommand;
 use crate::organizer::{MeetingCapability, Modality};
 use crate::reaction::Reaction;
-use crate::recording::{RecordingKind, StopScope};
+use crate::recording::{CaptureStart, RecordingKind, StopScope};
 use crate::roster::{MeetingRole, RosterEntry};
 use crate::screen::{ShareKind, SharePicker, ShareSource};
 use crate::signaling::{Callee, MeetingTarget};
@@ -64,7 +64,9 @@ pub enum CallCommand {
     RefreshShareSources,
     /// Lists the screens and windows without capturing them.
     ListShareSources,
-    SetHand(bool),
+    /// With the skin tone the user chose (1 to 5), if any.
+    RaiseHand(Option<u8>),
+    LowerOwnHand,
     LowerHand {
         mri: String,
     },
@@ -121,10 +123,12 @@ pub enum CallCommand {
     SetIncomingVideo(bool),
     SetVideoWants(Vec<VideoWant>),
     SetCameraEffects(CameraEffects),
-    SendReaction(Reaction),
+    SendReaction(Reaction, Option<u8>),
     StartRecording {
         kind: RecordingKind,
         title: String,
+        /// A tag of `SPOKEN_LANGUAGES`.
+        language: String,
     },
     StopRecording {
         scope: StopScope,
@@ -217,8 +221,12 @@ pub enum CallUpdate {
     IncomingVideo(bool),
     Recording(bool),
     RecordingPending(bool),
+    /// Somebody started to record or to transcribe, or already did when we joined.
+    CaptureStarted(CaptureStart),
     RecordingAudioOnly(bool),
     Transcribing(bool),
+    /// The spoken language the recorder works with, for captions and the transcript alike.
+    SpokenLanguage(String),
     ConsentRequired(bool),
     Hold(HoldState),
     /// Sent after the local hold update, only in response to HoldForSwitch.

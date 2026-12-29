@@ -1,3 +1,4 @@
+use app_base::diagnostics::SessionDiagnostics;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -135,6 +136,7 @@ struct Starts {
     /// Signals `true` once the currently running attempt future has finished unwinding
     /// (including after abort), so `shutdown` drains cleanup only after drops register.
     attempt_done: Mutex<Option<watch::Receiver<bool>>>,
+    log: SessionDiagnostics,
 }
 
 impl Starts {
@@ -243,13 +245,17 @@ impl CallLauncher {
     pub fn start(
         transport: Arc<dyn Transport>,
         ringable: bool,
+        log: SessionDiagnostics,
         on_event: impl Fn(EngineEvent) + Send + 'static,
         on_consumer_refusal: impl Future<Output = ()> + Send + 'static,
     ) -> Arc<CallLauncher> {
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
             rejected_engine: Arc::new(Mutex::new(None)),
-            starts: Arc::default(),
+            starts: Arc::new(Starts {
+                log: log.clone(),
+                ..Starts::default()
+            }),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
             task: Mutex::new(None),
@@ -261,7 +267,7 @@ impl CallLauncher {
         let sessions = Arc::new(OnceCell::new());
         let handle = crate::runtime::handle().spawn(async move {
             let Some((engine, mut events)) = start_with_retry(
-                || start_engine(transport.clone(), sessions.clone(), ringable),
+                || start_engine(transport.clone(), sessions.clone(), ringable, log.clone()),
                 &running.starts,
                 start_refused,
                 &START_RETRY_STEPS,
@@ -277,7 +283,7 @@ impl CallLauncher {
                 return;
             }
             let endpoints = chatsvc::endpoints::resolve(&engine.session()).await;
-            crate::diagnostics::record(format!(
+            log.record(format!(
                 "calls: engine ready, registered with the registrar (host {}, registrar {})",
                 endpoints
                     .trouter_host
@@ -303,9 +309,10 @@ impl CallLauncher {
         session: Session,
         ringable: bool,
         identity: calling::signaling::SelfIdentity,
+        log: SessionDiagnostics,
         on_event: impl Fn(EngineEvent) + Send + 'static,
     ) -> Arc<CallLauncher> {
-        Self::start_personal_from_session_after(session, ringable, identity, None, on_event)
+        Self::start_personal_from_session_after(session, ringable, identity, None, log, on_event)
     }
 
     /// Like `start_personal_from_session`, but waits for `after` (a previous launcher's
@@ -315,6 +322,7 @@ impl CallLauncher {
         ringable: bool,
         identity: calling::signaling::SelfIdentity,
         after: Option<tokio::task::JoinHandle<()>>,
+        log: SessionDiagnostics,
         on_event: impl Fn(EngineEvent) + Send + 'static,
     ) -> Arc<CallLauncher> {
         let (after_tx, after_rx) = watch::channel(after.is_none());
@@ -327,7 +335,10 @@ impl CallLauncher {
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
             rejected_engine: Arc::new(Mutex::new(None)),
-            starts: Arc::default(),
+            starts: Arc::new(Starts {
+                log: log.clone(),
+                ..Starts::default()
+            }),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
             task: Mutex::new(None),
@@ -348,12 +359,14 @@ impl CallLauncher {
                     let poll_session = poll_session.clone();
                     let identity = identity.clone();
                     let running_for_attempt = running.clone();
+                    let log = log.clone();
                     async move {
                         let (engine, events) = start_personal_engine_with_sessions(
                             session,
                             poll_session,
                             ringable,
                             identity,
+                            log,
                         )
                         .await?;
                         if !running_for_attempt.publish_started_engine(&engine) {
@@ -376,7 +389,7 @@ impl CallLauncher {
             if running.starts.cancelled.load(Ordering::SeqCst) {
                 return;
             }
-            crate::diagnostics::record("calls: personal engine ready (personal trouter / cpconv)");
+            log.record("calls: personal engine ready (personal trouter / cpconv)");
             while let Some(event) = events.recv().await {
                 on_event(event);
             }
@@ -540,7 +553,7 @@ impl CallLauncher {
         };
         let started = std::time::Instant::now();
         let report = |status: &str| {
-            crate::diagnostics::record(format!(
+            self.starts.log.record(format!(
                 "calls: {view} roster live_url={live} {status} after {} ms",
                 started.elapsed().as_millis()
             ));
@@ -1040,13 +1053,15 @@ where
         }
         starts.failed(refusal);
         if session::is_consumer_token_refused(&failure) {
-            crate::diagnostics::record("calls: engine not started: personal account");
+            starts
+                .log
+                .record("calls: engine not started: personal account");
             return None;
         }
         let delay = steps.get(failures).copied().unwrap_or(steady);
         failures += 1;
         if failure != last_failure {
-            crate::diagnostics::record(format!(
+            starts.log.record(format!(
                 "calls: engine start failed, retrying in {}s: {failure}",
                 delay.as_secs()
             ));
@@ -1063,6 +1078,7 @@ async fn start_engine(
     transport: Arc<dyn Transport>,
     sessions: Arc<OnceCell<(Session, Session)>>,
     ringable: bool,
+    log: SessionDiagnostics,
 ) -> calling::Result<(
     CallEngine,
     tokio::sync::mpsc::UnboundedReceiver<EngineEvent>,
@@ -1076,7 +1092,7 @@ async fn start_engine(
         })
         .await?
         .clone();
-    let dump_dir = crate::support::call_dumps_dir();
+    let dump_dir = log.call_dumps_dir();
     let config = EngineConfig {
         ringable,
         wait_for_background: true,
@@ -1085,24 +1101,23 @@ async fn start_engine(
     };
     let (engine, events) = CallEngine::start(session, poll_session, config).await?;
     let mut recovery = engine.subscribe_recovery();
+    let recovery_log = log.clone();
     tokio::spawn(async move {
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match recovery.recv().await {
-                Ok(detail) => {
-                    crate::diagnostics::record(format!("calls: trouter recovery: {detail}"))
-                }
+                Ok(detail) => recovery_log.record(format!("calls: trouter recovery: {detail}")),
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             }
         }
     });
-    probe_after_wakes(engine.clone());
+    probe_after_wakes(engine.clone(), log);
     Ok((engine, events))
 }
 
 /// Checks the call socket each time the computer wakes up, until the engine stops.
-fn probe_after_wakes(wake_engine: CallEngine) {
+fn probe_after_wakes(wake_engine: CallEngine, log: SessionDiagnostics) {
     let mut wake_rx = crate::wake::subscribe();
     let mut stopped_rx = wake_engine.stopped();
     tokio::spawn(async move {
@@ -1116,15 +1131,16 @@ fn probe_after_wakes(wake_engine: CallEngine) {
                 },
             };
             if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
-                crate::diagnostics::record("wake: calling probe skipped (already in flight)");
+                log.record("wake: calling probe skipped (already in flight)");
                 continue;
             }
             let engine = wake_engine.clone();
+            let log = log.clone();
             probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
                 let active = engine.has_active_call();
                 let started = Instant::now();
                 let outcome = engine.probe_after_wake(crate::wake::CONFIRM_WAIT).await;
-                crate::diagnostics::record(format!(
+                log.record(format!(
                     "wake: calling probe {outcome:?} in {}ms (source={}, active_call={active})",
                     started.elapsed().as_millis(),
                     event.source
@@ -1140,11 +1156,12 @@ async fn start_personal_engine_with_sessions(
     poll_session: Session,
     ringable: bool,
     identity: calling::signaling::SelfIdentity,
+    log: SessionDiagnostics,
 ) -> calling::Result<(
     CallEngine,
     tokio::sync::mpsc::UnboundedReceiver<EngineEvent>,
 )> {
-    let dump_dir = crate::support::call_dumps_dir();
+    let dump_dir = log.call_dumps_dir();
     let config = EngineConfig {
         ringable,
         personal: true,
@@ -1155,19 +1172,20 @@ async fn start_personal_engine_with_sessions(
     let (engine, events) =
         CallEngine::start_personal(session, poll_session, config, identity).await?;
     let mut recovery = engine.subscribe_recovery();
+    let recovery_log = log.clone();
     tokio::spawn(async move {
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match recovery.recv().await {
-                Ok(detail) => crate::diagnostics::record(format!(
-                    "calls: personal trouter recovery: {detail}"
-                )),
+                Ok(detail) => {
+                    recovery_log.record(format!("calls: personal trouter recovery: {detail}"))
+                }
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             }
         }
     });
-    probe_after_wakes(engine.clone());
+    probe_after_wakes(engine.clone(), log);
     Ok((engine, events))
 }
 
@@ -1335,9 +1353,15 @@ mod tests {
     #[tokio::test]
     async fn the_launcher_hands_a_personal_account_refusal_on() {
         let (refused, heard) = tokio::sync::oneshot::channel();
-        let launcher = CallLauncher::start(Arc::new(PersonalAccount), false, |_| {}, async move {
-            let _ = refused.send(());
-        });
+        let launcher = CallLauncher::start(
+            Arc::new(PersonalAccount),
+            false,
+            SessionDiagnostics::default(),
+            |_| {},
+            async move {
+                let _ = refused.send(());
+            },
+        );
         tokio::time::timeout(Duration::from_secs(5), heard)
             .await
             .expect("the refusal reaches the backend")

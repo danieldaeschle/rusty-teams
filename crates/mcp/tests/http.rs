@@ -4091,6 +4091,7 @@ async fn the_command_shows_a_known_person_and_the_tabs_of_a_channel() {
             substrate_group_id: None,
             threaded: false,
             external_members: false,
+            access: Default::default(),
             channel_id: CHANNEL.into(),
             general: false,
             hidden: false,

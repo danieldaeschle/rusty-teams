@@ -1037,6 +1037,29 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_cut_mention_is_a_mention_again_after_pasting(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = app_widgets::views::proposal_parts::sample_entry(
+            "Hi @Ada Example please",
+            &[("u1", "Ada Example")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("secondary-a");
+        typist.press("secondary-x");
+        assert_eq!(typist.value(), "");
+        typist.press("secondary-v");
+        assert_eq!(typist.value(), "Hi @Ada Example please");
+        typist.press("secondary-v");
+        let mentions = typist.outgoing().mentions;
+        assert_eq!(mentions.len(), 2);
+        assert_eq!(
+            mentions[1].target,
+            teams_core::MentionInput::user("u1", "Ada Example").target
+        );
+    }
+
+    #[gpui_kit::test]
     fn partial_formatting_applies_to_the_whole_shortened_mention(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let entry = app_widgets::views::proposal_parts::sample_entry(
@@ -5657,6 +5680,24 @@ two https://c.d"
             assert!(composer.can_send(cx));
             assert_eq!(composer.outgoing(cx).unwrap().text(), "half reply");
         });
+    }
+
+    #[gpui_kit::test]
+    fn enter_in_a_channel_post_starts_a_new_line(cx: &mut TestAppContext) {
+        use gpui_kit::component::input::InputState;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            let subject = cx.new(|cx| InputState::new(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.set_post_layout(Some(subject), cx)
+            });
+        });
+        typist.type_text("Dear all,");
+        typist.press("enter");
+        typist.type_text("hello");
+        assert_eq!(typist.value(), "Dear all,\nhello");
     }
 
     #[gpui_kit::test]

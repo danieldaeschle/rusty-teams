@@ -15,7 +15,7 @@ use std::{
 
 use app_base::downloads::BulkDestination;
 use app_base::downloads::folder_zip::bridge::{
-    FolderZipBridgeError, FolderZipSource, download_folder_zip,
+    FolderZipBridgeError, FolderZipSource, download_folder_zip_with_stopping,
 };
 use app_base::downloads::folder_zip::{
     FolderZipEntry, FolderZipKind, FolderZipPlan, ZipPublicationCheck,
@@ -209,6 +209,28 @@ impl PreparedFolderArchive {
         cancelled: Arc<AtomicBool>,
         progress: impl FnMut(u64, u64) + Send,
     ) -> Result<PathBuf, FolderArchiveError> {
+        self.save_with_stopping(
+            demo,
+            engine,
+            target,
+            destination,
+            cancelled,
+            progress,
+            || {},
+        )
+        .await
+    }
+
+    pub async fn save_with_stopping(
+        self,
+        demo: bool,
+        engine: Option<&Arc<Engine>>,
+        target: PathBuf,
+        destination: BulkDestination,
+        cancelled: Arc<AtomicBool>,
+        progress: impl FnMut(u64, u64) + Send,
+        on_stopping: impl FnMut() + Send,
+    ) -> Result<PathBuf, FolderArchiveError> {
         if !self.matches(demo, engine) || cancelled.load(Ordering::Acquire) {
             return Err(FolderArchiveError::Stopped);
         }
@@ -221,7 +243,7 @@ impl PreparedFolderArchive {
                     .map_err(FolderArchiveError::Prepare)?;
                 // Both borrows remain in this owning async call until the
                 // worker finishes; only a non-owning receipt crosses threads.
-                download_folder_zip(
+                download_folder_zip_with_stopping(
                     self.plan,
                     target,
                     destination,
@@ -229,11 +251,12 @@ impl PreparedFolderArchive {
                     deadline,
                     WorkSource { operation },
                     progress,
+                    on_stopping,
                 )
                 .await
                 .map_err(FolderArchiveError::Save)
             }
-            Backend::Demo => download_folder_zip(
+            Backend::Demo => download_folder_zip_with_stopping(
                 self.plan,
                 target,
                 destination,
@@ -241,6 +264,7 @@ impl PreparedFolderArchive {
                 deadline,
                 DemoSource { remaining: None },
                 progress,
+                on_stopping,
             )
             .await
             .map_err(FolderArchiveError::DemoSave),

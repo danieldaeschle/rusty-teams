@@ -22,6 +22,7 @@ mod linux_browser;
 mod linux_park;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park_personal;
+mod loaded_accounts;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_open_browser;
@@ -368,7 +369,7 @@ fn main() {
     );
     diagnostics::install(
         app_base::support::diagnostics_log_path()
-            .unwrap_or_else(|| data_path(diagnostics::DIAGNOSTICS_FILE)),
+            .unwrap_or_else(|| data_path(diagnostics::PROCESS_FILE)),
     );
     let _ = diagnostics::enable_from_override();
     if let Some(Err(error)) = folder_move {
@@ -437,7 +438,7 @@ fn main() {
             agent_api::files::keep_clean(folder);
         }
     }
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     updater::clean_up_old_binary();
     #[cfg(windows)]
     if !arguments.demo {
@@ -531,6 +532,9 @@ fn main() {
                 &app_base::app_name(),
             );
             gpui_kit::init(cx);
+            cx.set_global(gpui_kit::base::RichCopyWriter(|copy, cx| {
+                app_base::rich_clipboard::write(copy.text, copy.html, cx)
+            }));
             #[cfg(target_os = "macos")]
             let browser_on_quit = browser.clone();
             cx.on_app_quit(move |cx| {
@@ -539,10 +543,7 @@ fn main() {
                 }
                 // The process ends after this: a call report still waiting for its
                 // diagnostics or for the writer task is written now, or it is lost.
-                let states = loaded_orgs::handle(cx)
-                    .map(|orgs| orgs.read(cx).states())
-                    .unwrap_or_default();
-                for state in states {
+                for state in loaded_accounts::states(cx) {
                     state.update(cx, |state, _| state.write_call_reports_on_quit());
                 }
                 // On macOS `run` never returns (NSApp terminates the process), so the
@@ -629,7 +630,7 @@ fn main() {
             if let Some(events) = events {
                 events.forward(state.clone(), cx);
             }
-            loaded_orgs::install(state.clone(), guests, cx);
+            loaded_accounts::install(state.clone(), guests, cx);
 
             // The main window decides when to quit (see `main_window`): closing it into
             // the tray leaves the app running without windows.
@@ -654,7 +655,7 @@ fn main() {
                         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                             cx.new(|cx| {
                                 window_placement::track_main_window(store, window, cx);
-                                loaded_orgs::MainRoot::new(open_target, startup, window, cx)
+                                loaded_accounts::MainRoot::new(open_target, startup, window, cx)
                             })
                         });
                         match opened {

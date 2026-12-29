@@ -282,6 +282,70 @@ fn folder_color_request(item: &serde_json::Value, color: u8) -> Option<(Request,
 const COPY_CHECKS: [u64; 12] = [0, 1, 2, 3, 5, 8, 11, 15, 15, 20, 20, 20];
 
 impl Graph {
+    /// Caller-visible access overview for one exact ordinary library file.
+    /// No permission changes, link resolution, recipient lookup or home-drive
+    /// fallback. A non-owner may receive only applicable grants.
+    pub async fn library_access_overview(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        cancelled: &AtomicBool,
+    ) -> std::result::Result<session::LibraryAccessOverview, session::AccessOverviewError> {
+        if listed.is_folder()
+            || listed.drive_id != parent.drive_id
+            || listed.parent_item_id.as_deref() != Some(parent.item_id.as_str())
+            || listed.id == parent.item_id
+        {
+            return Err(session::AccessOverviewError::Changed);
+        }
+        let session = self.session();
+        session
+            .read_library_access_overview(
+                expected_key,
+                &parent.drive_id,
+                &parent.item_id,
+                &listed.id,
+                &listed.name,
+                cancelled,
+            )
+            .await
+    }
+
+    pub async fn mutate_library_permission(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        proof: session::PermissionMutationProof,
+        change: session::PermissionChange,
+        confirm_self: bool,
+        cancelled: &AtomicBool,
+    ) -> session::PermissionMutationResult {
+        if listed.is_folder()
+            || listed.drive_id != parent.drive_id
+            || listed.parent_item_id.as_deref() != Some(parent.item_id.as_str())
+            || listed.id == parent.item_id
+        {
+            return session::PermissionMutationResult::Refused(
+                session::PermissionMutationRefusal::Changed,
+            );
+        }
+        self.session()
+            .mutate_library_permission(
+                expected_key,
+                &parent.drive_id,
+                &parent.item_id,
+                &listed.id,
+                &listed.name,
+                proof,
+                change,
+                confirm_self,
+                cancelled,
+            )
+            .await
+    }
+
     /// Graph DELETE of a driveItem sends it to the SharePoint recycle bin.
     /// PATCH updates only the name. Never use a path or a wildcard version for a mutation.
     pub async fn change_library_item(

@@ -201,6 +201,15 @@ pub fn draft_from_meeting(
     }
 }
 
+fn is_this_computer(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
+}
+
 fn normalize_url(url: &str) -> Result<String, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
@@ -215,5 +224,34 @@ fn normalize_url(url: &str) -> Result<String, String> {
     if parsed.username() != "" || parsed.password().is_some() {
         return Err(app_base::ui_locale::tr("state.calendar.url_credentials"));
     }
+    if parsed.scheme() != "https" && !is_this_computer(&parsed) {
+        return Err(app_base::ui_locale::tr("state.calendar.url_not_encrypted"));
+    }
     Ok(parsed.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_password_goes_only_to_an_encrypted_address_or_this_computer() {
+        for (typed, url) in [
+            ("cal.example.com/dav", "https://cal.example.com/dav"),
+            ("https://cal.example.com/", "https://cal.example.com/"),
+            ("http://localhost:5232/", "http://localhost:5232/"),
+            ("http://127.0.0.1:5232/", "http://127.0.0.1:5232/"),
+            ("http://[::1]:5232/", "http://[::1]:5232/"),
+        ] {
+            assert_eq!(normalize_url(typed).as_deref(), Ok(url));
+        }
+        for typed in [
+            "http://cal.example.com/dav",
+            "HTTP://192.168.1.4/",
+            "http://localhost.example.com/",
+            "ftp://cal.example.com/",
+        ] {
+            assert!(normalize_url(typed).is_err(), "{typed}");
+        }
+    }
 }

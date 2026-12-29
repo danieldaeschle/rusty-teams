@@ -156,7 +156,9 @@ impl VoicePlayer {
                         Phase::Playing(Playback::start(recording, from))
                     }
                     Err(error) => {
-                        app_base::diagnostics::record(format!("voice message: {error}"));
+                        app.read(cx)
+                            .diagnostics
+                            .record(format!("voice message: {error}"));
                         Phase::Failed
                     }
                 };

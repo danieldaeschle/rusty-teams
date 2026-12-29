@@ -205,12 +205,39 @@ fn entry_preview(entry: &Value) -> Option<LinkPreview> {
     candidate.is_showable().then_some(candidate)
 }
 
-pub fn first_public_link(html: &str) -> Option<String> {
+/// The link a message being written gets a preview for: a set link, else a typed address. Code is
+/// left out.
+pub fn first_draft_link(html: &str) -> Option<String> {
+    let document = Html::parse_fragment(html);
+    let outside_code = |node: scraper::ElementRef<'_>| {
+        !std::iter::once(node)
+            .chain(node.ancestors().filter_map(scraper::ElementRef::wrap))
+            .any(|element| matches!(element.value().name(), "pre" | "code"))
+    };
     let selector = Selector::parse("a[href]").ok()?;
-    Html::parse_fragment(html)
+    let set_link = document
         .select(&selector)
+        .filter(|anchor| outside_code(*anchor))
         .filter_map(|anchor| anchor.value().attr("href"))
-        .find(|href| is_public_link(href))
+        .find(|href| is_public_link(href));
+    if let Some(link) = set_link {
+        return Some(link.to_owned());
+    }
+    document
+        .tree
+        .nodes()
+        .filter(|node| {
+            node.parent()
+                .and_then(scraper::ElementRef::wrap)
+                .is_none_or(outside_code)
+        })
+        .filter_map(|node| node.value().as_text())
+        .flat_map(|text| text.split_whitespace())
+        .map(|word| word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']))
+        .find(|word| {
+            let lower = word.to_ascii_lowercase();
+            (lower.starts_with("http://") || lower.starts_with("https://")) && is_public_link(word)
+        })
         .map(str::to_owned)
 }
 
@@ -593,10 +620,21 @@ mod tests {
         let html = "<p><a href=\"https://contoso.sharepoint.com/x\">f</a> \
                     <a href=\"https://a.example/?q=1&amp;r=2\">a</a> <a href=\"https://b.example\">b</a></p>";
         assert_eq!(
-            first_public_link(html).as_deref(),
+            first_draft_link(html).as_deref(),
             Some("https://a.example/?q=1&r=2")
         );
-        assert_eq!(first_public_link("<p>no link</p>"), None);
+        assert_eq!(first_draft_link("<p>no link</p>"), None);
+        assert_eq!(
+            first_draft_link(
+                "<pre><code>curl https://a.example</code></pre><p><code>https://b.example</code></p>"
+            ),
+            None
+        );
+        assert_eq!(
+            first_draft_link("<p><code>https://a.example</code> see https://b.example.</p>")
+                .as_deref(),
+            Some("https://b.example")
+        );
     }
 
     #[test]

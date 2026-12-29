@@ -19,10 +19,10 @@ pub use folders::{Folder, FolderKind, Folders, parse_folders};
 pub use pinbar::{ChatPinbar, PinnedMessage};
 pub use posts::{PINNED_POSTS_PAGE_SIZE, PinnedPostsPage, parse_pinned_posts};
 pub use state::{PinnedChannels, PinnedChats};
-pub use tags::TagCard;
+pub use tags::{TagCard, TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTags};
 pub use teams::{
-    ChannelLayout, ChannelTab, ListedChannel, ListedTeam, TeamLayout, TeamRights,
-    parse_team_layout, parse_team_listing, parse_team_rights,
+    ChannelAccess, ChannelLayout, ChannelLock, ChannelTab, ListedChannel, ListedTeam, TeamLayout,
+    TeamRights, parse_team_layout, parse_team_listing, parse_team_rights,
 };
 pub use transport::{CSA_RESOURCE, CSA_SCOPE, CsaTransport, SessionTransport, SkypeTokenTransport};
 

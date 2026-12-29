@@ -14,11 +14,12 @@ use gpui_kit::{
 use store::Store;
 use store::account::Account;
 
-use super::{GuestSetup, LoadedOrgs, MainRoot, install};
+use super::{GuestSetup, LoadedOrgs, install};
 use crate::app_state::{AppEvent, AppState, Mode, Selection, test_engine};
 use crate::call::CallRow;
 use crate::call::remote_command::{LINK_WAIT, RemoteCommand};
 use crate::demo;
+use crate::loaded_accounts::MainRoot;
 use crate::main_window;
 use crate::org_actions::{OpenTarget, OrgRequest};
 use crate::user_activity::UserInput;
@@ -113,6 +114,7 @@ fn guest_setup(mode: Mode) -> GuestSetup {
         #[cfg(windows)]
         task_dialog_host: None,
         web_pages: None,
+        diagnostics: Default::default(),
     }
 }
 
@@ -533,12 +535,13 @@ fn ask_for(way: &str, id: &str, app: &Entity<AppState>, cx: &mut TestAppContext)
                 title: String::new(),
                 subline: String::new(),
                 time_label: String::new(),
+                when_label: String::new(),
                 missed: false,
                 meeting: true,
                 user_id: None,
                 thread_id: Some(id.to_owned()),
             };
-            state.activate_call_row(&row, cx)
+            state.open_chat_of_call_row(&row, cx)
         }),
         "meeting chat" => app.update(cx, |state, cx| state.open_meeting_chat(Some(id), cx)),
         "link" => open_link(&format!("msteams:/l/chat/{encoded}/conversations"), cx),

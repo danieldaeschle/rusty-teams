@@ -84,8 +84,9 @@ fn the_number_row_reaches_its_shortcuts_on_a_czech_keyboard(cx: &mut TestAppCont
     assert_eq!(action(cx, "ctrl-+").as_deref(), Some("teams::OpenActivity"));
     assert_eq!(action(cx, "ctrl-ě").as_deref(), Some("teams::OpenChatsTab"));
     assert_eq!(action(cx, "ctrl-é").as_deref(), Some("teams::ZoomReset"));
+    assert_eq!(action(cx, "ctrl-č").as_deref(), Some("teams::OpenCalendar"));
     // Ctrl+Shift+4 is the 4 key with Shift, which types 4 on a Czech keyboard.
-    assert_eq!(action(cx, "ctrl-4").as_deref(), Some("teams::OpenCalendar"));
+    assert_eq!(action(cx, "ctrl-4").as_deref(), Some("teams::OpenSaved"));
     // Ctrl+= and Ctrl+Shift+= keep zooming in.
     assert_eq!(action(cx, "ctrl-=").as_deref(), Some("teams::ZoomIn"));
     assert_eq!(action(cx, "ctrl-%").as_deref(), Some("teams::ZoomIn"));

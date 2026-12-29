@@ -343,6 +343,7 @@ async fn presence_maps_availability_and_announces_changes_once() {
         user_id: user_id.to_owned(),
         availability: availability.to_owned(),
         activity: None,
+        out_of_office: false,
     };
     *fake.presence_answers.lock().unwrap() = vec![
         entry("ada", "BusyIdle"),
@@ -463,7 +464,8 @@ async fn a_reconnect_subscribes_again_and_reads_everyone_once() {
     *fake.presence_answers.lock().unwrap() = vec![Presence {
         user_id: "ada".to_owned(),
         availability: "Offline".to_owned(),
-        activity: Some("OutOfOffice".to_owned()),
+        activity: Some("OffWork".to_owned()),
+        out_of_office: true,
     }];
     engine.presence_reconnected().await.unwrap();
     assert_eq!(
@@ -484,6 +486,7 @@ async fn pushed_presence_announces_changes_once() {
         user_id: user_id.to_owned(),
         availability: availability.to_owned(),
         activity: None,
+        out_of_office: false,
     };
     let updates = vec![update("ada", "Busy"), update("bob", "Away")];
     engine.apply_presence(&updates);

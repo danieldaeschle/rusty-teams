@@ -85,6 +85,7 @@ pub(super) struct DriveState {
     pub(super) out_level: StreamLevels,
     pub(super) in_level: StreamLevels,
     pub(super) tick_out_level: StreamLevels,
+    pub(super) speaking_while_muted: crate::mute::SpeakingWhileMuted,
     pub(super) tick_in_level: StreamLevels,
     pub(super) quality_tracker: QualityTracker,
     pub(super) second: u32,
@@ -102,7 +103,9 @@ pub(super) struct DriveState {
     pub(super) recording_deadline: Option<Instant>,
     pub(super) recording_plan: RecordingPlan,
     pub(super) recording_audio_only: bool,
+    pub(super) spoken_language: Option<String>,
     pub(super) recording_status: RecordingStatus,
+    pub(super) capture_notice: crate::recording::CaptureNotice,
     pub(super) meeting_timer: crate::meeting_timer::MeetingTimerWatcher,
     pub(super) bot_pending: bool,
     pub(super) admit_notices: AdmitNotices,
@@ -909,11 +912,15 @@ pub(super) async fn prepare(
     // The app knows how the call starts from `watch_urgent`. Told again here, it would count as a
     // mute by someone else.
     if prepared {
-        setup_step(
+        let entered = setup_step(
             control,
             signaling.enter_prepared(&conversation, &participant, initial.endpoint_is_muted),
         )
-        .await?;
+        .await;
+        if matches!(entered, Err(Error::Signaling(_))) {
+            live.entry_refused = Some((start_camera, options.camera.clone()));
+        }
+        entered?;
     } else {
         match setup_step(
             control,
@@ -1189,6 +1196,7 @@ pub(super) async fn prepare(
         out_level,
         in_level,
         tick_out_level,
+        speaking_while_muted: Default::default(),
         tick_in_level,
         quality_tracker,
         second,
@@ -1206,7 +1214,9 @@ pub(super) async fn prepare(
         recording_deadline,
         recording_plan,
         recording_audio_only,
+        spoken_language: None,
         recording_status,
+        capture_notice: Default::default(),
         meeting_timer,
         bot_pending,
         admit_notices: AdmitNotices::default(),

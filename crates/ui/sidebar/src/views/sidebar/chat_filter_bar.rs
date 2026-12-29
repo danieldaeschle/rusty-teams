@@ -14,7 +14,7 @@ use crate::chat_filter::{
     filter_placeholder, filter_show_box, mentioned_conversations,
 };
 use crate::i18n::{platform_keys, tr_args};
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 use crate::views::shortcuts::with_current_keys;
 use crate::views::widgets::icon;
 
@@ -218,6 +218,7 @@ impl SidebarView {
             .flex_none()
             .items_center()
             .rounded_full()
+            .contrast_outline()
             .text_size(theme::text_small())
             .when(selected, |chip| {
                 chip.bg(theme::accent()).text_color(theme::on_accent())

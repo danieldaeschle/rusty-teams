@@ -8,9 +8,9 @@ use gpui_kit::Image;
 use store::{MessageImportance, MessageRecord};
 use teams_core::roster_event::{RosterEvent, roster_event};
 use teams_core::{
-    AdaptiveCard, AnnouncementBanner, CallEvent, CallPhase, Draft, FileCard, ForwardHeader,
-    ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, ReactionInfo, Span, VoiceNote,
-    adaptive_cards_from_attachments, attachments, call_event, card_texts, files,
+    AdaptiveCard, AnnouncementBanner, BotNotes, CallEvent, CallPhase, Draft, FileCard,
+    ForwardHeader, ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, ReactionInfo,
+    Span, VoiceNote, adaptive_cards_from_attachments, attachments, call_event, card_texts, files,
     files_from_attachments, forwarded_texts, forwards, images, is_forwarded, jumbo_emoji,
     link_preview_with_attachments, linked_message_spans_with, meeting_link_in_html, message_spans,
     quotes, reactions, readable_text, rename_quoted_senders, translated_spans, voice_notes,
@@ -249,6 +249,8 @@ pub struct MessageRow {
     pub receipt: Receipt,
     pub receipt_label: Option<String>,
     pub forwarded: bool,
+    /// What Teams shows beside the message of a bot.
+    pub bot_notes: Option<BotNotes>,
     pub translation: Option<TranslationLine>,
     pub call: Option<CallCard>,
 }
@@ -802,6 +804,26 @@ pub fn message_text(record: &MessageRecord) -> String {
         .join("\n")
 }
 
+/// A message for the clipboard: plain text with the addresses of its links, and HTML.
+pub fn message_copy(record: &MessageRecord) -> (String, String) {
+    let own_spans: Vec<Span> = message_spans(record)
+        .into_iter()
+        .filter(|span| !matches!(span, Span::Quote { .. }))
+        .collect();
+    let forwarded = forwarded_texts(record);
+    let mut html = message_draft(record).to_html();
+    for text in &forwarded {
+        html.push_str(&teams_core::plain_text_to_html(text));
+    }
+    let text = strip_image_placeholders(layout_blocks(&own_spans))
+        .into_iter()
+        .filter_map(|block| block.copied_text())
+        .chain(forwarded)
+        .collect::<Vec<_>>()
+        .join("\n");
+    (text, html)
+}
+
 /// The message as the composer edits it, formatting kept.
 pub fn message_draft(record: &MessageRecord) -> Draft {
     let own_spans: Vec<Span> = message_spans(record)
@@ -1026,6 +1048,7 @@ fn event_row(
         receipt_label: None,
         own: author.own,
         forwarded: false,
+        bot_notes: None,
         translation: None,
         call: Some(card),
         time,
@@ -1214,6 +1237,7 @@ fn message_row_with(
         receipt_label: None,
         own,
         forwarded,
+        bot_notes: BotNotes::from_attachments(&parsed_attachments).filter(|_| !record.deleted),
         translation: translation.line,
         call: None,
     }

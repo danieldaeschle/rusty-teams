@@ -133,7 +133,7 @@ fn update(cx: &mut App) -> Result<&'static str, &'static str> {
     if let Some(shell) = shell {
         match shell.read(cx).update_status() {
             UpdateStatus::Installing => return Ok("installing"),
-            UpdateStatus::Ready if crate::loaded_orgs::call_holder(cx).is_some() => {
+            UpdateStatus::Ready if crate::loaded_accounts::call_holder(cx).is_some() => {
                 return Err("an update is ready, but a call is running");
             }
             UpdateStatus::Ready => {

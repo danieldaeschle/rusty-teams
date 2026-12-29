@@ -407,8 +407,10 @@ pub fn confirm_record_action(
     window: &mut Window,
     cx: &mut App,
 ) {
+    if let RecordAction::Start(kind) = action {
+        return super::spoken_language::open_start_dialog(app, kind, window, cx);
+    }
     let Some(title) = action.confirm_title() else {
-        app.update(cx, |state, cx| state.run_call_record_action(action, cx));
         return;
     };
     let app = app.clone();

@@ -177,20 +177,80 @@ pub fn command_body(
     })
 }
 
-pub const SPOKEN_LANGUAGES: [(&str, &str); 12] = [
-    ("en-US", "English (US)"),
-    ("en-GB", "English (UK)"),
-    ("de-DE", "German"),
-    ("fr-FR", "French"),
-    ("es-ES", "Spanish"),
-    ("it-IT", "Italian"),
-    ("nl-NL", "Dutch"),
-    ("pt-BR", "Portuguese (Brazil)"),
-    ("ja-JP", "Japanese"),
-    ("zh-CN", "Chinese (Simplified)"),
-    ("sv-SE", "Swedish"),
-    ("pl-PL", "Polish"),
+/// `spokenLanguages` of Teams web: tag, name in that language, name in English. The first entry of a language stands for it without a region.
+pub const SPOKEN_LANGUAGES: [(&str, &str, &str); 57] = [
+    ("en-US", "English (US)", "English (US)"),
+    ("en-GB", "English (UK)", "English (UK)"),
+    ("en-AU", "English (Australia)", "English (Australia)"),
+    ("en-CA", "English (Canada)", "English (Canada)"),
+    ("en-IN", "English (India)", "English (India)"),
+    ("en-NZ", "English (New Zealand)", "English (New Zealand)"),
+    ("sq-AL", "Shqip", "Albanian"),
+    ("ar-SA", "العربية (السعودية)", "Arabic (Saudi Arabia)"),
+    (
+        "ar-AE",
+        "العربية (الإمارات)",
+        "Arabic (United Arab Emirates)",
+    ),
+    ("bg-BG", "Български", "Bulgarian"),
+    ("ca-ES", "Català", "Catalan"),
+    ("zh-CN", "中文 (简体)", "Chinese (Simplified)"),
+    ("zh-TW", "中文 (台灣)", "Chinese (Traditional, Taiwan)"),
+    ("zh-HK", "中文 (香港)", "Chinese (Cantonese, Hong Kong)"),
+    ("hr-HR", "Hrvatski", "Croatian"),
+    ("cs-CZ", "Čeština", "Czech"),
+    ("da-DK", "Dansk", "Danish"),
+    ("nl-NL", "Nederlands", "Dutch"),
+    ("nl-BE", "Nederlands (België)", "Dutch (Belgium)"),
+    ("et-EE", "Eesti", "Estonian"),
+    ("fil-PH", "Filipino", "Filipino"),
+    ("fi-FI", "Suomi", "Finnish"),
+    ("fr-FR", "Français", "French"),
+    ("fr-CA", "Français (Canada)", "French (Canada)"),
+    ("de-DE", "Deutsch", "German"),
+    ("de-CH", "Deutsch (Schweiz)", "German (Switzerland)"),
+    ("el-GR", "Ελληνικά", "Greek"),
+    ("he-IL", "עברית", "Hebrew"),
+    ("hi-IN", "हिन्दी", "Hindi"),
+    ("hu-HU", "Magyar", "Hungarian"),
+    ("is-IS", "Íslenska", "Icelandic"),
+    ("id-ID", "Bahasa Indonesia", "Indonesian"),
+    ("it-IT", "Italiano", "Italian"),
+    ("ja-JP", "日本語", "Japanese"),
+    ("kk-KZ", "Қазақ тілі", "Kazakh"),
+    ("ko-KR", "한국어", "Korean"),
+    ("lv-LV", "Latviešu", "Latvian"),
+    ("lt-LT", "Lietuvių", "Lithuanian"),
+    ("ms-MY", "Bahasa Melayu", "Malay"),
+    ("mt-MT", "Malti", "Maltese"),
+    ("nb-NO", "Norsk bokmål", "Norwegian"),
+    ("pl-PL", "Polski", "Polish"),
+    ("pt-BR", "Português (Brasil)", "Portuguese (Brazil)"),
+    ("pt-PT", "Português (Portugal)", "Portuguese (Portugal)"),
+    ("ro-RO", "Română", "Romanian"),
+    ("ru-RU", "Русский", "Russian"),
+    ("sr-RS", "Српски", "Serbian"),
+    ("sk-SK", "Slovenčina", "Slovak"),
+    ("sl-SI", "Slovenščina", "Slovenian"),
+    ("es-ES", "Español", "Spanish"),
+    ("es-MX", "Español (México)", "Spanish (Mexico)"),
+    ("sv-SE", "Svenska", "Swedish"),
+    ("th-TH", "ไทย", "Thai"),
+    ("tr-TR", "Türkçe", "Turkish"),
+    ("uk-UA", "Українська", "Ukrainian"),
+    ("vi-VN", "Tiếng Việt", "Vietnamese"),
+    ("cy-GB", "Cymraeg", "Welsh"),
 ];
+
+/// The listed tag for a language tag in any case, by its language alone when the region is not
+/// listed.
+pub fn spoken_language(tag: &str) -> Option<&'static str> {
+    let tags = || SPOKEN_LANGUAGES.iter().map(|(listed, ..)| *listed);
+    let language = |tag: &str| tag.split(['-', '_']).next().map(str::to_ascii_lowercase);
+    tags()
+        .find(|listed| listed.eq_ignore_ascii_case(&tag.replace('_', "-")))
+        .or_else(|| tags().find(|listed| language(listed) == language(tag)))
+}
 
 pub fn language_body(
     own_mri: &str,
@@ -312,6 +372,9 @@ mod tests {
             active,
             recording: false,
             audio_only: false,
+            spoken_language: None,
+            recording_by: None,
+            transcript_by: None,
         }
     }
 
@@ -501,9 +564,25 @@ mod tests {
         assert!(
             SPOKEN_LANGUAGES
                 .iter()
-                .all(|(tag, label)| tag.len() == 5 && tag.contains('-') && !label.is_empty())
+                .all(|(tag, name, english)| tag.contains('-')
+                    && !name.is_empty()
+                    && !english.is_empty())
         );
-        assert!(SPOKEN_LANGUAGES.iter().any(|(tag, _)| *tag == "en-US"));
+        assert!(SPOKEN_LANGUAGES.iter().any(|(tag, ..)| *tag == "en-US"));
+    }
+
+    #[test]
+    fn a_language_tag_finds_its_listed_language() {
+        for (tag, listed) in [
+            ("pt-br", Some("pt-BR")),
+            ("de_CH", Some("de-CH")),
+            ("de", Some("de-DE")),
+            ("en-IE", Some("en-US")),
+            ("eo", None),
+            ("", None),
+        ] {
+            assert_eq!(super::spoken_language(tag), listed, "{tag}");
+        }
     }
 
     #[test]

@@ -8,6 +8,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::ui_locale::{tr, tr_with};
 
 pub mod folder_zip;
+#[cfg(windows)]
+mod private_archive_windows;
 
 const FALLBACK_FILE_NAME: &str = "file";
 const PART_SUFFIX: &str = ".part";
@@ -824,6 +826,8 @@ pub struct PartFile {
     target: PathBuf,
     replacement: Option<Replacement>,
     bulk_destination: Option<BulkDestination>,
+    #[cfg(windows)]
+    private_archive: bool,
 }
 
 /// The name the save dialog proposes: the first one in `directory` that is not taken.
@@ -910,8 +914,18 @@ impl PartFile {
                 0o666
             }));
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         let _ = private_archive;
+        #[cfg(windows)]
+        let (file, private_archive) = match private_archive
+            .then(|| private_archive_windows::create(&builder, directory))
+            .transpose()?
+            .flatten()
+        {
+            Some(file) => (file, true),
+            None => (builder.tempfile_in(directory)?, false),
+        };
+        #[cfg(not(windows))]
         let file = builder.tempfile_in(directory)?;
         if let Some(destination) = &bulk_destination {
             destination.check(target)?;
@@ -921,6 +935,8 @@ impl PartFile {
             target: target.to_path_buf(),
             replacement,
             bulk_destination,
+            #[cfg(windows)]
+            private_archive,
         })
     }
 
@@ -929,13 +945,27 @@ impl PartFile {
         Self::create_inner(target, None, Some(destination), false)
     }
 
-    // Archive staging may combine many sensitive documents. On Unix create
-    // with private mode from the start, not a chmod after opening the file.
+    // Archive staging may combine sensitive documents. Create with private
+    // access from the start on Unix and Windows; keep it after publication.
     fn create_private_archive(
         target: &Path,
         destination: BulkDestination,
     ) -> std::io::Result<Self> {
         Self::create_inner(target, None, Some(destination), true)
+    }
+
+    #[cfg(windows)]
+    fn check_private_archive(&self) -> std::io::Result<()> {
+        if !self.private_archive {
+            return Ok(());
+        }
+        private_archive_windows::check(self.file.as_file())?;
+        if file_identity_of(self.file.as_file())
+            .is_none_or(|id| file_identity(self.file.path()) != Some(id))
+        {
+            return Err(std::io::Error::other("the archive staging file changed"));
+        }
+        Ok(())
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
@@ -983,6 +1013,8 @@ impl PartFile {
         if let Some(destination) = &self.bulk_destination {
             destination.check(&self.target)?;
         }
+        #[cfg(windows)]
+        self.check_private_archive()?;
         self.file.flush()?;
         if let Err(error) = mark(self.file.path()) {
             crate::diagnostics::record(&format!(
@@ -1030,6 +1062,8 @@ impl PartFile {
                 }
                 // Use the tempfile no-replace primitive instead of creating a
                 // placeholder and then doing an unconditional overwrite.
+                #[cfg(windows)]
+                self.check_private_archive()?;
                 check()?;
                 match self.file.persist_noclobber(&candidate) {
                     Ok(_) => return Ok(self.target.with_file_name(numbered)),

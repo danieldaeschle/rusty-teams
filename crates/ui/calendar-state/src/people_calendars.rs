@@ -24,6 +24,7 @@ use crate::CalendarState;
 use crate::backend::ConnectionState;
 use crate::call::schedule::{Invitee, attendee_for};
 use crate::call::week_grid::local_midnight;
+use app_base::diagnostics::SessionDiagnostics;
 
 /// The list changes rarely: ask again at most this often.
 const LIST_REFRESH: Duration = Duration::from_secs(10 * 60);
@@ -420,6 +421,7 @@ async fn fetch_weeks(
     calendar: &Calendar,
     people: &[PersonCalendar],
     (from, to): Range,
+    log: &SessionDiagnostics,
 ) -> Vec<(String, Option<PersonWeek>)> {
     let mut weeks = Vec::with_capacity(people.len());
     for chunk in people.chunks(SCHEDULES_PER_REQUEST) {
@@ -427,7 +429,7 @@ async fn fetch_weeks(
         let schedules = match calendar.schedules(&emails, from, to).await {
             Ok(schedules) => Some(schedules),
             Err(error) => {
-                crate::diagnostics::record(format!(
+                log.record(format!(
                     "calendar: people not loaded: {}",
                     error_summary(&error)
                 ));
@@ -464,6 +466,7 @@ impl CalendarState {
         self.people_calendars.request += 1;
         let (request, changes) = (self.people_calendars.request, self.people_calendars.changes);
         let (store, read_only) = (self.store.clone(), self.mode.read_only);
+        let log = self.diagnostics.clone();
         let receiver = crate::runtime::spawn(async move {
             let session = engine.remote().session();
             if !replaced.is_empty() {
@@ -471,7 +474,7 @@ impl CalendarState {
                 let remember = |ids: &BTreeMap<String, String>| save_replaced(&store, ids);
                 if !read_only && let Err(error) = move_ticks_to_new_ids(session, remember).await {
                     // Kept for the next start; any change of a tick repairs it too.
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "calendar: ticks not moved to new ids: {}",
                         error_summary(&error)
                     ));
@@ -481,7 +484,7 @@ impl CalendarState {
                 match read_people_calendars(session).await {
                     Ok(people) => Some(people),
                     Err(error) => {
-                        crate::diagnostics::record(format!(
+                        log.record(format!(
                             "calendar: people's calendars not listed: {}",
                             error_summary(&error)
                         ));
@@ -498,7 +501,7 @@ impl CalendarState {
                 .filter(|person| person.selected)
                 .cloned()
                 .collect();
-            let weeks = fetch_weeks(&Calendar::new(session), &ticked, range).await;
+            let weeks = fetch_weeks(&Calendar::new(session), &ticked, range, &log).await;
             (listed, weeks)
         });
         cx.spawn(async move |this, cx| {
@@ -792,7 +795,7 @@ impl CalendarState {
             this.update(cx, |state, cx| {
                 let failed = match &saved {
                     Ok((Err(error), _)) => {
-                        crate::diagnostics::record(format!(
+                        state.diagnostics.record(format!(
                             "calendar: people's calendars not saved: {}",
                             error_summary(error)
                         ));
@@ -841,6 +844,7 @@ impl CalendarState {
             return receiver;
         };
         self.people_calendars.saving += 1;
+        let log = self.diagnostics.clone();
         let save = self.people_calendars.in_order(async move {
             let session = engine.remote().session();
             let graph = graph::Graph::new(session.clone());
@@ -856,7 +860,7 @@ impl CalendarState {
             add_people_calendars(session, &added)
                 .await
                 .map_err(|error| {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "calendar: people not added: {}",
                         error_summary(&error)
                     ));

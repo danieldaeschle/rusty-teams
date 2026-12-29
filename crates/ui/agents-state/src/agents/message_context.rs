@@ -229,6 +229,8 @@ mod tests {
             keeps_stored_time: false,
             picture_url: None,
             threaded: None,
+            request: None,
+            writing: None,
             picture_known: false,
             read_from_server: false,
         });
@@ -270,6 +272,7 @@ mod tests {
         let mut state = state_with(&records);
         state.sidebar.chats.clear();
         state.sidebar.teams.push(store::SidebarTeam {
+            access: Default::default(),
             rights: Default::default(),
             team: store::TeamRecord {
                 id: "team".to_owned(),

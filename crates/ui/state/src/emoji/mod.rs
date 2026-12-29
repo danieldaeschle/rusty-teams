@@ -291,7 +291,7 @@ fn categories_in(entries: &[Emoji]) -> Vec<Category> {
     categories
 }
 
-/// Ranked by: recent, exact, shortcode prefix, localized prefix, word start, contains, emoji order.
+/// Exact shortcodes lead; then recent, exact, shortcode prefix, localized prefix, word start, contains, emoji order.
 pub fn search(query: &str, recent: &[String], limit: usize) -> Vec<Match> {
     search_in(
         &app_base::ui_locale::active_language(),
@@ -325,8 +325,9 @@ fn search_in(language: &str, query: &str, recent: &[String], limit: usize) -> Ve
             ))
         })
         .collect();
-    hits.sort_by_key(|(recent_rank, tier, position, order, _)| {
-        (*recent_rank, *tier, *position, *order)
+    hits.sort_by_key(|(recent_rank, tier, position, order, found)| {
+        let exact_shortcode = *tier == Tier::Exact && found.alias.is_none();
+        (!exact_shortcode, *recent_rank, *tier, *position, *order)
     });
     hits.into_iter()
         .take(limit)
@@ -507,6 +508,14 @@ mod tests {
         let recent = vec!["🤔".to_owned()];
         assert_eq!(glyphs("th", &recent)[0], "🤔");
         assert!(search("th", &recent, 7)[0].recent);
+    }
+
+    #[test]
+    fn exact_code_beats_a_recent_partial_match() {
+        let recent = vec!["😆".to_owned()];
+        let found = search_in("en", "smile", &recent, 7);
+        assert_eq!(found[0].glyph, "😄");
+        assert_eq!(found[0].code, "smile");
     }
 
     #[test]

@@ -100,6 +100,7 @@ pub fn pending_row(
         receipt_label: None,
         own: true,
         forwarded: false,
+        bot_notes: None,
         translation: None,
         call: None,
     }

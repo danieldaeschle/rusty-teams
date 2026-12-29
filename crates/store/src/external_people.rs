@@ -29,6 +29,28 @@ impl Store {
         transaction.commit()?;
         Ok(())
     }
+
+    /// People with a guest account in the organization.
+    pub fn guests(&self) -> Result<Vec<String>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached("SELECT user_id FROM guests")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn add_guests(&self, user_ids: &[String]) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        {
+            let mut statement =
+                transaction.prepare_cached("INSERT OR IGNORE INTO guests (user_id) VALUES (?1)")?;
+            for user_id in user_ids {
+                statement.execute([user_id])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

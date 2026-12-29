@@ -31,7 +31,7 @@ impl Clicks {
 }
 
 #[cfg(target_os = "macos")]
-pub fn spawn(browser: browser::Browser) {
+pub fn spawn(browser: browser::Browser, log: app_base::diagnostics::SessionDiagnostics) {
     app_base::runtime::handle().spawn(async move {
         let mut clicks = Clicks::default();
         loop {
@@ -52,7 +52,7 @@ pub fn spawn(browser: browser::Browser) {
                 .arg(&bundle)
                 .status()
                 .await;
-            app_base::diagnostics::record(format!(
+            log.record(format!(
                 "browser: opened the user's own browser instead of the session one ({})",
                 opened.is_ok_and(|status| status.success())
             ));

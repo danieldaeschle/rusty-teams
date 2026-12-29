@@ -218,12 +218,46 @@
         "topicThreadTopic?": "<string>"
       }
     },
+    "leave a channel": {
+      "source": "web worker inner~4 `leaveChannel` (`beta/teams/${team}/channels/${channel}/members/${userMri}`)",
+      "service": "middle tier",
+      "method": "DELETE",
+      "path": "beta/teams/19:team@thread.tacv2/channels/{conversation}/members/{person}",
+      "body": null
+    },
     "remove an agent from a chat": {
       "source": "captured in Teams web with a work account and a test chat, see pull request 1830",
       "service": "middle tier",
       "method": "DELETE",
       "path": "beta/chats/{conversation}/apps/entitlements/{app}",
       "body": null
+    },
+    "accept the chat of a person": {
+      "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `acceptlist/manage`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/userSettings/acceptlist/manage",
+      "body": { "add": ["<string>"] }
+    },
+    "accept a group chat": {
+      "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `setMemberProperty_relationshipState`",
+      "method": "PUT",
+      "path": "v1/threads/{conversation}/members/{person}",
+      "body": { "relationshipState": "Accepted" }
+    },
+    "block a person": {
+      "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `blocklist/manage`; the report to Microsoft is left out",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/userSettings/blocklist/manage",
+      "body": { "add": ["<string>"] }
+    },
+    "unblock a person": {
+      "source": "web worker inner~4 `blocklist/manage`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/userSettings/blocklist/manage",
+      "body": { "remove": ["<string>"] }
     },
     "follow the status of a contact": {
       "source": "web worker inner~4 `updateContact` (`beta/contactsv3/`), tried live 2026-12-27",
@@ -538,6 +572,58 @@
           }
         ],
         "subscriptionsToRemove": "<array>"
+      }
+    },
+    "create a tag": {
+      "source": "web worker inner~4-93b3d712990e3d52, module 964552 (`createTag`), paths in 871429; Teams adds the header x-ms-client-caller, which only names its own caller",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "teams/19:team@thread.tacv2/tags",
+      "body": {
+        "tagName": "<string>",
+        "tagDescription?": "<string>",
+        "memberIds": "<array>",
+        "defaultChannels?": "<array>",
+        "showInSection?": "<boolean>"
+      }
+    },
+    "rename a tag": {
+      "source": "web worker inner~4-93b3d712990e3d52, module 964552 (`updateTag`), paths in 871429; Teams adds the header x-ms-client-caller, which only names its own caller",
+      "service": "chat list service",
+      "method": "PATCH",
+      "path": "teams/19:team@thread.tacv2/tags/design",
+      "body": {
+        "tagName": "<string>",
+        "tagDescription?": "<string>",
+        "defaultChannels?": "<array>",
+        "showInSection?": "<boolean>"
+      }
+    },
+    "delete a tag": {
+      "source": "web worker inner~4-93b3d712990e3d52, module 964552 (`deleteTag`), paths in 871429; Teams adds the header x-ms-client-caller, which only names its own caller",
+      "service": "chat list service",
+      "method": "DELETE",
+      "path": "teams/19:team@thread.tacv2/tags/design",
+      "body": null
+    },
+    "add people to a tag": {
+      "source": "web worker inner~4-93b3d712990e3d52, module 964552 (`addTagsToMembersOfThread`), paths in 871429; Teams adds the header x-ms-client-caller, which only names its own caller",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "teams/19:team@thread.tacv2/memberTags?tagType=team&action=add",
+      "body": {
+        "memberIds": "<array>",
+        "tagNames": "<array>"
+      }
+    },
+    "remove people from a tag": {
+      "source": "web worker inner~4-93b3d712990e3d52, module 964552 (`removeTagsFromMembersOfThread`), paths in 871429; Teams adds the header x-ms-client-caller, which only names its own caller",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "teams/19:team@thread.tacv2/memberTags?tagType=team&action=delete",
+      "body": {
+        "memberIds": "<array>",
+        "tagIds": "<array>"
       }
     }
   }

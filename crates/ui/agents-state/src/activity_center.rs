@@ -329,7 +329,7 @@ mod tests {
             })
         };
         let (german_preview, german_title) = shown_in("de");
-        assert_eq!(german_preview, "Hat eine Datei gesendet");
+        assert_eq!(german_preview, "Datei gesendet");
         let (english_preview, english_title) = shown_in("en");
         assert_eq!(english_preview, "Sent a file");
         assert_ne!(german_title, english_title);

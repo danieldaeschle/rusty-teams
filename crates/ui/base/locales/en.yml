@@ -160,6 +160,7 @@ settings:
     third_party: "Third party notice"
     third_party_detail: "The licenses of the code, fonts and pictures in this app"
   caption:
+    blocked_contacts: "BLOCKED CONTACTS"
     app_bar: "APP BAR"
     quick_views: "QUICK VIEWS"
     system: SYSTEM
@@ -436,6 +437,11 @@ settings:
       detail: "Calendar weeks, months and date pickers start on this day"
       auto: "Automatic (%{day})"
   chats:
+    unblock: "Unblock"
+    no_blocked: "No blocked contacts"
+    blocked_loading: "Loading blocked contacts"
+    blocked_failed: "Couldn't load blocked contacts."
+    unblock_failed: "Couldn't unblock this contact."
     customize_view: "Customize view"
     viewing_chats_channels: "Viewing chats and channels"
     viewing_chats_channels_detail: "Choose how chats, teams, and channels appear in the sidebar."
@@ -632,6 +638,7 @@ app_menu:
 sign_out:
   title: "Sign out?"
   body: "%{app} restarts and removes this account from this device: the sign-in, cached chats, drafts and app settings. Your chats stay in Teams."
+  stays: "Logs, crash reports and call reports stay on this computer, and your other devices stay signed in."
   in_call: "You are still in a call. Signing out hangs up."
   other_account: "Signing in as %{typed} signs %{signed_in} out of this device first."
   demo: "Signing out is not available in demo mode."
@@ -726,6 +733,7 @@ install:
   hide: Hide
   update_ready_title: Update ready
   update_ready_body: "%{version} is downloaded. Restart Rusty Teams to finish the update."
+  update_ready_body_macos: "%{version} is downloaded. Restart Rusty Teams to finish the update. macOS will ask for microphone, camera, and screen permissions again after the update."
   later: Later
   restart_now: Restart now
   open_release: Open release
@@ -733,6 +741,28 @@ install:
   update_failed: "Update check failed: %{detail}"
   download_failed: "Update download failed: %{detail}"
 calls:
+  capture:
+    started_by: "Started by %{name}."
+    started_by_you: "Started by you."
+    consent_recording: "By attending this meeting, you consent to being recorded."
+    consent_transcript: "By attending this meeting, you consent to being transcribed."
+    consent_both: "By attending this meeting, you consent to being recorded and transcribed."
+    tell_recording: "Let everyone know they're being recorded."
+    tell_transcript: "Let everyone know they're being transcribed."
+    tell_both: "Let everyone know they're being recorded and transcribed."
+    privacy: "Privacy policy"
+  confirm:
+    end_title: "End the meeting?"
+    end_detail: "You'll end the meeting for everyone."
+    mute_title: "Mute everyone?"
+    mute_detail: "This will mute everyone in the meeting but you."
+    lower_title: "Lower all hands?"
+    admit_title: "Admit everyone in the lobby?"
+    lock_title: "Lock the meeting?"
+    lock_detail: "When the meeting is locked, nobody else can join the meeting."
+    spotlight_title: "Spotlight for everyone?"
+    spotlight_detail: "You'll highlight this video for everyone in the meeting."
+    role_title: "Change role?"
   camera_blocked_by_windows: "Windows blocks the camera for desktop apps. Allow it in Windows Settings under Privacy & security > Camera."
   notice:
     card_outdated: "This card is outdated. Nothing was done."
@@ -807,6 +837,9 @@ calls:
     deny_failed: Could not deny that person
     remove_participant_failed: Could not remove that person
     mute_participant_failed: Could not mute that person
+    muted_by_someone: "You've been muted. Someone in the meeting muted you."
+    speaking_while_muted: "Your microphone is muted."
+    unmute: "Unmute"
     mute_all_failed: Could not mute everyone
     meeting_lock_failed: Could not change the meeting lock
     change_role_failed: Could not change that role
@@ -831,6 +864,13 @@ calls:
     computer_sound_failed: "Computer sound could not start, sharing without it"
     mic_processing_failed: "Microphone processing could not start, using the standard microphone"
     mic_starting: "Your microphone is still starting, others cannot hear you yet"
+    mic_turned_off: "Your mic has been disabled."
+    cannot_unmute: "You can no longer unmute."
+    mic_turned_on: "Your mic has been enabled."
+    unmute_to_speak: "Unmute if you'd like to speak."
+    camera_turned_off: "Your camera has been disabled."
+    cannot_share_video: "You can no longer share video."
+    camera_turned_on: "Your camera has been enabled."
     mic_start_failed: "Your microphone could not start, others cannot hear you. Mute and unmute to try again, or pick another microphone."
     device_disconnected: "%{detail} disconnected."
     device_disconnected_using: "%{detail} disconnected. Using %{detail2}."
@@ -838,6 +878,7 @@ calls:
     stop_reason_system: "the system stopped the capture"
     stop_reason_no_picture: "the system delivered no picture"
   page:
+    details: "Call details"
     title: Calls
     history: History
     speed_dial: Speed dial
@@ -898,6 +939,8 @@ calls:
     tool: "Rooms"
     unassigned: "Unassigned"
   chrome:
+    group_too_big: "Calls aren't available in chats with more than %{count} people"
+    ring_group_question: "Are you sure you want to call everyone in the group?"
     video_call: Video call
     audio_call: Audio call
     call_options: Call options
@@ -1053,6 +1096,9 @@ calls:
     scheduler: "Scheduler"
     time_zone: "Time zone"
     back_to_form: "Back"
+    discard_title: "Unsaved changes"
+    discard_detail: "Do you want to discard edits or continue editing?"
+    keep_editing: "Continue editing"
     required_people: "Required attendees"
     availability: "Availability"
     suggestions: "Time suggestions"
@@ -1189,6 +1235,10 @@ calls:
     call_ended_after: "Call ended %{elapsed}"
     call_ended: "Call ended"
     call_cancelled: "Call cancelled"
+    denied_from_lobby: "Sorry, but you were denied access to the meeting."
+    lobby_timed_out: "Sorry, no one has responded to your request to join. Please try again."
+    meeting_full: "This meeting is full"
+    lobby_full: "The meeting lobby is full right now. Please try again in a few minutes."
     call_failed: "Call failed: %{message}"
     unexpected_stop: "The call stopped unexpectedly"
     peer_declined: "%{name} declined"
@@ -1319,10 +1369,16 @@ calls:
     unpin: "Unpin"
     whiteboard: "Whiteboard"
   people:
+    guest: "Guest"
+    unverified: "Unverified"
     admit_all: "Admit all"
     allow_attendee_camera: "Allow camera for attendees"
     allow_attendee_mic: "Allow mic for attendees"
     close_list: "Close the people list"
+    type_a_name: "Type a name"
+    not_in_meeting: "Not in this meeting"
+    not_in_call: "Not in this call"
+    no_results: "No results found"
     disable_attendee_camera: "Disable camera for attendees"
     disable_attendee_mic: "Disable mic for attendees"
     hands_count: "Raised hands (%{count})"
@@ -1359,6 +1415,8 @@ calls:
     size: "Size"
     spoken_language: "Spoken language"
     speaker_name: "Speaker name"
+    spoken_language_detail: "Choose the language everyone speaks. The transcript and the captions use it for everyone."
+    start: "Start"
     stop_detail: "The file is saved to the organizer's OneDrive and the link arrives in the meeting chat."
   stage:
     bring_back: "Bring back"
@@ -1602,7 +1660,8 @@ agents:
     agent: "Agent"
     api_key: "API key"
     api_key_saved: "A key is saved. Type a new one to replace it. Ollama can stay empty."
-    api_key_stored: "Stored in the local app database. Ollama can stay empty."
+    api_key_stored: "Stored in the keyring of this computer. If there is none, in the local app database. Ollama can stay empty."
+    api_key_unreadable: "This computer's keyring did not return the API key. Unlock the keyring, or enter the key again in the settings."
     ask_extra: "Ask for extra instructions"
     ask_extra_detail: "Dialog before each run"
     base_url: "Base URL"
@@ -1611,7 +1670,7 @@ agents:
     choose_model: "Choose a model"
     command: "Command"
     command_empty: "The command is empty"
-    command_hint: "The prompt goes to stdin unless the command has {prompt}."
+    command_hint: "The prompt goes to stdin unless the command has {prompt}. Then other users of this computer can read it while the agent runs."
     answer_without_tool_limit: "With \"Answer this\" this agent can use all your tools and MCP servers without asking. A message from someone else could try to make it do that."
     distro_name: "Distro name"
     extra_args: "Extra args"
@@ -1678,6 +1737,7 @@ auth:
     reconnecting: Reconnecting...
     offline: Something went wrong while connecting to Teams. Reconnect to keep the conversation going.
     sign_in: Sign-in required. Sign in to Teams in the browser window that opened.
+    sign_in_again: "Your organization asks you to sign in again. Until then, calls, your calendar and older messages may not load."
     back_to_org: "Back to %{name}"
     personal_account_unsupported: "You signed in with a personal Microsoft account. The app is looking for its Teams Free session. You can also sign in with a work or school account."
     live_unavailable: Live updates unavailable
@@ -1748,6 +1808,7 @@ status_menu:
   clear_work_location: Clear work location
   build: "Build %{build_id}"
 sidebar:
+  general_channel: "General"
   syncing: "Syncing %{done} of %{total}"
   pinned: Pinned
   quick_views: Quick views
@@ -1759,6 +1820,8 @@ sidebar:
   proposal_from: "Proposal from %{agent}"
   show_message_previews: Show message previews
   mark_all_read: Mark all as read
+  mark_all_read_question: "Mark everything in this list as read?"
+  mark_all_read_detail: "This can't be undone."
   collapse_all: Collapse all sections
   hidden_teams: Hidden teams
   shared_channel: "Shared channel"
@@ -2049,6 +2112,24 @@ translation:
   see_translation: See translation
   see_original: See original
 conversation:
+  request:
+    title: "%{name} wants to chat with you"
+    external_title: "%{name} (External) wants to chat with you"
+    group_title: "New group chat request: %{name}"
+    line: "New chat request"
+    toast: "You have a message from a new contact"
+    warning: "Messages from unknown or unexpected people could be spam or phishing attempts. Never share your account information or authorize sign-in requests over chat."
+    preview: "Preview messages"
+    accept: "Accept"
+    block: "Block"
+    leave: "Leave"
+    accept_title: "Accept this chat?"
+    accept_text: "Accepting could put your org's security at risk. If you're sure this isn't phishing or spam, you can choose to accept."
+    accept_confirm: "Accept and confirm"
+    block_title: "Block this person?"
+    block_text: "Blocked contacts will be unable to call you, message you, or see your presence."
+    leave_title: "Leave this chat?"
+    leave_text: "You won't get messages from this chat anymore."
   tab:
     posts: Posts
     shared: Shared
@@ -2163,9 +2244,21 @@ conversation:
   jump_to_newest: "Jump to newest"
   select_chat: "Select a chat or channel"
   too_many_quotes: "Up to %{count} quoted replies can be added at a time."
+  see_more: "See more"
+  see_less: "See less"
   loading_older: "Loading older messages"
   loading_newer: "Loading newer messages"
   beginning: "This is the beginning of the conversation"
+  locked_moderated_reply: "Only channel moderators can reply."
+  suggested_by_bot: "The suggested replies were generated by bot"
+  locked_chat_not_member: "You can't send messages because you are not a member of the chat."
+  locked_chat_during_meeting: "Chat is only available during the meeting"
+  locked_chat_off: "Chat is turned off for this meeting"
+  locked_moderated_post: "Only channel moderators can post in this channel."
+  locked_muted_reply: "You've been muted, so you can't reply."
+  locked_muted_post: "You've been muted, so you can't start a conversation."
+  locked_channel_archived: "This channel was archived, so you can't post any more messages."
+  locked_team_archived: "This team was archived, so you can't post any more messages."
   no_posts: "No posts in this channel yet"
 proposal:
   no_urgent: "This chat cannot take urgent messages"
@@ -2558,6 +2651,8 @@ state:
     hide: "Hide"
     undo: "Undo"
     leave_chat: "Leave chat"
+    accept_chat: "Accept chat"
+    block_person: "Block person"
     remove_from_chat: "Remove from chat"
     add_people: "Add people"
     remove_history: "Remove chat history"
@@ -2711,8 +2806,10 @@ state:
     edit: "Edit channel"
     manage: "Manage channel"
     delete: "Delete channel"
+    leave: "Leave channel"
     add: "Add channel"
     manage_team: "Manage team"
+    manage_tags: "Manage tags"
     leave_team: "Leave team"
     copy_failed: "Copy link failed: %{reason}"
     open_web_failed: "Couldn't open Teams on the web: %{reason}"
@@ -2743,6 +2840,8 @@ state:
     deleted: "%{name} has been deleted"
     leave_failed: "Leaving the team failed"
     leave_last_owner: "You're the last owner of the %{team} team. There has to be at least one other owner for you to leave the team."
+    leave_channel_last_owner: "You're the last owner of the %{channel} channel. There has to be at least one other owner for you to leave the channel."
+    leave_channel_failed: "Something went wrong when you tried to leave."
   filters:
     more: "More filters"
     fewer: "Fewer filters"
@@ -2779,6 +2878,7 @@ state:
     caldav_no_calendars: "No event calendars found on this CalDAV account"
     caldav_url_empty: "CalDAV URL is empty"
     url_credentials: "Put the username and app password in the form fields, not in the URL"
+    url_not_encrypted: "This address is not encrypted, so your password could be read on the network. Use an address with https://"
     ics_url_empty: "ICS URL is empty"
     ics_scheme: "Unsupported ICS URL scheme: %{scheme}"
     caldav_password_missing: "CalDAV password missing for %{user}: %{error}"
@@ -2787,6 +2887,11 @@ state:
     google_account_missing: "Google account missing"
     google_credentials_missing: "credentials missing; sign in again"
     google_refresh_failed: "google token refresh failed: %{error}"
+  tags:
+    name_taken: "The team already has a tag with this name."
+    not_allowed: "You can't change the tags of this team."
+    limit_reached: "The limit for tags in this team or for people in a tag is reached."
+    outdated: "Someone else changed this tag. The tags were loaded again."
   team:
     not_connected: "Not connected yet"
     members_failed: "Couldn't load the members. Try again later."
@@ -2833,6 +2938,13 @@ state:
     added_history_day: "%{initiator} added %{targets} to the chat and shared chat history from the past day."
     added_history_days: "%{initiator} added %{targets} to the chat and shared chat history from the past %{days} days."
 activity:
+  asked_to_join: "%{actor} requested to join %{team}"
+  asked_to_add: "%{actor} requested to add members to %{team}"
+  shared_channel_you: "%{actor} shared a channel with you"
+  made_channel_owner: "%{actor} made you an owner of a channel"
+  shared_channel_team: "%{actor} shared a channel with your team"
+  unshared_channel_team: "%{actor} stopped sharing a channel with your team"
+  unshared_channel: "%{actor} stopped sharing the channel with a team"
   a_team: "a team"
   added_you: "%{actor} added you to %{team}"
   agent_proposals: "Agent proposals"
@@ -2939,6 +3051,9 @@ channel_dialog:
   leave_title: "Are you sure you want to leave the %{team} team?"
   leave_no: "No"
   leave_yes: "Yes"
+  leave_channel_title: "Leave channel?"
+  leave_channel_text: "Are you sure you want to leave the channel \"%{channel}\"?"
+  leave_channel_confirm: "Leave"
   description: "Description"
   description_optional: "Description (optional)"
   description_placeholder: "Help others find the right channel by providing a description"
@@ -3037,6 +3152,7 @@ members:
   remove_from_chat: "Remove from chat"
   remove_title: "Remove %{name} from the conversation?"
   view_and_add: "View and add participants"
+  view_in_call: "View participants"
 message_menu:
   read_by: "Read by %{count} of %{total}"
   edit_reminder: "Edit reminder"
@@ -3058,6 +3174,8 @@ message_menu:
 message_row:
   reminder_due: "Reminder: %{time}"
   edited: "Edited"
+  citation_open: "Open link"
+  only_you: "Only you can see this message"
   forwarded: "Forwarded"
   new: "New"
   scheduled_change_failed: "Couldn't change the scheduled message."
@@ -3152,6 +3270,43 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
+  access_overview: "Manage access"
+  access_people: "People"
+  access_groups: "Groups"
+  access_links: "Links"
+  access_search: "Search displayed names"
+  access_open_sharepoint: "Open in SharePoint"
+  access_no_match: "No matching results"
+  access_upload_blocked: "Close the access overview before uploading files."
+  access_remove_direct: "Remove direct access"
+  access_confirm_remove: "Remove the returned grant for %{name}? Other access, including group access, may remain."
+  access_confirm_self: "Change your own access (%{name})? You may lose access to this file."
+  access_removed_grant: "Grant removed. Other access, including group access, may remain."
+  access_updated_grant: "Grant updated. Other access may remain."
+  access_mutation_unconfirmed: "The change could not be confirmed. Refresh before deciding what to do next."
+  access_mutation_forbidden: "Microsoft refused the permission change."
+  access_mutation_changed: "The permission or file changed. Review the refreshed access list."
+  access_mutation_unproven: "The direct grant or your authority could not be verified."
+  access_mutation_stopped: "The session or operation stopped."
+  access_disclaimer: "Showing permissions returned to your account. Results may be incomplete, inherited permissions may be missing, and links may have expired. Only verified direct grants can be changed."
+  access_loading: "Loading access information…"
+  access_empty: "No sharing permissions were returned to your account."
+  access_denied: "You do not have access to this information."
+  access_unavailable: "Access information is unavailable. Open the file in SharePoint to inspect it there."
+  access_changed: "The file or session changed. Refresh the folder."
+  access_limit: "The access overview exceeded its size or time limit. Open the file in SharePoint."
+  access_view: "Can view"
+  access_edit: "Can edit"
+  access_group: "Group"
+  access_application: "Application"
+  access_link: "Sharing link"
+  access_anyone: "Anyone with the link"
+  access_org: "Organization"
+  access_specific: "Specific people"
+  access_existing: "Existing access"
+  access_embed: "Embed"
+  access_no_download: "Download blocked by this link"
+  access_inherited: "Inherited"
   upload_folder: "Folder"
   folder_incomplete: "%{name} is not complete, items missing: %{count}"
   folder_left_out: "Links, empty files and files over 250 MB are left out"
@@ -3184,6 +3339,7 @@ shared_tab:
   color_light_blue: "Light blue"
   color_light_purple: "Light purple"
   color_light_pink: "Light pink"
+  folder_archive_stopping: "Stopping… waiting for the filesystem"
   folder_archive_download: "Download folder (ZIP)"
   folder_archive_destination: "Choose a folder for the ZIP (%{count} files, %{size})"
   folder_archive_busy: "Another folder is being downloaded."
@@ -3326,6 +3482,23 @@ team_page:
   search_placeholder: "Search for members"
   guest: "Guest"
   remove: "Remove %{name}"
+  tags: "Tags"
+  create_tag: "Create tag"
+  rename_tag: "Rename tag"
+  delete_tag: "Delete tag"
+  add_to_tag: "Add people"
+  add_to_tag_title: "Add people to %{tag}"
+  tag_name: "Tag name"
+  search_tags: "Search for tags"
+  loading_tags: "Loading tags..."
+  no_tags: "This team has no tags yet."
+  no_tag_match: "No tags match \"%{query}\""
+  tags_off: "Your organization turned tags off."
+  tags_failed: "Couldn't load the tags. Try again later."
+  tag_person: "%{count} person"
+  tag_people: "%{count} people"
+  delete_tag_title: "Delete the tag %{tag}?"
+  delete_tag_text: "Nobody can @mention it any more. The people stay in the team."
 title_bar:
   back: "Back"
   demo: "Demo"

@@ -6,6 +6,7 @@ mod announcement;
 mod announcement_post;
 mod app_bar_sync;
 mod avatars;
+mod bot_notes;
 mod bot_partners;
 mod call_event;
 mod card_actions;
@@ -67,6 +68,7 @@ mod message_window;
 pub mod native;
 mod notes_chat;
 mod people;
+mod personal_mentions;
 mod presence;
 mod preview;
 mod profile;
@@ -85,6 +87,7 @@ mod spans;
 mod stored;
 mod table;
 mod team_admin;
+mod team_tags;
 mod teams_quote;
 mod time_zone;
 mod translate_sync;
@@ -111,6 +114,10 @@ pub use app_bar_sync::{META_RAIL_ORDER, merge_rail_order};
 pub use avatars::{
     Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, avatar_cutoff, chat_picture_key,
     prepare_group_picture, team_avatar_key,
+};
+pub use bot_notes::{
+    BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, Citation, SuggestedReply,
+    citation_of_link,
 };
 pub use call_event::{
     CallEvent, CallPhase, CallType, Recording, call_event, format_duration, parse_duration_seconds,
@@ -141,6 +148,7 @@ pub use card_width::{TargetWidth, WidthClass};
 pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
+pub use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTags};
 pub use chatsvc::substrate_search;
 pub use chatsvc::{
     ActivityAlert, ChatAccountSettings, ChatNotificationMode, ChatSettingChange,
@@ -170,7 +178,7 @@ pub use compose_drafts::{
     ComposeContent, compose_content, compose_content_with_files, compose_draft_record,
     scheduled_draft_record,
 };
-pub use copy_restriction::copy_blocked;
+pub use copy_restriction::{copy_blocked, copy_blocked_conversations};
 pub use custom_emoji_catalog::{saved_custom_emoji, store_custom_emoji};
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,
@@ -191,7 +199,7 @@ pub use events::CoreEvent;
 pub use external_image::external_image_url;
 pub use folders::{
     BoxFuture, ChatFolder, ChatsvcFolderSource, FolderChange, FolderKind, FolderSort, FolderSource,
-    store_section_settings, stored_section_settings,
+    TeamLayoutAnswer, store_section_settings, stored_section_settings,
 };
 pub use forwarded::{
     FORWARD_LOADING_TEXT, FORWARD_UNAVAILABLE_TEXT, FORWARDED_CONTENT_TYPE, ForwardHeader,
@@ -208,7 +216,7 @@ pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use library::FolderDownloadApiError;
 pub use links::{
-    LinkPreview, first_public_link, is_cloud_file_link, is_public_link, link_preview,
+    LinkPreview, first_draft_link, is_cloud_file_link, is_public_link, link_preview,
     link_preview_with_attachments, public_links,
 };
 pub use loop_component::loop_component_spans;
@@ -228,6 +236,7 @@ pub use message_link::{
 pub use message_window::{JumpPlan, WINDOW_PAGE_SIZE, WindowPage, jump_plan, without_islands};
 pub use notes_chat::{is_notes_chat, notes_chat_title};
 pub use people::{MentionCandidate, PersonCandidate, PersonSource};
+pub use personal_mentions::{personal_mentions, stored_mention_candidates};
 pub use presence::{Activity, Availability, Presence};
 pub use preview::{
     AUDIO_PREVIEW, BOT_ADDED_PREVIEW, CARD_PREVIEW, FILE_PREVIEW, FORWARD_PREVIEW, GIF_PREVIEW,
@@ -241,7 +250,12 @@ pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};
 pub use scheduled::{NOTES_CHAT_ID, ScheduledExtras, scheduled_pictures};
 pub use server_search::needs_email_lookup;
-pub use session::GraphContentError;
+pub use session::{
+    AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessOverviewError,
+    AccessPermission, AccessPrincipal, AccessPrincipalKind, AccessRole, GraphContentError,
+    LibraryAccessOverview, PermissionChange, PermissionMutationProof, PermissionMutationRefusal,
+    PermissionMutationResult, SessionEpochGuard,
+};
 pub use skin_tone::{skin_tone, store_account_skin_tone};
 pub use spans::{
     Align, CODE_BLOCK_ITEMTYPE, CalendarBodyPart, FontSize, Span, calendar_body_parts,

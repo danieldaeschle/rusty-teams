@@ -1262,9 +1262,12 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
     let title = string_field(value, "title")
         .map(str::trim)
         .filter(|title| !title.is_empty());
+    let has_icon = string_field(value, "iconUrl")
+        .and_then(parse_action_icon)
+        .is_some();
     let title = match title {
         Some(title) => title,
-        None if title_required => return None,
+        None if title_required && !has_icon => return None,
         None => "",
     };
     let data = || value.get("data").cloned().unwrap_or(Value::Null);
