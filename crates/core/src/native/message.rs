@@ -201,15 +201,49 @@ fn mentions(properties: &Value, texts: &std::collections::HashMap<String, String
     )
 }
 
+fn personal_content_download_url(file: &Value, item_id: &str) -> Option<String> {
+    let item_id = item_id.trim();
+    if item_id.is_empty() || item_id.contains(['/', '\\', '?', '#']) {
+        return None;
+    }
+    let base = text(file, &["baseUrl"]).or_else(|| file.pointer("/fileInfo/siteUrl").and_then(Value::as_str))?;
+    let mut parsed = url::Url::parse(base.trim_end_matches('/')).ok()?;
+    if parsed.scheme() != "https" || parsed.port().is_some() {
+        return None;
+    }
+    if !parsed
+        .host_str()
+        .is_some_and(|host| host.eq_ignore_ascii_case("my.microsoftpersonalcontent.com"))
+    {
+        return None;
+    }
+    let trimmed_path = parsed.path().trim_end_matches('/').to_owned();
+    let rest = trimmed_path.strip_prefix("/personal/")?;
+    if rest.is_empty() || rest.contains('/') {
+        return None;
+    }
+    parsed.set_path(&format!("{trimmed_path}/_layouts/15/download.aspx"));
+    parsed
+        .query_pairs_mut()
+        .clear()
+        .append_pair("UniqueId", item_id)
+        .append_pair("Translate", "false")
+        .append_pair("ApiVersion", "2.0");
+    Some(parsed.into())
+}
+
 fn file_attachments(properties: &Value) -> Vec<Value> {
     json_list(&properties["files"])
         .iter()
         .filter_map(|file| {
             let id = text(file, &["itemid", "id"])?;
-            let url = file
-                .pointer("/fileInfo/fileUrl")
-                .and_then(Value::as_str)
-                .or_else(|| text(file, &["objectUrl"]))?;
+            let url = personal_content_download_url(file, id)
+                .or_else(|| {
+                    file.pointer("/fileInfo/fileUrl")
+                        .and_then(Value::as_str)
+                        .or_else(|| text(file, &["objectUrl"]))
+                        .map(str::to_owned)
+                })?;
             Some(json!({
                 "id": id,
                 "contentType": "reference",
@@ -511,6 +545,24 @@ mod tests {
         assert_eq!(
             html,
             r#"<p>see</p><attachment id="c1"></attachment><attachment id="f1"></attachment>"#
+        );
+    }
+
+    #[test]
+    fn personal_onedrive_file_builds_download_aspx_url() {
+        let message = native(
+            "RichText/Html",
+            "",
+            json!({
+                "files": r#"[{"itemid":"11111111-2222-3333-4444-555555555555","fileName":"notes.txt","baseUrl":"https://my.microsoftpersonalcontent.com/personal/0123456789abcdef","objectUrl":"https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/Documents/Microsoft Teams Chat Files/notes.txt","fileInfo":{"siteUrl":"https://my.microsoftpersonalcontent.com/personal/0123456789abcdef","fileUrl":"https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/Documents/Microsoft Teams Chat Files/notes.txt"}}]"#,
+            }),
+        );
+        let graph = graph_message(CHAT, &message).unwrap();
+        assert_eq!(graph.attachments.len(), 1);
+        assert_eq!(graph.attachments[0].name.as_deref(), Some("notes.txt"));
+        assert_eq!(
+            graph.attachments[0].content_url.as_deref(),
+            Some("https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/_layouts/15/download.aspx?UniqueId=11111111-2222-3333-4444-555555555555&Translate=false&ApiVersion=2.0")
         );
     }
 
