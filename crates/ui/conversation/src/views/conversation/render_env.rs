@@ -409,6 +409,7 @@ impl RenderEnv {
                     &message.key,
                     &message.files,
                     view.clone(),
+                    state.web_pages.clone(),
                 )
             });
         let open_image = (is_real
@@ -643,6 +644,17 @@ impl RenderEnv {
         Some(TranslationActions { translate, never })
     }
 
+    /// Opens the thread on one of its replies.
+    pub fn open_thread_at(&self, root_key: String, reply_key: String) -> PostAction {
+        let view = self.view.clone();
+        Box::new(move |_, cx| {
+            view.update(cx, |this, cx| {
+                this.jump_into_pane(root_key.clone(), reply_key.clone(), false, cx)
+            })
+            .ok();
+        })
+    }
+
     pub fn open_thread_of(&self, message: &MessageRow) -> PostAction {
         self.open_by_root(message.key.clone(), |this, root_key, window, cx| {
             this.open_thread(root_key, window, cx)
@@ -689,17 +701,7 @@ impl RenderEnv {
         let root_key = thread_key(&post.root);
         let open_thread = match post.root.reply_root {
             // The line of a reply that is also a post of the channel: the thread opens on that reply.
-            Some(_) => {
-                let (view, root_key, reply_key) =
-                    (self.view.clone(), root_key.clone(), message_key.clone());
-                let jump: PostAction = Box::new(move |_, cx| {
-                    view.update(cx, |this, cx| {
-                        this.jump_into_pane(root_key.clone(), reply_key.clone(), false, cx)
-                    })
-                    .ok();
-                });
-                Some(jump)
-            }
+            Some(_) => Some(self.open_thread_at(root_key.clone(), message_key.clone())),
             None => Some(
                 self.open_by_root(root_key.clone(), |this, root_key, window, cx| {
                     this.open_thread(root_key, window, cx)

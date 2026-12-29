@@ -8,8 +8,8 @@ use super::UploadEvent;
 use super::UploadHandle;
 
 use super::super::attachment_tray::{
-    Destination, DoneFile, JobKind, LoadedFile, MAX_ATTACHMENTS, PasteAction, UploadJob,
-    UploadResult, discard_uploaded, names_of, paste_action, pasted_image_name,
+    AttachmentTray, Destination, DoneFile, JobKind, LoadedFile, MAX_ATTACHMENTS, PasteAction,
+    UploadJob, UploadResult, discard_uploaded, names_of, paste_action, pasted_image_name,
     prepare_fetched_image, prepare_pasted_image, read_attachment,
 };
 use crate::remote_image::RemoteImage;
@@ -171,15 +171,73 @@ impl Composer {
             .as_deref()
             .is_some_and(|chat_id| self.app.read(cx).chat_has_external_member(chat_id))
     }
+    /// A scheduled message and a message of a personal account keep the attachments they have.
+    pub(super) fn can_add_attachments(&self, cx: &App) -> bool {
+        self.editing.as_ref().is_none_or(|edit| {
+            let state = self.app.read(cx);
+            edit.scheduled.is_none() && (state.mode.demo || state.engine.is_some())
+        })
+    }
+
+    /// The attachments of the draft wait while a sent message is edited.
+    pub(super) fn begin_edit_tray(&mut self) {
+        if self.tray_before_edit.is_none() {
+            let edit_tray = AttachmentTray::after(&self.tray);
+            self.tray_before_edit = Some(std::mem::replace(&mut self.tray, edit_tray));
+        }
+    }
+
+    pub(super) fn clear_edit_tray(&mut self, sent: bool, cx: &App) {
+        if self.tray_before_edit.is_none() {
+            return;
+        }
+        for item in self.tray.items() {
+            if let Some(handle) = self.uploads.remove(&item.id) {
+                handle.cancel();
+            }
+        }
+        let dropped = self.tray.clear();
+        if !sent {
+            self.discard_uploaded(dropped, cx);
+        }
+    }
+
+    pub(super) fn end_edit_tray(&mut self, sent: bool, cx: &App) {
+        self.clear_edit_tray(sent, cx);
+        if let Some(mut tray) = self.tray_before_edit.take() {
+            tray.resume_after(&self.tray);
+            self.tray = tray;
+        }
+    }
+
+    /// The attachments of the chat's own draft, also while a message is edited.
+    pub(super) fn draft_tray(&mut self) -> &mut AttachmentTray {
+        self.tray_before_edit.as_mut().unwrap_or(&mut self.tray)
+    }
+
+    fn tray_of(&mut self, id: u64) -> &mut AttachmentTray {
+        self.tray_before_edit
+            .as_mut()
+            .filter(|tray| tray.holds(id))
+            .unwrap_or(&mut self.tray)
+    }
+
+    pub(super) fn edited_message(&self) -> Option<String> {
+        self.editing.as_ref().map(|edit| edit.message_id.clone())
+    }
+
+    /// The uploads of files that wait in another chat go on.
     pub(super) fn cancel_uploads(&mut self) {
-        for (_, handle) in self.uploads.drain() {
+        let tray = &self.tray;
+        for (_, handle) in self.uploads.extract_if(|id, _| !tray.is_put_away(*id)) {
             handle.cancel();
         }
     }
     pub fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing.is_some() {
+        if !self.can_add_attachments(cx) {
             return;
         }
+        let edited = self.edited_message();
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -188,14 +246,18 @@ impl Composer {
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
-                this.update_in(cx, |this, window, cx| this.add_paths(paths, window, cx))
-                    .ok();
+                this.update_in(cx, |this, window, cx| {
+                    if this.edited_message() == edited {
+                        this.add_paths(paths, window, cx);
+                    }
+                })
+                .ok();
             }
         })
         .detach();
     }
     pub fn add_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing.is_some() || paths.is_empty() {
+        if !self.can_add_attachments(cx) || paths.is_empty() {
             return;
         }
         let ids = self.add_pending(&names_of(&paths), cx);
@@ -294,7 +356,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.editing.is_none() {
+        if self.can_add_attachments(cx) {
             match paste_action(item) {
                 PasteAction::Text => {}
                 PasteAction::Files(paths) => {
@@ -373,20 +435,17 @@ impl Composer {
             // Keep structured HTML such as a table with a bitmap preview. For
             // image-only HTML, prefer the local clipboard image over its URL.
             let markdown_mode = this.app.read(cx).markdown_mode;
+            let can_attach = this.can_add_attachments(cx);
             let pasted = html
                 .as_deref()
                 .filter(|_| !markdown_mode)
                 .and_then(Draft::from_pasted_html)
-                .filter(|pasted| {
-                    (this.editing.is_none() && image_fallback.is_none()) || pasted.has_text()
-                });
+                .filter(|pasted| (can_attach && image_fallback.is_none()) || pasted.has_text());
             if let Some(pasted) = pasted {
                 this.insert_pasted_html(&pasted, window, cx);
                 return;
             }
-            if this.editing.is_none()
-                && let Some(image) = image_fallback
-            {
+            if can_attach && let Some(image) = image_fallback {
                 this.add_pasted_image(image, window, cx);
                 return;
             }
@@ -417,7 +476,7 @@ impl Composer {
             let pasted = takes_formatting
                 .then(|| Draft::from_pasted_html(&html))
                 .flatten()
-                .filter(|pasted| this.editing.is_none() || pasted.has_text());
+                .filter(|pasted| this.can_add_attachments(cx) || pasted.has_text());
             if let Some(pasted) = pasted {
                 this.insert_pasted_html(&pasted, window, cx);
                 return;
@@ -454,7 +513,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.editing.is_some() || images.is_empty() {
+        if !self.can_add_attachments(cx) || images.is_empty() {
             return;
         }
         self.make_room(images.len(), cx);
@@ -522,10 +581,10 @@ impl Composer {
         match loaded {
             Ok(loaded) => {
                 let destination = self.destination(cx);
-                let job = self.tray.finish_reading(id, loaded, destination);
-                if self.tray.image(id).is_none() {
+                let job = self.tray_of(id).finish_reading(id, loaded, destination);
+                if self.tray_of(id).image(id).is_none() {
                     self.pending_anchors.remove(&id);
-                } else if self.editing.is_none() {
+                } else if self.tray.holds(id) && self.can_add_attachments(cx) {
                     self.insert_image_token(id, window, cx);
                 }
                 if let Some(job) = job {
@@ -534,14 +593,15 @@ impl Composer {
             }
             Err(message) => {
                 self.pending_anchors.remove(&id);
-                self.tray.fail_reading(id, message);
+                self.tray_of(id).fail_reading(id, message);
             }
         }
         cx.notify();
     }
     pub(super) fn start_upload(&mut self, job: UploadJob, cx: &mut Context<Self>) {
         let Some(conversation_id) = self.conversation_id.clone().filter(|id| !id.is_empty()) else {
-            self.tray.finish_upload(job.id, UploadResult::Failed);
+            self.tray_of(job.id)
+                .finish_upload(job.id, UploadResult::Failed);
             return;
         };
         let state = self.app.read(cx);
@@ -551,10 +611,12 @@ impl Composer {
             return;
         }
         let Some(engine) = engine else {
-            self.tray.finish_upload(job.id, UploadResult::Failed);
+            self.tray_of(job.id)
+                .finish_upload(job.id, UploadResult::Failed);
             return;
         };
         let id = job.id;
+        let chat = conversation_id.clone();
         let (event_sender, mut event_receiver) =
             tokio::sync::mpsc::unbounded_channel::<UploadEvent>();
         let finished_sender = event_sender.clone();
@@ -591,6 +653,11 @@ impl Composer {
                 let Some(reference) = uploaded.reference() else {
                     return UploadResult::Failed;
                 };
+                let (answer, may_share) = tokio::sync::oneshot::channel();
+                let _ = event_sender.send(UploadEvent::MayShare(answer));
+                if may_share.await != Ok(true) {
+                    return UploadResult::ShareFailed(uploaded);
+                }
                 let end = match engine.share_attachment(&conversation_id, &uploaded).await {
                     Ok(link) => super::super::attachment_tray::ShareEnd::Linked(link),
                     Err(error) => {
@@ -617,11 +684,18 @@ impl Composer {
             while let Some(event) = event_receiver.recv().await {
                 let updated = this.update(cx, |this, cx| {
                     let orphan = match event {
-                        UploadEvent::Progress(percent) => {
-                            this.tray.set_progress(id, percent);
+                        UploadEvent::MayShare(answer) => {
+                            let outsider = this.app.read(cx).chat_has_external_member(&chat);
+                            let _ = answer.send(!outsider);
                             None
                         }
-                        UploadEvent::Uploaded(uploaded) => this.tray.mark_uploaded(id, uploaded),
+                        UploadEvent::Progress(percent) => {
+                            this.tray_of(id).set_progress(id, percent);
+                            None
+                        }
+                        UploadEvent::Uploaded(uploaded) => {
+                            this.tray_of(id).mark_uploaded(id, uploaded)
+                        }
                         UploadEvent::Finished(result) => this.finish_upload(id, result),
                     };
                     this.discard_uploaded(orphan.into_iter().collect(), cx);
@@ -668,12 +742,12 @@ impl Composer {
         self.uploads.insert(id, UploadHandle::Demo(task));
     }
     pub(super) fn set_progress(&mut self, id: u64, percent: u8, cx: &mut Context<Self>) {
-        self.tray.set_progress(id, percent);
+        self.tray_of(id).set_progress(id, percent);
         cx.notify();
     }
     pub(super) fn finish_upload(&mut self, id: u64, result: UploadResult) -> Option<UploadedFile> {
         self.uploads.remove(&id);
-        self.tray.finish_upload(id, result)
+        self.tray_of(id).finish_upload(id, result)
     }
     pub(super) fn finish_upload_in_demo(
         &mut self,

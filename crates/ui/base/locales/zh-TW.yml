@@ -35,6 +35,7 @@ common:
   copy_link: 複製連結
   open_in: "開啟方式"
   open_in_app: "在傳統型應用程式中開啟"
+  open_in_this_app: "在此應用程式中開啟"
   open_in_browser: "在瀏覽器中開啟"
   preview: "預覽"
   stop_preview: "停止預覽"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "發生錯誤：%{detail}"
   refused_org_no_sign_in: "%{name} 要求進行 Rusty Teams 目前無法顯示的登入步驟，因此維持開啟您的主要組織"
   refused_org: "未完成 %{name} 的登入，因此維持開啟您的主要組織。請再次切換至 %{name} 以重試。"
+  personal_status_unavailable: "個人版 Teams Free 尚未支援：狀態未變更"
   personal_reaction_unavailable: "個人版 Teams Free 尚未支援：未傳送心情回應"
   personal_delete_unavailable: "個人版 Teams Free 尚未支援：未刪除訊息"
   personal_reply_unavailable: "個人版 Teams Free 尚未支援：僅能傳送純文字聊天訊息"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "一律在以下位置開啟 Word、PowerPoint 和 Excel 檔案"
     office_detail: "適用於此裝置。仍可從檔案的功能表在其他位置開啟。"
+    this_app: "此應用程式"
     desktop_app: "桌面應用程式"
     browser: "瀏覽器"
   search:
@@ -100,6 +103,8 @@ settings:
     headset_buttons_detail: "USB 耳機的靜音按鈕會將通話靜音。如果通話與耳機的狀態不一致，請將其關閉"
     noise_suppression: "雜音抑制"
     noise_suppression_detail: "消除麥克風的背景雜音"
+    incoming_noise: "抑制接收語音中的雜音"
+    incoming_noise_detail: "濾除您聽到的聲音中的背景雜音。音樂和共用的電腦音效會變差"
     off_in_music_mode: "音樂模式開啟時會停用"
     auto_framing: "自動取景"
     camera_in_use: "通話正在使用攝影機"
@@ -549,6 +554,14 @@ settings:
     app_settings: "應用程式設定"
     app_settings_detail: "\"teams\" 命令可以讀取和變更此裝置的設定，例如通知、佈景主題、語言、地區和拼字檢查。它還可以結束應用程式和安裝更新。它無法變更此處允許的內容"
     review: "傳送前先審核"
+    local_attachments: "免審核傳送允許的資料夾中的檔案與圖片"
+    local_warning: "代理程式受誤導時可能會以你的名義傳送私人檔案。請使用專用資料夾。任何有寫入權限的人都能變更要傳送的內容。"
+    allowed_folders: "允許的資料夾"
+    folder_rules: "包含子資料夾。清單空白時一律需要審核。否則仍須關閉審核或授予有效的暫時傳送權限。"
+    add_folder: "新增資料夾"
+    invalid_folder: "請選取可存取的資料夾。隱藏資料夾、機密儲存位置和磁碟根目錄除外。"
+    policy_not_saved: "變更已生效，但無法儲存。重新啟動後可能會恢復先前的權限。"
+    recent_sends: "最近在此裝置上未經審核傳送的內容"
     review_off: "關閉：代理程式會以您的身分立即傳送訊息與心情回應"
     review_on: "在撰寫區上方顯示卡片、訊息下方顯示提示，由您決定"
     running: "這台電腦上的代理程式與「teams」命令可以連線至 Rusty Teams"
@@ -686,7 +699,7 @@ install:
   not_now: 稍後再說
   dont_ask: "不要再詢問"
   failed: "無法安裝：%{detail}"
-  removed: 已從應用程式選單移除
+  removed: "已從應用程式選單和自動啟動移除。登入資訊和訊息會保留在此裝置上，直到你登出。"
   remove_failed: "無法移除：%{detail}"
   menu_title: 應用程式選單
   installed_detail: "已安裝於 %{folder}"
@@ -736,6 +749,7 @@ calls:
     delete_read_only: 唯讀模式下無法刪除會議。
     no_meeting_chat: 無法使用此會議聊天
     invite_failed: 無法新增該聯絡人
+    merge_failed: "無法合併通話。請再試一次。"
     no_peer: 無法將此通話擴展為多人通話
     missed: 未接來電
     not_found: 找不到該會議
@@ -843,6 +857,46 @@ calls:
     list_view: "清單檢視"
     minimize_preview: "縮小預覽"
     expand_preview: "展開預覽"
+  breakout:
+    action_failed: "操作未成功。"
+    add: "新增會議室"
+    announce: "發佈公告"
+    assign_few: "自動指派 %{count} 個人員至每個會議室"
+    assign_manually: "手動指派人員至會議室"
+    assign_many: "自動指派 %{count} 個人員至每個會議室"
+    assign_one: "自動指派 %{count} 個人員至每個會議室"
+    assign_range: "自動指派 %{min} - %{max} 個人員至每個會議室"
+    choose_own: "讓人員選擇自己的會議室"
+    choose_room: "選取會議室"
+    close: "關閉"
+    close_all: "關閉分組討論室"
+    create: "建立會議室"
+    creating: "我們正在建立您的會議室..."
+    default_name: "分組討論區 %{number}"
+    delete: "刪除"
+    delete_question: "刪除 %{name}?"
+    empty: "這個會議室沒有人"
+    how_many: "您需要多少會議室?"
+    intro: "在這裡查看您的會議室，然後以您想要的方式進行設定。"
+    is_closed: "已關閉"
+    is_open: "已開啟"
+    let_return: "讓與會者回到主要會議"
+    load_failed: "目前無法載入分組討論區資訊"
+    loading: "正在載入分組討論區資訊"
+    move_people: "自動將與會者移動到會議室"
+    open: "開啟"
+    open_all: "開啟會議室"
+    remove_all: "移除會議室"
+    remove_detail: "這將會刪除現有的所有會議室。"
+    remove_question: "移除會議室?"
+    rename: "重新命名"
+    settings: "[會議室] 設定"
+    shuffle: "洗牌"
+    time_limit: "設定時間限制"
+    time_limit_detail: "時間到期時會將每個人移回主要會議。"
+    title: "分組討論會議室"
+    tool: "會議室"
+    unassigned: "未分派的"
   chrome:
     no_share_sources: "沒有可分享的螢幕或視窗"
     video_call: 視訊通話
@@ -959,6 +1013,7 @@ calls:
     you_unavailable: "您沒有空"
     rooms_series_hint: "可用性僅針對第一次會議。會議室可能會拒絕沒有結束日期的系列會議。"
     rooms_not_booked: "會議已建立,但未儲存到任何 Outlook 行事曆,因此會議室可能未預訂。%{url}"
+    options_not_set: "會議的部分選項無法設定。請開啟會議進行檢查。"
     optional_people: "選擇性出席者"
     add_optional: "新增選擇性出席者"
     reminder: "提醒"
@@ -1203,6 +1258,7 @@ calls:
     bypass_lobby: "誰可以略過大廳"
     chat: "會議聊天"
     choice:
+      default: "預設"
       everyone: "所有人"
       in_meeting_only: "僅會議進行中"
       off: "關閉"
@@ -1257,6 +1313,8 @@ calls:
     spotlight_all: "為所有人開啟焦點顯示"
     stop_spotlight: "停止焦點顯示"
     transfer_menu: "轉接..."
+    merge_calls: "合併通話"
+    merging_calls: "正在合併通話..."
     turn_on_incoming_video: "開啟接收視訊"
     unpin: "取消釘選"
     whiteboard: "白板"
@@ -1396,6 +1454,7 @@ calendar:
     my_calendars: 我的行事曆
     outlook_groups: 群組
     people_calendars: "人員行事曆"
+    other_calendars: "其他行事曆"
     show_this_only: "只顯示此行事曆"
     hide_calendar: "隱藏此行事曆"
     people_not_saved: "變更未儲存到您的帳戶。"
@@ -1508,7 +1567,7 @@ agents:
     allow_and_start: 允許並開始
     start: 開始
     message_placeholder: 輸入要傳送的訊息
-    chat_invisible: "代理程式目前還看不到這個聊天。"
+    chat_invisible: "代理程式目前還無法在此讀取和寫入。啟動後會開啟 MCP 伺服器，向代理程式開放這個聊天，並允許其在所有已允許的聊天中寫入。"
     extra_placeholder: "例如：只改後端、完成後建立 PR"
     action_default: 動作預設值
     from_session: 來自工作階段
@@ -1702,6 +1761,8 @@ sidebar:
   mark_all_read: 全部標示為已讀
   collapse_all: 摺疊所有區段
   hidden_teams: 隱藏的團隊
+  shared_channel: "共用頻道"
+  shared_with_other_orgs: "此頻道與其他組織的成員共用"
   see_all_channels: 查看所有頻道
   see_fewer_channels: 顯示較少頻道
   loading_older: 正在載入較舊的聊天
@@ -1728,6 +1789,7 @@ sidebar:
   delete_section_title: "要刪除區段「%{name}」嗎？"
   delete_section_detail: 裡面的聊天會移回「聊天」清單。
   new_channel: 新增頻道
+  create_team: "建立團隊"
   join_team: "加入團隊"
   new_message: 新訊息
   new_items: 新項目
@@ -2010,6 +2072,7 @@ conversation:
     threads: "討論串"
     new: "新討論串"
     send_to: "傳送至：僅討論串"
+    send_to_both: "傳送至：討論串和聊天"
     close: "關閉討論串"
   header:
     back_to_channel: 返回頻道
@@ -2295,15 +2358,16 @@ composer:
     adjust_confident: "自信"
     adjust_enthusiastic: "熱情"
     adjust_longer: "更詳細"
+    adjust_length: "長度"
     adjust_professional: "專業"
+    adjust_tone: "語氣"
+    ai_generated: "AI 產生"
     button: "使用 Copilot 撰寫"
-    custom: "自訂"
-    custom_placeholder: "描述要如何調整，例如：語氣更親切一點"
+    custom_placeholder: "告訴我需要改什麼"
     disclaimer: "AI 產生的內容可能不正確"
     empty: "請先輸入訊息，再讓 %{name} 幫您改寫。"
     failed: "%{name} 無法改寫這段內容："
-    proofread: "校對"
-    replace: "取代"
+    proofread: "改進拼字和文法"
     rewrite: "改寫"
     switch_hint: "請在「設定 > 代理程式 > 協作寫作模型」選擇其他模型。"
     text_only: "%{name} 只能改寫文字，請先將圖片與表格移出訊息。"
@@ -2837,6 +2901,21 @@ card:
   more_actions: "更多動作"
   not_supported: "此應用程式不支援"
   add_app_unavailable: "不支援新增應用程式"
+team_dialog:
+  creating: "正在建立團隊..."
+  title: "建立團隊"
+  name: "團隊名稱"
+  name_placeholder: "為您的團隊命名"
+  kind: "這會是哪種團隊？"
+  private: "私人：需要權限才能加入"
+  public: "公用：組織中的任何人都可以加入"
+  name_length: "團隊名稱最多可有 256 個字元。"
+  name_link: "團隊名稱中不允許使用連結"
+  failed: "建立團隊時發生問題。請再試一次。"
+  not_allowed: "您沒有建立團隊的權限"
+  name_refused: "無法使用您選擇的名稱建立團隊。請改用其他名稱再試一次。"
+  limit_reached: "未建立團隊，因為您已達到允許的團隊數量上限。"
+  created_soon: "已建立團隊 %{team}。它很快就會顯示在清單中。"
 channel_dialog:
   channel_name: "頻道名稱"
   choose_type: "選擇頻道類型"
@@ -2884,6 +2963,7 @@ chat_menu:
 chat_pop_out:
   new_window: "在新視窗中開啟"
   new_window_thread: "在新視窗中開啟交談"
+  not_sent: "請先傳送或移除此視窗中的檔案、語音訊息、編輯或回覆。"
   pop_in: "收回主視窗"
   pop_out: "彈出聊天"
 emoji_popup:
@@ -3058,6 +3138,38 @@ share_bar:
   keep_visible: "保持工具列顯示"
   unpin: "取消釘選工具列"
 shared_tab:
+  upload_folder: "資料夾"
+  folder_incomplete: "%{name} 不完整，缺少的項目數：%{count}"
+  folder_left_out: "連結、空白檔案和超過 250 MB 的檔案會略過"
+  folder_too_many_files: "資料夾中的檔案超過 %{count} 個"
+  same_for_all: "對所有其他檔案執行相同動作"
+  new_document: "新增"
+  new_word: "Word 文件"
+  new_excel: "Excel 活頁簿"
+  new_powerpoint: "PowerPoint 簡報"
+  new_link: "連結"
+  new_link_title: "建立連結"
+  new_link_url: "網址 (https://...)"
+  new_link_name: "連結名稱"
+  new_link_invalid_url: "請輸入有效的 http:// 或 https:// 網址。"
+  new_link_invalid_name: "請輸入有效的連結名稱。"
+  folder_color: "資料夾色彩"
+  color_yellow: "黃色"
+  color_red: "紅色"
+  color_orange: "橙色"
+  color_green: "綠色"
+  color_teal: "青綠色"
+  color_blue: "藍色"
+  color_purple: "紫色"
+  color_pink: "粉紅色"
+  color_gray: "灰色"
+  color_light_red: "淺紅色"
+  color_light_orange: "淺橙色"
+  color_light_green: "淺綠色"
+  color_light_teal: "淺青綠色"
+  color_light_blue: "淺藍色"
+  color_light_purple: "淺紫色"
+  color_light_pink: "淺粉紅色"
   folder_archive_download: "下載資料夾 (ZIP)"
   folder_archive_destination: "選擇 ZIP 儲存資料夾（%{count} 個檔案，%{size}）"
   folder_archive_busy: "正在準備或下載另一個資料夾封存檔。"
@@ -3130,6 +3242,17 @@ shared_tab:
   copied_count: "已複製：%{count}"
   transfer_partial: "完成：%{succeeded}，失敗：%{failed}。%{reason}"
   transfer_items: "%{count} 個項目"
+  version_history: "版本歷程記錄"
+  version_history_title: "版本歷程記錄: %{name}"
+  version_history_loading: "正在載入版本..."
+  version_history_empty: "找不到先前的版本。"
+  version_label: "版本 %{id}"
+  version_current: "目前"
+  version_download: "下載"
+  version_restore: "還原"
+  version_restore_title: "還原「%{name}」的版本 %{id}？"
+  version_restore_body: "這會使用所選版本的內容建立新的目前版本。"
+  version_restored: "已還原版本 %{id}。"
 switcher:
   created_by: "由 %{author} 建立"
   find_in_this_channel: "在此頻道中尋找"
@@ -3322,6 +3445,7 @@ errors:
     image_files: "圖片檔案快取：%{error}"
     google_credentials: "無法從作業系統鑰匙圈存取 Google 日曆憑證"
     poisoned: "資料庫鎖定已損毀"
+    upload_lock: "無法鎖定檔案上傳佇列"
   transcript:
     no_recording: "此會議聊天中沒有已完成的錄製內容"
     no_transcript: "此錄製內容沒有逐字稿"

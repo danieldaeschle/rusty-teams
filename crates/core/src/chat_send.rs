@@ -22,6 +22,22 @@ pub(crate) struct ChatsvcSent {
 }
 
 impl<R: Remote> SyncEngine<R> {
+    pub(crate) async fn upload_images(
+        &self,
+        conversation_id: &str,
+        images: &[HostedImage],
+    ) -> Result<Vec<AmsImage>> {
+        let mut uploaded = Vec::new();
+        for image in images {
+            uploaded.push(
+                self.remote
+                    .upload_ams_image(conversation_id, &image.bytes, &image_file_name(image))
+                    .await?,
+            );
+        }
+        Ok(uploaded)
+    }
+
     /// Posts like Teams web: mention spans, AMS images and the `files` property; `quote` puts a reply quote first.
     pub(crate) async fn send_via_chatsvc(
         &self,
@@ -32,7 +48,7 @@ impl<R: Remote> SyncEngine<R> {
         extras: &MessageExtras,
         quotes: &[TeamsQuote],
     ) -> Result<ChatsvcSent> {
-        let properties = message_properties(
+        let mut properties = message_properties(
             quotes,
             mentions,
             extras.importance,
@@ -41,25 +57,27 @@ impl<R: Remote> SyncEngine<R> {
         .ok_or(Error::Unsupported(
             "a team, channel or tag mention in a chat",
         ))?;
+        if extras.share_in_main && root_id.is_some() {
+            properties["isSharedInMain"] = json!(true);
+        }
         self.ensure_display_name().await?;
         let me = self
             .me()
             .ok_or(Error::Unsupported("sending before sign-in"))?;
         let conversation_id = conversation.conversation_id();
-        let mut uploaded = Vec::new();
-        for image in &extras.images {
-            uploaded.push(
-                self.remote
-                    .upload_ams_image(&conversation_id, &image.bytes, &image_file_name(image))
-                    .await?,
-            );
-        }
+        let uploaded = self.upload_images(&conversation_id, &extras.images).await?;
         let body = with_ams_images(html, &uploaded);
         let quote_html: String = quotes.iter().map(|quote| quote.html.as_str()).collect();
         let content = format!("{quote_html}{}", chatsvc_mention_html(&body, mentions));
         let message_id = self
             .remote
-            .post_chatsvc_message(conversation, &content, &me.display_name, &properties)
+            .post_chatsvc_message(
+                extras.client_message_id.as_deref(),
+                conversation,
+                &content,
+                &me.display_name,
+                &properties,
+            )
             .await?;
         let created_at = message_id
             .parse::<i64>()
@@ -84,6 +102,7 @@ impl<R: Remote> SyncEngine<R> {
             "messageType": "message",
             "createdDateTime": created_at.to_rfc3339(),
             "replyToId": root_id,
+            "sharedInMain": extras.share_in_main && root_id.is_some(),
             "importance": extras.importance,
             "from": {"user": {"id": me.user_id, "displayName": me.display_name}},
             "body": {"contentType": "html", "content": cached_html},

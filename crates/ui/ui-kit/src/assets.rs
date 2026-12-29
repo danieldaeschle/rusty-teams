@@ -8,12 +8,14 @@ macro_rules! symbols {
     };
 }
 
-const SYMBOLS: [(&str, &[u8]); 214] = symbols![
+const SYMBOLS: [(&str, &[u8]); 217] = symbols![
     "account_circle",
     "add",
     "alarm",
     "alternate_email",
     "apartment",
+    "external_channel",
+    "shared_channel",
     "arrow_back",
     "arrow_downward",
     "arrow_forward",
@@ -161,6 +163,7 @@ const SYMBOLS: [(&str, &[u8]); 214] = symbols![
     "radio_button_checked",
     "recap",
     "redeem",
+    "redo",
     "refresh",
     "remove",
     "reply",

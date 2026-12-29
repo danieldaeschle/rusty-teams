@@ -1,7 +1,7 @@
 //! Picking a time block on the calendar's hour grid by dragging over empty slots.
 //!
 //! The grid snaps to its time scale (15, 30 or 60 minutes); a selection stays in one
-//! day because the meeting form has a single date. See ADR 0023.
+//! day. See ADR 0023.
 
 use app_base::format::clock_label;
 use chrono::{Duration, NaiveDate, NaiveTime, TimeZone};
@@ -71,7 +71,7 @@ impl SlotSelection {
     /// minutes are its times. On the day the clock goes forward, a time in the skipped
     /// hour does not exist in `zone`: it moves to when the clock resumes, and a block
     /// that would be left without time keeps its length from there. A block that runs to
-    /// midnight ends at 23:59, since the form keeps start and end on one date. Where the
+    /// midnight ends at 23:59, on the day it was picked on. Where the
     /// switch skips the rest of the evening, the day ends at the last minute before it.
     pub fn form_times<Tz: TimeZone + Copy>(&self, zone: Tz) -> FormTimes {
         let day_end = day_end(self.date, zone);

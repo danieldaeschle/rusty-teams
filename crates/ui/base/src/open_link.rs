@@ -145,13 +145,17 @@ fn office_app_url_for(raw: &str, macos: bool) -> Option<String> {
 /// Teams' "Always open Word, PowerPoint, and Excel files in".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OfficeOpen {
-    #[default]
+    #[cfg_attr(windows, default)]
+    ThisApp,
+    #[cfg_attr(not(windows), default)]
     Browser,
     DesktopApp,
 }
 
 const OFFICE_OPEN_KEY: &str = "office_files_open_in";
 const DESKTOP_APP: &str = "desktop_app";
+const BROWSER: &str = "browser";
+const THIS_APP: &str = "this_app";
 
 /// Windows and macOS hand a document link over to the Office app. On macOS the `|` delimiters
 /// must be `%7C`-encoded so `NSURL initWithString:` does not double-encode the document URL.
@@ -163,13 +167,16 @@ pub const fn desktop_app_opens_links() -> bool {
 pub fn load_office_open(store: &store::Store) -> OfficeOpen {
     match store.meta(OFFICE_OPEN_KEY).ok().flatten().as_deref() {
         Some(DESKTOP_APP) => OfficeOpen::DesktopApp,
-        _ => OfficeOpen::Browser,
+        Some(BROWSER) => OfficeOpen::Browser,
+        Some(THIS_APP) => OfficeOpen::ThisApp,
+        _ => OfficeOpen::default(),
     }
 }
 
 pub fn save_office_open(store: &store::Store, open: OfficeOpen) {
     let value = match open {
-        OfficeOpen::Browser => "browser",
+        OfficeOpen::ThisApp => THIS_APP,
+        OfficeOpen::Browser => BROWSER,
         OfficeOpen::DesktopApp => DESKTOP_APP,
     };
     if let Err(error) = store.set_meta(OFFICE_OPEN_KEY, value) {
@@ -184,6 +191,29 @@ pub fn file_target(url: &str, open: OfficeOpen, app_opens_links: bool) -> String
         .then(|| office_app_url(url))
         .flatten()
         .unwrap_or_else(|| url.to_owned())
+}
+
+/// The letter of the kind in a SharePoint sharing link (`/:w:/r/...`).
+pub fn office_kind_letter(url: &Url) -> Option<char> {
+    let first = url.path_segments()?.next()?;
+    let first = percent_decode_str(first).decode_utf8_lossy();
+    first
+        .strip_prefix(':')?
+        .strip_suffix(':')?
+        .parse::<char>()
+        .ok()
+}
+
+/// The file name at the end of a link, or in the query of `Doc.aspx?file=plan.docx`.
+pub fn url_file_name(url: &Url) -> Option<String> {
+    let last = url.path_segments()?.next_back()?;
+    let last = percent_decode_str(last).decode_utf8_lossy().into_owned();
+    if last.to_ascii_lowercase().ends_with(".aspx") {
+        return url
+            .query_pairs()
+            .find_map(|(key, value)| (key == "file").then(|| value.into_owned()));
+    }
+    last.contains('.').then_some(last)
 }
 
 /// SharePoint share links name the app in the first path segment (`/:w:/r/...`); other links

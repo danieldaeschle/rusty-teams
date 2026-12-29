@@ -90,8 +90,8 @@ pub use calendar::{
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{
-    CardActions, ChatApp, InvokeRequest, InvokeResponse, TaskContent, TaskContinue, TaskResponse,
-    bot_guid, bot_mri,
+    CardActions, ChatApp, DialogLength, InvokeRequest, InvokeResponse, TaskContent, TaskContinue,
+    TaskResponse, bot_guid, bot_mri,
 };
 pub use channel_notifications::{ChannelNotificationLevel, ChannelNotifications, ChannelSettings};
 pub use channel_visibility::{ChannelKind, ChannelMembership, ChannelTarget, ChannelVisibility};
@@ -134,10 +134,13 @@ pub use members::{
     TopicProblem, topic_problem,
 };
 pub use message_reminders::{MessageReminder, ReminderChange};
-pub use messages::{ConversationRef, Messages, new_client_message_id};
+pub use messages::{
+    ConversationRef, EditChanges, Messages, client_message_id, new_client_message_id,
+};
 pub use pins::{
-    ChannelLayout, ChannelTab, ChatPinbar, Folder, FolderKind, Folders, ListedChannel, ListedTeam,
-    PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout, TeamRights,
+    ChannelFeed, ChannelLayout, ChannelTab, ChatPinbar, FeedFollow, Folder, FolderKind, Folders,
+    ListedChannel, ListedTeam, PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout,
+    TeamRights, ThreadState,
 };
 pub use post_follow::{PostFollowState, parse_post_follow_states};
 pub use presence::{
@@ -171,8 +174,9 @@ pub use substrate_search::{
     Suggestions,
 };
 pub use team_admin::{
-    ChannelEdit, ChannelPrivacy, ExistingChannel, JoinableTeam, JoinedByCode, LeaveTeamOutcome,
-    LinkedFolder, Mailbox, NewChannel, TeamAdmin, TeamMemberChange, TeamMemberOutcome,
+    ChannelEdit, ChannelPrivacy, CreateTeamOutcome, ExistingChannel, JoinableTeam, JoinedByCode,
+    LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, TeamAdmin, TeamCreation,
+    TeamMemberChange, TeamMemberOutcome, TeamPrivacy,
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};

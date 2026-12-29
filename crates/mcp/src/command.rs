@@ -52,6 +52,9 @@ const MAX_SEARCH_HITS: usize = 1000;
 const PICTURE_PREFIX: &str = "picture:";
 /// Names the command on the review card, where agents have their own names.
 const AGENT: &str = "command-line";
+
+const STOP_SHARE_CHECKS: usize = 25;
+const STOP_SHARE_STEP: std::time::Duration = std::time::Duration::from_millis(200);
 /// How the store names the folder a pinned chat is in.
 const FAVORITES_KIND: &str = "favorite";
 /// The kinds of the sections Teams makes itself. Every other section is the user's own.
@@ -446,7 +449,7 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Ok(asked) => commands.start_share(asked).await,
             Err(error) => Err(error),
         },
-        ("share", "stop") => commands.call(AppRequest::StopShare).await,
+        ("share", "stop") => commands.stop_share().await,
         ("participant", "list") => commands.participants().await,
         ("participant", "add") => match parse(&body) {
             Ok(asked) => commands.add_participants(asked).await,
@@ -1302,6 +1305,15 @@ impl Commands {
         &self,
         store: &Store,
     ) -> Result<Vec<(Option<DateTime<Utc>>, Value)>, Failure> {
+        self.conversations_with(store, None)
+    }
+
+    /// With a team only its channels, also those that another team shares with it.
+    fn conversations_with(
+        &self,
+        store: &Store,
+        only_team: Option<&str>,
+    ) -> Result<Vec<(Option<DateTime<Utc>>, Value)>, Failure> {
         let policy = self.policy();
         let mut pinned = store.pinned_channel_ids().map_err(Failure::internal)?;
         for folder in store.folders().map_err(Failure::internal)? {
@@ -1325,24 +1337,26 @@ impl Commands {
                 (chat.last_message_at, item)
             })
             .collect();
-        for team in store.sidebar().map_err(Failure::internal)?.teams {
-            for channel in team.channels {
-                if !policy.can_read(ConversationKind::Channel, &channel.id) {
-                    continue;
-                }
-                let item = json!({
-                    "id": channel.id,
-                    "kind": kind_word(ConversationKind::Channel),
-                    "title": channel.name,
-                    "team_id": team.team.id,
-                    "team": team.team.name,
-                    "last_message_at": channel.last_message_at.map(timestamp),
-                    "unread": channel.unread,
-                    "pinned": pinned.contains(&channel.id),
-                    "hidden": team.hidden || team.hidden_channel_ids.contains(&channel.id),
-                });
-                found.push((channel.last_message_at, item));
+        let mut sidebar = store.sidebar().map_err(Failure::internal)?;
+        if let Some(id) = only_team {
+            sidebar.teams.retain(|team| team.team.id == id);
+        }
+        for (team, channel) in sidebar.channels_once() {
+            if !policy.can_read(ConversationKind::Channel, &channel.id) {
+                continue;
             }
+            let item = json!({
+                "id": channel.id,
+                "kind": kind_word(ConversationKind::Channel),
+                "title": channel.name,
+                "team_id": team.team.id,
+                "team": team.team.name,
+                "last_message_at": channel.last_message_at.map(timestamp),
+                "unread": channel.unread,
+                "pinned": pinned.contains(&channel.id),
+                "hidden": team.hidden || team.hidden_channel_ids.contains(&channel.id),
+            });
+            found.push((channel.last_message_at, item));
         }
         found.sort_by(|(left, _), (right, _)| right.cmp(left));
         Ok(found)
@@ -1364,7 +1378,7 @@ impl Commands {
         };
         let title = asked.title.as_deref().map(str::to_lowercase);
         let items = self
-            .all_conversations(&store)?
+            .conversations_with(&store, asked.team.as_deref())?
             .into_iter()
             .map(|(_, item)| item)
             .filter(|item| {
@@ -3071,6 +3085,27 @@ impl Commands {
             return Err(Failure::not_found("there is no call"));
         }
         Ok(call)
+    }
+
+    /// The call can refuse to stop now, so this waits until nothing is shared any more.
+    async fn stop_share(&self) -> Answer {
+        let mut call = self.call(AppRequest::StopShare).await?;
+        for _ in 0..STOP_SHARE_CHECKS {
+            if call["sharing"] != true {
+                return Ok(call);
+            }
+            tokio::time::sleep(STOP_SHARE_STEP).await;
+            let now = self.ask_app(AppRequest::Get).await?;
+            if now.is_null() {
+                // The call itself has ended.
+                call["sharing"] = json!(false);
+                return Ok(call);
+            }
+            call = now;
+        }
+        Err(Failure::internal(
+            "the call still shares: another change of the call is running, try again",
+        ))
     }
 
     /// Nobody notices anything before the user joins on that screen.

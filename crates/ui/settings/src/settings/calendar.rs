@@ -38,7 +38,7 @@ pub fn render_view(calendar_state: &Entity<CalendarState>, cx: &App) -> Div {
         .child(open_expanded_row(calendar_state, prefs.open_expanded))
 }
 
-const TIME_ZONE_SELECT_WIDTH: f32 = 260.;
+const TIME_ZONE_SELECT_WIDTH: f32 = 240.;
 
 fn secondary_time_zone_row(
     calendar_state: &Entity<CalendarState>,

@@ -4,6 +4,7 @@
   const covers = (value, name) => value === name || value === name + '.all';
   const entries = [];
   const sealed = [];
+  const locals = [];
   let activeHome = null;
   let opened = 0;
   // Teams web asks the active account to sign in again ("We need you to sign in again").
@@ -33,6 +34,7 @@
   const take = (key, entry) => {
     if (key.endsWith('active-account-filters') && entry.homeAccountId) activeHome = entry.homeAccountId;
     if (typeof entry.secret === 'string') entries.push(entry);
+    if (entry.localAccountId && entry.homeAccountId) locals.push(entry);
   };
   for (let index = 0; index < localStorage.length; index++) {
     const key = localStorage.key(index);
@@ -51,7 +53,9 @@
       opened++;
     }
   }
-  const isExpected = (home) => home.split('.')[0].toLowerCase() === expectedUser.toLowerCase();
+  // In a tenant the account is a guest in it has another id, the localAccountId.
+  const isExpected = (home) => home.split('.')[0].toLowerCase() === expectedUser.toLowerCase()
+    || locals.some((entry) => entry.homeAccountId === home && entry.localAccountId.toLowerCase() === expectedUser.toLowerCase());
   const ownAccount = (entry) => activeHome
     ? entry.homeAccountId === activeHome
     : !expectedUser || isExpected(entry.homeAccountId || '');

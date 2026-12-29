@@ -67,6 +67,8 @@ pub struct Outgoing {
     pub link_preview: Option<LinkPreview>,
     pub importance: MessageImportance,
     pub banner: Option<AnnouncementBanner>,
+    /// A reply in a thread that goes to the chat as well.
+    pub share_in_main: bool,
 }
 
 /// Teams shows a code block's language and Copy button only when a marker paragraph links to it.
@@ -97,6 +99,23 @@ fn code_block_id(html: &str, index: usize) -> uuid::Uuid {
 }
 
 impl Outgoing {
+    /// A message of text alone, formatted as the composer would.
+    pub fn from_markdown(text: &str) -> Self {
+        Self {
+            draft: Draft::from_markdown(text),
+            subject: None,
+            mentions: Vec::new(),
+            replies: Vec::new(),
+            edit: None,
+            images: Vec::new(),
+            files: Vec::new(),
+            link_preview: None,
+            importance: MessageImportance::default(),
+            banner: None,
+            share_in_main: false,
+        }
+    }
+
     /// Without list and quote markers, for previews.
     pub fn text(&self) -> String {
         self.draft.plain_text()
@@ -153,7 +172,10 @@ impl Outgoing {
                 .iter()
                 .map(|file| file.reference.clone())
                 .collect(),
+            new_file_count: 0,
             links_json: self.link_preview.as_ref().map(LinkPreview::links_json),
+            share_in_main: self.share_in_main,
+            client_message_id: None,
         }
     }
 }

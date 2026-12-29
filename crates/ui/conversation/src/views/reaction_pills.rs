@@ -88,6 +88,11 @@ fn reaction_emoji(glyph: &str, label: &str, size: f32, directory: &Directory) ->
             .size(px(size))
             .object_fit(ObjectFit::Contain)
             .flex_none()
+            // A file that is in and cannot be read.
+            .with_fallback({
+                let name = image.alt.clone().unwrap_or_default();
+                move || emoji_name(name.clone())
+            })
             .into_any_element(),
         None if directory.image_failed(&image.url) => div()
             .child(image.alt.unwrap_or_default())
@@ -96,16 +101,22 @@ fn reaction_emoji(glyph: &str, label: &str, size: f32, directory: &Directory) ->
     }
 }
 
+fn emoji_name(name: String) -> AnyElement {
+    div()
+        .w_full()
+        .truncate()
+        .text_size(theme::text_caption())
+        .child(name)
+        .into_any_element()
+}
+
 /// A reaction in the message bar or a customize slot: the picture of an org emoji, its name when
 /// that failed, or the emoji.
 pub(super) fn quick_reaction(glyph: &str, size: f32, directory: &Directory) -> AnyElement {
     match chatsvc::custom_emoji(glyph) {
-        Some(emoji) if directory.image_failed(&emoji.image_url()) => div()
-            .w_full()
-            .truncate()
-            .text_size(theme::text_caption())
-            .child(emoji.name.to_owned())
-            .into_any_element(),
+        Some(emoji) if directory.image_failed(&emoji.image_url()) => {
+            emoji_name(emoji.name.to_owned())
+        }
         Some(_) => reaction_emoji(glyph, glyph, size, directory),
         None => picture(glyph, size).into_any_element(),
     }

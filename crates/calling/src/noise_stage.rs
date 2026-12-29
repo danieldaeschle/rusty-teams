@@ -126,12 +126,9 @@ pub fn is_ready() -> bool {
         .is_some()
 }
 
+/// For the audio threads: `None` also while another one copies the model.
 fn ready_model() -> Option<DfTract> {
-    PROTOTYPE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_ref()
-        .map(DfTract::fork)
+    PROTOTYPE.try_lock().ok()?.as_ref().map(DfTract::fork)
 }
 
 /// What the capture hook does to the platform device track. WebRTC's own gain control and noise
@@ -336,6 +333,7 @@ impl HookCall {
             if calls.calls.is_empty() {
                 // The software chain of the last call can have set this after that call left.
                 OVERLOADED.store(false, Ordering::Relaxed);
+                crate::incoming_noise::start_over();
             }
             calls.join(HookWork::wanted(settings))
         });
@@ -378,6 +376,7 @@ fn change_hook<T>(change: impl FnOnce(&mut HookCalls) -> T) -> T {
         *HOOK_STAGE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = HookStage::new();
+        crate::incoming_noise::start_over();
     }
     changed
 }
@@ -471,7 +470,11 @@ impl NoiseStage {
 
     /// Runs DeepFilterNet if the frame is 48 kHz (480 samples) and the model is loaded.
     /// Excludes one-time model forking from the returned processing duration.
-    fn process_ml_only(&mut self, channel_index: usize, samples: &mut [f32]) -> Option<Duration> {
+    pub(crate) fn process_ml_only(
+        &mut self,
+        channel_index: usize,
+        samples: &mut [f32],
+    ) -> Option<Duration> {
         if samples.len() != FRAME_SAMPLES {
             return None;
         }
@@ -505,7 +508,7 @@ impl NoiseStage {
 
     /// Single-stage WebRTC NS fallback for non-48 kHz headsets (e.g. 16 kHz Bluetooth/wireless HFP),
     /// while DeepFilterNet is warming up, during transient cooldown, or after CPU budget overload.
-    fn process_fallback_ns(&mut self, channel_index: usize, samples: &mut [f32]) {
+    pub(crate) fn process_fallback_ns(&mut self, channel_index: usize, samples: &mut [f32]) {
         let Some(sample_rate) = frame_sample_rate(samples.len()) else {
             return;
         };
@@ -539,21 +542,43 @@ impl NoiseStage {
         self.budget.tick_cooldown();
     }
 
+    /// Drops the sound that the filters still hold and keeps the count of slow frames. The copies
+    /// are made here, in the silence, and not with the first word after it.
+    pub(crate) fn forget_sound(&mut self) {
+        for model in self.channels.iter_mut().filter(|model| model.is_some()) {
+            *model = ready_model();
+        }
+        for apm in self.fallback_ns.iter_mut().flatten() {
+            *apm = AudioProcessingModule::new(false, false, false, true);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forget_budget(&mut self) {
+        self.budget = FrameBudget::new();
+    }
+
     pub fn process(&mut self, channel_index: usize, samples: &mut [f32]) {
         let _ = self.process_ml_only(channel_index, samples);
     }
 
-    /// Reports when repeated slow bursts exhaust recovery, and remembers it until the last call is
-    /// gone.
+    /// Reports when repeated slow bursts exhaust recovery, and remembers it for the microphone
+    /// until the last call is gone.
     pub fn over_budget(&mut self, elapsed: Duration) -> bool {
+        let over = self.exhausted(elapsed);
+        if over {
+            OVERLOADED.store(true, Ordering::Relaxed);
+        }
+        over
+    }
+
+    /// Like `over_budget`, for a stage that has nothing to do with the microphone.
+    pub(crate) fn exhausted(&mut self, elapsed: Duration) -> bool {
         let over = self.budget.record(elapsed);
         if over || self.budget.in_cooldown() {
             // Drop paused model state so resuming never mixes pre-cooldown audio
             // (or another call's speech on the shared capture hook) into new frames.
             self.channels.clear();
-        }
-        if over {
-            OVERLOADED.store(true, Ordering::Relaxed);
         }
         over
     }

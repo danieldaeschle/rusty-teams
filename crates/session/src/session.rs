@@ -10,6 +10,7 @@ use tokio::time::{Instant, sleep};
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::events::{CallReason, TabControl};
+use crate::extensions::Extensions;
 use crate::native::NativeHttp;
 use crate::personal_account::OS_SSO_TOOK_PERSONAL_ACCOUNT;
 use crate::request::{ApiResponse, Method, Outcome, Request, WireRequest, WireResult};
@@ -23,6 +24,9 @@ pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:9222";
 pub const PERSONAL_SESSION_WITHDRAWN: &str =
     "the personal session no longer matches the expected account";
 pub const UNSEAL_SCRIPT: &str = include_str!("../assets/unseal.js");
+/// Page function: `[key, entry]` of everything in localStorage, with the sealed entries opened.
+pub static TOKEN_CACHE_SCRIPT: LazyLock<String> =
+    LazyLock::new(|| include_str!("../assets/token_cache.js").replace("__UNSEAL__", UNSEAL_SCRIPT));
 /// Page function: true when Teams web asks the active account to sign in again.
 pub const ASKS_FOR_SIGN_IN_SCRIPT: &str = include_str!("../assets/asks_for_sign_in.js");
 pub(crate) static FETCH_SCRIPT: LazyLock<String> = LazyLock::new(|| {
@@ -161,6 +165,7 @@ pub struct Session {
     revoked: Arc<AtomicBool>,
     /// How many calls hold the tab, over all clones.
     holds: Arc<AtomicUsize>,
+    extensions: Arc<Extensions>,
 }
 
 impl Session {
@@ -195,6 +200,7 @@ impl Session {
             token_waits: Arc::default(),
             revoked: Arc::new(AtomicBool::new(false)),
             holds: Arc::default(),
+            extensions: Arc::default(),
         })
     }
 
@@ -248,6 +254,7 @@ impl Session {
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
             tenant: Some(tenant_id.to_ascii_lowercase().into()),
+            extensions: Arc::default(),
             ..self.clone()
         }
     }
@@ -363,6 +370,12 @@ impl Session {
     /// Ends with the last clone of this session, so a cache can drop what it holds for it.
     pub fn lifetime(&self) -> SessionLifetime {
         SessionLifetime(Arc::downgrade(&self.cache_epoch))
+    }
+
+    /// State another crate keeps for this session, one value per type: clones share it, a session
+    /// in another tenant starts with its own.
+    pub fn extension<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
+        self.extensions.get_or_default()
     }
 
     pub async fn request(
@@ -1219,6 +1232,49 @@ mod tests {
     use crate::transport::{BoxFuture, Diagnosis, OpenedTab};
 
     #[test]
+    fn a_page_of_another_account_gives_no_token() {
+        let token_for = |expected: &str, account: serde_json::Value| {
+            let payload = json!({
+                "requests": [{"method": "GET", "url": "https://chat.example/", "headers": {}}],
+                "resource": "https://chat.example", "scope": ".default", "marginMs": 1000,
+                "concurrency": 1, "maxBytes": 1, "expectedUser": expected,
+            });
+            let script = format!(
+                r#"{page}
+                const entries = [
+                  ['token', {{credentialType: 'AccessToken', tokenType: 'Bearer', secret: 't',
+                    homeAccountId: 'ada.home', realm: 'home', expiresOn: String(Date.now() / 1000 + 3600),
+                    target: 'https://chat.example/.default'}}],
+                  ['account', {account}],
+                ];
+                global.location = {{hostname: 'teams.example', origin: 'https://teams.example'}};
+                global.fetch = async () => ({{ok: true, status: 200, headers: new Map(), text: async () => 'null'}});
+                sealedPage(entries).then(() => ({fetch})({payload}))
+                  .then((value) => process.stdout.write(JSON.stringify(value)));"#,
+                page = include_str!("../tests/sealed_page.js"),
+                fetch = *FETCH_SCRIPT,
+            );
+            let output = std::process::Command::new("node")
+                .args(["-e", &script])
+                .output()
+                .expect("node runs fetch.js");
+            let answer = String::from_utf8_lossy(&output.stdout).into_owned();
+            assert!(
+                !answer.is_empty(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            answer
+        };
+        let home = json!({"homeAccountId": "ada.home", "localAccountId": "ada", "realm": "home"});
+        let guest =
+            json!({"homeAccountId": "ada.home", "localAccountId": "ada-guest", "realm": "other"});
+        assert!(token_for("Ada", home.clone()).contains("\"status\":200"));
+        assert!(token_for("ada-guest", guest).contains("\"status\":200"));
+        assert!(token_for("grace", home).contains("other_account"));
+    }
+
+    #[test]
     fn the_fetch_script_uses_the_shared_sign_in_check() {
         assert!(FETCH_SCRIPT.contains(ASKS_FOR_SIGN_IN_SCRIPT));
         assert!(!FETCH_SCRIPT.contains("__ASKS_FOR_SIGN_IN__"));
@@ -1609,6 +1665,33 @@ mod tests {
         assert_eq!(tenant_of(&home), Value::Null);
         assert_eq!(tenant_of(&guest), json!("aaaa-guest"));
         assert_eq!(home.tenant(), None);
+    }
+
+    #[tokio::test]
+    async fn clones_share_extensions_and_another_tenant_has_its_own() {
+        let home =
+            Session::with_transport(Arc::new(HoldRecorder::default()), SessionConfig::default())
+                .await
+                .unwrap();
+        home.extension::<StdMutex<Vec<u8>>>()
+            .lock()
+            .unwrap()
+            .push(1);
+        let shared = [home.clone(), home.with_independent_page_queue()];
+        for session in &shared {
+            assert_eq!(
+                *session.extension::<StdMutex<Vec<u8>>>().lock().unwrap(),
+                [1]
+            );
+        }
+        let guest = home.in_tenant("AAAA-Guest");
+        assert!(
+            guest
+                .extension::<StdMutex<Vec<u8>>>()
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     fn forced_in(expression: &str) -> bool {

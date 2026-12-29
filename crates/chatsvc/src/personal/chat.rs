@@ -11,7 +11,7 @@ use super::hosts::{
 use super::protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
 use crate::chat_listing::ConversationPage;
 use crate::error::{Error, Result as ChatResult};
-use crate::messages::{ConversationRef, MessageTransport, Messages, ensure_success};
+use crate::messages::{ConversationRef, EditChanges, MessageTransport, Messages, ensure_success};
 use crate::pins::{Folders, parse_folders};
 
 /// Read-only / write / realtime stages from the personal Teams plan.
@@ -249,13 +249,14 @@ pub async fn edit_html_with_quotes<T: MessageTransport>(
 ) -> ChatResult<()> {
     PersonalProtocol::new().ensure_researched(PersonalOperation::EditMessage)?;
     messages
-        .edit_message_with_mentions(
+        .edit_message_with(
             &ConversationRef::chat(conversation_id),
             message_id,
             html,
-            None,
-            None,
-            qtd_msgs,
+            &EditChanges {
+                qtd_msgs,
+                ..EditChanges::default()
+            },
         )
         .await
 }

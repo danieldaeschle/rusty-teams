@@ -435,6 +435,7 @@ fn record_with(body_html: &str, attachments_json: &str) -> MessageRecord {
         mentions_json: "[]".to_owned(),
         call_event_json: None,
         importance: Default::default(),
+        shared_in_main: false,
     }
 }
 

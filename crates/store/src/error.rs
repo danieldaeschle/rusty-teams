@@ -19,6 +19,8 @@ pub enum Error {
     GoogleCredentials,
     #[error("database lock poisoned")]
     Poisoned,
+    #[error("cannot lock the file upload queue")]
+    UploadLock,
 }
 
 impl Error {

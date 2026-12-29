@@ -128,7 +128,7 @@ fn printed_rows(event: &CalendarEvent, organizer: &str) -> Vec<PrintRow> {
     rows
 }
 
-pub(crate) fn duplicate_copy(event: &CalendarEvent, me: Option<&str>) -> Option<MeetingCopy> {
+pub(crate) fn duplicate_copy(event: &CalendarEvent, me: Option<&str>) -> MeetingCopy {
     let all_day = is_effective_all_day(event, Local);
     let (start, end) = if all_day {
         let (first, after_last) = all_day_dates(event, Local);
@@ -143,10 +143,7 @@ pub(crate) fn duplicate_copy(event: &CalendarEvent, me: Option<&str>) -> Option<
             event.end.with_timezone(&Local).naive_local(),
         )
     };
-    if start.date() != end.date() {
-        return None;
-    }
-    Some(MeetingCopy {
+    MeetingCopy {
         title: event.subject.clone(),
         people: copied_people(&event.attendees, true, me),
         optional_people: copied_people(&event.attendees, false, me),
@@ -159,7 +156,7 @@ pub(crate) fn duplicate_copy(event: &CalendarEvent, me: Option<&str>) -> Option<
             .as_deref()
             .map(chatsvc::reusable_event_text)
             .unwrap_or_default(),
-    })
+    }
 }
 
 pub(crate) fn category_choices(
@@ -275,13 +272,11 @@ impl EventPeek {
             .into_any_element()
     }
 
-    /// The form has only one day, so longer events have no Duplicate.
     fn duplicate_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let event = &self.event;
         if self.state.read(cx).mode.read_only || event.source.is_read_only() {
             return None;
         }
-        duplicate_copy(event, None)?;
         Some(
             Button::new("calendar-peek-duplicate")
                 .ghost()
@@ -291,9 +286,7 @@ impl EventPeek {
                     let state = this.state.clone();
                     let me = state.read(cx).directory.me.as_ref();
                     let me = me.map(|me| me.display_name.as_str());
-                    let Some(copy) = duplicate_copy(&this.event, me) else {
-                        return;
-                    };
+                    let copy = duplicate_copy(&this.event, me);
                     this.close(cx);
                     open_meeting_copy(state, copy, window, cx);
                 }))
@@ -592,7 +585,44 @@ fn reminder_choices(current: Option<EventReminder>) -> Vec<EventReminder> {
 mod tests {
     use chatsvc::{CalendarEvent, EventAttendee, EventReminder, ResponseType};
 
-    use super::{REMINDER_MINUTES, copied_people, printed_rows, reminder_choices};
+    use super::{REMINDER_MINUTES, copied_people, duplicate_copy, printed_rows, reminder_choices};
+
+    #[test]
+    fn a_copy_runs_over_the_same_days() {
+        let at = |day, hour| {
+            let date = chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+            crate::call::utc_of(
+                &chrono::Local,
+                date,
+                chrono::NaiveTime::from_hms_opt(hour, 0, 0).unwrap(),
+            )
+            .unwrap()
+        };
+        let night = CalendarEvent {
+            start: at(14, 22),
+            end: at(15, 1),
+            ..Default::default()
+        };
+        let copy = duplicate_copy(&night, None);
+        assert_eq!(copy.start.to_string(), "2026-12-14 22:00:00");
+        assert_eq!(copy.end.to_string(), "2026-12-15 01:00:00");
+        let midnight = |day| {
+            at(day, 0)
+                .with_timezone(&chrono::Local)
+                .naive_local()
+                .and_utc()
+        };
+        let offsite = CalendarEvent {
+            start: midnight(14),
+            end: midnight(17),
+            all_day: true,
+            ..Default::default()
+        };
+        let copy = duplicate_copy(&offsite, None);
+        assert!(copy.all_day);
+        let days = [copy.start, copy.end].map(|moment| moment.date().to_string());
+        assert_eq!(days, ["2026-12-14", "2026-12-16"]);
+    }
 
     #[test]
     fn a_copy_invites_everyone_but_the_user() {

@@ -60,7 +60,9 @@ the `Authorization: Bearer <token>` header in the DeepSeek Harness profile the c
 
 In **Settings > MCP and CLI**, choose which chats and channels agents can read. This includes attached files: `get_file` saves one in the app's data folder (`agent-files`) and removes it after a week. Turn on **Write messages and reactions** to let agents propose changes. Agents can edit or delete only your own messages and remove only your own reactions.
 
-**Review before sending** is on by default. Review drafts above the composer and accept or discard other changes under the original message. Turning off review lets agents act as you wherever they have write access, except that a message attaching an image or file by local path always waits for your review.
+**Review before sending** is on by default. Review drafts above the composer and accept or discard other changes under the original message. Turning off review lets agents act as you wherever they have write access. Local paths have an extra safeguard described below.
+
+Agents read and write chats of your home organization only. While another organization is shown, its chats have no **Delegate** and no **Let an agent write here**, and an agent's draft in Activity or in a notification opens in your home organization.
 
 You can also skip review for a limited time in one chat. The control you use determines who gets access.
 
@@ -69,4 +71,14 @@ You can also skip review for a limited time in one chat. The control you use det
 | **Send and allow for** on a draft | Only the session or MCP connection that proposed the draft can skip review. The timer starts immediately, even if the draft fails to send. |
 | **Let an agent write here** in the chat menu | All connected agents can read and write in this chat, even if you left it out of your selection in Settings. This starts the MCP server if it was off. |
 
-Both options let agents send messages, edit or delete your messages, and add or remove your reactions without review, except messages that attach an image or file by local path. Your usual settings apply again when time runs out or you select **Stop** in the chat.
+Both options let agents send messages, edit or delete your messages, and add or remove your reactions without review. The same safeguard applies to local paths. Your usual settings apply again when time runs out or you select **Stop** in the chat.
+
+### Sending local attachments without review
+
+By default, a local path in `write_message` or `teams message send` requires a click. To automate reports, turn on **Send files and images from allowed folders without review** under **Settings > MCP and CLI** and select **Add folder**. Choose a dedicated output folder. A misled agent could send private files, and anyone who can write there can change what gets sent.
+
+- The folder list applies to all writers on this account and device. It grants no chat access. The writer must already be able to send without review in that conversation. A temporary window with local access switched off does not enable automatic path attachments.
+- An empty list allows nothing. Every local attachment must resolve inside a selected folder or its subfolders. Hidden names, parent traversal, files with multiple hard links, keychains and common private key files still require review. If one attachment needs review, the whole message waits.
+- The app snapshots the bytes when the request arrives. Limits are unchanged (four files and four images, 4 MiB per image, 16 MiB total). Removing a folder or ending the write window can stop a pending upload. It cannot recall a queued message.
+- A file can be visible in cloud storage before its message is queued. After an interruption, the app retries cleanup of recorded, unchanged uploads on the next full sync. If the upload was never recorded, a cloud copy can remain.
+- The same settings page shows up to five confirmed automatic sends by path from the current app session, with the local paths and the writer’s session or connection ID. These details stay on this device.

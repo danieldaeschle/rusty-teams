@@ -235,3 +235,6 @@ jobs:
 
       - name: Loaded org tests
         run: cargo test -p app loaded_orgs
+
+      - name: Recording test
+        run: cargo test -p calling --test mac_capture_buffer

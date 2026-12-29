@@ -523,6 +523,45 @@ fn go_live(
     }
 }
 
+/// A call that began without a microphone gets one as soon as it is plugged in. It stays muted
+/// until the user unmutes: nobody expects to be heard at that moment.
+pub(super) async fn take_up_new_microphone(
+    s: &mut DriveState,
+    live: &mut Live,
+    control: &CallControl,
+    timeline: &Timeline,
+) {
+    let on_hold = s.local_hold || s.switch_held || s.hold_asked();
+    // The shared computer sound has the sender's track; this comes back once it has ended.
+    if s.audio_disabled || on_hold || s.software_audio.is_some() || s.device_lists.inputs.is_empty()
+    {
+        return;
+    }
+    let Some(audio) =
+        (live.audio.as_ref()).and_then(|audio| audio.with_new_microphone(s.mic_settings))
+    else {
+        return;
+    };
+    s.muted = apply_mute(MuteCommand::Mute, s.muted, &audio, None, &s.remote, control);
+    if let Err(error) = swap_audio_track(&s.current.peer, &audio.track) {
+        timeline.record("new microphone not used", error.to_string());
+        audio.stop().await;
+        return;
+    }
+    s.track = audio.track.clone();
+    if let Some(silent) = live.audio.replace(audio) {
+        silent.stop().await;
+    }
+    s.applied_input = devices::applied_device(
+        &s.device_lists.inputs,
+        &devices::present_or_default(&s.device_lists.inputs, &s.input),
+        devices::system_default_id(Flow::Capture).as_deref(),
+    );
+    s.mic = MicStart::released();
+    timeline.record("new microphone", "taken up, muted");
+    control.send(CallUpdate::ListenOnly(false));
+}
+
 /// Some Windows drivers refuse the format WebRTC asks for (#558). Our own capture lets Windows
 /// convert, so it can still work, with our own echo cancellation.
 fn record_without_webrtc(

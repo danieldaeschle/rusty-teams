@@ -548,7 +548,11 @@ impl BrowserHost {
 
     /// The work or personal Teams Free browser, with account- and context-scoped profile names.
     /// Personal opens `teams.live.com` and never parks: it has no MSAL cache to check (ADR 0031).
-    pub fn start(&self, store: Arc<store::Store>) -> Arc<dyn session::Transport> {
+    pub fn start(
+        &self,
+        store: Arc<store::Store>,
+        cached_user: session::ExpectedUser,
+    ) -> Arc<dyn session::Transport> {
         let (account, context) = (&self.0.account, self.0.context);
         let personal = context == TeamsContext::Personal;
         let candidates = account.port_candidates(browser::DEFAULT_PORT);
@@ -568,7 +572,7 @@ impl BrowserHost {
                 return Arc::new(browser::PipeTransport::without_browser());
             }
         };
-        let endpoint = &endpoint(browser.config().port);
+        let endpoint = &endpoint(browser.config().port());
         let expected_personal_account = if personal {
             AccountContext::path(&self.0.account)
                 .map(|path| AccountContext::load(&path).personal_account)
@@ -712,7 +716,7 @@ impl BrowserHost {
                     browser::BrowserEvent::Started | browser::BrowserEvent::Restarted => {
                         if supervisor_browser.port_taken().await {
                             let error =
-                                browser::BrowserError::PortTaken(supervisor_browser.config().port);
+                                browser::BrowserError::PortTaken(supervisor_browser.config().port());
                             log::warn!("{error}: not using it");
                             host.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
                             continue;
@@ -747,6 +751,7 @@ impl BrowserHost {
             headless_notify,
             park,
             expected_personal_account,
+            (!personal).then_some(cached_user),
         ))
     }
 
@@ -1509,6 +1514,7 @@ struct LinuxTransport {
     headless_notify: Arc<Notify>,
     park: Arc<ParkClock>,
     expected_personal_account: Option<String>,
+    expected_user: Option<session::ExpectedUser>,
 }
 
 impl LinuxTransport {
@@ -1519,6 +1525,7 @@ impl LinuxTransport {
         headless_notify: Arc<Notify>,
         park: Arc<ParkClock>,
         expected_personal_account: Option<String>,
+        expected_user: Option<session::ExpectedUser>,
     ) -> Self {
         LinuxTransport {
             inner: browser::session_transport(&browser, endpoint),
@@ -1527,6 +1534,7 @@ impl LinuxTransport {
             headless_notify,
             park,
             expected_personal_account,
+            expected_user,
         }
     }
 
@@ -1554,7 +1562,7 @@ impl LinuxTransport {
         if !self.browser.port_taken().await {
             return Ok(());
         }
-        let port = self.browser.config().port;
+        let port = self.browser.config().port();
         Err(session::Error::NoBrowser {
             endpoint: format!("127.0.0.1:{port}"),
             reason: browser::BrowserError::PortTaken(port).to_string(),
@@ -1569,13 +1577,17 @@ impl LinuxTransport {
             .wake_from_sleep(parked)
             .await
             .map_err(|error| session::Error::NoBrowser {
-                endpoint: format!("127.0.0.1:{}", self.browser.config().port),
+                endpoint: format!("127.0.0.1:{}", self.browser.config().port()),
                 reason: error.to_string(),
             })
     }
 }
 
 impl session::Transport for LinuxTransport {
+    fn expected_user(&self) -> Option<String> {
+        self.expected_user.as_ref().and_then(|user| user())
+    }
+
     fn supports_cdp(&self) -> bool {
         self.inner.supports_cdp()
     }
@@ -1598,7 +1610,7 @@ impl session::Transport for LinuxTransport {
                     return Ok(());
                 }
                 return Err(session::Error::NoBrowser {
-                    endpoint: format!("127.0.0.1:{}", self.browser.config().port),
+                    endpoint: format!("127.0.0.1:{}", self.browser.config().port()),
                     reason: "the sleeping browser profile is missing".into(),
                 });
             }

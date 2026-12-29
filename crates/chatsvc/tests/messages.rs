@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use chatsvc::messages::{ConversationRef, Messages};
+use chatsvc::messages::{ConversationRef, EditChanges, Messages};
 use chatsvc::{Error, Result};
 use serde_json::Value;
 use session::{ApiResponse, Method, Request};
@@ -91,13 +91,16 @@ async fn messages_edit_put_includes_the_quoted_messages_alongside_mentions_and_s
     let mock = Mock::new(&[200, 200]);
     let quoted = r#"[{"messageId":"42","sender":"8:orgid:ada","time":42}]"#;
     messages(&mock)
-        .edit_message_with_mentions(
+        .edit_message_with(
             &ConversationRef::chat("19:a"),
             "m1",
             "answer",
-            Some("[]"),
-            Some("Plan"),
-            Some(quoted),
+            &EditChanges {
+                mentions: Some("[]"),
+                subject: Some("Plan"),
+                qtd_msgs: Some(quoted),
+                ..EditChanges::default()
+            },
         )
         .await
         .unwrap();
@@ -228,7 +231,15 @@ async fn an_edit_keeps_the_mentions_that_are_still_in_the_text() {
     let new = "[{\"itemid\":0,\"mri\":\"8:orgid:ada\"}]";
     for mentions in [None, Some(new)] {
         messages(&mock)
-            .edit_message_with_mentions(&chat, "m1", html, mentions, None, None)
+            .edit_message_with(
+                &chat,
+                "m1",
+                html,
+                &EditChanges {
+                    mentions,
+                    ..EditChanges::default()
+                },
+            )
             .await
             .unwrap();
     }
@@ -237,6 +248,45 @@ async fn an_edit_keeps_the_mentions_that_are_still_in_the_text() {
     };
     assert_eq!(sent(1), "[{\"itemid\":0}]");
     assert_eq!(sent(3), new);
+}
+
+#[tokio::test]
+async fn an_edit_adds_files_to_those_the_message_has() {
+    let new_files = [serde_json::json!({"itemid": "f2"})];
+    for (before, after) in [
+        (
+            Value::from(r#"[{"itemid":"f1"}]"#),
+            r#"[{"itemid":"f1"},{"itemid":"f2"}]"#,
+        ),
+        (Value::Null, r#"[{"itemid":"f2"}]"#),
+    ] {
+        let mut mock = Mock::new(&[200, 200]);
+        mock.message = serde_json::json!({"properties": {"importance": "high", "files": before}});
+        let changes = EditChanges {
+            importance: Some(""),
+            new_files: &new_files,
+            ..EditChanges::default()
+        };
+        messages(&mock)
+            .edit_message_with(&ConversationRef::chat("19:a"), "m1", "x", &changes)
+            .await
+            .unwrap();
+        let properties = mock.requests()[1].body.as_ref().unwrap()["properties"].clone();
+        assert_eq!(properties["files"], after);
+        assert_eq!(properties["importance"], "");
+    }
+}
+
+#[tokio::test]
+async fn an_edited_reply_stays_in_the_chat_it_was_shared_to() {
+    let mut mock = Mock::new(&[200, 200]);
+    mock.message = serde_json::json!({"properties": {"isSharedInMain": true}});
+    messages(&mock)
+        .edit_message(&ConversationRef::chat("19:a"), "m1", "x")
+        .await
+        .unwrap();
+    let body = mock.requests()[1].body.clone().unwrap();
+    assert_eq!(body["properties"]["isSharedInMain"], true);
 }
 
 #[tokio::test]

@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Once;
 
@@ -7,9 +7,10 @@ use session::trusted_url::{MICROSOFT_HOSTS, is_trusted_https_url};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    ContainsFullScreenElementChangedEventHandler, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, NavigationCompletedEventHandler,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
+    AcceleratorKeyPressedEventHandler, ContainsFullScreenElementChangedEventHandler,
+    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler,
     take_pwstr,
 };
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -26,7 +27,7 @@ use windows::core::{BOOL, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, w};
 use crate::embed::{EmbedEvent, EmbedSpec};
 use crate::geometry::{EmbedBounds, local_cutouts};
 use crate::host::environment_options;
-use crate::host_dialog::block_app_launch;
+use crate::host_dialog::{VIRTUAL_KEY_ESCAPE, block_app_launch, serve_page};
 
 const CONTAINER_CLASS: PCWSTR = w!("RustyTeamsEmbedContainer");
 const OWNER_SUBCLASS_ID: usize = 0x5254_4542;
@@ -34,6 +35,23 @@ static REGISTER_CONTAINER_CLASS: Once = Once::new();
 
 thread_local! {
     static OPEN_EMBEDS: RefCell<Vec<Weak<RefCell<EmbedState>>>> = const { RefCell::new(Vec::new()) };
+    static HOSTS: RefCell<Vec<EmbedHost>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The host of every page in the main window that signs in with this profile. Folder and option are
+/// those of the account's sign-in host: WebView2 allows one environment per folder.
+pub fn embed_host(user_data_folder: &Path, os_sso: bool) -> EmbedHost {
+    HOSTS.with_borrow_mut(|hosts| {
+        let known = hosts
+            .iter()
+            .find(|host| host.inner.user_data_folder == user_data_folder);
+        if let Some(host) = known {
+            return host.clone();
+        }
+        let host = EmbedHost::new(user_data_folder.to_owned(), os_sso);
+        hosts.push(host.clone());
+        host
+    })
 }
 
 enum Environment {
@@ -171,8 +189,39 @@ impl MainEmbed {
         }
     }
 
+    /// Posts `json` to the served page (`page_html`); a no-op before the page exists.
+    pub fn post(&self, json: String) {
+        let webview = self
+            .state
+            .borrow()
+            .view
+            .as_ref()
+            .map(|view| view.webview.clone());
+        if let Some(webview) = webview {
+            unsafe {
+                let _ = webview.PostWebMessageAsJson(&HSTRING::from(json));
+            }
+        }
+    }
+
+    /// Gives the page the keyboard, as a dialog has it when it opens.
+    pub fn focus(&self) {
+        let controller = self
+            .state
+            .borrow()
+            .view
+            .as_ref()
+            .map(|view| view.controller.clone());
+        if let Some(controller) = controller {
+            unsafe {
+                let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            }
+        }
+    }
+
+    /// Removes the page; the events end with `Closed`.
     pub fn close(&self) {
-        teardown(&self.state);
+        fail(&self.state);
     }
 }
 
@@ -213,12 +262,13 @@ fn environment_ready(host: &Rc<HostInner>, environment: Option<ICoreWebView2Envi
 fn create_controller(environment: &ICoreWebView2Environment, embed: &SharedEmbed) {
     let container = embed.borrow().container;
     let target = embed.clone();
+    let creator = environment.clone();
     let handler =
         CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |code, controller| {
             let attached = code
                 .and_then(|()| controller.ok_or_else(|| windows::core::Error::from(HRESULT(-1))))
                 .and_then(|controller| {
-                    attach(&target, controller.clone()).inspect_err(|_| unsafe {
+                    attach(&target, &creator, controller.clone()).inspect_err(|_| unsafe {
                         let _ = controller.Close();
                     })
                 });
@@ -232,7 +282,11 @@ fn create_controller(environment: &ICoreWebView2Environment, embed: &SharedEmbed
     }
 }
 
-fn attach(embed: &SharedEmbed, controller: ICoreWebView2Controller) -> windows::core::Result<()> {
+fn attach(
+    embed: &SharedEmbed,
+    environment: &ICoreWebView2Environment,
+    controller: ICoreWebView2Controller,
+) -> windows::core::Result<()> {
     let (spec, events, closed) = {
         let state = embed.borrow();
         (state.spec.clone(), state.events.clone(), state.closed)
@@ -255,6 +309,11 @@ fn attach(embed: &SharedEmbed, controller: ICoreWebView2Controller) -> windows::
     }
     keep_on_microsoft_hosts(&webview)?;
     block_app_launch(&webview)?;
+    if let Some(html) = &spec.page_html {
+        serve_page(&webview, environment, &spec.url, html)?;
+        forward_page_messages(&webview, spec.url.clone(), events.clone())?;
+        report_escape(&controller, events.clone())?;
+    }
     watch_source(&webview, events.clone())?;
     watch_loaded(&webview, events.clone())?;
     forward_new_windows(&webview, events)?;
@@ -564,4 +623,53 @@ fn forward_new_windows(
     }));
     let mut token = 0;
     unsafe { webview.add_NewWindowRequested(&handler, &mut token) }
+}
+
+/// Messages from the served page only: a page it frames talks to it, never to the app.
+fn forward_page_messages(
+    webview: &ICoreWebView2,
+    page_url: String,
+    events: UnboundedSender<EmbedEvent>,
+) -> windows::core::Result<()> {
+    let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, arguments| {
+        let Some(arguments) = arguments else {
+            return Ok(());
+        };
+        let mut source = PWSTR::null();
+        unsafe { arguments.Source(&mut source) }?;
+        if take_pwstr(source) != page_url {
+            return Ok(());
+        }
+        let mut message = PWSTR::null();
+        if unsafe { arguments.TryGetWebMessageAsString(&mut message) }.is_ok() {
+            let _ = events.send(EmbedEvent::Message(take_pwstr(message)));
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    unsafe { webview.add_WebMessageReceived(&handler, &mut token) }
+}
+
+fn report_escape(
+    controller: &ICoreWebView2Controller,
+    events: UnboundedSender<EmbedEvent>,
+) -> windows::core::Result<()> {
+    let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, arguments| {
+        let Some(arguments) = arguments else {
+            return Ok(());
+        };
+        let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+        let mut key = 0;
+        unsafe {
+            arguments.KeyEventKind(&mut kind)?;
+            arguments.VirtualKey(&mut key)?;
+        }
+        if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && key == VIRTUAL_KEY_ESCAPE {
+            unsafe { arguments.SetHandled(true) }?;
+            let _ = events.send(EmbedEvent::Escape);
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    unsafe { controller.add_AcceleratorKeyPressed(&handler, &mut token) }
 }

@@ -12,7 +12,9 @@ use store::Store;
 use store::account::Account;
 
 use crate::account_session::{self, SessionEvents};
-use crate::app_state::{AppEvent, AppHandle, AppState, Mode, selection_for_or_store};
+use crate::app_state::{
+    AppEvent, AppHandle, AppState, Mode, WebViewProfile, selection_for_or_store,
+};
 use crate::backend::OpenOrg;
 use crate::org_actions::OrgRequest;
 use crate::views::shell::{AppShell, OpenTarget, Startup};
@@ -28,6 +30,7 @@ pub struct GuestSetup {
     pub browser: Option<crate::linux_browser::BrowserHost>,
     #[cfg(windows)]
     pub task_dialog_host: Option<Arc<webview::WebViewTransport>>,
+    pub web_pages: Option<WebViewProfile>,
 }
 
 impl GuestSetup {
@@ -58,10 +61,10 @@ impl GuestSetup {
                 None => account_session::data_path(&self.account, &file),
             };
             if restarted {
-                account_session::open_store_after_restart(&path)?
+                account_session::open_store_after_restart(&path, &self.account)?
             } else {
                 // The window waits for it.
-                Store::open(&path)?
+                Store::open_in_account(&path, &self.account)?
             }
         };
         store.take_app_settings_from(home_store);
@@ -89,6 +92,7 @@ impl GuestSetup {
                     .map(crate::webview_sign_in::WebViewSignIn::control);
                 state.task_dialog_host = self.task_dialog_host.clone();
             }
+            state.web_pages = self.web_pages.clone();
             state
         }))
     }
@@ -199,10 +203,9 @@ impl LoadedOrgs {
         cx: &mut Context<Self>,
     ) {
         match event {
-            AppEvent::Org(OrgRequest::Show {
-                org,
-                open_conversation,
-            }) => self.show(org, open_conversation.clone(), false, cx),
+            AppEvent::Org(OrgRequest::Show { org, open }) => {
+                self.show(org, open.clone(), false, cx)
+            }
             AppEvent::Org(OrgRequest::Open(target)) => self.open(target, cx),
             AppEvent::Org(OrgRequest::Refused(tenant_id)) => self.leave_refused(tenant_id, cx),
             AppEvent::Org(OrgRequest::Gone(tenant_id)) => self.leave_gone(tenant_id, cx),
@@ -234,7 +237,7 @@ impl LoadedOrgs {
     fn show(
         &mut self,
         org: &Org,
-        open_conversation: Option<String>,
+        open: Option<OpenTarget>,
         restarted: bool,
         cx: &mut Context<Self>,
     ) {
@@ -261,8 +264,8 @@ impl LoadedOrgs {
         };
         // A chat of a guest org that is no longer listed (a notification from before) is not
         // looked up in the home org.
-        let open_conversation = open_conversation.filter(|_| !org.guest || target != self.home);
-        self.show_state(target, open_conversation.map(OpenTarget::Conversation), cx);
+        let open = open.filter(|_| !org.guest || target != self.home);
+        self.show_state(target, open, cx);
     }
 
     /// A target no loaded org knows waits in the shown one.
@@ -297,6 +300,9 @@ impl LoadedOrgs {
             let previous = std::mem::replace(&mut self.shown, target.clone());
             previous.update(cx, |state, cx| {
                 state.set_shown(false, cx);
+                state.close_document(cx);
+                // The dialog's page is drawn over the window, so it may not outlive its org there.
+                state.close_url_dialog(cx);
                 cx.notify();
             });
             target.update(cx, |state, cx| {
@@ -473,6 +479,7 @@ impl LoadedOrgs {
         }
         cx.emit(LoadedOrgsEvent::Closed(guest.state.clone()));
         crate::views::shell::forget_org_parts(&guest.state, cx);
+        crate::views::chat_pop_out::close_windows_of(&guest.state, cx);
         for state in self.states() {
             state.update(cx, |state, _| {
                 state.org_unread.remove(tenant_id);
@@ -652,7 +659,10 @@ impl MainRoot {
     /// A chat asked for in an org the user left must not open there unseen.
     fn drop_open_requests_behind(&self, cx: &mut Context<Self>) {
         for (_, shell) in self.shells.iter().filter(|(_, shell)| *shell != self.shown) {
-            shell.update(cx, |shell, _| shell.drop_open_request());
+            shell.update(cx, |shell, _| {
+                shell.drop_open_request();
+                shell.drop_message_to_open();
+            });
         }
     }
 
@@ -730,6 +740,7 @@ mod tests {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages: None,
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -777,7 +788,7 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(orgs.read(cx).states(), vec![home.clone()]);
             assert!(home.read(cx).org_needs_sign_in(&guest));
-            home.update(cx, |state, cx| state.switch_org(&guest, None, cx));
+            home.update(cx, |state, cx| state.switch_org(&guest, cx));
         });
         cx.run_until_parked();
         cx.update(|cx| {
@@ -814,6 +825,7 @@ mod tests {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages: None,
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -879,6 +891,7 @@ mod tests {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages: None,
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -952,6 +965,7 @@ mod tests {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages: None,
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -1039,6 +1053,7 @@ mod tests {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages: None,
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();
@@ -1049,7 +1064,7 @@ mod tests {
             assert!(notice.text.contains("Fabrikam"), "{}", notice.text);
             home.update(cx, |state, cx| {
                 state.dismiss_notice(cx);
-                state.switch_org(&guest, None, cx);
+                state.switch_org(&guest, cx);
             });
         });
         cx.run_until_parked();

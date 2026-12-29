@@ -6,13 +6,19 @@ use rusqlite::{OptionalExtension, Row, TransactionBehavior, params, params_from_
 use crate::error::Result;
 use crate::models::{
     MessageImportance, MessageRecord, RecentScope, SavedRecording, SyncState, UNKNOWN_USER_NAME,
+    resolved_name,
 };
 use crate::search::index_message;
+use crate::shared_replies::MARK_SHARED_REPLY;
 use crate::store::Store;
 use crate::sync_state::{read_sync_state, write_sync_state};
 use crate::text::plain_text;
 use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_millis};
 
+/// As in the index `messages_by_unnamed_sender`. Bots get their name from the bot lookup.
+const UNNAMED_SENDER: &str = "sender_id IS NOT NULL AND sender_application_id IS NULL
+    AND call_event_json IS NULL
+    AND (sender_name IS NULL OR sender_name = '' OR substr(sender_name, 1, 6) = 'orgid:')";
 const MESSAGE_COLUMNS: &str = "conversation_id, message_id, reply_to_id, sender_id, sender_name, created_at, \
      edited_at, deleted, body_html, attachments_json, reactions_json, mentions_json, sender_application_id, links_json, subject, call_event_json, importance";
 
@@ -159,6 +165,46 @@ impl Store {
         Ok(changes)
     }
 
+    /// People who wrote in the conversation and whose messages carry no name.
+    pub fn unnamed_senders(&self, conversation_id: &str) -> Result<Vec<String>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT DISTINCT sender_id FROM messages WHERE conversation_id = ?1 AND {UNNAMED_SENDER}"
+        ))?;
+        let user_ids = statement.query_map([conversation_id], |row| row.get(0))?;
+        Ok(user_ids.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Writes the names of [`Store::unnamed_senders`]. Returns whether a message changed.
+    pub fn name_senders(
+        &self,
+        conversation_id: &str,
+        names: &HashMap<String, String>,
+    ) -> Result<bool> {
+        if names.is_empty() {
+            return Ok(false);
+        }
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut changed = false;
+        for (user_id, name) in names {
+            let named: Vec<MessageRecord> = transaction
+                .prepare_cached(&format!(
+                    "UPDATE messages INDEXED BY messages_by_sender_time SET sender_name = ?3
+                     WHERE conversation_id = ?1 AND sender_id = ?2 AND {UNNAMED_SENDER}
+                     RETURNING {MESSAGE_COLUMNS}"
+                ))?
+                .query_map(params![conversation_id, user_id, name], message_from_row)?
+                .collect::<rusqlite::Result<_>>()?;
+            for record in named.iter().filter(|record| !record.deleted) {
+                index_message(&transaction, record, &plain_text(&record.body_html))?;
+            }
+            changed |= !named.is_empty();
+        }
+        transaction.commit()?;
+        Ok(changed)
+    }
+
     pub fn clear_message_subject(&self, conversation_id: &str, message_id: &str) -> Result<()> {
         self.lock()?.execute(
             "UPDATE messages SET subject = NULL WHERE conversation_id = ?1 AND message_id = ?2",
@@ -243,25 +289,7 @@ impl Store {
         parameters: impl rusqlite::Params,
     ) -> Result<Vec<SavedRecording>> {
         let connection = self.read()?;
-        let mut statement = connection.prepare_cached(&format!(
-            "SELECT message_id, created_at, json_extract(call_event_json, '$.recording.url'),
-                    json_extract(call_event_json, '$.recording.name'),
-                    json_extract(call_event_json, '$.duration_seconds'),
-                    (SELECT MAX(began.created_at) FROM messages began
-                     WHERE began.conversation_id = ready.conversation_id
-                       AND began.created_at <= ready.created_at
-                       AND began.call_event_json IS NOT NULL
-                       AND json_valid(began.call_event_json)
-                       AND json_extract(began.call_event_json, '$.phase') = 'RecordingStarted'
-                       AND json_extract(began.call_event_json, '$.call_id')
-                           = json_extract(ready.call_event_json, '$.call_id'))
-             FROM messages ready
-             WHERE conversation_id = ?1 AND deleted = 0 AND {filter}
-               AND call_event_json IS NOT NULL AND json_valid(call_event_json)
-               AND json_extract(call_event_json, '$.phase') = 'RecordingSaved'
-               AND json_extract(call_event_json, '$.recording.url') IS NOT NULL
-             ORDER BY created_at DESC, message_id DESC"
-        ))?;
+        let mut statement = connection.prepare_cached(&saved_recordings_sql(filter))?;
         let recordings = statement
             .query_map(parameters, |row| {
                 Ok(SavedRecording {
@@ -460,6 +488,21 @@ impl Store {
         let newest = connection
             .prepare_cached("SELECT MAX(created_at) FROM messages WHERE conversation_id = ?1")?
             .query_row([conversation_id], |row| row.get(0))?;
+        Ok(optional_from_millis(newest))
+    }
+
+    pub fn newest_message_at_from(
+        &self,
+        conversation_id: &str,
+        user_id: &str,
+    ) -> Result<Option<DateTime<Utc>>> {
+        let connection = self.read()?;
+        let newest = connection
+            .prepare_cached(
+                "SELECT MAX(created_at) FROM messages
+                 WHERE conversation_id = ?1 AND sender_id = ?2 AND call_event_json IS NULL",
+            )?
+            .query_row([conversation_id, user_id], |row| row.get(0))?;
         Ok(optional_from_millis(newest))
     }
 
@@ -669,7 +712,7 @@ impl Store {
                 SELECT sender_id, sender_name, mentions_json FROM messages
                 WHERE conversation_id = ?1 ORDER BY created_at DESC, message_id DESC LIMIT ?2)
              SELECT DISTINCT sender_id, sender_name FROM recent
-             WHERE sender_id IS NOT NULL AND sender_name IS NOT NULL
+             WHERE sender_id IS NOT NULL AND sender_name IS NOT NULL AND sender_name NOT LIKE 'orgid:%'
              UNION
              SELECT DISTINCT json_extract(mention.value, '$.user_id'), json_extract(mention.value, '$.name')
              FROM recent, json_each(CASE WHEN json_valid(mentions_json) THEN mentions_json ELSE '[]' END) AS mention
@@ -692,9 +735,11 @@ impl Store {
         let mut statement = connection.prepare_cached(
             "SELECT value, COALESCE(
                  (SELECT display_name FROM chat_members
-                  WHERE user_id = value AND display_name NOT IN ('', '?', ?2) LIMIT 1),
+                  WHERE user_id = value AND display_name NOT IN ('', '?', ?2)
+                    AND display_name NOT LIKE 'orgid:%' LIMIT 1),
                  (SELECT sender_name FROM messages
                   WHERE sender_id = value AND sender_name NOT IN ('', '?', ?2)
+                    AND sender_name NOT LIKE 'orgid:%'
                   ORDER BY created_at DESC LIMIT 1))
              FROM json_each(?1)",
         )?;
@@ -761,7 +806,7 @@ fn upsert_messages_in_tx<'a>(
     kept: &mut HashSet<String>,
 ) -> Result<()> {
     let mut stored_row = transaction.prepare_cached(
-        "SELECT deleted, edited_at, sender_name, body_html FROM messages
+        "SELECT deleted, edited_at, sender_name, body_html, sender_id FROM messages
          WHERE conversation_id = ?1 AND message_id = ?2",
     )?;
     let mut upsert = transaction.prepare_cached(&format!(
@@ -796,21 +841,61 @@ fn upsert_messages_in_tx<'a>(
             OR (excluded.links_json NOT IN ('', '[]') AND messages.links_json IS NOT excluded.links_json)
          RETURNING {MESSAGE_COLUMNS}"
     ))?;
+    let mut mark_shared = transaction.prepare_cached(MARK_SHARED_REPLY)?;
+    let mut current = transaction.prepare_cached(&format!(
+        "SELECT {MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ?1 AND message_id = ?2"
+    ))?;
     for (message, body) in messages.iter().zip(plain_bodies) {
+        let mut stored_sender_id: Option<String> = None;
         let stored: Option<(bool, Option<i64>, Option<String>, String)> = stored_row
             .query_row(
                 params![message.conversation_id, message.message_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| {
+                    stored_sender_id = row.get(4)?;
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                },
             )
             .optional()?;
+        // Also from an older version: the mark is only ever added.
+        let newly_shared = message.shared_in_main
+            && message.reply_to_id.is_some()
+            && mark_shared.execute(params![message.conversation_id, message.message_id])? > 0;
+        let key = (
+            message.conversation_id.as_str(),
+            message.message_id.as_str(),
+        );
         if keep_newer
             && stored
                 .as_ref()
                 .is_some_and(|(deleted, edited_at, _, _)| newer_than(*deleted, *edited_at, message))
         {
             kept.insert(message.message_id.clone());
+            if newly_shared {
+                let record = current.query_row(
+                    params![message.conversation_id, message.message_id],
+                    message_from_row,
+                )?;
+                written.entry(key).or_insert((false, record));
+            }
             continue;
         }
+        // The service sent no name again: keep the one that was looked up.
+        let looked_up = stored
+            .as_ref()
+            .filter(|_| {
+                message
+                    .sender_name
+                    .as_deref()
+                    .unwrap_or_default()
+                    .is_empty()
+                    && message.sender_id == stored_sender_id
+            })
+            .and_then(|(_, _, sender_name, _)| resolved_name(sender_name.clone()));
+        let named = looked_up.map(|name| MessageRecord {
+            sender_name: Some(name),
+            ..message.clone()
+        });
+        let record = named.as_ref().unwrap_or(message);
         let search_unchanged =
             stored
                 .as_ref()
@@ -818,7 +903,7 @@ fn upsert_messages_in_tx<'a>(
                     *deleted == message.deleted
                         && (message.deleted
                             || (sender_name.as_deref().unwrap_or_default()
-                                == message.sender_name.as_deref().unwrap_or_default()
+                                == record.sender_name.as_deref().unwrap_or_default()
                                 && *body_html == message.body_html))
                 });
         let committed = upsert
@@ -828,7 +913,7 @@ fn upsert_messages_in_tx<'a>(
                     message.message_id,
                     message.reply_to_id,
                     message.sender_id,
-                    message.sender_name,
+                    record.sender_name,
                     to_millis(message.created_at),
                     optional_to_millis(message.edited_at),
                     message.deleted,
@@ -845,11 +930,15 @@ fn upsert_messages_in_tx<'a>(
                 message_from_row,
             )
             .optional()?;
-        if let Some(record) = committed {
-            let key = (
-                message.conversation_id.as_str(),
-                message.message_id.as_str(),
-            );
+        let changed = match committed {
+            // The stored row keeps what the listed one lacks, such as its links.
+            None if newly_shared => Some(current.query_row(
+                params![message.conversation_id, message.message_id],
+                message_from_row,
+            )?),
+            committed => committed,
+        };
+        if let Some(record) = changed {
             match written.entry(key) {
                 Entry::Occupied(mut entry) => entry.get_mut().1 = record,
                 Entry::Vacant(entry) => {
@@ -858,7 +947,7 @@ fn upsert_messages_in_tx<'a>(
             }
         }
         if !search_unchanged {
-            index_message(transaction, message, body)?;
+            index_message(transaction, record, body)?;
         }
     }
     Ok(())
@@ -874,7 +963,8 @@ fn message_from_row(row: &Row<'_>) -> rusqlite::Result<MessageRecord> {
         message_id: row.get(1)?,
         reply_to_id: row.get(2)?,
         sender_id: row.get(3)?,
-        sender_name: row.get(4)?,
+        // Rows of earlier versions can hold the id.
+        sender_name: resolved_name(row.get(4)?),
         created_at: from_millis(row.get(5)?),
         edited_at: optional_from_millis(row.get(6)?),
         deleted: row.get(7)?,
@@ -887,7 +977,32 @@ fn message_from_row(row: &Row<'_>) -> rusqlite::Result<MessageRecord> {
         subject: row.get(14)?,
         call_event_json: row.get(15)?,
         importance: MessageImportance::from_stored(row.get::<_, Option<String>>(16)?.as_deref()),
+        shared_in_main: false,
     })
+}
+
+/// The `+` keeps SQLite off the index that is sorted by time but reads every message of the chat:
+/// only the few call events are wanted, and they have an index of their own.
+fn saved_recordings_sql(filter: &str) -> String {
+    format!(
+        "SELECT message_id, created_at, json_extract(call_event_json, '$.recording.url'),
+                json_extract(call_event_json, '$.recording.name'),
+                json_extract(call_event_json, '$.duration_seconds'),
+                (SELECT MAX(began.created_at) FROM messages began
+                 WHERE began.conversation_id = ready.conversation_id
+                   AND began.created_at <= ready.created_at
+                   AND began.call_event_json IS NOT NULL
+                   AND json_valid(began.call_event_json)
+                   AND json_extract(began.call_event_json, '$.phase') = 'RecordingStarted'
+                   AND json_extract(began.call_event_json, '$.call_id')
+                       = json_extract(ready.call_event_json, '$.call_id'))
+         FROM messages ready
+         WHERE conversation_id = ?1 AND deleted = 0 AND {filter}
+           AND call_event_json IS NOT NULL AND json_valid(call_event_json)
+           AND json_extract(call_event_json, '$.phase') = 'RecordingSaved'
+           AND json_extract(call_event_json, '$.recording.url') IS NOT NULL
+         ORDER BY +created_at DESC, message_id DESC"
+    )
 }
 
 #[cfg(test)]
@@ -919,6 +1034,7 @@ mod tests {
             subject: None,
             call_event_json: None,
             importance: MessageImportance::Normal,
+            shared_in_main: false,
         }
     }
 
@@ -948,6 +1064,23 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap()
+    }
+
+    #[test]
+    fn recordings_of_a_chat_are_found_without_reading_its_messages() {
+        let store = Store::open_in_memory().unwrap();
+        let plan = explain_plan(
+            &store,
+            &super::saved_recordings_sql("created_at BETWEEN ?2 AND ?3"),
+        );
+        let searches: Vec<&String> = plan.iter().filter(|s| s.starts_with("SEARCH")).collect();
+        assert_eq!(searches.len(), 2, "{plan:?}");
+        assert!(
+            searches
+                .iter()
+                .all(|s| s.contains("messages_by_call_event")),
+            "{plan:?}"
+        );
     }
 
     #[test]

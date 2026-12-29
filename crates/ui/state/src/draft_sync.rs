@@ -129,6 +129,7 @@ pub fn text_draft(
         files: Vec::new(),
         link_preview: None,
         importance: Default::default(),
+        share_in_main: false,
     };
     Some(DraftRecord {
         conversation_id: conversation_id.to_owned(),
@@ -164,6 +165,7 @@ fn outgoing_of(draft: &ComposeDraft) -> Option<Outgoing> {
         files: Vec::new(),
         link_preview: None,
         importance: record.importance,
+        share_in_main: false,
     })
 }
 

@@ -80,9 +80,24 @@ impl<R: Remote> SyncEngine<R> {
         followed: bool,
     ) -> Result<Option<String>> {
         let my_user_id = self.my_user_id().await?;
-        self.remote
+        let annotation = self
+            .remote
             .set_post_followed(&my_user_id, channel_id, root_id, followed)
-            .await
+            .await?;
+        // The feed may never list an older thread again.
+        let state = if followed {
+            PostFollowState::ExplicitFollow
+        } else {
+            PostFollowState::ExplicitUnfollow
+        };
+        // Teams has the change already: a cache that cannot be written does not undo it.
+        if let Err(error) = self
+            .store
+            .set_thread_follow(channel_id, root_id, state.code())
+        {
+            log::warn!("follow state of a thread not stored: {error}");
+        }
+        Ok(annotation)
     }
 
     pub async fn post_follow_states(
@@ -133,7 +148,7 @@ impl<R: Remote> SyncEngine<R> {
                 })
             }
             Conversation::Channel { team_id } => {
-                let team_thread_id = self.team_thread_id(&team_id)?;
+                let team_thread_id = self.post_thread_id(&team_id)?;
                 let messages = self
                     .remote
                     .channel_pinned_posts(&team_thread_id, conversation_id)
@@ -194,18 +209,21 @@ impl<R: Remote> SyncEngine<R> {
         if is_reply {
             return Err(Error::Unsupported("pinning a channel reply"));
         }
-        let team_thread_id = self.team_thread_id(team_id)?;
+        let team_thread_id = self.post_thread_id(team_id)?;
         self.remote
             .set_post_pinned(&team_thread_id, channel_id, post_id, pinned)
             .await
     }
 
-    /// The Teams service names a team by its thread id, the id of its General channel; the
-    /// store keeps Graph's group id.
-    pub(crate) fn team_thread_id(&self, team_id: &str) -> Result<String> {
-        self.store
-            .team_thread_id(team_id)?
-            .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))
+    /// The Teams service names a team by its thread id, the id of its General channel; the store
+    /// keeps Graph's group id. A team the user is not in has no General channel stored, so the id
+    /// its listing gave counts, for requests about messages only.
+    pub(crate) fn post_thread_id(&self, team_id: &str) -> Result<String> {
+        match self.store.team_thread_id(team_id)? {
+            Some(thread_id) => Ok(thread_id),
+            None => (self.store.listed_team_thread_id(team_id)?)
+                .ok_or_else(|| Error::UnknownConversation(team_id.to_owned())),
+        }
     }
 
     pub async fn message_link(&self, conversation_id: &str, message_id: &str) -> Result<String> {
@@ -227,7 +245,7 @@ impl<R: Remote> SyncEngine<R> {
             .ok_or_else(|| Error::UnknownConversation(conversation_id.to_owned()))?;
         let team = self
             .store
-            .team(&team_id)?
+            .team(&channel.team_id)?
             .ok_or_else(|| Error::UnknownConversation(team_id.clone()))?;
         let record = self
             .store

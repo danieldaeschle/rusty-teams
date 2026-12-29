@@ -298,6 +298,10 @@ impl Composer {
             conversation_id
         };
         if !self.is_in(conversation_id, thread_root.as_deref()) {
+            if let Some((_, _, files)) = &scheduled {
+                let place = stored_draft_key(conversation_id, thread_root.as_deref());
+                self.draft_tray().forget_sent(&place, files);
+            }
             if recovered.is_some_and(|chat| chat.kept_target_draft) {
                 return;
             }
@@ -325,7 +329,7 @@ impl Composer {
         self.tray.clear();
         self.clear_stored_draft(cx);
         self.replies.clear();
-        self.reset_importance();
+        self.reset_delivery();
         self.close_popup();
         if self.preserve_stored_draft.is_some() {
             self.load_stored_draft(window, cx);

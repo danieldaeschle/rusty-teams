@@ -35,6 +35,7 @@ common:
   copy_link: Link kopieren
   open_in: "Öffnen in"
   open_in_app: "In Desktop-App öffnen"
+  open_in_this_app: "In dieser App öffnen"
   open_in_browser: "Im Browser öffnen"
   preview: "Vorschau"
   stop_preview: "Vorschau stoppen"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "Etwas ist schiefgelaufen: %{detail}"
   refused_org_no_sign_in: "%{name} verlangt eine Anmeldung, die Rusty Teams hier noch nicht anzeigen kann, darum ist Ihre Stammorganisation geöffnet"
   refused_org: "Die Anmeldung bei %{name} wurde nicht abgeschlossen, darum ist Ihre Stammorganisation geöffnet. Wechseln Sie erneut zu %{name}, um es noch einmal zu versuchen."
+  personal_status_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Status nicht geändert"
   personal_reaction_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Reaktion nicht gesendet"
   personal_delete_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Nachricht nicht gelöscht"
   personal_reply_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Es können nur einfache Chat-Nachrichten gesendet werden"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "Word-, PowerPoint- und Excel-Dateien immer öffnen in"
     office_detail: "Gilt für dieses Gerät. Über das Menü einer Datei geht es weiterhin auch woanders."
+    this_app: "Diese App"
     desktop_app: "Desktop-App"
     browser: "Browser"
   search:
@@ -100,6 +103,8 @@ settings:
     headset_buttons_detail: "Die Stummtaste eines USB-Headsets schaltet den Anruf stumm. Schalten Sie das aus, wenn Anruf und Headset nicht übereinstimmen"
     noise_suppression: "Rauschunterdrückung"
     noise_suppression_detail: "Entfernt Hintergrundgeräusche aus Ihrem Mikrofon"
+    incoming_noise: "Rauschunterdrückung für eingehende Stimmen"
+    incoming_noise_detail: "Entfernt Hintergrundgeräusche aus den Stimmen, die Sie hören. Musik und geteilter Computerton leiden darunter"
     off_in_music_mode: "Aus, solange der Musikmodus an ist"
     auto_framing: "Automatische Bildausschnitte"
     camera_in_use: "Die Kamera wird vom Anruf verwendet"
@@ -549,6 +554,14 @@ settings:
     app_settings: "App-Einstellungen"
     app_settings_detail: "Der Befehl «teams» kann Einstellungen dieses Geräts lesen und ändern, zum Beispiel Benachrichtigungen, Design, Sprache, Region und Rechtschreibprüfung. Er kann die App auch beenden und Updates installieren. Was hier erlaubt ist, kann er nicht ändern"
     review: "Vor dem Senden prüfen"
+    local_attachments: "Dateien und Bilder aus erlaubten Ordnern ohne Prüfung senden"
+    local_warning: "Ein irregeführter Agent könnte private Dateien in Ihrem Namen senden. Verwenden Sie einen eigenen Ordner. Wer dort schreiben kann, kann den Inhalt ändern."
+    allowed_folders: "Erlaubte Ordner"
+    folder_rules: "Gilt auch für Unterordner. Bei leerer Liste ist die Prüfung immer nötig. Die Prüfung muss ausgeschaltet oder ein Schreibzeitfenster aktiv sein."
+    add_folder: "Ordner hinzufügen"
+    invalid_folder: "Wählen Sie einen zugänglichen Ordner. Versteckte Ordner, vertrauliche Speicherorte und Stammverzeichnisse sind ausgeschlossen."
+    policy_not_saved: "Die Änderungen sind aktiv, konnten aber nicht gespeichert werden. Nach einem Neustart gelten möglicherweise wieder die bisherigen Berechtigungen."
+    recent_sends: "Auf diesem Gerät zuletzt ohne Prüfung gesendet"
     review_off: "Aus: Agenten senden und reagieren sofort in Ihrem Namen"
     review_on: "Karte über dem Eingabefeld, Hinweis unter einer Nachricht. Sie entscheiden"
     running: "Agenten und der Befehl «teams» auf diesem Computer können Rusty Teams erreichen"
@@ -686,7 +699,7 @@ install:
   not_now: Nicht jetzt
   dont_ask: Nicht mehr fragen
   failed: "Installation fehlgeschlagen: %{detail}"
-  removed: Aus dem Anwendungsmenü entfernt
+  removed: "Aus dem Anwendungsmenü und dem Autostart entfernt. Anmeldung und Nachrichten bleiben auf diesem Gerät, bis Sie sich abmelden."
   remove_failed: "Entfernen fehlgeschlagen: %{detail}"
   menu_title: Anwendungsmenü
   installed_detail: "Installiert in %{folder}"
@@ -736,6 +749,7 @@ calls:
     delete_read_only: Besprechungen können im Nur-Lesen-Modus nicht gelöscht werden.
     no_meeting_chat: Dieser Besprechungschat ist nicht verfügbar
     invite_failed: Diese Person konnte nicht hinzugefügt werden
+    merge_failed: "Die Anrufe konnten nicht zusammengeführt werden. Versuchen Sie es erneut."
     no_peer: Dieser Anruf kann nicht erweitert werden
     missed: Anruf verpasst
     not_found: Diese Besprechung wurde nicht gefunden
@@ -843,6 +857,46 @@ calls:
     list_view: "Listenansicht"
     minimize_preview: "Vorschau verkleinern"
     expand_preview: "Vorschau vergrössern"
+  breakout:
+    action_failed: "Das hat nicht geklappt."
+    add: "Raum hinzufügen"
+    announce: "Eine Ankündigung machen"
+    assign_few: "Jedem Raum automatisch %{count} Personen zuweisen"
+    assign_manually: "Personen manuell zu Räumen zuweisen"
+    assign_many: "Jedem Raum automatisch %{count} Personen zuweisen"
+    assign_one: "Jedem Raum automatisch %{count} Person zuweisen"
+    assign_range: "Jedem Raum automatisch %{min} - %{max} Personen zuweisen"
+    choose_own: "Personen können ihren Raum selbst wählen"
+    choose_room: "Raum auswählen"
+    close: "Schliessen"
+    close_all: "Räume schliessen"
+    create: "Räume erstellen"
+    creating: "Wir erstellen Ihre Gruppenräume …"
+    default_name: "Raum %{number}"
+    delete: "Löschen"
+    delete_question: "«%{name}» löschen?"
+    empty: "Dieser Raum ist leer"
+    how_many: "Wie viele Räume benötigen Sie?"
+    intro: "Sehen Sie sich hier Ihre Räume an und richten Sie sie nach Ihren Wünschen ein."
+    is_closed: "Geschlossen"
+    is_open: "Offen"
+    let_return: "Personen können zur Hauptbesprechung zurückkehren"
+    load_failed: "Wir können derzeit keine Informationen zu Gruppenräumen laden."
+    loading: "Informationen zum Gruppenraum werden geladen"
+    move_people: "Personen automatisch in Räume verschieben"
+    open: "Öffnen"
+    open_all: "Räume öffnen"
+    remove_all: "Räume entfernen"
+    remove_detail: "Dadurch werden alle vorhandenen Räume gelöscht."
+    remove_question: "Räume entfernen?"
+    rename: "Umbenennen"
+    settings: "Einstellungen für die Räume"
+    shuffle: "Mischen"
+    time_limit: "Zeitlimit festlegen"
+    time_limit_detail: "Wir verschieben alle Personen zurück zur Hauptbesprechung, wenn die Zeit abläuft."
+    title: "Gruppenräume"
+    tool: "Räume"
+    unassigned: "Nicht zugeordnet"
   chrome:
     video_call: Videoanruf
     audio_call: Audioanruf
@@ -959,6 +1013,7 @@ calls:
     you_unavailable: "Sie sind nicht verfügbar"
     rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
     rooms_not_booked: "Besprechung erstellt, aber in keinem Outlook-Kalender gespeichert. Die Räume sind daher möglicherweise nicht gebucht. %{url}"
+    options_not_set: "Nicht alle Optionen der Besprechung konnten gesetzt werden. Öffnen Sie die Besprechung, um die Optionen zu prüfen."
     optional_people: "Optionale Teilnehmer"
     add_optional: "Optionalen Teilnehmer hinzufügen"
     reminder: "Erinnerung"
@@ -1203,6 +1258,7 @@ calls:
     bypass_lobby: "Wer den Warteraum umgehen kann"
     chat: "Besprechungschat"
     choice:
+      default: "Standard"
       everyone: "Alle"
       in_meeting_only: "Nur während der Besprechung"
       off: "Aus"
@@ -1257,6 +1313,8 @@ calls:
     spotlight_all: "Spotlight für alle"
     stop_spotlight: "Spotlight beenden"
     transfer_menu: "Weiterleiten..."
+    merge_calls: "Anrufe zusammenführen"
+    merging_calls: "Anrufe werden zusammengeführt..."
     turn_on_incoming_video: "Eingehendes Video einschalten"
     unpin: "Loslösen"
     whiteboard: "Whiteboard"
@@ -1396,6 +1454,7 @@ calendar:
     my_calendars: Meine Kalender
     outlook_groups: Gruppen
     people_calendars: "Kalender von Personen"
+    other_calendars: "Andere Kalender"
     show_this_only: "Nur diesen anzeigen"
     hide_calendar: "Diesen Kalender ausblenden"
     people_not_saved: "Die Änderung wurde nicht in Ihrem Konto gespeichert."
@@ -1508,7 +1567,7 @@ agents:
     allow_and_start: Erlauben und starten
     start: Starten
     message_placeholder: Nachricht zum Senden eingeben
-    chat_invisible: Agents sehen diesen Chat noch nicht.
+    chat_invisible: "Agents können hier noch nicht lesen und schreiben. Mit dem Start wird der MCP-Server eingeschaltet, dieser Chat für Agents geöffnet und das Schreiben in allen erlaubten Chats eingeschaltet."
     extra_placeholder: "z. B. nur das Backend, nach Abschluss einen PR öffnen"
     action_default: Standard der Aktion
     from_session: aus der Sitzung
@@ -1702,6 +1761,8 @@ sidebar:
   mark_all_read: Alle als gelesen markieren
   collapse_all: Alle Abschnitte einklappen
   hidden_teams: Ausgeblendete Teams
+  shared_channel: "Geteilter Kanal"
+  shared_with_other_orgs: "Dieser Kanal wird für Mitglieder in anderen Organisationen freigegeben"
   see_all_channels: Alle Kanäle anzeigen
   see_fewer_channels: Weniger Kanäle anzeigen
   loading_older: Ältere Chats werden geladen
@@ -1728,6 +1789,7 @@ sidebar:
   delete_section_title: "Abschnitt «%{name}» löschen?"
   delete_section_detail: Chats darin werden zurück zu Chats verschoben.
   new_channel: Neuer Kanal
+  create_team: "Team erstellen"
   join_team: "Team beitreten"
   new_message: Neue Nachricht
   new_items: Neue Elemente
@@ -2010,6 +2072,7 @@ conversation:
     threads: "Threads"
     new: "Neuer Thread"
     send_to: "Senden an: nur Thread"
+    send_to_both: "Senden an: Thread und Chat"
     close: "Thread schliessen"
   header:
     back_to_channel: Zurück zum Kanal
@@ -2295,15 +2358,16 @@ composer:
     adjust_confident: "Selbstsicher"
     adjust_enthusiastic: "Begeistert"
     adjust_longer: "Länger"
+    adjust_length: "Umfang"
     adjust_professional: "Professionell"
+    adjust_tone: "Tonfall"
+    ai_generated: "KI-generiert"
     button: "Mit Copilot schreiben"
-    custom: "Benutzerdefiniert"
-    custom_placeholder: "Beschreiben Sie, wie angepasst werden soll, z. B. freundlicher klingen"
+    custom_placeholder: "Sagen Sie, was geändert werden soll"
     disclaimer: "KI-generierte Inhalte können falsch sein"
     empty: "Geben Sie zuerst eine Nachricht ein und lassen Sie sie dann von %{name} umschreiben."
     failed: "%{name} konnte dies nicht umschreiben:"
-    proofread: "Korrekturlesen"
-    replace: "Ersetzen"
+    proofread: "Rechtschreibung und Grammatik verbessern"
     rewrite: "Umschreiben"
     switch_hint: "Wählen Sie unter Einstellungen > Agenten, Schreiben mit ein anderes Modell."
     text_only: "%{name} schreibt nur Text um. Entfernen Sie zuerst Bilder und Tabellen aus der Nachricht."
@@ -2837,6 +2901,21 @@ card:
   more_actions: "Weitere Aktionen"
   not_supported: "In dieser App nicht unterstützt"
   add_app_unavailable: "Das Hinzufügen von Apps wird nicht unterstützt"
+team_dialog:
+  creating: "Das Team wird erstellt..."
+  title: "Team erstellen"
+  name: "Teamname"
+  name_placeholder: "Geben Sie Ihrem Team einen Namen"
+  kind: "Welche Art von Team soll es sein?"
+  private: "Privat: Personen benötigen eine Berechtigung zum Beitreten"
+  public: "Öffentlich: Alle in Ihrer Organisation können beitreten"
+  name_length: "Teamnamen können bis zu 256 Zeichen lang sein."
+  name_link: "Links sind im Teamnamen nicht erlaubt"
+  failed: "Beim Erstellen Ihres Teams ist ein Problem aufgetreten. Versuchen Sie es noch einmal."
+  not_allowed: "Sie haben keine Berechtigung, ein Team zu erstellen"
+  name_refused: "Das Team konnte mit diesem Namen nicht erstellt werden. Versuchen Sie es mit einem anderen Namen."
+  limit_reached: "Das Team wurde nicht erstellt, weil Sie die erlaubte Anzahl an Teams bereits erreicht haben."
+  created_soon: "Das Team %{team} wurde erstellt. Es erscheint in Kürze in der Liste."
 channel_dialog:
   channel_name: "Kanalname"
   choose_type: "Kanaltyp wählen"
@@ -2884,6 +2963,7 @@ chat_menu:
 chat_pop_out:
   new_window: "In neuem Fenster öffnen"
   new_window_thread: "Unterhaltung in neuem Fenster öffnen"
+  not_sent: "Senden oder entfernen Sie zuerst die Datei, Sprachnachricht, Bearbeitung oder Antwort in diesem Fenster."
   pop_in: "Zurück ins Hauptfenster holen"
   pop_out: "Chat in eigenem Fenster öffnen"
 emoji_popup:
@@ -3058,6 +3138,38 @@ share_bar:
   keep_visible: "Leiste sichtbar halten"
   unpin: "Leiste lösen"
 shared_tab:
+  upload_folder: "Ordner"
+  folder_incomplete: "%{name} ist nicht vollständig, fehlende Elemente: %{count}"
+  folder_left_out: "Verknüpfungen, leere Dateien und Dateien über 250 MB werden ausgelassen"
+  folder_too_many_files: "Der Ordner hat mehr als %{count} Dateien"
+  same_for_all: "Für alle anderen Dateien gleich vorgehen"
+  new_document: "Neu"
+  new_word: "Word-Dokument"
+  new_excel: "Excel-Arbeitsmappe"
+  new_powerpoint: "PowerPoint-Präsentation"
+  new_link: "Link"
+  new_link_title: "Link erstellen"
+  new_link_url: "Webadresse (https://...)"
+  new_link_name: "Linkname"
+  new_link_invalid_url: "Geben Sie eine gültige http://- oder https://-Webadresse ein."
+  new_link_invalid_name: "Geben Sie einen gültigen Linknamen ein."
+  folder_color: "Ordnerfarbe"
+  color_yellow: "Gelb"
+  color_red: "Rot"
+  color_orange: "Orange"
+  color_green: "Grün"
+  color_teal: "Türkis"
+  color_blue: "Blau"
+  color_purple: "Violett"
+  color_pink: "Rosa"
+  color_gray: "Grau"
+  color_light_red: "Hellrot"
+  color_light_orange: "Hellorange"
+  color_light_green: "Hellgrün"
+  color_light_teal: "Helltürkis"
+  color_light_blue: "Hellblau"
+  color_light_purple: "Hellviolett"
+  color_light_pink: "Hellrosa"
   folder_archive_download: "Ordner herunterladen (ZIP)"
   folder_archive_destination: "Zielordner für ZIP auswählen (%{count} Dateien, %{size})"
   folder_archive_busy: "Ein anderer Ordner wird gerade heruntergeladen."
@@ -3130,6 +3242,17 @@ shared_tab:
   copied_count: "Kopiert: %{count}"
   transfer_partial: "Erledigt: %{succeeded}, fehlgeschlagen: %{failed}. %{reason}"
   transfer_items: "%{count} Elemente"
+  version_history: "Versionsverlauf"
+  version_history_title: "Versionsverlauf: %{name}"
+  version_history_loading: "Versionen werden geladen..."
+  version_history_empty: "Keine früheren Versionen gefunden."
+  version_label: "Version %{id}"
+  version_current: "Aktuell"
+  version_download: "Herunterladen"
+  version_restore: "Wiederherstellen"
+  version_restore_title: "Version %{id} von \"%{name}\" wiederherstellen?"
+  version_restore_body: "Dadurch wird eine neue aktuelle Version mit dem Inhalt der ausgewählten Version erstellt."
+  version_restored: "Version %{id} wiederhergestellt."
 switcher:
   created_by: "Erstellt von %{author}"
   find_in_this_channel: "In diesem Kanal suchen"
@@ -3322,6 +3445,7 @@ errors:
     image_files: "Bilddateicache: %{error}"
     google_credentials: "Auf die Google-Kalender-Zugangsdaten im Schlüsselbund des Systems kann nicht zugegriffen werden"
     poisoned: "Datenbanksperre beschädigt"
+    upload_lock: "Die Warteschlange für Datei-Uploads lässt sich nicht sperren"
   transcript:
     no_recording: "keine fertige Aufzeichnung in diesem Besprechungschat"
     no_transcript: "die Aufzeichnung hat kein Transkript"

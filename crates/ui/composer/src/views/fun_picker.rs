@@ -469,6 +469,20 @@ impl FunPicker {
         ))
     }
 
+    pub fn is_open(&self, cx: &App) -> bool {
+        let popover = self.popover.as_ref().and_then(WeakEntity::upgrade);
+        popover.is_some_and(|popover| popover.read(cx).is_open())
+    }
+
+    /// Escape closes the text editor of a sticker first, which does that itself.
+    pub fn escape(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let closes = self.sticker_editor.is_none();
+        if closes {
+            self.dismiss(window, cx);
+        }
+        closes
+    }
+
     fn dismiss(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(popover) = &self.popover {
             popover

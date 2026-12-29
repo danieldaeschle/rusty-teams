@@ -13,7 +13,7 @@ pub(crate) fn chat_app(app_id: &str, name: &str, bot_ids: &[&str]) -> chatsvc::C
         name: name.to_owned(),
         short_description: None,
         bot_ids: bot_ids.iter().map(|bot| (*bot).to_owned()).collect(),
-        small_image_url: None,
+        icon_url: None,
         accent_color: None,
         web_application_resource: None,
         valid_domains: Vec::new(),
@@ -307,7 +307,7 @@ async fn card_answers_map_to_outcomes() {
             InvokeResponse::Task(TaskResponse::Continue(TaskContinue {
                 title: Some("Settings".into()),
                 width: None,
-                height: Some(300),
+                height: Some(chatsvc::DialogLength::Pixels(300)),
                 content: TaskContent::Url {
                     url: "https://bot.example/task".into(),
                     fallback_url: None,
@@ -315,8 +315,8 @@ async fn card_answers_map_to_outcomes() {
             })),
             CardActionOutcome::Dialog(TaskDialog {
                 title: Some("Settings".into()),
-                width: 520,
-                height: 300,
+                width: chatsvc::DialogLength::Pixels(520),
+                height: chatsvc::DialogLength::Pixels(300),
                 kind: TaskDialogKind::Url {
                     url: "https://bot.example/task".into(),
                     fallback_url: "https://bot.example/task".into(),
@@ -326,14 +326,14 @@ async fn card_answers_map_to_outcomes() {
         (
             InvokeResponse::Task(TaskResponse::Continue(TaskContinue {
                 title: None,
-                width: Some(600),
-                height: Some(400),
+                width: Some(chatsvc::DialogLength::Pixels(600)),
+                height: Some(chatsvc::DialogLength::Pixels(400)),
                 content: TaskContent::Card(json!({"type": "AdaptiveCard"})),
             })),
             CardActionOutcome::Dialog(TaskDialog {
                 title: None,
-                width: 600,
-                height: 400,
+                width: chatsvc::DialogLength::Pixels(600),
+                height: chatsvc::DialogLength::Pixels(400),
                 kind: TaskDialogKind::Card(json!({"type": "AdaptiveCard"}).to_string()),
             }),
         ),

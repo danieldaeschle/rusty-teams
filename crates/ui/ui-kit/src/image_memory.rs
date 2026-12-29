@@ -576,6 +576,23 @@ mod tests {
         assert!(decode_preview(&animation).is_none());
     }
 
+    #[gpui_kit::test]
+    fn a_small_file_with_huge_dimensions_is_refused(cx: &mut TestAppContext) {
+        let (side, header) = (20_000_u32.to_le_bytes(), 54_u32.to_le_bytes());
+        let mut bitmap = b"BM\0\0\0\0\0\0\0\0".to_vec();
+        bitmap.extend(header);
+        bitmap.extend(40_u32.to_le_bytes());
+        bitmap.extend(side);
+        bitmap.extend(side);
+        bitmap.extend([1, 0, 24, 0]);
+        bitmap.extend([0; 24]);
+        let picture = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Bmp, bitmap);
+        let error = cx
+            .update(|cx| picture.to_image_data(cx.svg_renderer()))
+            .unwrap_err();
+        assert!(error.to_string().contains("too large"), "{error:#}");
+    }
+
     #[test]
     fn a_bounded_path_shares_the_entry_of_bounded() {
         let path = std::path::PathBuf::from("/cache/images/ab12.png");

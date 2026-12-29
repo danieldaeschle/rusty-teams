@@ -49,10 +49,7 @@ pub fn start(
     unregister: &Unregister,
 ) -> mpsc::UnboundedSender<LinkSignal> {
     let (signals, receiver) = mpsc::unbounded_channel();
-    let (sender, unregisters) = mpsc::unbounded_channel();
-    if let Ok(mut senders) = unregister.0.lock() {
-        senders.push(sender);
-    }
+    let unregisters = unregister.listen();
     let link = Link::new(
         PresenceService::new(session),
         activity,
@@ -63,12 +60,37 @@ pub fn start(
     signals
 }
 
+/// As [`start`] for a personal account, whose service has its own address (#984).
+pub fn start_personal(
+    session: &Session,
+    activity: watch::Receiver<bool>,
+    resend: Arc<Notify>,
+    unregister: &Unregister,
+) -> mpsc::UnboundedSender<LinkSignal> {
+    let (signals, receiver) = mpsc::unbounded_channel();
+    let unregisters = unregister.listen();
+    // What Teams Free sends during a call is not known.
+    let call_presence = watch::channel(EndpointPresence::Available).1;
+    let service = chatsvc::personal::presence_service(session, None);
+    let link = Link::new(service, activity, call_presence, resend);
+    tokio::spawn(link.run(receiver, unregisters));
+    signals
+}
+
 /// Unregisters the presence endpoints of a session's orgs when the app quits. Empty until an
 /// org's presence link starts.
 #[derive(Clone, Default)]
 pub struct Unregister(Arc<Mutex<Vec<mpsc::UnboundedSender<oneshot::Sender<()>>>>>);
 
 impl Unregister {
+    fn listen(&self) -> mpsc::UnboundedReceiver<oneshot::Sender<()>> {
+        let (sender, unregisters) = mpsc::unbounded_channel();
+        if let Ok(mut senders) = self.0.lock() {
+            senders.push(sender);
+        }
+        unregisters
+    }
+
     /// Gives up after `timeout` so quitting is never held back.
     pub fn on_exit(&self, timeout: Duration) {
         let senders = match self.0.lock() {

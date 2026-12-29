@@ -2,7 +2,7 @@
   "about": "What the public Teams web script (teams.microsoft.com, 2026-12-24) sends for our writes. `body`: a word in <> stands for any value of that kind, a key that ends with ? may be missing. `differs`: what we send on purpose although the script does not show it, with the reason. `service`: presence for the presence service, middle tier for the Teams middle tier, personal for the chat service of a personal account, else the chat service. No data of a real account.",
   "requests": {
     "send a message": {
-      "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`",
+      "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`; `isSharedInMain` in the worker of teams.cloud.microsoft, set from `shareToL1`",
       "method": "POST",
       "path": "v1/users/ME/conversations/{conversation}/messages",
       "body": {
@@ -27,7 +27,8 @@
           "policyViolation?": "<string>",
           "interopType?": "<string>",
           "skipfanouttobots?": "<string>",
-          "qtdMsgs?": "<string>"
+          "qtdMsgs?": "<string>",
+          "isSharedInMain?": true
         }
       }
     },
@@ -50,7 +51,8 @@
           "links?": "<string>",
           "mentions?": "<string>",
           "files?": "<string>",
-          "qtdMsgs?": "<string>"
+          "qtdMsgs?": "<string>",
+          "isSharedInMain?": true
         }
       },
       "differs": {
@@ -142,6 +144,25 @@
       "method": "DELETE",
       "path": "v1/threads/{conversation}/members/{person}",
       "body": null
+    },
+    "create a team": {
+      "source": "web worker inner~4 `createTeam` (`beta/teams/create`), body in chunk 537011 (`displayNamePrefix`), `accessType` as numbers from `convertTeamAccessType`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/teams/create",
+      "body": {
+        "displayName": "<string>",
+        "displayNamePrefix?": "<string>",
+        "displayNameSuffix?": "<string>",
+        "description": "<string>",
+        "alias?": "<string>",
+        "accessType": "<number>",
+        "isTenantWide": "<boolean>",
+        "sensitivityLabelId?": "<string>",
+        "classification?": "<string>",
+        "validationRequired": "<boolean>",
+        "topicThreadTopic?": "<string>"
+      }
     },
     "remove an agent from a chat": {
       "source": "captured in Teams web with a work account and a test chat, see pull request 1830",
@@ -418,6 +439,52 @@
       "method": "DELETE",
       "path": "v1/me/endpoints/{endpoint}",
       "body": null
+    },
+    "set the status of a personal account": {
+      "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
+      "service": "personal presence",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": {
+        "availability": "<string>"
+      }
+    },
+    "reset the status of a personal account": {
+      "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
+      "service": "personal presence",
+      "method": "PUT",
+      "path": "v1/me/forceavailability/",
+      "body": null
+    },
+    "register this device for a personal account": {
+      "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
+      "service": "personal presence",
+      "method": "PUT",
+      "path": "v1/me/endpoints/",
+      "body": {
+        "id": "<string>",
+        "availability": "Available",
+        "activity": "Available",
+        "activityReporting": "Transport",
+        "deviceType": "Web"
+      }
+    },
+    "follow the own personal status": {
+      "source": "recording of Teams web on teams.live.com, 2026-12-28 (#984)",
+      "service": "personal presence",
+      "method": "POST",
+      "path": "v1/pubsub/subscriptions/{endpoint}",
+      "body": {
+        "trouterUri": "<string>",
+        "shouldPurgePreviousSubscriptions": true,
+        "subscriptionsToAdd": [
+          {
+            "mri": "<string>",
+            "source": "ups"
+          }
+        ],
+        "subscriptionsToRemove": "<array>"
+      }
     }
   }
 }

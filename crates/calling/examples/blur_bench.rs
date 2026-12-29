@@ -60,7 +60,7 @@ fn stage_cost(label: &str, blur: bool, effects: CameraEffects) {
     let settings = Arc::new(BlurSettings::default());
     settings.set_enabled(blur);
     settings.set_effects(effects);
-    let mut stage = EffectsStage::new(settings);
+    let mut stage = EffectsStage::new(settings.clone());
     let source = send_frame();
     let run = |stage: &mut EffectsStage| {
         let mut frame = I420Buffer::new(SEND_WIDTH, SEND_HEIGHT);
@@ -86,6 +86,9 @@ fn stage_cost(label: &str, blur: bool, effects: CameraEffects) {
         "{label} {SEND_WIDTH}x{SEND_HEIGHT}: {:.2} ms/frame",
         busy.as_secs_f64() * 1000. / FRAMES as f64
     );
+    for event in settings.drain_compositor_events() {
+        println!("  {event}");
+    }
 }
 
 fn picture_backdrop() -> Arc<BackgroundPicture> {
@@ -173,6 +176,36 @@ fn main() {
             &arguments.next().expect("photo path"),
             &arguments.next().expect("output prefix"),
         );
+        return;
+    }
+    // `--gpu <busy threads>`: only the comparison with the GPU, beside that much other work.
+    #[cfg(any(target_os = "linux", windows))]
+    if arguments.next_if(|argument| argument == "--gpu").is_some() {
+        let busy: usize = arguments
+            .next()
+            .map_or(0, |count| count.parse().expect("a number"));
+        for _ in 0..busy {
+            std::thread::spawn(|| {
+                let mut value = 1u64;
+                loop {
+                    value = std::hint::black_box(value.wrapping_mul(6364136223846793005) + 1);
+                }
+            });
+        }
+        let oval = calling::mask::Mask::from_fn(256, 144, |x, y| {
+            if ((x - 0.5) * (x - 0.5)) / 0.04 + ((y - 0.5) * (y - 0.5)) / 0.09 <= 1. {
+                1.
+            } else {
+                0.
+            }
+        });
+        let backdrop = PicturePlanes::new(
+            &picture_backdrop().covering(SEND_WIDTH as usize, SEND_HEIGHT as usize),
+            SEND_WIDTH as usize,
+            SEND_HEIGHT as usize,
+        );
+        gpu_against_cpu(&oval, &backdrop);
+        stage_cost("stage, blur only", true, CameraEffects::default());
         return;
     }
     let input = arguments.next();
@@ -331,7 +364,7 @@ fn main() {
         "blur compose i420 {SEND_WIDTH}x{SEND_HEIGHT} (incl. frame fill): {:.2} ms/frame",
         milliseconds_per_frame(started)
     );
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     gpu_against_cpu(&oval, &backdrop);
     let source = send_frame();
     let crop = Crop {
@@ -350,6 +383,20 @@ fn main() {
 }
 
 /// CPU time of the whole process, so the CPU path's band threads count too.
+#[cfg(windows)]
+fn process_cpu() -> std::time::Duration {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let mut times = [FILETIME::default(); 4];
+    let [created, exited, kernel, user] = &mut times;
+    // SAFETY: all four are valid for the call to fill.
+    unsafe { GetProcessTimes(GetCurrentProcess(), created, exited, kernel, user) }.expect("times");
+    let ticks =
+        |time: &FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    std::time::Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+}
+
+/// CPU time of the whole process, so the CPU path's band threads count too.
 #[cfg(target_os = "linux")]
 fn process_cpu() -> std::time::Duration {
     let mut time = libc::timespec {
@@ -362,18 +409,27 @@ fn process_cpu() -> std::time::Duration {
 }
 
 /// Background replacement in the call path: matte refinement and composite, CPU and GPU.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn gpu_against_cpu(mask: &calling::mask::Mask, picture: &PicturePlanes) {
+    // As in a call: one frame every 33 ms, so neither side runs warm.
     let report = |label: &str, run: &mut dyn FnMut()| {
         run();
-        let (started, cpu) = (Instant::now(), process_cpu());
+        let mut times = Vec::with_capacity(FRAMES);
+        let cpu = process_cpu();
         for _ in 0..FRAMES {
+            let started = Instant::now();
             run();
+            let spent = started.elapsed();
+            times.push(spent.as_secs_f64() * 1000.);
+            std::thread::sleep(FRAME_INTERVAL.saturating_sub(spent));
         }
         let cpu = (process_cpu() - cpu).as_secs_f64() * 1000. / FRAMES as f64;
+        times.sort_by(f64::total_cmp);
         println!(
-            "{label} {SEND_WIDTH}x{SEND_HEIGHT}: {:.2} ms/frame, {cpu:.2} ms CPU/frame",
-            milliseconds_per_frame(started)
+            "{label} {SEND_WIDTH}x{SEND_HEIGHT}: median {:.2}, p95 {:.2}, max {:.2} ms, {cpu:.2} ms CPU/frame",
+            times[FRAMES / 2],
+            times[FRAMES * 95 / 100],
+            times[FRAMES - 1]
         );
     };
     let mut frame = send_frame();
@@ -395,6 +451,24 @@ fn gpu_against_cpu(mask: &calling::mask::Mask, picture: &PicturePlanes) {
         }
     };
     println!("gpu adapter: {}", gpu.adapter_name());
+    for (name, backdrop) in [("blur", None), ("picture", Some(picture))] {
+        let (mut by_cpu, mut by_gpu) = (send_frame(), send_frame());
+        let matte = refine(mask, Planes::of(&by_cpu));
+        composite(
+            &mut by_cpu,
+            &matte,
+            backdrop.map_or(Backdrop::Blur, Backdrop::Picture),
+        );
+        gpu.compose(&mut by_gpu, mask, backdrop)
+            .expect("GPU compose");
+        let (cpu, gpu) = (by_cpu.data(), by_gpu.data());
+        let largest = [(cpu.0, gpu.0), (cpu.1, gpu.1), (cpu.2, gpu.2)]
+            .into_iter()
+            .flat_map(|(cpu, gpu)| cpu.iter().zip(gpu))
+            .map(|(cpu, gpu)| cpu.abs_diff(*gpu))
+            .max();
+        println!("{name}: largest difference between CPU and GPU {largest:?} of 255");
+    }
     for (name, backdrop) in [("blur", None), ("picture", Some(picture))] {
         report(&format!("gpu {name} refine + composite"), &mut || {
             gpu.compose(&mut frame, mask, backdrop)

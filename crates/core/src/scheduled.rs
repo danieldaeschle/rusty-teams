@@ -4,7 +4,7 @@ use graph::{FileReference, HostedImage};
 use store::MessageImportance;
 
 use crate::actions::{RecoveredChat, is_meeting_thread};
-use crate::chat_send::{image_file_name, with_ams_images};
+use crate::chat_send::with_ams_images;
 use crate::compose_drafts::{ComposeContent, compose_content_with_extras};
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
@@ -224,10 +224,22 @@ impl<R: Remote> SyncEngine<R> {
                 _ => ConversationRef::chat(conversation_id),
             },
         };
-        let name = self.display_name().await?;
-        self.remote
-            .post_chatsvc_message(&conversation, &draft.html, &name, &draft.properties)
-            .await?;
+        // Trying again after only the second step failed must not post it once more.
+        if !self.posted_scheduled.lock().unwrap().contains(&draft.id) {
+            let name = self.display_name().await?;
+            self.remote
+                .post_chatsvc_message(
+                    Some(&draft.client_message_id)
+                        .filter(|id| !id.is_empty())
+                        .map(String::as_str),
+                    &conversation,
+                    &draft.html,
+                    &name,
+                    &draft.properties,
+                )
+                .await?;
+            (self.posted_scheduled.lock().unwrap()).insert(draft.id.clone());
+        }
         self.cancel_scheduled(&draft.id).await?;
         if let Err(error) = self.fetch_newer(conversation_id).await {
             self.report(format!("cannot refresh after sending now: {error}"));
@@ -243,14 +255,7 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         images: &[HostedImage],
     ) -> Result<String> {
-        let mut uploaded = Vec::with_capacity(images.len());
-        for image in images {
-            uploaded.push(
-                self.remote
-                    .upload_ams_image(inner_thread_id, &image.bytes, &image_file_name(image))
-                    .await?,
-            );
-        }
+        let uploaded = self.upload_images(inner_thread_id, images).await?;
         Ok(with_ams_images(html, &uploaded))
     }
 

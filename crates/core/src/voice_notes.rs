@@ -168,6 +168,7 @@ impl<R: Remote> SyncEngine<R> {
         let message_id = self
             .remote
             .post_chatsvc_message(
+                None,
                 &ConversationRef::chat(conversation_id),
                 &post.html,
                 &me.display_name,

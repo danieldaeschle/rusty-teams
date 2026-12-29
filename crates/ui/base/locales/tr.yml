@@ -35,6 +35,7 @@ common:
   copy_link: Bağlantıyı kopyala
   open_in: "Şurada aç"
   open_in_app: "Masaüstü uygulamasında aç"
+  open_in_this_app: "Bu uygulamada aç"
   open_in_browser: "Tarayıcıda aç"
   preview: Önizleme
   stop_preview: "Önizlemeyi durdur"
@@ -44,6 +45,7 @@ notice:
   generic_detail: "Bir sorun oluştu: %{detail}"
   refused_org_no_sign_in: "%{name}, Rusty Teams'in burada henüz gösteremediği bir oturum açma istiyor; bu yüzden ana kuruluşunuz açık"
   refused_org: "%{name} için oturum açma tamamlanmadı; bu yüzden ana kuruluşunuz açık. Yeniden denemek için tekrar %{name} kuruluşuna geçin."
+  personal_status_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: durum değiştirilmedi"
   personal_reaction_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: tepki gönderilmedi"
   personal_delete_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: ileti silinmedi"
   personal_reply_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: yalnızca düz sohbet iletileri gönderilebilir"
@@ -75,6 +77,7 @@ settings:
   files:
     office: "Word, PowerPoint ve Excel dosyalarını her zaman şurada aç"
     office_detail: "Bu cihaz için geçerlidir. Dosyanın menüsünden başka yerde de açılabilir."
+    this_app: "Bu uygulama"
     desktop_app: "Masaüstü uygulaması"
     browser: "Tarayıcı"
   search:
@@ -100,6 +103,8 @@ settings:
     headset_buttons_detail: "USB kulaklığın sessiz düğmesi aramayı sessize alır. Arama ile kulaklık uyuşmuyorsa kapatın"
     noise_suppression: Gürültü engelleme
     noise_suppression_detail: Mikrofonunuzdaki arka plan gürültüsünü kaldırır
+    incoming_noise: "Gelen seslerde gürültü engelleme"
+    incoming_noise_detail: "Duyduğunuz seslerdeki arka plan gürültüsünü kaldırır. Müzik ve paylaşılan bilgisayar sesi daha kötü duyulur"
     off_in_music_mode: Müzik modu açıkken kapalı
     auto_framing: Otomatik çerçeveleme
     camera_in_use: Kamera arama tarafından kullanılıyor
@@ -549,6 +554,14 @@ settings:
     app_settings: "Uygulama ayarları"
     app_settings_detail: "\"teams\" komutu bu cihazın bildirimler, tema, dil, bölge ve yazım denetimi gibi ayarlarını okuyabilir ve değiştirebilir. Uygulamadan çıkabilir ve güncellemeleri yükleyebilir. Burada izin verilenleri değiştiremez"
     review: Göndermeden önce incele
+    local_attachments: "İzin verilen klasörlerdeki dosya ve resimleri incelemeden gönder"
+    local_warning: "Yanıltılan bir aracı sizin adınıza özel dosyalar gönderebilir. Ayrı bir klasör kullanın. Klasöre yazabilen herkes gönderilen içeriği değiştirebilir."
+    allowed_folders: "İzin verilen klasörler"
+    folder_rules: "Alt klasörler dahildir. Liste boşsa her zaman inceleme gerekir. Aksi halde inceleme kapalı olmalı veya geçici yazma izni etkin olmalıdır."
+    add_folder: "Klasör ekle"
+    invalid_folder: "Erişilebilir bir klasör seçin. Gizli klasörler, hassas konumlar ve sürücü kökleri hariçtir."
+    policy_not_saved: "Değişiklikler etkin ancak kaydedilemedi. Yeniden başlatıldığında önceki izinler geri gelebilir."
+    recent_sends: "Bu cihazda yakın zamanda incelemeden gönderilenler"
     review_off: "Kapalı: agent'lar sizin adınıza hemen gönderir ve tepki verir"
     review_on: Yazma kutusunun üstünde kart, iletinin altında not. Karar sizin
     running: "Bu bilgisayardaki agent'lar ve \"teams\" komutu Rusty Teams'e ulaşabilir"
@@ -686,7 +699,7 @@ install:
   not_now: Şimdi değil
   dont_ask: Bir daha sorma
   failed: "Yüklenemedi: %{detail}"
-  removed: Uygulama menüsünden kaldırıldı
+  removed: "Uygulama menüsünden ve otomatik başlatmadan kaldırıldı. Oturumunuz ve iletileriniz, oturumu kapatana kadar bu cihazda kalır."
   remove_failed: "Kaldırılamadı: %{detail}"
   menu_title: Uygulama menüsü
   installed_detail: "%{folder} konumuna yüklendi"
@@ -736,6 +749,7 @@ calls:
     delete_read_only: Salt okunur modda toplantılar silinemez.
     no_meeting_chat: Bu toplantı sohbeti kullanılamıyor
     invite_failed: Bu kişi eklenemedi
+    merge_failed: "Aramalar birleştirilemedi. Yeniden deneyin."
     no_peer: Bu arama genişletilemez
     missed: Cevapsız arama
     not_found: Bu toplantı bulunamadı
@@ -843,6 +857,46 @@ calls:
     list_view: "Liste görünümü"
     minimize_preview: "Önizlemeyi küçült"
     expand_preview: "Önizlemeyi genişlet"
+  breakout:
+    action_failed: "İşlem yapılamadı."
+    add: "Oda ekle"
+    announce: "Duyuru yap"
+    assign_few: "Her odaya otomatik olarak %{count} kişi atama"
+    assign_manually: "Kişileri odalara el ile atama"
+    assign_many: "Her odaya otomatik olarak %{count} kişi atama"
+    assign_one: "Her odaya otomatik olarak %{count} kişi atama"
+    assign_range: "Her odaya otomatik olarak %{min} - %{max} kişi atama"
+    choose_own: "Kişilerin kendi odalarını seçmelerine izin verin"
+    choose_room: "Oda seçin"
+    close: "Kapat"
+    close_all: "Odaları Kapat"
+    create: "Oda oluştur"
+    creating: "Odalarınız oluşturuluyor..."
+    default_name: "%{number}. Oda"
+    delete: "Sil"
+    delete_question: "\"%{name}\" silinsin mi?"
+    empty: "Bu oda boş"
+    how_many: "Size kaç oda gerekiyor?"
+    intro: "Odalarınızı görün ve bunları istediğiniz şekilde ayarlayın; tamamını buradan gerçekleştirin."
+    is_closed: "Kapalı"
+    is_open: "Açık"
+    let_return: "Kişilerin ana toplantıya dönmesine izin verin"
+    load_failed: "Tartışma odaları bilgilerini şu anda yükleyemiyoruz"
+    loading: "Tartışma odası bilgileri yükleniyor"
+    move_people: "Kişileri otomatik olarak odalara taşı"
+    open: "Aç"
+    open_all: "Odaları Aç"
+    remove_all: "Odaları kaldır"
+    remove_detail: "Bu işlem mevcut tüm odaları siler."
+    remove_question: "Odalar kaldırılsın mı?"
+    rename: "Yeniden adlandır"
+    settings: "Oda ayarları"
+    shuffle: "Karıştır"
+    time_limit: "Zaman sınırı ayarla"
+    time_limit_detail: "Süre dolduğunda herkes ana toplantıya geri taşınır."
+    title: "Tartışma odaları"
+    tool: "Odalar"
+    unassigned: "Atanmamış"
   chrome:
     video_call: Görüntülü arama
     audio_call: Sesli arama
@@ -959,6 +1013,7 @@ calls:
     you_unavailable: "Uygun değilsiniz"
     rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
     rooms_not_booked: "Toplantı oluşturuldu, ancak hiçbir Outlook takvimine kaydedilmedi; bu yüzden odalar ayrılmamış olabilir. %{url}"
+    options_not_set: "Toplantı seçeneklerinin tümü ayarlanamadı. Kontrol etmek için toplantıyı açın."
     optional_people: "İsteğe bağlı katılımcılar"
     add_optional: "İsteğe bağlı katılımcı ekle"
     reminder: "Anımsatıcı"
@@ -1203,6 +1258,7 @@ calls:
     bypass_lobby: Lobiyi kimler atlayabilir
     chat: Toplantı sohbeti
     choice:
+      default: "Varsayılan"
       everyone: Herkes
       in_meeting_only: Yalnızca toplantı sırasında
       off: Kapalı
@@ -1257,6 +1313,8 @@ calls:
     spotlight_all: Herkes için öne çıkar
     stop_spotlight: Öne çıkarmayı durdur
     transfer_menu: Aktar...
+    merge_calls: "Aramaları birleştir"
+    merging_calls: "Aramalar birleştiriliyor..."
     turn_on_incoming_video: Gelen görüntüyü aç
     unpin: Sabitlemeyi kaldır
     whiteboard: Beyaz tahta
@@ -1396,6 +1454,7 @@ calendar:
     my_calendars: Takvimlerim
     outlook_groups: Gruplar
     people_calendars: "Kişilerin takvimleri"
+    other_calendars: "Diğer takvimler"
     show_this_only: "Yalnızca bunu göster"
     hide_calendar: "Bu takvimi gizle"
     people_not_saved: "Değişiklik hesabınıza kaydedilmedi."
@@ -1508,7 +1567,7 @@ agents:
     allow_and_start: İzin ver ve başlat
     start: Başlat
     message_placeholder: Gönderilecek iletiyi yazın
-    chat_invisible: Agent'lar bu sohbeti henüz göremiyor.
+    chat_invisible: "Agent'lar burada henüz okuyup yazamıyor. Başlatmak MCP sunucusunu açar, bu sohbeti agent'lara açar ve izin verdiğiniz tüm sohbetlerde yazmalarına izin verir."
     extra_placeholder: ör. yalnızca backend, bitince bir PR aç
     action_default: eylem varsayılanı
     from_session: oturumdan
@@ -1702,6 +1761,8 @@ sidebar:
   mark_all_read: Tümünü okundu olarak işaretle
   collapse_all: Tüm bölümleri daralt
   hidden_teams: Gizli ekipler
+  shared_channel: "Paylaşılan kanal"
+  shared_with_other_orgs: "Bu kanal diğer kuruluşlardaki üyelerle paylaşılıyor"
   see_all_channels: Tüm kanalları gör
   see_fewer_channels: Daha az kanal gör
   loading_older: Eski sohbetler yükleniyor
@@ -1728,6 +1789,7 @@ sidebar:
   delete_section_title: "\"%{name}\" bölümü silinsin mi?"
   delete_section_detail: İçindeki sohbetler Sohbetler'e geri taşınır.
   new_channel: Yeni kanal
+  create_team: "Ekip oluştur"
   join_team: "Ekibe katıl"
   new_message: Yeni ileti
   new_items: Yeni öğeler
@@ -2010,6 +2072,7 @@ conversation:
     threads: "Konular"
     new: "Yeni konu"
     send_to: "Gönder: yalnızca konu"
+    send_to_both: "Gönder: konu ve sohbet"
     close: "Konuyu kapat"
   header:
     back_to_channel: Kanala dön
@@ -2295,15 +2358,16 @@ composer:
     adjust_confident: Kendinden emin
     adjust_enthusiastic: Coşkulu
     adjust_longer: Daha uzun
+    adjust_length: "Uzunluk"
     adjust_professional: Profesyonel
+    adjust_tone: "Üslup"
+    ai_generated: "Yapay zekâ üretti"
     button: Copilot ile yaz
-    custom: Özelleştirilmiş
-    custom_placeholder: Nasıl ayarlanacağını anlatın, ör. daha samimi görünsün
+    custom_placeholder: "Neyin değişmesi gerektiğini yazın"
     disclaimer: Yapay zekâ tarafından oluşturulan içerik yanlış olabilir
     empty: Önce bir ileti yazın, ardından %{name} yeniden yazsın.
     failed: "%{name} bunu yeniden yazamadı:"
-    proofread: "Yazımı denetle"
-    replace: Değiştir
+    proofread: "Yazım ve dil bilgisini düzelt"
     rewrite: Yeniden yaz
     switch_hint: Ayarlar > Agent'lar, Şununla yaz altından başka bir model seçin.
     text_only: "%{name} yalnızca metni yeniden yazar. Önce resimleri ve tabloları iletiden çıkarın."
@@ -2837,6 +2901,21 @@ card:
   more_actions: Diğer eylemler
   not_supported: Bu uygulamada desteklenmiyor
   add_app_unavailable: Uygulama ekleme desteklenmiyor
+team_dialog:
+  creating: "Ekip oluşturuluyor..."
+  title: "Ekip oluştur"
+  name: "Ekip adı"
+  name_placeholder: "Ekibinize bir ad verin"
+  kind: "Bu nasıl bir ekip olacak?"
+  private: "Özel: Katılmak için izin gerekir"
+  public: "Genel: Kuruluşunuzdaki herkes katılabilir"
+  name_length: "Ekip adları en fazla 256 karakter olabilir."
+  name_link: "Ekip adında bağlantılara izin verilmez"
+  failed: "Ekibiniz oluşturulurken bir sorun oluştu. Yeniden deneyin."
+  not_allowed: "Ekip oluşturma izniniz yok"
+  name_refused: "Ekip seçtiğiniz adla oluşturulamadı. Farklı bir adla yeniden deneyin."
+  limit_reached: "İzin verilen ekip sayısına zaten ulaştığınız için ekip oluşturulmadı."
+  created_soon: "%{team} ekibi oluşturuldu. Kısa süre içinde listede görünecek."
 channel_dialog:
   channel_name: Kanal adı
   choose_type: Bir kanal türü seçin
@@ -2884,6 +2963,7 @@ chat_menu:
 chat_pop_out:
   new_window: "Yeni pencerede aç"
   new_window_thread: "Konuşmayı yeni pencerede aç"
+  not_sent: "Önce bu penceredeki dosyayı, sesli mesajı, düzenlemeyi veya yanıtı gönderin ya da kaldırın."
   pop_in: Ana pencereye geri al
   pop_out: Sohbeti ayrı pencerede aç
 emoji_popup:
@@ -3058,6 +3138,38 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  upload_folder: "Klasör"
+  folder_incomplete: "%{name} eksik, yüklenmeyen öğe sayısı: %{count}"
+  folder_left_out: "Bağlantılar, boş dosyalar ve 250 MB üzerindeki dosyalar atlanır"
+  folder_too_many_files: "Klasörde %{count} dosyadan fazlası var"
+  same_for_all: "Diğer tüm dosyalar için aynısını yap"
+  new_document: "Yeni"
+  new_word: "Word belgesi"
+  new_excel: "Excel çalışma kitabı"
+  new_powerpoint: "PowerPoint sunusu"
+  new_link: "Bağlantı"
+  new_link_title: "Bağlantı oluştur"
+  new_link_url: "Web adresi (https://...)"
+  new_link_name: "Bağlantı adı"
+  new_link_invalid_url: "Geçerli bir http:// veya https:// web adresi girin."
+  new_link_invalid_name: "Geçerli bir bağlantı adı girin."
+  folder_color: "Klasör rengi"
+  color_yellow: "Sarı"
+  color_red: "Kırmızı"
+  color_orange: "Turuncu"
+  color_green: "Yeşil"
+  color_teal: "Turkuaz"
+  color_blue: "Mavi"
+  color_purple: "Mor"
+  color_pink: "Pembe"
+  color_gray: "Gri"
+  color_light_red: "Açık kırmızı"
+  color_light_orange: "Açık turuncu"
+  color_light_green: "Açık yeşil"
+  color_light_teal: "Açık turkuaz"
+  color_light_blue: "Açık mavi"
+  color_light_purple: "Açık mor"
+  color_light_pink: "Açık pembe"
   folder_archive_download: "Klasörü indir (ZIP)"
   folder_archive_destination: "ZIP için bir klasör seç (%{count} dosya, %{size})"
   folder_archive_busy: "Bir klasör arşivi zaten hazırlanıyor veya indiriliyor."
@@ -3130,6 +3242,17 @@ shared_tab:
   copied_count: "Kopyalandı: %{count}"
   transfer_partial: "Tamamlanan: %{succeeded}, başarısız: %{failed}. %{reason}"
   transfer_items: "%{count} öğe"
+  version_history: "Sürüm geçmişi"
+  version_history_title: "Sürüm geçmişi: %{name}"
+  version_history_loading: "Sürümler yükleniyor..."
+  version_history_empty: "Önceki sürüm bulunamadı."
+  version_label: "Sürüm %{id}"
+  version_current: "Geçerli"
+  version_download: "İndir"
+  version_restore: "Geri yükle"
+  version_restore_title: "\"%{name}\" dosyasının %{id} sürümü geri yüklensin mi?"
+  version_restore_body: "Bu işlem, seçilen sürümün içeriğiyle yeni bir geçerli sürüm oluşturur."
+  version_restored: "%{id} sürümü geri yüklendi."
 switcher:
   created_by: "Oluşturan %{author}"
   find_in_this_channel: "Bu kanalda bulun"
@@ -3322,6 +3445,7 @@ errors:
     image_files: "resim dosyası önbelleği: %{error}"
     google_credentials: işletim sistemi anahtar zincirindeki Google Takvim kimlik bilgilerine erişilemiyor
     poisoned: veritabanı kilidi bozuldu
+    upload_lock: "dosya yükleme kuyruğu kilitlenemiyor"
   transcript:
     no_recording: bu toplantı sohbetinde tamamlanmış kayıt yok
     no_transcript: kaydın dökümü yok

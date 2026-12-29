@@ -16,16 +16,18 @@ pub enum OpenTarget {
     Channel(usize),
     /// A chat or channel by id; waits until a sync has brought it into the sidebar.
     Conversation(String),
+    /// A message of a chat or channel, from a notification. Waits until the org knows the chat.
+    Message {
+        conversation_id: String,
+        message_id: String,
+    },
 }
 
 /// What the window does for an org: show it, or leave it after Microsoft refused its sign-in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrgRequest {
-    /// Show `org`, then open `open_conversation` once that org knows it.
-    Show {
-        org: Org,
-        open_conversation: Option<String>,
-    },
+    /// Show `org`, then open `open` once that org knows it.
+    Show { org: Org, open: Option<OpenTarget> },
     /// Open the target in the org that knows it.
     Open(OpenTarget),
     /// Go back to the home org, stop the refused guest org and say so.
@@ -117,19 +119,32 @@ impl AppState {
             .any(|org| self.org_needs_sign_in(org))
     }
 
-    /// Switches the window to `org` in place. `open_conversation` opens that chat once the org has loaded.
-    pub fn switch_org(
-        &mut self,
-        org: &Org,
-        open_conversation: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.orgs.is_active(org) && open_conversation.is_none() {
+    /// Switches the window to `org` in place.
+    pub fn switch_org(&mut self, org: &Org, cx: &mut Context<Self>) {
+        if self.orgs.is_active(org) {
             return;
         }
         cx.emit(AppEvent::Org(OrgRequest::Show {
             org: org.clone(),
-            open_conversation: open_conversation.map(str::to_owned),
+            open: None,
+        }));
+    }
+
+    /// Switches the window to `org` and opens the message a notification stands for once the org
+    /// knows its chat.
+    pub fn switch_org_to_message(
+        &mut self,
+        org: &Org,
+        conversation_id: String,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(AppEvent::Org(OrgRequest::Show {
+            org: org.clone(),
+            open: Some(OpenTarget::Message {
+                conversation_id,
+                message_id,
+            }),
         }));
     }
 
@@ -139,7 +154,7 @@ impl AppState {
             return;
         }
         if let Some(home) = self.orgs.list.iter().find(|org| !org.guest).cloned() {
-            self.switch_org(&home, None, cx);
+            self.switch_org(&home, cx);
         }
     }
 
@@ -226,6 +241,7 @@ impl AppState {
             self.call_output = crate::call::load_output(&self.store);
             self.second_ringer = crate::call::second_ringer::load_second_ringer(&self.store);
             self.headset_buttons = crate::call::headset_buttons::load_headset_buttons(&self.store);
+            self.incoming_noise = crate::call::incoming_noise::load_incoming_noise(&self.store);
             self.reload_chat_settings(cx);
             self.refresh_caption_attribution(cx);
             self.reload_spellcheck_settings(cx);

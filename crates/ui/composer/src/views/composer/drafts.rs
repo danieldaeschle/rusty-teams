@@ -6,8 +6,10 @@ use gpui_kit::*;
 use store::{AttachmentImage, DraftRecord, Store};
 use teams_core::Draft;
 
+use super::super::attachment_tray::AttachmentTray;
 use super::schedule::{ScheduledContent, scheduled_content};
 use super::{Composer, Outgoing};
+use crate::app_state::selection_for_or_store;
 use crate::local_previews::{draft_preview, load_local_previews};
 use crate::stored_outgoing::{decode, encode, encode_payload, inline_images};
 
@@ -43,10 +45,12 @@ fn content_without_card(draft: Option<Outgoing>) -> DraftContent {
     Some((encode_payload(&draft)?, pictures.collect()))
 }
 
+const THREAD_MARK: &str = ";messageid=";
+
 /// Each thread of a channel has a draft of its own.
 pub(super) fn stored_draft_key(conversation_id: &str, thread_root: Option<&str>) -> String {
     match thread_root {
-        Some(root) => format!("{conversation_id};messageid={root}"),
+        Some(root) => format!("{conversation_id}{THREAD_MARK}{root}"),
         None => conversation_id.to_owned(),
     }
 }
@@ -163,6 +167,43 @@ impl Composer {
             })
             .ok();
         }));
+    }
+
+    /// The draft that what is attached belongs to, also while a message is edited.
+    pub(super) fn place(&self) -> Option<String> {
+        let id = self.conversation_id.as_deref();
+        let id = id.filter(|id| !id.is_empty() && !self.inline)?;
+        Some(stored_draft_key(id, self.draft_thread.as_deref()))
+    }
+
+    /// What is attached stays behind with the draft, except in a chat that was deleted. When the
+    /// new message moves on to other recipients (`carry`), only what waited in the chat before
+    /// stays.
+    pub(super) fn leave_place(&mut self, carry: bool, cx: &App) {
+        self.leave_voice();
+        self.end_edit_tray(false, cx);
+        let Some(place) = self.place().filter(|place| self.is_known(place, cx)) else {
+            return;
+        };
+        if carry {
+            self.tray.put_away_again(place);
+        } else {
+            self.tray.put_away(place);
+        }
+    }
+
+    pub(super) fn is_known(&self, place: &str, cx: &App) -> bool {
+        let id = place.split(THREAD_MARK).next().unwrap_or(place);
+        let state = self.app.read(cx);
+        id == teams_core::NOTES_CHAT_ID
+            || selection_for_or_store(&state.sidebar, &state.store, id).is_some()
+    }
+
+    /// Whether files wait in a chat that is not open here, or behind an edit.
+    pub fn has_files_elsewhere(&self, cx: &App) -> bool {
+        let behind_edit = self.tray_before_edit.as_ref();
+        behind_edit.is_some_and(AttachmentTray::has_chips)
+            || (behind_edit.unwrap_or(&self.tray).places()).any(|place| self.is_known(place, cx))
     }
 
     fn draft_key(&self) -> Option<String> {
@@ -288,6 +329,22 @@ impl Composer {
         saved
     }
 
+    /// Saves what was typed since the last save. An unchanged draft keeps its time: a newer one
+    /// would look like a change to the other views of the chat and to the sync with Teams.
+    pub fn save_typed_draft(&mut self, cx: &mut Context<Self>) {
+        if self.has_unsaved_draft() || self.composed_text.is_some() {
+            self.save_draft_now(cx);
+        }
+    }
+
+    /// Whether the stored draft holds all of the text now. An unchanged one is not written again.
+    pub fn store_all_text(&mut self, cx: &mut Context<Self>) -> bool {
+        let unchanged = !self.has_unsaved_draft()
+            && self.composed_text.is_none()
+            && self.synced_draft == Some(content_without_card(self.storable_draft(cx)));
+        unchanged || self.save_draft_now(cx)
+    }
+
     pub(super) fn clear_stored_draft(&mut self, cx: &mut Context<Self>) {
         self.draft_save = None;
         self.saved_images = None;
@@ -317,6 +374,13 @@ impl Composer {
         if self.scheduling_for.as_deref() == Some(old_id) {
             self.scheduling_for = Some(new_id.to_owned());
         }
+        if old_id != new_id {
+            self.move_waiting_voice(old_id, new_id);
+            self.draft_tray().move_put_away(old_id, new_id.to_owned());
+            if self.is_in(new_id, None) {
+                self.draft_tray().take_back(new_id);
+            }
+        }
         if old_id == new_id || self.conversation_id.as_deref() != Some(old_id) {
             return;
         }
@@ -326,7 +390,11 @@ impl Composer {
         let has_storable_draft = self.storable_draft(cx).is_some();
         self.write_draft_now(DraftWrite::Delete(old_id.to_owned()), cx);
         if kept_target_draft {
-            if has_storable_draft || self.has_attachments(cx) || self.editing.is_some() {
+            if has_storable_draft
+                || self.has_attachments(cx)
+                || self.keeps_voice()
+                || self.editing.is_some()
+            {
                 self.conversation_id = Some(new_id.to_owned());
                 self.preserve_stored_draft = Some(new_id.to_owned());
             }
@@ -335,10 +403,12 @@ impl Composer {
         self.preserve_stored_draft = None;
         if has_storable_draft
             || self.has_attachments(cx)
+            || self.keeps_voice()
             || self.editing.is_some()
             || had_pending_save
         {
             self.conversation_id = Some(new_id.to_owned());
+            self.draft_tray().take_back(new_id);
             if has_storable_draft || had_pending_save {
                 self.save_draft_now(cx);
             }
@@ -352,10 +422,22 @@ impl Composer {
 
     /// Whether there is something that the stored draft leaves out, such as a file or an edit.
     pub fn has_unstored_content(&self, cx: &App) -> bool {
+        self.draft_key().is_some() && self.has_unsaved_draft() || self.has_content_without_draft(cx)
+    }
+
+    /// Whether there is something that no stored draft can hold, also after the next save.
+    pub fn has_content_without_draft(&self, cx: &App) -> bool {
         if self.draft_key().is_none() {
             return !self.is_empty(cx);
         }
-        self.has_unsaved_draft() || self.tray.has_chips()
+        self.tray.has_chips()
+    }
+
+    /// Shows the draft that another view stored, unless something was changed here since.
+    pub fn take_newer_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.holds_older_draft(cx) {
+            self.reload_stored_draft(window, cx);
+        }
     }
 
     /// Reloads the stored draft for the current conversation if an external writer changed it.
@@ -371,6 +453,34 @@ impl Composer {
         if stored != content_without_card(self.storable_draft(cx)) {
             self.load_stored_draft(window, cx);
         }
+    }
+
+    /// Incorporates a failed notification reply saved to `draft_key` so a pending composer save
+    /// cannot overwrite it.
+    pub fn absorb_unsent_reply(
+        &mut self,
+        draft_key: &str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.draft_key().as_deref() != Some(draft_key) {
+            return;
+        }
+        if self.draft_save.is_none() && self.composed_text.is_none() && !self.tray.has_chips() {
+            self.reload_stored_draft(window, cx);
+            return;
+        }
+        self.on_change(window, cx);
+        let end = self.draft.text().len();
+        let addition = if end == 0 {
+            text.to_owned()
+        } else {
+            format!("\n{text}")
+        };
+        self.replace_text(end..end, &addition, end, window, cx);
+        self.save_draft_now(cx);
+        cx.notify();
     }
 
     pub(super) fn load_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -398,7 +508,7 @@ impl Composer {
                 self.mention_inputs.clear();
                 self.link.reset();
                 self.replies.clear();
-                self.reset_importance();
+                self.reset_delivery();
                 self.set_post_subject("", window, cx);
                 self.close_announcement(window, cx);
                 self.load_draft(Draft::default(), InputContent::new(""), window, cx);
