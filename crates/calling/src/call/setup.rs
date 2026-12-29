@@ -126,6 +126,7 @@ pub(super) struct DriveState {
     /// or `sync_direct_hold` has queued the camera stop, which is sent once like any other.
     pub(super) camera_stop_untold: bool,
     pub(super) remote_hold: bool,
+    pub(super) remote_audio_inactive: bool,
     pub(super) same_peer: Option<SamePeerOffer>,
     pub(super) send_requests: RequestFilter,
     pub(super) send_capabilities: SendCapabilityReporter,
@@ -611,6 +612,7 @@ pub(super) async fn prepare(
     let mut layout_plan: OfferPlan;
     let mut direct_video_mid: Option<String> = None;
     let mut initial_share_mid: Option<String> = None;
+    let mut initial_remote_audio_inactive = false;
     // An incoming group call's mixer offer: its video lines are negotiated once the receive
     // side exists, like an escalation's (offer, signaled lines, from the mixer).
     let mut group_offer: Option<(String, Vec<crate::sdp::SignaledLine>, bool)> = None;
@@ -765,6 +767,7 @@ pub(super) async fn prepare(
             layout_plan = answered.remote.plan();
             // The direct camera and share routing is one-to-one only; a group call routes its
             // video through the slot table that negotiate_video_lines builds.
+            initial_remote_audio_inactive = is_audio_inactive(&teams_offer);
             if one_to_one {
                 direct_video_mid = answered.camera_mid.clone();
                 initial_share_mid = answered.receiving_share_mid.clone();
@@ -1074,6 +1077,7 @@ pub(super) async fn prepare(
     let mut main_meeting_sent = false;
     let mut local_hold = false;
     let mut remote_hold = false;
+    let remote_audio_inactive = initial_remote_audio_inactive;
     let mut same_peer: Option<SamePeerOffer> = None;
     let mut send_requests = RequestFilter::default();
     let mut send_capabilities = SendCapabilityReporter::default();
@@ -1241,6 +1245,7 @@ pub(super) async fn prepare(
         shown_hold: HoldState::from_flags(local_hold, remote_hold),
         camera_stop_untold: false,
         remote_hold,
+        remote_audio_inactive,
         same_peer,
         send_requests,
         send_capabilities,
