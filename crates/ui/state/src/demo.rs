@@ -3903,6 +3903,31 @@ pub fn tag_people(tag_id: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn join_candidates() -> Vec<teams_core::JoinCandidate> {
+    [
+        (
+            "Nora Feldmann",
+            "Data Analyst",
+            "Hamburg",
+            Some(DEMO_USER_NAME),
+        ),
+        ("Paul Winter", "Field Engineer", "Leipzig", None),
+        ("Lea Brandt", "UX Researcher", "Vienna", None),
+    ]
+    .into_iter()
+    .map(
+        |(name, job_title, location, sponsor)| teams_core::JoinCandidate {
+            user_mri: format!("8:orgid:demo-{name}"),
+            user_id: format!("demo-{name}"),
+            name: name.into(),
+            job_title: Some(job_title.into()),
+            location: Some(location.into()),
+            sponsors: sponsor.map(Into::into).into_iter().collect(),
+        },
+    )
+    .collect()
+}
+
 pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
     std::iter::once((DEMO_USER_ID, DEMO_USER_NAME, DEMO_USER_EMAIL))
         .chain(

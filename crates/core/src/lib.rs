@@ -49,6 +49,7 @@ mod hidden_chats;
 mod image_size;
 mod images;
 mod italic;
+mod join_requests;
 mod jumbo;
 mod legacy_card;
 mod library;
@@ -165,7 +166,7 @@ pub use chatsvc::{
     WorkLocation, WorkLocationKind, WorkLocationSource,
 };
 pub use chatsvc::{
-    ChannelPrivacy, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinableTeam,
+    ChannelPrivacy, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinRefusal, JoinableTeam,
     JoinedByCode, LeaveTeamOutcome, RecordingPolicy, SafeLinksPolicy, TeamCreation,
     TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
 };
@@ -215,6 +216,7 @@ pub use graph::{
     UploadedFile,
 };
 pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_image_url};
+pub use join_requests::JoinCandidate;
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use library::FolderDownloadApiError;
 pub use library_selected_archive::{

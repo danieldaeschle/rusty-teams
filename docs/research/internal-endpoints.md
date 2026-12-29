@@ -95,6 +95,8 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/beta/users/updateUserTranscriptMeetingSettings/tenant/{tenantId}/user/{userId}` | PUT | `crates/chatsvc/src/transcript_settings.rs` | update speaker attribution preference in live captions and transcripts | W | no |
 | `/beta/usersettings/{mri}/ringtonesettings` | POST | `crates/chatsvc/src/sound_settings.rs` | ringtone | W | no |
 | `/beta/users/groupsSettings` (body: the own user id in a list) | POST | `crates/chatsvc/src/team_admin.rs` | whether the user may create teams, and whether names are checked | R | no - Graph has the organization's group settings, not what applies to the user |
+| `/beta/teams/findJoinRequests` | POST | `crates/chatsvc/src/join_requests.rs` | who asks to join a private team | R | no - Graph has no join requests |
+| `/beta/teams/joinRequestAdminAction?silentAction=false`, `/beta/teams/bulkJoinRequestAdminAction?silentAction=false` | POST | `crates/chatsvc/src/join_requests.rs` | accept or deny one or all of them | W | no - Graph can only add the person as a member, the request stays open |
 | `/beta/teams/create` | POST | `crates/chatsvc/src/team_admin.rs` | create a team | W | yes - `POST /teams`, but the Teams web token has no `Team.Create` |
 | `/beta/teams/{teamThreadId}/channels` | POST | `crates/chatsvc/src/team_admin.rs` | create standard channel | W | yes - `POST /teams/{id}/channels`, but the Teams web token has no `Channel.Create` |
 | `/beta/teams/{teamThreadId}/channels/{channelId}` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename / delete standard channel | W | yes - `PATCH`/`DELETE /teams/{id}/channels/{id}`, no `Channel.ReadWrite.All` / `Channel.Delete.All` in the Teams web token |

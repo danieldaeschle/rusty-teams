@@ -5,6 +5,7 @@ pub mod cold_start_email;
 pub mod connection_banner;
 pub mod join_team_page;
 pub mod manage_team_page;
+mod manage_team_requests;
 mod manage_team_tags;
 #[cfg(test)]
 mod manage_team_tags_tests;

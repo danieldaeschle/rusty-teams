@@ -145,6 +145,20 @@ impl ActivityPanel {
         let Some(entry) = self.activity.read(cx).feed().get(id) else {
             return;
         };
+        if is_join_request(entry) {
+            let team = entry.conversation_id.clone();
+            let opened = self
+                .app
+                .update(cx, |state, cx| state.open_join_requests(&team, cx));
+            if opened {
+                self.activity
+                    .update(cx, |activity, cx| activity.mark_read(id, cx));
+                return;
+            }
+        }
+        let Some(entry) = self.activity.read(cx).feed().get(id) else {
+            return;
+        };
         let stored_reply = entry.reply_id.clone().filter(|reply_id| {
             self.app
                 .read(cx)
@@ -874,6 +888,15 @@ fn reply_headline(entry: &Entry, names: &str) -> String {
         "replyInChat" => tr_with("activity.replied_to_message", &[("names", names)]),
         _ => tr_with("activity.replied", &[("names", names)]),
     }
+}
+
+fn is_join_request(entry: &Entry) -> bool {
+    matches!(
+        entry.subtype.as_str(),
+        "pendingSelfJoinRequest"
+            | "pendingOnBehalfOfJoinRequest"
+            | "pendingOnBehalfOfJoinRequestMultiple"
+    )
 }
 
 fn team_label(entry: &Entry, channel: Option<(&str, &str)>) -> String {

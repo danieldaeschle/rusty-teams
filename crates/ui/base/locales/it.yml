@@ -3551,6 +3551,23 @@ team_page:
   tag_people: "%{count} persone"
   delete_tag_title: "Eliminare il tag %{tag}?"
   delete_tag_text: "Nessuno potrà più menzionarlo con @. Le persone restano nel team."
+  pending_requests: "Richieste in sospeso"
+  no_requests: "Non hai richieste di partecipazione."
+  requests_failed: "Si è verificato un problema e non è stato possibile caricare le richieste di partecipazione."
+  requested_by: "Richiesto da"
+  accept: "Accetta"
+  deny: "Rifiuta"
+  accept_all: "Accetta tutte"
+  deny_all: "Rifiuta tutte"
+  deny_all_title: "Rifiuta tutte le richieste di partecipazione"
+  deny_all_text: "Vuoi davvero rifiutare tutte le richieste di partecipazione per %{team}?"
+  request_accepted: "Hai accettato la richiesta."
+  request_denied: "Hai rifiutato la richiesta."
+  request_team_full: "Questo team è al completo. Per approvare altre richieste di partecipazione devi rimuovere dei membri."
+  request_not_allowed: "Non è possibile aggiungere l'utente a causa delle impostazioni dell'amministratore IT"
+  request_member: "%{name} è già un membro."
+  request_gone: "%{name} non ha più una richiesta in sospeso."
+  request_failed: "Si è verificato un errore durante l'aggiornamento dello stato delle richieste di partecipazione. Aggiorna per visualizzare gli aggiornamenti più recenti."
 title_bar:
   back: Indietro
   demo: Demo

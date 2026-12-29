@@ -13,6 +13,7 @@ use crate::runtime;
 pub enum TeamPageTab {
     Members,
     Tags,
+    PendingRequests,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,8 +180,10 @@ impl AppState {
         };
         open.tab = tab;
         self.changed(cx);
-        if tab == TeamPageTab::Tags {
-            self.load_team_tags(cx);
+        match tab {
+            TeamPageTab::Members => {}
+            TeamPageTab::Tags => self.load_team_tags(cx),
+            TeamPageTab::PendingRequests => self.load_join_requests(cx),
         }
     }
 
@@ -478,6 +481,7 @@ mod tests {
                 TagPeople::Loaded(vec![("mara".into(), None), ("anna".into(), None)]),
             )]),
             open_tags: HashSet::from(["Design".to_owned()]),
+            requests: Default::default(),
         }
     }
 

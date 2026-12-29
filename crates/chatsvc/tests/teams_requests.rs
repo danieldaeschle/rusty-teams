@@ -447,6 +447,23 @@ async fn a_team_is_created_as_teams_does() {
 }
 
 #[tokio::test]
+async fn join_requests_are_answered_as_teams_does() {
+    let recorder = Recorder::answering(json!({}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let person = format!("8:orgid:{PERSON}");
+    admin
+        .answer_join_request("group", &person, true)
+        .await
+        .unwrap();
+    check("answer a join request", &recorder.only());
+    admin
+        .answer_join_requests("group", &[person], false)
+        .await
+        .unwrap();
+    check("answer all join requests", &recorder.only());
+}
+
+#[tokio::test]
 async fn a_channel_is_left_as_teams_does() {
     let recorder = Recorder::answering(json!({}));
     let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");

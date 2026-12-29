@@ -218,6 +218,30 @@
         "topicThreadTopic?": "<string>"
       }
     },
+    "answer a join request": {
+      "source": "web script services-teams-and-channels.js `handleJoinRequest`; the ids from module team-dashboard `handleJoinRequest`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/teams/joinRequestAdminAction?silentAction=false",
+      "body": {
+        "GroupId": "<string>",
+        "UserMri": "<string>",
+        "ActionType": "Accept"
+      }
+    },
+    "answer all join requests": {
+      "source": "web script services-teams-and-channels.js `handleBulkJoinRequests`; the ids from module team-dashboard `handleBulkJoinRequests`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/teams/bulkJoinRequestAdminAction?silentAction=false",
+      "body": {
+        "GroupId": "<string>",
+        "UserMris": [
+          "<string>"
+        ],
+        "ActionType": "Reject"
+      }
+    },
     "leave a channel": {
       "source": "web worker inner~4 `leaveChannel` (`beta/teams/${team}/channels/${channel}/members/${userMri}`)",
       "service": "middle tier",

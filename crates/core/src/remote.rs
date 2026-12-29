@@ -301,6 +301,14 @@ pub trait Remote {
         Err(Error::Unsupported("a channel member count"))
     }
 
+    async fn team_visibility(&self, _team_id: &str) -> Result<Option<String>> {
+        Err(Error::Unsupported("the visibility of a team"))
+    }
+
+    async fn people_profiles(&self, _user_ids: &[String]) -> Result<Vec<chatsvc::UserProfile>> {
+        Err(Error::Unsupported("profiles of people"))
+    }
+
     async fn channel_members(
         &self,
         _team_id: &str,
@@ -1620,6 +1628,16 @@ impl Remote for Graph {
 
     async fn channel_member_count(&self, team_id: &str, channel_id: &str) -> Result<usize> {
         Ok(Graph::channel_member_count(self, team_id, channel_id).await?)
+    }
+
+    async fn team_visibility(&self, team_id: &str) -> Result<Option<String>> {
+        Ok(Graph::team_visibility(self, team_id).await?)
+    }
+
+    async fn people_profiles(&self, user_ids: &[String]) -> Result<Vec<chatsvc::UserProfile>> {
+        Ok(chatsvc::UserProfiles::new(self.session())
+            .fetch(user_ids)
+            .await?)
     }
 
     async fn channel_members(&self, team_id: &str, channel_id: &str) -> Result<Vec<graph::Member>> {
