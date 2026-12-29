@@ -21,6 +21,8 @@ pub struct PopOutTarget {
 pub struct AppHooks {
     pub raise_meeting: fn(&Entity<AppState>, &mut App),
     pub pop_out: fn(&Entity<AppState>, &PopOutTarget, &mut App),
+    /// What the active chat window of an org shows. `None` while no such window is active.
+    pub active_pop_out: fn(&Entity<AppState>, &mut App) -> Option<PopOutTarget>,
     pub main_window: fn(&App) -> Option<AnyWindowHandle>,
     /// The loaded orgs, the home org first.
     pub loaded_orgs: fn(&App) -> Vec<Entity<AppState>>,
@@ -53,6 +55,11 @@ pub fn pop_out(state: &Entity<AppState>, target: &PopOutTarget, cx: &mut App) {
     if let Some(hooks) = cx.try_global::<AppHooks>().copied() {
         (hooks.pop_out)(state, target, cx);
     }
+}
+
+pub fn active_pop_out(state: &Entity<AppState>, cx: &mut App) -> Option<PopOutTarget> {
+    let hooks = cx.try_global::<AppHooks>().copied()?;
+    (hooks.active_pop_out)(state, cx)
 }
 
 pub fn loaded_orgs(cx: &App) -> Vec<Entity<AppState>> {

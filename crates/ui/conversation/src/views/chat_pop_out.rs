@@ -6,7 +6,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::app_hooks::{PopOutTarget, main_window};
-use super::conversation::{ConversationView, hosted_conversation};
+use super::conversation::{ConversationView, hosted_conversation, user_active};
 use super::image_viewer_host::ImageViewerHost;
 use crate::app_state::{AppState, Selection, selection_for_or_store, selection_title};
 use crate::theme;
@@ -155,6 +155,21 @@ pub fn close_windows_of(app: &Entity<AppState>, cx: &mut App) {
                 .ok();
         }
     });
+}
+
+/// What the chat window in front shows, while somebody is at the computer.
+pub fn active_target(app: &Entity<AppState>, cx: &mut App) -> Option<PopOutTarget> {
+    if !user_active(cx) {
+        return None;
+    }
+    let active = cx.active_window()?;
+    let windows = &cx.try_global::<ChatPopOuts>()?.windows;
+    windows
+        .iter()
+        .find(|(key, (window, _))| {
+            key.org == app.entity_id() && window.window_id() == active.window_id()
+        })
+        .map(|(key, _)| key.target.clone())
 }
 
 fn selection_of(app: &Entity<AppState>, conversation_id: &str, cx: &App) -> Selection {

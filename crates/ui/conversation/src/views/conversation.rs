@@ -68,6 +68,7 @@ mod chat_request;
 mod jump;
 mod notes_space;
 mod open;
+pub(crate) use open::user_active;
 mod paging;
 mod pins;
 mod proposal;

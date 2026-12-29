@@ -30,7 +30,7 @@ use teams_core::{AdaptiveCard, JumpPlan, LinkPreview, WindowDirection, is_notes_
 const SKELETON_AFTER: Duration = Duration::from_millis(150);
 
 /// Idle only when the last sample was idle too, so the next active sample retries the read.
-pub(super) fn user_active(cx: &App) -> bool {
+pub(crate) fn user_active(cx: &App) -> bool {
     cx.try_global::<UserInputHandle>()
         .is_none_or(|input| input.0.active_now())
         || cx

@@ -124,6 +124,7 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
             }
         },
         pop_out: chat_pop_out::pop_out,
+        active_pop_out: chat_pop_out::active_target,
         loaded_orgs: crate::loaded_accounts::states,
         activity_for,
         confirm_sign_out: crate::sign_out::confirm,
