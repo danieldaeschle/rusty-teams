@@ -549,12 +549,7 @@ impl Session {
         if matches!(&result, Err(AccessOverviewError::Unauthorized))
             && strict_content::current(self, expected_key, cancelled)
         {
-            self.reject_strict_permission_token_if_current(
-                expected_key,
-                cancelled,
-                &scope,
-                &token,
-            );
+            self.reject_strict_permission_token_if_current(expected_key, cancelled, &scope, &token);
         }
         result.map_err(ArchiveMetadataError::from)
     }
