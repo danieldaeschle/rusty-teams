@@ -1109,6 +1109,48 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_mention_with_letters_right_after_it_is_sent_restored_and_rewritten(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".to_owned())
+            })
+        });
+        let sent = |typist: &mut Typist| {
+            let outgoing = typist.outgoing();
+            let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+            assert_eq!(mentions.len(), 1, "{html}");
+            html
+        };
+        typist.type_text("@Mara");
+        typist.press("tab");
+        typist.press("backspace");
+        typist.type_text("s plan");
+        let expected = r#"<p><at id="0">Mara</at>s plan</p>"#;
+        assert_eq!(sent(&mut typist), expected);
+
+        let outgoing = typist.outgoing();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&outgoing, window, cx))
+        });
+        assert_eq!(sent(&mut typist), expected);
+
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.ask_about_the_draft(cx);
+                composer.answer_arrives("This is @Maras plan.", window, cx)
+            })
+        });
+        assert_eq!(
+            sent(&mut typist),
+            r#"<p>This is <at id="0">Mara</at>s plan.</p>"#
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_mention_picked_right_after_an_image_is_sent_and_restored(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();
