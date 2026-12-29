@@ -2862,6 +2862,13 @@ state:
     added_history_day: "%{initiator} adicionou %{targets} ao chat e compartilhou o histórico do chat do último dia."
     added_history_days: "%{initiator} adicionou %{targets} ao chat e compartilhou o histórico do chat dos últimos %{days} dias."
 activity:
+  asked_to_join: "%{actor} pediu para entrar em %{team}"
+  asked_to_add: "%{actor} pediu para adicionar membros a %{team}"
+  shared_channel_you: "%{actor} compartilhou um canal com você"
+  made_channel_owner: "%{actor} tornou você proprietário de um canal"
+  shared_channel_team: "%{actor} compartilhou um canal com sua equipe"
+  unshared_channel_team: "%{actor} parou de compartilhar um canal com sua equipe"
+  unshared_channel: "%{actor} parou de compartilhar o canal com uma equipe"
   a_team: "uma equipe"
   added_you: "%{actor} adicionou você a %{team}"
   agent_proposals: "Propostas de agentes"

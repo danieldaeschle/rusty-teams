@@ -2862,6 +2862,13 @@ state:
     added_history_day: "%{initiator} добавил(а) %{targets} в чат и предоставил доступ к истории чата за последние сутки."
     added_history_days: "%{initiator} добавил(а) %{targets} в чат и предоставил доступ к истории чата за последние %{days} дн."
 activity:
+  asked_to_join: "%{actor} запрашивает присоединение к %{team}"
+  asked_to_add: "%{actor} запрашивает добавление участников в %{team}"
+  shared_channel_you: "%{actor} делится с вами каналом"
+  made_channel_owner: "%{actor} назначает вас владельцем канала"
+  shared_channel_team: "%{actor} делится каналом с вашей командой"
+  unshared_channel_team: "%{actor} больше не делится каналом с вашей командой"
+  unshared_channel: "%{actor} больше не делится каналом с командой"
   a_team: "команды"
   added_you: "%{actor} добавил(а) вас в состав %{team}"
   agent_proposals: "Предложения агентов"

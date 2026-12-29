@@ -815,9 +815,26 @@ fn headline_with_index(
                 &[("actor", &actor), ("team", &team_label(entry, channel))],
             );
         }
-        (Kind::Team, _) => {
+        (Kind::Team, subtype) => {
+            let key = match subtype {
+                "pendingSelfJoinRequest" => "activity.asked_to_join",
+                "pendingOnBehalfOfJoinRequest" | "pendingOnBehalfOfJoinRequestMultiple" => {
+                    "activity.asked_to_add"
+                }
+                "addedToSharedChannel" => "activity.shared_channel_you",
+                "promotedToSharedChannelOwner" => "activity.made_channel_owner",
+                "teamShareTeamOwnerNotify" => "activity.shared_channel_team",
+                "channelOwnerUnshareTeamOwnerNotify" | "hostOwnerUnshareTeamOwnerNotify" => {
+                    "activity.unshared_channel_team"
+                }
+                "teamOwnerUnshareChannelOwnerNotify" | "hostOwnerUnshareChannelOwnerNotify" => {
+                    "activity.unshared_channel"
+                }
+                "addedToTeam" | "" => "activity.added_you",
+                _ => return actor,
+            };
             return tr_with(
-                "activity.added_you",
+                key,
                 &[("actor", &actor), ("team", &team_label(entry, channel))],
             );
         }
@@ -1440,6 +1457,40 @@ mod tests {
             ),
             "Anna added you to Platform"
         );
+        for (subtype, text) in [
+            ("pendingSelfJoinRequest", "Anna requested to join Platform"),
+            (
+                "pendingOnBehalfOfJoinRequestMultiple",
+                "Anna requested to add members to Platform",
+            ),
+            ("addedToSharedChannel", "Anna shared a channel with you"),
+            (
+                "promotedToSharedChannelOwner",
+                "Anna made you an owner of a channel",
+            ),
+            (
+                "teamShareTeamOwnerNotify",
+                "Anna shared a channel with your team",
+            ),
+            (
+                "channelOwnerUnshareTeamOwnerNotify",
+                "Anna stopped sharing a channel with your team",
+            ),
+            (
+                "teamOwnerUnshareChannelOwnerNotify",
+                "Anna stopped sharing the channel with a team",
+            ),
+            ("somethingNew", "Anna"),
+        ] {
+            assert_eq!(
+                headline(
+                    &with(Kind::Team, "teamMembershipChange", subtype, 1),
+                    &sidebar,
+                    &HashMap::new()
+                ),
+                text
+            );
+        }
     }
 
     #[test]

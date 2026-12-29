@@ -2862,6 +2862,13 @@ state:
     added_history_day: "Προσθήκη στη συνομιλία: %{targets} (από %{initiator}), με κοινή χρήση του ιστορικού της τελευταίας ημέρας."
     added_history_days: "Προσθήκη στη συνομιλία: %{targets} (από %{initiator}), με κοινή χρήση του ιστορικού των τελευταίων %{days} ημερών."
 activity:
+  asked_to_join: "Ο χρήστης %{actor} ζήτησε συμμετοχή στην ομάδα %{team}"
+  asked_to_add: "Ο χρήστης %{actor} ζήτησε προσθήκη μελών στην ομάδα %{team}"
+  shared_channel_you: "Ο χρήστης %{actor} μοιράστηκε ένα κανάλι μαζί σας"
+  made_channel_owner: "Ο χρήστης %{actor} σάς έκανε κάτοχο ενός καναλιού"
+  shared_channel_team: "Ο χρήστης %{actor} μοιράστηκε ένα κανάλι με την ομάδα σας"
+  unshared_channel_team: "Ο χρήστης %{actor} σταμάτησε την κοινή χρήση ενός καναλιού με την ομάδα σας"
+  unshared_channel: "Ο χρήστης %{actor} σταμάτησε την κοινή χρήση του καναλιού με μια ομάδα"
   a_team: "μια ομάδα"
   added_you: "Προσθήκη σας στην ομάδα %{team} από %{actor}"
   agent_proposals: "Προτάσεις βοηθών AI"

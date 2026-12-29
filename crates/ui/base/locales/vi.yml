@@ -2862,6 +2862,13 @@ state:
     added_history_day: "%{initiator} đã thêm %{targets} vào cuộc trò chuyện và chia sẻ lịch sử trò chuyện trong ngày qua."
     added_history_days: "%{initiator} đã thêm %{targets} vào cuộc trò chuyện và chia sẻ lịch sử trò chuyện trong %{days} ngày qua."
 activity:
+  asked_to_join: "%{actor} đã yêu cầu tham gia %{team}"
+  asked_to_add: "%{actor} đã yêu cầu thêm thành viên vào %{team}"
+  shared_channel_you: "%{actor} đã chia sẻ một kênh với bạn"
+  made_channel_owner: "%{actor} đã đặt bạn làm chủ sở hữu của một kênh"
+  shared_channel_team: "%{actor} đã chia sẻ một kênh với nhóm của bạn"
+  unshared_channel_team: "%{actor} đã ngừng chia sẻ một kênh với nhóm của bạn"
+  unshared_channel: "%{actor} đã ngừng chia sẻ kênh với một nhóm"
   a_team: "một nhóm"
   added_you: "%{actor} đã thêm bạn vào %{team}"
   agent_proposals: "Đề xuất của trợ lý AI"

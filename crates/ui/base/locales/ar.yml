@@ -2862,6 +2862,13 @@ state:
     added_history_day: "أضاف %{initiator} %{targets} إلى الدردشة وشارك سجل الدردشة من اليوم الماضي."
     added_history_days: "أضاف %{initiator} %{targets} إلى الدردشة وشارك سجل الدردشة لآخر %{days} يوم."
 activity:
+  asked_to_join: "طلب %{actor} الانضمام إلى %{team}"
+  asked_to_add: "طلب %{actor} إضافة أعضاء إلى %{team}"
+  shared_channel_you: "شارك %{actor} قناة معك"
+  made_channel_owner: "جعلك %{actor} مالكًا لقناة"
+  shared_channel_team: "شارك %{actor} قناة مع فريقك"
+  unshared_channel_team: "أوقف %{actor} مشاركة قناة مع فريقك"
+  unshared_channel: "أوقف %{actor} مشاركة القناة مع فريق"
   a_team: "فريق"
   added_you: "أضافك %{actor} إلى %{team}"
   agent_proposals: "اقتراحات الوكيل"

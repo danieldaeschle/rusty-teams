@@ -2516,6 +2516,13 @@ state:
     added_history_day: "%{initiator} が %{targets} をチャットに追加し、過去 1 日のチャット履歴を共有しました。"
     added_history_days: "%{initiator} が %{targets} をチャットに追加し、過去 %{days} 日間のチャット履歴を共有しました。"
 activity:
+  asked_to_join: "%{actor} さんが %{team} への参加をリクエストしました"
+  asked_to_add: "%{actor} さんが %{team} へのメンバーの追加をリクエストしました"
+  shared_channel_you: "%{actor} さんがあなたとチャネルを共有しました"
+  made_channel_owner: "%{actor} さんがあなたをチャネルの所有者にしました"
+  shared_channel_team: "%{actor} さんがあなたのチームとチャネルを共有しました"
+  unshared_channel_team: "%{actor} さんがあなたのチームとのチャネルの共有を停止しました"
+  unshared_channel: "%{actor} さんがチームとのチャネルの共有を停止しました"
   a_team: "チーム"
   added_you: "%{actor} があなたを %{team} に追加しました"
   agent_proposals: "エージェントの提案"

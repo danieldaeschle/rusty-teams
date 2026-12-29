@@ -2862,6 +2862,13 @@ state:
     added_history_day: "%{initiator} 已將 %{targets} 新增至聊天，並分享過去 1 天的聊天記錄。"
     added_history_days: "%{initiator} 已將 %{targets} 新增至聊天，並分享過去 %{days} 天的聊天記錄。"
 activity:
+  asked_to_join: "%{actor} 要求加入 %{team}"
+  asked_to_add: "%{actor} 要求將成員新增至 %{team}"
+  shared_channel_you: "%{actor} 與您共用了一個頻道"
+  made_channel_owner: "%{actor} 已將您設為頻道擁有者"
+  shared_channel_team: "%{actor} 與您的團隊共用了一個頻道"
+  unshared_channel_team: "%{actor} 已停止與您的團隊共用頻道"
+  unshared_channel: "%{actor} 已停止與一個團隊共用該頻道"
   a_team: "團隊"
   added_you: "%{actor} 已將您新增至 %{team}"
   agent_proposals: "代理程式提案"

@@ -2862,6 +2862,13 @@ state:
     added_history_day: "%{initiator}, %{targets} kişisini sohbete ekledi ve son bir günün sohbet geçmişini paylaştı."
     added_history_days: "%{initiator}, %{targets} kişisini sohbete ekledi ve son %{days} günün sohbet geçmişini paylaştı."
 activity:
+  asked_to_join: "%{actor}, %{team} ekibine katılmak istiyor"
+  asked_to_add: "%{actor}, %{team} ekibine üye eklemek istiyor"
+  shared_channel_you: "%{actor} sizinle bir kanal paylaştı"
+  made_channel_owner: "%{actor} sizi bir kanalın sahibi yaptı"
+  shared_channel_team: "%{actor} ekibinizle bir kanal paylaştı"
+  unshared_channel_team: "%{actor} ekibinizle bir kanalı paylaşmayı durdurdu"
+  unshared_channel: "%{actor} kanalı bir ekiple paylaşmayı durdurdu"
   a_team: bir ekip
   added_you: "%{actor} sizi %{team} ekibine ekledi"
   agent_proposals: Agent önerileri

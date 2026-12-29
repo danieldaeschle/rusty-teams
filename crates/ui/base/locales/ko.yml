@@ -2862,6 +2862,13 @@ state:
     added_history_day: "%{initiator} 님이 채팅에 다음 사용자를 추가하고 지난 1일간의 채팅 기록을 공유했습니다: %{targets}."
     added_history_days: "%{initiator} 님이 채팅에 다음 사용자를 추가하고 지난 %{days}일간의 채팅 기록을 공유했습니다: %{targets}."
 activity:
+  asked_to_join: "%{actor}님이 %{team} 참가를 요청했습니다"
+  asked_to_add: "%{actor}님이 %{team}에 구성원 추가를 요청했습니다"
+  shared_channel_you: "%{actor}님이 나와 채널을 공유했습니다"
+  made_channel_owner: "%{actor}님이 나를 채널 소유자로 지정했습니다"
+  shared_channel_team: "%{actor}님이 내 팀과 채널을 공유했습니다"
+  unshared_channel_team: "%{actor}님이 내 팀과의 채널 공유를 중지했습니다"
+  unshared_channel: "%{actor}님이 팀과의 채널 공유를 중지했습니다"
   a_team: "팀"
   added_you: "%{actor} 님이 회원님을 %{team}에 추가했습니다."
   agent_proposals: "에이전트 제안"

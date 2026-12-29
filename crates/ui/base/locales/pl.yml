@@ -2862,6 +2862,13 @@ state:
     added_history_day: "Użytkownik %{initiator} dodał do czatu: %{targets} i udostępnił historię czatu z ostatniego dnia."
     added_history_days: "Użytkownik %{initiator} dodał do czatu: %{targets} i udostępnił historię czatu z ostatnich dni: %{days}."
 activity:
+  asked_to_join: "%{actor} prosi o dołączenie do %{team}"
+  asked_to_add: "%{actor} prosi o dodanie członków do %{team}"
+  shared_channel_you: "%{actor} udostępnia Ci kanał"
+  made_channel_owner: "%{actor} nadaje Ci rolę właściciela kanału"
+  shared_channel_team: "%{actor} udostępnia kanał Twojemu zespołowi"
+  unshared_channel_team: "%{actor} nie udostępnia już kanału Twojemu zespołowi"
+  unshared_channel: "%{actor} nie udostępnia już tego kanału zespołowi"
   a_team: "zespołu"
   added_you: "%{actor} dodaje Cię do: %{team}"
   agent_proposals: "Propozycje agentów"

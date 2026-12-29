@@ -2862,6 +2862,13 @@ state:
     added_history_day: "Používateľ %{initiator} pridal %{targets} do chatu a zdieľal históriu chatu za posledný deň."
     added_history_days: "Používateľ %{initiator} pridal %{targets} do chatu a zdieľal históriu chatu za posledných %{days} dní."
 activity:
+  asked_to_join: "%{actor} žiada o pripojenie k tímu %{team}"
+  asked_to_add: "%{actor} žiada o pridanie členov do tímu %{team}"
+  shared_channel_you: "%{actor} s vami zdieľa kanál"
+  made_channel_owner: "%{actor} vás určuje za vlastníka kanála"
+  shared_channel_team: "%{actor} zdieľa kanál s vaším tímom"
+  unshared_channel_team: "%{actor} už nezdieľa kanál s vaším tímom"
+  unshared_channel: "%{actor} už nezdieľa kanál s tímom"
   a_team: "tím"
   added_you: "Používateľ %{actor} vás pridal do tímu %{team}"
   agent_proposals: "Návrhy agentov"
