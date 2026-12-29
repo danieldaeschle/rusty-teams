@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use chatsvc::{
     CallLogEntry, EventKind, ForwardResult, MessageEvent, MessageReminder, PinnedMessage,
     PostFollowState, ReminderChange, SavedMessage,
@@ -98,14 +96,6 @@ impl<R: Remote> SyncEngine<R> {
             log::warn!("follow state of a thread not stored: {error}");
         }
         Ok(annotation)
-    }
-
-    pub async fn post_follow_states(
-        &self,
-        channel_id: &str,
-        root_ids: &[String],
-    ) -> Result<HashMap<String, PostFollowState>> {
-        self.remote.post_follow_states(channel_id, root_ids).await
     }
 
     pub async fn list_saved(&self) -> Result<Vec<SavedMessage>> {

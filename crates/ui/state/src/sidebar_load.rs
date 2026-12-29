@@ -106,6 +106,7 @@ impl AppState {
             .and_then(|chat_id| self.next_chat_after(chat_id));
         self.adopt_loaded_sidebar(loaded, cx);
         self.warm_recent_chats();
+        self.warm_thread_states();
         if removed {
             self.leave_removed_selection(next, cx);
         }
