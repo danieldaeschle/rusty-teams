@@ -201,7 +201,9 @@ pub fn remove(cx: &mut App) {
     let Some(layout) = Layout::current() else {
         return;
     };
-    match linux_desktop::uninstall(&layout) {
+    let removed = app_base::autostart::remove_entries_of(&layout.installed_binary())
+        .and_then(|()| linux_desktop::uninstall(&layout));
+    match removed {
         Ok(()) => notice(tr("install.removed"), cx),
         Err(error) => notice(failure("install.remove_failed", &error.to_string()), cx),
     }
