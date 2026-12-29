@@ -1139,6 +1139,9 @@ impl NotificationCenter {
             .sender_id
             .as_ref()
             .is_some_and(|sender| source.read(cx).priority_contacts.contains(sender));
+        if source.read(cx).is_chat_request(&incoming.conversation_id) {
+            incoming.preview = Preview::Text(tr("conversation.request.toast"));
+        }
         let bubble_text = match incoming.preview.text() {
             Some(text) => text.replace('\n', " "),
             None => tr("notify.sent_picture"),
@@ -3309,6 +3312,11 @@ impl NotificationCenter {
             done(self, sent, cx);
             return;
         }
+        // The text is kept, and the chat asks to accept it first.
+        if state.is_chat_request(&conversation_id) {
+            done(self, false, cx);
+            return;
+        }
         let receiver = if let Some(engine) = state.engine.clone() {
             runtime::spawn(async move {
                 if is_channel {
@@ -4543,6 +4551,7 @@ mod tests {
                 },
             ],
             teams: vec![SidebarTeam {
+                access: Default::default(),
                 rights: Default::default(),
                 team: TeamRecord {
                     id: "t".into(),

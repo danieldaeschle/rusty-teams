@@ -390,9 +390,15 @@ impl Composer {
         if self.draft.in_code(self.selection(cx).start) {
             return false;
         }
-        if let Some(lines) = Self::copied_lines(item, &text) {
-            let cursor = self.draft.paste_lines(self.selection(cx), &lines);
-            self.commit(Some(cursor), window, cx);
+        if let Some(copied) = Self::copied(item, &text) {
+            let selection = self.selection(cx);
+            let start = selection.start;
+            let cursor = self.draft.paste_lines(selection, &copied.lines);
+            let edits = self.draft.take_edits();
+            self.apply_to_input(edits, cursor..cursor, window, cx);
+            self.place_copied_mentions(start..cursor, copied.mentions, window, cx);
+            self.record(StepKind::Other, cx);
+            self.schedule_draft_save(cx);
             return true;
         }
         if self.in_table(window, cx) || self.app.read(cx).markdown_mode {

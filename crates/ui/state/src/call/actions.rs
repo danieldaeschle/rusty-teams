@@ -36,6 +36,7 @@ use super::ring::{MissedCall, RingOutcome};
 use super::summary::ShareTarget;
 use super::target::{
     CallPlan, has_group_room, is_echo_chat, is_organizer, organized_by, plan_for_chat,
+    too_big_to_ring, too_big_to_ring_text,
 };
 use crate::app_state::{AppEvent, AppState, CaptionLine, Selection, chat_title, selection_for};
 use crate::demo::{JONAS_ID, LEA_ID, MARA_ID, PRIYA_ID, TOBIAS_ID};
@@ -430,6 +431,10 @@ impl AppState {
         // and follows the camera choice saved from the prejoin (off by default), like every
         // other join. "Audio call" from the same menu still rings the members.
         let room = with_video && chat.is_some_and(has_group_room);
+        if !room && chat.is_some_and(too_big_to_ring) {
+            self.raise_notice(too_big_to_ring_text(), None, cx);
+            return;
+        }
         let with_video = if room {
             self.join_options.camera_on
         } else {
@@ -1150,7 +1155,21 @@ impl AppState {
         .then(|| call.model.share_thumbnails.clone());
         let app_icons = matches!(update, CallUpdate::ShareApps(_))
             .then(|| std::mem::take(&mut call.model.share_apps));
+        let turned_off = [calling::Modality::Mic, calling::Modality::Camera]
+            .map(|modality| (modality, call.model.turned_off_for_me(modality)));
         call.model.apply(update);
+        let turned: Vec<(calling::Modality, bool)> = turned_off
+            .into_iter()
+            .map(|(modality, before)| (modality, before, call.model.turned_off_for_me(modality)))
+            .filter(|(_, before, now)| before != now)
+            .map(|(modality, _, now)| (modality, now))
+            .collect();
+        for (modality, off) in turned {
+            self.attendee_modality_turned(modality, off, cx);
+        }
+        let Some(call) = self.call.as_mut().filter(|call| call.id == call_id) else {
+            return;
+        };
         for image in app_icons
             .into_iter()
             .flatten()
@@ -1362,6 +1381,45 @@ impl AppState {
                 }
             }
         }
+    }
+
+    fn attendee_modality_turned(
+        &mut self,
+        modality: calling::Modality,
+        off: bool,
+        cx: &mut Context<Self>,
+    ) {
+        use calling::Modality::{Camera, Mic};
+        let Some(call) = self.call.as_ref() else {
+            return;
+        };
+        let stop = match modality {
+            Mic if off && !call.model.muted => Some(CallCommand::Mute(MuteCommand::Mute)),
+            Camera if off && call.model.camera_on => Some(CallCommand::SetCamera(false)),
+            _ => None,
+        };
+        let (title, detail) = match (modality, off) {
+            (Mic, true) => ("calls.notice.mic_turned_off", "calls.notice.cannot_unmute"),
+            (Mic, false) => ("calls.notice.mic_turned_on", "calls.notice.unmute_to_speak"),
+            (Camera, true) => (
+                "calls.notice.camera_turned_off",
+                "calls.notice.cannot_share_video",
+            ),
+            (Camera, false) => ("calls.notice.camera_turned_on", ""),
+        };
+        let text = if detail.is_empty() {
+            app_base::ui_locale::tr(title)
+        } else {
+            format!(
+                "{} {}",
+                app_base::ui_locale::tr(title),
+                app_base::ui_locale::tr(detail)
+            )
+        };
+        if let Some(command) = stop {
+            self.send_call_command(command);
+        }
+        self.raise_notice(text, None, cx);
     }
 
     pub fn toggle_call_mute(&mut self, _cx: &mut Context<Self>) {
@@ -1967,6 +2025,11 @@ impl AppState {
         })
     }
 
+    /// `None` for the default yellow, as Teams sends it.
+    fn chosen_skin_tone(&self) -> Option<u8> {
+        Some(teams_core::skin_tone(&self.store)).filter(|tone| *tone > 0)
+    }
+
     pub fn toggle_call_hand(&mut self, cx: &mut Context<Self>) {
         let Some(call) = self
             .call
@@ -1977,7 +2040,11 @@ impl AppState {
         };
         let raised = call.model.own_hand.is_none();
         call.model.own_hand = raised.then_some(u64::MAX);
-        self.send_call_command(CallCommand::SetHand(raised));
+        self.send_call_command(if raised {
+            CallCommand::RaiseHand(self.chosen_skin_tone())
+        } else {
+            CallCommand::LowerOwnHand
+        });
         if raised {
             self.raise_notice(tr("calls.notice.hand_raised"), None, cx);
         }
@@ -2017,7 +2084,8 @@ impl AppState {
             call.model
                 .note_reaction(own_mri, reaction.clone(), Instant::now());
         }
-        self.send_call_command(CallCommand::SendReaction(reaction));
+        let skin_tone = self.chosen_skin_tone();
+        self.send_call_command(CallCommand::SendReaction(reaction, skin_tone));
         cx.emit(AppEvent::Call);
         cx.notify();
     }
@@ -3996,10 +4064,13 @@ mod tests {
                 state.lower_all_call_hands(cx);
             })
         });
-        assert_eq!(control.try_recv_command(), Some(CallCommand::SetHand(true)));
         assert_eq!(
             control.try_recv_command(),
-            Some(CallCommand::SendReaction(Reaction::Heart))
+            Some(CallCommand::RaiseHand(None))
+        );
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SendReaction(Reaction::Heart, None))
         );
         assert_eq!(control.try_recv_command(), None);
         let (organizer, mut organizer_control) = app_with_commands(cx, live_meeting(true), None);
@@ -5738,6 +5809,7 @@ mod tests {
             app.update(cx, |state, cx| {
                 state.mode.demo = true;
                 state.sidebar.teams.push(store::SidebarTeam {
+                    access: Default::default(),
                     team: store::TeamRecord {
                         id: "team".into(),
                         name: "Design".into(),

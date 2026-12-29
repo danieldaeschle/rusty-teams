@@ -17,6 +17,15 @@ const COLLAPSE_ALL: &str = "alt-q";
 const CLOUD_PICKER: &str = "composer/cloud-picker";
 
 fn shell(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+    let (visual, app) = asking_shell(cx);
+    app.read_with(&visual, |state, _| {
+        let skip = "sidebar.mark_all_read.dont_ask";
+        state.store.set_meta(skip, "1").unwrap();
+    });
+    (visual, app)
+}
+
+fn asking_shell(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
     let (handle, app) = mount(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1280.), px(800.)));
@@ -115,6 +124,20 @@ fn choose(visual: &mut VisualTestContext, label: &str) {
         menu.click(row.index, cx);
     });
     collect(visual, None);
+}
+
+#[gpui_kit::test]
+fn marking_everything_read_asks_first(cx: &mut TestAppContext) {
+    let (mut visual, app) = asking_shell(cx);
+    assert!(unread_chats(&visual, &app) > 0);
+    press(&mut visual, MARK_ALL_READ);
+    assert!(unread_chats(&visual, &app) > 0);
+    let confirm = visual
+        .debug_bounds("mark-all-read-confirm")
+        .expect("the question");
+    visual.simulate_click(confirm.center(), Modifiers::default());
+    collect(&mut visual, None);
+    assert_eq!(unread_chats(&visual, &app), 0);
 }
 
 #[gpui_kit::test]

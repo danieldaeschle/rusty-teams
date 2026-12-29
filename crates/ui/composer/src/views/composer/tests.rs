@@ -1037,6 +1037,29 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_cut_mention_is_a_mention_again_after_pasting(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = app_widgets::views::proposal_parts::sample_entry(
+            "Hi @Ada Example please",
+            &[("u1", "Ada Example")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("secondary-a");
+        typist.press("secondary-x");
+        assert_eq!(typist.value(), "");
+        typist.press("secondary-v");
+        assert_eq!(typist.value(), "Hi @Ada Example please");
+        typist.press("secondary-v");
+        let mentions = typist.outgoing().mentions;
+        assert_eq!(mentions.len(), 2);
+        assert_eq!(
+            mentions[1].target,
+            teams_core::MentionInput::user("u1", "Ada Example").target
+        );
+    }
+
+    #[gpui_kit::test]
     fn partial_formatting_applies_to_the_whole_shortened_mention(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let entry = app_widgets::views::proposal_parts::sample_entry(

@@ -167,14 +167,7 @@ mod glue {
     }
 
     fn any_in_call(state: &Entity<AppState>, cx: &App) -> bool {
-        match crate::loaded_orgs::handle(cx) {
-            Some(orgs) => orgs
-                .read(cx)
-                .states()
-                .iter()
-                .any(|state| state.read(cx).in_call()),
-            None => state.read(cx).in_call(),
-        }
+        state.read(cx).in_call() || crate::loaded_accounts::any_in_call(cx)
     }
 
     /// Answers a waiting `applicationShouldTerminate:`. Returns false when none waits.

@@ -918,6 +918,28 @@ fn a_selection_ending_at_the_next_line_start_leaves_that_line_alone() {
 }
 
 #[test]
+fn an_indented_number_starts_a_list_of_its_own() {
+    let mut draft = Draft::from_markdown("1. a\n2. b\n3. c\n4. d");
+    let ranges = draft.line_ranges();
+    assert!(draft.indent(ranges[1].start..ranges[2].end, false));
+    assert_eq!(draft.text(), "1. a\n1. b\n2. c\n2. d");
+    assert!(!draft.to_html().contains("start="));
+}
+
+#[test]
+fn deleting_several_lines_at_once_leaves_a_plain_paragraph() {
+    for markdown in ["# a\nb", "```\na\nb\n```", "1. a\n2. b", "> a\n> b"] {
+        let mut draft = Draft::from_markdown(markdown);
+        draft.apply_edit("", 0, None);
+        assert_eq!(draft.text(), "", "{markdown}");
+        assert_eq!(draft.lines(), [LineKind::Text], "{markdown}");
+    }
+    let mut heading = Draft::from_markdown("# a");
+    heading.apply_edit("", 0, None);
+    assert_eq!(heading.lines(), [LineKind::Heading(1)]);
+}
+
+#[test]
 fn links_only_take_http_https_and_mailto() {
     assert_eq!(link_url("example.com"), Some("https://example.com".into()));
     assert_eq!(link_url("mailto:a@b.test"), Some("mailto:a@b.test".into()));

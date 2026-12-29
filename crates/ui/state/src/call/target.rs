@@ -63,6 +63,26 @@ pub fn has_group_room(chat: &ChatRecord) -> bool {
     chat.kind.eq_ignore_ascii_case(GROUP_KIND) && !is_notes_chat(&chat.id)
 }
 
+/// Teams' `maxRosterSizeInGroupChatChatServiceLimit`: a bigger group has only Meet now, which
+/// rings nobody.
+pub const MAX_RINGING_GROUP: usize = 20;
+
+pub fn too_big_to_ring(chat: &ChatRecord) -> bool {
+    has_group_room(chat) && chat.members.len() > MAX_RINGING_GROUP
+}
+
+pub fn too_big_to_ring_text() -> String {
+    app_base::ui_locale::tr_with(
+        "calls.chrome.group_too_big",
+        &[("count", &MAX_RINGING_GROUP.to_string())],
+    )
+}
+
+/// Teams asks before it rings a group of three or more.
+pub fn asks_before_ringing(chat: &ChatRecord) -> bool {
+    has_group_room(chat) && !too_big_to_ring(chat) && chat.members.len() > 2
+}
+
 /// Teams starts the Echo test call from the Echo chat's call buttons.
 pub fn is_echo_chat(chat: &ChatRecord) -> bool {
     let echo_id = calling::signaling::ECHO_BOT_MRI;

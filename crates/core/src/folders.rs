@@ -205,6 +205,14 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(Error::Unsupported("channel deletion without chatsvc")) })
     }
+    fn leave_channel<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _channel_id: &'a str,
+        _my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
+        Box::pin(async { Err(Error::Unsupported("leaving a channel without chatsvc")) })
+    }
     fn leave_team<'a>(
         &'a self,
         _team_thread_id: &'a str,
@@ -399,6 +407,20 @@ impl FolderSource for ChatsvcFolderSource {
         mailbox: Mailbox<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { Ok(self.team_admin.delete_channel(channel, mailbox).await?) })
+    }
+
+    fn leave_channel<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        channel_id: &'a str,
+        my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .leave_channel(team_thread_id, channel_id, my_user_id)
+                .await?)
+        })
     }
 
     fn leave_team<'a>(
@@ -777,9 +799,24 @@ fn layout_record(
                 substrate_group_id: channel.substrate_group_id,
                 threaded: channel.threaded,
                 external_members: channel.external_members,
+                access: access_record(channel.access),
                 tabs: channel.tabs.into_iter().map(tab_record).collect(),
             })
             .collect(),
+    }
+}
+
+fn access_record(access: chatsvc::ChannelAccess) -> store::ChannelAccess {
+    let lock = |lock| match lock {
+        chatsvc::ChannelLock::TeamArchived => store::ChannelLock::TeamArchived,
+        chatsvc::ChannelLock::ChannelArchived => store::ChannelLock::ChannelArchived,
+        chatsvc::ChannelLock::Muted => store::ChannelLock::Muted,
+        chatsvc::ChannelLock::Moderated => store::ChannelLock::Moderated,
+    };
+    store::ChannelAccess {
+        can_leave: access.can_leave,
+        post_lock: access.post_lock.map(lock),
+        reply_lock: access.reply_lock.map(lock),
     }
 }
 
@@ -1246,6 +1283,7 @@ mod tests {
             followed,
             threaded: false,
             external_members: false,
+            access: Default::default(),
         }
     }
 

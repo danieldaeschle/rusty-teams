@@ -9,7 +9,7 @@ use crate::captions::{self, BotAction};
 use crate::error::{Error, Result};
 use crate::meeting_timer::{self, MeetingTimerState};
 use crate::organizer::{self, Invitee, Target};
-use crate::reaction::{DEFAULT_SKIN_TONE, Reaction, reaction_message};
+use crate::reaction::{Reaction, reaction_message};
 use crate::recording::{self, Consent, RecordingCommand, StartDetails};
 use crate::relay::ic3_scope;
 use crate::roster::MeetingRole;
@@ -240,6 +240,28 @@ pub fn routed_url_with_base(url: &str, flightproxy_base: &str) -> Result<String>
     Ok(format!("{flightproxy_base}/{host}{path}"))
 }
 
+/// The proxy's "Target FQDN is not whitelisted".
+const UNKNOWN_BACKEND: i64 = 23009;
+
+fn refused_by_proxy(response: &ApiResponse) -> bool {
+    response.status == 403 && response.body["subCode"] == UNKNOWN_BACKEND
+}
+
+/// The backend host a proxied link names, for the call report.
+fn proxied_host(url: &str) -> &str {
+    url.split_once("/api/v2/ep/")
+        .and_then(|(_, rest)| rest.split('/').next())
+        .unwrap_or("a link without a backend host")
+}
+
+/// The same link through the proxy of the user's region, which `epconv_url` names.
+fn regional_url(url: &str, epconv_url: &str) -> Option<String> {
+    let rest = url.strip_prefix(FLIGHTPROXY_EP)?;
+    let region = epconv_url.strip_suffix("/epconv")?;
+    let regional = format!("{region}/ep");
+    (regional != FLIGHTPROXY_EP).then(|| format!("{regional}{rest}"))
+}
+
 const FAILURE_BODY_CHARS: usize = 240;
 
 /// Writes a request's timing lines to the call report under `label`.
@@ -316,6 +338,8 @@ pub struct Signaling {
     state_sequence: std::sync::atomic::AtomicU32,
     epconv_url: String,
     flightproxy_base: &'static str,
+    /// The global proxy refused a backend host that the regional one takes.
+    regional_proxy: std::sync::atomic::AtomicBool,
     personal: bool,
 }
 
@@ -387,6 +411,7 @@ impl Signaling {
             state_sequence: std::sync::atomic::AtomicU32::new(0),
             epconv_url: trusted_epconv_url(epconv_url.into()),
             flightproxy_base: FLIGHTPROXY_EP,
+            regional_proxy: std::sync::atomic::AtomicBool::new(false),
             personal: false,
         }
     }
@@ -409,6 +434,7 @@ impl Signaling {
             state_sequence: std::sync::atomic::AtomicU32::new(0),
             epconv_url: PERSONAL_CPCONV_URL.to_owned(),
             flightproxy_base: FLIGHTPROXY_CP,
+            regional_proxy: std::sync::atomic::AtomicBool::new(false),
             personal: true,
         }
     }
@@ -464,6 +490,13 @@ impl Signaling {
         trace: Option<&RequestTrace>,
     ) -> Result<ApiResponse> {
         request.url = routed_url_with_base(&request.url, self.flightproxy_base)?;
+        if self
+            .regional_proxy
+            .load(std::sync::atomic::Ordering::Relaxed)
+            && let Some(url) = regional_url(&request.url, &self.epconv_url)
+        {
+            request.url = url;
+        }
         if self.personal {
             use chatsvc::messages::MessageTransport;
             let response = chatsvc::personal::PersonalCookieTransport::new(session)
@@ -472,10 +505,39 @@ impl Signaling {
                 .map_err(|error| Error::Signaling(format!("personal signaling: {error}")))?;
             return Ok(response);
         }
-        let requests = [request];
+        let regional = regional_url(&request.url, &self.epconv_url);
+        let mut requests = [request];
+        let answer = Self::batch_one(session, &requests, trace).await?;
+        if !refused_by_proxy(&answer) {
+            return Ok(answer);
+        }
+        self.timeline.record(
+            "flightproxy",
+            format!("refuses {}", proxied_host(&requests[0].url)),
+        );
+        // The proxy turned it away before the service saw it, so sending it again is safe.
+        let Some(regional) = regional else {
+            return Ok(answer);
+        };
+        requests[0].url = regional;
+        let again = Self::batch_one(session, &requests, trace).await?;
+        if !refused_by_proxy(&again) {
+            self.regional_proxy
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            self.timeline
+                .record("flightproxy", "the regional proxy takes it");
+        }
+        Ok(again)
+    }
+
+    async fn batch_one(
+        session: &Session,
+        requests: &[Request; 1],
+        trace: Option<&RequestTrace>,
+    ) -> Result<ApiResponse> {
         Ok(match trace {
-            Some(trace) => session.batch_traced(&requests, &ic3_scope(), trace).await?,
-            None => session.batch(&requests, &ic3_scope()).await?,
+            Some(trace) => session.batch_traced(requests, &ic3_scope(), trace).await?,
+            None => session.batch(requests, &ic3_scope()).await?,
         }
         .remove(0))
     }
@@ -678,8 +740,9 @@ impl Signaling {
         &self,
         conversation: &Conversation,
         from: &Participant,
+        skin_tone: Option<u8>,
     ) -> Result<HandReceipt> {
-        let body = raise_hand_body(from.wire(), self.next_state_sequence());
+        let body = raise_hand_body(from.wire(), self.next_state_sequence(), skin_tone);
         let response = self
             .send(
                 "POST publishState",
@@ -717,10 +780,12 @@ impl Signaling {
         conversation: &Conversation,
         from: &Participant,
         reaction: Reaction,
+        skin_tone: Option<u8>,
     ) -> Result<()> {
         let body = reaction_message(
             from.wire(),
             reaction,
+            skin_tone,
             &uuid::Uuid::new_v4().to_string(),
             &uuid::Uuid::new_v4().to_string(),
         );
@@ -1805,13 +1870,13 @@ pub fn hand_receipt_from(body: &Value) -> HandReceipt {
     }
 }
 
-pub fn raise_hand_body(from: Value, sequence_number: u32) -> Value {
+pub fn raise_hand_body(from: Value, sequence_number: u32, skin_tone: Option<u8>) -> Value {
     json!({
         "from": from,
         "publishedState": {
             "stateType": RAISE_HANDS,
             "level": "user",
-            "content": {"skinTone": DEFAULT_SKIN_TONE},
+            "content": {"skinTone": skin_tone},
             "sequenceNumber": sequence_number,
         },
     })
@@ -2090,7 +2155,7 @@ mod tests {
 
     #[test]
     fn raising_publishes_a_raise_hands_state_and_lowering_names_the_state() {
-        let raised = raise_hand_body(json!({"id": "8:orgid:me"}), 4);
+        let raised = raise_hand_body(json!({"id": "8:orgid:me"}), 4, Some(2));
         assert_eq!(raised["publishedState"]["stateType"], "raiseHands");
         assert_eq!(raised["publishedState"]["level"], "user");
         assert_eq!(raised["publishedState"]["sequenceNumber"], 4);
@@ -2321,6 +2386,35 @@ mod tests {
             assert!(ensure_teams_url(bypass).is_err(), "{bypass}");
             assert!(routed_url(bypass).is_err(), "{bypass}");
         }
+    }
+
+    #[test]
+    fn a_refused_backend_host_is_tried_through_the_proxy_of_the_region() {
+        const LINK: &str =
+            "https://api.flightproxy.teams.microsoft.com/api/v2/ep/conv-x.conv.skype.com/conv/1";
+        assert_eq!(
+            regional_url(
+                LINK,
+                "https://api-noam.flightproxy.teams.microsoft.com/api/v2/epconv"
+            )
+            .as_deref(),
+            Some(
+                "https://api-noam.flightproxy.teams.microsoft.com/api/v2/ep/conv-x.conv.skype.com/conv/1"
+            )
+        );
+        assert_eq!(regional_url(LINK, EPCONV_URL), None);
+        assert_eq!(
+            regional_url("https://teams.microsoft.com/x", EPCONV_URL),
+            None
+        );
+        assert_eq!(proxied_host(LINK), "conv-x.conv.skype.com");
+        let refused = |status, code| ApiResponse {
+            status,
+            body: json!({"code": 403, "subCode": code}),
+            retry_after: None,
+        };
+        assert!(refused_by_proxy(&refused(403, 23009)));
+        assert!(!refused_by_proxy(&refused(403, 1)));
     }
 
     #[test]

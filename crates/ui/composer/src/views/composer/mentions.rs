@@ -194,6 +194,21 @@ fn candidate_key(candidate: &MentionCandidate) -> &str {
     }
 }
 
+/// What this app puts beside the plain text on the clipboard.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Copied {
+    pub(super) lines: Vec<teams_core::DraftLine>,
+    pub(super) mentions: Vec<CopiedMention>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct CopiedMention {
+    label: String,
+    /// How often the same text stands before it in what was copied.
+    earlier: usize,
+    mention: teams_core::MentionInput,
+}
+
 impl Composer {
     pub(super) fn prefetch_mentions(&mut self, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
@@ -671,6 +686,68 @@ impl Composer {
                     .any(|member| member.user_id.as_deref() == Some(me.user_id.as_str()))
         })
     }
+    /// The mentions that lie completely in the selection.
+    pub(super) fn copied_mentions(&self, selection: Range<usize>, cx: &App) -> Vec<CopiedMention> {
+        let state = self.input.read(cx);
+        let text = self.draft.text();
+        (state.tokens().iter())
+            .filter_map(|span| {
+                let range = span.range();
+                let mention = self.mention_inputs.get(span.token().id().as_ref())?;
+                if range.start < selection.start || range.end > selection.end {
+                    return None;
+                }
+                let label = span.token().text().to_string();
+                let before = text.get(selection.start..range.start)?;
+                Some(CopiedMention {
+                    earlier: before.matches(label.as_str()).count(),
+                    label,
+                    mention: mention.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Makes the names in the pasted text mentions again.
+    pub(super) fn place_copied_mentions(
+        &mut self,
+        pasted: Range<usize>,
+        mentions: Vec<CopiedMention>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for copied in mentions {
+            let text = self.draft.text().get(pasted.clone()).unwrap_or_default();
+            let Some((at, _)) = text.match_indices(&copied.label).nth(copied.earlier) else {
+                continue;
+            };
+            let start = pasted.start + at;
+            let range = start..start + copied.label.len();
+            self.mention_counter += 1;
+            let token_id = format!("mention-{}", self.mention_counter);
+            let mut token = InlineToken::new(token_id.clone(), copied.label);
+            match copied.mention.target {
+                teams_core::MentionTarget::User { .. } => token = token.display_as_text(),
+                teams_core::MentionTarget::Contact { .. } => {
+                    token = token.with_label(copied.mention.text.clone())
+                }
+                _ => {}
+            }
+            let placed = self.input.update(cx, |state, cx| {
+                state
+                    .replace_range_with_token(range, token, window, cx)
+                    .is_ok()
+            });
+            if placed {
+                self.mention_inputs.insert(token_id, copied.mention);
+            }
+        }
+        self.input.update(cx, |state, cx| {
+            state.set_selected_range(pasted.end..pasted.end, cx)
+        });
+        self.refresh_style(cx);
+    }
+
     pub(super) fn accept_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(popup) = self.popup.take() else {
             return;

@@ -355,10 +355,11 @@ fn describe(command: &CallCommand) -> Option<(&'static str, String)> {
         ConsentToRecording => ("recording", "consent".to_owned()),
         SetCaptions(on) => ("captions", on_off(*on).to_owned()),
         SetCaptionLanguage(tag) => ("captions", format!("language {tag}")),
-        SetHand(on) => ("hand", on_off(*on).to_owned()),
+        RaiseHand(_) => ("hand", on_off(true).to_owned()),
+        LowerOwnHand => ("hand", on_off(false).to_owned()),
         LowerHand { mri } => ("hand", format!("lower {mri}")),
         LowerAllHands => ("hand", "lower all".to_owned()),
-        SendReaction(reaction) => ("reaction", format!("{reaction:?}")),
+        SendReaction(reaction, _) => ("reaction", format!("{reaction:?}")),
         Admit { mri } => ("people action", format!("admit {mri}")),
         AdmitAll => ("people action", "admit all".to_owned()),
         Deny { mri } => ("people action", format!("deny {mri}")),
@@ -501,7 +502,7 @@ mod tests {
         ));
         recorder.command(&CallCommand::Mute(MuteCommand::Toggle));
         recorder.observe(&CallUpdate::Muted(true));
-        recorder.command(&CallCommand::SetHand(true));
+        recorder.command(&CallCommand::RaiseHand(None));
         recorder.command(&CallCommand::Transfer {
             target: Callee {
                 mri: PEER_MRI.to_owned(),

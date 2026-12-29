@@ -1024,7 +1024,7 @@ pub(crate) mod frames {
         open(&mut visual, Selection::Channel(channel.to_owned()));
         let at_channel = shown(&mut visual);
         assert_eq!(at_channel.1.as_deref(), Some(channel));
-        visual.simulate_keystrokes("ctrl-shift-4");
+        visual.simulate_keystrokes("ctrl-4");
         assert_eq!(shown(&mut visual).0, "calendar");
 
         visual.dispatch_action(GoBack);
@@ -1042,7 +1042,7 @@ pub(crate) mod frames {
         visual.dispatch_action(GoForward);
         assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
         // Saved is not a place: Back closes it and stays on the chat.
-        visual.simulate_keystrokes("ctrl-4");
+        visual.simulate_keystrokes("ctrl-shift-4");
         visual.run_until_parked();
         assert!(state.read_with(&visual, |state, _| state.quick_view.is_some()));
         visual.dispatch_action(GoBack);
@@ -1051,11 +1051,11 @@ pub(crate) mod frames {
         assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
         // Activity without an item opened is no place, as in the Teams web client: Calendar,
         // Activity, Calendar again, then Back returns to the chat, not to Activity.
-        visual.simulate_keystrokes("ctrl-shift-4");
+        visual.simulate_keystrokes("ctrl-4");
         assert_eq!(shown(&mut visual).0, "calendar");
         visual.simulate_keystrokes("ctrl-1");
         assert_eq!(shown(&mut visual).0, "activity");
-        visual.simulate_keystrokes("ctrl-shift-4");
+        visual.simulate_keystrokes("ctrl-4");
         assert_eq!(shown(&mut visual).0, "calendar");
         visual.dispatch_action(GoBack);
         let back = shown(&mut visual);
@@ -2005,7 +2005,7 @@ pub(crate) mod frames {
         });
     }
 
-    fn header_name_width(name: &'static str, window: &gpui_kit::Window) -> f32 {
+    fn header_name_width(name: String, window: &gpui_kit::Window) -> f32 {
         use app_ui_kit::channel_tabs::TITLE_TEXT_SIZE;
         let mut style = window.text_style();
         style.font_weight = gpui_kit::FontWeight::SEMIBOLD;
@@ -2039,10 +2039,13 @@ pub(crate) mod frames {
         for locale in app_base::ui_locale::available_locales() {
             app_base::ui_locale::apply_locale(locale);
             for (channel, name, conversation) in places {
-                let whole = visual
-                    .update(|window, _| header_name_width(name, window))
-                    .min(HEADER_TITLE_MIN_WIDTH);
                 show_channel(&app, channel, conversation, &mut visual);
+                let shown_name = app.read_with(&visual, |state, _| state.channel_name(channel));
+                let whole = visual
+                    .update(|window, _| {
+                        header_name_width(shown_name.unwrap_or_else(|| name.to_owned()), window)
+                    })
+                    .min(HEADER_TITLE_MIN_WIDTH);
                 let mut title_width = |width: f32| {
                     visual.simulate_resize(size(px(width), px(800.)));
                     collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
@@ -2087,7 +2090,7 @@ pub(crate) mod frames {
             })
         });
         let whole = visual
-            .update(|window, _| header_name_width("Daily standup", window))
+            .update(|window, _| header_name_width("Daily standup".to_owned(), window))
             .min(HEADER_TITLE_MIN_WIDTH);
         for locale in app_base::ui_locale::available_locales() {
             app_base::ui_locale::apply_locale(locale);
@@ -5933,7 +5936,7 @@ pub(crate) mod frames {
             .expect("view button");
         let header = visual.debug_bounds(CALENDAR_HEADER_TAG).expect("header");
         assert!(
-            !crate::views::calendar_view::header_labels(f32::from(header.size.width)).primary,
+            !crate::views::calendar_view::header_labels(f32::from(header.size.width), 0.).primary,
             "the view button must be icon-only at {width} px for this test"
         );
         // An icon-only small button is a 1.5 rem square, too narrow for the icon, the gap
@@ -9759,7 +9762,7 @@ pub(crate) mod frames {
         use crate::call::week_grid::CalendarSpan;
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
-        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "ctrl-4");
         calendar_keys(&mut visual, "alt-shift-3");
         visual.update(|window, cx| window.draw(cx).clear(cx));
         let grid = visual
@@ -9783,10 +9786,10 @@ pub(crate) mod frames {
         use crate::call::week_grid::CalendarSpan;
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
-        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "ctrl-4");
         calendar_keys(&mut visual, "alt-shift-3");
         click_control(&mut visual, "calendar-date-title");
-        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "ctrl-4");
         calendar_keys(&mut visual, "alt-shift-1");
         assert!(
             visual
@@ -9811,7 +9814,7 @@ pub(crate) mod frames {
                 cal.update_calendar_behaviour(|prefs| prefs.show_week_numbers = true, cx)
             });
         });
-        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "ctrl-4");
         calendar_keys(&mut visual, "alt-shift-4");
         assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Month);
 
@@ -9883,7 +9886,7 @@ pub(crate) mod frames {
             })
         };
         assert!(in_popover(&mut visual), "the open list has the keys");
-        visual.simulate_keystrokes("ctrl-shift-4");
+        visual.simulate_keystrokes("ctrl-4");
         visual.run_until_parked();
         assert!(in_popover(&mut visual));
     }
@@ -9893,7 +9896,7 @@ pub(crate) mod frames {
         let (handle, _state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         calendar_keys(&mut visual, "ctrl-e");
-        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "ctrl-4");
         let in_field = visual.update(|window, cx| {
             window.draw(cx).clear(cx);
             window

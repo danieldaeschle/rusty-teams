@@ -1,10 +1,11 @@
 use app_ui_kit::layout::ISLAND_GAP;
-use gpui_kit::component::{TitleBar, elevation, h_flex, v_flex};
+use gpui_kit::component::{TitleBar, elevation, h_flex, input::InputState, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::actions::ToggleCallMute;
 use super::call_end_view::render_call_end;
+use super::call_people::PeopleSearch;
 use super::call_pop_out::on_share_view_keys;
 use super::call_stage::{StageMode, render_stage_overlay, share_stage_size_changed};
 use super::call_view::render_call_view;
@@ -49,6 +50,7 @@ pub struct CallWindowView {
     call_chat: Option<(CallChat, Entity<ConversationView>)>,
     image_viewer: Entity<ImageViewerHost>,
     prejoin: Option<Entity<PrejoinView>>,
+    people_search: Option<(Entity<InputState>, Subscription)>,
     fullscreen: bool,
     was_fullscreen: bool,
     last_stage_mode: Option<StageMode>,
@@ -97,6 +99,7 @@ impl CallWindowView {
             call_chat: None,
             image_viewer,
             prejoin: None,
+            people_search: None,
             fullscreen: false,
             was_fullscreen: false,
             last_stage_mode: None,
@@ -143,6 +146,18 @@ impl CallWindowView {
                 self.prejoin = Some(cx.new(|cx| PrejoinView::new(app, &pending, window, cx)));
             }
             (None, _) => self.prejoin = None,
+        }
+    }
+
+    fn sync_people_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = (self.app.read(cx).call.as_ref()).is_some_and(|call| call.people_open);
+        if !open {
+            self.people_search = None;
+        } else if self.people_search.is_none() {
+            let input = cx
+                .new(|cx| InputState::new(window, cx).placeholder(tr("calls.people.type_a_name")));
+            let subscription = cx.observe(&input, |_, _, cx| cx.notify());
+            self.people_search = Some((input, subscription));
         }
     }
 
@@ -333,6 +348,7 @@ impl Render for CallWindowView {
         self.refit_share_stage_for_layout(window, cx);
         self.sync_call_chat(window, cx);
         self.sync_prejoin(window, cx);
+        self.sync_people_search(window, cx);
         let state = self.app.read(cx);
         let fullscreen = state.call_fullscreen();
         let open_dialogs = [
@@ -366,13 +382,24 @@ impl Render for CallWindowView {
             .call_chat
             .as_ref()
             .map(|(_, view)| hosted_conversation(view.clone(), cx).into_any_element());
-        let stage = render_call_view(&self.app, state, chat_panel, fullscreen, call_width)
-            .or_else(|| render_call_end(&self.app, state))
-            .or_else(|| {
-                self.prejoin
-                    .clone()
-                    .map(|prejoin| prejoin.into_any_element())
-            });
+        let people_search = self.people_search.as_ref().map(|(input, _)| PeopleSearch {
+            input: input.clone(),
+            query: input.read(cx).value().to_string(),
+        });
+        let stage = render_call_view(
+            &self.app,
+            state,
+            chat_panel,
+            fullscreen,
+            call_width,
+            people_search.as_ref(),
+        )
+        .or_else(|| render_call_end(&self.app, state))
+        .or_else(|| {
+            self.prejoin
+                .clone()
+                .map(|prejoin| prejoin.into_any_element())
+        });
         let stage_overlay = render_stage_overlay(
             &self.app,
             state,

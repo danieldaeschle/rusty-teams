@@ -462,7 +462,7 @@ impl CallEngine {
     pub(crate) async fn run(
         &self,
         plan: Plan,
-        options: CallOptions,
+        mut options: CallOptions,
         mut control: CallControl,
     ) -> Result<CallReport> {
         let inner = self.inner.as_ref();
@@ -505,7 +505,11 @@ impl CallEngine {
         advance(&mut state, CallSignal::Dial, &control);
         let mut live = Live::default();
         let recording = Arc::new(Mutex::new(Recording::default()));
-        let outcome = on_heap(|| {
+        let prepared_meeting = match &plan {
+            Plan::Outgoing(spec) if control.clicked.is_some() => Some(spec.clone()),
+            _ => None,
+        };
+        let mut outcome = on_heap(|| {
             drive(
                 inner,
                 &options,
@@ -521,6 +525,33 @@ impl CallEngine {
             )
         })
         .await;
+        if let (Err(error), Some(spec), Some((start_camera, camera))) =
+            (&outcome, prepared_meeting, live.entry_refused.take())
+        {
+            timeline.record("prepared join", format!("refused, joining anew: {error}"));
+            let mut refused = std::mem::take(&mut live);
+            refused.callbacks = None;
+            let mut unused = CallReport::default();
+            tear_down(refused, inner, &timeline, &mut unused, false).await;
+            options.start_camera = start_camera;
+            options.camera = camera;
+            outcome = on_heap(|| {
+                drive(
+                    inner,
+                    &options,
+                    &timeline,
+                    &recording,
+                    Plan::Outgoing(spec),
+                    &mut live,
+                    &mut control,
+                    &mut state,
+                    &mut report,
+                    #[cfg(test)]
+                    |_, _, _| {},
+                )
+            })
+            .await;
+        }
         // Leaving can take seconds, and a call that failed early never used this camera.
         control.running_camera = None;
         control.clicked = None;

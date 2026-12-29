@@ -8,8 +8,9 @@ use rusqlite::params;
 
 use crate::error::Result;
 use crate::models::{
-    ChannelMentions, ChannelNotificationLevel, ChannelNotifications, ChannelRecord,
-    ChannelTabRecord, Sidebar, SidebarTeam, TeamLayoutRecord, TeamRecord, TeamRights,
+    ChannelAccess, ChannelLock, ChannelMentions, ChannelNotificationLevel, ChannelNotifications,
+    ChannelRecord, ChannelTabRecord, Sidebar, SidebarTeam, TeamLayoutRecord, TeamRecord,
+    TeamRights,
 };
 use crate::store::Store;
 use crate::teams::channel_from_row;
@@ -30,6 +31,12 @@ struct ChannelRow {
     hidden: bool,
     threaded: bool,
     notifications: ChannelNotifications,
+    access: ChannelAccess,
+}
+
+fn lock_from_row(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<ChannelLock>> {
+    let key: Option<String> = row.get(index)?;
+    Ok(key.as_deref().and_then(ChannelLock::from_key))
 }
 
 impl Store {
@@ -78,7 +85,9 @@ impl Store {
                         COALESCE(channel_layout.general, name = ?1), COALESCE(channel_layout.hidden, 0),
                         COALESCE(channel_layout.notification_level, 'feed'),
                         COALESCE(channel_layout.include_replies, 0),
-                        COALESCE(channel_layout.threaded, 0)
+                        COALESCE(channel_layout.threaded, 0),
+                        COALESCE(channel_layout.can_leave, 0),
+                        channel_layout.post_lock, channel_layout.reply_lock
                  FROM channels LEFT JOIN channel_layout ON channel_layout.channel_id = channels.id",
             )?
             .query_map(params![GENERAL_FALLBACK_NAME], |row| {
@@ -91,6 +100,11 @@ impl Store {
                         include_replies: row.get(9)?,
                     },
                     threaded: row.get(10)?,
+                    access: ChannelAccess {
+                        can_leave: row.get(11)?,
+                        post_lock: lock_from_row(row, 12)?,
+                        reply_lock: lock_from_row(row, 13)?,
+                    },
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -136,6 +150,7 @@ impl Store {
                 threaded_channel_ids: Vec::new(),
                 notifications: HashMap::new(),
                 mentions: HashMap::new(),
+                access: HashMap::new(),
             })
             .collect();
         let team_index: HashMap<String, usize> = teams
@@ -146,6 +161,9 @@ impl Store {
         for row in channel_rows {
             if let Some(&index) = team_index.get(&row.channel.team_id) {
                 let team = &mut teams[index];
+                if row.access != ChannelAccess::default() {
+                    team.access.insert(row.channel.id.clone(), row.access);
+                }
                 if row.hidden {
                     team.hidden_channel_ids.push(row.channel.id.clone());
                 }
@@ -188,8 +206,8 @@ impl Store {
             )?;
             let mut channel_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_layout
-                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id, threaded, external_members)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id, threaded, external_members, can_leave, post_lock, reply_lock)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )?;
             let mut tab_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_tabs (channel_id, position, tab_id, name, definition_id, open_url)
@@ -219,7 +237,10 @@ impl Store {
                         channel.notifications.include_replies,
                         channel.substrate_group_id,
                         channel.threaded,
-                        channel.external_members
+                        channel.external_members,
+                        channel.access.can_leave,
+                        channel.access.post_lock.map(ChannelLock::key),
+                        channel.access.reply_lock.map(ChannelLock::key)
                     ])?;
                     for (tab_position, tab) in channel.tabs.iter().enumerate() {
                         tab_insert.execute(params![
@@ -596,6 +617,7 @@ mod tests {
             substrate_group_id: None,
             threaded,
             external_members: false,
+            access: Default::default(),
         };
         assert!(
             !store.channel_threaded("19:a").unwrap(),

@@ -67,6 +67,7 @@ mod tests {
 
     fn team(name: &str, channels: Vec<ChannelRecord>) -> SidebarTeam {
         SidebarTeam {
+            access: Default::default(),
             team: TeamRecord {
                 id: name.to_owned(),
                 name: name.to_owned(),

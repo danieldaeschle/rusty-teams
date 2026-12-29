@@ -1083,6 +1083,8 @@ impl Render for Composer {
                             .border_1()
                             .border_color(if focused {
                                 theme::accent()
+                            } else if theme::shade() == theme::Shade::HighContrast {
+                                theme::border_strong()
                             } else {
                                 transparent_black()
                             })
@@ -1121,6 +1123,18 @@ impl Render for Composer {
                                     })
                                     .py(px(COMPOSER_BUTTON_INSET))
                                     .px(px(COMPOSER_BUTTON_INSET))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, window, cx| {
+                                            if window.default_prevented() {
+                                                return;
+                                            }
+                                            window.prevent_default();
+                                            if !this.has_focus(window, cx) {
+                                                this.focus(window, cx);
+                                            }
+                                        }),
+                                    )
                                     .child(
                                         div()
                                             .debug_selector(|| COMPOSER_INPUT_TAG.into())

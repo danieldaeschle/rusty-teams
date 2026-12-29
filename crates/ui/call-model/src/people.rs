@@ -41,6 +41,25 @@ pub struct PeopleSections {
     pub groups: Vec<PeopleGroup>,
 }
 
+impl PeopleSections {
+    /// Only the people whose name has a word that starts with each word of `query`. Someone
+    /// with a raised hand shows once, among all others.
+    pub fn found(mut self, query: &str) -> PeopleSections {
+        if query.trim().is_empty() {
+            return self;
+        }
+        let query = store::folded_name(query);
+        let fits = |name: &str| app_base::fuzzy::starts_words(&query, &store::folded_name(name));
+        self.lobby.retain(|row| fits(&row.name));
+        self.hands.clear();
+        for group in &mut self.groups {
+            group.rows.retain(|row| fits(&row.name));
+        }
+        self.groups.retain(|group| !group.rows.is_empty());
+        self
+    }
+}
+
 /// Teams names the role of the organizer only.
 fn role_label(role: MeetingRole) -> Option<&'static str> {
     (role == MeetingRole::Organizer).then(|| crate::i18n::tr_static("calls.model.role_organizer"))
@@ -296,6 +315,21 @@ mod tests {
         assert_eq!(names(&sections.groups[1]), vec!["Ana", "bo", "Cy"]);
         assert_eq!(sections.count, 4);
         assert_eq!(people_count(&model), sections.count);
+    }
+
+    #[test]
+    fn a_search_keeps_the_people_and_groups_with_that_name() {
+        let model = meeting(vec![
+            entry("8:orgid:a", "Anna Kern", Some(MeetingRole::Presenter)),
+            entry("8:orgid:b", "Ben Frei", Some(MeetingRole::Attendee)),
+        ]);
+        let all = people_sections(&model);
+        let found = all.clone().found("fre");
+        assert_eq!(found.groups.len(), 1);
+        assert_eq!(names(&found.groups[0]), ["Ben Frei"]);
+        assert_eq!(found.count, all.count);
+        assert_eq!(all.clone().found("  "), all);
+        assert!(all.found("xyz").groups.is_empty());
     }
 
     #[test]

@@ -6,6 +6,7 @@ mod announcement;
 mod announcement_post;
 mod app_bar_sync;
 mod avatars;
+mod bot_notes;
 mod bot_partners;
 mod call_event;
 mod card_actions;
@@ -115,6 +116,10 @@ pub use avatars::{
     Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, avatar_cutoff, chat_picture_key,
     prepare_group_picture, team_avatar_key,
 };
+pub use bot_notes::{
+    BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, Citation, SuggestedReply,
+    citation_of_link,
+};
 pub use call_event::{
     CallEvent, CallPhase, CallType, Recording, call_event, format_duration, parse_duration_seconds,
     sharepoint_thumbnail_url,
@@ -215,7 +220,7 @@ pub use library_selected_archive::{
     LibrarySelectedArchiveContext, PreparedSelectedLibraryArchive, SelectedArchiveGuard,
 };
 pub use links::{
-    LinkPreview, first_public_link, is_cloud_file_link, is_public_link, link_preview,
+    LinkPreview, first_draft_link, is_cloud_file_link, is_public_link, link_preview,
     link_preview_with_attachments, public_links,
 };
 pub use loop_component::loop_component_spans;

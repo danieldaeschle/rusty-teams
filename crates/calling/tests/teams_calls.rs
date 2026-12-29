@@ -30,7 +30,10 @@ fn a_call_says_what_teams_says() {
     };
     let from = || me.wire();
     let bo = "8:orgid:bo".to_owned();
-    check("raise the hand", signaling::raise_hand_body(from(), 1));
+    check(
+        "raise the hand",
+        signaling::raise_hand_body(from(), 1, Some(2)),
+    );
     let states = ["state".to_owned()];
     check(
         "lower a hand",

@@ -273,6 +273,22 @@ const MIGRATIONS: &[Migration] = &[
         script: "",
         after: Some(search::reindex_formatted),
     },
+    Migration {
+        script: include_str!("migrations/0066_chat_requests.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0067_guests.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0068_channel_access.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0069_chat_writing.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

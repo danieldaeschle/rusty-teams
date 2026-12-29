@@ -59,6 +59,15 @@ pub fn preview(path: PathBuf) -> ImageSource {
     }))
 }
 
+/// The [`preview`] image of a file, for code that looks at the picture before it draws it.
+pub fn preview_path(
+    path: &Path,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    load(Request::Preview(&path.into()), window, cx)
+}
+
 #[derive(Clone, Copy)]
 enum Request<'a> {
     Full(&'a Resource),

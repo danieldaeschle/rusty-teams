@@ -62,6 +62,11 @@ pub struct ChatRecord {
     /// Whether a message can have a thread in this chat. `None`: the source does not say, and what
     /// is stored stays.
     pub threaded: Option<bool>,
+    /// Whether the chat waits for the account to accept or block it. `None`: the source does not say,
+    /// and what is stored stays.
+    pub request: Option<bool>,
+    /// Whether the account may write here. `None`: the source does not say, and what is stored stays.
+    pub writing: Option<ChatWriting>,
     /// Not stored: `last_read_at` and `unread` are the server's read state, so they replace the
     /// stored ones; no `last_read_at` then means never read. Without it the later of the stored
     /// and the given read time counts.
@@ -280,9 +285,14 @@ pub struct SidebarTeam {
     pub threaded_channel_ids: Vec<String>,
     pub notifications: HashMap<String, ChannelNotifications>,
     pub mentions: HashMap<String, ChannelMentions>,
+    pub access: HashMap<String, ChannelAccess>,
 }
 
 impl SidebarTeam {
+    pub fn channel_access(&self, channel_id: &str) -> ChannelAccess {
+        self.access.get(channel_id).copied().unwrap_or_default()
+    }
+
     pub fn channel_notifications(&self, channel_id: &str) -> ChannelNotifications {
         self.notifications
             .get(channel_id)
@@ -359,6 +369,77 @@ pub struct ChannelLayoutRecord {
     pub substrate_group_id: Option<String>,
     pub threaded: bool,
     pub external_members: bool,
+    pub access: ChannelAccess,
+}
+
+/// Why nobody, or not this user, can write in a channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelLock {
+    TeamArchived,
+    ChannelArchived,
+    Muted,
+    Moderated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatWriting {
+    Open,
+    /// The chat of the meeting is off.
+    Off,
+    /// Only while the meeting runs.
+    DuringMeeting,
+    NotMember,
+}
+
+impl ChatWriting {
+    pub fn key(self) -> &'static str {
+        match self {
+            ChatWriting::Open => "open",
+            ChatWriting::Off => "off",
+            ChatWriting::DuringMeeting => "during_meeting",
+            ChatWriting::NotMember => "not_member",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        [
+            ChatWriting::Open,
+            ChatWriting::Off,
+            ChatWriting::DuringMeeting,
+            ChatWriting::NotMember,
+        ]
+        .into_iter()
+        .find(|writing| writing.key() == key)
+    }
+}
+
+impl ChannelLock {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            ChannelLock::TeamArchived => "team_archived",
+            ChannelLock::ChannelArchived => "channel_archived",
+            ChannelLock::Muted => "muted",
+            ChannelLock::Moderated => "moderated",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        [
+            ChannelLock::TeamArchived,
+            ChannelLock::ChannelArchived,
+            ChannelLock::Muted,
+            ChannelLock::Moderated,
+        ]
+        .into_iter()
+        .find(|lock| lock.key() == key)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChannelAccess {
+    pub can_leave: bool,
+    pub post_lock: Option<ChannelLock>,
+    pub reply_lock: Option<ChannelLock>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -35,7 +35,73 @@ pub(super) struct UnsentNewChat {
     error: String,
 }
 
+/// People and text of a new chat that was left before its first message.
+pub(super) struct StartedNewChat {
+    recipients: Vec<super::super::new_chat::Pick>,
+    group_name: String,
+    outgoing: Option<Outgoing>,
+}
+
 impl ConversationView {
+    /// Call before the screen of the new chat is cleared. A chat that exists already keeps its
+    /// text itself.
+    pub(super) fn keep_started_new_chat(&mut self, cx: &mut Context<Self>) {
+        let discarded = self
+            .app
+            .update(cx, |state, _| std::mem::take(&mut state.new_chat_discarded));
+        if discarded
+            || !self.draft_active
+            || self.current.is_some()
+            || self.draft_created.is_some()
+            || self.unsent_new_chat.is_some()
+            || self.has_draft_pending()
+        {
+            return;
+        }
+        let draft = self.draft.read(cx);
+        let recipients = draft.chips().to_vec();
+        let group_name = draft.group_name(cx);
+        let outgoing = self.composer.read(cx).unsent(cx).map(|mut outgoing| {
+            // Leaving the box deletes what it had uploaded.
+            outgoing.files.clear();
+            outgoing
+        });
+        if recipients.is_empty() && group_name.is_empty() && outgoing.is_none() {
+            return;
+        }
+        self.started_new_chat = Some(StartedNewChat {
+            recipients,
+            group_name,
+            outgoing,
+        });
+        self.tell_new_chat_kept(cx);
+    }
+
+    fn tell_new_chat_kept(&self, cx: &mut Context<Self>) {
+        let kept = self.started_new_chat.is_some();
+        self.app.update(cx, |state, cx| {
+            state.new_chat_kept = kept;
+            cx.emit(crate::app_state::AppEvent::Sidebar);
+            cx.notify();
+        });
+    }
+
+    pub(super) fn show_started_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let kept = self.app.read(cx).new_chat_kept;
+        let Some(started) = self.started_new_chat.take().filter(|_| kept) else {
+            return;
+        };
+        self.draft.update(cx, |draft, cx| {
+            draft.set_group_name(&started.group_name, window, cx);
+            draft.set_chips(started.recipients, cx);
+        });
+        if let Some(outgoing) = started.outgoing {
+            self.composer
+                .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+        }
+        self.tell_new_chat_kept(cx);
+    }
+
     /// Call before the screen of the new chat is cleared.
     pub(super) fn keep_unsent_new_chat(&mut self, cx: &App) {
         let failed = self.pending.iter().find_map(|row| match &row.delivery {

@@ -1,6 +1,6 @@
 use super::file_badge::{file_badge, kind_description};
 use crate::i18n::tr;
-use crate::views::image_memory::{bounded, preview};
+use crate::views::image_memory::bounded;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -11,6 +11,7 @@ use gpui_kit::*;
 use teams_core::{FileCard, FileKind, ImageRef, external_image_url};
 
 use super::image_menu::{ImageShare, with_image_menu};
+use super::message_picture::MessagePicture;
 use super::widgets::{icon, menu_icon, symbol};
 use crate::app_state::WebViewProfile;
 use crate::data::Directory;
@@ -184,32 +185,28 @@ fn image_view(
     let path = entry.path.clone();
     let share = open_image.and_then(|actions| actions.share.clone());
     let (image, open_image) = (image.clone(), open_image.cloned());
-    let frame = frame
-        .cursor_pointer()
-        .when_some(sent_preview, |frame, sent| {
-            frame.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(local_image(sent, format!("{image_id}-sent").into())),
-            )
-        })
-        .child(
-            img(preview(entry.path.clone()))
-                .id(image_id)
-                .size_full()
-                .rounded(px(IMAGE_RADIUS))
-                .object_fit(ObjectFit::Cover),
+    let frame = frame.when_some(sent_preview, |frame, sent| {
+        frame.child(
+            div()
+                .absolute()
+                .inset_0()
+                .child(local_image(sent, format!("{image_id}-sent").into())),
         )
-        .when(clip, |frame| frame.child(play_badge()))
-        .on_click({
-            let path = path.clone();
-            move |_, _, cx| match &open_image {
-                Some(actions) => (actions.open)(&image, cx),
-                None => cx.open_with_system(&path),
-            }
-        });
-    with_image_menu(frame, path, share).into_any_element()
+    });
+    let open_path = path.clone();
+    MessagePicture {
+        frame,
+        id: image_id,
+        path,
+        radius: IMAGE_RADIUS,
+        badge: clip.then(play_badge),
+        open: Rc::new(move |cx| match &open_image {
+            Some(actions) => (actions.open)(&image, cx),
+            None => cx.open_with_system(&open_path),
+        }),
+        share,
+    }
+    .into_any_element()
 }
 
 pub fn file_subtitle(card: &FileCard) -> String {

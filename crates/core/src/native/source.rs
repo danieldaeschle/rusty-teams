@@ -692,6 +692,16 @@ impl NativeCache {
         people.into_iter().collect()
     }
 
+    /// The people whose sign-in name says that they are guests of the organization.
+    pub fn guests(&self) -> Vec<String> {
+        let profiles = self.0.profiles.lock().unwrap();
+        profiles
+            .iter()
+            .filter(|(_, profile)| profile.as_ref().is_some_and(is_guest))
+            .map(|(user_id, _)| user_id.clone())
+            .collect()
+    }
+
     /// What the directory lookups learned about a user, for callers outside the chat path.
     pub fn known_profile(&self, user_id: &str) -> Option<UserProfile> {
         self.0
@@ -712,6 +722,14 @@ impl NativeCache {
         self.known_profile(user_id)
             .and_then(|profile| profile.email)
     }
+}
+
+/// Entra gives a guest account a sign-in name such as `ada_example.com#EXT#@contoso.onmicrosoft.com`.
+fn is_guest(profile: &UserProfile) -> bool {
+    profile
+        .user_principal_name
+        .as_deref()
+        .is_some_and(|name| name.to_ascii_uppercase().contains("#EXT#"))
 }
 
 /// What a lookup refetches after a sync.

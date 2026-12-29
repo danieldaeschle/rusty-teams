@@ -14,11 +14,12 @@ use gpui_kit::{
 use store::Store;
 use store::account::Account;
 
-use super::{GuestSetup, LoadedOrgs, MainRoot, install};
+use super::{GuestSetup, LoadedOrgs, install};
 use crate::app_state::{AppEvent, AppState, Mode, Selection, test_engine};
 use crate::call::CallRow;
 use crate::call::remote_command::{LINK_WAIT, RemoteCommand};
 use crate::demo;
+use crate::loaded_accounts::MainRoot;
 use crate::main_window;
 use crate::org_actions::{OpenTarget, OrgRequest};
 use crate::user_activity::UserInput;

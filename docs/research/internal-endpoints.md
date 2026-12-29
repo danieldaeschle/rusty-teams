@@ -72,7 +72,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
-| `/v2.1/me/calendars/calendarView?startDate&endDate` | GET | `crates/chatsvc/src/calendar.rs` | Teams calendar with join links | R | yes - `/me/calendarView` (Teams skypeTeamsData not mapped) |
+| `/v2.1/me/calendars/calendarView?startDate&endDate` | GET | `crates/chatsvc/src/calendar.rs` | Teams calendar with join links; on-premises check when the people's calendars list fails | R | yes - `/me/calendarView` (Teams skypeTeamsData not mapped) |
 | `/beta/me/calendarEvents?StartDate={start}&EndDate={end}` | GET | `crates/chatsvc/src/calendar.rs` | Classic Teams calendar range. The official Windows Teams client cache contains the range request; a read-only request to the Teams service returned an object with `type` and `value`. The [synthetic fixture](../../crates/chatsvc/tests/fixtures/classic_calendar_events.json) preserves the observed event keys. | R | partly - Graph calendar access depends on mailbox permissions |
 | `/beta/me/calendarEvents/privateMeeting/schedulingService/create` | POST | `crates/chatsvc/src/calendar.rs` | Meet now | W | partly - `/me/onlineMeetings`; no ad-hoc chat unhide |
 | `/beta/chats/{id}/apps/chatentitlements` | GET | `crates/chatsvc/src/cards.rs` | apps entitled in a chat | R | partly - `/chats/{id}/installedApps` |
@@ -84,6 +84,8 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/beta/users/apps/pinned` (`appBarPinnedApps`) | POST | `crates/chatsvc/src/app_bar.rs` | save pinned app order for the left app bar | W | no - Graph lacks `appBarOrder` |
 | `/beta/commands/com.microsoft.teamspace.inputextension.giphy/execute?version=1.0` | POST | `crates/chatsvc/src/gifs.rs` | GIF search and trending | R | no |
 | `/beta/userSettings/breakthroughlist` | GET | `crates/chatsvc/src/priority_contacts.rs` | priority contacts, `{value: [<mri>]}`; they come through Do not disturb in the chat with them. Source: worker bundle of Teams web, read every 36 h there. Change: POST `.../manage` with `{add: [mri]}` or `{remove: [mri]}`, not built | R | no |
+| `/beta/userSettings/acceptlist/manage` | POST | `crates/chatsvc/src/chat_requests.rs` | accept the chat of somebody new, `{add: [mri]}`. The listing marks such a chat with `memberProperties.relationshipState.inQuarantine`. A group or meeting chat is accepted with PUT `v1/threads/{id}/members/{own mri}` and `{relationshipState: "Accepted"}`. Source: worker bundle of Teams web | W | no |
+| `/beta/userSettings/blocklist`, `/manage` | GET, POST | `crates/chatsvc/src/chat_requests.rs` | blocked people `{value: [<mri>]}`; block with `{add: [mri]}`, unblock with `{remove: [mri]}`. Source: worker bundle of Teams web | R, W | no |
 | `/beta/users/tenants` | GET | `crates/chatsvc/src/tenants.rs` | the account's tenants for the org switcher (`userType` member or guest; an account can be a member of several, the home one is the entry whose `userId` is the account's id in a session without a tenant); the home tenant id for search, links and Copilot (`crates/core/src/remote.rs`) | R | no - Graph lists only the tenant of the token |
 | `/beta/users/fetchShortProfile?...&includeBots=true` | POST | `crates/chatsvc/src/bot_profiles.rs` | bot names and images | R | no |
 | `/beta/users/useraggregatesettings` | POST | `crates/chatsvc/src/language_settings.rs`, `crates/chatsvc/src/sound_settings.rs` | translation, voice and recording policy settings, messaging policy (`allowPriorityMessages`, `allowPasteInternetImage`) | R | no |
@@ -96,6 +98,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/beta/teams/{teamThreadId}/channels` | POST | `crates/chatsvc/src/team_admin.rs` | create standard channel | W | yes - `POST /teams/{id}/channels`, but the Teams web token has no `Channel.Create` |
 | `/beta/teams/{teamThreadId}/channels/{channelId}` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename / delete standard channel | W | yes - `PATCH`/`DELETE /teams/{id}/channels/{id}`, no `Channel.ReadWrite.All` / `Channel.Delete.All` in the Teams web token |
 | `/beta/teams/{teamThreadId}/channels/{channelId}` | PATCH | `crates/chatsvc/src/team_admin.rs` | switch a standard channel between Posts and Threads with `chatModalityType` | W | no documented Graph equivalent for writing this modality |
+| `/beta/teams/{teamThreadId}/channels/{channelId}/members/{userMri}` | DELETE | `crates/chatsvc/src/team_admin.rs` | leave a private or shared channel | W | yes - `DELETE /teams/{id}/channels/{id}/members/{id}`, but the Teams web token has no `ChannelMember.ReadWrite.All` |
 | `teams.microsoft.com/api/mt/emea//beta/meetings/v1/options/{tenant}/{organizer}/{thread}/0?monarch=true` | GET | `crates/calling/src/meeting_options.rs` | meeting options read | R | partly - onlineMeeting GET (organizer only) |
 | `/beta/meetings/v1/options/{...}/0/0?monarch=true` | POST | `crates/calling/src/meeting_options.rs` | meeting options write (lobby, presenters, chat) | W | partly - onlineMeeting PATCH (organizer only, not live) |
 | `/beta/meetings/fluidboard?threadId&organizerId&tenantId&meetingTitle` | GET | `crates/calling/src/whiteboard.rs` | meeting whiteboard URL | R | no |
@@ -230,6 +233,7 @@ Teams on the web links (opened in a window, not requested by us): `crates/ui/sta
 |---|---|---|---|---|---|
 | `/evergreen-assets/audio/{file}.mp3` | GET | `crates/chatsvc/src/teams_cdn.rs` (URL), `crates/ui/desktop/src/notify/sound_cache.rs` (download) | notification sounds | R | no - static asset |
 | `/evergreen-assets/stickerassets/{name}-250x250/{file}?v=5` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/state/src/stickers.rs` | stickers | R | no |
+| `/evergreen-assets/funstuff/stickers/en-us/assets/{category}/Preview/{file}?v=5`, `/evergreen-assets/funstuff/meme/assets/Preview/{file}?v=5` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/state/src/stickers.rs` | sticker previews in the picker | R | no |
 | `/evergreen-assets/personal-expressions/v2/assets/emoticons/{id}/default/{size}_anim_f{tone}.png` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/ui-kit/src/emoticons/mod.rs` | emoticon images | R | no |
 | `/evergreen-assets/backgroundimages/config.json?v=7` + images from it | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/calling/src/background.rs` | call background catalog | R | no |
 

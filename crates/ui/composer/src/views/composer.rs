@@ -16,9 +16,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{
-    CODE_HEADER_MARK, CUSTOM_EMOJI_MARK, Draft, DraftLine, Edit, EnterKeyBehavior, FormatState,
-    MarkKind, MentionCandidate, MentionInput, OBJECT_MARK, TABLE_MARK, TypingStyle,
-    UpArrowBehavior, UploadedFile, changed_span, map_offset, reverse_edits,
+    CODE_HEADER_MARK, CUSTOM_EMOJI_MARK, Draft, Edit, EnterKeyBehavior, FormatState, MarkKind,
+    MentionCandidate, MentionInput, OBJECT_MARK, TABLE_MARK, TypingStyle, UpArrowBehavior,
+    UploadedFile, changed_span, map_offset, reverse_edits,
 };
 
 mod attach_menu;
@@ -56,6 +56,7 @@ mod toolbar;
 mod upload;
 pub mod voice;
 use history::step_kind;
+use mentions::Copied;
 #[cfg(any(test, feature = "test-support"))]
 pub use mentions::active_mention;
 use upload::{image_id, image_token};
@@ -1146,9 +1147,9 @@ impl Composer {
         }
         let selected = &self.draft.text()[selection.clone()];
         let lines = if selected.contains(OBJECT_MARK) {
-            self.draft.slice_without_objects(selection)
+            self.draft.slice_without_objects(selection.clone())
         } else {
-            self.draft.slice(selection)
+            self.draft.slice(selection.clone())
         };
         let text = if selected.contains([TABLE_MARK, CUSTOM_EMOJI_MARK]) {
             Draft::from_lines(&lines).plain_text()
@@ -1158,13 +1159,23 @@ impl Composer {
         if text.is_empty() {
             return true;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(text, lines));
+        let mentions = self.copied_mentions(selection, cx);
+        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
+            text,
+            Copied { lines, mentions },
+        ));
         true
     }
 
-    fn copied_lines(item: &ClipboardItem, text: &str) -> Option<Vec<DraftLine>> {
+    fn copied(item: &ClipboardItem, text: &str) -> Option<Copied> {
         item.entries().iter().find_map(|entry| match entry {
-            ClipboardEntry::String(string) if string.text() == text => string.metadata_json(),
+            ClipboardEntry::String(string) if string.text() == text => {
+                string.metadata_json().or_else(|| {
+                    let lines = string.metadata_json()?;
+                    let mentions = Vec::new();
+                    Some(Copied { lines, mentions })
+                })
+            }
             _ => None,
         })
     }

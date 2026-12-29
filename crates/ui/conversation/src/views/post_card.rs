@@ -16,6 +16,7 @@ use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
     mention_mark, on_right_click, reminder_mark, subject_heading,
 };
+use super::post_fold::{POST_HEIGHT, PostFold, REPLY_HEIGHT, folded};
 use super::profile_card::opens_profile;
 use super::reaction_pills::{PILL_HEIGHT, reaction_pills};
 use super::reaction_proposal_pill::reaction_pill;
@@ -54,6 +55,8 @@ pub const POST_IN_CHANNEL_TAG: &str = "post-in-channel";
 
 const CARD_SUBJECT_SIZE: f32 = 14.;
 
+pub const POST_LOCK_TAG: &str = "post-reply-locked";
+
 pub type PostAction = Box<dyn Fn(&mut Window, &mut App)>;
 
 pub struct PostActions {
@@ -62,7 +65,10 @@ pub struct PostActions {
     pub open_thread: Option<PostAction>,
     pub open_reply: Option<PostAction>,
     pub reply_editor: Option<AnyElement>,
+    /// Why nobody can reply here, in place of the reply button.
+    pub reply_lock: Option<String>,
     pub message_bounds: PostMessageBounds,
+    pub fold: PostFold,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,6 +104,8 @@ fn message_content(
     index: usize,
     directory: &Directory,
     actions: &mut RowActions,
+    limit: f32,
+    fold: &PostFold,
     cx: &App,
 ) -> Div {
     let mut content = v_flex().gap(px(6.));
@@ -163,6 +171,10 @@ fn message_content(
             .and_then(|actions| actions.share.clone()),
         cx,
     ));
+    if actions.highlight.is_some() {
+        fold.folds.open(&row.key);
+    }
+    let mut content = folded(content, &row.key, index, limit, fold);
     if !row.reactions.is_empty() {
         content = content.child(
             h_flex()
@@ -237,6 +249,7 @@ fn message_block(
     index: usize,
     role: Role,
     mut actions: RowActions,
+    fold: &PostFold,
     directory: &Directory,
     cx: &App,
 ) -> Stateful<Div> {
@@ -280,7 +293,14 @@ fn message_block(
             std::mem::replace(&mut actions.call, CallActions::none()),
             directory,
         )),
-        None => message_content(row, index, directory, &mut actions, cx),
+        None => {
+            let limit = if role == Role::Root {
+                POST_HEIGHT
+            } else {
+                REPLY_HEIGHT
+            };
+            message_content(row, index, directory, &mut actions, limit, fold, cx)
+        }
     };
     let saved = actions.saved;
     let reminder = actions.reminder.clone();
@@ -331,6 +351,8 @@ fn message_block(
     .w(px(size))
     .flex_none()
     .child(avatar);
+    let notes = (row.bot_notes.as_ref())
+        .and_then(|notes| super::message_row::bot_notes_line(&row.key, notes));
     let layout = match role {
         Role::Root => v_flex()
             .w_full()
@@ -350,6 +372,7 @@ fn message_block(
                         pinned,
                     )),
             )
+            .children(notes)
             .child(details.debug_selector(|| POST_BODY_TAG.into())),
         Role::Reply => h_flex()
             .items_start()
@@ -369,6 +392,7 @@ fn message_block(
                         reminder.clone(),
                         pinned,
                     ))
+                    .children(notes)
                     .child(details),
             ),
     };
@@ -422,6 +446,18 @@ fn replies_link(label: String, post_index: usize, open: Option<PostAction>) -> S
                 .on_click(move |_, window, cx| open(window, cx))
         })
         .child(label)
+}
+
+fn locked_footer(text: String) -> Div {
+    v_flex()
+        .debug_selector(|| POST_LOCK_TAG.into())
+        .w_full()
+        .p(px(CARD_PADDING))
+        .rounded_b(px(CARD_RADIUS))
+        .bg(theme::reply_surface())
+        .text_size(theme::text_label())
+        .text_color(theme::text_soft())
+        .child(text)
 }
 
 fn reply_footer(
@@ -605,7 +641,9 @@ pub fn render_post(
         open_thread,
         open_reply,
         reply_editor,
+        reply_lock,
         message_bounds,
+        fold,
     } = actions;
     let mut card = v_flex()
         .debug_selector(|| POST_CARD_TAG.into())
@@ -619,6 +657,7 @@ pub fn render_post(
                 message_index(index, 0),
                 Role::Root,
                 root,
+                &fold,
                 directory,
                 cx,
             )
@@ -627,7 +666,7 @@ pub fn render_post(
     if let Some(label) = post.hidden_replies_label() {
         card = card.child(replies_link(label, index, open_thread));
     }
-    let has_footer = open_reply.is_some() || reply_editor.is_some();
+    let has_footer = open_reply.is_some() || reply_editor.is_some() || reply_lock.is_some();
     let reply_count = post.replies.len();
     for (position, (reply, actions)) in post.replies.iter().zip(replies).enumerate() {
         let closes_card = !has_footer && position + 1 == reply_count;
@@ -637,6 +676,7 @@ pub fn render_post(
                 message_index(index, position + 1),
                 Role::Reply,
                 actions,
+                &fold,
                 directory,
                 cx,
             )
@@ -645,7 +685,10 @@ pub fn render_post(
             .when(closes_card, |block| block.rounded_b(px(CARD_RADIUS))),
         );
     }
-    card = card.children(reply_footer(index, open_reply, reply_editor, directory));
+    card = card.children(match reply_lock {
+        Some(text) => Some(locked_footer(text)),
+        None => reply_footer(index, open_reply, reply_editor, directory),
+    });
     if post.is_new {
         card = card.child(new_post_stripe()).child(new_post_badge());
     }

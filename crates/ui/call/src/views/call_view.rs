@@ -34,7 +34,9 @@ use super::call_organizer::{
     camera_menu_button, captions_hint_chip, captions_overlay, lobby_banner, more_button, pin_chip,
     spotlight_chip, with_tile_menu,
 };
-use super::call_people::{lock_banner, lock_chip, options_dialog, people_button, people_panel};
+use super::call_people::{
+    PeopleSearch, lock_banner, lock_chip, options_dialog, people_button, people_panel,
+};
 use super::call_share_prompt::{ShareStart, start_share};
 use super::call_speaker::{SpeakerVolume, speaker_volume_item};
 use super::call_stage::{StageMode, popped_placeholder, render_stage};
@@ -130,8 +132,33 @@ const PUSH_TO_TALK_TOP: f32 = 12.;
 pub fn reaction_glyph(reaction: &Reaction) -> String {
     match reaction {
         Reaction::Applause => "\u{1F44F}".to_owned(),
-        other => emoji_presentation(&chat_reaction_glyph(other.name())),
+        other => expanded_reaction_glyph(other.name()).map_or_else(
+            || emoji_presentation(&chat_reaction_glyph(other.name())),
+            str::to_owned,
+        ),
     }
+}
+
+/// The reactions under "More reactions" in Teams that go by another name in chats.
+fn expanded_reaction_glyph(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "celebrate" => "\u{1F389}",
+        "hundred" => "\u{1F4AF}",
+        "fire" => "\u{1F525}",
+        "starstruck" => "\u{1F929}",
+        "rocket" => "\u{1F680}",
+        "handshake" => "\u{1F91D}",
+        "okay" => "\u{1F44C}",
+        "wave" => "\u{1F44B}",
+        "mindblown" => "\u{1F92F}",
+        "thinking" => "\u{1F914}",
+        "confused" => "\u{1F615}",
+        "no" => "\u{1F645}",
+        "sad" => "\u{1F622}",
+        "luck" => "\u{1F91E}",
+        "coffee" => "\u{2615}",
+        _ => return None,
+    })
 }
 
 fn is_emoji_glyph(glyph: &str) -> bool {
@@ -621,6 +648,8 @@ fn mic_action(button: Stateful<Div>, app: &Entity<AppState>, model: &CallModel) 
     if !model.can_unmute() {
         let hint = if model.audio_off {
             tr("calls.chrome.audio_off_meeting")
+        } else if model.turned_off_for_me(calling::Modality::Mic) {
+            tr("calls.notice.mic_turned_off")
         } else {
             tr("calls.chrome.no_microphone")
         };
@@ -731,10 +760,15 @@ fn camera_action(
     model: &CallModel,
 ) -> Stateful<Div> {
     if !model.can_use_camera() {
+        let hint = if model.turned_off_for_me(calling::Modality::Camera) {
+            tr("calls.notice.camera_turned_off")
+        } else {
+            tr("calls.chrome.no_camera")
+        };
         return button
             .opacity(DISABLED_OPACITY)
             .cursor_default()
-            .tooltip(|window, cx| Tooltip::new(tr("calls.chrome.no_camera")).build(window, cx));
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx));
     }
     let app = app.clone();
     on_tool_click(button, tr("calls.chrome.camera").into(), move |_, _, cx| {
@@ -1171,8 +1205,7 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
                     .items_center()
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .when(raised, |row| row.bg(theme::accent_soft()))
-                    .hover(|row| row.bg(theme::border_strong()))
+                    .hover(|row| row.bg(theme::popup_hover()))
                     .child(icon(
                         IconName::Hand,
                         18.,
@@ -1431,11 +1464,14 @@ fn person_tile_body(
             call.pictures
                 .live(&VideoKey::Person(remote.mri.clone()), now)
         });
+    let name = state
+        .directory
+        .tagged_name(&remote.mri, &remote.name, usize::MAX);
     if let Some(image) = video {
         return video_tile(
             size,
             image,
-            &remote.name,
+            &name,
             model.tile_speaking(remote),
             remote.muted,
             extras,
@@ -1463,7 +1499,7 @@ fn person_tile_body(
     tile(
         size,
         avatar,
-        &remote.name,
+        &name,
         model.tile_speaking(remote),
         remote.muted,
         caption,
@@ -1649,6 +1685,7 @@ pub fn render_call_view(
     chat: Option<AnyElement>,
     fullscreen: bool,
     call_width: f32,
+    people_search: Option<&PeopleSearch>,
 ) -> Option<AnyElement> {
     let call = state.call.as_ref()?;
     let model = &call.model;
@@ -1782,7 +1819,12 @@ pub fn render_call_view(
         .w_full()
         .flex_none()
         .children(meeting_timer_line(app, call, model))
-        .children(lobby_banner(app, model, call.lobby_list_open))
+        .children(lobby_banner(
+            app,
+            model,
+            &state.directory,
+            call.lobby_list_open,
+        ))
         .children(lock_banner(app, model))
         .children(health_banner(app, model))
         .when(
@@ -1852,7 +1894,7 @@ pub fn render_call_view(
                 .flatten()
                 .map(IntoElement::into_any_element),
         )
-        .chain(people_panel(app, state, call))
+        .chain(people_panel(app, state, call, people_search))
         .chain(meeting_info_panel(app, call, now))
         .collect();
     // The row below the toolbar is as wide as the call.
@@ -2117,6 +2159,18 @@ mod tests {
 
     /// The old fixed 460 px showed about four windows. The menu now grows with the call window
     /// and, from the smallest call window up, ends above the window's bottom edge.
+    #[test]
+    fn reactions_from_the_picker_of_teams_are_pictures() {
+        for (name, glyph) in [
+            ("mindblown", "\u{1F92F}"),
+            ("no", "\u{1F645}"),
+            ("sad", "\u{1F622}"),
+        ] {
+            let reaction = calling::Reaction::from_name(name).unwrap();
+            assert_eq!(super::reaction_glyph(&reaction), glyph);
+        }
+    }
+
     #[test]
     fn the_share_menu_fills_the_call_window_and_stays_inside_it() {
         let menu_top = TITLE_BAR_HEIGHT + super::HEADER_HEIGHT;

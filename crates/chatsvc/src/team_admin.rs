@@ -228,6 +228,7 @@ pub fn new_team_body(team: &NewTeam<'_>) -> Value {
     })
 }
 
+const LAST_CHANNEL_OWNER_CODE: &str = "OperationDeniedAsMemberIsLastAdminInChannel";
 const LAST_OWNER_CODE: &str = "OperationDeniedAsMemberIsLastAdminInTeam";
 
 impl Mailbox<'_> {
@@ -416,6 +417,28 @@ impl<T: CsaTransport> TeamAdmin<T> {
             }
         };
         ensure_success(&answer)
+    }
+
+    pub async fn leave_channel(
+        &self,
+        team_thread_id: &str,
+        channel_id: &str,
+        my_user_id: &str,
+    ) -> Result<LeaveTeamOutcome> {
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::delete(format!(
+                "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{}/channels/{}/members/{}",
+                self.region,
+                encode(team_thread_id),
+                encode(channel_id),
+                encode(&format!("8:orgid:{my_user_id}"))
+            ))))
+            .await?;
+        if answer.body.to_string().contains(LAST_CHANNEL_OWNER_CODE) {
+            return Ok(LeaveTeamOutcome::LastOwner);
+        }
+        ensure_success(&answer).map(|()| LeaveTeamOutcome::Left)
     }
 
     pub async fn leave_team(

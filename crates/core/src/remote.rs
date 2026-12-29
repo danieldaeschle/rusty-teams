@@ -14,14 +14,15 @@ use chatsvc::{
     DesktopNotifications, PinnedApp, UserSettings, parse_app_consumption_horizon,
 };
 use chatsvc::{
-    BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ConversationRef,
-    ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability, ForwardResult,
-    Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
-    LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
-    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PresenceLookup,
-    PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange, SavedMessage,
-    ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers, TranslateRequest,
-    Translation, TranslationTrigger, Translator, WindowDirection, WorkLocationKind,
+    BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ChatRequests,
+    ConversationRef, ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability,
+    ForwardResult, Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language,
+    LanguageSettings, LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions,
+    MessageLanguage, MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins,
+    PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
+    SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers,
+    TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
+    WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -868,6 +869,23 @@ pub trait Remote {
 
     async fn priority_contacts(&self) -> Result<Vec<String>> {
         Err(Error::Unsupported("priority contacts"))
+    }
+
+    async fn accept_chat_person(&self, _user_id: &str) -> Result<()> {
+        Err(Error::Unsupported("accepting a chat"))
+    }
+
+    async fn accept_group_chat(&self, _chat_id: &str, _own_user_id: &str) -> Result<()> {
+        Err(Error::Unsupported("accepting a chat"))
+    }
+
+    async fn set_person_blocked(&self, _user_id: &str, _blocked: bool) -> Result<()> {
+        Err(Error::Unsupported("blocking a person"))
+    }
+
+    /// The MRIs of the blocked people.
+    async fn blocked_people(&self) -> Result<Vec<String>> {
+        Err(Error::Unsupported("blocked contacts"))
     }
 
     async fn allow_priority_messages(&self) -> Result<bool> {
@@ -2293,6 +2311,31 @@ impl Remote for Graph {
 
     async fn priority_contacts(&self) -> Result<Vec<String>> {
         Ok(chatsvc::list_priority_contacts(self.session()).await?)
+    }
+
+    async fn accept_chat_person(&self, user_id: &str) -> Result<()> {
+        Ok(ChatRequests::new(self.session())
+            .accept_person(user_id)
+            .await?)
+    }
+
+    async fn accept_group_chat(&self, chat_id: &str, own_user_id: &str) -> Result<()> {
+        Ok(ChatRequests::new(self.session())
+            .accept_group(chat_id, own_user_id)
+            .await?)
+    }
+
+    async fn set_person_blocked(&self, user_id: &str, blocked: bool) -> Result<()> {
+        let requests = ChatRequests::new(self.session());
+        if blocked {
+            Ok(requests.block(user_id).await?)
+        } else {
+            Ok(requests.unblock(user_id).await?)
+        }
+    }
+
+    async fn blocked_people(&self) -> Result<Vec<String>> {
+        Ok(ChatRequests::new(self.session()).blocked().await?)
     }
 
     async fn allow_priority_messages(&self) -> Result<bool> {

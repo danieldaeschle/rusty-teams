@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use gpui_kit::{KeyContext, Keystroke, Modifiers, TestAppContext};
 
 use super::shortcuts::{
-    Group, MAC_TEXT_FIELD_KEYS, SHORTCUTS, Scope, Shortcut, display_keys, label_text,
+    Group, MAC_TEXT_FIELD_KEYS, SHORTCUTS, Scope, Shortcut, display_keys, label_text, number_tabs,
     push_to_talk_modifier_held, shortcuts_in,
 };
 use crate::views::shell::bind_keys;
@@ -396,4 +396,20 @@ fn calendar_shortcuts_apply_only_while_calendar_is_focused_and_outside_inputs(
         bound_action(cx, "alt-down", &shell),
         Some(action_for("Next chat or channel"))
     );
+}
+
+#[gpui_kit::test]
+fn the_number_keys_follow_the_places_in_the_bar(cx: &mut TestAppContext) {
+    registered(cx);
+    let action = |cx: &mut TestAppContext, keys| bound_action(cx, keys, &["AppShell"]);
+    assert_eq!(action(cx, "ctrl-4").as_deref(), Some("teams::OpenCalendar"));
+    cx.update(|cx| number_tabs(&["Show Calls", "Open Activity", "Show Chats"], cx));
+    cx.run_until_parked();
+    assert_eq!(action(cx, "ctrl-1").as_deref(), Some("teams::OpenCallsTab"));
+    assert_eq!(action(cx, "ctrl-2").as_deref(), Some("teams::OpenActivity"));
+    assert_eq!(
+        action(cx, "ctrl-4").as_deref(),
+        Some("teams::OpenChannelsTab")
+    );
+    cx.update(|cx| number_tabs(&[], cx));
 }

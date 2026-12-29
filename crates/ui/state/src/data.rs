@@ -242,6 +242,10 @@ pub struct Directory {
     pub(crate) retired_avatar_textures: Vec<Arc<RenderImage>>,
     /// People of other organizations, with their organization's name when known.
     pub external: HashMap<String, Option<String>>,
+    /// People with a guest account in the organization.
+    pub guests: HashSet<String>,
+    /// The account itself is a personal one, so other personal accounts are not external.
+    pub personal_account: bool,
     /// Directory lookups of email addresses (lowercase), such as a calendar event's people.
     pub address_ids: HashMap<String, AddressLookup>,
 }
@@ -270,9 +274,58 @@ pub enum AddressLookup {
     Missing(Instant),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersonTag {
+    External,
+    Guest,
+    /// Joined without an account: the name is whatever the person typed.
+    Unverified,
+}
+
+impl PersonTag {
+    fn label(self) -> &'static str {
+        match self {
+            PersonTag::External => "conversation.header.external",
+            PersonTag::Guest => "calls.people.guest",
+            PersonTag::Unverified => "calls.people.unverified",
+        }
+    }
+}
+
 impl Directory {
     pub fn is_external(&self, user_id: &str) -> bool {
         self.external.contains_key(user_id)
+    }
+
+    /// Teams' "(External)", "(Guest)" or "(Unverified)" after a name in a meeting.
+    pub fn person_tag(&self, mri: &str) -> Option<PersonTag> {
+        const UNVERIFIED: [&str; 3] = ["8:teamsvisitor:", "8:acs:", "8:gcch-acs:"];
+        const PERSONAL_ACCOUNT: &str = "8:live:";
+        const WORK_ACCOUNT: &str = "8:orgid:";
+        if UNVERIFIED.iter().any(|prefix| mri.starts_with(prefix)) {
+            return Some(PersonTag::Unverified);
+        }
+        if mri.starts_with("8:guest:") {
+            return Some(PersonTag::Guest);
+        }
+        if mri.starts_with(PERSONAL_ACCOUNT) {
+            return (!self.personal_account).then_some(PersonTag::External);
+        }
+        let user_id = mri.strip_prefix(WORK_ACCOUNT)?;
+        if self.is_external(user_id) {
+            Some(PersonTag::External)
+        } else {
+            self.guests.contains(user_id).then_some(PersonTag::Guest)
+        }
+    }
+
+    /// `name`, cut to `limit` characters, with the tag of the person, which is never cut.
+    pub fn tagged_name(&self, mri: &str, name: &str, limit: usize) -> String {
+        let name = crate::notice::truncated(name, limit);
+        match self.person_tag(mri) {
+            Some(tag) => format!("{name} ({})", app_base::ui_locale::tr(tag.label())),
+            None => name,
+        }
     }
 
     pub fn avatar(&self, user_id: &str) -> Option<&AvatarState> {
@@ -1431,6 +1484,24 @@ pub fn remove_from_folder(engine: &Arc<Engine>, conversation_id: &str, folder_id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_in_a_meeting_says_who_is_not_from_the_organization() {
+        let mut directory = Directory::default();
+        directory.external.insert("ann".into(), None);
+        directory.guests.insert("ben".into());
+        let tag = |directory: &Directory, mri: &str| directory.person_tag(mri);
+        assert_eq!(tag(&directory, "8:orgid:ann"), Some(PersonTag::External));
+        assert_eq!(tag(&directory, "8:orgid:ben"), Some(PersonTag::Guest));
+        assert_eq!(tag(&directory, "8:orgid:cleo"), None);
+        assert_eq!(tag(&directory, "8:live:dan"), Some(PersonTag::External));
+        assert_eq!(
+            tag(&directory, "8:teamsvisitor:1"),
+            Some(PersonTag::Unverified)
+        );
+        directory.personal_account = true;
+        assert_eq!(tag(&directory, "8:live:dan"), None);
+    }
 
     #[test]
     fn a_toast_fetch_never_puts_the_chat_on_cooldown() {

@@ -10,6 +10,10 @@ pub enum EndKind {
     MediaError,
     RoomClosed,
     Removed,
+    DeniedFromLobby,
+    LobbyTimedOut,
+    MeetingFull,
+    LobbyFull,
     Other,
 }
 
@@ -17,6 +21,9 @@ const SUB_CODE_DECLINED: i64 = 10603;
 const SUB_CODES_NO_ANSWER: [i64; 2] = [10408, 10486];
 const SUB_CODES_ROOM_CLOSED: [i64; 2] = [4097, 5030];
 const SUB_CODES_REMOVED: [i64; 2] = [5000, 5300];
+const SUB_CODE_DENIED_FROM_LOBBY: i64 = 5854;
+const SUB_CODE_LOBBY_TIMED_OUT: i64 = 5855;
+const SUB_CODE_LOBBY_FULL: i64 = 5807;
 
 pub fn classify_end(code: i64, sub_code: i64) -> EndKind {
     if SUB_CODES_ROOM_CLOSED.contains(&sub_code) {
@@ -24,7 +31,11 @@ pub fn classify_end(code: i64, sub_code: i64) -> EndKind {
     }
     match code {
         0 if SUB_CODES_REMOVED.contains(&sub_code) => EndKind::Removed,
+        0 if sub_code == SUB_CODE_DENIED_FROM_LOBBY => EndKind::DeniedFromLobby,
+        0 if sub_code == SUB_CODE_LOBBY_TIMED_OUT => EndKind::LobbyTimedOut,
         0 => EndKind::Normal,
+        413 if sub_code == SUB_CODE_LOBBY_FULL => EndKind::LobbyFull,
+        413 => EndKind::MeetingFull,
         487 => EndKind::Cancelled,
         603 => EndKind::Declined,
         408 => EndKind::NoAnswer,
@@ -67,6 +78,14 @@ mod tests {
         assert_eq!(classify_end(0, 5000), EndKind::Removed);
         assert_eq!(classify_end(0, 5300), EndKind::Removed);
         assert_eq!(classify_end(500, 5000), EndKind::Other);
+    }
+
+    #[test]
+    fn a_join_that_fails_at_the_door_says_why() {
+        assert_eq!(classify_end(0, 5854), EndKind::DeniedFromLobby);
+        assert_eq!(classify_end(0, 5855), EndKind::LobbyTimedOut);
+        assert_eq!(classify_end(413, 5807), EndKind::LobbyFull);
+        assert_eq!(classify_end(413, 0), EndKind::MeetingFull);
     }
 
     #[test]

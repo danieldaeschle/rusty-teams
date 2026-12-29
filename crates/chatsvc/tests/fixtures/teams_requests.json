@@ -218,12 +218,46 @@
         "topicThreadTopic?": "<string>"
       }
     },
+    "leave a channel": {
+      "source": "web worker inner~4 `leaveChannel` (`beta/teams/${team}/channels/${channel}/members/${userMri}`)",
+      "service": "middle tier",
+      "method": "DELETE",
+      "path": "beta/teams/19:team@thread.tacv2/channels/{conversation}/members/{person}",
+      "body": null
+    },
     "remove an agent from a chat": {
       "source": "captured in Teams web with a work account and a test chat, see pull request 1830",
       "service": "middle tier",
       "method": "DELETE",
       "path": "beta/chats/{conversation}/apps/entitlements/{app}",
       "body": null
+    },
+    "accept the chat of a person": {
+      "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `acceptlist/manage`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/userSettings/acceptlist/manage",
+      "body": { "add": ["<string>"] }
+    },
+    "accept a group chat": {
+      "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `setMemberProperty_relationshipState`",
+      "method": "PUT",
+      "path": "v1/threads/{conversation}/members/{person}",
+      "body": { "relationshipState": "Accepted" }
+    },
+    "block a person": {
+      "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `blocklist/manage`; the report to Microsoft is left out",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/userSettings/blocklist/manage",
+      "body": { "add": ["<string>"] }
+    },
+    "unblock a person": {
+      "source": "web worker inner~4 `blocklist/manage`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/userSettings/blocklist/manage",
+      "body": { "remove": ["<string>"] }
     },
     "follow the status of a contact": {
       "source": "web worker inner~4 `updateContact` (`beta/contactsv3/`), tried live 2026-12-27",

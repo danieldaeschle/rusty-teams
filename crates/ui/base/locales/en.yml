@@ -160,6 +160,7 @@ settings:
     third_party: "Third party notice"
     third_party_detail: "The licenses of the code, fonts and pictures in this app"
   caption:
+    blocked_contacts: "BLOCKED CONTACTS"
     app_bar: "APP BAR"
     quick_views: "QUICK VIEWS"
     system: SYSTEM
@@ -436,6 +437,11 @@ settings:
       detail: "Calendar weeks, months and date pickers start on this day"
       auto: "Automatic (%{day})"
   chats:
+    unblock: "Unblock"
+    no_blocked: "No blocked contacts"
+    blocked_loading: "Loading blocked contacts"
+    blocked_failed: "Couldn't load blocked contacts."
+    unblock_failed: "Couldn't unblock this contact."
     customize_view: "Customize view"
     viewing_chats_channels: "Viewing chats and channels"
     viewing_chats_channels_detail: "Choose how chats, teams, and channels appear in the sidebar."
@@ -858,6 +864,13 @@ calls:
     computer_sound_failed: "Computer sound could not start, sharing without it"
     mic_processing_failed: "Microphone processing could not start, using the standard microphone"
     mic_starting: "Your microphone is still starting, others cannot hear you yet"
+    mic_turned_off: "Your mic has been disabled."
+    cannot_unmute: "You can no longer unmute."
+    mic_turned_on: "Your mic has been enabled."
+    unmute_to_speak: "Unmute if you'd like to speak."
+    camera_turned_off: "Your camera has been disabled."
+    cannot_share_video: "You can no longer share video."
+    camera_turned_on: "Your camera has been enabled."
     mic_start_failed: "Your microphone could not start, others cannot hear you. Mute and unmute to try again, or pick another microphone."
     device_disconnected: "%{detail} disconnected."
     device_disconnected_using: "%{detail} disconnected. Using %{detail2}."
@@ -926,6 +939,8 @@ calls:
     tool: "Rooms"
     unassigned: "Unassigned"
   chrome:
+    group_too_big: "Calls aren't available in chats with more than %{count} people"
+    ring_group_question: "Are you sure you want to call everyone in the group?"
     video_call: Video call
     audio_call: Audio call
     call_options: Call options
@@ -1220,6 +1235,10 @@ calls:
     call_ended_after: "Call ended %{elapsed}"
     call_ended: "Call ended"
     call_cancelled: "Call cancelled"
+    denied_from_lobby: "Sorry, but you were denied access to the meeting."
+    lobby_timed_out: "Sorry, no one has responded to your request to join. Please try again."
+    meeting_full: "This meeting is full"
+    lobby_full: "The meeting lobby is full right now. Please try again in a few minutes."
     call_failed: "Call failed: %{message}"
     unexpected_stop: "The call stopped unexpectedly"
     peer_declined: "%{name} declined"
@@ -1350,10 +1369,16 @@ calls:
     unpin: "Unpin"
     whiteboard: "Whiteboard"
   people:
+    guest: "Guest"
+    unverified: "Unverified"
     admit_all: "Admit all"
     allow_attendee_camera: "Allow camera for attendees"
     allow_attendee_mic: "Allow mic for attendees"
     close_list: "Close the people list"
+    type_a_name: "Type a name"
+    not_in_meeting: "Not in this meeting"
+    not_in_call: "Not in this call"
+    no_results: "No results found"
     disable_attendee_camera: "Disable camera for attendees"
     disable_attendee_mic: "Disable mic for attendees"
     hands_count: "Raised hands (%{count})"
@@ -1783,6 +1808,7 @@ status_menu:
   clear_work_location: Clear work location
   build: "Build %{build_id}"
 sidebar:
+  general_channel: "General"
   syncing: "Syncing %{done} of %{total}"
   pinned: Pinned
   quick_views: Quick views
@@ -1794,6 +1820,8 @@ sidebar:
   proposal_from: "Proposal from %{agent}"
   show_message_previews: Show message previews
   mark_all_read: Mark all as read
+  mark_all_read_question: "Mark everything in this list as read?"
+  mark_all_read_detail: "This can't be undone."
   collapse_all: Collapse all sections
   hidden_teams: Hidden teams
   shared_channel: "Shared channel"
@@ -2084,6 +2112,24 @@ translation:
   see_translation: See translation
   see_original: See original
 conversation:
+  request:
+    title: "%{name} wants to chat with you"
+    external_title: "%{name} (External) wants to chat with you"
+    group_title: "New group chat request: %{name}"
+    line: "New chat request"
+    toast: "You have a message from a new contact"
+    warning: "Messages from unknown or unexpected people could be spam or phishing attempts. Never share your account information or authorize sign-in requests over chat."
+    preview: "Preview messages"
+    accept: "Accept"
+    block: "Block"
+    leave: "Leave"
+    accept_title: "Accept this chat?"
+    accept_text: "Accepting could put your org's security at risk. If you're sure this isn't phishing or spam, you can choose to accept."
+    accept_confirm: "Accept and confirm"
+    block_title: "Block this person?"
+    block_text: "Blocked contacts will be unable to call you, message you, or see your presence."
+    leave_title: "Leave this chat?"
+    leave_text: "You won't get messages from this chat anymore."
   tab:
     posts: Posts
     shared: Shared
@@ -2198,9 +2244,21 @@ conversation:
   jump_to_newest: "Jump to newest"
   select_chat: "Select a chat or channel"
   too_many_quotes: "Up to %{count} quoted replies can be added at a time."
+  see_more: "See more"
+  see_less: "See less"
   loading_older: "Loading older messages"
   loading_newer: "Loading newer messages"
   beginning: "This is the beginning of the conversation"
+  locked_moderated_reply: "Only channel moderators can reply."
+  suggested_by_bot: "The suggested replies were generated by bot"
+  locked_chat_not_member: "You can't send messages because you are not a member of the chat."
+  locked_chat_during_meeting: "Chat is only available during the meeting"
+  locked_chat_off: "Chat is turned off for this meeting"
+  locked_moderated_post: "Only channel moderators can post in this channel."
+  locked_muted_reply: "You've been muted, so you can't reply."
+  locked_muted_post: "You've been muted, so you can't start a conversation."
+  locked_channel_archived: "This channel was archived, so you can't post any more messages."
+  locked_team_archived: "This team was archived, so you can't post any more messages."
   no_posts: "No posts in this channel yet"
 proposal:
   no_urgent: "This chat cannot take urgent messages"
@@ -2593,6 +2651,8 @@ state:
     hide: "Hide"
     undo: "Undo"
     leave_chat: "Leave chat"
+    accept_chat: "Accept chat"
+    block_person: "Block person"
     remove_from_chat: "Remove from chat"
     add_people: "Add people"
     remove_history: "Remove chat history"
@@ -2746,6 +2806,7 @@ state:
     edit: "Edit channel"
     manage: "Manage channel"
     delete: "Delete channel"
+    leave: "Leave channel"
     add: "Add channel"
     manage_team: "Manage team"
     manage_tags: "Manage tags"
@@ -2779,6 +2840,8 @@ state:
     deleted: "%{name} has been deleted"
     leave_failed: "Leaving the team failed"
     leave_last_owner: "You're the last owner of the %{team} team. There has to be at least one other owner for you to leave the team."
+    leave_channel_last_owner: "You're the last owner of the %{channel} channel. There has to be at least one other owner for you to leave the channel."
+    leave_channel_failed: "Something went wrong when you tried to leave."
   filters:
     more: "More filters"
     fewer: "Fewer filters"
@@ -2988,6 +3051,9 @@ channel_dialog:
   leave_title: "Are you sure you want to leave the %{team} team?"
   leave_no: "No"
   leave_yes: "Yes"
+  leave_channel_title: "Leave channel?"
+  leave_channel_text: "Are you sure you want to leave the channel \"%{channel}\"?"
+  leave_channel_confirm: "Leave"
   description: "Description"
   description_optional: "Description (optional)"
   description_placeholder: "Help others find the right channel by providing a description"
@@ -3108,6 +3174,8 @@ message_menu:
 message_row:
   reminder_due: "Reminder: %{time}"
   edited: "Edited"
+  citation_open: "Open link"
+  only_you: "Only you can see this message"
   forwarded: "Forwarded"
   new: "New"
   scheduled_change_failed: "Couldn't change the scheduled message."

@@ -15,9 +15,11 @@ use super::activity_panel::{ActivityPanel, ActivityPanelEvent};
 use super::app_hooks::{AppHooks, UserInputHandle, pop_out_conversation};
 use super::calendar_event_dialog::{EventPeek, EventPeekEvent};
 use super::calendar_view::CalendarView;
+use super::call_controls::ring_chat;
 use super::call_pop_out::on_share_view_keys;
 use super::calls_page::CallsPage;
 use super::chat_pop_out;
+use super::citation_card::{CitationCard, CitationClosed};
 use super::cold_start_email::ColdStartEmailPrompt;
 use super::connection_banner::{render_connection_banner, render_pending_call_banner};
 use super::conversation::{ConversationView, any_unsent_message, hosted_conversation};
@@ -122,23 +124,24 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
             }
         },
         pop_out: chat_pop_out::pop_out,
-        loaded_orgs: |cx| {
-            crate::loaded_orgs::handle(cx)
-                .map(|orgs| orgs.read(cx).states())
-                .unwrap_or_default()
-        },
+        loaded_orgs: crate::loaded_accounts::states,
         activity_for,
         confirm_sign_out: crate::sign_out::confirm,
         quit_would_ask: crate::quit::would_ask,
         request_quit: |cx| crate::quit::request(crate::quit::QuitFrom::MainWindow, cx),
         main_window: |cx| {
-            cx.windows()
-                .into_iter()
-                .find(|handle| handle.downcast::<crate::loaded_orgs::MainRoot>().is_some())
+            cx.windows().into_iter().find(|handle| {
+                handle
+                    .downcast::<crate::loaded_accounts::MainRoot>()
+                    .is_some()
+            })
         },
     });
     cx.set_global(RenderHooks {
-        open_profile_link: super::profile_card::open_profile_link,
+        open_profile_link: |url, position, cx| {
+            super::profile_card::open_profile_link(url, position, cx)
+                || super::citation_card::open_citation_link(url, position, cx)
+        },
         jump_to_quoted,
         inline_image,
         open_link,
@@ -352,6 +355,7 @@ pub struct AppShell {
     agent_dialog: Option<Entity<StartDialog>>,
     settings_dialog: Option<Entity<SettingsDialog>>,
     profile_card: Option<Entity<ProfileCard>>,
+    citation_card: Option<Entity<CitationCard>>,
     focus_handle: FocusHandle,
     open_target: Option<OpenTarget>,
     message_to_open: Option<(Selection, String)>,
@@ -414,6 +418,7 @@ fn shell_event(event: &AppEvent) -> bool {
             | AppEvent::Calendar(_)
             | AppEvent::Settings(_)
             | AppEvent::Profile
+            | AppEvent::Citation
             | AppEvent::Ring
             | AppEvent::MissedCall(_)
             | AppEvent::MeetingReminder
@@ -705,6 +710,9 @@ impl AppShell {
                 if matches!(event, AppEvent::Profile) {
                     this.open_profile_card(window, cx);
                 }
+                if matches!(event, AppEvent::Citation) {
+                    this.open_citation_card(window, cx);
+                }
                 if shell_event(event) {
                     cx.notify();
                 }
@@ -817,6 +825,7 @@ impl AppShell {
             agent_dialog: None,
             settings_dialog: None,
             profile_card: None,
+            citation_card: None,
             focus_handle,
             open_target,
             message_to_open: None,
@@ -1022,7 +1031,7 @@ impl AppShell {
         let idle = updater::is_idle(IdleInputs {
             window_active: window.is_window_active() || cx.active_window().is_some(),
             unsent_message: any_unsent_message(cx) || self.state.read(cx).document.is_some(),
-            in_call: crate::loaded_orgs::call_holder(cx).is_some(),
+            in_call: crate::loaded_accounts::call_holder(cx).is_some(),
         });
         // On Linux and macOS only the user restarts: the update dialog or the title bar button.
         if idle && cfg!(windows) {
@@ -1068,7 +1077,8 @@ impl AppShell {
     }
 
     pub(crate) fn restart_into_update(&mut self, cx: &mut Context<Self>) {
-        if self.update == UpdateStatus::Installing || crate::loaded_orgs::call_holder(cx).is_some()
+        if self.update == UpdateStatus::Installing
+            || crate::loaded_accounts::call_holder(cx).is_some()
         {
             return;
         }
@@ -1771,6 +1781,24 @@ impl AppShell {
         cx.notify();
     }
 
+    fn open_citation_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let request = self
+            .state
+            .update(cx, |state, _| state.citation_request.take());
+        let Some((citation, anchor)) = request else {
+            return;
+        };
+        let card = cx.new(|cx| CitationCard::new(citation, anchor, window, cx));
+        cx.subscribe_in(&card, window, |this, _, _: &CitationClosed, window, cx| {
+            this.citation_card = None;
+            this.restore_focus(window, cx);
+            cx.notify();
+        })
+        .detach();
+        self.citation_card = Some(card);
+        cx.notify();
+    }
+
     fn open_lightbox(
         &mut self,
         target: WindowId,
@@ -1806,16 +1834,21 @@ impl AppShell {
         cx.notify();
     }
 
-    fn start_call_in_open_chat(&mut self, with_video: bool, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            if let Some(Selection::Chat(chat_id)) = state.selection.clone() {
-                if with_video {
-                    state.start_chat_video_call(&chat_id, cx);
-                } else {
-                    state.start_chat_call(&chat_id, cx);
-                }
-            }
-        });
+    fn start_call_in_open_chat(
+        &mut self,
+        with_video: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Selection::Chat(chat_id)) = self.state.read(cx).selection.clone() else {
+            return;
+        };
+        if with_video {
+            self.state
+                .update(cx, |state, cx| state.start_chat_video_call(&chat_id, cx));
+        } else {
+            ring_chat(&self.state, &chat_id, window, cx);
+        }
     }
 
     pub(crate) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1870,6 +1903,7 @@ impl AppShell {
             || self.lightbox.is_some()
             || self.switcher.is_some()
             || self.profile_card.is_some()
+            || self.citation_card.is_some()
             || self.calendar_event_peek.is_some()
             || self.shows_cloud_picker(cx)
             || window.has_active_dialog(cx)
@@ -2474,7 +2508,12 @@ impl Render for AppShell {
                     .update(cx, |sidebar, cx| sidebar.clear_filters(window, cx));
             }))
             .on_action(cx.listener(|this, _: &MarkAllRead, window, cx| {
-                this.act_on_list(SidebarView::mark_list_read, window, cx)
+                if this.covers_list(window, cx) || !this.sidebar.read(cx).shows_list() {
+                    cx.propagate();
+                    return;
+                }
+                this.sidebar
+                    .update(cx, |sidebar, cx| sidebar.ask_mark_list_read(window, cx))
             }))
             .on_action(cx.listener(|this, _: &CollapseAllSections, window, cx| {
                 this.act_on_list(SidebarView::collapse_list, window, cx)
@@ -2533,11 +2572,11 @@ impl Render for AppShell {
                 this.state
                     .update(cx, |state, cx| state.open_call_lobby_list(cx));
             }))
-            .on_action(cx.listener(|this, _: &StartAudioCall, _, cx| {
-                this.start_call_in_open_chat(false, cx);
+            .on_action(cx.listener(|this, _: &StartAudioCall, window, cx| {
+                this.start_call_in_open_chat(false, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &StartVideoCall, _, cx| {
-                this.start_call_in_open_chat(true, cx);
+            .on_action(cx.listener(|this, _: &StartVideoCall, window, cx| {
+                this.start_call_in_open_chat(true, window, cx);
             }))
             .on_action(
                 cx.listener(|this, _: &ZoomIn, _, cx| change_zoom(&this.state, WindowZoom::In, cx)),
@@ -2616,6 +2655,7 @@ impl Render for AppShell {
             .children(self.agent_dialog.clone())
             .children(self.settings_dialog.clone())
             .children(self.profile_card.clone())
+            .children(self.citation_card.clone())
             .child(self.in_app_notifications.clone())
             .child(crate::frame_log::probe("last"))
     }

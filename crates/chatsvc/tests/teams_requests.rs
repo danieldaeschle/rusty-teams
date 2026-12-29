@@ -16,8 +16,8 @@ use chatsvc::presence::{
     WorkLocationKind,
 };
 use chatsvc::{
-    Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result, ScheduledDrafts, TeamAdmin,
-    TeamPrivacy, ThreadMembers,
+    ChatRequests, Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result, ScheduledDrafts,
+    TeamAdmin, TeamPrivacy, ThreadMembers,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -402,6 +402,24 @@ async fn an_agent_is_removed_and_a_status_followed_as_teams_does() {
 }
 
 #[tokio::test]
+async fn a_chat_request_is_answered_as_teams_does() {
+    macro_rules! sent {
+        ($name:expr, |$requests:ident| $write:expr) => {{
+            let recorder = Recorder::answering(json!({}));
+            let $requests = ChatRequests::with_transports(&recorder, &recorder, "emea");
+            $write.await.unwrap();
+            check($name, &recorder.write());
+        }};
+    }
+    sent!("accept the chat of a person", |requests| requests
+        .accept_person(PERSON));
+    sent!("accept a group chat", |requests| requests
+        .accept_group(CHAT, PERSON));
+    sent!("block a person", |requests| requests.block(PERSON));
+    sent!("unblock a person", |requests| requests.unblock(PERSON));
+}
+
+#[tokio::test]
 async fn a_team_is_created_as_teams_does() {
     let recorder = Recorder::answering(json!({"value": {
         "displayName": "Planning",
@@ -426,6 +444,17 @@ async fn a_team_is_created_as_teams_does() {
         }
     );
     check("create a team", &recorder.only());
+}
+
+#[tokio::test]
+async fn a_channel_is_left_as_teams_does() {
+    let recorder = Recorder::answering(json!({}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    admin
+        .leave_channel("19:team@thread.tacv2", CHAT, PERSON)
+        .await
+        .unwrap();
+    check("leave a channel", &recorder.only());
 }
 
 #[tokio::test]

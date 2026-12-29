@@ -20,6 +20,8 @@ pub(super) struct Live {
     pub(super) call_legs: Vec<String>,
     pub(super) skip_leave: bool,
     pub(super) cancel_leave: bool,
+    /// Teams refused to turn a prepared join into a real one: the camera on or off, and which one.
+    pub(super) entry_refused: Option<(bool, DeviceChoice)>,
     pub(super) video_tasks: Vec<JoinHandle<()>>,
     pub(super) record_tasks: Vec<JoinHandle<()>>,
     pub(super) video_counters: Arc<VideoCounters>,

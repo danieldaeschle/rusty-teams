@@ -1,6 +1,6 @@
 use crate::i18n::{tr, tr_with};
 use crate::views::image_memory::bounded;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -132,6 +132,7 @@ fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowActi
                 .mt(px(2.))
                 .w(px(BUTTON_HEIGHT))
                 .hover(|button| button.bg(theme::popup_hover()))
+                .tooltip(|window, cx| Tooltip::new(tr("common.copy_link")).build(window, cx))
                 .child(symbol("ios_share", ICON_SIZE, theme::text_soft())),
         )
         .child(

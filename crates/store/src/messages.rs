@@ -463,6 +463,20 @@ impl Store {
         Ok(if count > limit { 0 } else { count })
     }
 
+    pub fn message(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<Option<MessageRecord>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ?1 AND message_id = ?2"
+        ))?;
+        Ok(statement
+            .query_row([conversation_id, message_id], message_from_row)
+            .optional()?)
+    }
+
     pub fn messages_between(
         &self,
         conversation_id: &str,

@@ -193,6 +193,22 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
+    /// Only a private or shared channel has members of its own to leave.
+    pub async fn leave_channel(&self, channel_id: &str) -> Result<LeaveTeamOutcome> {
+        let address = self.existing_channel(channel_id)?;
+        let my_user_id = self.my_user_id().await?;
+        let outcome = self
+            .folder_source()?
+            .leave_channel(&address.team_thread_id, channel_id, &my_user_id)
+            .await?;
+        if outcome == LeaveTeamOutcome::Left {
+            self.remember_deleted_channel(channel_id)?;
+            self.store.remove_channel(channel_id)?;
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+        Ok(outcome)
+    }
+
     pub async fn leave_team(&self, team_id: &str) -> Result<LeaveTeamOutcome> {
         let team_thread_id = self
             .store

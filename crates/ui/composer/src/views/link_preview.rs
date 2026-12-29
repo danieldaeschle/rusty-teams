@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{LinkPreview, first_public_link};
+use teams_core::{LinkPreview, first_draft_link};
 
 use super::widgets::icon;
 use crate::app_state::AppHandle;
@@ -256,18 +256,7 @@ impl ComposeLink {
 }
 
 pub fn draft_link(draft: &teams_core::Draft) -> Option<String> {
-    first_public_link(&draft.to_html()).or_else(|| {
-        draft
-            .plain_text()
-            .split_whitespace()
-            .map(|word| word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']))
-            .find(|word| {
-                let lower = word.to_ascii_lowercase();
-                (lower.starts_with("http://") || lower.starts_with("https://"))
-                    && teams_core::is_public_link(word)
-            })
-            .map(str::to_owned)
-    })
+    first_draft_link(&draft.to_html())
 }
 
 #[cfg(test)]
