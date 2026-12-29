@@ -65,6 +65,44 @@ pub enum Delivered {
     WithoutBanner,
 }
 
+/// For a message that was tried before: its request may have reached Teams although the answer did
+/// not come back. Posts of channels carry no id of ours, so they go out again.
+pub async fn deliver_again(
+    engine: &Arc<Engine>,
+    outbox_id: &str,
+    conversation_id: &str,
+    target: OutboxTarget,
+    thread_root_id: Option<&str>,
+    outgoing: &Outgoing,
+) -> teams_core::Result<Delivered> {
+    if engine.store().channel(conversation_id)?.is_none()
+        && let Some(id) = client_message_id(outbox_id)
+    {
+        let posted = engine
+            .find_posted(conversation_id, thread_root_id, &id)
+            .await;
+        match posted {
+            Ok(None) => {}
+            Ok(message_id) => {
+                let _ = engine.fetch_newer(conversation_id).await;
+                return Ok(Delivered::Complete { message_id });
+            }
+            // Nothing can be in a chat that is gone; sending finds the new one.
+            Err(error) if error.is_missing_thread() => {}
+            Err(error) => return Err(error),
+        }
+    }
+    deliver(
+        engine,
+        outbox_id,
+        conversation_id,
+        target,
+        thread_root_id,
+        outgoing,
+    )
+    .await
+}
+
 /// A post confirmed by Teams during outbox recovery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResentMessage {

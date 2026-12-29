@@ -4,8 +4,8 @@ use super::super::composer::{EditPreview, MAX_REPLIES, Outgoing, ReplyPreview};
 use crate::app_state::Selection;
 use crate::notice::short_error;
 use crate::outbox::{
-    Delivered, client_message_id, deliver, deliver_personal, new_outbox_id, outbox_record,
-    outgoing_of, refresh_personal_conversation,
+    Delivered, client_message_id, deliver, deliver_again, deliver_personal, new_outbox_id,
+    outbox_record, outgoing_of, refresh_personal_conversation,
 };
 use crate::pending_rows::pending_row;
 use crate::rows::{Delivery, Row, message_draft_with_mentions, reply_excerpt};
@@ -373,6 +373,7 @@ impl ConversationView {
         let conversation_id = current.selection.conversation_id().to_owned();
         let (target, thread_root_id) = self.outbox_route(reply_root.clone());
         let created_at = Utc::now();
+        let tried_before = store.outbox_conversation(&id).ok().flatten().is_some();
         self.push_pending(
             id.clone(),
             created_at,
@@ -466,15 +467,28 @@ impl ConversationView {
         let (app, conversation) = (self.app.clone(), conversation_id.clone());
         let outbox_id = id.clone();
         let receiver = runtime::spawn(async move {
-            deliver(
-                &engine,
-                &outbox_id,
-                &conversation_id,
-                target,
-                thread_root_id.as_deref(),
-                &outgoing,
-            )
-            .await
+            let thread_root_id = thread_root_id.as_deref();
+            if tried_before {
+                deliver_again(
+                    &engine,
+                    &outbox_id,
+                    &conversation_id,
+                    target,
+                    thread_root_id,
+                    &outgoing,
+                )
+                .await
+            } else {
+                deliver(
+                    &engine,
+                    &outbox_id,
+                    &conversation_id,
+                    target,
+                    thread_root_id,
+                    &outgoing,
+                )
+                .await
+            }
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = receiver.await;
