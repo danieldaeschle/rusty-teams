@@ -12,6 +12,7 @@ use crate::schedule_time::{
     CustomDates, Preset, PresetKind, ScheduleError, custom_time, presets, validate,
 };
 use crate::theme::{self, ElevatedSurface as _};
+use crate::views::attachment_tray::Destination;
 use crate::views::widgets::{symbol, time_field};
 
 const MENU_WIDTH: f32 = 190.;
@@ -90,6 +91,8 @@ impl Composer {
             Some(tr("composer.schedule.blocked_notes"))
         } else if conversation_id.is_empty() {
             Some(tr("composer.schedule.blocked_new_chat"))
+        } else if self.writes_in_chat_thread(cx) {
+            Some(tr("composer.schedule.blocked_chat_thread"))
         } else if self.editing.is_some() {
             Some(tr("composer.schedule.blocked_editing"))
         } else if self.tray.blocks_send() {
@@ -99,6 +102,10 @@ impl Composer {
         } else {
             None
         }
+    }
+
+    fn writes_in_chat_thread(&self, cx: &App) -> bool {
+        self.draft_thread.is_some() && self.destination(cx) != Destination::Channel
     }
 
     pub(super) fn open_schedule_menu(&mut self, cx: &mut Context<Self>) {

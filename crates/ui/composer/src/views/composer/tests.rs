@@ -6058,6 +6058,43 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_thread_can_be_scheduled_in_a_channel_but_not_in_a_chat(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        let (handle, composer) = demo_composer(cx);
+        let (chat, channel, notes) = (
+            "demo-chat-release",
+            "demo-channel-1-1",
+            teams_core::NOTES_CHAT_ID,
+        );
+        let cases = [
+            (chat, None, None),
+            (chat, Some("root"), Some("blocked_chat_thread")),
+            (channel, None, None),
+            (channel, Some("root"), None),
+            (notes, None, Some("blocked_notes")),
+            (notes, Some("root"), Some("blocked_notes")),
+            ("", None, Some("blocked_new_chat")),
+        ];
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                crate::demo::seed(&composer.app.read(cx).store);
+                for (conversation, thread, blocker) in cases {
+                    composer.set_conversation_thread(conversation, thread, window, cx);
+                    composer.set_text("later", window, cx);
+                    let blocker =
+                        blocker.map(|key| crate::i18n::tr(&format!("composer.schedule.{key}")));
+                    assert_eq!(
+                        composer.schedule_blocker(cx),
+                        blocker,
+                        "{conversation:?} {thread:?}"
+                    );
+                }
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn a_reply_scheduled_in_one_thread_leaves_the_drafts_of_the_others(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {

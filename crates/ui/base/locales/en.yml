@@ -2533,6 +2533,7 @@ composer:
   schedule:
     bad_time: "Enter a time like 14:30."
     blocked_blank: "Nothing to schedule yet"
+    blocked_chat_thread: "Not available in chat threads yet"
     blocked_editing: "Can't schedule while editing"
     blocked_upload: "A file is not uploaded yet"
     blocked_new_chat: "Not available in a new chat yet"

@@ -2533,6 +2533,7 @@ composer:
   schedule:
     bad_time: "请输入时间，例如 14:30。"
     blocked_blank: "尚无可定时发送的内容"
+    blocked_chat_thread: "聊天的会话中暂不支持定时发送"
     blocked_editing: "编辑时无法设置定时发送"
     blocked_upload: "有文件尚未上传"
     blocked_new_chat: "新聊天中暂不支持定时发送"

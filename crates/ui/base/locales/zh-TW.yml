@@ -2533,6 +2533,7 @@ composer:
   schedule:
     bad_time: "請輸入例如 14:30 的時間格式。"
     blocked_blank: "尚無可排程的內容"
+    blocked_chat_thread: "尚未支援在聊天的討論串中排程"
     blocked_editing: "編輯訊息時無法排程"
     blocked_upload: "有檔案尚未上傳"
     blocked_new_chat: "尚未支援在新建聊天中排程"
