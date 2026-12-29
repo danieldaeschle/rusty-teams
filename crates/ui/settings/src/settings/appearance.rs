@@ -5,7 +5,7 @@ use gpui_kit::*;
 use crate::active_appearance;
 use crate::active_locale;
 use crate::app_state::AppState;
-use crate::appearance::{FontChoice, ThemeChoice};
+use crate::appearance::{FontChoice, ThemeChoice, ZOOM_STEPS};
 use crate::i18n::tr;
 use crate::theme::{self, Palette, Shade};
 use crate::views::settings_rows::{
@@ -108,6 +108,20 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             font_choices,
         ),
     );
+    let current_zoom_percent = (current.zoom * 100.).round() as u16;
+    let scale_label = format!("{current_zoom_percent}%");
+    let scale_choices = ZOOM_STEPS
+        .into_iter()
+        .map(|zoom| {
+            let app = app.clone();
+            let percent = (zoom * 100.).round() as u16;
+            let selected = (current.zoom - zoom).abs() < 0.005;
+            Choice::new(format!("{percent}%"), selected, move |cx| {
+                let store = app.read(cx).store.clone();
+                active_appearance::set_zoom(zoom, &store, cx);
+            })
+        })
+        .collect();
     let file_notice = active_appearance::file_state(cx).and_then(|state| {
         let path = state.path?.display().to_string();
         let keys = state.invalid_keys.join(", ");
@@ -168,6 +182,18 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             tr("settings.appearance.color_scheme"),
             scheme_detail,
             scheme_tiles,
+        ))
+        .child(caption(tr("settings.caption.accessibility")))
+        .child(control_row(
+            tr("settings.appearance.scale_interface"),
+            tr("settings.appearance.scale_interface_detail"),
+            select_with_width(
+                "settings-scale-interface",
+                scale_label,
+                THEME_SELECT_WIDTH,
+                false,
+                scale_choices,
+            ),
         ))
         .child(caption(tr("settings.caption.app_bar")))
         .child(

@@ -160,6 +160,7 @@ settings:
     third_party: "Third party notice"
     third_party_detail: "The licenses of the code, fonts and pictures in this app"
   caption:
+    accessibility: ACCESSIBILITY
     app_bar: "APP BAR"
     quick_views: "QUICK VIEWS"
     system: SYSTEM
@@ -399,6 +400,8 @@ settings:
   appearance:
     app_bar_auto_collapse: "Auto collapse app bar"
     app_bar_auto_collapse_detail: "The app bar collapses after you select an app. The menu button at the top left opens it."
+    scale_interface: "Scale interface"
+    scale_interface_detail: "Adjust the size of text and UI elements across the app."
     settings_file_read_only: "Settings file %{path} is read-only; changes here last until restart."
     settings_file_invalid: "Not valid in %{path}, so the default is used: %{keys}"
     settings_file_unreadable: "%{path} cannot be read. The last settings stay in use until it is corrected."

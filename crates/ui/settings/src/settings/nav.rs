@@ -116,6 +116,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.appearance.theme"),
             tr("settings.appearance.font"),
             tr("settings.appearance.color_scheme"),
+            tr("settings.appearance.scale_interface"),
         ],
         SettingsSection::Files => vec![
             tr("settings.files.office"),
