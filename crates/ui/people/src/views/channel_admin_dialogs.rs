@@ -23,6 +23,7 @@ enum LayoutField {
     Private,
     ReadOnly,
     Offline,
+    Saving,
     Loading,
     Unavailable,
     Ready { original: bool, selected: bool },
@@ -34,6 +35,8 @@ impl LayoutField {
             Self::Hidden
         } else if app.channel_is_private(id) {
             Self::Private
+        } else if app.channel_layout_saving(id) {
+            Self::Saving
         } else if app.mode.read_only {
             Self::ReadOnly
         } else if !app.mode.demo && app.engine.is_none() {
@@ -114,6 +117,18 @@ impl EditChannelForm {
             InputState::new(window, cx).placeholder(tr("channel_dialog.description_placeholder"))
         });
         let subscriptions = vec![
+            cx.observe_in(&state, window, |form: &mut Self, state, window, cx| {
+                let app = state.read(cx);
+                if app.channel_layout_saving(&form.channel_id)
+                    == matches!(form.layout, LayoutField::Saving)
+                {
+                    return;
+                }
+                // Re-read the confirmed layout without replacing text typed while waiting.
+                form.layout = LayoutField::for_channel(app, &form.channel_id);
+                window.refresh();
+                cx.notify();
+            }),
             cx.subscribe_in(&name, window, Self::on_input),
             cx.subscribe_in(&description, window, Self::on_input),
         ];
@@ -302,6 +317,11 @@ impl EditChannelForm {
     }
 
     fn can_save(&self, cx: &App) -> bool {
+        if matches!(self.layout, LayoutField::Saving)
+            || self.state.read(cx).channel_layout_saving(&self.channel_id)
+        {
+            return false;
+        }
         let changes = self.changes(cx);
         if changes.details_changed() {
             can_create_channel(&self.name.read(cx).value())
@@ -322,12 +342,12 @@ impl EditChannelForm {
                 let details = changes
                     .details_changed()
                     .then(|| (name.to_string(), changes.description));
-                state.set_channel_layout(&self.channel_id, threaded, details, cx);
+                return state.set_channel_layout(&self.channel_id, threaded, details, cx);
             } else if changes.details_changed() {
                 state.edit_channel(&self.channel_id, &name, changes.description.as_deref(), cx);
             }
-        });
-        true
+            true
+        })
     }
 }
 
@@ -464,6 +484,7 @@ impl Render for EditChannelForm {
                     LayoutField::Private => "channel_dialog.layout_private",
                     LayoutField::ReadOnly => "channel_dialog.layout_read_only",
                     LayoutField::Offline => "channel_dialog.layout_offline",
+                    LayoutField::Saving => "channel_dialog.layout_saving",
                     LayoutField::Loading => "channel_dialog.layout_loading",
                     LayoutField::Unavailable => "channel_dialog.layout_unavailable",
                     LayoutField::Ready { .. } => "channel_dialog.layout_shared",
@@ -590,8 +611,14 @@ pub fn confirm_delete_channel(
 mod channel_edit_tests {
     use super::{ChannelChanges, LayoutField};
 
-    #[gpui_kit::test]
-    fn channel_layout_preserves_multiline_description(cx: &mut gpui_kit::TestAppContext) {
+    fn with_editor(
+        cx: &mut gpui_kit::TestAppContext,
+        check: impl FnOnce(
+            &mut super::EditChannelForm,
+            &mut gpui_kit::Window,
+            &mut gpui_kit::Context<super::EditChannelForm>,
+        ),
+    ) {
         use crate::app_state::{AppState, Mode};
         use gpui_kit::*;
         cx.update(gpui_kit::init);
@@ -614,12 +641,53 @@ mod channel_edit_tests {
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.update(|window, cx| {
             form.update(cx, |form, cx| {
-                form.fill_description(Some("One\r\nTwo\nThree".into()), window, cx);
-                form.layout = LayoutField::ready(false);
-                form.choose_layout(true, window, cx);
-                assert_eq!(form.changes(cx).layout, Some(true));
-                assert!(!form.changes(cx).details_changed());
+                check(form, window, cx);
             });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn channel_layout_pending_save_keeps_edits_open(cx: &mut gpui_kit::TestAppContext) {
+        with_editor(cx, |form, window, cx| {
+            form.layout = LayoutField::Saving;
+            form.name
+                .update(cx, |input, cx| input.set_value("Renamed", window, cx));
+            form.choose_layout(true, window, cx);
+            assert!(!form.can_save(cx));
+            assert!(!form.submit(cx));
+            assert!(form.changes(cx).layout.is_none());
+
+            form.layout = LayoutField::ready(true);
+            assert!(form.changes(cx).details_changed());
+            assert!(form.can_save(cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn channel_layout_rejected_submission_keeps_combined_edit(cx: &mut gpui_kit::TestAppContext) {
+        with_editor(cx, |form, window, cx| {
+            // The form has a selection but the store has no editable target.
+            form.layout = LayoutField::ready(false);
+            form.choose_layout(true, window, cx);
+            form.description
+                .update(cx, |input, cx| input.set_value("Draft", window, cx));
+            assert!(form.can_save(cx));
+            let draft = form.changes(cx);
+            assert!(draft.details_changed());
+            assert_eq!(draft.layout, Some(true));
+            assert!(!form.submit(cx));
+            assert_eq!(form.changes(cx), draft);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn channel_layout_preserves_multiline_description(cx: &mut gpui_kit::TestAppContext) {
+        with_editor(cx, |form, window, cx| {
+            form.fill_description(Some("One\r\nTwo\nThree".into()), window, cx);
+            form.layout = LayoutField::ready(false);
+            form.choose_layout(true, window, cx);
+            assert_eq!(form.changes(cx).layout, Some(true));
+            assert!(!form.changes(cx).details_changed());
         });
     }
 

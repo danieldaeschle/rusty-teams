@@ -207,25 +207,32 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn channel_layout_saving(&self, id: &str) -> bool {
+        self.saving_channel_layouts.contains(id)
+    }
+
+    /// True only if the editor can close because the save was accepted.
+    #[must_use]
     pub fn set_channel_layout(
         &mut self,
         id: &str,
         threaded: bool,
         details: Option<(String, Option<String>)>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let failure = app_base::ui_locale::tr("channel_dialog.layout_failed");
         if self.editable_channel_layout(id).is_none() {
             self.raise_notice(failure, None, cx);
-            return;
+            return false;
         }
         match self.chat_action_engine(cx) {
             Some(Some(engine)) => {
                 let id = id.to_owned();
                 let saving = app_base::ui_locale::tr("channel_dialog.layout_saving");
                 if !self.saving_channel_layouts.insert(id.clone()) {
-                    return;
+                    return false;
                 }
+                cx.notify();
                 self.raise_notice(saving, None, cx);
                 let notice = self.notice_count;
                 let target = id.clone();
@@ -249,6 +256,7 @@ impl AppState {
                     };
                     let _ = this.update(cx, |state, cx| {
                         state.saving_channel_layouts.remove(&id);
+                        cx.notify();
                         if state.notice.as_ref().is_some_and(|n| n.id == notice) {
                             state.dismiss_notice(cx);
                         }
@@ -269,10 +277,12 @@ impl AppState {
                     self.apply_channel_layout(id, cx);
                 } else {
                     self.raise_notice(failure, None, cx);
+                    return false;
                 }
             }
-            None => {}
+            None => return false,
         }
+        true
     }
 
     pub fn edit_channel(
