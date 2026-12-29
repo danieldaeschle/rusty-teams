@@ -12,6 +12,7 @@ pub mod out_of_office_dialog;
 pub mod profile_card;
 pub mod room_field;
 pub mod scheduler;
+mod search_operators;
 pub mod search_page;
 mod search_page_filters;
 mod search_page_images;
