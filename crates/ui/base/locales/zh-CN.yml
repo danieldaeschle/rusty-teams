@@ -2889,6 +2889,7 @@ attachments:
   sent_as_file: "%{size}，将作为文件发送"
   share_failed: "共享失败。"
   too_large: "%{name} 超过 %{size} MB。"
+  personal_upload_unsupported: "个人 Teams Free 帐户暂不支持此功能。"
   upload_failed: "上传失败。"
   uploading: "正在上传 %{percent}%"
 card:

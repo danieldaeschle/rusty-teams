@@ -605,14 +605,24 @@ impl Composer {
             return;
         };
         let state = self.app.read(cx);
-        let (demo, engine) = (state.mode.demo, state.engine.clone());
+        let (demo, engine, personal) = (
+            state.mode.demo,
+            state.engine.clone(),
+            state.personal_session.is_some(),
+        );
         if demo {
             self.simulate_upload(job, cx);
             return;
         }
         let Some(engine) = engine else {
-            self.tray_of(job.id)
-                .finish_upload(job.id, UploadResult::Failed);
+            if personal {
+                self.tray_of(job.id)
+                    .fail_reading(job.id, tr("attachments.personal_upload_unsupported"));
+            } else {
+                self.tray_of(job.id)
+                    .finish_upload(job.id, UploadResult::Failed);
+            }
+            cx.notify();
             return;
         };
         let id = job.id;

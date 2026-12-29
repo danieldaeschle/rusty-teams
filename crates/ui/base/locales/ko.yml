@@ -2889,6 +2889,7 @@ attachments:
   sent_as_file: "%{size}, 파일로 보냄"
   share_failed: "공유하지 못했습니다."
   too_large: "%{name} 파일이 %{size} MB보다 큽니다."
+  personal_upload_unsupported: "개인용 Teams Free 계정에서는 아직 사용할 수 없습니다."
   upload_failed: "업로드 실패"
   uploading: "업로드 중 %{percent} %"
 card:

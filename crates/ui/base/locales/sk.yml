@@ -2889,6 +2889,7 @@ attachments:
   sent_as_file: "%{size}, odoslané ako súbor"
   share_failed: "Zdieľanie zlyhalo."
   too_large: "%{name} je väčší ako %{size} MB."
+  personal_upload_unsupported: "Pre osobné účty Teams Free zatiaľ nie je k dispozícii."
   upload_failed: "Nahrávanie zlyhalo."
   uploading: "Nahráva sa %{percent} %"
 card:
