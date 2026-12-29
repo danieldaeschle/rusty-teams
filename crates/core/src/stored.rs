@@ -452,13 +452,12 @@ fn inline_reply_quote(record: &MessageRecord) -> Option<QuoteInfo> {
 }
 
 fn has_media_tag(html: &str) -> bool {
-    let bytes = html.as_bytes();
-    bytes
-        .windows(4)
-        .any(|window| window.eq_ignore_ascii_case(b"<img"))
-        || bytes
-            .windows(6)
-            .any(|window| window.eq_ignore_ascii_case(b"<video"))
+    // The HTML parser reads `<image` as `<img`.
+    html.as_bytes().windows(6).any(|window| {
+        window[..4].eq_ignore_ascii_case(b"<img")
+            || window.eq_ignore_ascii_case(b"<image")
+            || window.eq_ignore_ascii_case(b"<video")
+    })
 }
 
 pub fn images(record: &MessageRecord) -> Vec<ImageRef> {
@@ -1685,6 +1684,15 @@ mod tests {
                 .iter()
                 .all(|summary| !summary.mine)
         );
+    }
+
+    #[test]
+    fn the_shortcut_knows_every_tag_that_holds_media() {
+        for html in ["<img src=a>", "x<IMG/>", "<image src=a>", "<Video src=a>"] {
+            assert!(has_media_tag(html), "{html}");
+        }
+        assert!(!has_media_tag("<p>an <b>image</b></p>"));
+        assert!(!has_media_tag("<img"));
     }
 
     #[test]

@@ -78,7 +78,8 @@ impl ActivityCenter {
     /// when the entry changes or the connection comes back.
     pub fn mark_read_on_screen(&mut self, ids: &[String], cx: &mut Context<Self>) {
         let state = self.app.read(cx);
-        if state.mode.read_only || (state.engine.is_none() && !state.mode.demo) {
+        let connected = state.engine.is_some() || state.personal_session.is_some();
+        if state.mode.read_only || (!connected && !state.mode.demo) {
             return;
         }
         let untried: HashSet<String> = self
