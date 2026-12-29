@@ -1612,7 +1612,7 @@ agents:
     choose_model: Scegli un modello
     command: Comando
     command_empty: Il comando è vuoto
-    command_hint: "Il prompt viene inviato a stdin, a meno che il comando non contenga {prompt}."
+    command_hint: "Il prompt viene inviato a stdin, a meno che il comando non contenga {prompt}. In tal caso gli altri utenti di questo computer possono leggerlo mentre l'agente è in esecuzione."
     answer_without_tool_limit: "Con \"Answer this\" questo agente può usare tutti i tuoi strumenti e server MCP senza chiedere. Un messaggio di un'altra persona potrebbe cercare di indurlo a farlo."
     distro_name: Nome distribuzione
     extra_args: Argomenti aggiuntivi

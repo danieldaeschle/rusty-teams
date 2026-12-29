@@ -1612,7 +1612,7 @@ agents:
     choose_model: "Chọn một mô hình"
     command: "Lệnh chạy"
     command_empty: "Lệnh đang trống"
-    command_hint: "Câu lệnh được đưa vào stdin trừ khi lệnh có {prompt}."
+    command_hint: "Câu lệnh được đưa vào stdin trừ khi lệnh có {prompt}. Khi đó, những người dùng khác của máy tính này có thể đọc câu lệnh trong khi trợ lý AI chạy."
     answer_without_tool_limit: "Với \"Trả lời tin này\", trợ lý AI này có thể dùng tất cả công cụ và máy chủ MCP của bạn mà không cần hỏi. Tin nhắn của người khác có thể tìm cách khiến trợ lý AI làm việc đó."
     distro_name: "Tên bản phân phối"
     extra_args: "Tham số bổ sung"

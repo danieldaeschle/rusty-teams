@@ -1612,7 +1612,7 @@ agents:
     choose_model: Bir model seçin
     command: Komut
     command_empty: Komut boş
-    command_hint: Komutta {prompt} yoksa istem stdin'e gider.
+    command_hint: "Komutta {prompt} yoksa istem stdin'e gider. Varsa, agent çalışırken bu bilgisayarın diğer kullanıcıları istemi okuyabilir."
     answer_without_tool_limit: "\"Answer this\" ile bu ajan tüm araçlarınızı ve MCP sunucularınızı sormadan kullanabilir. Başka birinin mesajı onu buna yöneltmeye çalışabilir."
     distro_name: Dağıtım adı
     extra_args: Ek argümanlar

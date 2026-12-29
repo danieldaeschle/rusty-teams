@@ -1612,7 +1612,7 @@ agents:
     choose_model: "Vybrať model"
     command: "Príkaz"
     command_empty: "Príkaz je prázdny"
-    command_hint: "Zadanie sa odošle na štandardný vstup, pokiaľ príkaz neobsahuje {prompt}."
+    command_hint: "Zadanie sa odošle na štandardný vstup, pokiaľ príkaz neobsahuje {prompt}. Vtedy ho môžu ostatní používatelia tohto počítača čítať, kým agent beží."
     answer_without_tool_limit: "Pri „Answer this“ môže tento agent bez opýtania použiť všetky vaše nástroje a servery MCP. Správa od niekoho iného sa ho k tomu môže pokúsiť naviesť."
     distro_name: "Názov distribúcie"
     extra_args: "Ďalšie argumenty"

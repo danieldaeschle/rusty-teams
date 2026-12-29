@@ -1608,7 +1608,7 @@ agents:
     choose_model: "Escolha um modelo"
     command: "Comando"
     command_empty: "O comando está vazio"
-    command_hint: "O prompt vai para stdin, a menos que o comando tenha {prompt}."
+    command_hint: "O prompt vai para stdin, a menos que o comando tenha {prompt}. Nesse caso, outros usuários deste computador podem lê-lo enquanto o agente é executado."
     answer_without_tool_limit: "Com \"Responder a isto\", este agente pode usar todas as suas ferramentas e servidores MCP sem perguntar. Uma mensagem de outra pessoa pode tentar induzi-lo a fazer isso."
     distro_name: "Nome da distribuição"
     extra_args: "Argumentos extras"

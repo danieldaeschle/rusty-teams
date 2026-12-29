@@ -2,11 +2,21 @@ use serde::{Deserialize, Serialize};
 
 const CLAUDE_COMMAND: &str =
     "claude -p --output-format stream-json --verbose --session-id {session_id}";
-const COPILOT_COMMAND: &str = "copilot -p {prompt} --output-format json --session-id {session_id}";
-pub(crate) const CODEX_COMMAND: &str = "codex exec --skip-git-repo-check {prompt}";
+const COPILOT_COMMAND: &str = "copilot --output-format json --session-id {session_id}";
+pub(crate) const CODEX_COMMAND: &str = "codex exec --skip-git-repo-check";
 const DSH_COMMAND: &str = "dsh --profile headless {prompt}";
 const HERMES_COMMAND: &str = "hermes chat --oneshot -Q -q {prompt}";
-const OPENCODE_COMMAND: &str = "opencode run --format json {prompt}";
+const OPENCODE_COMMAND: &str = "opencode run --format json";
+/// Other users of the computer can read the arguments of a program, so these presets now get the
+/// prompt over standard input.
+const LEGACY_PROMPT_COMMANDS: [(&str, &str); 3] = [
+    (
+        "copilot -p {prompt} --output-format json --session-id {session_id}",
+        COPILOT_COMMAND,
+    ),
+    ("codex exec --skip-git-repo-check {prompt}", CODEX_COMMAND),
+    ("opencode run --format json {prompt}", OPENCODE_COMMAND),
+];
 pub(crate) const LEGACY_CLAUDE_WSL_OPEN_SESSION: &str =
     "wt.exe wsl.exe --cd {cwd} -e claude --resume {session_id}";
 pub(crate) const LEGACY_COPILOT_WSL_OPEN_SESSION: &str =
@@ -103,6 +113,20 @@ impl AgentProfile {
 
     pub fn command_program(&self) -> &str {
         self.command.split_whitespace().next().unwrap_or("")
+    }
+
+    pub(crate) fn migrate_prompt_command(&mut self) {
+        // On Windows the scan saves the file it found, such as `codex.cmd`.
+        let Some((program, arguments)) = self.command.split_once(' ') else {
+            return;
+        };
+        let name = crate::action::program_name(program);
+        let known = LEGACY_PROMPT_COMMANDS
+            .into_iter()
+            .find(|(legacy, _)| legacy.split_once(' ') == Some((name.as_str(), arguments)));
+        if let Some((_, arguments)) = known.and_then(|(_, command)| command.split_once(' ')) {
+            self.command = format!("{program} {arguments}");
+        }
     }
 
     pub(crate) fn migrate_open_session_command(&mut self) {

@@ -1612,7 +1612,7 @@ agents:
     choose_model: "Modell auswählen"
     command: "Befehl"
     command_empty: "Der Befehl ist leer"
-    command_hint: "Der Prompt geht an stdin, ausser der Befehl enthält {prompt}."
+    command_hint: "Der Prompt geht an stdin, ausser der Befehl enthält {prompt}. Dann können andere Benutzer dieses Computers ihn lesen, solange der Agent läuft."
     answer_without_tool_limit: "Bei \"Answer this\" kann dieser Agent alle Ihre Werkzeuge und MCP-Server ohne Rückfrage nutzen. Eine Nachricht von jemand anderem könnte versuchen, ihn dazu zu bringen."
     distro_name: "Distributionsname"
     extra_args: "Zusätzliche Argumente"
