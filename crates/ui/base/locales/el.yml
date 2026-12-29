@@ -932,6 +932,8 @@ calls:
     tool: "Αίθουσες"
     unassigned: "Χωρίς ανάθεση"
   chrome:
+    group_too_big: "Οι κλήσεις δεν είναι διαθέσιμες σε συνομιλίες με περισσότερα από %{count} άτομα"
+    ring_group_question: "Θέλετε σίγουρα να καλέσετε όλα τα μέλη της ομάδας;"
     video_call: Κλήση βίντεο
     audio_call: Κλήση ήχου
     call_options: Επιλογές κλήσης
@@ -1795,6 +1797,7 @@ status_menu:
   clear_work_location: Εκκαθάριση τοποθεσίας εργασίας
   build: "Έκδοση μεταγλώττισης %{build_id}"
 sidebar:
+  general_channel: "Γενικά"
   syncing: "Συγχρονισμός %{done} από %{total}"
   pinned: Καρφιτσωμένα
   quick_views: Γρήγορες προβολές

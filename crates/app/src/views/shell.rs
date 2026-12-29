@@ -15,6 +15,7 @@ use super::activity_panel::{ActivityPanel, ActivityPanelEvent};
 use super::app_hooks::{AppHooks, UserInputHandle, pop_out_conversation};
 use super::calendar_event_dialog::{EventPeek, EventPeekEvent};
 use super::calendar_view::CalendarView;
+use super::call_controls::ring_chat;
 use super::call_pop_out::on_share_view_keys;
 use super::calls_page::CallsPage;
 use super::chat_pop_out;
@@ -1805,16 +1806,21 @@ impl AppShell {
         cx.notify();
     }
 
-    fn start_call_in_open_chat(&mut self, with_video: bool, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            if let Some(Selection::Chat(chat_id)) = state.selection.clone() {
-                if with_video {
-                    state.start_chat_video_call(&chat_id, cx);
-                } else {
-                    state.start_chat_call(&chat_id, cx);
-                }
-            }
-        });
+    fn start_call_in_open_chat(
+        &mut self,
+        with_video: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Selection::Chat(chat_id)) = self.state.read(cx).selection.clone() else {
+            return;
+        };
+        if with_video {
+            self.state
+                .update(cx, |state, cx| state.start_chat_video_call(&chat_id, cx));
+        } else {
+            ring_chat(&self.state, &chat_id, window, cx);
+        }
     }
 
     pub(crate) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -2537,11 +2543,11 @@ impl Render for AppShell {
                 this.state
                     .update(cx, |state, cx| state.open_call_lobby_list(cx));
             }))
-            .on_action(cx.listener(|this, _: &StartAudioCall, _, cx| {
-                this.start_call_in_open_chat(false, cx);
+            .on_action(cx.listener(|this, _: &StartAudioCall, window, cx| {
+                this.start_call_in_open_chat(false, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &StartVideoCall, _, cx| {
-                this.start_call_in_open_chat(true, cx);
+            .on_action(cx.listener(|this, _: &StartVideoCall, window, cx| {
+                this.start_call_in_open_chat(true, window, cx);
             }))
             .on_action(
                 cx.listener(|this, _: &ZoomIn, _, cx| change_zoom(&this.state, WindowZoom::In, cx)),

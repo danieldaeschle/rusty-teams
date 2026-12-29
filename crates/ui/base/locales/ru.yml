@@ -932,6 +932,8 @@ calls:
     tool: "Комнаты"
     unassigned: "Не назначен"
   chrome:
+    group_too_big: "Звонки недоступны в чатах, где больше %{count} человек"
+    ring_group_question: "Позвонить всем участникам группы?"
     video_call: Видеозвонок
     audio_call: Голосовой звонок
     call_options: Параметры звонка
@@ -1795,6 +1797,7 @@ status_menu:
   clear_work_location: Очистить рабочее место
   build: "Сборка %{build_id}"
 sidebar:
+  general_channel: "Общий"
   syncing: "Синхронизация %{done} из %{total}"
   pinned: Закреплено
   quick_views: Выборки

@@ -932,6 +932,8 @@ calls:
     tool: "會議室"
     unassigned: "未分派的"
   chrome:
+    group_too_big: "超過 %{count} 人的聊天無法使用通話"
+    ring_group_question: "確定要撥打給群組中的所有人嗎?"
     no_share_sources: "沒有可分享的螢幕或視窗"
     video_call: 視訊通話
     audio_call: 語音通話
@@ -1795,6 +1797,7 @@ status_menu:
   clear_work_location: 清除工作地點
   build: "建置版本 %{build_id}"
 sidebar:
+  general_channel: "一般"
   syncing: "正在同步 %{done}/%{total}"
   pinned: 已釘選
   quick_views: 快速檢視

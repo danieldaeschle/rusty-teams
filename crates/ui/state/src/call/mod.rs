@@ -95,6 +95,9 @@ pub use stage_split::{
     drawn_scale, gallery_page, gallery_page_grid, measured_stage, own_on_top_width, speaker_split,
     stage_gallery_cells, strip_split, video_wants,
 };
-pub use target::{has_group_room, is_echo_chat, plan_for_chat};
+pub use target::{
+    asks_before_ringing, has_group_room, is_echo_chat, plan_for_chat, too_big_to_ring,
+    too_big_to_ring_text,
+};
 pub use transcript::clock_label;
 pub use view_settings::{CallLayout, ViewSettings};

@@ -1084,6 +1084,11 @@ fn directory_person(user: User) -> PersonCandidate {
 /// The directory matched it on a field we do not hold, like the alias "bto"; Teams lists it too.
 const DIRECTORY_MATCH_TIER: u8 = 5;
 
+/// Teams offers Everyone up to these sizes: `maxAtMentionEveryoneGroupChatRosterSize` and
+/// `maxAtMentionEveryoneMeetingChatRosterSize`.
+const MAX_EVERYONE_IN_GROUP: usize = 250;
+const MAX_EVERYONE_IN_MEETING: usize = 1000;
+
 /// Teams offers Everyone in group and meeting chats whatever is typed.
 pub(crate) fn everyone_entry(
     store: &store::Store,
@@ -1092,9 +1097,14 @@ pub(crate) fn everyone_entry(
     Ok(store
         .chat(conversation_id)?
         .filter(|chat| {
-            [GROUP_CHAT_KIND, MEETING_CHAT_KIND]
-                .iter()
-                .any(|kind| chat.kind.eq_ignore_ascii_case(kind))
+            [
+                (GROUP_CHAT_KIND, MAX_EVERYONE_IN_GROUP),
+                (MEETING_CHAT_KIND, MAX_EVERYONE_IN_MEETING),
+            ]
+            .iter()
+            .any(|(kind, limit)| {
+                chat.kind.eq_ignore_ascii_case(kind) && chat.members.len() <= *limit
+            })
         })
         .map(|chat| MentionCandidate::Everyone { chat_id: chat.id }))
 }

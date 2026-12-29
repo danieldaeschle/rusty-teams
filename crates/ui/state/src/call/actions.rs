@@ -36,6 +36,7 @@ use super::ring::{MissedCall, RingOutcome};
 use super::summary::ShareTarget;
 use super::target::{
     CallPlan, has_group_room, is_echo_chat, is_organizer, organized_by, plan_for_chat,
+    too_big_to_ring, too_big_to_ring_text,
 };
 use crate::app_state::{AppEvent, AppState, CaptionLine, Selection, chat_title, selection_for};
 use crate::demo::{JONAS_ID, LEA_ID, MARA_ID, PRIYA_ID, TOBIAS_ID};
@@ -430,6 +431,10 @@ impl AppState {
         // and follows the camera choice saved from the prejoin (off by default), like every
         // other join. "Audio call" from the same menu still rings the members.
         let room = with_video && chat.is_some_and(has_group_room);
+        if !room && chat.is_some_and(too_big_to_ring) {
+            self.raise_notice(too_big_to_ring_text(), None, cx);
+            return;
+        }
         let with_video = if room {
             self.join_options.camera_on
         } else {

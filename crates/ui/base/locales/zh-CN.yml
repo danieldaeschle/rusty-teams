@@ -932,6 +932,8 @@ calls:
     tool: "会议室"
     unassigned: "未分配"
   chrome:
+    group_too_big: "超过 %{count} 人的聊天无法使用通话"
+    ring_group_question: "确定要呼叫群组中的所有人吗?"
     video_call: 视频通话
     audio_call: 音频通话
     call_options: 通话选项
@@ -1795,6 +1797,7 @@ status_menu:
   clear_work_location: 清除工作位置
   build: "内部版本 %{build_id}"
 sidebar:
+  general_channel: "常规"
   syncing: "正在同步 %{done}/%{total}"
   pinned: 已固定
   quick_views: 快速视图

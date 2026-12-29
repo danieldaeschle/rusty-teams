@@ -821,6 +821,8 @@ calls:
     tool: "ルーム"
     unassigned: "未割り当て"
   chrome:
+    group_too_big: "%{count} 人を超えるチャットでは通話を利用できません"
+    ring_group_question: "グループの全員に発信しますか?"
     video_call: ビデオ通話
     audio_call: 音声通話
     call_options: 通話オプション
@@ -1582,6 +1584,7 @@ status_menu:
   clear_work_location: 勤務場所を消去
   build: "ビルド %{build_id}"
 sidebar:
+  general_channel: "一般"
   view: "表示"
   view_all: "すべて"
   view_unread_only: "未読のみ"

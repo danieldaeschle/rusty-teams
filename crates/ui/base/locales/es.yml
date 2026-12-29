@@ -891,6 +891,7 @@ status_menu:
   remote: A distancia
   clear_work_location: Borrar la ubicación de trabajo
 sidebar:
+  general_channel: "General"
   pinned: Anclados
   quick_views: Vistas rápidas
   teams: Teams

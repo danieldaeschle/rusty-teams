@@ -880,6 +880,7 @@ status_menu:
   remote: Op afstand
   clear_work_location: Werklocatie wissen
 sidebar:
+  general_channel: "Algemeen"
   pinned: Vastgemaakt
   quick_views: Snelle weergaven
   teams: Teams
