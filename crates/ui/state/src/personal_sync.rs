@@ -81,6 +81,24 @@ const META_CSA_SYNC_TOKEN: &str = "personal.csa_sync_token.v2";
 const META_ACTIVITY_FEED: &str = "activity_feed";
 const ACTIVITY_SYNC_INTERVAL: Duration = Duration::from_secs(30);
 
+#[derive(Default)]
+struct ActivitySyncState {
+    last_sync: Option<Instant>,
+    in_flight: bool,
+}
+
+struct ActivityInFlightGuard(Arc<Mutex<ActivitySyncState>>);
+
+impl Drop for ActivityInFlightGuard {
+    fn drop(&mut self) {
+        self.0.lock().expect("activity sync lock").in_flight = false;
+    }
+}
+
+fn activity_sync_due(last_sync: Option<Instant>, now: Instant) -> bool {
+    last_sync.is_none_or(|previous| now.saturating_duration_since(previous) >= ACTIVITY_SYNC_INTERVAL)
+}
+
 /// How many requests a pass has open at a time. Each lane is its own connection to the page, so
 /// the pass neither waits for calls, presence and sends nor holds them up.
 const LANES: usize = 4;
@@ -184,7 +202,7 @@ struct SyncCache {
     rosters: Rosters,
     full_conversations_synced: bool,
     last_folders_sync: Option<Instant>,
-    last_activity_sync: Option<Instant>,
+    activity_sync: Arc<Mutex<ActivitySyncState>>,
 }
 
 /// The signed-in display name recorded by [`remember_me`], for the outbox's personal send
@@ -332,7 +350,7 @@ pub async fn supervise_personal(
                     break;
                 }
             }
-            match sync_once(&lanes, &store, &events, &mut cache).await {
+            match sync_once(&session, &lanes, &store, &events, &mut cache).await {
                 Ok(()) => {
                     if std::mem::take(&mut first_pass) {
                         crate::diagnostics::record(format!(
@@ -419,8 +437,9 @@ pub(crate) async fn check_personal_session(
 }
 
 async fn sync_once(
+    session: &Session,
     lanes: &Lanes,
-    store: &Store,
+    store: &Arc<Store>,
     events: &EventSender,
     cache: &mut SyncCache,
 ) -> chatsvc::Result<()> {
@@ -621,43 +640,58 @@ async fn sync_once(
     // blank preview or a deleted latest message.
     let retitled = fetched > 0 && enrich_titles_from_messages(store, &my_user_id);
     let previews_changed = backfill_missing_previews(store, &to_read);
-    let activity_changed = sync_personal_activity(&lanes[0], store, cache).await;
     // Unread counts are counted from the stored messages, so new or changed ones (an edit, a
-    // deletion) reload the chat list too.
+    // deletion) reload the chat list too. Emit SidebarChanged before spawning Activity sync so
+    // a stalled 48:notifications fetch never delays chat updates.
     if retitled || previews_changed || changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
-    if activity_changed {
-        let _ = events.send(BackendEvent::Core(CoreEvent::ActivityChanged));
-    }
+    spawn_personal_activity_sync(session, store, events, cache.activity_sync.clone());
     Ok(())
 }
 
-/// Fetches the consumer `48:notifications` feed on `teams.live.com` and persists it to
-/// `activity_feed` meta so the Activity sidebar populates for personal accounts too.
-async fn sync_personal_activity(
-    transport: &PersonalCookieTransport,
-    store: &Store,
-    cache: &mut SyncCache,
-) -> bool {
-    let should_sync = cache
-        .last_activity_sync
-        .is_none_or(|last_sync| last_sync.elapsed() >= ACTIVITY_SYNC_INTERVAL);
-    if !should_sync {
-        return false;
-    }
-    cache.last_activity_sync = Some(Instant::now());
-    let feed = chatsvc::ActivityFeed::with_conversation_url(
-        transport,
-        chatsvc::personal::activity_feed_url(),
-    );
-    let snapshot = match feed.snapshot().await {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            log::debug!("personal activity feed sync failed: {error}");
-            return false;
+/// Fetches the consumer `48:notifications` feed on `teams.live.com` off the chat sync path
+/// (at most one fetch in flight, throttled to `ACTIVITY_SYNC_INTERVAL`).
+fn spawn_personal_activity_sync(
+    session: &Session,
+    store: &Arc<Store>,
+    events: &EventSender,
+    activity_sync: Arc<Mutex<ActivitySyncState>>,
+) {
+    let now = Instant::now();
+    {
+        let mut state = activity_sync.lock().expect("activity sync lock");
+        if state.in_flight || !activity_sync_due(state.last_sync, now) {
+            return;
         }
-    };
+        state.in_flight = true;
+        state.last_sync = Some(now);
+    }
+    let transport = PersonalCookieTransport::new(&session.with_independent_page_queue());
+    let store = store.clone();
+    let events = events.clone();
+    tokio::spawn(async move {
+        let _guard = ActivityInFlightGuard(activity_sync);
+        let feed = chatsvc::ActivityFeed::with_conversation_url(
+            transport,
+            chatsvc::personal::activity_feed_url(),
+        );
+        let snapshot = match feed.snapshot().await {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                log::debug!("personal activity feed sync failed: {error}");
+                return;
+            }
+        };
+        if persist_activity_snapshot(&store, &snapshot) {
+            let _ = events.send(BackendEvent::Core(CoreEvent::ActivityChanged));
+        }
+    });
+}
+
+/// Stores `snapshot` under `activity_feed` meta when it differs from the saved value.
+/// Returns `true` when the stored value changed.
+fn persist_activity_snapshot(store: &Store, snapshot: &chatsvc::ActivitySnapshot) -> bool {
     let previous = match store.meta(META_ACTIVITY_FEED) {
         Ok(Some(text)) => serde_json::from_str::<chatsvc::ActivitySnapshot>(&text).ok(),
         Ok(None) => None,
@@ -666,10 +700,10 @@ async fn sync_personal_activity(
             return false;
         }
     };
-    if previous.as_ref() == Some(&snapshot) {
+    if previous.as_ref() == Some(snapshot) {
         return false;
     }
-    let Ok(serialized) = serde_json::to_string(&snapshot) else {
+    let Ok(serialized) = serde_json::to_string(snapshot) else {
         return false;
     };
     match store.set_meta(META_ACTIVITY_FEED, &serialized) {
@@ -3662,5 +3696,40 @@ mod tests {
             ..chat
         };
         assert!(store_changed_chats(&store, &[newer]));
+    }
+
+    #[test]
+    fn persist_activity_snapshot_and_throttle_interval() {
+        let now = Instant::now();
+        assert!(activity_sync_due(None, now));
+        assert!(!activity_sync_due(
+            Some(now),
+            now + Duration::from_secs(10)
+        ));
+        assert!(activity_sync_due(Some(now), now + ACTIVITY_SYNC_INTERVAL));
+
+        let store = Store::open_in_memory().unwrap();
+        let snapshot = chatsvc::ActivitySnapshot {
+            items: Vec::new(),
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 100,
+                bookmark_ms: 50,
+            },
+        };
+        assert!(persist_activity_snapshot(&store, &snapshot));
+        assert!(!persist_activity_snapshot(&store, &snapshot));
+
+        let updated = chatsvc::ActivitySnapshot {
+            items: Vec::new(),
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 200,
+                bookmark_ms: 50,
+            },
+        };
+        assert!(persist_activity_snapshot(&store, &updated));
+        assert_eq!(
+            store.meta(META_ACTIVITY_FEED).unwrap().is_some(),
+            true
+        );
     }
 }
