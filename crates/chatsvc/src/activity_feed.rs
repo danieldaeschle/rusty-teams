@@ -129,7 +129,10 @@ impl<T: MessageTransport> ActivityFeed<T> {
             .transport
             .send(Request::get(&self.conversation_url))
             .await?;
-        ensure_success(&answer)?;
+        // An account that never had an activity has no such conversation yet, only an empty list.
+        if answer.status != 404 {
+            ensure_success(&answer)?;
+        }
         let horizons = parse_horizons(&answer.body);
         let mut items = Vec::new();
         let mut next_url = Some(self.first_page_url());
@@ -591,6 +594,16 @@ mod tests {
         );
         assert_eq!(requests[2].url, "https://teams.cloud.microsoft/next?page=2");
         assert_eq!(requests.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn an_account_without_any_activity_has_an_empty_feed() {
+        let transport = Canned::new(vec![
+            (404, json!({"errorCode": 404})),
+            (200, json!({"messages": []})),
+        ]);
+        let feed = ActivityFeed::with_transport(&transport, "emea");
+        assert_eq!(feed.snapshot().await.unwrap(), ActivitySnapshot::default());
     }
 
     #[tokio::test]
