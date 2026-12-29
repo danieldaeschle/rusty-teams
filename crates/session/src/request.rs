@@ -214,9 +214,24 @@ pub struct ApiResponse {
     pub retry_after: Option<String>,
 }
 
+const MAILBOX_REFUSAL: &str = "Office365 backend request";
+
 impl ApiResponse {
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
+    }
+
+    /// Teams took the token, but the Exchange server behind it did not answer. Every mailbox on an
+    /// organization's own Exchange server gets this, so a new token changes nothing.
+    pub fn is_mailbox_refusal(&self) -> bool {
+        self.status == 401
+            && self.body["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(MAILBOX_REFUSAL))
+    }
+
+    pub(crate) fn asks_for_a_new_token(&self) -> bool {
+        self.status == 401 && !self.is_mailbox_refusal()
     }
 }
 

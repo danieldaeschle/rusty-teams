@@ -421,9 +421,6 @@ pub struct Calendar<T: CardTransport = SessionCardTransport> {
     mt_region: String,
 }
 
-/// In the 401 for a mailbox on an on-premises Exchange server, sent even when the token is valid.
-const BACKEND_REFUSAL: &str = "Office365 backend request";
-
 static ROUTE_CHOICES: LazyLock<Mutex<HashMap<Option<String>, Arc<AtomicBool>>>> =
     LazyLock::new(Mutex::default);
 
@@ -435,11 +432,6 @@ fn shared_route_choice(tenant: Option<&str>) -> Arc<AtomicBool> {
         .entry(tenant.map(str::to_owned))
         .or_default()
         .clone()
-}
-
-fn backend_refused(response: &ApiResponse) -> bool {
-    response.status == 401
-        && text(&response.body, "message").is_some_and(|message| message.contains(BACKEND_REFUSAL))
 }
 
 impl Calendar<SessionCardTransport> {
@@ -525,7 +517,7 @@ impl<T: CardTransport> Calendar<T> {
             .transport
             .send(Request::get(first.clone()), spaces_scope())
             .await?;
-        if !matches!(response.status, 403 | 404) && !backend_refused(&response) {
+        if !matches!(response.status, 403 | 404) && !response.is_mailbox_refusal() {
             return Ok((response, first));
         }
         match self

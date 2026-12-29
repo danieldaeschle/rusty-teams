@@ -637,10 +637,9 @@ impl Session {
             // Only non-anonymous 401s reflect a stale AAD bearer managed by Session;
             // anonymous requests (such as AMS with skype_token) handle their own 401 retry.
             let unauthorized_first_try = attempt == 0
-                && pending
-                    .iter()
-                    .zip(&answers)
-                    .any(|(&index, answer)| !requests[index].anonymous && answer.status == 401);
+                && pending.iter().zip(&answers).any(|(&index, answer)| {
+                    !requests[index].anonymous && answer.asks_for_a_new_token()
+                });
             if unauthorized_first_try {
                 let reload = reload_helps(scope);
                 log::info!(
@@ -672,7 +671,9 @@ impl Session {
             for (&index, answer) in pending.iter().zip(answers) {
                 throttled_any |= answer.status == 429;
                 let throttled = answer.status == 429
-                    || (attempt == 0 && !requests[index].anonymous && answer.status == 401);
+                    || (attempt == 0
+                        && !requests[index].anonymous
+                        && answer.asks_for_a_new_token());
                 results[index] = Some(answer);
                 if throttled {
                     retry.push(index);
@@ -2264,6 +2265,30 @@ mod tests {
             forced_in(&expressions[1]),
             "the retry still takes a new token"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_mailbox_on_an_own_exchange_server_is_not_asked_twice() {
+        let mut refusal = page_result(401, None);
+        refusal["results"][0]["body"] = json!({
+            "message": "Failed to execute Office365 backend request GetCalendarViewRequest_User. Response Status Code: Unauthorized"
+        });
+        let tab = ScriptedTab::answering(vec![refusal]);
+        let session = Session::with_transport(tab.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let request = Request::get("https://teams.cloud.microsoft/api/mt/emea/v2.1/me/calendars");
+        let started = tokio::time::Instant::now();
+        let answers = session
+            .batch(
+                std::slice::from_ref(&request),
+                &Scope::new("https://api.spaces.skype.com", "user_impersonation"),
+            )
+            .await
+            .unwrap();
+        assert!(answers[0].is_mailbox_refusal());
+        assert_eq!(tab.expressions().len(), 1);
+        assert_eq!(started.elapsed(), Duration::ZERO);
     }
 
     #[test]
