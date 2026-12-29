@@ -331,6 +331,8 @@ fn person_row(
             .then(|| state.directory.me.as_ref().map(|me| me.user_id.clone()))
             .flatten()
     });
+    let own_name = state.directory.me.as_ref().filter(|_| row.own);
+    let avatar_name = own_name.map_or(row.name.as_str(), |me| me.display_name.as_str());
     let subtitle = if row.ringing {
         Some(tr("calls.people.ringing"))
     } else if row.on_hold {
@@ -355,7 +357,7 @@ fn person_row(
         .child(person_avatar(
             &state.directory,
             user_id.as_deref(),
-            &row.name,
+            avatar_name,
             AVATAR_SIZE,
         ))
         .child(
