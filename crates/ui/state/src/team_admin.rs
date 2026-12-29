@@ -127,15 +127,18 @@ impl AppState {
         channel_admin(team.rights, kind)
     }
 
-    pub fn channel_is_private(&self, channel_id: &str) -> bool {
+    pub fn channel_kind(&self, channel_id: &str) -> ChannelKind {
         self.sidebar
             .teams
             .iter()
             .flat_map(|team| &team.channels)
             .find(|channel| channel.id == channel_id)
-            .is_some_and(|channel| {
-                ChannelKind::of(false, channel.membership_type.as_deref()) == ChannelKind::Private
-            })
+            .map(|channel| ChannelKind::of(false, channel.membership_type.as_deref()))
+            .unwrap_or(ChannelKind::Standard)
+    }
+
+    pub fn channel_is_private(&self, channel_id: &str) -> bool {
+        self.channel_kind(channel_id) == ChannelKind::Private
     }
 
     pub fn load_channel_description(
@@ -237,6 +240,9 @@ impl AppState {
                 let notice = self.notice_count;
                 let target = id.clone();
                 let combined = details.is_some();
+                let description = details
+                    .as_ref()
+                    .and_then(|(_, description)| description.clone());
                 let result = crate::runtime::spawn(async move {
                     if let Some((name, description)) = details {
                         engine
@@ -257,6 +263,11 @@ impl AppState {
                     let _ = this.update(cx, |state, cx| {
                         state.saving_channel_layouts.remove(&id);
                         cx.notify();
+                        if error.is_none()
+                            && let Some(description) = description
+                        {
+                            state.keep_channel_description(&id, description, cx);
+                        }
                         if state.notice.as_ref().is_some_and(|n| n.id == notice) {
                             state.dismiss_notice(cx);
                         }
@@ -292,15 +303,22 @@ impl AppState {
         description: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let Some(Some(engine)) = self.chat_action_engine(cx) else {
+        let Some(engine) = self.chat_action_engine(cx) else {
             return;
         };
+        let Some(engine) = engine else {
+            if let Some(description) = description {
+                self.keep_channel_description(channel_id, description.to_owned(), cx);
+            }
+            return;
+        };
+        let saved = description.map(|text| (channel_id.to_owned(), text.to_owned()));
         let (channel_id, name, description) = (
             channel_id.to_owned(),
             name.map(str::to_owned),
             description.map(str::to_owned),
         );
-        self.run_channel_action(
+        self.run_channel_action_settled(
             edit_channel_failure(),
             async move {
                 engine
@@ -308,6 +326,11 @@ impl AppState {
                     .await
             },
             |_, _| {},
+            move |state, cx| {
+                if let Some((channel_id, description)) = saved {
+                    state.keep_channel_description(&channel_id, description, cx);
+                }
+            },
             None,
             cx,
         );

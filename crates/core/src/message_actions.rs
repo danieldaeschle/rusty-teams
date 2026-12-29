@@ -19,6 +19,25 @@ pub struct Pinbar {
     pub tabs: Vec<store::ChannelTabRecord>,
 }
 
+fn recording_markdown(comment: &str, title: &str, url: &str) -> String {
+    let mut label = String::with_capacity(title.len());
+    for character in title.chars() {
+        if character.is_ascii_punctuation() {
+            label.push('\\');
+        }
+        label.push(character);
+    }
+    let url = url
+        .replace(' ', "%20")
+        .replace('(', "%28")
+        .replace(')', "%29");
+    let link = format!("[{label}]({url})");
+    match comment.trim() {
+        "" => link,
+        comment => format!("{comment}\n\n{link}"),
+    }
+}
+
 impl<R: Remote> SyncEngine<R> {
     /// `message_ids` holds 1 to 5 ids, oldest first.
     pub async fn forward_messages(
@@ -51,6 +70,48 @@ impl<R: Remote> SyncEngine<R> {
             self.report(format!("cannot refresh a forward target: {error}"));
         }
         Ok(result)
+    }
+
+    /// Sends the link to a recording. With `grant` the people of the chat may watch it first;
+    /// `people` are those of a chat that was created just now.
+    pub async fn share_recording(
+        &self,
+        target_conversation_id: &str,
+        people: &[String],
+        (url, title): (&str, &str),
+        comment_markdown: &str,
+        grant: bool,
+    ) -> Result<()> {
+        if grant
+            && matches!(
+                self.resolve(target_conversation_id).await?,
+                Conversation::Chat
+            )
+        {
+            let file = graph::CloudFile {
+                name: title.to_owned(),
+                size: 0,
+                web_url: url.to_owned(),
+                drive_id: None,
+                item_id: None,
+                last_opened: None,
+            };
+            let file = self.remote.cloud_file_reference(&file).await?;
+            if people.is_empty() {
+                self.share_attachment(target_conversation_id, &file).await?;
+            } else {
+                let recipients: Vec<_> = people
+                    .iter()
+                    .cloned()
+                    .map(graph::Recipient::ObjectId)
+                    .collect();
+                self.remote.share_file(&file, &recipients).await?;
+            }
+        }
+        let markdown = recording_markdown(comment_markdown, title, url);
+        self.send_message(target_conversation_id, &markdown, None)
+            .await?;
+        Ok(())
     }
 
     /// `root_id` is the channel root post id, `None` in chats.
@@ -271,5 +332,29 @@ impl<R: Remote> SyncEngine<R> {
         let _ = self.events.send(CoreEvent::PinsChanged {
             conversation_id: conversation_id.to_owned(),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::draft::sent_html;
+
+    #[test]
+    fn the_link_to_a_recording_keeps_its_title_and_address() {
+        assert_eq!(
+            super::recording_markdown("", "Plan [Q1]", "https://contoso.example/a b(1).mp4"),
+            "[Plan \\[Q1\\]](https://contoso.example/a%20b%281%29.mp4)"
+        );
+        let html = sent_html(&super::recording_markdown(
+            "Have a look",
+            "Release_2 * plan",
+            "https://contoso.example/r.mp4",
+        ));
+        assert!(html.contains("Have a look"), "{html}");
+        assert!(html.contains(">Release_2 * plan</a>"), "{html}");
+        assert!(
+            html.contains("href=\"https://contoso.example/r.mp4\""),
+            "{html}"
+        );
     }
 }

@@ -7,7 +7,7 @@ use chatsvc::{
     Attendance, Occurrence, Recap, RecordingDetails, TranscriptFormat, TranscriptTurn,
     days_until_expiry,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Utc};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -15,16 +15,19 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::ConversationView;
+use super::render_env::recap_share;
 use crate::active_locale::localized_input;
 use crate::app_state::{AppState, Selection};
 use crate::channel_files::SharedContent;
 use crate::demo_recap;
 use crate::downloads::{self, DownloadState};
 use crate::i18n::tr;
+use crate::message_actions::SharedRecap;
 use crate::notice::short_error;
-use crate::recap::{Load, delete_question, save_name};
+use crate::recap::{Load, delete_question, occurrence_label, save_name};
 use crate::rows::{MeetingInfo, MeetingSlot};
 use crate::runtime;
+use crate::views::call_notice::RecapShare;
 use crate::views::channel_tabs::{ChannelPane, render_chat_bar};
 use crate::views::recap_tab::{RecapCommand, RecapDownload, RecapRun, RecapView, render_recap};
 use crate::views::shared_tab::{SharedCommand, SharedRun};
@@ -478,6 +481,10 @@ impl ConversationView {
         .detach();
     }
 
+    pub(super) fn has_recap_tab(&self, cx: &App) -> bool {
+        !self.occurrences().is_empty() && self.is_meeting_chat(cx)
+    }
+
     pub(super) fn render_chat_tab_bar(
         &self,
         window: &Window,
@@ -486,7 +493,7 @@ impl ConversationView {
         if !self.in_chat() {
             return None;
         }
-        let with_recap = !self.occurrences().is_empty() && self.is_meeting_chat(cx);
+        let with_recap = self.has_recap_tab(cx);
         let available = self.room_for_tabs(window, cx);
         Some(render_chat_bar(
             &self.channel_tabs,
@@ -570,6 +577,22 @@ impl ConversationView {
         )
     }
 
+    fn recap_sharing(&self, cx: &App) -> Option<RecapShare> {
+        let occurrence = self.selected_occurrence()?;
+        let now = Local::now();
+        let recap = SharedRecap {
+            title: occurrence
+                .recording_name
+                .as_deref()
+                .map(|name| name.trim_end_matches(".mp4").to_owned())
+                .unwrap_or_else(|| tr("recap.recording")),
+            date_line: occurrence_label(&occurrence, now.date_naive(), *now.offset()),
+            can_grant: self.can_delete_recording(cx),
+            url: occurrence.recording_url,
+        };
+        Some(recap_share(self.app.clone(), recap))
+    }
+
     fn can_delete_recording(&self, cx: &App) -> bool {
         let my_user_id = self
             .app
@@ -593,6 +616,16 @@ impl ConversationView {
             RecapCommand::Play => {
                 if let Some(occurrence) = self.selected_occurrence() {
                     app_base::open_link::open_url(cx, &occurrence.recording_url);
+                }
+            }
+            RecapCommand::CopyLink => {
+                if let Some(share) = self.recap_sharing(cx) {
+                    (share.copy_link)(cx)
+                }
+            }
+            RecapCommand::Share => {
+                if let Some(share) = self.recap_sharing(cx) {
+                    (share.share)(cx)
                 }
             }
             RecapCommand::Download(download) => self.pick_save_target(download, cx),

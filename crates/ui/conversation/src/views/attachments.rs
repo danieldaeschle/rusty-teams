@@ -4,8 +4,10 @@ use crate::views::image_memory::bounded;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
-use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{FileCard, FileKind, ImageRef, external_image_url};
@@ -38,6 +40,8 @@ const FILE_CARD_WIDTH: f32 = 300.;
 const LOOP_CARD_WIDTH: f32 = 480.;
 const LOOP_MAX_HEIGHT: f32 = 480.;
 pub const LOOP_BODY_TAG: &str = "loop-body";
+const FILE_CARD_TAG: &str = "file-card";
+const EXTERNAL_FILE_OPEN_TAG: &str = "external-file-open";
 const FILE_BADGE_SIZE: f32 = 34.;
 const SAVE_BUTTON_SIZE: f32 = 28.;
 const SAVE_BUTTON_RADIUS: f32 = 6.;
@@ -66,6 +70,55 @@ pub struct FileActions {
     pub preview: FilePreview,
     /// The account's profile for the video player, Windows only.
     pub video: Option<WebViewProfile>,
+    /// Somebody outside the organization sent the files.
+    pub external: bool,
+}
+
+/// Teams asks before it opens a file of somebody outside the organization, and names its host.
+fn ask_before_opening(
+    url: &str,
+    open: Rc<dyn Fn(&mut Window, &mut App)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let host = url::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned));
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let open = open.clone();
+        alert
+            .title(tr("conversation.external_file.title"))
+            .description(
+                v_flex()
+                    .gap(px(4.))
+                    .child(tr("conversation.external_file.text"))
+                    .children(host.clone().map(|host| {
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(host)
+                    })),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("external-file-cancel")
+                            .label(tr("common.cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("external-file-open")
+                            .debug_selector(|| EXTERNAL_FILE_OPEN_TAG.into())
+                            .label(tr("common.open"))
+                            .primary()
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                open(window, cx);
+                            }),
+                    ),
+            )
+            .on_ok(|_, _, _| false)
+    });
 }
 
 pub fn fit_image(size: Option<(u32, u32)>) -> (f32, f32) {
@@ -375,6 +428,18 @@ fn file_view(
     let url = card.open_url.clone();
     let name = card.name.clone();
     let preview_file = actions.map(|actions| actions.preview.clone());
+    let external = actions.is_some_and(|actions| actions.external);
+    let open: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new({
+        let url = url.clone();
+        move |window, cx| {
+            if !preview_file
+                .as_ref()
+                .is_some_and(|preview| preview(index, window, cx))
+            {
+                open_file(&url, &name, cx)
+            }
+        }
+    });
     let state = actions
         .and_then(|actions| actions.states.get(index))
         .and_then(Option::as_ref);
@@ -426,6 +491,7 @@ fn file_view(
         .children(button);
     v_flex()
         .id(ElementId::Name(id.into()))
+        .debug_selector(|| FILE_CARD_TAG.into())
         .relative()
         .overflow_hidden()
         .w_full()
@@ -458,11 +524,10 @@ fn file_view(
             )
         })
         .on_click(move |_, window, cx| {
-            if !preview_file
-                .as_ref()
-                .is_some_and(|preview| preview(index, window, cx))
-            {
-                open_file(&url, &name, cx)
+            if external {
+                ask_before_opening(&url, open.clone(), window, cx);
+            } else {
+                open(window, cx);
             }
         })
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -895,5 +960,73 @@ mod tests {
         assert_eq!(file_subtitle(&card), "PDF document \u{b7} 2 KB");
         let unknown = FileCard { size: None, ..card };
         assert_eq!(file_subtitle(&unknown), "PDF document");
+    }
+
+    struct OneFile {
+        external: bool,
+        opened: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl gpui_kit::Render for OneFile {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            let card = FileCard {
+                name: "photo.png".into(),
+                kind: FileKind::Image,
+                content_type: None,
+                size: None,
+                open_url: "https://fabrikam.example/photo.png".into(),
+            };
+            let opened = self.opened.clone();
+            let actions = super::FileActions {
+                states: vec![None],
+                activate: std::rc::Rc::new(|_, _| {}),
+                preview: std::rc::Rc::new(move |_, _, _| {
+                    opened.set(opened.get() + 1);
+                    true
+                }),
+                video: None,
+                external: self.external,
+            };
+            super::file_view(&card, "one".into(), 0, Some(&actions), &Default::default())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_file_from_outside_opens_only_after_a_question(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        for external in [false, true] {
+            let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+            let (handle, _) = cx
+                .update(|cx| {
+                    let opened = opened.clone();
+                    gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                        cx.new(|_| OneFile { external, opened })
+                    })
+                })
+                .unwrap();
+            let mut visual = VisualTestContext::from_window(handle, cx);
+            let click = |visual: &mut VisualTestContext, tag: &'static str| {
+                visual.run_until_parked();
+                visual.update(|window, cx| window.render_frame(cx));
+                let bounds = visual.debug_bounds(tag).unwrap();
+                visual.simulate_click(bounds.center(), Default::default());
+                visual.run_until_parked();
+            };
+            click(&mut visual, super::FILE_CARD_TAG);
+            assert_eq!(opened.get(), usize::from(!external));
+            if external {
+                click(&mut visual, super::EXTERNAL_FILE_OPEN_TAG);
+                assert_eq!(opened.get(), 1);
+            }
+        }
     }
 }

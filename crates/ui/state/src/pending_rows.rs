@@ -101,6 +101,7 @@ pub fn pending_row(
         own: true,
         forwarded: false,
         bot_notes: None,
+        policy_mark: None,
         translation: None,
         call: None,
     }

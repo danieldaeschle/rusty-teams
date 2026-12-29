@@ -9,11 +9,12 @@ use store::{MessageImportance, MessageRecord};
 use teams_core::roster_event::{RosterEvent, roster_event};
 use teams_core::{
     AdaptiveCard, AnnouncementBanner, BotNotes, CallEvent, CallPhase, Draft, FileCard,
-    ForwardHeader, ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, ReactionInfo,
-    Span, VoiceNote, adaptive_cards_from_attachments, attachments, call_event, card_texts, files,
-    files_from_attachments, forwarded_texts, forwards, images, is_forwarded, jumbo_emoji,
-    link_preview_with_attachments, linked_message_spans_with, meeting_link_in_html, message_spans,
-    quotes, reactions, readable_text, rename_quoted_senders, translated_spans, voice_notes,
+    ForwardHeader, ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, PolicyMark,
+    ReactionInfo, Span, VoiceNote, adaptive_cards_from_attachments, attachments, call_event,
+    card_texts, files, files_from_attachments, forwarded_texts, forwards, images, is_forwarded,
+    jumbo_emoji, link_preview_with_attachments, linked_message_spans_with, meeting_link_in_html,
+    message_spans, quotes, reactions, readable_text, rename_quoted_senders, translated_spans,
+    voice_notes,
 };
 
 pub use crate::call_rows::{
@@ -251,6 +252,7 @@ pub struct MessageRow {
     pub forwarded: bool,
     /// What Teams shows beside the message of a bot.
     pub bot_notes: Option<BotNotes>,
+    pub policy_mark: Option<PolicyMark>,
     pub translation: Option<TranslationLine>,
     pub call: Option<CallCard>,
 }
@@ -804,6 +806,13 @@ pub fn message_text(record: &MessageRecord) -> String {
         .join("\n")
 }
 
+impl MessageRow {
+    /// A rule of the organization blocked what somebody else wrote here.
+    pub fn hides_content(&self) -> bool {
+        !self.own && self.policy_mark.is_some_and(|mark| mark.blocked)
+    }
+}
+
 /// A message for the clipboard: plain text with the addresses of its links, and HTML.
 pub fn message_copy(record: &MessageRecord) -> (String, String) {
     let own_spans: Vec<Span> = message_spans(record)
@@ -1049,6 +1058,7 @@ fn event_row(
         own: author.own,
         forwarded: false,
         bot_notes: None,
+        policy_mark: None,
         translation: None,
         call: Some(card),
         time,
@@ -1156,6 +1166,7 @@ fn message_row_with(
     if let Some(event) = roster_event(record) {
         return roster_row(record, &event, context);
     }
+    let record = &*teams_core::without_blocked_content(record, context.my_user_id.as_deref());
     let local = context.offset.at(record.created_at);
     let images = images(record);
     let own = context.my_user_id.is_some() && record.sender_id == context.my_user_id;
@@ -1238,6 +1249,8 @@ fn message_row_with(
         own,
         forwarded,
         bot_notes: BotNotes::from_attachments(&parsed_attachments).filter(|_| !record.deleted),
+        policy_mark: PolicyMark::from_attachments(&parsed_attachments)
+            .filter(|mark| !record.deleted && mark.is_shown(own)),
         translation: translation.line,
         call: None,
     }
@@ -2659,6 +2672,42 @@ mod tests {
         assert_eq!(post_keys(&rows), ["r1", "x1"]);
         let none = thread_channel_rows(&records, &shared(&[]), &context(), false);
         assert_eq!(post_keys(&none), ["r1"]);
+    }
+
+    #[test]
+    fn a_blocked_message_shows_its_content_only_to_its_sender() {
+        let marked = |blocked: bool| {
+            let mark = teams_core::PolicyMark {
+                rule: teams_core::PolicyRule::Organization,
+                blocked,
+                reported: false,
+            };
+            let mut message = record("m1", None, 9, 1);
+            message.sender_id = Some("someone".into());
+            message.body_html = "<p>card number</p>".into();
+            message.subject = Some("Secret".into());
+            message.attachments_json = serde_json::json!([
+                {"content_type": "reference", "name": "list.xlsx", "url": "https://example.com/list.xlsx"},
+                {"content_type": teams_core::POLICY_MARK_TYPE, "content": serde_json::to_string(&mark).unwrap()},
+            ])
+            .to_string();
+            message
+        };
+        let reader = |me: &str| RowContext {
+            my_user_id: Some(me.into()),
+            ..context()
+        };
+        let received = message_row(&marked(true), &reader("me"));
+        assert!(received.policy_mark.is_some_and(|mark| mark.blocked));
+        assert!(received.blocks.is_empty(), "{:?}", received.blocks);
+        assert!(received.files.is_empty() && received.subject.is_none());
+
+        let sent = message_row(&marked(true), &reader("someone"));
+        assert!(sent.policy_mark.is_some() && sent.files.len() == 1);
+        assert!(!sent.blocks.is_empty());
+
+        let flagged = message_row(&marked(false), &reader("me"));
+        assert!(flagged.policy_mark.is_none() && !flagged.blocks.is_empty());
     }
 
     #[test]

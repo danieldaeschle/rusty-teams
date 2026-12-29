@@ -5390,6 +5390,20 @@ pub(crate) mod frames {
                     describe(preview)
                 ));
             }
+            // A search leaves few rows, so the card is small.
+            for search in ["", "Release"] {
+                visual.simulate_input(search);
+                collect(&mut visual, Some(FORWARD_PREVIEW_TAG));
+                let preview = visual.debug_bounds(FORWARD_PREVIEW_TAG).expect("preview");
+                let first_row = visual
+                    .debug_bounds("chat-target-0")
+                    .expect("a chat to pick");
+                if height >= 600. && first_row.bottom() > preview.top() {
+                    found.push(format!(
+                        "forward@{width}x{height}: no room for the chats after \"{search}\""
+                    ));
+                }
+            }
             let (left, right) = (
                 inset(card, preview, Edge::Left),
                 inset(card, preview, Edge::Right),

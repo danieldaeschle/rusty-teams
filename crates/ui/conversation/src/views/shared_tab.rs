@@ -40,6 +40,7 @@ const MODIFIED_BY_WIDTH: f32 = 160.;
 const SIZE_WIDTH: f32 = 90.;
 const SKELETON_ROWS: usize = 6;
 const NEW_FOLDER_WIDTH: f32 = 220.;
+pub const CHAT_UPLOAD_TAG: &str = "shared-tab/upload-to-chat";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SharedScope {
@@ -50,6 +51,7 @@ pub enum SharedScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageItemAction {
     Open,
+    Download,
     CopyLink,
     JumpToPost,
 }
@@ -67,6 +69,7 @@ pub enum SharedCommand {
     Scope(SharedScope),
     Filter(MessageFilter),
     ToggleSearch,
+    UploadToChat,
     Sort(LibrarySortField),
     SortDirection(bool),
     Crumb(usize),
@@ -151,6 +154,9 @@ pub struct MessagesView<'a> {
     pub search: Option<&'a Entity<InputState>>,
     pub download_states: Vec<Option<DownloadState>>,
     pub has_library: bool,
+    /// Files can be sent to the chat from here.
+    pub can_upload: bool,
+    pub uploading: bool,
 }
 
 pub fn download_label(state: Option<&DownloadState>) -> Option<String> {
@@ -1878,6 +1884,7 @@ fn message_row_menu(
     popup: PopupMenu,
     index: usize,
     generation: u64,
+    is_file: bool,
     can_copy: bool,
     run: &SharedRun,
 ) -> PopupMenu {
@@ -1898,6 +1905,15 @@ fn message_row_menu(
         IconName::ExternalLink,
         MessageItemAction::Open,
     ));
+    let popup = if is_file {
+        popup.item(item(
+            tr("shared_tab.version_download"),
+            IconName::Download,
+            MessageItemAction::Download,
+        ))
+    } else {
+        popup
+    };
     let popup = if can_copy {
         popup.item(item(
             tr("common.copy_link"),
@@ -1930,6 +1946,7 @@ pub fn item_row(
     });
     let (menu_run, more_run) = (run.clone(), run.clone());
     let can_copy = item.copy_url().is_some();
+    let is_file = matches!(item.content, SharedContent::File(_));
     // A file sent without text has no excerpt, so the jump link needs a label of its own.
     let post = if item.post_label.is_empty() {
         tr("state.reply_excerpt.message")
@@ -2005,12 +2022,12 @@ pub fn item_row(
                         ))
                         .tab_stop(true)
                         .dropdown_menu(move |popup, _, _| {
-                            message_row_menu(popup, index, generation, can_copy, &more_run)
+                            message_row_menu(popup, index, generation, is_file, can_copy, &more_run)
                         }),
                 ),
         )
         .context_menu(move |popup, _, _| {
-            message_row_menu(popup, index, generation, can_copy, &menu_run)
+            message_row_menu(popup, index, generation, is_file, can_copy, &menu_run)
         })
         .into_any_element()
     } else {
@@ -2084,7 +2101,25 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
                 .flex_none()
                 .px(px(SIDE_PADDING))
                 .pb(px(6.))
-                .child(search_control(view.search, SharedScope::Messages, run)),
+                .gap(px(4.))
+                .child(search_control(view.search, SharedScope::Messages, run))
+                .when(view.can_upload, |row| {
+                    let run = run.clone();
+                    row.child(
+                        Button::new("shared-upload")
+                            .debug_selector(|| CHAT_UPLOAD_TAG.into())
+                            .ghost()
+                            .compact()
+                            .icon(IconName::Upload)
+                            .label(tr("common.upload"))
+                            .loading(view.uploading)
+                            .disabled(view.uploading)
+                            .tab_stop(true)
+                            .on_click(move |_, window, cx| {
+                                run(SharedCommand::UploadToChat, window, cx)
+                            }),
+                    )
+                }),
         )
         .child(body)
         .into_any_element()

@@ -276,9 +276,9 @@ pub fn private_channel_body(channel: &NewChannel<'_>) -> Value {
 }
 
 pub struct TeamAdmin<T: CsaTransport = SessionTransport> {
-    middle_tier: T,
+    pub(crate) middle_tier: T,
     provisioning: T,
-    region: String,
+    pub(crate) region: String,
 }
 
 impl TeamAdmin<SessionTransport> {

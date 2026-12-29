@@ -351,6 +351,8 @@ fn message_block(
     .w(px(size))
     .flex_none()
     .child(avatar);
+    let policy =
+        (row.policy_mark).map(|mark| super::message_row::policy_line(&row.key, mark, row.own));
     let notes = (row.bot_notes.as_ref())
         .and_then(|notes| super::message_row::bot_notes_line(&row.key, notes));
     let layout = match role {
@@ -372,6 +374,7 @@ fn message_block(
                         pinned,
                     )),
             )
+            .children(policy)
             .children(notes)
             .child(details.debug_selector(|| POST_BODY_TAG.into())),
         Role::Reply => h_flex()
@@ -392,6 +395,7 @@ fn message_block(
                         reminder.clone(),
                         pinned,
                     ))
+                    .children(policy)
                     .children(notes)
                     .child(details),
             ),

@@ -547,6 +547,10 @@ calls:
     music_mode: Muziekmodus
     push_to_talk: "Niet gedempt: laat %{keys} los om te dempen"
     hand_raised: Hand opgestoken
+    hand_goes_down: "Uw hand wordt over een paar seconden omlaag gehaald"
+    you_spoke: "We hebben vastgesteld dat u klaar bent met spreken."
+    keep_hand: "Omhoog houden"
+    five_minutes_left: "Nog 5 minuten resterend in uw vergadering."
     hand_position: "Hand %{position}"
     reconnecting: Opnieuw verbinden...
     microphone: Microfoon
@@ -902,6 +906,10 @@ sidebar:
   not_sent: Niet verzonden
   see_more: "Meer weergeven (%{count})"
   see_less: Minder weergeven
+  row_unread: "Ongelezen"
+  row_muted: "Gedempt"
+  expanded: "Uitgevouwen"
+  collapsed: "Samengevouwen"
   new_section: Nieuwe sectie
   rename_section: Sectie hernoemen
   move_up: Omhoog verplaatsen
@@ -1179,6 +1187,23 @@ team_page:
   tag_people: "%{count} personen"
   delete_tag_title: "De tag %{tag} verwijderen?"
   delete_tag_text: "Niemand kan de tag nog @vermelden. De personen blijven in het team."
+  pending_requests: "Aanvragen die in behandeling zijn"
+  no_requests: "Je hebt geen lidmaatschapsaanvragen."
+  requests_failed: "Er is iets misgegaan en we konden de aanvragen om lid te worden niet laden."
+  requested_by: "Aangevraagd door"
+  accept: "Accepteren"
+  deny: "Weigeren"
+  accept_all: "Alles accepteren"
+  deny_all: "Alles weigeren"
+  deny_all_title: "Alle lidmaatschapsaanvragen weigeren"
+  deny_all_text: "Weet u zeker dat u alle lidmaatschapsaanvragen voor %{team} wilt weigeren?"
+  request_accepted: "U hebt de aanvraag geaccepteerd."
+  request_denied: "U hebt de aanvraag afgewezen."
+  request_team_full: "Dit team is vol. Je moet mensen verwijderen voordat je verdere aanvragen om lid te worden kunt goedkeuren."
+  request_not_allowed: "Kan gebruiker vanwege niet toevoegen vanwege instellingen voor IT-beheer"
+  request_member: "%{name} is al lid."
+  request_gone: "%{name} heeft geen aanvraag meer die in behandeling is."
+  request_failed: "Er is iets misgegaan bij het bijwerken van de status van deelnameverzoeken. Vernieuw om de meest recente updates weer te geven."
 state:
   tags:
     name_taken: "Het team heeft al een tag met deze naam."

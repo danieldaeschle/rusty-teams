@@ -29,8 +29,10 @@ pub mod gifs;
 pub mod google_calendar;
 pub mod graph_events;
 pub mod ical;
+pub mod join_requests;
 mod json_id;
 pub use authz::forget_skype_tokens;
+pub use join_requests::{JoinRefusal, JoinRequest};
 pub use json_id::id_text;
 pub mod language_settings;
 pub mod links;
@@ -53,6 +55,7 @@ pub mod realtime;
 pub mod recap;
 pub mod receipts;
 pub mod recording_policy;
+pub mod safe_links;
 pub mod saved;
 pub mod settings;
 pub mod sound_settings;
@@ -72,6 +75,7 @@ const CLIENT_VERSION: &str = "1415/26091712213";
 
 pub use activity_feed::{
     ACTIVITY_FEED_ID, ActivityFeed, ActivityHorizons, ActivityItem, ActivitySnapshot,
+    PendingActivityMarks,
 };
 pub use activity_mentions::{MentionActivity, MentionKind, mentions_of};
 pub use app_bar::{AppBarClient, PinnedApp};
@@ -170,6 +174,7 @@ pub use recap::{
 };
 pub use receipts::{MemberHorizon, Receipts};
 pub use recording_policy::{RecordingPolicy, parse_recording_policy};
+pub use safe_links::{SafeLinksClient, SafeLinksPolicy, needs_check as link_needs_check};
 pub use saved::SavedMessage;
 pub use settings::{
     AppConsumptionHorizon, ChatSection, ChatSectionSettings, UserSettings,

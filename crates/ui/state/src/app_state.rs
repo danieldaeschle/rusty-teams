@@ -23,7 +23,7 @@ use crate::data::{self, Directory, PresenceKind};
 use crate::forward_selection::ForwardSelection;
 use crate::image_view_gallery::MediaViewerRequest;
 use crate::local_previews::{LocalPreview, load_local_previews};
-use crate::message_actions::{ForwardSource, SavedSet};
+use crate::message_actions::{ForwardRequest, SavedSet};
 use crate::notice::Notice;
 use crate::notify::LateArrivals;
 use crate::presence_link::LinkSignal;
@@ -413,6 +413,7 @@ pub struct AppState {
     pub shows_documents: bool,
     pub document: Option<crate::documents::OpenDocument>,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
+    pub(crate) channel_about: Option<crate::channel_about::ChannelAbout>,
     pub join_teams: Option<crate::join_teams::JoinTeams>,
     /// `None` when the organization does not let the user create teams, or did not tell yet.
     pub team_creation: Option<teams_core::TeamCreation>,
@@ -468,7 +469,7 @@ pub struct AppState {
     /// The tabs people added to a chat, read together with its pins.
     pub chat_tabs: HashMap<String, Vec<store::ChannelTabRecord>>,
     pub post_follows: crate::post_follow::PostFollows,
-    pub forward_request: Option<ForwardSource>,
+    pub forward_request: Option<ForwardRequest>,
     pub forward_selection: Option<ForwardSelection>,
     // the window that asked, so the viewer opens there and not behind a call window
     pub media_viewer_request: Option<(WindowId, MediaViewerRequest)>,
@@ -520,6 +521,7 @@ pub struct AppState {
     pub(crate) call_share_sound_once: Option<bool>,
     pub recording_policy: teams_core::RecordingPolicy,
     pub allow_priority_messages: bool,
+    pub(crate) safe_links: crate::safe_links::SafeLinks,
     /// The user ids of the people who come through "Do not disturb".
     pub priority_contacts: std::collections::HashSet<String>,
     pub(crate) priority_contacts_task: Option<Task<()>>,
@@ -713,6 +715,7 @@ impl AppState {
         self.refresh_translation_settings(cx);
         self.refresh_recording_policy(cx);
         self.refresh_messaging_policy(cx);
+        self.refresh_safe_links(cx);
         self.follow_priority_contacts(cx);
         self.refresh_sound_settings(cx);
         self.refresh_chat_settings(cx);
@@ -961,6 +964,7 @@ impl AppState {
             shows_documents: false,
             document: None,
             manage_team: None,
+            channel_about: None,
             join_teams: None,
             team_creation: None,
             team_creation_known: false,
@@ -1049,6 +1053,7 @@ impl AppState {
             call_share_sound_once: None,
             recording_policy: teams_core::RecordingPolicy::default(),
             allow_priority_messages: true,
+            safe_links: Default::default(),
             priority_contacts: Default::default(),
             priority_contacts_task: None,
             account_sounds: None,

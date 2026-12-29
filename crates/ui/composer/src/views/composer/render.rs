@@ -17,19 +17,22 @@ use super::SEND_DIVIDER_HEIGHT;
 use super::STACKED_ACTIONS_WIDTH;
 
 use super::super::actions::{
-    COMPOSER_KEY_CONTEXT, DeleteTable, DeleteTableColumn, DeleteTableRow, EditLastMessage,
-    EditLink, InsertTableColumnLeft, InsertTableColumnRight, InsertTableLine, InsertTableRowAbove,
-    InsertTableRowBelow, PastePlainText, RemoveTableLine, ScheduleSend, SetHeading1, SetHeading2,
-    SetHeading3, SetParagraph, ToggleBold, ToggleCode, ToggleCodeBlock, ToggleFormatBar,
-    ToggleItalic, ToggleQuote, ToggleStrike, ToggleSubscript, ToggleSuperscript, ToggleUnderline,
+    AttachFile, COMPOSER_KEY_CONTEXT, DeleteTable, DeleteTableColumn, DeleteTableRow,
+    EditLastMessage, EditLink, InsertTableColumnLeft, InsertTableColumnRight, InsertTableLine,
+    InsertTableRowAbove, InsertTableRowBelow, PastePlainText, RemoveTableLine, ScheduleSend,
+    SetHeading1, SetHeading2, SetHeading3, SetParagraph, ToggleBold, ToggleBulletedList,
+    ToggleCode, ToggleCodeBlock, ToggleFormatBar, ToggleImportant, ToggleItalic,
+    ToggleNumberedList, ToggleQuote, ToggleStrike, ToggleSubscript, ToggleSuperscript,
+    ToggleUnderline,
 };
-use super::super::attachment_tray::{inline_preview, render_tray};
+use super::super::attachment_tray::{AltButton, PreviewImage, inline_preview, render_tray};
 use super::super::format_toolbar::{self};
 use super::super::link_preview::{draft_link, link_preview_card, meeting_join_chip};
 use super::super::shortcuts::{
     ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom, ScrollMessagesToTop,
 };
 use super::super::widgets::{icon, symbol};
+use super::alt_text;
 use super::code_language::is_code_header_token;
 use super::rule::{is_rule_token, render_rule_token};
 use super::table::{SelectTableLine, TableKey, TableLineMenu, is_table_token};
@@ -391,6 +394,11 @@ impl Render for Composer {
         let fun = can_attach.then(|| {
             let picker = self.fun_picker.clone();
             let reset_picker = self.fun_picker.clone();
+            let gif_wanted = self.gif_wanted.clone();
+            let fun_open = self.fun_open.clone();
+            if gif_wanted.get() {
+                fun_open.set(true);
+            }
             Popover::new("composer-fun-popover")
                 .anchor(Anchor::BottomRight)
                 .offset(px(10.))
@@ -408,14 +416,22 @@ impl Render for Composer {
                         .tooltip(tr("composer.emoji_gifs_stickers"))
                         .icon(symbol("mood", COMPOSER_ICON_SIZE, theme::text_muted())),
                 )
+                .open(self.fun_open.get())
                 .on_open_change(move |open, window, cx| {
+                    fun_open.set(*open);
                     if *open {
                         reset_picker.update(cx, |picker, cx| picker.reset(window, cx));
                     }
                 })
-                .content(move |_, _, cx| {
+                .content(move |_, window, cx| {
                     let popover = cx.entity().downgrade();
                     picker.update(cx, |picker, _| picker.set_popover(popover));
+                    if gif_wanted.take() {
+                        let picker = picker.clone();
+                        window.defer(cx, move |window, cx| {
+                            picker.update(cx, |picker, cx| picker.open_gifs(window, cx));
+                        });
+                    }
                     picker.clone()
                 })
         });
@@ -593,12 +609,23 @@ impl Render for Composer {
                         .read_with(cx, |this, _| this.tray.image(id))
                         .ok()
                         .flatten();
+                    let alt = matches!(preview, Some(PreviewImage::Inline { .. })).then(|| {
+                        let composer = tokens_composer.clone();
+                        let written = composer.read_with(cx, |this, _| this.tray.alt(id).is_some());
+                        AltButton {
+                            written: written.unwrap_or(false),
+                            open: Rc::new(move |window, cx| {
+                                alt_text::open_alt_text(&composer, id, window, cx)
+                            }),
+                        }
+                    });
                     let remove_composer = tokens_composer.clone();
                     return inline_preview(
                         id,
                         preview,
                         context.available_width(),
                         context.is_selected(),
+                        alt,
                         Rc::new(move |window, cx| {
                             remove_composer
                                 .update(cx, |this, cx| this.remove_image_token(id, window, cx))
@@ -769,6 +796,24 @@ impl Render for Composer {
             .on_action(cx.listener(|this, _: &ToggleQuote, window, cx| {
                 if !this.cell_has_focus(window, cx) {
                     this.toggle_lines(LineKind::Quote, window, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleNumberedList, window, cx| {
+                if !this.cell_has_focus(window, cx) {
+                    this.toggle_lines(LineKind::Numbered(0), window, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleBulletedList, window, cx| {
+                if !this.cell_has_focus(window, cx) {
+                    this.toggle_lines(LineKind::Bullet(0), window, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleImportant, window, cx| {
+                this.toggle_important(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &AttachFile, window, cx| {
+                if !this.files_refused(cx) {
+                    this.open_picker(window, cx)
                 }
             }))
             .capture_action(cx.listener(|this, _: &Undo, window, cx| {

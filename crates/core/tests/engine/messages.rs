@@ -2795,6 +2795,21 @@ async fn activity_feed_is_stored_and_marked_read_like_teams() {
     assert_eq!(fake.calls().last().unwrap(), "activity all read");
     let stored = teams_core::stored_activity_feed(engine.store()).unwrap();
     assert!(stored.is_read(&stored.items[0]));
+
+    engine.mark_activity_unread("1791368000001").await.unwrap();
+    let stored = teams_core::stored_activity_feed(engine.store()).unwrap();
+    assert!(!stored.is_read(&stored.items[0]));
+    engine.remove_activity("1791368000001").await.unwrap();
+    assert_eq!(
+        fake.calls().last().unwrap(),
+        "activity removed 1791368000001"
+    );
+    engine.refresh_sidebar().await.unwrap();
+    let stored = teams_core::stored_activity_feed(engine.store()).unwrap();
+    assert!(
+        stored.items.is_empty(),
+        "a fetch from before the DELETE does not bring it back"
+    );
 }
 async fn stored_feed_unread(fake: &Arc<Fake>, engine: &SyncEngine<Handle>) {
     fake.activity_feed.lock().unwrap().items[0].read_flag = true;

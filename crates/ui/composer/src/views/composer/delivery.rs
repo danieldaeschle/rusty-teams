@@ -85,6 +85,17 @@ impl Composer {
         cx.notify();
     }
 
+    pub(super) fn toggle_important(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_add_attachments(cx) {
+            return;
+        }
+        let importance = match self.importance {
+            MessageImportance::High => MessageImportance::Normal,
+            _ => MessageImportance::High,
+        };
+        self.choose_importance(importance, window, cx);
+    }
+
     pub(super) fn render_delivery_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.delivery_menu || !self.can_add_attachments(cx) {
             return None;

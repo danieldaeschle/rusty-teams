@@ -1,8 +1,7 @@
-use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use chatsvc::{ActivitySnapshot, MentionActivity, MentionKind, mentions_of};
+use chatsvc::{ActivitySnapshot, MentionActivity, MentionKind, PendingActivityMarks, mentions_of};
 use chrono::Utc;
 use store::Store;
 use tokio::time::Instant;
@@ -33,8 +32,7 @@ pub(crate) struct ActivityState {
     refresh_requested: bool,
     snapshot: Option<ActivitySnapshot>,
     loaded: bool,
-    marked_read: HashSet<String>,
-    marked_all_read_ms: Option<i64>,
+    marks: PendingActivityMarks,
 }
 
 impl ActivityState {
@@ -53,26 +51,6 @@ impl ActivityState {
         }
         self.refreshing = false;
         false
-    }
-
-    /// A fetch can start before a mark-read PUT lands; keep the mark until the server shows it.
-    fn apply_local_marks(&mut self, snapshot: &mut ActivitySnapshot) {
-        self.marked_read.retain(|message_id| {
-            snapshot
-                .items
-                .iter()
-                .any(|item| item.message_id == *message_id && !snapshot.is_read(item))
-        });
-        for message_id in &self.marked_read {
-            snapshot.mark_read(message_id);
-        }
-        match self.marked_all_read_ms {
-            Some(marked_ms) if snapshot.horizons.bookmark_ms >= marked_ms => {
-                self.marked_all_read_ms = None;
-            }
-            Some(marked_ms) => snapshot.mark_all_read(marked_ms),
-            None => {}
-        }
     }
 
     fn load(&mut self, store: &Store) {
@@ -186,7 +164,7 @@ impl<R: Remote> SyncEngine<R> {
         let mentions;
         let changed = {
             let mut state = self.activity.lock().unwrap();
-            state.apply_local_marks(&mut snapshot);
+            state.marks.settle(&mut snapshot);
             mentions = mentions_of(&snapshot);
             state.commit(&self.store, snapshot)?
         };
@@ -212,36 +190,47 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn mark_activity_read(&self, message_id: &str) -> Result<()> {
-        self.activity
-            .lock()
-            .unwrap()
-            .marked_read
-            .insert(message_id.to_owned());
-        if let Err(error) = self.remote.mark_activity_read(message_id).await {
-            self.activity.lock().unwrap().marked_read.remove(message_id);
+        self.activity.lock().unwrap().marks.read(message_id);
+        let sent = self.remote.mark_activity_read(message_id).await;
+        self.settle_activity_mark(message_id, sent)
+    }
+
+    pub async fn mark_activity_unread(&self, message_id: &str) -> Result<()> {
+        self.activity.lock().unwrap().marks.unread(message_id);
+        let sent = self.remote.mark_activity_unread(message_id).await;
+        self.settle_activity_mark(message_id, sent)
+    }
+
+    pub async fn remove_activity(&self, message_id: &str) -> Result<()> {
+        self.activity.lock().unwrap().marks.removed(message_id);
+        let sent = self.remote.remove_activity(message_id).await;
+        self.settle_activity_mark(message_id, sent)
+    }
+
+    fn settle_activity_mark(&self, message_id: &str, sent: Result<()>) -> Result<()> {
+        if let Err(error) = sent {
+            self.activity.lock().unwrap().marks.forget(message_id);
             return Err(error);
         }
-        self.update_stored_feed(|snapshot| {
-            snapshot.mark_read(message_id);
-        })
+        self.apply_marks_to_stored_feed()
     }
 
     pub async fn mark_all_activity_read(&self) -> Result<()> {
         let now_ms = Utc::now().timestamp_millis();
-        self.activity.lock().unwrap().marked_all_read_ms = Some(now_ms);
+        self.activity.lock().unwrap().marks.all_read(now_ms);
         if let Err(error) = self.remote.mark_all_activity_read(now_ms).await {
-            self.activity.lock().unwrap().marked_all_read_ms = None;
+            self.activity.lock().unwrap().marks.forget_all_read();
             return Err(error);
         }
-        self.update_stored_feed(|snapshot| snapshot.mark_all_read(now_ms))
+        self.apply_marks_to_stored_feed()
     }
 
-    fn update_stored_feed(&self, change: impl FnOnce(&mut ActivitySnapshot)) -> Result<()> {
+    fn apply_marks_to_stored_feed(&self) -> Result<()> {
         let mut state = self.activity.lock().unwrap();
         let Some(mut snapshot) = state.current(&self.store) else {
             return Ok(());
         };
-        change(&mut snapshot);
+        state.marks.apply(&mut snapshot);
         if state.commit(&self.store, snapshot)? {
             let _ = self.events.send(CoreEvent::ActivityChanged);
         }
@@ -325,41 +314,6 @@ mod tests {
         assert!(state.refresh_again());
         assert!(!state.refresh_again());
         assert!(state.begin_refresh());
-    }
-
-    #[test]
-    fn a_local_mark_survives_a_stale_fetch_until_the_server_shows_it() {
-        let mut state = ActivityState::default();
-        state.marked_read.insert("1".to_owned());
-        let mut stale = snapshot_of(vec![unread_item("1"), unread_item("2")], 0);
-        state.apply_local_marks(&mut stale);
-        assert!(stale.is_read(&stale.items[0]));
-        assert!(!stale.is_read(&stale.items[1]));
-        assert!(state.marked_read.contains("1"));
-
-        let mut fresh = snapshot_of(vec![unread_item("1")], 0);
-        fresh.items[0].read_flag = true;
-        state.apply_local_marks(&mut fresh);
-        assert!(state.marked_read.is_empty());
-
-        let mut marked_unread_elsewhere = snapshot_of(vec![unread_item("1")], 0);
-        state.apply_local_marks(&mut marked_unread_elsewhere);
-        assert!(!marked_unread_elsewhere.is_read(&marked_unread_elsewhere.items[0]));
-    }
-
-    #[test]
-    fn a_pending_mark_all_holds_until_the_bookmark_reaches_it() {
-        let mut state = ActivityState {
-            marked_all_read_ms: Some(50),
-            ..ActivityState::default()
-        };
-        let mut stale = snapshot_of(vec![unread_item("1")], 0);
-        state.apply_local_marks(&mut stale);
-        assert!(stale.is_read(&stale.items[0]));
-        assert_eq!(state.marked_all_read_ms, Some(50));
-        let mut fresh = snapshot_of(vec![unread_item("1")], 50);
-        state.apply_local_marks(&mut fresh);
-        assert_eq!(state.marked_all_read_ms, None);
     }
 
     #[test]

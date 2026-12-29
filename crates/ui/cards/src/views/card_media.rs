@@ -48,7 +48,7 @@ pub fn media_view(media: &CardMedia, id: &str, cx: &App) -> AnyElement {
         })
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            app_base::open_link::open_url(cx, &source_url);
+            crate::render::hooks::open_link(&source_url, cx);
         })
         .child(poster)
         .child(

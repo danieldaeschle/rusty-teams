@@ -49,6 +49,7 @@ mod hidden_chats;
 mod image_size;
 mod images;
 mod italic;
+mod join_requests;
 mod jumbo;
 mod legacy_card;
 mod library;
@@ -70,6 +71,7 @@ pub mod native;
 mod notes_chat;
 mod people;
 mod personal_mentions;
+mod policy_mark;
 mod presence;
 mod preview;
 mod profile;
@@ -164,9 +166,9 @@ pub use chatsvc::{
     WorkLocation, WorkLocationKind, WorkLocationSource,
 };
 pub use chatsvc::{
-    ChannelPrivacy, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinableTeam,
-    JoinedByCode, LeaveTeamOutcome, RecordingPolicy, TeamCreation, TeamMemberChange,
-    TeamMemberOutcome, TeamPrivacy,
+    ChannelPrivacy, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinRefusal, JoinableTeam,
+    JoinedByCode, LeaveTeamOutcome, RecordingPolicy, SafeLinksPolicy, TeamCreation,
+    TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
 };
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,
@@ -214,6 +216,7 @@ pub use graph::{
     UploadedFile,
 };
 pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_image_url};
+pub use join_requests::JoinCandidate;
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use library::FolderDownloadApiError;
 pub use library_selected_archive::{
@@ -241,6 +244,9 @@ pub use message_window::{JumpPlan, WINDOW_PAGE_SIZE, WindowPage, jump_plan, with
 pub use notes_chat::{is_notes_chat, notes_chat_title};
 pub use people::{MentionCandidate, PersonCandidate, PersonSource};
 pub use personal_mentions::{personal_mentions, stored_mention_candidates};
+pub use policy_mark::{
+    POLICY_MARK_TYPE, PolicyMark, PolicyRule, hides_content, without_blocked_content,
+};
 pub use presence::{Activity, Availability, Presence};
 pub use preview::{
     AUDIO_PREVIEW, BOT_ADDED_PREVIEW, CARD_PREVIEW, FILE_PREVIEW, FORWARD_PREVIEW, GIF_PREVIEW,

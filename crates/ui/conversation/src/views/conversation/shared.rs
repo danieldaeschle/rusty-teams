@@ -834,6 +834,7 @@ impl ConversationView {
         };
         if self.channel_details_open {
             self.refresh_shared_items(cx);
+            self.load_channel_about(cx);
         }
         self.reload_channel_tabs(cx);
     }
@@ -908,6 +909,22 @@ impl ConversationView {
                     .update(cx, |this, cx| this.open_channel_tab(index, cx))
                     .ok();
             }),
+        }
+    }
+
+    /// The tabs beside the title in their order there, counted from 0.
+    pub fn open_header_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        let in_chat = self.in_chat();
+        if !in_chat && !self.in_feed() {
+            return;
+        }
+        let mut built_in = vec![ChannelPane::Posts, ChannelPane::Shared];
+        if in_chat && self.has_recap_tab(cx) {
+            built_in.push(ChannelPane::Recap);
+        }
+        match built_in.get(index) {
+            Some(pane) => self.select_pane(*pane, cx),
+            None => self.open_channel_tab(index - built_in.len(), cx),
         }
     }
 
@@ -1226,6 +1243,8 @@ impl ConversationView {
                     search: self.shared.search.as_ref().map(|(input, _)| input),
                     download_states: self.item_download_states(downloads),
                     has_library: !self.in_chat(),
+                    can_upload: self.can_upload_to_chat(cx),
+                    uploading: self.chat_upload_running,
                 },
                 &run,
             ),
@@ -1309,6 +1328,7 @@ impl ConversationView {
                 cx.notify();
             }
             SharedCommand::ToggleSearch => self.toggle_shared_search(window, cx),
+            SharedCommand::UploadToChat => self.pick_files_for_chat(window, cx),
             SharedCommand::Sort(field) => {
                 self.shared.set_sort(self.shared.sort.select(field));
                 cx.notify();
@@ -1572,6 +1592,18 @@ impl ConversationView {
                     MessageItemAction::Open => {
                         self.run_shared(SharedCommand::OpenItem(index), window, cx);
                     }
+                    MessageItemAction::Download => {
+                        if let SharedContent::File(card) = item.content.clone() {
+                            let message_id = item.message_id.clone();
+                            self.activate_file(
+                                &conversation_id,
+                                &message_id,
+                                card,
+                                DownloadSource::Share,
+                                cx,
+                            );
+                        }
+                    }
                     MessageItemAction::JumpToPost => {
                         self.run_shared(SharedCommand::JumpToPost(index), window, cx);
                     }
@@ -1601,7 +1633,7 @@ impl ConversationView {
                             )
                         }
                     }
-                    SharedContent::Link(url) => app_base::open_link::open_url(cx, &url),
+                    SharedContent::Link(url) => app_ui_kit::render::hooks::open_link(&url, cx),
                 }
             }
             SharedCommand::JumpToPost(index) => {

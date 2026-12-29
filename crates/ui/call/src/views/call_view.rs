@@ -16,7 +16,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
-use super::call_banner::{banner_buttons, banner_text, call_banner};
+use super::call_banner::{
+    banner_buttons, banner_text, call_banner, lower_hand_banner, meeting_end_banner,
+};
 use super::call_breakout::breakout_button;
 use super::call_control_fold::{
     Foldable, FoldedControls, TITLE_RESERVE, fixed_controls_width, folded_for_width, in_more_menu,
@@ -1827,6 +1829,8 @@ pub fn render_call_view(
         ))
         .children(lock_banner(app, model))
         .children(health_banner(app, model))
+        .children(meeting_end_banner(app, model))
+        .children(lower_hand_banner(app, model))
         .when(
             model.camera_on && state.call_backgrounds.selection_missing(),
             |banners| {
@@ -2050,6 +2054,7 @@ fn side_panels(
             .bottom_0()
             .gap(px(ISLAND_GAP))
             .w(px(panels_width.min(row_width)))
+            .occlude()
             .children(panels)
             .into_any_element(),
     ]
@@ -2217,6 +2222,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    struct PanelOverStage(std::rc::Rc<std::cell::Cell<usize>>);
+
+    impl gpui_kit::Render for PanelOverStage {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{
+                IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+                div, px,
+            };
+            let clicks = self.0.clone();
+            div()
+                .relative()
+                .w(px(400.))
+                .h(px(300.))
+                .child(
+                    div()
+                        .id("stage")
+                        .size_full()
+                        .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                )
+                .children(super::side_panels(
+                    vec![div().size_full().into_any_element()],
+                    200.,
+                    false,
+                    400.,
+                ))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_click_in_a_side_panel_does_not_reach_the_shared_screen(cx: &mut TestAppContext) {
+        use gpui_kit::{point, px};
+        prepare_theme(cx);
+        let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let clicks = clicks.clone();
+            move |_, _| PanelOverStage(clicks)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_click(point(px(300.), px(100.)), Default::default());
+        assert_eq!(clicks.get(), 0);
+        cx.simulate_click(point(px(100.), px(100.)), Default::default());
+        assert_eq!(clicks.get(), 1);
     }
 
     struct HandTile {
