@@ -6,8 +6,6 @@ use gpui_kit::*;
 use crate::app_state::{AppEvent, AppState};
 use crate::backend::Engine;
 
-const META_ACTIVITY_FEED: &str = "activity_feed";
-
 impl AppState {
     pub fn mark_activity_read(&mut self, message_ids: Vec<String>, cx: &mut Context<Self>) {
         if let Some(engine) = self.activity_engine() {
@@ -48,11 +46,7 @@ impl AppState {
                 }
             }
             if !marked.is_empty() {
-                update_stored_activity(&store, |snapshot| {
-                    for message_id in &marked {
-                        snapshot.mark_read(message_id);
-                    }
-                });
+                crate::personal_sync::record_personal_activity_read(&store, &marked);
             }
             all_marked
         });
@@ -94,9 +88,7 @@ impl AppState {
                 );
                 let now_ms = Utc::now().timestamp_millis();
                 feed.mark_all_read(now_ms).await?;
-                update_stored_activity(&store, |snapshot| {
-                    snapshot.mark_all_read(now_ms);
-                });
+                crate::personal_sync::record_personal_activity_all_read(&store, now_ms);
                 Ok(())
             },
             |_, cx| cx.emit(AppEvent::Activity),
@@ -113,21 +105,5 @@ impl AppState {
         self.personal_session
             .clone()
             .filter(|_| !self.mode.read_only)
-    }
-}
-
-fn update_stored_activity(
-    store: &store::Store,
-    apply: impl FnOnce(&mut chatsvc::ActivitySnapshot),
-) {
-    let Some(text) = store.meta(META_ACTIVITY_FEED).ok().flatten() else {
-        return;
-    };
-    let Ok(mut snapshot) = serde_json::from_str::<chatsvc::ActivitySnapshot>(&text) else {
-        return;
-    };
-    apply(&mut snapshot);
-    if let Ok(serialized) = serde_json::to_string(&snapshot) {
-        let _ = store.set_meta(META_ACTIVITY_FEED, &serialized);
     }
 }

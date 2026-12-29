@@ -87,6 +87,71 @@ struct ActivitySyncState {
     in_flight: bool,
 }
 
+#[derive(Default)]
+struct PendingActivityMarks {
+    marked_read: HashSet<String>,
+    marked_all_read_ms: Option<i64>,
+}
+
+impl PendingActivityMarks {
+    fn apply_and_prune(&mut self, snapshot: &mut chatsvc::ActivitySnapshot) {
+        self.marked_read.retain(|message_id| {
+            snapshot
+                .items
+                .iter()
+                .any(|item| item.message_id == *message_id && !snapshot.is_read(item))
+        });
+        for message_id in &self.marked_read {
+            snapshot.mark_read(message_id);
+        }
+        match self.marked_all_read_ms {
+            Some(marked_ms) if snapshot.horizons.bookmark_ms >= marked_ms => {
+                self.marked_all_read_ms = None;
+            }
+            Some(marked_ms) => snapshot.mark_all_read(marked_ms),
+            None => {}
+        }
+    }
+}
+
+static PENDING_ACTIVITY_MARKS: std::sync::LazyLock<Mutex<PendingActivityMarks>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+pub(crate) fn record_personal_activity_read(store: &Store, message_ids: &[String]) {
+    let mut marks = PENDING_ACTIVITY_MARKS
+        .lock()
+        .expect("pending activity marks lock");
+    for message_id in message_ids {
+        marks.marked_read.insert(message_id.clone());
+    }
+    update_stored_activity_locked(store, &mut marks);
+}
+
+pub(crate) fn record_personal_activity_all_read(store: &Store, now_ms: i64) {
+    let mut marks = PENDING_ACTIVITY_MARKS
+        .lock()
+        .expect("pending activity marks lock");
+    marks.marked_all_read_ms = Some(
+        marks
+            .marked_all_read_ms
+            .map_or(now_ms, |previous| previous.max(now_ms)),
+    );
+    update_stored_activity_locked(store, &mut marks);
+}
+
+fn update_stored_activity_locked(store: &Store, marks: &mut PendingActivityMarks) {
+    let Some(text) = store.meta(META_ACTIVITY_FEED).ok().flatten() else {
+        return;
+    };
+    let Ok(mut snapshot) = serde_json::from_str::<chatsvc::ActivitySnapshot>(&text) else {
+        return;
+    };
+    marks.apply_and_prune(&mut snapshot);
+    if let Ok(serialized) = serde_json::to_string(&snapshot) {
+        let _ = store.set_meta(META_ACTIVITY_FEED, &serialized);
+    }
+}
+
 struct ActivityInFlightGuard(Arc<Mutex<ActivitySyncState>>);
 
 impl Drop for ActivityInFlightGuard {
@@ -676,22 +741,27 @@ fn spawn_personal_activity_sync(
             transport,
             chatsvc::personal::activity_feed_url(),
         );
-        let snapshot = match feed.snapshot().await {
+        let mut snapshot = match feed.snapshot().await {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 log::debug!("personal activity feed sync failed: {error}");
                 return;
             }
         };
-        if persist_activity_snapshot(&store, &snapshot) {
+        if persist_activity_snapshot(&store, &mut snapshot) {
             let _ = events.send(BackendEvent::Core(CoreEvent::ActivityChanged));
         }
     });
 }
 
-/// Stores `snapshot` under `activity_feed` meta when it differs from the saved value.
+/// Stores `snapshot` under `activity_feed` meta when it differs from the saved value,
+/// preserving pending local read marks until the server confirms them.
 /// Returns `true` when the stored value changed.
-fn persist_activity_snapshot(store: &Store, snapshot: &chatsvc::ActivitySnapshot) -> bool {
+fn persist_activity_snapshot(store: &Store, snapshot: &mut chatsvc::ActivitySnapshot) -> bool {
+    let mut marks = PENDING_ACTIVITY_MARKS
+        .lock()
+        .expect("pending activity marks lock");
+    marks.apply_and_prune(snapshot);
     let previous = match store.meta(META_ACTIVITY_FEED) {
         Ok(Some(text)) => serde_json::from_str::<chatsvc::ActivitySnapshot>(&text).ok(),
         Ok(None) => None,
@@ -3709,27 +3779,63 @@ mod tests {
         assert!(activity_sync_due(Some(now), now + ACTIVITY_SYNC_INTERVAL));
 
         let store = Store::open_in_memory().unwrap();
-        let snapshot = chatsvc::ActivitySnapshot {
+        let mut snapshot = chatsvc::ActivitySnapshot {
             items: Vec::new(),
             horizons: chatsvc::ActivityHorizons {
                 seen_ms: 100,
                 bookmark_ms: 50,
             },
         };
-        assert!(persist_activity_snapshot(&store, &snapshot));
-        assert!(!persist_activity_snapshot(&store, &snapshot));
+        assert!(persist_activity_snapshot(&store, &mut snapshot));
+        assert!(!persist_activity_snapshot(&store, &mut snapshot));
 
-        let updated = chatsvc::ActivitySnapshot {
+        let mut updated = chatsvc::ActivitySnapshot {
             items: Vec::new(),
             horizons: chatsvc::ActivityHorizons {
                 seen_ms: 200,
                 bookmark_ms: 50,
             },
         };
-        assert!(persist_activity_snapshot(&store, &updated));
+        assert!(persist_activity_snapshot(&store, &mut updated));
         assert_eq!(
             store.meta(META_ACTIVITY_FEED).unwrap().is_some(),
             true
         );
+    }
+
+    #[test]
+    fn pending_marks_survive_stale_snapshot_reload() {
+        let mut marks = PendingActivityMarks::default();
+        marks.marked_read.insert("msg-1".to_owned());
+        marks.marked_all_read_ms = Some(500);
+
+        let mut stale = chatsvc::ActivitySnapshot {
+            items: vec![chatsvc::ActivityItem {
+                message_id: "msg-1".to_owned(),
+                activity_type: "mention".to_owned(),
+                timestamp_ms: 400,
+                read_flag: false,
+                ..Default::default()
+            }],
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 100,
+                bookmark_ms: 100,
+            },
+        };
+        marks.apply_and_prune(&mut stale);
+        assert!(stale.is_read(&stale.items[0]));
+        assert_eq!(stale.horizons.bookmark_ms, 500);
+        // Pending mark-all stays retained until the server confirms bookmark_ms >= 500.
+        assert_eq!(marks.marked_all_read_ms, Some(500));
+
+        let mut confirmed = chatsvc::ActivitySnapshot {
+            items: stale.items.clone(),
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 600,
+                bookmark_ms: 500,
+            },
+        };
+        marks.apply_and_prune(&mut confirmed);
+        assert_eq!(marks.marked_all_read_ms, None);
     }
 }
