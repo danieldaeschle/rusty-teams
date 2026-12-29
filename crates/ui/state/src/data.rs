@@ -57,8 +57,11 @@ pub struct FolderInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresenceKind {
     Available,
+    AvailableOutOfOffice,
     Busy,
+    BusyOutOfOffice,
     DoNotDisturb,
+    DoNotDisturbOutOfOffice,
     Away,
     OutOfOffice,
     Offline,
@@ -69,8 +72,20 @@ impl PresenceKind {
     pub fn label(self) -> String {
         match self {
             PresenceKind::Available => app_base::ui_locale::tr("status.available"),
+            PresenceKind::AvailableOutOfOffice => join_with_suffix(
+                &app_base::ui_locale::tr("state.presence.out_of_office"),
+                &app_base::ui_locale::tr("status.available"),
+            ),
             PresenceKind::Busy => app_base::ui_locale::tr("status.busy"),
+            PresenceKind::BusyOutOfOffice => join_with_suffix(
+                &app_base::ui_locale::tr("state.presence.out_of_office"),
+                &app_base::ui_locale::tr("status.busy"),
+            ),
             PresenceKind::DoNotDisturb => app_base::ui_locale::tr("status.do_not_disturb"),
+            PresenceKind::DoNotDisturbOutOfOffice => join_with_suffix(
+                &app_base::ui_locale::tr("state.presence.out_of_office"),
+                &app_base::ui_locale::tr("status.do_not_disturb"),
+            ),
             PresenceKind::Away => app_base::ui_locale::tr("status.away"),
             PresenceKind::OutOfOffice => app_base::ui_locale::tr("state.presence.out_of_office"),
             PresenceKind::Offline => app_base::ui_locale::tr("status.offline"),
@@ -78,11 +93,60 @@ impl PresenceKind {
         }
     }
 
+    pub fn is_out_of_office(self) -> bool {
+        matches!(
+            self,
+            PresenceKind::OutOfOffice
+                | PresenceKind::AvailableOutOfOffice
+                | PresenceKind::BusyOutOfOffice
+                | PresenceKind::DoNotDisturbOutOfOffice
+        )
+    }
+
+    /// Teams shows the live availability next to the out-of-office marker while the person is
+    /// active. Away and offline keep the plain purple out-of-office status.
+    pub fn with_out_of_office(self) -> PresenceKind {
+        match self {
+            PresenceKind::Available | PresenceKind::AvailableOutOfOffice => {
+                PresenceKind::AvailableOutOfOffice
+            }
+            PresenceKind::Busy | PresenceKind::BusyOutOfOffice => PresenceKind::BusyOutOfOffice,
+            PresenceKind::DoNotDisturb | PresenceKind::DoNotDisturbOutOfOffice => {
+                PresenceKind::DoNotDisturbOutOfOffice
+            }
+            PresenceKind::OutOfOffice
+            | PresenceKind::Away
+            | PresenceKind::Offline
+            | PresenceKind::Unknown => PresenceKind::OutOfOffice,
+        }
+    }
+
+    pub fn without_out_of_office(self) -> Option<PresenceKind> {
+        match self {
+            PresenceKind::AvailableOutOfOffice => Some(PresenceKind::Available),
+            PresenceKind::BusyOutOfOffice => Some(PresenceKind::Busy),
+            PresenceKind::DoNotDisturbOutOfOffice => Some(PresenceKind::DoNotDisturb),
+            PresenceKind::OutOfOffice => None,
+            other if !other.is_out_of_office() => Some(other),
+            _ => None,
+        }
+    }
+
+    pub fn is_available(self) -> bool {
+        matches!(
+            self,
+            PresenceKind::Available | PresenceKind::AvailableOutOfOffice
+        )
+    }
+
     fn code(self) -> &'static str {
         match self {
             PresenceKind::Available => "Available",
+            PresenceKind::AvailableOutOfOffice => "AvailableOutOfOffice",
             PresenceKind::Busy => "Busy",
+            PresenceKind::BusyOutOfOffice => "BusyOutOfOffice",
             PresenceKind::DoNotDisturb => "DoNotDisturb",
+            PresenceKind::DoNotDisturbOutOfOffice => "DoNotDisturbOutOfOffice",
             PresenceKind::Away => "Away",
             PresenceKind::OutOfOffice => "OutOfOffice",
             PresenceKind::Offline => "Offline",
@@ -93,8 +157,11 @@ impl PresenceKind {
     fn from_code(code: &str) -> PresenceKind {
         match code {
             "Available" => PresenceKind::Available,
+            "AvailableOutOfOffice" => PresenceKind::AvailableOutOfOffice,
             "Busy" => PresenceKind::Busy,
+            "BusyOutOfOffice" => PresenceKind::BusyOutOfOffice,
             "DoNotDisturb" => PresenceKind::DoNotDisturb,
+            "DoNotDisturbOutOfOffice" => PresenceKind::DoNotDisturbOutOfOffice,
             "Away" => PresenceKind::Away,
             "OutOfOffice" => PresenceKind::OutOfOffice,
             "Offline" => PresenceKind::Offline,
@@ -558,14 +625,23 @@ impl Directory {
     }
 
     pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
+        let kind = presence.kind();
         let base = match self.activity.get(user_id) {
-            Some(activity) if matches!(presence, Presence::Live(_)) => activity_label(*activity),
-            _ => presence.kind().label(),
+            Some(activity) if matches!(presence, Presence::Live(_)) => {
+                if *activity == Activity::OutOfOffice {
+                    kind.label()
+                } else if kind.is_out_of_office() && kind != PresenceKind::OutOfOffice {
+                    activity_out_of_office_label(*activity)
+                } else {
+                    activity_label(*activity)
+                }
+            }
+            _ => kind.label(),
         };
         let last_seen = self
             .last_active
             .get(user_id)
-            .filter(|_| presence.kind() != PresenceKind::Available)
+            .filter(|_| !kind.is_available())
             .and_then(|at| last_seen_label(at));
         match last_seen {
             Some(last_seen) if base.is_empty() => last_seen,
@@ -1128,10 +1204,17 @@ pub fn presence_kind_of(availability: Availability) -> PresenceKind {
     }
 }
 
-pub fn shown_presence(availability: Availability, activity: Option<Activity>) -> PresenceKind {
-    match activity {
-        Some(Activity::OutOfOffice) => PresenceKind::OutOfOffice,
-        _ => presence_kind_of(availability),
+pub fn shown_presence(
+    availability: Availability,
+    activity: Option<Activity>,
+    out_of_office: bool,
+) -> PresenceKind {
+    let kind = presence_kind_of(availability);
+    let out_of_office = out_of_office || activity == Some(Activity::OutOfOffice);
+    if out_of_office {
+        kind.with_out_of_office()
+    } else {
+        kind
     }
 }
 
@@ -1146,16 +1229,43 @@ pub fn activity_label(activity: Activity) -> String {
     }
 }
 
+/// "Available, out of office": `label` first, then `suffix` with a lowercase first letter.
+/// `suffix` comes first in the arguments.
+fn join_with_suffix(suffix: &str, label: &str) -> String {
+    let mut characters = suffix.chars();
+    let suffix = match characters.next() {
+        Some(first) => {
+            let first: String = first.to_lowercase().collect();
+            format!("{first}{}", characters.as_str())
+        }
+        None => suffix.to_owned(),
+    };
+    format!("{label}, {suffix}")
+}
+
+pub fn activity_out_of_office_label(activity: Activity) -> String {
+    let suffix = app_base::ui_locale::tr("state.presence.out_of_office");
+    match activity {
+        Activity::OutOfOffice => suffix,
+        other => join_with_suffix(&suffix, &activity_label(other)),
+    }
+}
+
 pub fn presence_activity(engine: &Engine, user_id: &str) -> Option<Activity> {
     engine
         .presence(user_id)
         .and_then(|presence| presence.activity)
+        .filter(|activity| *activity != Activity::OutOfOffice)
 }
 
 pub fn presence_kind(engine: &Engine, user_id: &str) -> Option<PresenceKind> {
-    engine
-        .presence(user_id)
-        .map(|presence| shown_presence(presence.availability, presence.activity))
+    engine.presence(user_id).map(|presence| {
+        shown_presence(
+            presence.availability,
+            presence.activity,
+            presence.out_of_office,
+        )
+    })
 }
 
 pub fn in_call(engine: &Engine, user_id: &str) -> bool {
@@ -1420,13 +1530,29 @@ mod tests {
     }
 
     #[test]
-    fn out_of_office_shows_over_the_availability() {
+    fn out_of_office_combines_with_the_live_availability_like_teams() {
         assert_eq!(
-            shown_presence(Availability::Offline, Some(Activity::OutOfOffice)),
+            shown_presence(Availability::Available, None, true),
+            PresenceKind::AvailableOutOfOffice
+        );
+        assert_eq!(
+            shown_presence(Availability::Busy, Some(Activity::InACall), true),
+            PresenceKind::BusyOutOfOffice
+        );
+        assert_eq!(
+            shown_presence(Availability::DoNotDisturb, Some(Activity::Presenting), true),
+            PresenceKind::DoNotDisturbOutOfOffice
+        );
+        assert_eq!(
+            shown_presence(Availability::Away, None, true),
             PresenceKind::OutOfOffice
         );
         assert_eq!(
-            shown_presence(Availability::Available, Some(Activity::InAMeeting)),
+            shown_presence(Availability::Offline, Some(Activity::OutOfOffice), false),
+            PresenceKind::OutOfOffice
+        );
+        assert_eq!(
+            shown_presence(Availability::Available, Some(Activity::InAMeeting), false),
             PresenceKind::Available
         );
     }
@@ -1452,6 +1578,43 @@ mod tests {
             assert_eq!(directory.status_label("bob", live), "Busy");
             assert!(directory.set_activity("ada", None));
             assert_eq!(directory.status_label("ada", live), "Busy");
+        }
+    }
+
+    #[test]
+    fn out_of_office_labels_combine_with_the_activity_when_live() {
+        let cases = [
+            (PresenceKind::AvailableOutOfOffice, None, "Available, out of office"),
+            (
+                PresenceKind::BusyOutOfOffice,
+                Some(Activity::InACall),
+                "In a call, out of office",
+            ),
+            (
+                PresenceKind::BusyOutOfOffice,
+                Some(Activity::InAMeeting),
+                "In a meeting, out of office",
+            ),
+            (
+                PresenceKind::DoNotDisturbOutOfOffice,
+                Some(Activity::Presenting),
+                "Presenting, out of office",
+            ),
+            (
+                PresenceKind::DoNotDisturbOutOfOffice,
+                None,
+                "Do not disturb, out of office",
+            ),
+            (PresenceKind::OutOfOffice, None, "Out of office"),
+        ];
+        for (kind, activity, label) in cases {
+            let mut directory = Directory::default();
+            directory.set_activity("ada", activity);
+            assert_eq!(directory.status_label("ada", Presence::Live(kind)), label);
+            assert_eq!(
+                directory.status_label("ada", Presence::Cached(kind)),
+                kind.label()
+            );
         }
     }
 

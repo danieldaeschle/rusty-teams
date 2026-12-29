@@ -90,8 +90,10 @@ pub fn status_change_text(previous: Presence, next: PresenceKind) -> Option<Stri
         return None;
     }
     match next {
-        PresenceKind::Available => Some(now_available()),
-        PresenceKind::Offline => Some(now_offline()),
+        PresenceKind::Available | PresenceKind::AvailableOutOfOffice if !previous.is_available() => {
+            Some(now_available())
+        }
+        PresenceKind::Offline if previous != PresenceKind::Offline => Some(now_offline()),
         _ => None,
     }
 }
@@ -326,6 +328,14 @@ mod tests {
         assert_eq!(status_change_text(busy, PresenceKind::OutOfOffice), None);
         let available = Presence::Live(PresenceKind::Available);
         assert_eq!(status_change_text(available, PresenceKind::Available), None);
+        assert_eq!(
+            status_change_text(available, PresenceKind::AvailableOutOfOffice),
+            None
+        );
+        assert_eq!(
+            status_change_text(busy, PresenceKind::AvailableOutOfOffice),
+            Some(now_available())
+        );
     }
 
     #[test]

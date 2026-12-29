@@ -2204,11 +2204,16 @@ impl AppState {
         }
         let mut changed = Vec::new();
         for update in updates {
-            let activity = update.activity.as_deref().and_then(Activity::from_service);
-            let mut kind = data::presence_kind_of(Availability::from_service(&update.availability));
-            if activity == Some(Activity::OutOfOffice) {
-                kind = PresenceKind::OutOfOffice;
-            }
+            let activity = update
+                .activity
+                .as_deref()
+                .and_then(Activity::from_service)
+                .filter(|activity| *activity != Activity::OutOfOffice);
+            let kind = data::shown_presence(
+                Availability::from_service(&update.availability),
+                activity,
+                update.out_of_office,
+            );
             let activity_changed = self.directory.set_activity(&update.user_id, activity);
             let presence_changed = self.directory.set_presence(&update.user_id, kind);
             if activity_changed || presence_changed {
@@ -2257,6 +2262,7 @@ impl AppState {
                     user_id: presence.user_id,
                     availability: presence.availability,
                     activity: presence.activity,
+                    out_of_office: presence.out_of_office,
                 });
             }
             self.apply_personal_presence(updates, generation, cx);
@@ -5203,6 +5209,7 @@ mod tests {
                     user_id: "alice".into(),
                     availability: "Offline".into(),
                     activity: Some("OffWork".into()),
+                    out_of_office: false,
                     last_active_at: Some("2026-01-01T10:00:00Z".into()),
                     device_type: None,
                 }],
@@ -5232,6 +5239,7 @@ mod tests {
                 user_id: "alice".into(),
                 availability: availability.into(),
                 activity: None,
+                out_of_office: false,
             }]);
         };
         hear("Available");
@@ -5263,6 +5271,7 @@ mod tests {
             user_id: "alice".into(),
             availability: "Available".into(),
             activity: None,
+            out_of_office: false,
         }]);
         let app = cx.update(|cx| {
             cx.new(|_| {

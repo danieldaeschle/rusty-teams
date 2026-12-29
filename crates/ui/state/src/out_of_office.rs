@@ -606,29 +606,21 @@ pub(crate) fn effective_presence(
     raw_kind: PresenceKind,
     raw_activity: Option<teams_core::Activity>,
 ) -> (PresenceKind, Option<teams_core::Activity>) {
+    let activity = raw_activity.filter(|activity| *activity != teams_core::Activity::OutOfOffice);
     if own_user_id != Some(user_id) {
-        return (raw_kind, raw_activity);
+        return (raw_kind, activity);
     }
-    if own_status.out_of_office {
-        let activity = match raw_activity {
-            Some(
-                teams_core::Activity::InACall
-                | teams_core::Activity::InAConferenceCall
-                | teams_core::Activity::InAMeeting
-                | teams_core::Activity::Presenting,
-            ) => raw_activity,
-            _ => Some(teams_core::Activity::OutOfOffice),
-        };
-        return (PresenceKind::OutOfOffice, activity);
-    }
-    if own_oof_known && raw_kind == PresenceKind::OutOfOffice {
-        let activity = match raw_activity {
-            Some(teams_core::Activity::OutOfOffice) => None,
-            other => other,
-        };
-        return (restored_own_presence_kind(own_status), activity);
-    }
-    (raw_kind, raw_activity)
+    let base = if own_oof_known && raw_kind.is_out_of_office() {
+        restored_own_presence_kind(own_status)
+    } else {
+        raw_kind
+    };
+    let kind = if own_status.out_of_office {
+        base.with_out_of_office()
+    } else {
+        base
+    };
+    (kind, activity)
 }
 
 pub(crate) fn apply_effective_out_of_office(
@@ -978,15 +970,17 @@ impl AppState {
             return false;
         };
         let current = self.directory.presence_of(&me.user_id).kind();
-        let active = self.own_status.out_of_office;
-        if active && current != PresenceKind::OutOfOffice {
-            self.directory
-                .set_presence(&me.user_id, PresenceKind::OutOfOffice);
-            return true;
-        }
-        if !active && current == PresenceKind::OutOfOffice {
-            let restored = restored_own_presence_kind(&self.own_status);
-            self.directory.set_presence(&me.user_id, restored);
+        let target = if self.own_status.out_of_office {
+            current.with_out_of_office()
+        } else if current.is_out_of_office() {
+            current
+                .without_out_of_office()
+                .unwrap_or_else(|| restored_own_presence_kind(&self.own_status))
+        } else {
+            current
+        };
+        if target != current {
+            self.directory.set_presence(&me.user_id, target);
             return true;
         }
         false
@@ -1404,7 +1398,7 @@ mod tests {
     }
 
     #[test]
-    fn effective_presence_keeps_own_out_of_office_badge_across_sync() {
+    fn effective_presence_keeps_own_out_of_office_beside_the_availability() {
         let active_status = teams_core::PresenceStatus {
             availability: "Available".to_owned(),
             out_of_office: true,
@@ -1420,10 +1414,7 @@ mod tests {
                 PresenceKind::Available,
                 None
             ),
-            (
-                PresenceKind::OutOfOffice,
-                Some(teams_core::Activity::OutOfOffice)
-            )
+            (PresenceKind::AvailableOutOfOffice, None)
         );
         assert_eq!(
             effective_presence(
@@ -1435,7 +1426,7 @@ mod tests {
                 Some(teams_core::Activity::InACall)
             ),
             (
-                PresenceKind::OutOfOffice,
+                PresenceKind::BusyOutOfOffice,
                 Some(teams_core::Activity::InACall)
             )
         );
@@ -1445,10 +1436,13 @@ mod tests {
                 Some("me"),
                 &active_status,
                 true,
-                PresenceKind::Available,
-                None
+                PresenceKind::BusyOutOfOffice,
+                Some(teams_core::Activity::InACall)
             ),
-            (PresenceKind::Available, None)
+            (
+                PresenceKind::BusyOutOfOffice,
+                Some(teams_core::Activity::InACall)
+            )
         );
         let inactive_status = teams_core::PresenceStatus {
             availability: "Busy".to_owned(),
@@ -1475,10 +1469,7 @@ mod tests {
                 PresenceKind::OutOfOffice,
                 Some(teams_core::Activity::OutOfOffice)
             ),
-            (
-                PresenceKind::OutOfOffice,
-                Some(teams_core::Activity::OutOfOffice)
-            )
+            (PresenceKind::OutOfOffice, None)
         );
     }
 

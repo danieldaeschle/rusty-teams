@@ -277,7 +277,17 @@ impl ProfileCard {
         let directory = self.app.read(cx).directory.presence_of(&self.user_id);
         match (directory, profile.and_then(|profile| profile.availability)) {
             (Presence::Live(kind), _) if kind != PresenceKind::Unknown => directory,
-            (_, Some(availability)) => Presence::Live(presence_kind_of(availability)),
+            (_, Some(availability)) => {
+                let kind = presence_kind_of(availability);
+                let out_of_office = profile
+                    .and_then(|profile| profile.out_of_office.as_deref())
+                    .is_some();
+                Presence::Live(if out_of_office {
+                    kind.with_out_of_office()
+                } else {
+                    kind
+                })
+            }
             _ => directory,
         }
     }
