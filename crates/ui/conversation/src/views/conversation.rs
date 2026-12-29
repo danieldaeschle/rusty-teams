@@ -488,6 +488,7 @@ struct RebuildPlan {
     channel_post_order: ChannelPostOrder,
     channel_kind: ChannelKind,
     show_deleted_messages: bool,
+    restorable_deletes: crate::restorable_deletes::RestorableDeletes,
 }
 
 struct LoadedRecords {
@@ -596,7 +597,15 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
             .filter(|row| {
                 !matches!(
                     row,
-                    Row::Message(message) if message.deleted && message.thread.is_none()
+                    Row::Message(message)
+                        if message.deleted
+                            && message.thread.is_none()
+                            && !plan.restorable_deletes.can_undo(
+                                &message.conversation_id,
+                                &message.key,
+                                message.own,
+                                message.deleted,
+                            )
                 )
             })
             .collect()
