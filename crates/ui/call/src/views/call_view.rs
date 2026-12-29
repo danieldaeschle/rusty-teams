@@ -1171,17 +1171,8 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
                     .items_center()
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .when(raised, |row| row.bg(theme::accent_soft()))
-                    .hover(|row| row.bg(theme::border_strong()))
-                    .child(icon(
-                        IconName::Hand,
-                        18.,
-                        if raised {
-                            theme::accent_text()
-                        } else {
-                            theme::text()
-                        },
-                    ))
+                    .hover(|row| row.bg(theme::popup_hover()))
+                    .child(icon(IconName::Hand, 18., theme::text()))
                     .child(div().text_size(theme::text_label()).child(if raised {
                         tr("calls.chrome.lower_hand")
                     } else {

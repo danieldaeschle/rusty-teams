@@ -548,8 +548,8 @@ fn agent_avatar() -> Div {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(theme::accent_soft())
-        .child(icon(IconName::Bot, 16., theme::accent_text()))
+        .bg(theme::accent())
+        .child(icon(IconName::Bot, 16., theme::on_accent()))
 }
 
 fn admits_proposal(filter: Filter, pending: &PendingProposal) -> bool {

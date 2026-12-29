@@ -1259,13 +1259,13 @@ fn avatar(initials: String, size: f32) -> Div {
         .size(px(size))
         .flex_none()
         .rounded_full()
-        .bg(theme::accent_soft())
+        .bg(theme::accent())
         .flex()
         .items_center()
         .justify_center()
         .text_size(px((size * 0.4).round()))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::accent_text())
+        .text_color(theme::on_accent())
         .child(initials)
 }
 
