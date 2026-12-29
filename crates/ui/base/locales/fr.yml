@@ -3048,6 +3048,7 @@ members:
   remove_from_chat: "Retirer de la conversation"
   remove_title: "Retirer %{name} de la conversation ?"
   view_and_add: "Afficher et ajouter des participants"
+  view_in_call: "Affichez les participants"
 message_menu:
   read_by: "Lu par %{count} sur %{total}"
   edit_reminder: "Modifier le rappel"

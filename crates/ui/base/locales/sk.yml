@@ -3048,6 +3048,7 @@ members:
   remove_from_chat: "Odstrániť z chatu"
   remove_title: "Odstrániť používateľa %{name} z konverzácie?"
   view_and_add: "Zobraziť a pridať účastníkov"
+  view_in_call: "Zobraziť účastníkov"
 message_menu:
   read_by: "Prečítalo %{count} z %{total}"
   edit_reminder: "Upraviť pripomienku"

@@ -651,6 +651,8 @@ calls:
     print_all_people: "Alle deelnemers weergeven"
     print_more: "+%{count} meer"
     print_failed: "De afdrukpagina kan niet worden geopend."
+  model:
+    in_this_call: "In dit gesprek"
 calendar:
   peek:
     all_day: Hele dag
@@ -1134,6 +1136,7 @@ members:
   agents_count: "Agents (%{count})"
   agent: "Agent"
   remove_agent_detail: "De app van de agent wordt uit deze chat verwijderd."
+  view_in_call: "Deelnemers weergeven"
 errors:
   core:
     no_agent_entitlement: "deze agent heeft geen app in de chat om te verwijderen"

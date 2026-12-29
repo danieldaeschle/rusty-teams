@@ -3048,6 +3048,7 @@ members:
   remove_from_chat: "Удалить из чата"
   remove_title: "Удалить %{name} из беседы?"
   view_and_add: "Просмотр и добавление участников"
+  view_in_call: "Просмотреть участников"
 message_menu:
   read_by: "Прочитали: %{count} из %{total}"
   edit_reminder: "Изменить напоминание"

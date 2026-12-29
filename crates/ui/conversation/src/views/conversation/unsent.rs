@@ -72,7 +72,7 @@ impl ConversationView {
             || pane.is_some_and(|pane| pane.view.read(cx).holds_unstored(cx))
     }
 
-    fn is_out_of_sight(&self, cx: &App) -> bool {
+    pub(super) fn is_out_of_sight(&self, cx: &App) -> bool {
         self.covered || !(self.popped_out || self.app.read(cx).shown)
     }
 

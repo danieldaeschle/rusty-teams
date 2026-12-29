@@ -224,7 +224,11 @@ mod tests {
 
         while changes.try_recv().is_ok() {}
         home.update(cx, |state, cx| state.set_shown(true, cx));
-        assert!(changes.try_recv().is_err(), "nothing changed meanwhile");
+        assert!(
+            !std::iter::from_fn(|| changes.try_recv().ok())
+                .any(|event| matches!(event, AppEvent::Spellcheck)),
+            "nothing changed meanwhile"
+        );
     }
 
     /// A chat of the hidden org can still be open in a window of its own.

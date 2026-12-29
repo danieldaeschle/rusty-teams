@@ -2681,6 +2681,7 @@ members:
   remove_from_chat: "チャットから削除"
   remove_title: "%{name} を会話から削除しますか?"
   view_and_add: "参加者を表示して追加"
+  view_in_call: "参加者を表示"
 message_menu:
   read_by: "%{total} 人中 %{count} 人が既読"
   agents: "エージェント"

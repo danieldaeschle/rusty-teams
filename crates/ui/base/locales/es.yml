@@ -663,6 +663,8 @@ calls:
     print_all_people: "Mostrar todos los asistentes"
     print_more: "+%{count} más"
     print_failed: "No se pudo abrir la página de impresión."
+  model:
+    in_this_call: "En esta llamada"
 calendar:
   peek:
     all_day: Todo el día
@@ -1149,6 +1151,7 @@ members:
   agents_count: "Agentes (%{count})"
   agent: "Agente"
   remove_agent_detail: "La aplicación del agente se elimina de este chat."
+  view_in_call: "Ver participantes"
 errors:
   core:
     no_agent_entitlement: "este agente no tiene ninguna aplicación en el chat que eliminar"

@@ -4,6 +4,7 @@ mod bottom_scroller_tests;
 pub mod call_card;
 pub mod call_controls;
 pub mod call_notice;
+pub mod call_people;
 pub mod chat_members;
 pub mod chat_pop_out;
 pub mod conversation;

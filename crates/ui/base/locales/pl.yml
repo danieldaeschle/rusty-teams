@@ -3048,6 +3048,7 @@ members:
   remove_from_chat: "Usuń z czatu"
   remove_title: "Usunąć osobę %{name} z rozmowy?"
   view_and_add: "Wyświetl i dodaj uczestników"
+  view_in_call: "Pokaż uczestników"
 message_menu:
   read_by: "Przeczytane przez %{count} z %{total}"
   edit_reminder: "Edytuj przypomnienie"

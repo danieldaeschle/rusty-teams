@@ -418,7 +418,10 @@ mod tests {
             Ok(AppEvent::ChatSettings)
         ));
         home.update(cx, |state, cx| state.set_shown(true, cx));
-        assert!(home_changes.try_recv().is_err());
+        assert!(
+            !std::iter::from_fn(|| home_changes.try_recv().ok())
+                .any(|event| matches!(event, AppEvent::ChatSettings))
+        );
 
         guest.update(cx, |state, cx| {
             state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx);

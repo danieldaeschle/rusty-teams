@@ -394,7 +394,11 @@ impl LoadedOrgs {
             .cloned();
         for state in &states {
             let elsewhere = holder.as_ref().is_some_and(|holder| holder != state);
-            state.update(cx, |state, _| state.call_elsewhere = elsewhere);
+            state.update(cx, |state, cx| {
+                if std::mem::replace(&mut state.call_elsewhere, elsewhere) != elsewhere {
+                    cx.emit(AppEvent::LiveMeeting);
+                }
+            });
         }
         let target = holder.unwrap_or_else(|| self.home.clone());
         for state in &states {
