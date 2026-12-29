@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use chrono::{Duration, Utc};
-use teams_core::{DriveEntry, DriveItemVersion};
+use teams_core::{DriveEntry, DriveItemVersion, ShareLinkScope, ShareLinkType};
 
 const DEMO_SITE: &str = "https://demo.sharepoint.example/sites/demo";
 const AUTHORS: [&str; 4] = [
@@ -218,6 +218,16 @@ impl DemoLibrary {
         versions.insert(0, restored);
         self.versions.insert(item_id.to_owned(), versions);
         true
+    }
+
+    pub fn create_sharing_link(
+        &self,
+        item_id: &str,
+        link_type: ShareLinkType,
+        scope: ShareLinkScope,
+    ) -> String {
+        let (kind, scope) = (link_type.as_str(), scope.as_str());
+        format!("{DEMO_SITE}/share/{item_id}/{scope}-{kind}")
     }
 
     pub fn rename_item(&mut self, parent_id: &str, item_id: &str, name: &str) -> bool {
