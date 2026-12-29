@@ -876,9 +876,7 @@ impl FunPicker {
             .cursor_pointer()
             .text_size(theme::text_small())
             .when(selected, |button| {
-                button
-                    .bg(theme::accent_soft())
-                    .text_color(theme::accent_text())
+                button.bg(theme::accent()).text_color(theme::on_accent())
             })
             .when(!selected, |button| {
                 button
