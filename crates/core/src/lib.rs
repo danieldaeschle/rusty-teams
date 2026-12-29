@@ -211,7 +211,7 @@ pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use library::FolderDownloadApiError;
 pub use links::{
-    LinkPreview, first_public_link, is_cloud_file_link, is_public_link, link_preview,
+    LinkPreview, first_draft_link, is_cloud_file_link, is_public_link, link_preview,
     link_preview_with_attachments, public_links,
 };
 pub use loop_component::loop_component_spans;
