@@ -1678,6 +1678,7 @@ auth:
     reconnecting: Yeniden bağlanılıyor...
     offline: Teams'e bağlanırken bir sorun oluştu. Konuşmaya devam etmek için yeniden bağlanın.
     sign_in: Oturum açmanız gerekiyor. Açılan tarayıcı penceresinde Teams'te oturum açın.
+    sign_in_again: "Kuruluşunuz yeniden oturum açmanızı istiyor. O zamana kadar aramalar, takvim ve eski iletiler yüklenmeyebilir."
     back_to_org: "%{name} kuruluşuna dön"
     personal_account_unsupported: "Kişisel bir Microsoft hesabıyla oturum açtınız. Uygulama bu hesabın Teams Free oturumunu arıyor. İş veya okul hesabıyla da oturum açabilirsiniz."
     live_unavailable: Canlı güncellemeler kullanılamıyor
@@ -2889,6 +2890,7 @@ attachments:
   sent_as_file: "%{size}, dosya olarak gönderildi"
   share_failed: Paylaşım başarısız oldu.
   too_large: "%{name}, %{size} MB'tan büyük."
+  personal_upload_unsupported: "Kişisel Teams Free hesapları için henüz kullanılamıyor."
   upload_failed: Karşıya yükleme başarısız oldu.
   uploading: Karşıya yükleniyor %{percent} %
 card:
@@ -3222,12 +3224,12 @@ shared_tab:
   color_light_pink: "Açık pembe"
   folder_archive_download: "Klasörü indir (ZIP)"
   folder_archive_destination: "ZIP için bir klasör seç (%{count} dosya, %{size})"
-  folder_archive_busy: "Bir klasör arşivi zaten hazırlanıyor veya indiriliyor."
-  folder_archive_unsupported: "Bu kuruluşta klasör indirme kullanılamıyor. Klasörü indirmek için SharePoint'te açın."
-  folder_archive_limit: "Bu klasör güvenli şekilde arşivlenemiyor. Sınır: 500 öğe, 3 GiB; desteklenmeyen adlar reddedilir."
-  folder_archive_cancelled: "Klasör indirme iptal edildi veya bağlam değişti."
-  folder_archive_failed: "ZIP tamamlanamadı. Arşiv yayımlanmadı."
-  folder_archive_timeout: "ZIP için süre sınırı aşıldı."
+  folder_archive_busy: "Başka bir klasör indiriliyor."
+  folder_archive_unsupported: "Bu klasör burada indirilemez. İndirmek için SharePoint'te açın."
+  folder_archive_limit: "Bu klasör bir ZIP dosyası için çok büyük (en fazla 500 öğe ve 3 GB) veya desteklenmeyen adlar içeriyor."
+  folder_archive_cancelled: "Klasör indirme işlemi iptal edildi."
+  folder_archive_failed: "Klasör indirilemedi. ZIP dosyası kaydedilmedi."
+  folder_archive_timeout: "Klasörün indirilmesi çok uzun sürdü. ZIP dosyası kaydedilmedi."
   bulk_delete_body: "Seçili dosyalar geri dönüşüm kutusuna taşınacak. İşlem ilk hatada durur."
   bulk_delete_result: "Seçilen %{total} dosyanın %{count} kadarı silindi."
   bulk_delete_cancelled: "Sonraki silme isteği gönderilmeden durduruldu."

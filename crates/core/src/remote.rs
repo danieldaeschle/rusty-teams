@@ -1892,6 +1892,7 @@ impl Remote for Graph {
                 user_id: presence.user_id,
                 availability: presence.availability,
                 activity: presence.activity,
+                out_of_office: presence.out_of_office,
             })
             .collect())
     }

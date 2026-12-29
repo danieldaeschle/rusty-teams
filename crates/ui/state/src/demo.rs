@@ -1565,7 +1565,7 @@ pub fn seed_directory(state: &mut AppState) {
         (JONAS_ID, PresenceKind::Busy),
         (PRIYA_ID, PresenceKind::Away),
         (TOBIAS_ID, PresenceKind::Offline),
-        (LEA_ID, PresenceKind::Busy),
+        (LEA_ID, PresenceKind::BusyOutOfOffice),
         (DEMO_USER_ID, PresenceKind::Available),
     ] {
         directory.set_presence(user_id, kind);

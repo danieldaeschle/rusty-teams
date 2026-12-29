@@ -1678,6 +1678,7 @@ auth:
     reconnecting: جارٍ إعادة الاتصال...
     offline: حدث خطأ أثناء الاتصال بـ Teams. أعد الاتصال لمواصلة المحادثة.
     sign_in: مطلوب تسجيل الدخول. سجّل الدخول إلى Teams في نافذة المتصفح التي فتحت.
+    sign_in_again: "تطلب مؤسستك تسجيل الدخول مرة أخرى. حتى ذلك الحين، قد لا يتم تحميل المكالمات والتقويم والرسائل الأقدم."
     back_to_org: "العودة إلى %{name}"
     personal_account_unsupported: "لقد سجّلت الدخول بحساب Microsoft شخصي. يبحث التطبيق عن جلسة Teams Free الخاصة به. يمكنك أيضًا تسجيل الدخول بحساب عمل أو مدرسة."
     live_unavailable: التحديثات الحية غير متاحة
@@ -2889,6 +2890,7 @@ attachments:
   sent_as_file: "%{size}، تم الإرسال كملف"
   share_failed: "فشلت المشاركة."
   too_large: "%{name} أكبر من %{size} ميغابايت."
+  personal_upload_unsupported: "غير متاح لحسابات Teams Free الشخصية بعد."
   upload_failed: "فشل الرفع."
   uploading: "جارٍ الرفع %{percent} %"
 card:
@@ -3222,12 +3224,12 @@ shared_tab:
   color_light_pink: "وردي فاتح"
   folder_archive_download: "تنزيل المجلد (ZIP)"
   folder_archive_destination: "اختر مجلدًا لملف ZIP (%{count} ملفات، %{size})"
-  folder_archive_busy: "يتم بالفعل إعداد أرشيف مجلد أو تنزيله."
-  folder_archive_unsupported: "تنزيل المجلدات غير متاح في هذه المؤسسة. افتح المجلد في SharePoint لتنزيله."
-  folder_archive_limit: "لا يمكن أرشفة هذا المجلد بأمان. الحد: 500 عنصر، 3 GiB؛ تُرفض الأسماء غير المدعومة."
-  folder_archive_cancelled: "تم إلغاء تنزيل المجلد أو تغيّر السياق."
-  folder_archive_failed: "تعذر إكمال ملف ZIP. لم يُحفظ الأرشيف."
-  folder_archive_timeout: "انتهت المهلة الزمنية لتنزيل ZIP."
+  folder_archive_busy: "يتم حاليًا تنزيل مجلد آخر."
+  folder_archive_unsupported: "لا يمكن تنزيل هذا المجلد هنا. افتحه في SharePoint لتنزيله."
+  folder_archive_limit: "هذا المجلد كبير جدًا بالنسبة إلى ملف ZIP (500 عنصر و3 GB كحد أقصى) أو يحتوي على أسماء غير مدعومة."
+  folder_archive_cancelled: "تم إلغاء تنزيل المجلد."
+  folder_archive_failed: "تعذر تنزيل المجلد. لم يُحفظ أي ملف ZIP."
+  folder_archive_timeout: "استغرق تنزيل المجلد وقتًا طويلاً جدًا. لم يُحفظ أي ملف ZIP."
   bulk_delete_body: "سيتم نقل الملفات المحددة إلى سلة المحذوفات. تتوقف العملية عند أول خطأ."
   bulk_delete_result: "تم حذف %{count} من أصل %{total} ملفًا محددًا."
   bulk_delete_cancelled: "تم الإيقاف قبل إرسال طلب حذف آخر."

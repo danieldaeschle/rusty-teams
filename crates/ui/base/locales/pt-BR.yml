@@ -1678,6 +1678,7 @@ auth:
     reconnecting: Reconectando...
     offline: Algo deu errado ao conectar ao Teams. Reconecte para continuar a conversa.
     sign_in: Login necessário. Entre no Teams na janela do navegador que foi aberta.
+    sign_in_again: "Sua organização pede que você entre novamente. Até lá, chamadas, calendário e mensagens antigas podem não carregar."
     back_to_org: "Voltar para %{name}"
     personal_account_unsupported: "Você entrou com uma conta pessoal da Microsoft. O app está procurando a sessão do Teams Free dessa conta. Você também pode entrar com uma conta corporativa ou de estudante."
     live_unavailable: Atualizações em tempo real indisponíveis
@@ -2889,6 +2890,7 @@ attachments:
   sent_as_file: "%{size}, enviado como arquivo"
   share_failed: "Falha ao compartilhar."
   too_large: "%{name} tem mais de %{size} MB."
+  personal_upload_unsupported: "Ainda não disponível para contas pessoais do Teams Free."
   upload_failed: "Falha no carregamento."
   uploading: "Carregando %{percent} %"
 card:

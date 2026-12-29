@@ -377,4 +377,5 @@ pub struct Presence {
     pub user_id: String,
     pub availability: String,
     pub activity: Option<String>,
+    pub out_of_office: bool,
 }

@@ -1306,7 +1306,17 @@ impl<R: Remote> SyncEngine<R> {
             .messages_by_id(conversation_id, &[message_id.to_owned()])?
             .remove(message_id)
         {
-            let preserved = crate::stored::edit_preserved(&record);
+            let mut preserved = crate::stored::edit_preserved(&record);
+            // A channel post with a team or tag mention is edited through Graph, which knows its
+            // own links. Teams' chat service does not, so a picture read through Graph goes back
+            // as the Teams image behind its link.
+            let via_graph = matches!(target, MessageTarget::Channel { .. })
+                && mention_entries(&mentions).is_none();
+            if !via_graph {
+                for media in &mut preserved.media {
+                    media.html = crate::chat_send::graph_picture_as_ams(&media.html);
+                }
+            }
             html = format!("{}{}", preserved.quote_html, preserved.with_media(&html));
             extras.files = preserved.files;
             extras.kept = preserved.kept;
@@ -1352,6 +1362,22 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         self.write_soft_delete(conversation_id, message_id).await?;
         let _ = self.refresh_message(conversation_id, message_id).await;
+        // Teams can still serve the message right after the delete: it is gone all the same.
+        if let Some(record) = self
+            .store
+            .messages_by_id(conversation_id, &[message_id.to_owned()])?
+            .remove(message_id)
+            && !record.deleted
+        {
+            let deleted = MessageRecord {
+                deleted: true,
+                body_html: String::new(),
+                shared_in_main: false,
+                ..record
+            };
+            let delta = self.ingest(conversation_id, vec![deleted])?;
+            self.announce(conversation_id, !delta.is_empty());
+        }
         Ok(())
     }
 

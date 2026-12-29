@@ -1678,6 +1678,7 @@ auth:
     reconnecting: 重新連線中...
     offline: 連線至 Teams 時發生錯誤，請重新連線以繼續對話。
     sign_in: 需要登入。請在開啟的瀏覽器視窗中登入 Teams。
+    sign_in_again: "您的組織要求您重新登入。在此之前，通話、行事曆和較舊的訊息可能無法載入。"
     back_to_org: "返回 %{name}"
     personal_account_unsupported: "您使用的是個人 Microsoft 帳戶。應用程式正在尋找其 Teams Free 工作階段。您也可以使用工作或學校帳戶登入。"
     live_unavailable: 無法使用即時更新
@@ -2889,6 +2890,7 @@ attachments:
   sent_as_file: "%{size}，以檔案形式傳送"
   share_failed: "分享失敗。"
   too_large: "%{name} 超過 %{size} MB。"
+  personal_upload_unsupported: "個人 Teams Free 帳戶暫不支援此功能。"
   upload_failed: "上傳失敗。"
   uploading: "正在上傳 %{percent} %"
 card:
@@ -3222,12 +3224,12 @@ shared_tab:
   color_light_pink: "淺粉紅色"
   folder_archive_download: "下載資料夾 (ZIP)"
   folder_archive_destination: "選擇 ZIP 儲存資料夾（%{count} 個檔案，%{size}）"
-  folder_archive_busy: "正在準備或下載另一個資料夾封存檔。"
-  folder_archive_unsupported: "此組織不支援資料夾下載。請在 SharePoint 中開啟資料夾並下載。"
-  folder_archive_limit: "無法安全封存此資料夾。限制：500 個項目、3 GiB；不支援的名稱將被拒絕。"
-  folder_archive_cancelled: "資料夾下載已取消或內容已變更。"
-  folder_archive_failed: "無法完成資料夾 ZIP，未儲存封存檔。"
-  folder_archive_timeout: "ZIP 下載逾時。"
+  folder_archive_busy: "正在下載另一個資料夾。"
+  folder_archive_unsupported: "無法在此處下載此資料夾。請在 SharePoint 中開啟並下載。"
+  folder_archive_limit: "此資料夾對 ZIP 檔案而言太大 (最多 500 個項目和 3 GB)，或包含不支援的名稱。"
+  folder_archive_cancelled: "資料夾下載已取消。"
+  folder_archive_failed: "無法下載資料夾。未儲存任何 ZIP 檔案。"
+  folder_archive_timeout: "資料夾下載時間過長。未儲存任何 ZIP 檔案。"
   bulk_delete_body: "選取的檔案將移至資源回收筒。遇到第一個錯誤時停止批次作業。"
   bulk_delete_result: "已刪除 %{total} 個選取檔案中的 %{count} 個。"
   bulk_delete_cancelled: "已在送出下一項刪除要求之前停止。"

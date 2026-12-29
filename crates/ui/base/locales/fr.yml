@@ -1678,6 +1678,7 @@ auth:
     reconnecting: Reconnexion…
     offline: Un problème est survenu lors de la connexion à Teams. Reconnectez-vous pour continuer.
     sign_in: "Connexion requise. Connectez-vous à Teams dans la fenêtre de navigateur qui s'est ouverte."
+    sign_in_again: "Votre organisation vous demande de vous reconnecter. D'ici là, les appels, le calendrier et les anciens messages peuvent ne pas se charger."
     back_to_org: "Retour à %{name}"
     personal_account_unsupported: "Vous vous êtes connecté avec un compte Microsoft personnel. L'application recherche sa session Teams Free. Vous pouvez aussi vous connecter avec un compte professionnel ou scolaire."
     live_unavailable: Mises à jour en direct indisponibles
@@ -2889,6 +2890,7 @@ attachments:
   sent_as_file: "%{size}, envoyé en tant que fichier"
   share_failed: "Échec du partage."
   too_large: "%{name} dépasse %{size} Mo."
+  personal_upload_unsupported: "Pas encore disponible pour les comptes personnels Teams Free."
   upload_failed: "Échec de l'importation."
   uploading: "Importation %{percent} %"
 card:
@@ -3222,12 +3224,12 @@ shared_tab:
   color_light_pink: "Rose clair"
   folder_archive_download: "Télécharger le dossier (ZIP)"
   folder_archive_destination: "Choisir un dossier pour le ZIP (%{count} fichiers, %{size})"
-  folder_archive_busy: "Une archive de dossier est déjà en préparation ou en téléchargement."
-  folder_archive_unsupported: "Le téléchargement des dossiers est indisponible dans cette organisation. Ouvrez le dossier dans SharePoint pour le télécharger."
-  folder_archive_limit: "Ce dossier ne peut pas être archivé en toute sécurité. Limite : 500 éléments, 3 Gio ; les noms non pris en charge sont refusés."
-  folder_archive_cancelled: "Téléchargement du dossier annulé ou contexte modifié."
-  folder_archive_failed: "Impossible de terminer le ZIP du dossier. Aucune archive n'a été publiée."
-  folder_archive_timeout: "Le délai de téléchargement du ZIP a été dépassé."
+  folder_archive_busy: "Un autre dossier est en cours de téléchargement."
+  folder_archive_unsupported: "Ce dossier ne peut pas être téléchargé ici. Ouvrez-le dans SharePoint pour le télécharger."
+  folder_archive_limit: "Ce dossier est trop volumineux pour un fichier ZIP (500 éléments et 3 Go au maximum) ou contient des noms non pris en charge."
+  folder_archive_cancelled: "Le téléchargement du dossier a été annulé."
+  folder_archive_failed: "Impossible de télécharger le dossier. Aucun fichier ZIP n'a été enregistré."
+  folder_archive_timeout: "Le téléchargement du dossier a pris trop de temps. Aucun fichier ZIP n'a été enregistré."
   bulk_delete_body: "Les fichiers sélectionnés seront placés dans la corbeille. La suppression s’arrête à la première erreur."
   bulk_delete_result: "%{count} fichiers supprimés sur %{total} sélectionnés."
   bulk_delete_cancelled: "Arrêt avant l’envoi d’une nouvelle demande de suppression."

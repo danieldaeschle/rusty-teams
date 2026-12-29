@@ -1472,6 +1472,7 @@ auth:
     reconnecting: 再接続しています...
     offline: Teams への接続中に問題が発生しました。会話を続けるには再接続してください。
     sign_in: サインインが必要です。開いたブラウザー ウィンドウで Teams にサインインしてください。
+    sign_in_again: "組織により再サインインが求められています。サインインするまで、通話、予定表、以前のメッセージが読み込まれないことがあります。"
     back_to_org: "%{name} に戻る"
     personal_account_unsupported: "個人用 Microsoft アカウントでサインインしました。アプリは Teams Free のセッションを探しています。職場または学校のアカウントでサインインすることもできます。"
     live_unavailable: ライブ更新は利用できません
@@ -2544,6 +2545,7 @@ attachments:
   sent_as_file: "%{size}、ファイルとして送信"
   share_failed: "共有に失敗しました。"
   too_large: "%{name} は %{size} MB を超えています。"
+  personal_upload_unsupported: "個人用 Teams Free アカウントではまだ利用できません。"
   upload_failed: "アップロードに失敗しました。"
   uploading: "アップロード中 %{percent} %"
 card:
@@ -2845,12 +2847,12 @@ shared_tab:
   color_light_pink: "薄いピンク"
   folder_archive_download: "フォルダーをダウンロード (ZIP)"
   folder_archive_destination: "ZIP の保存先を選択 (%{count} ファイル、%{size})"
-  folder_archive_busy: "フォルダーのアーカイブを準備中またはダウンロード中です。"
-  folder_archive_unsupported: "この組織ではフォルダーのダウンロードを利用できません。SharePoint でフォルダーを開いてダウンロードしてください。"
-  folder_archive_limit: "このフォルダーを安全にアーカイブできません。上限は 500 項目、3 GiB です。未対応の名前は拒否されます。"
-  folder_archive_cancelled: "フォルダーのダウンロードがキャンセルされたか、コンテキストが変更されました。"
-  folder_archive_failed: "ZIP を完成できませんでした。アーカイブは保存されていません。"
-  folder_archive_timeout: "ZIP のダウンロードがタイムアウトしました。"
+  folder_archive_busy: "別のフォルダーをダウンロードしています。"
+  folder_archive_unsupported: "このフォルダーはここではダウンロードできません。SharePoint で開いてダウンロードしてください。"
+  folder_archive_limit: "このフォルダーは ZIP ファイルには大きすぎるか (最大 500 項目、3 GB)、サポートされていない名前が含まれています。"
+  folder_archive_cancelled: "フォルダーのダウンロードがキャンセルされました。"
+  folder_archive_failed: "フォルダーをダウンロードできませんでした。ZIP ファイルは保存されていません。"
+  folder_archive_timeout: "フォルダーのダウンロードに時間がかかりすぎました。ZIP ファイルは保存されていません。"
   bulk_delete_body: "選択したファイルはごみ箱に移動されます。最初のエラーで処理を停止します。"
   bulk_delete_result: "選択した %{total} 件のファイルのうち %{count} 件を削除しました。"
   bulk_delete_cancelled: "次の削除要求を送信する前に停止しました。"

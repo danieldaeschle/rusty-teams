@@ -63,6 +63,8 @@ impl ConversationView {
             return;
         }
         self.deleting_messages.insert(message_id.to_owned());
+        let personal = engine.is_none();
+        let deleted_record = record.clone();
         let (conversation_id, message_id) = (record.conversation_id, record.message_id);
         let (failed_conversation, failed_message) = (conversation_id.clone(), message_id.clone());
         let app = self.app.downgrade();
@@ -112,6 +114,10 @@ impl ConversationView {
             this.update(cx, |this, cx| {
                 this.deleting_messages.remove(&failed_message);
                 let Some(error) = error else {
+                    // The engine marks it; without one nothing else does until the next sync.
+                    if personal {
+                        this.store_deleted(deleted_record, true, cx);
+                    }
                     return;
                 };
                 this.show_notice(

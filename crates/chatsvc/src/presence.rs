@@ -21,6 +21,7 @@ const PINNED_NOTE_SUFFIX: &str = "<pinnednote></pinnednote>";
 const NEVER_EXPIRES: &str = "9999-12-31T23:59:59.999Z";
 const NEVER_YEAR: i32 = 9999;
 pub(super) const OFFLINE_ACTIVITY: &str = "OffWork";
+pub(super) const OUT_OF_OFFICE_ACTIVITY: &str = "OutOfOffice";
 const WEB_USER_AGENT: &str = "Teams-V2-Web";
 pub(crate) const ENDPOINT_ID_HEADER: &str = "x-ms-endpoint-id";
 

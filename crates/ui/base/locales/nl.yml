@@ -848,6 +848,7 @@ auth:
     reconnecting: Opnieuw verbinden...
     offline: Er is iets misgegaan bij het verbinden met Teams. Verbind opnieuw om het gesprek voort te zetten.
     sign_in: Aanmelden is vereist. Meld je aan bij Teams in het browservenster dat is geopend.
+    sign_in_again: "Je organisatie vraagt je om opnieuw aan te melden. Tot die tijd worden gesprekken, je agenda en oudere berichten mogelijk niet geladen."
     back_to_org: "Terug naar %{name}"
     personal_account_unsupported: "Je bent aangemeld met een persoonlijk Microsoft-account. De app zoekt de bijbehorende Teams Free-sessie. Je kunt je ook aanmelden met een werk- of schoolaccount."
     live_unavailable: Live-updates niet beschikbaar
@@ -1065,12 +1066,12 @@ shared_tab:
   color_light_pink: "Lichtroze"
   folder_archive_download: "Map downloaden (ZIP)"
   folder_archive_destination: "Kies een map voor de ZIP (%{count} bestanden, %{size})"
-  folder_archive_busy: "Er wordt al een maparchief voorbereid of gedownload."
-  folder_archive_unsupported: "Mapdownloads zijn niet beschikbaar in deze organisatie. Open de map in SharePoint om deze te downloaden."
-  folder_archive_limit: "Deze map kan niet veilig worden gearchiveerd. Limiet: 500 items, 3 GiB; niet-ondersteunde namen worden geweigerd."
-  folder_archive_cancelled: "Mapdownload geannuleerd of context gewijzigd."
-  folder_archive_failed: "Het map-ZIP-bestand kon niet worden voltooid. Geen archief gepubliceerd."
-  folder_archive_timeout: "De tijdslimiet voor het map-ZIP-bestand is overschreden."
+  folder_archive_busy: "Er wordt al een andere map gedownload."
+  folder_archive_unsupported: "Deze map kan hier niet worden gedownload. Open de map in SharePoint om deze te downloaden."
+  folder_archive_limit: "Deze map is te groot voor een ZIP-bestand (maximaal 500 items en 3 GB) of bevat namen die niet worden ondersteund."
+  folder_archive_cancelled: "Het downloaden van de map is geannuleerd."
+  folder_archive_failed: "De map kan niet worden gedownload. Er is geen ZIP-bestand opgeslagen."
+  folder_archive_timeout: "Het downloaden van de map duurde te lang. Er is geen ZIP-bestand opgeslagen."
   bulk_delete_body: "De geselecteerde bestanden worden naar de prullenbak verplaatst. De bewerking stopt bij de eerste fout."
   bulk_delete_result: "%{count} van %{total} geselecteerde bestanden verwijderd."
   bulk_delete_cancelled: "Gestopt voordat een volgende verwijderaanvraag is verzonden."

@@ -203,21 +203,19 @@ pub fn parse_presences(body: &Value) -> Vec<UserPresence> {
         .filter_map(|entry| {
             let mri = entry.get("mri")?.as_str()?;
             let presence = entry.get("presence")?;
+            let activity = presence
+                .get("activity")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             Some(UserPresence {
                 user_id: bare_id(mri).to_owned(),
                 availability: presence.get("availability")?.as_str()?.to_owned(),
-                activity: if presence
+                out_of_office: presence
                     .pointer("/calendarData/isOutOfOffice")
                     .and_then(Value::as_bool)
                     .unwrap_or(false)
-                {
-                    Some(OUT_OF_OFFICE.to_owned())
-                } else {
-                    presence
-                        .get("activity")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                },
+                    || activity.as_deref() == Some(OUT_OF_OFFICE),
+                activity,
                 last_active_at: non_empty_str(presence, "lastActiveTime"),
                 device_type: non_empty_str(presence, "deviceType"),
             })
@@ -354,16 +352,17 @@ mod tests {
     }
 
     #[test]
-    fn out_of_office_calendar_data_wins_over_activity() {
+    fn out_of_office_calendar_data_is_kept_beside_the_activity() {
         let parsed = parse_presences(&json!([{
             "mri": "8:live:example",
             "presence": {
-                "availability": "Offline",
-                "activity": "OffWork",
+                "availability": "Busy",
+                "activity": "InACall",
                 "calendarData": {"isOutOfOffice": true}
             }
         }]));
-        assert_eq!(parsed[0].activity.as_deref(), Some("OutOfOffice"));
+        assert!(parsed[0].out_of_office);
+        assert_eq!(parsed[0].activity.as_deref(), Some("InACall"));
     }
 
     #[test]

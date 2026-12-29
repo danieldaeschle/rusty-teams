@@ -860,6 +860,7 @@ auth:
     reconnecting: Reconectando...
     offline: Algo ha ido mal al conectar con Teams. Vuelve a conectar para seguir la conversación.
     sign_in: Hace falta iniciar sesión. Inicia sesión en Teams en la ventana del navegador que se ha abierto.
+    sign_in_again: "Tu organización te pide que inicies sesión de nuevo. Hasta entonces, es posible que no se carguen las llamadas, el calendario ni los mensajes anteriores."
     back_to_org: "Volver a %{name}"
     personal_account_unsupported: "Has iniciado sesión con una cuenta personal de Microsoft. La aplicación está buscando su sesión de Teams Free. También puedes iniciar sesión con una cuenta profesional o educativa."
     live_unavailable: Actualizaciones en directo no disponibles
@@ -1076,12 +1077,12 @@ shared_tab:
   color_light_pink: "Rosa claro"
   folder_archive_download: "Descargar carpeta (ZIP)"
   folder_archive_destination: "Elegir carpeta para el ZIP (%{count} archivos, %{size})"
-  folder_archive_busy: "Ya se está preparando o descargando un archivo de carpeta."
-  folder_archive_unsupported: "La descarga de carpetas no está disponible en esta organización. Abra la carpeta en SharePoint para descargarla."
-  folder_archive_limit: "No se puede archivar esta carpeta de forma segura. Límite: 500 elementos, 3 GiB; se rechazan nombres no compatibles."
-  folder_archive_cancelled: "Descarga de carpeta cancelada o contexto modificado."
-  folder_archive_failed: "No se pudo completar el ZIP. No se publicó ningún archivo."
-  folder_archive_timeout: "Se agotó el tiempo de descarga del ZIP."
+  folder_archive_busy: "Ya se está descargando otra carpeta."
+  folder_archive_unsupported: "Esta carpeta no se puede descargar aquí. Ábrala en SharePoint para descargarla."
+  folder_archive_limit: "Esta carpeta es demasiado grande para un archivo ZIP (como máximo 500 elementos y 3 GB) o contiene nombres no compatibles."
+  folder_archive_cancelled: "Se canceló la descarga de la carpeta."
+  folder_archive_failed: "No se pudo descargar la carpeta. No se guardó ningún archivo ZIP."
+  folder_archive_timeout: "La descarga de la carpeta tardó demasiado. No se guardó ningún archivo ZIP."
   bulk_delete_body: "Los archivos seleccionados se moverán a la papelera. La operación se detiene ante el primer error."
   bulk_delete_result: "Se eliminaron %{count} de %{total} archivos seleccionados."
   bulk_delete_cancelled: "Se detuvo antes de enviar otra solicitud de eliminación."

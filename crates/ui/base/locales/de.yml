@@ -1678,6 +1678,7 @@ auth:
     reconnecting: Verbindung wird wiederhergestellt...
     offline: "Beim Verbinden mit Teams ist etwas schiefgelaufen. Stelle die Verbindung wieder her, um weiterzuschreiben."
     sign_in: Anmeldung nötig. Melden Sie sich in dem geöffneten Browserfenster bei Teams an.
+    sign_in_again: "Ihre Organisation verlangt eine neue Anmeldung. Bis dahin laden Anrufe, Kalender und ältere Nachrichten eventuell nicht."
     back_to_org: "Zurück zu %{name}"
     personal_account_unsupported: "Sie haben sich mit einem persönlichen Microsoft-Konto angemeldet. Die App sucht dessen Teams-Free-Sitzung. Sie können sich auch mit einem Arbeits- oder Schulkonto anmelden."
     live_unavailable: Live-Updates nicht verfügbar
@@ -2889,6 +2890,7 @@ attachments:
   sent_as_file: "%{size}, als Datei gesendet"
   share_failed: "Teilen fehlgeschlagen."
   too_large: "%{name} ist grösser als %{size} MB."
+  personal_upload_unsupported: "Für persönliche Teams Free-Konten noch nicht verfügbar."
   upload_failed: "Hochladen fehlgeschlagen."
   uploading: "Hochladen %{percent} %"
 card:
@@ -2922,13 +2924,13 @@ channel_dialog:
   threads_detail: "Unten schreiben und Antworten im Seitenbereich öffnen."
   layout_private: "Dies ist ein privater Kanal. In Rusty Teams lässt sich das Layout nur für Standardkanäle ändern."
   layout_read_only: "Im Lesemodus ist das Layout gesperrt."
-  layout_offline: "Verbinde dich erneut mit Teams, um das Layout zu ändern."
-  layout_partial: "Details gespeichert. Layout nicht bestätigt. Aktualisiere den Kanal vor dem nächsten Versuch."
+  layout_offline: "Verbinden Sie sich erneut mit Teams, um das Layout zu ändern."
+  layout_partial: "Details gespeichert. Layout nicht bestätigt. Aktualisieren Sie den Kanal vor dem nächsten Versuch."
   layout_saving: "Kanallayout wird gespeichert…"
   layout_loading: "Kanallayout wird in Teams geprüft…"
-  layout_unavailable: "Team, Standardkanaltyp oder Bearbeitungsrechte konnten nicht bestätigt werden. Prüfe den Kanal in Teams und versuche es erneut."
+  layout_unavailable: "Team, Standardkanaltyp oder Bearbeitungsrechte konnten nicht bestätigt werden. Prüfen Sie den Kanal in Teams und versuchen Sie es erneut."
   layout_shared: "Dies ändert das Layout für alle im Kanal."
-  layout_failed: "Teams konnte die Änderung nicht bestätigen. Aktualisiere den Kanal."
+  layout_failed: "Teams konnte die Änderung des Layouts nicht bestätigen. Aktualisieren Sie den Kanal, bevor Sie es erneut versuchen."
   channel_name: "Kanalname"
   choose_type: "Kanaltyp wählen"
   create_title: "Kanal für das Team «%{team}» erstellen"

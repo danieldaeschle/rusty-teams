@@ -5,6 +5,7 @@ mod events;
 mod extensions;
 mod forget_sign_in;
 mod http;
+mod login_ended;
 pub mod msal_key;
 mod native;
 mod page_script;
@@ -31,7 +32,7 @@ pub use app::{
 pub use approval::ApprovalTransport;
 pub use error::{Error, Result, text_asks_for_sign_in, text_network_failed, text_sign_in_pending};
 pub use events::{CallReason, TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
-pub use forget_sign_in::{AfterForget, forget_sign_in_script};
+pub use forget_sign_in::{AfterForget, forget_sign_in_script, sign_in_again_script};
 pub use native::ensure_crypto_provider;
 pub use page_script::token_acquirer_script;
 pub use personal_account::{
