@@ -21,8 +21,7 @@ A release-tagged build looks for a newer GitHub tag when Settings > General > Up
 
 - Windows downloads quietly and restarts when the app is idle and not in a call. The Windows deploy still swaps the binary from `update\`.
 - Linux installed under `~/.local` asks first, downloads the platform asset, checks size, header, and the SHA-256 digest GitHub reports, then restarts only when the user asks.
-- macOS, Linux deb/rpm/AppImage, and a binary that is not the `~/.local` install open the release page. Nothing is downloaded.
-- Flatpak (`FLATPAK_ID`) does not check and hides the settings row.
+- macOS, Linux deb/rpm/AppImage, single-file Flatpak (`FLATPAK_ID`, which has no repository URL for `flatpak update`), and any binary that is not the `~/.local` install open the release page. Nothing is downloaded.
 - A build without a release tag does not check.
 
 Not now holds for this run. Check now runs the same path on demand.
