@@ -10,6 +10,7 @@ use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::{collect, mount};
 
 const CUSTOMERS: &str = "demo-folder-customers";
+const PLATFORM_CHANNEL: &str = "demo-channel-1-1";
 const HIDDEN_TEAMS: &str = "Hidden teams";
 const HIDDEN_TEAM: &str = "Archive 2025";
 const HIDDEN_TEAM_CHANNEL: &str = "demo-channel-4-1";
@@ -208,6 +209,28 @@ fn a_row_that_is_held_open_does_not_offer_to_close(cx: &mut TestAppContext) {
         state.select(Selection::Channel(HIDDEN_TEAM_CHANNEL.into()), cx)
     });
     assert!(!closes(&mut visual, HIDDEN_TEAMS));
+}
+
+#[gpui_kit::test]
+fn a_team_that_an_opened_channel_shows_again_can_be_closed_before_the_next_frame(
+    cx: &mut TestAppContext,
+) {
+    use AccessibleAction::{Click, Collapse};
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+    visual.update(|window, cx| {
+        window.request_a11y_action_for_test("Platform", Click, cx);
+        app.update(cx, |state, cx| {
+            state.select(Selection::Channel(PLATFORM_CHANNEL.into()), cx)
+        });
+        // After the list has opened the team again, but before it is drawn.
+        window.defer(cx, |window, cx| {
+            window.request_a11y_action_for_test("Platform", Collapse, cx)
+        });
+    });
+    collect(&mut visual, None);
+    let team = node(&mut visual, "TreeItem", "Platform");
+    assert_eq!(team["expanded"], false, "{team}");
 }
 
 #[gpui_kit::test]

@@ -10,6 +10,7 @@ use super::attachments::file_subtitle;
 use super::call_notice::expiry_words;
 use super::message_row::policy_texts;
 use super::translation_line::translation_words;
+use crate::card_state::{CardScope, CardState};
 use crate::data::Directory;
 use crate::i18n::{tr, tr_with};
 use crate::reaction_model::chip_tooltip;
@@ -34,6 +35,7 @@ pub(super) fn message_label(
     author: &str,
     time: String,
     marks: SpokenMarks,
+    cards: &CardState,
     directory: &Directory,
 ) -> String {
     let new_post = when(marks.new_post, "message_row.new");
@@ -43,7 +45,7 @@ pub(super) fn message_label(
     }
     joined([
         start,
-        content(row, directory),
+        content(row, cards, directory),
         reactions(row),
         state(row),
         marks_words(marks),
@@ -82,7 +84,7 @@ fn separators(row: &MessageRow) -> String {
     ])
 }
 
-fn content(row: &MessageRow, directory: &Directory) -> String {
+fn content(row: &MessageRow, cards: &CardState, directory: &Directory) -> String {
     if let Some(call) = &row.call {
         return joined([call.title.clone(), call.detail.clone()]);
     }
@@ -96,7 +98,7 @@ fn content(row: &MessageRow, directory: &Directory) -> String {
         (row.banner.as_ref()).map_or_else(String::new, |banner| banner.title.clone()),
         row.subject.clone().unwrap_or_default(),
         blocks_words(&row.blocks),
-        attachments(row, directory),
+        attachments(row, cards, directory),
     ])
 }
 
@@ -190,10 +192,11 @@ fn lines(lines: impl Iterator<Item = String>, between: &str) -> String {
     lines.join(between)
 }
 
-fn attachments(row: &MessageRow, directory: &Directory) -> String {
+fn attachments(row: &MessageRow, card_state: &CardState, directory: &Directory) -> String {
     let local_images = row.local_images.iter().map(|_| tr("state.notify.image"));
-    let cards = row.adaptive_cards.iter().map(|card| {
-        let words = card.plain_text();
+    let cards = row.adaptive_cards.iter().enumerate().map(|(index, card)| {
+        let scope = CardScope::message(&row.conversation_id, &row.key, index);
+        let words = card_state.shown_text(card, &scope);
         words.unwrap_or_else(|| tr("sidebar.preview.card"))
     });
     let link = (row.link_preview.as_ref())
@@ -320,6 +323,7 @@ mod tests {
             "Mara",
             "9:00 AM".to_owned(),
             SpokenMarks::default(),
+            &CardState::default(),
             &Directory::default(),
         )
     }
@@ -492,6 +496,7 @@ mod tests {
                 "Mara",
                 "9:00 AM".to_owned(),
                 marks,
+                &CardState::default(),
                 &Directory::default()
             ),
             "Today, New, Mara, 9:00 AM, Urgent, Forwarded, Release, Ship it, Plan.pdf, PDF document, \

@@ -29,6 +29,7 @@ use super::toolbar_placement::{
 use super::translation_line::translation_line;
 use super::widgets::{icon, symbol};
 use crate::agents::run_chip;
+use crate::app_state::AppHandle;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::rows::{Delivery, MessageRow, PostRow};
@@ -312,8 +313,10 @@ fn message_block(
         new_post: actions.new_post,
         reminder: reminder.as_ref().map(ToString::to_string),
     };
-    let spoken = (actions.read_aloud)
-        .then(|| message_label(row, &author, row.time.clone(), marks, directory));
+    let spoken = (actions.read_aloud).then(|| {
+        let cards = &cx.global::<AppHandle>().0.read(cx).cards;
+        message_label(row, &author, row.time.clone(), marks, cards, directory)
+    });
     let RowActions {
         delivery,
         reply,

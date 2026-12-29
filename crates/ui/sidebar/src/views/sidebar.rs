@@ -1410,6 +1410,7 @@ impl SidebarView {
             .when(live, |header| header.child(live_camera()))
             .on_toggle(
                 Fold::new(!section.collapsed).fixed(is_pending_folder(&section.id)),
+                section_open(&self.state, &section.id),
                 cx.listener(move |this, _, _, cx| {
                     let id = toggle_id.clone();
                     this.state
@@ -1464,6 +1465,7 @@ impl SidebarView {
         );
         let header = header.tree_row(SECTION_LEVEL, label).on_toggle(
             Fold::new(!collapsed),
+            section_open(&self.state, QUICK_VIEWS_SECTION_ID),
             cx.listener(|this, _, _, cx| {
                 this.state.update(cx, |state, cx| {
                     state.toggle_collapsed(QUICK_VIEWS_SECTION_ID, cx)
@@ -2340,9 +2342,13 @@ impl SidebarView {
             .tree_row(SECTION_LEVEL, label)
             .children(badge.map(mention_badge))
             .when(live, |header| header.child(live_camera()))
-            .on_toggle(Fold::new(!collapsed), move |_, _, cx| {
-                state.update(cx, |state, cx| state.toggle_collapsed(TEAMS_SECTION_ID, cx))
-            })
+            .on_toggle(
+                Fold::new(!collapsed),
+                section_open(&self.state, TEAMS_SECTION_ID),
+                move |_, _, cx| {
+                    state.update(cx, |state, cx| state.toggle_collapsed(TEAMS_SECTION_ID, cx))
+                },
+            )
     }
 
     fn plain_header(&self, label: String, live: bool) -> impl IntoElement {
@@ -2404,6 +2410,9 @@ impl SidebarView {
             let label = group_label(&entry.team.name, expanded, unread, badge, live);
             let toggle_id = team_id.clone();
             let toggle_view = view.clone();
+            let (open_view, open_id) = (view.clone(), team_id.clone());
+            let is_open =
+                move |cx: &App| team_expanded(&open_id, &open_view.read(cx).collapsed_teams);
             let (team_menu_state, team_menu_id) = (self.state.clone(), team_id.clone());
             let team_menu_flags = TeamMenuState {
                 hidden: entry.hidden,
@@ -2460,7 +2469,7 @@ impl SidebarView {
                 )
                 .children(badge.map(mention_badge))
                 .when(live, |row| row.child(live_camera()))
-                .on_toggle(fold, move |_, _, cx| {
+                .on_toggle(fold, is_open, move |_, _, cx| {
                     toggle_view.update(cx, |this, cx| {
                         if !this.collapsed_teams.remove(&toggle_id) {
                             this.collapsed_teams.insert(toggle_id.clone());
@@ -2582,6 +2591,7 @@ impl SidebarView {
         label: String,
         fold: Fold,
         indent: f32,
+        is_open: impl Fn(&App) -> bool + 'static,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
         let open = fold.is_open();
@@ -2614,7 +2624,7 @@ impl SidebarView {
                     .text_color(theme::text_muted())
                     .child(label),
             )
-            .on_toggle(fold, on_click)
+            .on_toggle(fold, is_open, on_click)
     }
 
     fn team_channel_row(
@@ -2890,12 +2900,13 @@ impl SidebarView {
                 let holds_selection = hidden_teams.iter().any(|entry| team_holds(entry, selected));
                 let fold = Fold::held_open(self.hidden_teams_open, holds_selection);
                 band.place_with(REVEAL_ROW_HEIGHT, || {
-                    let toggle_view = view.clone();
+                    let (open_view, toggle_view) = (view.clone(), view.clone());
                     self.reveal_row(
                         "hidden-teams".into(),
                         format!("{} ({})", tr("sidebar.hidden_teams"), hidden_teams.len()),
                         fold,
                         10.,
+                        move |cx| open_view.read(cx).hidden_teams_open,
                         move |_, _, cx| {
                             toggle_view.update(cx, |this, cx| {
                                 this.hidden_teams_open = !this.hidden_teams_open;
@@ -3083,6 +3094,11 @@ fn team_menu(
 /// A hidden team with a mention is listed a second time above, so its rows need ids of their own.
 fn id_prefix(hoisted: bool) -> &'static str {
     if hoisted { "hoisted-" } else { "" }
+}
+
+fn section_open(state: &Entity<AppState>, id: &str) -> impl Fn(&App) -> bool + 'static {
+    let (state, id) = (state.clone(), id.to_owned());
+    move |cx| !state.read(cx).collapsed.contains(&id)
 }
 
 fn team_expanded(team_id: &str, collapsed_teams: &HashSet<String>) -> bool {

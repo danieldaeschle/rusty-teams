@@ -30,7 +30,7 @@ use super::translation_line::{TranslationActions, translation_line};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, run_chip};
 use crate::app_state::AppState;
-use crate::card_state::BotIdentity;
+use crate::card_state::{BotIdentity, CardState};
 use crate::chat_settings_actions::StatusIcons;
 use crate::data::Directory;
 use crate::i18n::tr;
@@ -1231,7 +1231,12 @@ pub(super) fn row_id(key: &str) -> ElementId {
     ElementId::Name(format!("row-{key}").into())
 }
 
-fn spoken_label(row: &MessageRow, actions: &RowActions, directory: &Directory) -> Option<String> {
+fn spoken_label(
+    row: &MessageRow,
+    actions: &RowActions,
+    cards: &CardState,
+    directory: &Directory,
+) -> Option<String> {
     if !actions.read_aloud {
         return None;
     }
@@ -1247,6 +1252,7 @@ fn spoken_label(row: &MessageRow, actions: &RowActions, directory: &Directory) -
         &author,
         time_with_day(row),
         marks,
+        cards,
         directory,
     ))
 }
@@ -1402,7 +1408,7 @@ pub fn render_message_row(
             card
         };
     }
-    let spoken = spoken_label(row, &actions, directory);
+    let spoken = spoken_label(row, &actions, &app.read(cx).cards, directory);
     let RowActions {
         select,
         bot,

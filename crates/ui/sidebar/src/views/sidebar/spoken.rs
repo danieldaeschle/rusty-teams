@@ -1,6 +1,5 @@
 //! What a screen reader hears about the rows of the chat list and the app bar.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
@@ -70,19 +69,14 @@ pub(super) trait SpokenRow: StatefulInteractiveElement + Sized {
     }
 
     /// Like `on_press`, for a row that opens and closes the rows below it.
+    /// `is_open`: several requests can arrive before the next frame, and only some change the row.
     fn on_toggle(
         self,
         fold: Fold,
+        is_open: impl Fn(&App) -> bool + 'static,
         act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let open = Rc::new(Cell::new(fold.is_open()));
-        let is_open = open.clone();
-        let toggle = Rc::new(
-            move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
-                open.set(!open.get());
-                act(event, window, cx);
-            },
-        );
+        let toggle = Rc::new(act);
         let press = toggle.clone();
         let row = self
             .aria_expanded(fold.is_open())
@@ -91,8 +85,7 @@ pub(super) trait SpokenRow: StatefulInteractiveElement + Sized {
             return row;
         };
         row.on_a11y_action(change, move |_, window, cx| {
-            // Several requests can arrive before the next frame, and only some change the row.
-            if is_open.get() == fold.is_open() {
+            if is_open(cx) == fold.is_open() {
                 toggle(&ClickEvent::default(), window, cx)
             }
         })

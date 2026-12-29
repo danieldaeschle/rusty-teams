@@ -1,6 +1,7 @@
 //! What the accessibility tree of the whole shell says about the messages of a chat or channel.
 
 use gpui_kit::{AccessibleAction, Entity, TestAppContext, VisualTestContext, px, size};
+use state::card_state::CardScope;
 use teams_core::CoreEvent;
 
 use super::chat_list_speech_tests::{change, node, nodes, offers, press, tree};
@@ -125,9 +126,9 @@ fn the_posts_of_a_channel_are_read_out(cx: &mut TestAppContext) {
     assert!(replies.len() > 3 && replies.iter().all(|reply| offers(reply, "Click")));
 }
 
-/// Adds a message to the open chat, `day` days ago.
-fn receive(visual: &mut VisualTestContext, app: &Entity<AppState>, day: i64, body: &str) {
-    let record = store::MessageRecord {
+/// A message in the chat with threads, `day` days ago.
+fn sent(day: i64, body: &str) -> store::MessageRecord {
+    store::MessageRecord {
         conversation_id: THREAD_CHAT.to_owned(),
         message_id: format!("spoken-{day}"),
         sender_id: Some(demo::PRIYA_ID.to_owned()),
@@ -139,7 +140,10 @@ fn receive(visual: &mut VisualTestContext, app: &Entity<AppState>, day: i64, bod
         reactions_json: "[]".to_owned(),
         mentions_json: "[]".to_owned(),
         ..Default::default()
-    };
+    }
+}
+
+fn receive(visual: &mut VisualTestContext, app: &Entity<AppState>, record: store::MessageRecord) {
     change(visual, app, |state, cx| {
         state.store.upsert_messages(&[record]).unwrap();
         let changed = CoreEvent::MessagesChanged {
@@ -170,11 +174,38 @@ fn a_message_keeps_its_id_when_others_arrive_above_it(cx: &mut TestAppContext) {
         })
     };
     let picture = r#"<p><img src="https://example.com/ship.png" alt="A ship"></p>"#;
-    receive(&mut visual, &app, 0, picture);
+    receive(&mut visual, &app, sent(0, picture));
     let before = ids(&mut visual);
-    receive(&mut visual, &app, 3, "<p>An older message</p>");
+    receive(&mut visual, &app, sent(3, "<p>An older message</p>"));
     message(&mut visual, "An older message");
     assert_eq!(ids(&mut visual), before);
+}
+
+#[gpui_kit::test]
+fn a_card_is_read_with_what_its_buttons_have_shown(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, Selection::Chat(THREAD_CHAT.into()), 1280.);
+    let card = serde_json::json!({"type": "AdaptiveCard", "body": [
+        {"type": "TextBlock", "text": "Build failed"},
+        {"type": "TextBlock", "id": "details", "isVisible": false, "text": "A file is missing"}
+    ]});
+    let mut record = sent(0, "");
+    record.attachments_json = serde_json::json!([{
+        "content_type": "application/vnd.microsoft.card.adaptive",
+        "content": card.to_string()
+    }])
+    .to_string();
+    let scope = CardScope::message(THREAD_CHAT, &record.message_id, 0);
+    receive(&mut visual, &app, record);
+    let hidden = message(&mut visual, "Build failed");
+    assert!(!hidden.contains("A file is missing"), "{hidden}");
+
+    change(&mut visual, &app, |state, cx| {
+        let details = vec![("details".to_owned(), false, None)];
+        state.toggle_card_elements(&scope, &scope.card_key(), details, cx);
+    });
+    let shown = message(&mut visual, "Build failed");
+    assert!(shown.contains("A file is missing"), "{shown}");
 }
 
 /// Two nodes with one id panic here, and a release build loses the second.
@@ -184,7 +215,7 @@ fn a_picture_that_stands_twice_in_a_message_is_reported_twice(cx: &mut TestAppCo
     let (mut visual, app) = opened(cx, Selection::Chat(THREAD_CHAT.into()), 1280.);
     let picture = r#"<p><img src="https://example.com/ship.png" alt="A ship"></p>"#;
     let body = format!("{picture}<p>and again</p>{picture}");
-    receive(&mut visual, &app, 0, &body);
+    receive(&mut visual, &app, sent(0, &body));
     message(&mut visual, "and again");
     assert_eq!(nodes(&mut visual, "Image", "A ship").len(), 2);
 }

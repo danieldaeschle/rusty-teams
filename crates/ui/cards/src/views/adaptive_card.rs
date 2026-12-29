@@ -126,12 +126,8 @@ impl<'a> CardContext<'a> {
     }
 
     pub(super) fn visible(&self, id: Option<&String>, initial: bool) -> bool {
-        match id {
-            Some(id) => self
-                .state
-                .is_visible(&format!("{}/{id}", self.root_key), initial),
-            None => initial,
-        }
+        let id = id.map(String::as_str);
+        self.state.shows_element(&self.root_key, id, initial)
     }
 }
 
