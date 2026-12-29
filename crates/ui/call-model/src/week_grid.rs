@@ -120,7 +120,14 @@ impl CalendarSpan {
         match self {
             CalendarSpan::Day => start,
             CalendarSpan::WorkWeek | CalendarSpan::Week => {
-                week_start(start + Duration::days(3), layout.first_day)
+                let week = week_start(start, layout.first_day);
+                let shown = start..start + Duration::weeks(1);
+                let kept_days = |week: &NaiveDate| {
+                    let dates = visible_dates(self, *week, layout);
+                    dates.iter().filter(|date| shown.contains(date)).count()
+                };
+                let weeks = [week, week + Duration::weeks(1)];
+                weeks.into_iter().max_by_key(kept_days).unwrap_or(week)
             }
             CalendarSpan::Month => month_grid_start(month_shown(start), layout.first_day),
         }
@@ -767,6 +774,36 @@ mod tests {
                 for day in &days {
                     assert_range_stays(*day, before, after);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_first_day_of_week_keeps_the_shown_work_days() {
+        use Weekday::{Fri, Mon, Sat, Sun, Thu, Tue, Wed};
+        let work_weeks = [
+            vec![Mon, Tue, Wed, Thu, Fri],
+            vec![Sun, Mon, Tue, Wed, Thu],
+            vec![Sat, Sun],
+            vec![Wed],
+        ];
+        let span = CalendarSpan::WorkWeek;
+        for work_days in &work_weeks {
+            let starting = |first_day| WeekLayout {
+                first_day,
+                work_days: work_days.clone(),
+                ..WeekLayout::default()
+            };
+            let layouts = [Mon, Sat, Sun].map(starting);
+            for (before, after) in layouts
+                .iter()
+                .flat_map(|a| layouts.iter().map(move |b| (a, b)))
+            {
+                let shown = visible_dates(span, week_start(nov(10), before.first_day), before);
+                let start = week_start(nov(10), before.first_day);
+                let moved = visible_dates(span, span.realigned(start, after), after);
+                let kept = moved.iter().filter(|date| shown.contains(date)).count();
+                assert!(2 * kept >= shown.len(), "{shown:?} became {moved:?}");
             }
         }
     }
