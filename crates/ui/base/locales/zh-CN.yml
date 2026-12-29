@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "要移除聊天记录吗？"
   unmute: "取消静音"
 chat_pop_out:
+  close_again: "此窗口中的文件、语音消息、编辑或回复尚未发送。再次关闭窗口即可放弃。"
   new_window: "在新窗口中打开"
   new_window_thread: "在新窗口中打开对话"
   not_sent: "请先发送或移除此窗口中的文件、语音消息、编辑或回复。"

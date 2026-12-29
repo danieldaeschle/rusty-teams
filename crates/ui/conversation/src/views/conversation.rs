@@ -345,6 +345,13 @@ impl CallChat {
     }
 }
 
+/// How a window of its own was asked to go.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    Return,
+    Close,
+}
+
 pub struct ConversationView {
     app: Entity<AppState>,
     pinned: bool,
@@ -437,8 +444,8 @@ pub struct ConversationView {
     pin_previews: HashMap<String, pins::PinPreview>,
     pin_fetches: HashSet<String>,
     notice: Option<String>,
-    /// The user wanted to return this window to the main one while it held something unstored.
-    return_refused: Cell<bool>,
+    /// The user wanted this window away while it held something unstored.
+    stays_for: Cell<Option<Leaving>>,
     /// The notice raised by a failed older-messages load, to clear it once a load works.
     older_failed_notice: Option<String>,
     scheduled_failure: Option<scheduled::ScheduledFailure>,
@@ -1080,7 +1087,7 @@ impl ConversationView {
             cx.subscribe_in(&app, window, Self::on_app_event),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
             cx.observe(&composer, |this, _, cx| {
-                if this.return_refused.get() {
+                if this.stays_for.get().is_some() {
                     cx.notify();
                 }
             }),
@@ -1230,7 +1237,7 @@ impl ConversationView {
             pin_previews: HashMap::new(),
             pin_fetches: HashSet::new(),
             notice: None,
-            return_refused: Cell::new(false),
+            stays_for: Cell::new(None),
             older_failed_notice: None,
             scheduled_failure: None,
             scheduled_in_flight: HashSet::new(),

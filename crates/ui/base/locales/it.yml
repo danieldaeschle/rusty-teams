@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "Rimuovere la cronologia della chat?"
   unmute: Riattiva notifiche
 chat_pop_out:
+  close_again: "Il file, il messaggio vocale, la modifica o la risposta in questa finestra non è ancora stato inviato. Chiudila di nuovo per eliminarlo."
   new_window: "Apri in una nuova finestra"
   new_window_thread: "Apri la conversazione in una nuova finestra"
   not_sent: "Prima invia o rimuovi il file, il messaggio vocale, la modifica o la risposta in questa finestra."

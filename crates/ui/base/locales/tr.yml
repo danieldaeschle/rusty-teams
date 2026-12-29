@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: Sohbet geçmişi kaldırılsın mı?
   unmute: Sesi aç
 chat_pop_out:
+  close_again: "Bu penceredeki dosya, sesli mesaj, düzenleme veya yanıt henüz gönderilmedi. Atmak için pencereyi yeniden kapatın."
   new_window: "Yeni pencerede aç"
   new_window_thread: "Konuşmayı yeni pencerede aç"
   not_sent: "Önce bu penceredeki dosyayı, sesli mesajı, düzenlemeyi veya yanıtı gönderin ya da kaldırın."
