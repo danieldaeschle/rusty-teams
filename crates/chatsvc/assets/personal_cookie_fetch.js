@@ -108,6 +108,12 @@ try {
   };
 
   const bearerFor = async (service, identity, forceRefresh = false) => {
+    const renewals = (cache.renewals = cache.renewals || {});
+    const key = identity && identity.home ? service + "|" + identity.home : null;
+    const known = key ? renewals[key] : null;
+    if (!forceRefresh && known && known.token && known.until > Date.now() + 60000) {
+      return known.token;
+    }
     const pattern =
       BEARER_PATTERNS[service] ||
       new RegExp(service.replace(".", "\\.") + "\\.teams\\.microsoft\\.com", "i");
@@ -115,9 +121,6 @@ try {
     if (stored || !BEARER_SCOPES[service] || !identity || identity.ambiguous || !identity.home) {
       return stored;
     }
-    const renewals = (cache.renewals = cache.renewals || {});
-    const key = service + "|" + identity.home;
-    const known = renewals[key];
     if (forceRefresh || !known || (!known.running && known.until <= Date.now() + 60000)) {
       const renewal = { running: true, token: null, until: 0 };
       renewals[key] = renewal;

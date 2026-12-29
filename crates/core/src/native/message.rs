@@ -201,13 +201,16 @@ fn mentions(properties: &Value, texts: &std::collections::HashMap<String, String
     )
 }
 
-fn personal_content_download_url(file: &Value, item_id: &str) -> Option<String> {
+fn with_personal_item_fragment(url: &str, item_id: &str) -> Option<String> {
     let item_id = item_id.trim();
-    if item_id.is_empty() || item_id.contains(['/', '\\', '?', '#']) {
+    if item_id.is_empty() || item_id.contains(['/', '\\', '?', '#', '&']) {
         return None;
     }
-    let base = text(file, &["baseUrl"]).or_else(|| file.pointer("/fileInfo/siteUrl").and_then(Value::as_str))?;
-    let mut parsed = url::Url::parse(base.trim_end_matches('/')).ok()?;
+    let raw_lower = url.to_ascii_lowercase();
+    if raw_lower.contains("%2e") || raw_lower.contains("%2f") || raw_lower.contains("%5c") {
+        return None;
+    }
+    let mut parsed = url::Url::parse(url).ok()?;
     if parsed.scheme() != "https" || parsed.port().is_some() {
         return None;
     }
@@ -217,18 +220,14 @@ fn personal_content_download_url(file: &Value, item_id: &str) -> Option<String> 
     {
         return None;
     }
-    let trimmed_path = parsed.path().trim_end_matches('/').to_owned();
-    let rest = trimmed_path.strip_prefix("/personal/")?;
-    if rest.is_empty() || rest.contains('/') {
+    let rest = parsed.path().strip_prefix("/personal/")?;
+    let drive_id = rest.split('/').next()?;
+    if drive_id.is_empty() || matches!(drive_id, "." | "..") {
         return None;
     }
-    parsed.set_path(&format!("{trimmed_path}/_layouts/15/download.aspx"));
-    parsed
-        .query_pairs_mut()
-        .clear()
-        .append_pair("UniqueId", item_id)
-        .append_pair("Translate", "false")
-        .append_pair("ApiVersion", "2.0");
+    if parsed.fragment().is_none() {
+        parsed.set_fragment(Some(&format!("itemid={item_id}")));
+    }
     Some(parsed.into())
 }
 
@@ -237,13 +236,12 @@ fn file_attachments(properties: &Value) -> Vec<Value> {
         .iter()
         .filter_map(|file| {
             let id = text(file, &["itemid", "id"])?;
-            let url = personal_content_download_url(file, id)
-                .or_else(|| {
-                    file.pointer("/fileInfo/fileUrl")
-                        .and_then(Value::as_str)
-                        .or_else(|| text(file, &["objectUrl"]))
-                        .map(str::to_owned)
-                })?;
+            let raw_url = file
+                .pointer("/fileInfo/fileUrl")
+                .and_then(Value::as_str)
+                .or_else(|| text(file, &["objectUrl"]))?;
+            let url = with_personal_item_fragment(raw_url, id)
+                .unwrap_or_else(|| raw_url.to_owned());
             Some(json!({
                 "id": id,
                 "contentType": "reference",
@@ -549,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn personal_onedrive_file_builds_download_aspx_url() {
+    fn personal_onedrive_file_keeps_file_url_with_itemid_fragment() {
         let message = native(
             "RichText/Html",
             "",
@@ -562,7 +560,7 @@ mod tests {
         assert_eq!(graph.attachments[0].name.as_deref(), Some("notes.txt"));
         assert_eq!(
             graph.attachments[0].content_url.as_deref(),
-            Some("https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/_layouts/15/download.aspx?UniqueId=11111111-2222-3333-4444-555555555555&Translate=false&ApiVersion=2.0")
+            Some("https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/Documents/Microsoft%20Teams%20Chat%20Files/notes.txt#itemid=11111111-2222-3333-4444-555555555555")
         );
     }
 
