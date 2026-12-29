@@ -81,6 +81,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0063](0063-search-shows-local-results-first.md) | Search shows local results first, then takes Teams' order |
 | [0065](0065-windows-call-follows-the-headset-mute-button.md) | On Windows a call follows the mute button of a USB headset |
 | [0066](0066-away-after-is-a-local-choice.md) | The time before Away is a local choice, Never included |
+| [0067](0067-the-idle-personal-page-gets-light.md) | The idle page of a personal account gets light |
 | [0070](0070-merged-view-of-peoples-calendars.md) | People's calendars can share one grid |
 | [0071](0071-mcp-file-attachments.md) | MCP drafts keep a snapshot of each attached file |
 | [0075](0075-a-turned-off-everyone-stays-quiet.md) | An @everyone whose setting is Off stays quiet |
