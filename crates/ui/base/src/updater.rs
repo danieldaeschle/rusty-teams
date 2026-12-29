@@ -780,10 +780,10 @@ mod tests {
 
     #[test]
     fn macos_bundle_and_fallbacks_are_detected() {
-        let app_exe = Path::new("/Applications/Rusty Teams.app/Contents/MacOS/teams");
+        let app_exe = Path::new("/nonexistent/Applications/Rusty Teams.app/Contents/MacOS/teams");
         assert_eq!(
             app_bundle(app_exe),
-            Some(PathBuf::from("/Applications/Rusty Teams.app"))
+            Some(PathBuf::from("/nonexistent/Applications/Rusty Teams.app"))
         );
         assert_eq!(app_bundle(Path::new("/usr/local/bin/teams")), None);
 
