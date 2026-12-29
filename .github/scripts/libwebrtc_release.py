@@ -31,11 +31,8 @@ def pinned_tag(pin_file: Path = PIN_FILE) -> str:
 
 
 def is_published_build(release: dict) -> bool:
-    return (
-        not release.get("draft")
-        and not release.get("prerelease")
-        and TAG.match(str(release.get("tag_name", ""))) is not None
-    )
+    """LiveKit marks every build as a pre-release, also the ones its crates use."""
+    return not release.get("draft") and TAG.match(str(release.get("tag_name", ""))) is not None
 
 
 def newest_build(pages) -> dict:

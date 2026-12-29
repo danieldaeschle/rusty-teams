@@ -24,9 +24,9 @@ class LibwebrtcReleaseTests(unittest.TestCase):
         page = [
             release("livekit/v0.9.0", "2026-12-20"),
             release("webrtc-aaaaaaa", "2026-12-12", draft=True),
-            release("webrtc-bbbbbbb", "2026-12-10", prerelease=True),
-            release("webrtc-83af826", "2026-11-10"),
-            release("webrtc-a6e4448", "2026-12-02"),
+            release("webrtc-51ef663", "2026-05-13"),
+            release("webrtc-83af826", "2026-11-10", prerelease=True),
+            release("webrtc-a6e4448", "2026-12-02", prerelease=True),
         ]
         self.assertEqual(newest_build([page])["tag_name"], "webrtc-a6e4448")
 
