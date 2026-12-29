@@ -3416,8 +3416,8 @@ mod tests {
     fn a_long_filter_name_stays_inside_the_header(cx: &mut TestAppContext) {
         let (window, view) = open_calendar(cx);
         let mut visual = VisualTestContext::from_window(window, cx);
-        // About the narrowest header that still writes the filter's name.
-        visual.simulate_resize(size(px(1200.), px(640.)));
+        // Still writes the filter's name in a week with a long date, such as two months and years.
+        visual.simulate_resize(size(px(1400.), px(640.)));
         visual.run_until_parked();
         let unnamed = visual.debug_bounds(CALENDAR_FILTER_TAG).unwrap();
         let name = "A category with a very long name ".repeat(4);

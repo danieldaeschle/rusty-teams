@@ -4067,6 +4067,7 @@ mod tests {
                 state.selection = Some(Selection::Chat(CHAT.into()));
                 state
             });
+            cx.set_global(crate::app_state::AppHandle(app.clone()));
             let shared = app.clone();
             let (handle, view) =
                 gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {

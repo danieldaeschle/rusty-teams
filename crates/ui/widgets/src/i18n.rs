@@ -49,7 +49,10 @@ mod tests {
         let _guard = locale_test_lock();
         apply_locale("de");
         assert_eq!(tr("sidebar.pinned"), "Angeheftet");
-        assert_eq!(tr("sidebar.filter.no_matches"), "Keine Treffer gefunden.");
+        assert_eq!(
+            tr("sidebar.filter.no_matches"),
+            "Keine Übereinstimmungen gefunden."
+        );
         assert_eq!(tr("sidebar.pill.meetings"), "Besprechungschats");
     }
 

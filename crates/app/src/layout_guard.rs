@@ -2049,6 +2049,8 @@ pub(crate) mod frames {
                 let mut title_width = |width: f32| {
                     visual.simulate_resize(size(px(width), px(800.)));
                     collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
+                    // Each button that gives way is measured before the next one does.
+                    collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
                     let main = visual.debug_bounds("shell/islands/main").expect("main");
                     let more = visual.debug_bounds(CHANNEL_HEADER_MORE_TAG).expect("More");
                     assert!(
