@@ -282,6 +282,7 @@ impl AppState {
             QuickViewDisplays::stored(&self.store),
         );
         if current != stored {
+            let deleted_message_display_changed = self.deleted_message_display != stored.4;
             (
                 self.markdown_mode,
                 self.actions_on_right_click,
@@ -292,7 +293,9 @@ impl AppState {
             ) = stored;
             // An open chat has to work out its receipts and deleted rows again.
             cx.emit(AppEvent::ChatSettings);
-            cx.emit(AppEvent::Sidebar);
+            if deleted_message_display_changed {
+                cx.emit(AppEvent::Sidebar);
+            }
         }
     }
 

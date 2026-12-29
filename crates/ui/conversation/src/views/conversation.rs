@@ -593,7 +593,12 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
         rows
     } else {
         rows.into_iter()
-            .filter(|row| !matches!(row, Row::Message(message) if message.deleted))
+            .filter(|row| {
+                !matches!(
+                    row,
+                    Row::Message(message) if message.deleted && message.thread.is_none()
+                )
+            })
             .collect()
     };
     BuiltRows {
