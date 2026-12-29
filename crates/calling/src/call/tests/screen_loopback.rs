@@ -788,6 +788,21 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
     .await
     .expect("Phase 1: remote must decode local screen frames");
 
+    let answer_for_remote = |ans: &super::peer_sdp::AnsweredMedia| {
+        let audio_dir = direction_of(&ans.answer_sdp, "audio_0");
+        let browser = local_pc.current_local_description().unwrap().to_string();
+        let synced = match audio_dir.as_deref() {
+            Some("inactive") => crate::hold::rewrite_directions(&browser, |line| {
+                (line.mid == "audio_0").then_some("inactive")
+            }),
+            Some("recvonly") => crate::hold::rewrite_directions(&browser, |line| {
+                (line.mid == "audio_0").then_some("recvonly")
+            }),
+            _ => browser,
+        };
+        SessionDescription::parse(&synced, SdpType::Answer).unwrap()
+    };
+
     // Phase 1b: Teams sends a follow-up `recvonly` re-offer on the SAME share_mid!
     let remote_share_transceiver = remote_pc
         .transceivers()
@@ -836,7 +851,7 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
     .unwrap();
     assert_eq!(ans_1b.receiving_share_mid, None);
     remote_pc
-        .set_remote_description(local_pc.current_local_description().unwrap())
+        .set_remote_description(answer_for_remote(&ans_1b))
         .await
         .unwrap();
     let phase1b_before = remote_counters.received.load(Ordering::Relaxed);
@@ -1030,7 +1045,7 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
     .unwrap()
     .sdp;
     let share_track_1c = local_video.share_track();
-    answer_offer_with(
+    let mirrored_ans = answer_offer_with(
         &local_pc,
         None,
         &mirrored_teams,
@@ -1047,7 +1062,7 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
     .await
     .unwrap();
     remote_pc
-        .set_remote_description(local_pc.current_local_description().unwrap())
+        .set_remote_description(answer_for_remote(&mirrored_ans))
         .await
         .unwrap();
     assert!(!local_video.share_sending());
@@ -1180,7 +1195,7 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
     );
     assert!(!local_video.share_live());
     remote_pc
-        .set_remote_description(local_pc.current_local_description().unwrap())
+        .set_remote_description(answer_for_remote(&takeover_answered))
         .await
         .unwrap();
 
@@ -1309,7 +1324,7 @@ async fn one_to_one_share_takeover_back_delivers_real_frames() {
     .unwrap();
     assert_eq!(ans_3b.receiving_share_mid, None);
     remote_pc
-        .set_remote_description(local_pc.current_local_description().unwrap())
+        .set_remote_description(answer_for_remote(&ans_3b))
         .await
         .unwrap();
 
@@ -1585,4 +1600,1453 @@ async fn one_to_one_takeover_on_remote_created_share_line_delivers_frames() {
     local_pc.close();
     remote_pc.close();
     assert!(delivered.is_ok(), "remote failed to decode frames!");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "real two-peer media loopback; run with --ignored"]
+async fn one_to_one_rejected_takeover_keeps_receiving_remote_share() {
+    use super::escalation::{attach_share_line, undo_change};
+    use super::peer_sdp::{
+        Change, apply_answer, build_same_peer_offer, remember_share_mids, rollback_offer,
+    };
+    use crate::call::Layout;
+    use crate::screen::{ShareKind, ShareSource};
+    use crate::video_layout::{CAMERA_MID, VideoLines};
+    use crate::video_send::{LocalVideo, VideoMode};
+    use libwebrtc::audio_source::native::NativeAudioSource;
+    use libwebrtc::stats::RtcStats;
+
+    let factory = crate::devices::shared_factory();
+    let local_pc = factory
+        .create_peer_connection(RtcConfiguration::default())
+        .unwrap();
+    let remote_pc = factory
+        .create_peer_connection(RtcConfiguration::default())
+        .unwrap();
+
+    let (to_remote, mut for_remote) = mpsc::unbounded_channel();
+    let (to_local, mut for_local) = mpsc::unbounded_channel();
+    local_pc.on_ice_candidate(Some(Box::new(move |c| {
+        let _ = to_remote.send(c);
+    })));
+    remote_pc.on_ice_candidate(Some(Box::new(move |c| {
+        let _ = to_local.send(c);
+    })));
+    let (local_tracks_tx, mut local_tracks_rx) = mpsc::unbounded_channel();
+    local_pc.on_track(Some(Box::new(move |event| {
+        if let MediaStreamTrack::Video(track) = event.track {
+            let _ = local_tracks_tx.send((event.transceiver.mid(), track));
+        }
+    })));
+    let (remote_tracks_tx, mut remote_tracks_rx) = mpsc::unbounded_channel();
+    remote_pc.on_track(Some(Box::new(move |event| {
+        if let MediaStreamTrack::Video(track) = event.track {
+            let _ = remote_tracks_tx.send((event.transceiver.mid(), track));
+        }
+    })));
+
+    // Remote offers audio + inactive camera + active applicationsharing-video (sendonly).
+    let remote_mic = factory.create_audio_track(
+        "remote-mic",
+        NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100),
+    );
+    remote_pc
+        .add_transceiver(
+            MediaStreamTrack::Audio(remote_mic),
+            RtpTransceiverInit {
+                direction: RtpTransceiverDirection::SendRecv,
+                stream_ids: vec!["remote-mic".into()],
+                send_encodings: vec![],
+            },
+        )
+        .unwrap();
+    remote_pc
+        .add_transceiver_for_media(
+            MediaType::Video,
+            RtpTransceiverInit {
+                direction: RtpTransceiverDirection::Inactive,
+                stream_ids: vec![],
+                send_encodings: vec![],
+            },
+        )
+        .unwrap();
+    let remote_share_src = NativeVideoSource::new(
+        VideoResolution {
+            width: WIDTH,
+            height: HEIGHT,
+        },
+        true,
+    );
+    let remote_share_track = factory.create_video_track("remote-screen", remote_share_src.clone());
+    let remote_share_tx = remote_pc
+        .add_transceiver(
+            MediaStreamTrack::Video(remote_share_track),
+            RtpTransceiverInit {
+                direction: RtpTransceiverDirection::SendOnly,
+                stream_ids: vec!["screen".into()],
+                send_encodings: vec![],
+            },
+        )
+        .unwrap();
+    let h264_codecs: Vec<_> = factory
+        .get_rtp_sender_capabilities(MediaType::Video)
+        .codecs
+        .into_iter()
+        .filter(|c| {
+            let mime = c.mime_type.to_ascii_lowercase();
+            mime == "video/h264" || mime == "video/rtx"
+        })
+        .collect();
+    remote_share_tx.set_codec_preferences(h264_codecs).unwrap();
+
+    let offer = remote_pc
+        .create_offer(OfferOptions::default())
+        .await
+        .unwrap();
+    let offer_sdp = offer.to_string();
+    remote_pc.set_local_description(offer).await.unwrap();
+    let mut remote_plan = OfferPlan::default();
+    remote_plan.screen_share_mids.push("2".into());
+    let teams_offer = sdp::to_teams_offer(&offer_sdp, &remote_plan, &mut || 1000)
+        .unwrap()
+        .sdp;
+
+    let local_mic = factory.create_audio_track(
+        "local-mic",
+        NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100),
+    );
+    let answered = answer_offer_with(
+        &local_pc,
+        Some(&local_mic),
+        &teams_offer,
+        None,
+        AnswerVideo::Receive,
+        None,
+        None,
+        false,
+        None,
+        false,
+        false,
+        false,
+    )
+    .await
+    .unwrap();
+    let mut plan = answered.remote.plan();
+    remember_share_mids(&mut plan, &answered.remote);
+    let camera_mid = answered.camera_mid.unwrap_or_else(|| CAMERA_MID.into());
+    let share_mid = answered.receiving_share_mid.expect("receiving share mid");
+    remote_pc
+        .set_remote_description(local_pc.current_local_description().unwrap())
+        .await
+        .unwrap();
+
+    let l_relay = local_pc.clone();
+    let r_relay = remote_pc.clone();
+    let relay = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                Some(c) = for_remote.recv() => { let _ = r_relay.add_ice_candidate(c).await; }
+                Some(c) = for_local.recv() => { let _ = l_relay.add_ice_candidate(c).await; }
+                else => break,
+            }
+        }
+    });
+
+    let (_handle, control) = crate::control::call_channel();
+    let local_hub = control.video.clone();
+    let preview_hub = VideoHub::new(control.updates());
+    let mut local_video =
+        LocalVideo::new(&factory, VideoMode::Pattern, preview_hub, control.updates());
+    let camera_line = local_pc
+        .transceivers()
+        .into_iter()
+        .find(|t| t.mid().as_deref() == Some(camera_mid.as_str()))
+        .unwrap();
+    local_video
+        .set_lines(VideoLines {
+            camera: camera_line,
+            share: None,
+        })
+        .unwrap();
+
+    let local_share_track = timeout(Duration::from_secs(10), async {
+        while let Some((mid, track)) = local_tracks_rx.recv().await {
+            if mid.as_deref() == Some(share_mid.as_str()) {
+                return track;
+            }
+        }
+        panic!("no local track for remote share");
+    })
+    .await
+    .expect("local receives remote share track");
+    let local_router = VideoRouter::default();
+    local_router.set(&share_mid, Some(VideoKey::Screen));
+    let local_counters = Arc::new(VideoCounters::default());
+    let local_pump = spawn_video_pump(
+        local_share_track,
+        share_mid.clone(),
+        local_router.clone(),
+        local_hub.clone(),
+        local_counters.clone(),
+    );
+
+    let mut remote_pictures = Pictures {
+        sink: LocalSink::new(remote_share_src, None),
+        hub: local_hub.clone(),
+        counters: local_counters.clone(),
+    };
+    remote_pictures
+        .send_until("initial remote share", 70, false)
+        .await;
+
+    let inbound_video_packets = |pc: PeerConnection| async move {
+        let mut total = 0u64;
+        for entry in pc.get_stats().await.unwrap() {
+            if let RtcStats::InboundRtp(inbound) = entry
+                && inbound.stream.kind == "video"
+            {
+                total += inbound.received.packets_received;
+            }
+        }
+        total
+    };
+    let packets_before = inbound_video_packets(local_pc.clone()).await;
+    assert!(
+        packets_before > 0,
+        "expected inbound video packets before takeover"
+    );
+
+    // Phase 1: Local attempts takeover on the active remote share line (while
+    // current_remote_description is an Offer), then peer rejects with 415.
+    attach_share_line(
+        &local_pc,
+        &factory,
+        &mut local_video,
+        &plan,
+        Some(&camera_mid),
+    )
+    .unwrap();
+    let screen_source = ShareSource {
+        id: 1,
+        kind: ShareKind::Screen,
+        title: "Test screen".into(),
+    };
+    local_video.start_share(&screen_source).unwrap();
+    let (browser_offer, signaled) = build_same_peer_offer(
+        &local_pc,
+        &plan,
+        Layout::OneToOne,
+        false,
+        false,
+        true,
+        &camera_mid,
+        None,
+        local_video.share_mid(),
+        None,
+    )
+    .await
+    .unwrap();
+    local_video.apply_pending_share_parameters().unwrap();
+    let local_share_dir = sdp::parse(&browser_offer)
+        .unwrap()
+        .media
+        .into_iter()
+        .find(|line| line.mid() == Some(share_mid.as_str()))
+        .and_then(|line| line.direction().map(str::to_owned));
+    assert_eq!(local_share_dir.as_deref(), Some("sendrecv"));
+    let signaled_share = sdp::parse(&signaled.sdp)
+        .unwrap()
+        .media
+        .into_iter()
+        .find(|line| line.value("label") == Some("applicationsharing-video"))
+        .expect("signaled share m-line");
+    assert_eq!(signaled_share.direction(), Some("sendonly"));
+    assert!(
+        signaled_share
+            .values("rtpmap")
+            .all(|v| v.to_ascii_lowercase().contains("h264")
+                || v.to_ascii_lowercase().contains("rtx")),
+        "adopted share line must offer H.264/RTX only"
+    );
+
+    // Peer rejects with 415 NotAcceptableLocally; roll back locally while remote keeps sending.
+    rollback_offer(&local_pc).await;
+    undo_change(Change::Share(true), &mut local_video, &control);
+    local_hub.drain();
+
+    let frames_after_rollback_start = local_counters.received.load(Ordering::Relaxed);
+    let packets_after_rollback_start = inbound_video_packets(local_pc.clone()).await;
+    remote_pictures
+        .send_until("remote share after 415 rollback (remote offer)", 190, false)
+        .await;
+    let frames_after_rollback_end = local_counters.received.load(Ordering::Relaxed);
+    let packets_after_rollback_end = inbound_video_packets(local_pc.clone()).await;
+    assert!(
+        packets_after_rollback_end > packets_after_rollback_start,
+        "inbound video packets stalled after rollback: before={packets_after_rollback_start}, after={packets_after_rollback_end}"
+    );
+    assert!(
+        frames_after_rollback_end > frames_after_rollback_start,
+        "decoded frames stalled after rollback: before={frames_after_rollback_start}, after={frames_after_rollback_end}"
+    );
+
+    // Phase 2: Local sends an offer that remote answers (so current_remote_description
+    // is now an Answer), then local attempts takeover and gets another 415 rollback.
+    let (noop_browser, noop_signaled) = build_same_peer_offer(
+        &local_pc,
+        &plan,
+        Layout::OneToOne,
+        false,
+        false,
+        false,
+        &camera_mid,
+        None,
+        local_video.share_mid(),
+        None,
+    )
+    .await
+    .unwrap();
+    let noop_remote_offer = sdp::from_teams_offer(&noop_signaled.sdp).unwrap();
+    remote_pc
+        .set_remote_description(
+            SessionDescription::parse(&noop_remote_offer.browser_sdp, SdpType::Offer).unwrap(),
+        )
+        .await
+        .unwrap();
+    let noop_ans = remote_pc
+        .create_answer(AnswerOptions::default())
+        .await
+        .unwrap();
+    let noop_ans_sdp = noop_ans.to_string();
+    remote_pc.set_local_description(noop_ans).await.unwrap();
+    let noop_teams_ans = sdp::to_teams_answer(&noop_ans_sdp, &noop_remote_offer, &mut || 1500)
+        .unwrap()
+        .sdp;
+    apply_answer(&local_pc, &noop_teams_ans, &noop_signaled, &noop_browser)
+        .await
+        .unwrap();
+
+    attach_share_line(
+        &local_pc,
+        &factory,
+        &mut local_video,
+        &plan,
+        Some(&camera_mid),
+    )
+    .unwrap();
+    local_video.start_share(&screen_source).unwrap();
+    let _ = build_same_peer_offer(
+        &local_pc,
+        &plan,
+        Layout::OneToOne,
+        false,
+        false,
+        true,
+        &camera_mid,
+        None,
+        local_video.share_mid(),
+        None,
+    )
+    .await
+    .unwrap();
+    local_video.apply_pending_share_parameters().unwrap();
+    rollback_offer(&local_pc).await;
+    undo_change(Change::Share(true), &mut local_video, &control);
+    local_hub.drain();
+    remote_pictures
+        .send_until(
+            "remote share after 415 rollback (remote answer)",
+            110,
+            false,
+        )
+        .await;
+
+    // Phase 3: Local retries takeover and remote ACCEPTS (`recvonly`).
+    attach_share_line(
+        &local_pc,
+        &factory,
+        &mut local_video,
+        &plan,
+        Some(&camera_mid),
+    )
+    .unwrap();
+    local_video.start_share(&screen_source).unwrap();
+    let (browser_offer, signaled) = build_same_peer_offer(
+        &local_pc,
+        &plan,
+        Layout::OneToOne,
+        false,
+        false,
+        true,
+        &camera_mid,
+        None,
+        local_video.share_mid(),
+        None,
+    )
+    .await
+    .unwrap();
+    local_video.apply_pending_share_parameters().unwrap();
+
+    remote_share_tx
+        .set_direction(RtpTransceiverDirection::RecvOnly)
+        .unwrap();
+    let _ = remote_share_tx.sender().set_track(None);
+    let remote_offer = sdp::from_teams_offer(&signaled.sdp).unwrap();
+    remote_pc
+        .set_remote_description(
+            SessionDescription::parse(&remote_offer.browser_sdp, SdpType::Offer).unwrap(),
+        )
+        .await
+        .unwrap();
+    let remote_ans = remote_pc
+        .create_answer(AnswerOptions::default())
+        .await
+        .unwrap();
+    let remote_ans_sdp = remote_ans.to_string();
+    remote_pc.set_local_description(remote_ans).await.unwrap();
+    let teams_ans = sdp::to_teams_answer(&remote_ans_sdp, &remote_offer, &mut || 2000)
+        .unwrap()
+        .sdp;
+    apply_answer(&local_pc, &teams_ans, &signaled, &browser_offer)
+        .await
+        .unwrap();
+
+    let remote_track = timeout(Duration::from_secs(10), async {
+        while let Some((mid, track)) = remote_tracks_rx.recv().await {
+            if mid.as_deref() == Some(share_mid.as_str()) {
+                return track;
+            }
+        }
+        panic!("no remote track after accepted takeover");
+    })
+    .await
+    .expect("remote receives local share track after accepted takeover");
+    let (r_updates, _r_rx) = mpsc::unbounded_channel();
+    let remote_hub = VideoHub::new(r_updates);
+    let remote_router = VideoRouter::default();
+    remote_router.set(&share_mid, Some(VideoKey::Screen));
+    let remote_counters = Arc::new(VideoCounters::default());
+    let remote_pump = spawn_video_pump(
+        remote_track,
+        share_mid.clone(),
+        remote_router,
+        remote_hub,
+        remote_counters.clone(),
+    );
+    let delivered = timeout(Duration::from_secs(10), async {
+        let mut tick = interval(Duration::from_millis(50));
+        while remote_counters.received.load(Ordering::Relaxed) < 5 {
+            tick.tick().await;
+        }
+    })
+    .await;
+
+    remote_pump.abort();
+    local_pump.abort();
+    relay.abort();
+    local_video.stop_all();
+    local_pc.close();
+    remote_pc.close();
+    assert!(
+        delivered.is_ok(),
+        "remote failed to decode frames after accepted takeover!"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_to_one_outbound_audio_survives_inactive_reoffer_during_hold() {
+    use super::peer_sdp::{
+        Change, apply_answer, apply_hold_answer, build_same_peer_offer, create_offer,
+        remember_share_mids,
+    };
+    use crate::audio_io::{AudioMode, AudioSetup};
+    use crate::call::Layout;
+    use crate::devices::DeviceChoice;
+    use crate::hold::{INACTIVE, direction_of, is_hold};
+    use crate::mic_processing::MicSettings;
+    use crate::video_layout::CAMERA_MID;
+    use libwebrtc::data_channel::DataChannelInit;
+    use libwebrtc::stats::RtcStats;
+
+    async fn audio_packets(pc: &PeerConnection) -> (u64, u64) {
+        let mut outbound = 0u64;
+        let mut inbound = 0u64;
+        for entry in pc.get_stats().await.unwrap() {
+            match entry {
+                RtcStats::OutboundRtp(out) if out.stream.kind == "audio" => {
+                    outbound += out.sent.packets_sent;
+                }
+                RtcStats::InboundRtp(inc) if inc.stream.kind == "audio" => {
+                    inbound += inc.received.packets_received;
+                }
+                _ => {}
+            }
+        }
+        (outbound, inbound)
+    }
+
+    async fn wait_audio_delta(
+        phase: &str,
+        local: &PeerConnection,
+        remote: &PeerConnection,
+        min_delta: u64,
+    ) {
+        let (l_out0, l_in0) = audio_packets(local).await;
+        let (_, r_in0) = audio_packets(remote).await;
+        let result = timeout(Duration::from_secs(8), async {
+            let mut tick = interval(Duration::from_millis(50));
+            loop {
+                tick.tick().await;
+                let (l_out, l_in) = audio_packets(local).await;
+                let (_, r_in) = audio_packets(remote).await;
+                if l_out >= l_out0 + min_delta
+                    && l_in >= l_in0 + min_delta
+                    && r_in >= r_in0 + min_delta
+                {
+                    return;
+                }
+            }
+        })
+        .await;
+        let (l_out, l_in) = audio_packets(local).await;
+        let (_, r_in) = audio_packets(remote).await;
+        assert!(
+            result.is_ok(),
+            "{phase}: audio stalled (local out {l_out0}->{l_out}, local in {l_in0}->{l_in}, remote in {r_in0}->{r_in})"
+        );
+    }
+
+    let factory = crate::devices::shared_factory();
+    let local_pc = factory
+        .create_peer_connection(RtcConfiguration::default())
+        .unwrap();
+    let remote_pc = factory
+        .create_peer_connection(RtcConfiguration::default())
+        .unwrap();
+    let (to_remote, mut for_remote) = mpsc::unbounded_channel();
+    let (to_local, mut for_local) = mpsc::unbounded_channel();
+    local_pc.on_ice_candidate(Some(Box::new(move |c| {
+        let _ = to_remote.send(c);
+    })));
+    remote_pc.on_ice_candidate(Some(Box::new(move |c| {
+        let _ = to_local.send(c);
+    })));
+
+    let local_audio = AudioSetup::start(
+        &factory,
+        AudioMode::Tone,
+        440.0,
+        &DeviceChoice::SystemDefault,
+        &DeviceChoice::SystemDefault,
+        MicSettings::default(),
+    );
+    let remote_audio = AudioSetup::start(
+        &factory,
+        AudioMode::Tone,
+        520.0,
+        &DeviceChoice::SystemDefault,
+        &DeviceChoice::SystemDefault,
+        MicSettings::default(),
+    );
+    local_audio.set_track_enabled(true);
+    remote_audio.set_track_enabled(true);
+
+    // Initial outgoing 1:1 call (audio 0 + inactive video 1).
+    let initial = create_offer(
+        &local_pc,
+        &factory,
+        &local_audio.track,
+        Layout::OneToOne,
+        None,
+    )
+    .await
+    .unwrap();
+    let mut plan = initial.plan.clone();
+    let remote_init = sdp::from_teams_offer(&initial.signaled.sdp).unwrap();
+    remote_pc
+        .set_remote_description(
+            SessionDescription::parse(&remote_init.browser_sdp, SdpType::Offer).unwrap(),
+        )
+        .await
+        .unwrap();
+    remote_pc
+        .add_track(
+            MediaStreamTrack::Audio(remote_audio.track.clone()),
+            &["mic"],
+        )
+        .unwrap();
+    let remote_ans = remote_pc
+        .create_answer(AnswerOptions::default())
+        .await
+        .unwrap();
+    let remote_ans_sdp = remote_ans.to_string();
+    remote_pc.set_local_description(remote_ans).await.unwrap();
+    let mut next_ssrc = 2000u32;
+    let mut ssrc = || {
+        next_ssrc += 1;
+        next_ssrc
+    };
+    let teams_ans = sdp::to_teams_answer(&remote_ans_sdp, &remote_init, &mut ssrc)
+        .unwrap()
+        .sdp;
+    apply_answer(
+        &local_pc,
+        &teams_ans,
+        &initial.signaled,
+        &initial.browser_offer,
+    )
+    .await
+    .unwrap();
+
+    let (l_relay, r_relay) = (local_pc.clone(), remote_pc.clone());
+    let relay = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                Some(c) = for_remote.recv() => { let _ = r_relay.add_ice_candidate(c).await; }
+                Some(c) = for_local.recv() => { let _ = l_relay.add_ice_candidate(c).await; }
+                else => break,
+            }
+        }
+    });
+
+    // Remote adds a data channel (just like Teams Desktop adds `m=x-data` in 1:1 calls).
+    let _remote_dc = remote_pc
+        .create_data_channel("main-channel", DataChannelInit::default())
+        .unwrap();
+    let dc_offer = remote_pc
+        .create_offer(OfferOptions {
+            offer_to_receive_audio: true,
+            offer_to_receive_video: true,
+            ..OfferOptions::default()
+        })
+        .await
+        .unwrap();
+    let dc_offer_sdp = dc_offer.to_string();
+    remote_pc.set_local_description(dc_offer).await.unwrap();
+    let dc_teams = sdp::to_teams_offer(&dc_offer_sdp, &plan, &mut ssrc)
+        .unwrap()
+        .sdp;
+    let dc_answered = answer_offer_with(
+        &local_pc,
+        None,
+        &dc_teams,
+        Some(&plan),
+        AnswerVideo::Receive,
+        None,
+        None,
+        false,
+        None,
+        false,
+        false,
+        false,
+    )
+    .await
+    .unwrap();
+    remote_pc
+        .set_remote_description(local_pc.current_local_description().unwrap())
+        .await
+        .unwrap();
+    assert!(dc_answered.answer_sdp.contains("m=x-data "));
+
+    wait_audio_delta("initial connected", &local_pc, &remote_pc, 20).await;
+
+    // Phase 1: Local puts 1:1 call on Hold.
+    local_audio.set_track_enabled(false);
+    let mut held_camera_mid = None;
+    let (hold_browser, hold_signaled) = build_same_peer_offer(
+        &local_pc,
+        &plan,
+        Layout::OneToOne,
+        true,
+        false,
+        false,
+        CAMERA_MID,
+        held_camera_mid.as_deref(),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let hold_wire = sdp::parse(&hold_signaled.sdp).unwrap();
+    assert!(
+        hold_wire.media.iter().any(|m| m.kind == "x-data"),
+        "expected x-data line in 1:1 hold offer"
+    );
+    assert!(
+        hold_wire
+            .media
+            .iter()
+            .filter(|m| m.port != "0")
+            .all(|m| m.direction() == Some(INACTIVE)),
+        "every active m-line including x-data must be inactive on 1:1 hold: {}",
+        hold_signaled.sdp
+    );
+
+    let remote_hold_offer = sdp::from_teams_offer(&hold_signaled.sdp).unwrap();
+    remote_pc
+        .set_remote_description(
+            SessionDescription::parse(&remote_hold_offer.browser_sdp, SdpType::Offer).unwrap(),
+        )
+        .await
+        .unwrap();
+    let remote_hold_ans = remote_pc
+        .create_answer(AnswerOptions::default())
+        .await
+        .unwrap();
+    let remote_hold_ans_sdp = remote_hold_ans.to_string();
+    remote_pc
+        .set_local_description(remote_hold_ans)
+        .await
+        .unwrap();
+    let teams_hold_ans = crate::hold::all_inactive(
+        &sdp::to_teams_answer(&remote_hold_ans_sdp, &remote_hold_offer, &mut ssrc)
+            .unwrap()
+            .sdp,
+    );
+    apply_hold_answer(
+        &local_pc,
+        &teams_hold_ans,
+        &hold_signaled,
+        &hold_browser,
+        &Change::hold(),
+        Some(CAMERA_MID),
+        &mut held_camera_mid,
+    )
+    .await
+    .unwrap();
+
+    // While locally held, remote starts sharing (`m=audio a=inactive`, `m=video share a=sendonly`),
+    // mirroring Teams Desktop's `reneg-15-remote-offer.sdp`.
+    let remote_share_src = NativeVideoSource::new(
+        VideoResolution {
+            width: WIDTH,
+            height: HEIGHT,
+        },
+        true,
+    );
+    let remote_share_track = factory.create_video_track("remote-screen", remote_share_src);
+    let remote_share_tx = remote_pc
+        .add_transceiver(
+            MediaStreamTrack::Video(remote_share_track),
+            RtpTransceiverInit {
+                direction: RtpTransceiverDirection::SendOnly,
+                stream_ids: vec!["screen".into()],
+                send_encodings: vec![],
+            },
+        )
+        .unwrap();
+    let share_reoffer = remote_pc
+        .create_offer(OfferOptions::default())
+        .await
+        .unwrap();
+    // Mirror held audio as `a=inactive` (and drop remote audio SSRCs just like Teams Desktop).
+    let mut share_reoffer_parsed = sdp::parse(&share_reoffer.to_string()).unwrap();
+    for line in &mut share_reoffer_parsed.media {
+        if line.kind == "audio" {
+            line.attributes.retain(|a| {
+                !matches!(
+                    a.name.as_str(),
+                    "ssrc"
+                        | "ssrc-group"
+                        | "msid"
+                        | "sendrecv"
+                        | "sendonly"
+                        | "recvonly"
+                        | "inactive"
+                )
+            });
+            line.attributes.push(Attribute::with_value("inactive", ""));
+        }
+    }
+    let share_reoffer_sdp = sdp::write(&share_reoffer_parsed).replace("a=inactive:", "a=inactive");
+    remote_pc
+        .set_local_description(
+            SessionDescription::parse(&share_reoffer_sdp, SdpType::Offer).unwrap(),
+        )
+        .await
+        .unwrap();
+    let remote_share_mid = remote_share_tx.mid().expect("share mid");
+    let mut remote_plan = plan.clone();
+    remote_plan.screen_share_mids.push(remote_share_mid.clone());
+    let teams_share_reoffer = sdp::to_teams_offer(&share_reoffer_sdp, &remote_plan, &mut ssrc)
+        .unwrap()
+        .sdp;
+    assert_eq!(
+        direction_of(&teams_share_reoffer, "0").as_deref(),
+        Some(INACTIVE)
+    );
+
+    let hold_share_answered = answer_offer_with(
+        &local_pc,
+        None,
+        &teams_share_reoffer,
+        Some(&plan),
+        AnswerVideo::Receive,
+        None,
+        None,
+        false,
+        None,
+        false,
+        false,
+        true,
+    )
+    .await
+    .unwrap();
+    remember_share_mids(&mut plan, &hold_share_answered.remote);
+    let hold_ans_wire = sdp::parse(&hold_share_answered.answer_sdp).unwrap();
+    assert!(is_hold(&hold_share_answered.answer_sdp).unwrap());
+    assert!(
+        hold_ans_wire
+            .media
+            .iter()
+            .filter(|m| m.port != "0")
+            .all(|m| m.direction() == Some(INACTIVE)),
+        "every active m-line including x-data must be inactive on 1:1 hold answer: {}",
+        hold_share_answered.answer_sdp
+    );
+    let remote_heard_hold_ans = sdp::to_browser_answer(
+        &hold_share_answered.answer_sdp,
+        &sdp::to_teams_offer(&share_reoffer_sdp, &remote_plan, &mut ssrc).unwrap(),
+        &share_reoffer_sdp,
+    )
+    .unwrap();
+    remote_pc
+        .set_remote_description(
+            SessionDescription::parse(&remote_heard_hold_ans, SdpType::Answer).unwrap(),
+        )
+        .await
+        .unwrap();
+
+    // Local clicks Resume -> outbound AND inbound audio must resume flowing!
+    let (resume_browser, resume_signaled) = build_same_peer_offer(
+        &local_pc,
+        &plan,
+        Layout::OneToOne,
+        false,
+        false,
+        false,
+        CAMERA_MID,
+        held_camera_mid.as_deref(),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let remote_resume_offer = sdp::from_teams_offer(&resume_signaled.sdp).unwrap();
+    remote_pc
+        .set_remote_description(
+            SessionDescription::parse(&remote_resume_offer.browser_sdp, SdpType::Offer).unwrap(),
+        )
+        .await
+        .unwrap();
+    // Remote audio transceiver answers sendrecv on resume.
+    for t in remote_pc.transceivers() {
+        if t.mid().as_deref() == Some("0") {
+            let _ = t.set_direction(RtpTransceiverDirection::SendRecv);
+        }
+    }
+    let remote_resume_ans = remote_pc
+        .create_answer(AnswerOptions::default())
+        .await
+        .unwrap();
+    let remote_resume_ans_sdp = remote_resume_ans.to_string();
+    remote_pc
+        .set_local_description(remote_resume_ans)
+        .await
+        .unwrap();
+    let teams_resume_ans =
+        sdp::to_teams_answer(&remote_resume_ans_sdp, &remote_resume_offer, &mut ssrc)
+            .unwrap()
+            .sdp;
+    apply_hold_answer(
+        &local_pc,
+        &teams_resume_ans,
+        &resume_signaled,
+        &resume_browser,
+        &Change::Resume,
+        Some(CAMERA_MID),
+        &mut held_camera_mid,
+    )
+    .await
+    .unwrap();
+    local_audio.set_track_enabled(true);
+
+    wait_audio_delta(
+        "after local Hold -> remote inactive-audio re-offer -> Resume",
+        &local_pc,
+        &remote_pc,
+        20,
+    )
+    .await;
+
+    // Phase 2: Remote Hold (`hold=false`) -> Remote Resume also keeps outbound audio alive.
+    // Simulate Teams Desktop holding on the wire (`a=inactive` on all lines) while keeping
+    // the synthetic libwebrtc remote_pc's own AudioSendStream alive (just like real Teams Desktop
+    // restarts audio when resuming).
+    remote_audio.set_track_enabled(false);
+    let remote_hold_reoffer = remote_pc
+        .create_offer(OfferOptions {
+            offer_to_receive_audio: true,
+            offer_to_receive_video: true,
+            ..OfferOptions::default()
+        })
+        .await
+        .unwrap();
+    let remote_hold_reoffer_sdp = remote_hold_reoffer.to_string();
+    remote_pc
+        .set_local_description(remote_hold_reoffer)
+        .await
+        .unwrap();
+    let remote_hold_signaled =
+        sdp::to_teams_offer(&remote_hold_reoffer_sdp, &remote_plan, &mut ssrc).unwrap();
+    let teams_remote_hold = crate::hold::all_inactive(&remote_hold_signaled.sdp);
+    let remote_hold_answered = answer_offer_with(
+        &local_pc,
+        None,
+        &teams_remote_hold,
+        Some(&plan),
+        AnswerVideo::Receive,
+        None,
+        None,
+        false,
+        None,
+        false,
+        false,
+        false,
+    )
+    .await
+    .unwrap();
+    local_audio.set_track_enabled(false);
+    assert!(is_hold(&remote_hold_answered.answer_sdp).unwrap());
+    assert!(
+        sdp::parse(&remote_hold_answered.answer_sdp)
+            .unwrap()
+            .media
+            .iter()
+            .filter(|m| m.port != "0")
+            .all(|m| m.direction() == Some(INACTIVE)),
+        "remote hold answer must mirror inactive on all active lines including x-data: {}",
+        remote_hold_answered.answer_sdp
+    );
+    assert_eq!(
+        direction_of(
+            &local_pc.current_local_description().unwrap().to_string(),
+            "0"
+        )
+        .as_deref(),
+        Some("sendrecv"),
+        "local PeerConnection keeps audio sendrecv internally during remote hold"
+    );
+    let remote_heard_rh_ans = crate::hold::keep_media_running(
+        &sdp::to_browser_answer(
+            &remote_hold_answered.answer_sdp,
+            &remote_hold_signaled,
+            &remote_hold_reoffer_sdp,
+        )
+        .unwrap(),
+        &remote_hold_reoffer_sdp,
+    );
+    remote_pc
+        .set_remote_description(
+            SessionDescription::parse(&remote_heard_rh_ans, SdpType::Answer).unwrap(),
+        )
+        .await
+        .unwrap();
+
+    // Remote resumes audio (`sendrecv`).
+    remote_audio.set_track_enabled(true);
+    let remote_resumed = remote_pc
+        .create_offer(OfferOptions {
+            offer_to_receive_audio: true,
+            offer_to_receive_video: true,
+            ..OfferOptions::default()
+        })
+        .await
+        .unwrap();
+    let remote_resumed_sdp = remote_resumed.to_string();
+    remote_pc
+        .set_local_description(remote_resumed)
+        .await
+        .unwrap();
+    let remote_resumed_signaled =
+        sdp::to_teams_offer(&remote_resumed_sdp, &remote_plan, &mut ssrc).unwrap();
+    let remote_resumed_answered = answer_offer_with(
+        &local_pc,
+        None,
+        &remote_resumed_signaled.sdp,
+        Some(&plan),
+        AnswerVideo::Receive,
+        None,
+        None,
+        false,
+        None,
+        false,
+        false,
+        false,
+    )
+    .await
+    .unwrap();
+    let remote_heard_rr_ans = sdp::to_browser_answer(
+        &remote_resumed_answered.answer_sdp,
+        &remote_resumed_signaled,
+        &remote_resumed_sdp,
+    )
+    .unwrap();
+    remote_pc
+        .set_remote_description(
+            SessionDescription::parse(&remote_heard_rr_ans, SdpType::Answer).unwrap(),
+        )
+        .await
+        .unwrap();
+    local_audio.set_track_enabled(true);
+
+    wait_audio_delta(
+        "after remote Hold -> remote Resume",
+        &local_pc,
+        &remote_pc,
+        20,
+    )
+    .await;
+
+    relay.abort();
+    local_pc.close();
+    remote_pc.close();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn incoming_one_to_one_start_share_negotiates_cleanly_with_real_ice_in_all_three_states() {
+    use super::escalation::attach_share_line;
+    use super::peer_sdp::{
+        Gathered, apply_answer, build_same_peer_offer, open_data_channel, remember_share_mid,
+        remember_share_mids,
+    };
+    use crate::call::Layout;
+    use crate::screen::{ShareKind, ShareSource};
+    use crate::video_layout::{CAMERA_MID, VideoLines};
+    use crate::video_send::{LocalVideo, VideoMode};
+    use libwebrtc::audio_source::native::NativeAudioSource;
+    use libwebrtc::data_channel::DataChannelInit;
+
+    async fn run_state(case: &str, mode: u8) {
+        let factory = crate::devices::shared_factory();
+        let local_pc = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let remote_pc = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let local_gathered = Gathered::default();
+        let candidate_sink = local_gathered.candidates.clone();
+        let (to_remote, mut for_remote) = mpsc::unbounded_channel();
+        let (to_local, mut for_local) = mpsc::unbounded_channel();
+        local_pc.on_ice_candidate(Some(Box::new(move |c| {
+            if c.sdp_mline_index() == 0 {
+                candidate_sink.lock().unwrap().push(c.candidate());
+            }
+            let _ = to_remote.send(c);
+        })));
+        let local_done = local_gathered.complete.clone();
+        local_pc.on_ice_gathering_state_change(Some(Box::new(move |state| {
+            if state == IceGatheringState::Complete {
+                local_done.store(true, Ordering::SeqCst);
+            }
+        })));
+        remote_pc.on_ice_candidate(Some(Box::new(move |c| {
+            let _ = to_local.send(c);
+        })));
+
+        // Step 1: Remote (Teams Desktop) initiates incoming 1:1 with audio_0 + video_1.
+        let remote_mic = factory.create_audio_track(
+            "remote-mic",
+            NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100),
+        );
+        remote_pc
+            .add_transceiver(
+                MediaStreamTrack::Audio(remote_mic),
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec!["remote-mic".into()],
+                    send_encodings: vec![],
+                },
+            )
+            .unwrap();
+        remote_pc
+            .add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::RecvOnly,
+                    stream_ids: vec![],
+                    send_encodings: vec![],
+                },
+            )
+            .unwrap();
+        let mut next_ssrc = 3000u32;
+        let mut ssrc = || {
+            next_ssrc += 1;
+            next_ssrc
+        };
+        let both_ways = OfferOptions {
+            offer_to_receive_audio: true,
+            offer_to_receive_video: true,
+            ..OfferOptions::default()
+        };
+
+        let init_offer = remote_pc.create_offer(both_ways.clone()).await.unwrap();
+        let init_offer_sdp = init_offer
+            .to_string()
+            .replace("a=group:BUNDLE 0 1", "a=group:BUNDLE audio_0 video_1")
+            .replace("a=mid:0\r\n", "a=mid:audio_0\r\n")
+            .replace("a=mid:1\r\n", "a=mid:video_1\r\n");
+        remote_pc
+            .set_local_description(
+                SessionDescription::parse(&init_offer_sdp, SdpType::Offer).unwrap(),
+            )
+            .await
+            .unwrap();
+        let init_teams = sdp::to_teams_offer(&init_offer_sdp, &OfferPlan::default(), &mut ssrc)
+            .unwrap()
+            .sdp;
+
+        let local_mic = factory.create_audio_track(
+            "local-mic",
+            NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100),
+        );
+        let answered = answer_offer_with(
+            &local_pc,
+            Some(&local_mic),
+            &init_teams,
+            None,
+            AnswerVideo::Receive,
+            None,
+            None,
+            false,
+            Some(&local_gathered),
+            false,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+        let mut plan = answered.remote.plan();
+        let camera_mid = answered.camera_mid.unwrap_or_else(|| CAMERA_MID.into());
+        remote_pc
+            .set_remote_description(local_pc.current_local_description().unwrap())
+            .await
+            .unwrap();
+
+        let (l_relay, r_relay) = (local_pc.clone(), remote_pc.clone());
+        let relay = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    Some(c) = for_remote.recv() => { let _ = r_relay.add_ice_candidate(c).await; }
+                    Some(c) = for_local.recv() => { let _ = l_relay.add_ice_candidate(c).await; }
+                    else => break,
+                }
+            }
+        });
+
+        let last_bundle_mid = |sdp: &str| -> String {
+            sdp.lines()
+                .find_map(|l| l.strip_prefix("a=group:BUNDLE "))
+                .and_then(|rest| rest.split_whitespace().last())
+                .expect("BUNDLE line")
+                .to_string()
+        };
+
+        // Step 2: Remote sends reneg-01 adding data_2 (just like Teams Desktop).
+        let _dc = remote_pc
+            .create_data_channel("main-channel", DataChannelInit::default())
+            .unwrap();
+        let reneg1 = remote_pc.create_offer(both_ways.clone()).await.unwrap();
+        let raw_data_mid = last_bundle_mid(&reneg1.to_string());
+        let reneg1_sdp = reneg1
+            .to_string()
+            .replace(
+                &format!("a=group:BUNDLE audio_0 video_1 {raw_data_mid}"),
+                "a=group:BUNDLE audio_0 video_1 data_2",
+            )
+            .replace(&format!("a=mid:{raw_data_mid}\r\n"), "a=mid:data_2\r\n");
+        remote_pc
+            .set_local_description(SessionDescription::parse(&reneg1_sdp, SdpType::Offer).unwrap())
+            .await
+            .unwrap();
+        let reneg1_teams = sdp::to_teams_offer(&reneg1_sdp, &plan, &mut ssrc)
+            .unwrap()
+            .sdp;
+        let _ = answer_offer_with(
+            &local_pc,
+            None,
+            &reneg1_teams,
+            Some(&plan),
+            AnswerVideo::Receive,
+            None,
+            None,
+            false,
+            Some(&local_gathered),
+            false,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+        remote_pc
+            .set_remote_description(local_pc.current_local_description().unwrap())
+            .await
+            .unwrap();
+
+        let (_handle, control) = crate::control::call_channel();
+        let mut local_video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            control.video.clone(),
+            control.updates(),
+        );
+        let camera_line = local_pc
+            .transceivers()
+            .into_iter()
+            .find(|t| t.mid().as_deref() == Some(camera_mid.as_str()))
+            .unwrap();
+        local_video
+            .set_lines(VideoLines {
+                camera: camera_line,
+                share: None,
+            })
+            .unwrap();
+
+        // Optional Step 3: Remote shares on appsharing_3 (cases b & c) and optionally stops (case b).
+        let mut remote_share_tx = None;
+        if mode >= 1 {
+            let src = NativeVideoSource::new(
+                VideoResolution {
+                    width: WIDTH,
+                    height: HEIGHT,
+                },
+                true,
+            );
+            let tr = factory.create_video_track("remote-screen", src);
+            let tx = remote_pc
+                .add_transceiver(
+                    MediaStreamTrack::Video(tr),
+                    RtpTransceiverInit {
+                        direction: RtpTransceiverDirection::SendOnly,
+                        stream_ids: vec!["screen".into()],
+                        send_encodings: vec![],
+                    },
+                )
+                .unwrap();
+            let offer = remote_pc.create_offer(both_ways.clone()).await.unwrap();
+            let raw_mid = last_bundle_mid(&offer.to_string());
+            let offer_sdp = offer
+                .to_string()
+                .replace(
+                    &format!("a=group:BUNDLE audio_0 video_1 data_2 {raw_mid}"),
+                    "a=group:BUNDLE audio_0 video_1 data_2 appsharing_3",
+                )
+                .replace(&format!("a=mid:{raw_mid}\r\n"), "a=mid:appsharing_3\r\n");
+            remote_pc
+                .set_local_description(
+                    SessionDescription::parse(&offer_sdp, SdpType::Offer).unwrap(),
+                )
+                .await
+                .unwrap();
+            let mut rplan = plan.clone();
+            rplan.screen_share_mids.push("appsharing_3".into());
+            let teams = sdp::to_teams_offer(&offer_sdp, &rplan, &mut ssrc)
+                .unwrap()
+                .sdp;
+            let ans = answer_offer_with(
+                &local_pc,
+                None,
+                &teams,
+                Some(&plan),
+                AnswerVideo::Receive,
+                None,
+                None,
+                false,
+                Some(&local_gathered),
+                false,
+                false,
+                false,
+            )
+            .await
+            .unwrap();
+            remember_share_mids(&mut plan, &ans.remote);
+            super::peer_sdp::adopt_negotiated_share(
+                &local_pc,
+                &factory,
+                &ans.remote,
+                &mut local_video,
+            )
+            .unwrap();
+            remote_pc
+                .set_remote_description(local_pc.current_local_description().unwrap())
+                .await
+                .unwrap();
+            remote_share_tx = Some(tx);
+
+            if mode == 1 {
+                // Remote stops sharing with port 0.
+                remote_share_tx.as_ref().unwrap().stop().unwrap();
+                let stop_offer = remote_pc.create_offer(both_ways.clone()).await.unwrap();
+                let stop_sdp = stop_offer.to_string();
+                remote_pc.set_local_description(stop_offer).await.unwrap();
+                let stop_teams = sdp::to_teams_offer(&stop_sdp, &rplan, &mut ssrc)
+                    .unwrap()
+                    .sdp;
+                let stop_ans = answer_offer_with(
+                    &local_pc,
+                    None,
+                    &stop_teams,
+                    Some(&plan),
+                    AnswerVideo::Receive,
+                    None,
+                    None,
+                    false,
+                    Some(&local_gathered),
+                    false,
+                    false,
+                    false,
+                )
+                .await
+                .unwrap();
+                remember_share_mids(&mut plan, &stop_ans.remote);
+                local_video.forget_stopped_share_line();
+                remote_pc
+                    .set_remote_description(local_pc.current_local_description().unwrap())
+                    .await
+                    .unwrap();
+            }
+        }
+
+        // Wait briefly so real ICE gathering finishes on local_pc.
+        let _ = local_gathered.candidates().await;
+
+        // Step 4: Local clicks StartShare!
+        if !local_video.has_share_line() {
+            attach_share_line(
+                &local_pc,
+                &factory,
+                &mut local_video,
+                &plan,
+                Some(&camera_mid),
+            )
+            .unwrap();
+        }
+        let screen_source = ShareSource {
+            id: 1,
+            kind: ShareKind::Screen,
+            title: "Test screen".into(),
+        };
+        local_video.start_share(&screen_source).unwrap();
+        let (browser_offer, signaled) = build_same_peer_offer(
+            &local_pc,
+            &plan,
+            Layout::OneToOne,
+            false,
+            false,
+            true,
+            &camera_mid,
+            None,
+            local_video.share_mid(),
+            Some(&local_gathered),
+        )
+        .await
+        .unwrap();
+        local_video.apply_pending_share_parameters().unwrap();
+        if let Some(mid) = local_video.share_mid() {
+            remember_share_mid(&mut plan, &mid);
+        }
+
+        let parsed = sdp::parse(&signaled.sdp).unwrap();
+        let port = parsed.media[0].port.as_str();
+        assert_ne!(port, "0", "{case}: audio port must be live");
+        let data = parsed
+            .media
+            .iter()
+            .find(|m| m.kind == "x-data")
+            .expect("x-data line");
+        assert_eq!(data.port, port, "{case}: x-data port matches bundle");
+        assert_eq!(
+            data.values("candidate").count(),
+            0,
+            "{case}: x-data must not carry a=candidate lines! sdp:\n{}",
+            signaled.sdp
+        );
+        assert!(
+            !data.has("end-of-candidates"),
+            "{case}: x-data must not carry end-of-candidates! sdp:\n{}",
+            signaled.sdp
+        );
+        let share = parsed
+            .media
+            .iter()
+            .find(|m| m.port != "0" && m.value("label") == Some("applicationsharing-video"))
+            .expect("active share line");
+        assert_eq!(share.port, port, "{case}: share port matches bundle");
+        assert_eq!(share.value("rtcp"), Some(port), "{case}: share rtcp port");
+        assert_eq!(share.direction(), Some("sendonly"), "{case}");
+        assert_eq!(share.value("setup"), Some("active"), "{case}");
+        assert!(
+            share.values("rtpmap").all(|v| {
+                let lower = v.to_ascii_lowercase();
+                lower.contains("h264") || lower.contains("rtx")
+            }),
+            "{case}: share must offer H.264/RTX only: {:?}",
+            share.values("rtpmap").collect::<Vec<_>>()
+        );
+        assert!(
+            share
+                .values("fmtp")
+                .any(|v| v.contains("max-fs=8160;max-mbps=135000;max-fps=1500")),
+            "{case}: share must advertise 1080p15 H.264 capability"
+        );
+        let main_video = parsed
+            .media
+            .iter()
+            .find(|m| m.value("label") == Some("main-video"))
+            .expect("main-video line");
+        assert!(
+            main_video
+                .values("fmtp")
+                .all(|v| !v.contains("max-fs=8160")),
+            "{case}: main-video must not receive share 1080p fmtp overrides"
+        );
+
+        // Remote PeerConnection accepts our Teams offer and answers!
+        if mode == 2
+            && let Some(tx) = remote_share_tx.as_ref()
+        {
+            let _ = tx.set_direction(RtpTransceiverDirection::RecvOnly);
+            let _ = tx.sender().set_track(None);
+        }
+        let remote_seen = sdp::from_teams_offer(&signaled.sdp).unwrap();
+        remote_pc
+            .set_remote_description(
+                SessionDescription::parse(&remote_seen.browser_sdp, SdpType::Offer).unwrap(),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{case}: remote rejected offer: {e}"));
+        let remote_ans = remote_pc
+            .create_answer(AnswerOptions::default())
+            .await
+            .unwrap();
+        let remote_ans_sdp = remote_ans.to_string();
+        remote_pc.set_local_description(remote_ans).await.unwrap();
+        let teams_ans = sdp::to_teams_answer(&remote_ans_sdp, &remote_seen, &mut ssrc)
+            .unwrap()
+            .sdp;
+        apply_answer(&local_pc, &teams_ans, &signaled, &browser_offer)
+            .await
+            .unwrap_or_else(|e| panic!("{case}: local rejected answer: {e}"));
+
+        let _ = open_data_channel;
+        relay.abort();
+        local_video.stop_all();
+        local_pc.close();
+        remote_pc.close();
+    }
+
+    run_state("(a) never shared", 0).await;
+    run_state("(b) remote shared then stopped", 1).await;
+    run_state("(c) active remote share takeover", 2).await;
 }
