@@ -1375,6 +1375,10 @@ calls:
     allow_attendee_camera: Consenti la fotocamera ai partecipanti
     allow_attendee_mic: Consenti il microfono ai partecipanti
     close_list: "Chiudi l'elenco delle persone"
+    type_a_name: "Digita un nome"
+    not_in_meeting: "Non in questa riunione"
+    not_in_call: "Non in questa chiamata"
+    no_results: "Nessun risultato trovato"
     disable_attendee_camera: "Disabilita videocamera per i partecipanti"
     disable_attendee_mic: "Disabilita il microfono dei partecipanti"
     hands_count: "Mani alzate (%{count})"

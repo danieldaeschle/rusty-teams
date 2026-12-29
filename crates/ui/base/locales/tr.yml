@@ -1375,6 +1375,10 @@ calls:
     allow_attendee_camera: "Katılımcıların kameraya erişimine izin ver"
     allow_attendee_mic: "Katılımcıların mikrofona erişimine izin ver"
     close_list: Kişi listesini kapat
+    type_a_name: "Bir ad yazın"
+    not_in_meeting: "Bu toplantıda değil"
+    not_in_call: "Bu aramada değil"
+    no_results: "Sonuç bulunamadı"
     disable_attendee_camera: "Kamerayı katılımcılar için devre dışı bırak"
     disable_attendee_mic: "Mikrofonu katılımcılar için devre dışı bırak"
     hands_count: Kaldırılan eller (%{count})

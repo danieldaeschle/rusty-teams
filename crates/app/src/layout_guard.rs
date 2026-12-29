@@ -1042,7 +1042,7 @@ pub(crate) mod frames {
         visual.dispatch_action(GoForward);
         assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
         // Saved is not a place: Back closes it and stays on the chat.
-        visual.simulate_keystrokes("ctrl-4");
+        visual.simulate_keystrokes("ctrl-shift-4");
         visual.run_until_parked();
         assert!(state.read_with(&visual, |state, _| state.quick_view.is_some()));
         visual.dispatch_action(GoBack);

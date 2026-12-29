@@ -34,7 +34,9 @@ use super::call_organizer::{
     camera_menu_button, captions_hint_chip, captions_overlay, lobby_banner, more_button, pin_chip,
     spotlight_chip, with_tile_menu,
 };
-use super::call_people::{lock_banner, lock_chip, options_dialog, people_button, people_panel};
+use super::call_people::{
+    PeopleSearch, lock_banner, lock_chip, options_dialog, people_button, people_panel,
+};
 use super::call_share_prompt::{ShareStart, start_share};
 use super::call_speaker::{SpeakerVolume, speaker_volume_item};
 use super::call_stage::{StageMode, popped_placeholder, render_stage};
@@ -1683,6 +1685,7 @@ pub fn render_call_view(
     chat: Option<AnyElement>,
     fullscreen: bool,
     call_width: f32,
+    people_search: Option<&PeopleSearch>,
 ) -> Option<AnyElement> {
     let call = state.call.as_ref()?;
     let model = &call.model;
@@ -1891,7 +1894,7 @@ pub fn render_call_view(
                 .flatten()
                 .map(IntoElement::into_any_element),
         )
-        .chain(people_panel(app, state, call))
+        .chain(people_panel(app, state, call, people_search))
         .chain(meeting_info_panel(app, call, now))
         .collect();
     // The row below the toolbar is as wide as the call.

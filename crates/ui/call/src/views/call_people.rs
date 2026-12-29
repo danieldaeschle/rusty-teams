@@ -6,6 +6,7 @@ use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
+    input::{Input, InputState},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     tooltip::Tooltip,
     v_flex,
@@ -25,8 +26,10 @@ use super::scroll_edge::with_top_edge;
 use super::widgets::{Corner, corner_badge_at, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{
-    ActiveCall, CallModel, PeopleSections, PersonRow, people_count, people_sections,
+    ActiveCall, CallKind, CallModel, PeopleSections, PersonRow, TransferCandidate, people_count,
+    people_sections,
 };
+use crate::fuzzy;
 use crate::i18n::{tr, tr_with};
 use crate::theme::{self, ElevatedSurface as _};
 
@@ -36,6 +39,8 @@ const ROW_HEIGHT: f32 = 44.;
 const AVATAR_SIZE: f32 = 28.;
 const MORE_SIZE: f32 = 24.;
 const SECTION_HEIGHT: f32 = 32.;
+const SEARCH_HEIGHT: f32 = 32.;
+const MAX_OTHERS: usize = 6;
 const NAME_LIMIT: usize = 26;
 const STATE_ICON: f32 = 15.;
 const DIALOG_WIDTH: f32 = 460.;
@@ -513,14 +518,108 @@ fn lobby_section(
     )
 }
 
+pub struct PeopleSearch {
+    pub input: Entity<InputState>,
+    pub query: String,
+}
+
+fn search_field(search: &Entity<InputState>) -> Div {
+    div().w_full().flex_none().px(px(12.)).pb(px(8.)).child(
+        h_flex()
+            .debug_selector(|| "call-people-search".into())
+            .w_full()
+            .h(px(SEARCH_HEIGHT))
+            .px(px(8.))
+            .gap(px(6.))
+            .items_center()
+            .rounded(px(6.))
+            .bg(theme::surface_raised())
+            .child(icon(IconName::Search, 14., theme::text_muted()))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(search)
+                        .appearance(false)
+                        .bordered(false)
+                        .cleanable(true),
+                ),
+            ),
+    )
+}
+
+fn other_row(
+    app: &Entity<AppState>,
+    state: &AppState,
+    person: TransferCandidate,
+    search: Option<&PeopleSearch>,
+) -> Stateful<Div> {
+    let (app, search) = (app.clone(), search.map(|search| search.input.clone()));
+    let name = person.name.clone();
+    h_flex()
+        .id(SharedString::from(format!(
+            "call-people-other-{}",
+            person.mri
+        )))
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .flex_none()
+        .px(px(20.))
+        .gap(px(8.))
+        .items_center()
+        .child(person_avatar(
+            &state.directory,
+            person.user_id.as_deref(),
+            &name,
+            AVATAR_SIZE,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(theme::text_label())
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(name),
+        )
+        .child(
+            Button::new(SharedString::from(format!(
+                "call-people-invite-{}",
+                person.mri
+            )))
+            .label(tr("common.invite"))
+            .xsmall()
+            .on_click(move |_, window, cx| {
+                if let Some(search) = &search {
+                    search.update(cx, |search, cx| search.set_value("", window, cx));
+                }
+                app.update(cx, |state, cx| state.invite_call_person(person.clone(), cx))
+            }),
+        )
+}
+
 pub fn people_panel(
     app: &Entity<AppState>,
     state: &AppState,
     call: &ActiveCall,
+    search: Option<&PeopleSearch>,
 ) -> Option<AnyElement> {
     call.people_open.then_some(())?;
     let model = &call.model;
-    let sections = people_sections(model);
+    let query = search.map_or("", |search| search.query.trim());
+    let sections = people_sections(model).found(query);
+    let others = if query.is_empty() || !model.can_invite() {
+        Vec::new()
+    } else {
+        let candidates: Vec<(String, TransferCandidate)> = state
+            .invite_candidates()
+            .into_iter()
+            .map(|candidate| (candidate.name.clone(), candidate))
+            .collect();
+        fuzzy::rank(query, &candidates, MAX_OTHERS)
+    };
+    let nobody = !query.is_empty()
+        && others.is_empty()
+        && sections.groups.is_empty()
+        && (sections.lobby.is_empty() || !model.can_admit());
     let lower_all = model.can_lower_hands().then(|| {
         let app = app.clone();
         Button::new("call-people-lower-all")
@@ -574,7 +673,29 @@ pub fn people_panel(
                         .iter()
                         .map(|row| person_row(app, state, "group", row)),
                 )
-        }));
+        }))
+        .when(!others.is_empty(), |list| {
+            let title = if matches!(model.kind, CallKind::Meeting) {
+                tr("calls.people.not_in_meeting")
+            } else {
+                tr("calls.people.not_in_call")
+            };
+            list.child(section_header(title, None)).children(
+                others
+                    .into_iter()
+                    .map(|person| other_row(app, state, person, search)),
+            )
+        })
+        .when(nobody, |list| {
+            list.child(
+                div()
+                    .px(px(20.))
+                    .py(px(12.))
+                    .text_size(theme::text_label())
+                    .text_color(theme::text_muted())
+                    .child(tr("calls.people.no_results")),
+            )
+        });
     Some(
         v_flex()
             .id("call-people-panel")
@@ -586,6 +707,7 @@ pub fn people_panel(
             .overflow_hidden()
             .bg(theme::surface())
             .child(panel_header(app, model, sections.count))
+            .children(search.map(|search| search_field(&search.input)))
             .child(with_top_edge(
                 body,
                 &call.people_scroll,
