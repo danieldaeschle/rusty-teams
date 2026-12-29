@@ -252,6 +252,14 @@ impl Mode {
     }
 }
 
+/// The WebView2 data folder of an account's embedded pages, and whether they sign in with the
+/// Windows account. Equal to the sign-in host's: WebView2 allows one set of options per folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebViewProfile {
+    pub user_data_folder: std::path::PathBuf,
+    pub os_sso: bool,
+}
+
 pub struct AppState {
     /// The account whose session this state shows: its folders, browser and keyring entries.
     pub account: Account,
@@ -263,6 +271,8 @@ pub struct AppState {
     /// The session's WebView2 sign-in host, which also hosts task module dialogs.
     #[cfg(windows)]
     pub task_dialog_host: Option<Arc<webview::WebViewTransport>>,
+    /// For pages inside the app, such as documents and the video player. Windows only.
+    pub web_pages: Option<WebViewProfile>,
     /// One relaunch per session: the sync and realtime loops can both ask for one before
     /// `cx.quit()` runs, and two children would race for the same WebView2 profile.
     relaunching: bool,
@@ -829,6 +839,7 @@ impl AppState {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            web_pages: None,
             relaunching: false,
             cold_start_account_change: None,
             store,

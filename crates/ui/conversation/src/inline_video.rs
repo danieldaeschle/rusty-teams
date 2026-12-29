@@ -4,7 +4,9 @@ use std::rc::Rc;
 use gpui_kit::*;
 use session::trusted_url::{HostRule, trusted_https_url};
 
-use app_viewers::web_embed::{Native, available};
+use app_viewers::web_embed::Native;
+
+use crate::app_state::WebViewProfile;
 
 const SHAREPOINT_DOMAIN: &str = "sharepoint.com";
 const SHAREPOINT_HOSTS: [HostRule; 1] = [HostRule::Domain(SHAREPOINT_DOMAIN)];
@@ -48,12 +50,18 @@ pub struct InlineVideo {
 
 impl Global for InlineVideo {}
 
-pub fn play(key: SharedString, content_url: &str, window: &mut Window, cx: &mut App) -> bool {
-    let Some(url) = player_url(content_url).filter(|_| available()) else {
+pub fn play(
+    profile: &WebViewProfile,
+    key: SharedString,
+    content_url: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(url) = player_url(content_url) else {
         return false;
     };
     stop(cx);
-    let Some((native, mut new_windows)) = Native::open(&url, window) else {
+    let Some((native, mut new_windows)) = Native::open(profile, &url, window) else {
         return false;
     };
     cx.spawn(async move |cx| {

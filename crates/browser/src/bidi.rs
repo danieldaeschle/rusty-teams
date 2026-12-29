@@ -12,6 +12,7 @@ use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
+use crate::config::Port;
 use crate::error::BrowserError;
 use crate::targets::{self, Tab};
 
@@ -33,7 +34,7 @@ pub type Event = Value;
 
 #[derive(Clone)]
 pub struct Bidi {
-    port: u16,
+    port: Port,
     connection: Arc<Mutex<Option<Connection>>>,
     /// Per tab, whether the first page this session saw in it was Teams.
     first_pages: FirstPages,
@@ -53,7 +54,7 @@ pub struct Context {
 }
 
 impl Bidi {
-    pub fn new(port: u16) -> Bidi {
+    pub fn new(port: Port) -> Bidi {
         Bidi {
             port,
             connection: Arc::new(Mutex::new(None)),
@@ -113,7 +114,7 @@ impl Bidi {
             return Ok(read(open));
         }
         *connection = None;
-        let url = format!("ws://127.0.0.1:{}/session", self.port);
+        let url = format!("ws://127.0.0.1:{}/session", self.port.get());
         let (stream, _) = tokio::time::timeout(
             CONNECT_TIMEOUT,
             connect_async_with_config(&url, Some(websocket_config()), false),
@@ -137,7 +138,7 @@ impl Bidi {
         .map_err(|_| BrowserError::Cdp("session.new timed out".into()))?;
         match opened {
             Err(BrowserError::Cdp(text)) if text.contains("session not created") => {
-                return Err(BrowserError::SessionTaken(self.port));
+                return Err(BrowserError::SessionTaken(self.port.get()));
             }
             outcome => outcome?,
         };
@@ -381,7 +382,7 @@ mod tests {
 
     #[test]
     fn only_the_first_page_seen_in_a_tab_decides() {
-        let bidi = Bidi::new(0);
+        let bidi = Bidi::new(0.into());
         let idp = "https://idp.example.org/login/";
         let teams = "https://teams.cloud.microsoft/";
         let login = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
@@ -424,7 +425,7 @@ mod tests {
                     .unwrap();
             }
         });
-        let bidi = Bidi::new(port);
+        let bidi = Bidi::new(port.into());
         let answer = bidi.call("script.evaluate", json!({})).await.unwrap();
         assert_eq!(
             answer["base64"].as_str().map(str::len),

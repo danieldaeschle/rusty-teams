@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use crate::app_state::AppHandle;
 use crate::i18n::{tr, tr_args};
+use crate::notify::NotificationCenter;
 use crate::theme;
 
 const DIALOG_WIDTH: f32 = 460.;
@@ -197,12 +198,17 @@ pub fn install_now(cx: &mut App) {
 }
 
 /// Settings > General: removes the menu entry and the installed binary.
-pub fn remove(cx: &mut App) {
+pub fn remove(center: &Entity<NotificationCenter>, cx: &mut App) {
     let Some(layout) = Layout::current() else {
         return;
     };
-    match linux_desktop::uninstall(&layout) {
-        Ok(()) => notice(tr("install.removed"), cx),
+    let removed = app_base::autostart::remove_entries_of(&layout.installed_binary())
+        .and_then(|()| linux_desktop::uninstall(&layout));
+    match removed {
+        Ok(()) => {
+            center.update(cx, |center, cx| center.read_auto_start(cx));
+            notice(tr("install.removed"), cx)
+        }
         Err(error) => notice(failure("install.remove_failed", &error.to_string()), cx),
     }
     cx.refresh_windows();

@@ -147,6 +147,26 @@ fn entry(name: &str) -> io::Result<String> {
     login_entry(name, std::env::current_exe()?)
 }
 
+/// Removes the autostart entries of every account that start `executable`.
+#[cfg(target_os = "linux")]
+pub fn remove_entries_of(executable: &Path) -> io::Result<()> {
+    let folder = entry_path().and_then(|path| path.parent().map(Path::to_owned));
+    folder.map_or(Ok(()), |folder| remove_entries_in(&folder, executable))
+}
+
+#[cfg(target_os = "linux")]
+fn remove_entries_in(folder: &Path, executable: &Path) -> io::Result<()> {
+    let executable = executable.to_string_lossy();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let ours = name.to_string_lossy().starts_with(ENTRY_ID);
+        if ours && std::fs::read_to_string(entry.path())?.contains(&*executable) {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// macOS reads no XDG autostart folder: a login item is a LaunchAgent that runs at login.
 #[cfg(target_os = "macos")]
 fn entry_path() -> Option<std::path::PathBuf> {
@@ -392,6 +412,25 @@ mod tests {
         is_translocated, launch_agent, launch_agent_label, launch_command, launched_by_autostart,
         stable_executable,
     };
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn removing_the_app_takes_only_the_entries_that_start_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let write = |name: &str, program: &str| {
+            let entry = desktop_entry("Rusty Teams", Path::new(program));
+            std::fs::write(folder.path().join(name), entry).unwrap();
+        };
+        let installed = "/home/ada/.local/share/rusty-teams/teams";
+        write("rusty-teams.desktop", installed);
+        write("rusty-teams-work.desktop", installed);
+        write("rusty-teams-build.desktop", "/home/ada/src/teams");
+        write("other.desktop", installed);
+        super::remove_entries_in(folder.path(), Path::new(installed)).unwrap();
+        let left = |name: &str| folder.path().join(name).exists();
+        assert!(!left("rusty-teams.desktop") && !left("rusty-teams-work.desktop"));
+        assert!(left("rusty-teams-build.desktop") && left("other.desktop"));
+    }
 
     #[test]
     fn background_choice_survives_a_restart_and_only_applies_to_autostart() {

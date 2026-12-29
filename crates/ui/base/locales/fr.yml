@@ -699,7 +699,7 @@ install:
   not_now: Pas maintenant
   dont_ask: Ne plus demander
   failed: "Impossible d'installer : %{detail}"
-  removed: Retiré du menu des applications
+  removed: "Retiré du menu des applications et du démarrage automatique. Votre connexion et vos messages restent sur cet appareil. Pour les supprimer, déconnectez-vous avant de quitter."
   remove_failed: "Impossible de retirer : %{detail}"
   menu_title: Menu des applications
   installed_detail: "Installé dans %{folder}"
@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: Autoriser et démarrer
     start: Démarrer
     message_placeholder: Saisissez le message à envoyer
-    chat_invisible: Les agents ne peuvent pas encore voir cette conversation.
+    chat_invisible: "Les agents ne peuvent pas encore lire ni écrire ici. Le démarrage active le serveur MCP, ouvre cette conversation aux agents et leur permet d'écrire dans toutes les conversations autorisées."
     extra_placeholder: "p. ex. seulement le backend, ouvrir une PR une fois terminé"
     action_default: "valeur par défaut de l'action"
     from_session: de la session

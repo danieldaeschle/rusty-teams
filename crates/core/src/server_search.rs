@@ -58,7 +58,10 @@ impl<R: Remote> SyncEngine<R> {
         let external = self.search_people(email).await.unwrap_or_default();
         external
             .into_iter()
-            .filter_map(|user| search_person(user, email))
+            .filter_map(|user| {
+                let company_name = self.known_organization(&user.id);
+                search_person(user, email, company_name)
+            })
             .collect()
     }
 
@@ -121,7 +124,11 @@ fn has_person_with_email(people: &[SearchPerson], email: &str) -> bool {
     })
 }
 
-fn search_person(user: graph::User, query: &str) -> Option<SearchPerson> {
+fn search_person(
+    user: graph::User,
+    query: &str,
+    company_name: Option<String>,
+) -> Option<SearchPerson> {
     if !crate::native::user_has_address(
         user.mail.as_deref(),
         user.user_principal_name.as_deref(),
@@ -134,8 +141,7 @@ fn search_person(user: graph::User, query: &str) -> Option<SearchPerson> {
         .clone()
         .or_else(|| user.user_principal_name.clone());
     Some(SearchPerson {
-        company_name: crate::native::known_profile(&user.id)
-            .and_then(|profile| profile.tenant_name),
+        company_name,
         mri: Some(chatsvc::members::user_mri(&user.id)),
         email_addresses: email.into_iter().collect(),
         display_name: user.display_name.unwrap_or_default(),
@@ -185,7 +191,7 @@ mod tests {
             job_title: None,
             department: None,
         };
-        let person = search_person(user, "Ada@Other.Example").unwrap();
+        let person = search_person(user, "Ada@Other.Example", None).unwrap();
         assert_eq!(person.user_id.as_deref(), Some("ada"));
         assert_eq!(person.email_addresses, ["ada@other.example"]);
     }

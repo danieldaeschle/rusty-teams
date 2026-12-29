@@ -256,6 +256,22 @@ fn graph_tag_id(tenant_id: &str, team_id: &str, tag_id: &str) -> String {
 }
 
 impl<R: Remote> SyncEngine<R> {
+    /// The organization the chat service lookups found for a user, when it is known.
+    pub fn known_organization(&self, user_id: &str) -> Option<String> {
+        self.remote
+            .native_cache()?
+            .known_profile(user_id)?
+            .tenant_name
+    }
+
+    /// Who is on the chat's roster of the chat service, see [`crate::native::NativeCache`].
+    pub(crate) fn service_roster(&self, conversation_id: &str) -> Vec<String> {
+        self.remote
+            .native_cache()
+            .map(|cache| cache.roster_user_ids(conversation_id))
+            .unwrap_or_default()
+    }
+
     /// Directory search, answers are cached in memory for five minutes per query.
     pub async fn search_people(&self, query: &str) -> Result<Vec<User>> {
         let key = query.trim().to_lowercase();
@@ -427,16 +443,18 @@ impl<R: Remote> SyncEngine<R> {
             && let Ok(users) = self.search_people(&query).await
         {
             // A list without me is only the people added since, not the whole chat.
-            let members_known = !crate::native::roster_is_outdated(conversation_id)
+            let members_known = !self
+                .remote
+                .native_cache()
+                .is_some_and(|cache| cache.roster_is_outdated(conversation_id))
                 && self.store.chat(conversation_id)?.is_some_and(|chat| {
                     chat.members
                         .iter()
                         .any(|member| member.user_id.as_deref() == Some(my_user_id.as_str()))
                 });
             // A member without a known name is on the roster only.
-            let roster: HashSet<String> = crate::native::roster_user_ids(conversation_id)
-                .into_iter()
-                .collect();
+            let roster: HashSet<String> =
+                self.service_roster(conversation_id).into_iter().collect();
             let is_member = |user_id: &str| {
                 local_member_names.contains_key(user_id)
                     || (members_known && roster.contains(user_id))
@@ -900,10 +918,7 @@ impl<R: Remote> SyncEngine<R> {
             };
             // The chat list leaves out a member the directory has no profile for, such as a
             // person of another organization. The roster has them, their messages have the name.
-            let unlisted = unlisted_ids(
-                crate::native::roster_user_ids(conversation_id),
-                &chat.members,
-            );
+            let unlisted = unlisted_ids(self.service_roster(conversation_id), &chat.members);
             let nameless = people.iter().filter(|person| unnamed(person));
             let wanted: Vec<String> = nameless
                 .map(|person| person.user_id.clone())

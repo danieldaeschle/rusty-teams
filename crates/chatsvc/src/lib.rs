@@ -134,7 +134,9 @@ pub use members::{
     TopicProblem, topic_problem,
 };
 pub use message_reminders::{MessageReminder, ReminderChange};
-pub use messages::{ConversationRef, EditChanges, Messages, new_client_message_id};
+pub use messages::{
+    ConversationRef, EditChanges, Messages, client_message_id, new_client_message_id,
+};
 pub use pins::{
     ChannelFeed, ChannelLayout, ChannelTab, ChatPinbar, FeedFollow, Folder, FolderKind, Folders,
     ListedChannel, ListedTeam, PinnedChannels, PinnedChats, PinnedMessage, Pins, TeamLayout,
