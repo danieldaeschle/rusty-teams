@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostics;
 use crate::os_version;
+use crate::repository::{REPOSITORY, repository_url};
 use crate::version;
 
 pub const SUPPORT_BUNDLES_DIR: &str = "support-bundles";
@@ -10,7 +11,6 @@ pub const CALL_DUMPS_DIR: &str = "call-dumps";
 pub const CRASH_LOG_FILE: &str = "crash.log";
 
 /// Upstream tracker — fork mirror has Issues disabled.
-pub const GITHUB_ISSUES_NEW: &str = "https://github.com/danieldaeschle/rusty-teams/issues/new";
 
 /// Runtime facts for Help, `client.md`, clipboard, and issue drafts. English keys only.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,7 +353,8 @@ pub struct SupportBundlePaths {
 
 pub fn issue_url(client: &ClientInfo, bundle: &SupportBundlePaths) -> String {
     format!(
-        "{GITHUB_ISSUES_NEW}?title={}&body={}",
+        "{}?title={}&body={}",
+        repository_url("issues/new"),
         encode_query(issue_title()),
         encode_query(&issue_body(client, bundle))
     )
@@ -422,9 +423,11 @@ pub fn install_panic_diagnostics_hook() {
     }));
 }
 
-pub fn readme_text() -> &'static str {
-    "Attach the files in this folder to a GitHub issue on danieldaeschle/rusty-teams.\n\
-     The app store, cookies, and tokens are not included.\n"
+pub fn readme_text() -> String {
+    format!(
+        "Attach the files in this folder to a GitHub issue on {REPOSITORY}.\n\
+         The app store, cookies, and tokens are not included.\n"
+    )
 }
 
 #[cfg(test)]
@@ -525,7 +528,7 @@ mod tests {
             folder_name: "support-20260101T000000Z".into(),
         };
         let url = issue_url(&info, &bundle);
-        assert!(url.starts_with(GITHUB_ISSUES_NEW));
+        assert!(url.starts_with(&repository_url("issues/new")));
         assert!(url.contains("title=Bug%20report"));
         assert!(url.contains("body="));
         assert!(url.contains("support-20260101T000000Z"));

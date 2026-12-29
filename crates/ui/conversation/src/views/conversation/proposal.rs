@@ -385,7 +385,7 @@ impl ConversationView {
         let quote = target
             .filter(|(record, _)| !self.in_feed() || record.reply_to_id.is_some())
             .map(|(_, preview)| preview);
-        let outgoing = outgoing_for(&entry, quote, destination);
+        let outgoing = outgoing_for(&entry, quote, destination, &self.app.read(cx).custom_emoji);
         let outbox_id = new_outbox_id();
         agent_api::expect_delivery(&entry.proposal.id, &outbox_id, cx);
         if thread_root.is_none() {

@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: "Diagnostics anonymisés et rapports d'appels récents sur cet ordinateur"
     create_bundle_button: Créer
     open_issue: Ticket GitHub
-    open_issue_detail: Ouvre danieldaeschle/rusty-teams avec un brouillon prérempli
+    open_issue_detail: "Ouvre %{repository} avec un brouillon prérempli"
     open_issue_button: Ouvrir
     copy_summary: Résumé du client
     copy_summary_detail: Copie le même bloc anglais utilisé dans le ticket
@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "Supprimer l'historique de la conversation ?"
   unmute: "Réactiver le son"
 chat_pop_out:
+  close_again: "Le fichier, le message vocal, la modification ou la réponse dans cette fenêtre n'a pas encore été envoyé. Fermez à nouveau la fenêtre pour l'abandonner."
   new_window: "Ouvrir dans une nouvelle fenêtre"
   new_window_thread: "Ouvrir la conversation dans une nouvelle fenêtre"
   not_sent: "Envoyez ou supprimez d'abord le fichier, le message vocal, la modification ou la réponse dans cette fenêtre."
@@ -3238,7 +3239,7 @@ shared_tab:
   modified_by: "Modifié par"
   name: "Nom"
   new_folder: "Nouveau dossier"
-  open_sharepoint: "Ouvrir dans SharePoint ↗"
+  open_sharepoint: "Ouvrir dans SharePoint"
   saved: "Enregistré"
   size: "Taille"
   move_to: "Déplacer vers"

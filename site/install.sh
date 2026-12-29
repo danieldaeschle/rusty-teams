@@ -11,7 +11,8 @@
 set -eu
 
 REPO="danieldaeschle/rusty-teams"
-API="https://api.github.com/repos/$REPO/releases"
+# By number, which stays the same when the repository moves to another owner.
+API="https://api.github.com/repositories/1409045630/releases"
 # The public halves of the release signing key, the same as RELEASE_PUBLIC_KEY of the builds.
 PUBLIC_KEYS="DVs5kaAXBQW5hJghxqqTl5YEEWTYtaPJGwYcnBkt5cU= aQO8Hgv6sosAY2U2GwgPBkOR81bvssSCIyoeRZkP6zE="
 
