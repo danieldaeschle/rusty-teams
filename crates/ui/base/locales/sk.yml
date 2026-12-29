@@ -699,7 +699,7 @@ install:
   not_now: Teraz nie
   dont_ask: "Znova sa nepýtať"
   failed: "Inštalácia zlyhala: %{detail}"
-  removed: "Odstránené z ponuky aplikácií a z automatického spúšťania. Prihlásenie a správy zostanú v tomto zariadení, kým sa neodhlásite."
+  removed: "Odstránené z ponuky aplikácií a z automatického spúšťania. Prihlásenie a správy zostávajú v tomto zariadení. Ak ich chcete odstrániť, odhláste sa pred ukončením aplikácie."
   remove_failed: "Odstránenie zlyhalo: %{detail}"
   menu_title: Ponuka aplikácií
   installed_detail: "Nainštalované v priečinku %{folder}"
@@ -2917,6 +2917,18 @@ team_dialog:
   limit_reached: "Tím nebol vytvorený, pretože ste už dosiahli povolený počet tímov."
   created_soon: "Tím %{team} bol vytvorený. Čoskoro sa zobrazí v zozname."
 channel_dialog:
+  layout: "Rozloženie kanála"
+  posts_detail: "Pridajte príspevok s predmetom a čítajte odpovede pod ním."
+  threads_detail: "Píšte dole a otvárajte odpovede na bočnom paneli."
+  layout_private: "Tento kanál je súkromný. Rusty Teams mení rozloženie len v štandardných kanáloch."
+  layout_read_only: "V režime čítania je rozloženie zamknuté."
+  layout_offline: "Ak chcete zmeniť rozloženie, znova sa pripojte k Teams."
+  layout_partial: "Podrobnosti uložené. Rozloženie sa nepotvrdilo. Pred ďalším pokusom obnovte kanál."
+  layout_saving: "Ukladá sa rozloženie kanála…"
+  layout_loading: "Overuje sa rozloženie kanála v Teams…"
+  layout_unavailable: "Nepodarilo sa overiť tím, štandardný typ kanála alebo povolenia na úpravy. Skontrolujte kanál v Teams a skúste to znova."
+  layout_shared: "Rozloženie sa zmení pre všetkých v kanáli."
+  layout_failed: "Teams nepotvrdil zmenu. Obnovte kanál."
   channel_name: "Názov kanála"
   choose_type: "Vyberte typ kanála"
   create_title: "Vytvoriť kanál pre \"%{team}\" tím"

@@ -408,7 +408,7 @@ install:
   not_now: Ahora no
   dont_ask: No volver a preguntar
   failed: "No se ha podido instalar: %{detail}"
-  removed: "Quitado del menú de aplicaciones y del inicio automático. La sesión y los mensajes permanecen en este dispositivo hasta que cierres sesión."
+  removed: "Quitado del menú de aplicaciones y del inicio automático. La sesión y los mensajes permanecen en este dispositivo. Para eliminarlos, cierra sesión antes de salir."
   remove_failed: "No se ha podido quitar: %{detail}"
   menu_title: Menú de aplicaciones
   installed_detail: "Instalado en %{folder}"
@@ -1112,3 +1112,17 @@ members:
 errors:
   core:
     no_agent_entitlement: "este agente no tiene ninguna aplicación en el chat que eliminar"
+
+channel_dialog:
+  layout: "Diseño del canal"
+  posts_detail: "Publica con un asunto y lee las respuestas debajo."
+  threads_detail: "Escribe abajo y abre las respuestas en un panel lateral."
+  layout_private: "Este canal es privado. Rusty Teams solo permite cambiar el diseño de canales estándar."
+  layout_read_only: "El diseño está bloqueado en modo de solo lectura."
+  layout_offline: "Vuelve a conectarte a Teams para cambiar el diseño."
+  layout_partial: "Detalles guardados. No se confirmó el diseño. Actualiza el canal antes de volver a intentarlo."
+  layout_saving: "Guardando el diseño del canal…"
+  layout_loading: "Comprobando el diseño del canal en Teams…"
+  layout_unavailable: "No se pudo verificar el equipo, el tipo de canal estándar o los permisos de edición. Revisa el canal en Teams y vuelve a intentarlo."
+  layout_shared: "El diseño cambiará para todos los miembros del canal."
+  layout_failed: "Teams no pudo confirmar el cambio. Actualiza el canal."

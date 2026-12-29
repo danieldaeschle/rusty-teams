@@ -699,7 +699,7 @@ install:
   not_now: Agora não
   dont_ask: "Não perguntar novamente"
   failed: "Não foi possível instalar: %{detail}"
-  removed: "Removido do menu de aplicativos e da inicialização automática. Sua entrada e suas mensagens ficam neste dispositivo até você sair da conta."
+  removed: "Removido do menu de aplicativos e da inicialização automática. Sua entrada e suas mensagens ficam neste dispositivo. Para excluí-las, saia da conta antes de encerrar o aplicativo."
   remove_failed: "Não foi possível remover: %{detail}"
   menu_title: Menu de aplicativos
   installed_detail: "Instalado em %{folder}"
@@ -2917,6 +2917,18 @@ team_dialog:
   limit_reached: "A equipe não foi criada porque você já atingiu o limite de equipes permitidas."
   created_soon: "A equipe %{team} foi criada. Ela aparecerá na lista em breve."
 channel_dialog:
+  layout: "Layout do canal"
+  posts_detail: "Crie uma postagem com assunto e leia as respostas abaixo."
+  threads_detail: "Escreva embaixo e abra as respostas no painel lateral."
+  layout_private: "Este canal é privado. O Rusty Teams só altera o layout de canais padrão."
+  layout_read_only: "Layout bloqueado no modo somente leitura."
+  layout_offline: "Reconecte-se ao Teams para alterar o layout."
+  layout_partial: "Detalhes salvos. Layout não confirmado. Atualize o canal antes de tentar novamente."
+  layout_saving: "Salvando o layout do canal…"
+  layout_loading: "Verificando o layout do canal no Teams…"
+  layout_unavailable: "Não foi possível confirmar a equipe, o tipo de canal padrão ou as permissões de edição. Confira o canal no Teams e tente novamente."
+  layout_shared: "O layout mudará para todos no canal."
+  layout_failed: "O Teams não confirmou a alteração. Atualize o canal."
   channel_name: "Nome do canal"
   choose_type: "Escolher um tipo de canal"
   create_title: "Criar um canal para a equipe \"%{team}\""

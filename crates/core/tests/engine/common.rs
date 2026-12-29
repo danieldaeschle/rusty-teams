@@ -139,6 +139,11 @@ pub(crate) struct Fake {
     pub(crate) feed_shared_replies: Mutex<Option<Vec<String>>>,
     /// The thread state the feed names, read together with the shared replies.
     pub(crate) feed_threads: Mutex<Vec<chatsvc::ThreadState>>,
+    /// What `rc_list` answers by channel (a test sets the next answer before each read); a channel
+    /// without one is not faked and records nothing.
+    pub(crate) rc_lists: Mutex<HashMap<String, chatsvc::RcList>>,
+    /// While set, the next `rc_list` waits for it after it was recorded.
+    pub(crate) rc_list_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// Reading the replies of this root fails with this status.
     pub(crate) failing_replies: Mutex<Option<(String, u16)>>,
     pub(crate) delta_fails: Mutex<bool>,
@@ -1654,6 +1659,21 @@ impl Remote for Handle {
                 shared_reply_ids,
                 threads: self.feed_threads.lock().unwrap().clone(),
             }),
+            None => unsupported(),
+        }
+    }
+
+    async fn rc_list(&self, channel_id: &str, since_ms: i64) -> Result<chatsvc::RcList> {
+        let list = self.rc_lists.lock().unwrap().get(channel_id).cloned();
+        match list {
+            Some(list) => {
+                self.record(format!("rc_list {channel_id} {since_ms}"));
+                let gate = self.rc_list_gate.lock().unwrap().take();
+                if let Some(gate) = gate {
+                    gate.notified().await;
+                }
+                Ok(list)
+            }
             None => unsupported(),
         }
     }

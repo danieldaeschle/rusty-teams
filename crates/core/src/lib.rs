@@ -70,6 +70,7 @@ mod people;
 mod presence;
 mod preview;
 mod profile;
+mod rc_sync;
 mod receipts;
 mod recording_rights;
 mod remote;

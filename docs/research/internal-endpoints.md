@@ -54,6 +54,9 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/users/ME/conversations/{id}/rcmetadata/{rootId}` | PUT | `crates/chatsvc/src/saved.rs` | save / unsave message | W | no |
 | `/users/ME/conversations/48:reminders/messages?...` | GET | `crates/chatsvc/src/message_reminders.rs` | message reminders list (`duedate`, `completeddate`) | R | no - Graph has no message reminders |
 | `/users/ME/conversations/{id}/rcmetadata/{rootId}` | PUT | `crates/chatsvc/src/message_reminders.rs` | Remind me: set `{r, mid}`, complete `{r: 0}`, remove `{dr: true}` | W | no |
+| `/users/8:orgid:{me}/conversations/{id}/rcmetadata/{rootId}` | PUT | `crates/chatsvc/src/post_follow.rs` | follow or unfollow a thread or post: `{f: 1}` or `{f: 3}` | W | no |
+| `/users/ME/conversations/{id}/messages/{rootId}/properties?name=emotions` | PUT | `crates/chatsvc/src/post_follow.rs` | the `follow` annotation (`value` 1 or 0) after the follow write succeeded | W | no |
+| `/users/ME/conversations/{id}/rcmetadata?startTime=&pageSize=` | GET | `crates/chatsvc/src/rc_list.rs` | follow (`f`) and read state of the threads or posts of a channel changed since `startTime` (their `lu`), read from a stored cursor | R | no |
 | `/users/ME/conversations/48:calllogs/messages?...` | GET | `crates/chatsvc/src/calllog.rs` | call history | R | no - `callRecords` is app-only |
 | `/users/ME/properties` | GET | `crates/chatsvc/src/settings.rs` | user settings bag (sections, team order, skin tone, personal sound) | R | no |
 | `/users/ME/properties?name={key}` | PUT | `crates/chatsvc/src/settings.rs`, `crates/chatsvc/src/sound_settings.rs` | write user settings | W | no |
@@ -90,6 +93,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/beta/teams/create` | POST | `crates/chatsvc/src/team_admin.rs` | create a team | W | yes - `POST /teams`, but the Teams web token has no `Team.Create` |
 | `/beta/teams/{teamThreadId}/channels` | POST | `crates/chatsvc/src/team_admin.rs` | create standard channel | W | yes - `POST /teams/{id}/channels`, but the Teams web token has no `Channel.Create` |
 | `/beta/teams/{teamThreadId}/channels/{channelId}` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename / delete standard channel | W | yes - `PATCH`/`DELETE /teams/{id}/channels/{id}`, no `Channel.ReadWrite.All` / `Channel.Delete.All` in the Teams web token |
+| `/beta/teams/{teamThreadId}/channels/{channelId}` | PATCH | `crates/chatsvc/src/team_admin.rs` | switch a standard channel between Posts and Threads with `chatModalityType` | W | no documented Graph equivalent for writing this modality |
 | `teams.microsoft.com/api/mt/emea//beta/meetings/v1/options/{tenant}/{organizer}/{thread}/0?monarch=true` | GET | `crates/calling/src/meeting_options.rs` | meeting options read | R | partly - onlineMeeting GET (organizer only) |
 | `/beta/meetings/v1/options/{...}/0/0?monarch=true` | POST | `crates/calling/src/meeting_options.rs` | meeting options write (lobby, presenters, chat) | W | partly - onlineMeeting PATCH (organizer only, not live) |
 | `/beta/meetings/fluidboard?threadId&organizerId&tenantId&meetingTitle` | GET | `crates/calling/src/whiteboard.rs` | meeting whiteboard URL | R | no |
