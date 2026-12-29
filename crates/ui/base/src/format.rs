@@ -529,9 +529,17 @@ fn is_cjk_ideograph(character: char) -> bool {
     )
 }
 
+/// As in Teams: brackets and punctuation do not count, and one word gives one letter.
 pub fn initials(name: &str) -> String {
-    let words: Vec<&str> = name
-        .split(|character: char| !character.is_alphanumeric())
+    let plain = without_brackets(name);
+    let plain = if plain.contains(char::is_alphanumeric) {
+        plain.as_str()
+    } else {
+        name
+    };
+    let words: Vec<&str> = plain
+        .split_whitespace()
+        .map(|word| word.trim_start_matches(|character: char| !character.is_alphanumeric()))
         .filter(|word| !word.is_empty())
         .collect();
     if let Some(first) = words
@@ -543,7 +551,7 @@ pub fn initials(name: &str) -> String {
     }
     let letters: Vec<char> = match words.as_slice() {
         [] => return "?".to_owned(),
-        [single] => single.chars().take(2).collect(),
+        [single] => single.chars().take(1).collect(),
         [first, .., last] => first.chars().take(1).chain(last.chars().take(1)).collect(),
     };
     letters.into_iter().flat_map(char::to_uppercase).collect()
@@ -562,8 +570,39 @@ pub fn team_initials(name: &str) -> String {
     }
 }
 
+/// "Mara" of "Mara Lindqvist" and of "Lindqvist, Mara".
 pub fn first_name(name: &str) -> &str {
-    name.split_whitespace().next().unwrap_or(name)
+    if let Some((family, rest)) = name.split_once(',') {
+        let is_title = |word: &str| word.chars().filter(|letter| letter.is_uppercase()).count() > 1;
+        if let Some(given) = first_word_of(rest).filter(|word| !is_title(word)) {
+            return given;
+        }
+        return first_word_of(family).unwrap_or(name);
+    }
+    first_word_of(name).unwrap_or(name)
+}
+
+fn first_word_of(text: &str) -> Option<&str> {
+    text.split_whitespace()
+        .map(|word| word.trim_matches(','))
+        .find(|word| !word.is_empty())
+}
+
+fn without_brackets(name: &str) -> String {
+    let mut depth = 0usize;
+    name.chars()
+        .filter(|character| match character {
+            '(' | '[' | '{' | '<' => {
+                depth += 1;
+                false
+            }
+            ')' | ']' | '}' | '>' => {
+                depth = depth.saturating_sub(1);
+                false
+            }
+            _ => depth == 0,
+        })
+        .collect()
 }
 
 pub fn badge_text(count: u32) -> String {
@@ -1044,7 +1083,12 @@ mod tests {
     #[test]
     fn initials_use_first_and_last_word() {
         assert_eq!(initials("Mara Lindqvist"), "ML");
-        assert_eq!(initials("Ada"), "AD");
+        assert_eq!(initials("Ada"), "A");
+        assert_eq!(initials("Anna Berg (Contoso)"), "AB");
+        assert_eq!(initials("Lindqvist, Mara"), "LM");
+        assert_eq!(first_name("Lindqvist, Mara"), "Mara");
+        assert_eq!(first_name("Mara Lindqvist, PhD"), "Mara");
+        assert_eq!(first_name("Mara Lindqvist"), "Mara");
         assert_eq!(initials("anna maria von Berg"), "AB");
         assert_eq!(initials("  "), "?");
         assert_eq!(initials("Release planning"), "RP");
