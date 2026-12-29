@@ -23,13 +23,14 @@ use super::super::actions::{
     SetHeading3, SetParagraph, ToggleBold, ToggleCode, ToggleCodeBlock, ToggleFormatBar,
     ToggleItalic, ToggleQuote, ToggleStrike, ToggleSubscript, ToggleSuperscript, ToggleUnderline,
 };
-use super::super::attachment_tray::{inline_preview, render_tray};
+use super::super::attachment_tray::{AltButton, PreviewImage, inline_preview, render_tray};
 use super::super::format_toolbar::{self};
 use super::super::link_preview::{draft_link, link_preview_card, meeting_join_chip};
 use super::super::shortcuts::{
     ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom, ScrollMessagesToTop,
 };
 use super::super::widgets::{icon, symbol};
+use super::alt_text;
 use super::code_language::is_code_header_token;
 use super::rule::{is_rule_token, render_rule_token};
 use super::table::{SelectTableLine, TableKey, TableLineMenu, is_table_token};
@@ -606,12 +607,23 @@ impl Render for Composer {
                         .read_with(cx, |this, _| this.tray.image(id))
                         .ok()
                         .flatten();
+                    let alt = matches!(preview, Some(PreviewImage::Inline { .. })).then(|| {
+                        let composer = tokens_composer.clone();
+                        let written = composer.read_with(cx, |this, _| this.tray.alt(id).is_some());
+                        AltButton {
+                            written: written.unwrap_or(false),
+                            open: Rc::new(move |window, cx| {
+                                alt_text::open_alt_text(&composer, id, window, cx)
+                            }),
+                        }
+                    });
                     let remove_composer = tokens_composer.clone();
                     return inline_preview(
                         id,
                         preview,
                         context.available_width(),
                         context.is_selected(),
+                        alt,
                         Rc::new(move |window, cx| {
                             remove_composer
                                 .update(cx, |this, cx| this.remove_image_token(id, window, cx))

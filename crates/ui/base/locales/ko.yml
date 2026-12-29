@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "%{agent}이(가) 연결되어 있지 않습니다: %{feedback}"
   write_myself: "직접 작성"
 composer:
+  alt:
+    title: "대체 텍스트 추가"
+    edit: "대체 텍스트 편집"
+    question: "이 이미지를 시각 장애가 있는 사용자나 시력이 낮은 사용자에게 어떻게 설명하시겠습니까?"
+    placeholder: "이미지를 설명합니다. 대체 텍스트는 최대 240자까지 가능합니다"
   voice:
     record: "음성 메시지 녹음"
     send: "음성 메시지 보내기"

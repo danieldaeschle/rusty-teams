@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "%{agent} غير متصل: %{feedback}"
   write_myself: "سأكتبه بنفسي"
 composer:
+  alt:
+    title: "إضافة نص بديل"
+    edit: "تحرير نص بديل"
+    question: "كيف ستصف هذه الصورة لشخص كفيف أو ضعيف البصر؟"
+    placeholder: "صف الصورة، يمكن أن يصل طول النص البديل إلى 240 من الأحرف"
   voice:
     record: "تسجيل رسالة صوتية"
     send: "إرسال الرسالة الصوتية"

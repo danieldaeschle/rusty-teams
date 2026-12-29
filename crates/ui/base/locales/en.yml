@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "%{agent} is not connected: %{feedback}"
   write_myself: "Write it myself"
 composer:
+  alt:
+    title: "Add alt text"
+    edit: "Edit alt text"
+    question: "How would you describe this image to someone who is blind or low vision?"
+    placeholder: "Describe the image, alt text can be up to 240 characters"
   voice:
     record: "Record a voice message"
     send: "Send voice message"

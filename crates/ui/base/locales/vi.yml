@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "%{agent} chưa kết nối: %{feedback}"
   write_myself: "Tự viết"
 composer:
+  alt:
+    title: "Thêm văn bản thay thế"
+    edit: "Chỉnh sửa văn bản thay thế"
+    question: "Bạn sẽ mô tả hình ảnh này như thế nào với một người mù hoặc có thị lực kém?"
+    placeholder: "Mô tả hình ảnh, văn bản thay thế có thể dài tối đa 240 ký tự"
   voice:
     record: "Ghi tin nhắn thoại"
     send: "Gửi tin nhắn thoại"

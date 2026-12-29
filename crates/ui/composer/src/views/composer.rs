@@ -21,6 +21,7 @@ use teams_core::{
     UploadedFile, changed_span, map_offset, reverse_edits,
 };
 
+mod alt_text;
 mod attach_menu;
 mod cloud_picker;
 mod code_language;

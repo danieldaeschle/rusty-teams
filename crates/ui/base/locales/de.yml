@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "%{agent} ist nicht verbunden: %{feedback}"
   write_myself: "Selbst schreiben"
 composer:
+  alt:
+    title: "Alternativtext hinzufügen"
+    edit: "Alternativtext bearbeiten"
+    question: "Wie würden Sie dieses Bild jemandem beschreiben, der blind oder sehbehindert ist?"
+    placeholder: "Beschreiben Sie das Bild. Alternativtext kann bis zu 240 Zeichen umfassen"
   voice:
     record: "Sprachnachricht aufnehmen"
     send: "Sprachnachricht senden"

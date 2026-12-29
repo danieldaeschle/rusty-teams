@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "%{agent} 未連線：%{feedback}"
   write_myself: "我自己寫"
 composer:
+  alt:
+    title: "新增替代文字"
+    edit: "編輯替代文字"
+    question: "您會如何向視障或視力不足的使用者描述此影像?"
+    placeholder: "描述影像。替代文字最多只能有 240 個字元"
   voice:
     record: "錄製語音訊息"
     send: "傳送語音訊息"

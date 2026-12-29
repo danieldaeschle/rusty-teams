@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "%{agent} 未连接：%{feedback}"
   write_myself: "我自己写"
 composer:
+  alt:
+    title: "添加替换文字"
+    edit: "编辑替换文字"
+    question: "如何向失明或低视力用户描述此图像?"
+    placeholder: "描述图像，替换文字最多可以是 240 个字符"
   voice:
     record: "录制语音消息"
     send: "发送语音消息"

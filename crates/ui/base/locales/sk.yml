@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "%{agent} nie je pripojený: %{feedback}"
   write_myself: "Napísať sám"
 composer:
+  alt:
+    title: "Pridať alternatívny text"
+    edit: "Upraviť alternatívny text"
+    question: "Ako by ste tento obrázok opísali nevidiacemu alebo zrakovo postihnutému?"
+    placeholder: "Popíšte obrázok. Alternatívny text môže mať do 240 znakov"
   voice:
     record: "Nahrať hlasovú správu"
     send: "Odoslať hlasovú správu"

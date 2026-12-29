@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "%{agent} bağlı değil: %{feedback}"
   write_myself: "Kendim yazacağım"
 composer:
+  alt:
+    title: "Alternatif metin ekle"
+    edit: "Alternatif metni düzenle"
+    question: "Bu resmi görme engelli veya az gören birisine nasıl tarif edersiniz?"
+    placeholder: "Resmi açıklayın. Alternatif metin en fazla 240 karakter içerebilir"
   voice:
     record: "Sesli mesaj kaydet"
     send: "Sesli mesajı gönder"

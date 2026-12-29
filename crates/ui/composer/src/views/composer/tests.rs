@@ -157,6 +157,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
             name: "pasted-image.png".into(),
             image: Arc::new(Image::from_bytes(ImageFormat::Png, vec![1, 2, 3])),
             dimensions: Some((1, 1)),
+            alt: None,
         })],
         files: vec![OutgoingFile {
             name: "plan.pdf".into(),
@@ -188,6 +189,7 @@ fn placed_image(width: u32) -> crate::outgoing::OutgoingImage {
         name: "pasted-image.png".into(),
         image: Arc::new(Image::from_bytes(ImageFormat::Png, vec![width as u8])),
         dimensions: Some((width, width)),
+        alt: None,
     })
 }
 

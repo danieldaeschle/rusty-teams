@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "%{agent} nie jest połączony: %{feedback}"
   write_myself: "Napisz samodzielnie"
 composer:
+  alt:
+    title: "Dodaj tekst alternatywny"
+    edit: "Edytuj tekst alternatywny"
+    question: "Jak opisałbyś ten obraz osobie niewidomej lub słabowidzącej?"
+    placeholder: "Opisz obraz. Tekst alternatywny może zawierać maksymalnie następującą liczbę znaków: 240"
   voice:
     record: "Nagraj wiadomość głosową"
     send: "Wyślij wiadomość głosową"

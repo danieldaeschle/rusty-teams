@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "%{agent} n’est pas connecté : %{feedback}"
   write_myself: "Écrire moi-même"
 composer:
+  alt:
+    title: "Ajouter un texte de remplacement"
+    edit: "Modifier le texte de remplacement"
+    question: "Comment décrire l’image à une personne non voyante ou malvoyante ?"
+    placeholder: "Décrire l’image, le texte de remplacement peut avoir jusqu’à 240 caractères"
   voice:
     record: "Enregistrer un message vocal"
     send: "Envoyer le message vocal"

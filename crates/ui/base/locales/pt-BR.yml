@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "Sem conexão com %{agent}: %{feedback}"
   write_myself: "Escrever por conta própria"
 composer:
+  alt:
+    title: "Adicionar texto alternativo"
+    edit: "Editar texto alternativo"
+    question: "Como você descreveria essa imagem para alguém com deficiência visual ou visão subnormal?"
+    placeholder: "Descreva a imagem. O texto Alt pode ter até 240 caracteres"
   voice:
     record: "Gravar mensagem de voz"
     send: "Enviar mensagem de voz"

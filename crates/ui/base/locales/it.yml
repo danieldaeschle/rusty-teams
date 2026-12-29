@@ -2314,6 +2314,11 @@ proposal:
   revision_unheard: "%{agent} non è connesso: %{feedback}"
   write_myself: "Scrivi tu"
 composer:
+  alt:
+    title: "Aggiungi testo alternativo"
+    edit: "Modifica testo alternativo"
+    question: "Come descriveresti questa immagine ad un utente non vedente o ipovedente?"
+    placeholder: "Descrivi l’immagine. Il testo alternativo può avere fino a 240 caratteri"
   voice:
     record: "Registra un messaggio vocale"
     send: "Invia messaggio vocale"
