@@ -33,7 +33,8 @@ pub use hosts::{
 };
 pub use media::{
     download_avatar, download_file, download_image, fetch_display_name, personal_avatar_url,
-    personal_file_url, personal_image_url, upload_image, upload_voice,
+    personal_content_download_url, personal_file_url, personal_image_url, upload_image,
+    upload_voice,
 };
 pub use own_status::{own_status, presence_service, presence_service_with};
 pub use people::{PersonalPerson, search_people};

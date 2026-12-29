@@ -191,7 +191,9 @@ async fn save_personal_file(
     if !matches!(source, DownloadSource::Share) {
         return Err(tr("notice.personal_library_download_unavailable"));
     }
-    if chatsvc::personal::personal_file_url(&card.open_url).is_none() {
+    if chatsvc::personal::personal_file_url(&card.open_url).is_none()
+        && chatsvc::personal::personal_content_download_url(&card.open_url).is_none()
+    {
         return Err(tr("notice.personal_link_download_unavailable"));
     }
     let mut part = PartFile::create_at(target, replacement).map_err(|error| short_error(&error))?;

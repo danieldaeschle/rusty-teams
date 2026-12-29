@@ -69,6 +69,10 @@ try {
     "mtsvc.fl": "https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite",
   };
 
+  const BEARER_PATTERNS = {
+    "personal.files": /https:\/\/my\.microsoftpersonalcontent\.com\/v2\/files\.readwrite\.all/i,
+  };
+
   // Teams web renews a token only when it asks for something itself, which a hidden page may never
   // do. Then the page's own refresh token gets one, as MSAL would, kept in this page only.
   const renewBearer = async (service, identity) => {
@@ -103,9 +107,13 @@ try {
   };
 
   const bearerFor = async (service, identity) => {
-    const pattern = new RegExp(service.replace(".", "\\.") + "\\.teams\\.microsoft\\.com", "i");
+    const pattern =
+      BEARER_PATTERNS[service] ||
+      new RegExp(service.replace(".", "\\.") + "\\.teams\\.microsoft\\.com", "i");
     const stored = findBearer(pattern, Date.now(), identity);
-    if (stored || !identity || identity.ambiguous || !identity.home) return stored;
+    if (stored || !BEARER_SCOPES[service] || !identity || identity.ambiguous || !identity.home) {
+      return stored;
+    }
     const renewals = (cache.renewals = cache.renewals || {});
     const key = service + "|" + identity.home;
     const known = renewals[key];
@@ -284,6 +292,34 @@ try {
           method: args.method || "GET",
           credentials: "include",
           headers,
+        },
+      };
+    }
+    if (args.authMode === "personal_content") {
+      let parsed;
+      try {
+        parsed = new URL(args.url || "");
+      } catch (error) {
+        return { error: { status: 0, body: "invalid_personal_content_url" } };
+      }
+      if (
+        parsed.protocol !== "https:" ||
+        parsed.port ||
+        parsed.hostname.toLowerCase() !== "my.microsoftpersonalcontent.com" ||
+        !/^\/personal\/[^/]+\/_layouts\/15\/download\.aspx$/i.test(parsed.pathname)
+      ) {
+        return { error: { status: 0, body: "untrusted_personal_content_url" } };
+      }
+      const contentBearer = await bearerFor("personal.files", currentIdentity);
+      if (!contentBearer) {
+        return { error: { status: 0, body: "no personal content access token on the personal page" } };
+      }
+      return {
+        init: {
+          method: "POST",
+          credentials: "omit",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ access_token: contentBearer }).toString(),
         },
       };
     }

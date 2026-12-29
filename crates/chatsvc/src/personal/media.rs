@@ -265,24 +265,70 @@ pub async fn download_image(session: &Session, url: &str) -> Result<LinkImage> {
     .await
 }
 
-/// Downloads a personal AMS file attachment inside the personal tab using the page's consumer
-/// SkypeToken (never returned to Rust). Runs on an independent page queue so a large download
-/// does not hold up sync.
+/// Resolves a personal OneDrive (`my.microsoftpersonalcontent.com`) download URL to a canonical,
+/// trusted `download.aspx` URL that accepts a `my.microsoftpersonalcontent.com` bearer in the
+/// form body (`access_token=…`).
+pub fn personal_content_download_url(url: &str) -> Option<String> {
+    let raw_lower = url.to_ascii_lowercase();
+    if raw_lower.contains("%2e") || raw_lower.contains("%2f") || raw_lower.contains("%5c") {
+        return None;
+    }
+    let parsed = url::Url::parse(url).ok()?;
+    if parsed.scheme() != "https" || parsed.port().is_some() {
+        return None;
+    }
+    if !parsed
+        .host_str()
+        .is_some_and(|host| host.eq_ignore_ascii_case("my.microsoftpersonalcontent.com"))
+    {
+        return None;
+    }
+    let rest = parsed.path().strip_prefix("/personal/")?;
+    let segments: Vec<&str> = rest.split('/').collect();
+    let [drive_id, "_layouts", "15", "download.aspx"] = segments.as_slice() else {
+        return None;
+    };
+    if !is_safe_ams_segment(drive_id) {
+        return None;
+    }
+    let has_unique_id = parsed
+        .query_pairs()
+        .any(|(key, value)| key.eq_ignore_ascii_case("UniqueId") && !value.trim().is_empty());
+    if !has_unique_id {
+        return None;
+    }
+    Some(parsed.into())
+}
+
+/// Downloads a personal AMS or OneDrive (`my.microsoftpersonalcontent.com`) file attachment inside
+/// the personal tab using the page's token (never returned to Rust). Runs on an independent page
+/// queue so a large download does not hold up sync.
 pub async fn download_file(session: &Session, url: &str) -> Result<Vec<u8>> {
-    let Some(target) = personal_file_url(url) else {
+    let args = if let Some(target) = personal_file_url(url) {
+        json!({
+            "url": target,
+            "method": "GET",
+            "headers": {},
+            "binary": true,
+            "authMode": "skype_token",
+            "maxBytes": FILE_DOWNLOAD_MAX_BYTES,
+            "timeoutMs": FILE_DOWNLOAD_ALLOWANCE.as_millis().saturating_sub(5_000),
+        })
+    } else if let Some(target) = personal_content_download_url(url) {
+        json!({
+            "url": target,
+            "method": "POST",
+            "headers": {},
+            "binary": true,
+            "authMode": "personal_content",
+            "maxBytes": FILE_DOWNLOAD_MAX_BYTES,
+            "timeoutMs": FILE_DOWNLOAD_ALLOWANCE.as_millis().saturating_sub(5_000),
+        })
+    } else {
         return Err(Error::UnexpectedAnswer(
-            "personal account file download is only supported for Teams/AMS file links".into(),
+            "personal account file download is only supported for Teams/AMS or OneDrive download.aspx file links".into(),
         ));
     };
-    let args = json!({
-        "url": target,
-        "method": "GET",
-        "headers": {},
-        "binary": true,
-        "authMode": "skype_token",
-        "maxBytes": FILE_DOWNLOAD_MAX_BYTES,
-        "timeoutMs": FILE_DOWNLOAD_ALLOWANCE.as_millis().saturating_sub(5_000),
-    });
     let answer = session
         .with_independent_page_queue()
         .run_page_script_allowing(
@@ -687,5 +733,23 @@ mod tests {
             error,
             Error::Session(session::Error::Api { status: 404, .. })
         ));
+    }
+
+    #[test]
+    fn personal_content_download_url_accepts_only_trusted_download_aspx() {
+        let valid = "https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/_layouts/15/download.aspx?UniqueId=11111111-2222-3333-4444-555555555555&Translate=false&ApiVersion=2.0";
+        assert_eq!(personal_content_download_url(valid).as_deref(), Some(valid));
+
+        for rejected in [
+            "http://my.microsoftpersonalcontent.com/personal/0123456789abcdef/_layouts/15/download.aspx?UniqueId=11111111-2222-3333-4444-555555555555",
+            "https://my.microsoftpersonalcontent.com:444/personal/0123456789abcdef/_layouts/15/download.aspx?UniqueId=11111111-2222-3333-4444-555555555555",
+            "https://evil.example/personal/0123456789abcdef/_layouts/15/download.aspx?UniqueId=11111111-2222-3333-4444-555555555555",
+            "https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/_layouts/15/download.aspx",
+            "https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/_layouts/15/download.aspx?UniqueId=",
+            "https://my.microsoftpersonalcontent.com/personal/..%2fadmin/_layouts/15/download.aspx?UniqueId=11111111-2222-3333-4444-555555555555",
+            "https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/Documents/file.txt",
+        ] {
+            assert_eq!(personal_content_download_url(rejected), None, "{rejected}");
+        }
     }
 }
