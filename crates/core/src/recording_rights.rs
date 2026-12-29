@@ -9,6 +9,10 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.recording_policy().await
     }
 
+    pub async fn priority_contacts(&self) -> Result<Vec<String>> {
+        self.remote.priority_contacts().await
+    }
+
     pub async fn allow_priority_messages(&self) -> Result<bool> {
         self.remote.allow_priority_messages().await
     }

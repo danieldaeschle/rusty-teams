@@ -1135,6 +1135,10 @@ impl NotificationCenter {
         incoming.chat.desktop = source
             .read(cx)
             .chat_desktop_notifications(&incoming.conversation_id);
+        incoming.chat.from_priority_contact = incoming
+            .sender_id
+            .as_ref()
+            .is_some_and(|sender| source.read(cx).priority_contacts.contains(sender));
         let bubble_text = match incoming.preview.text() {
             Some(text) => text.replace('\n', " "),
             None => tr("notify.sent_picture"),

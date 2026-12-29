@@ -44,6 +44,7 @@ pub mod personal;
 pub mod pins;
 pub mod post_follow;
 pub mod presence;
+pub mod priority_contacts;
 pub mod rc_list;
 pub mod reactions;
 pub mod read_horizon;
@@ -149,6 +150,7 @@ pub use presence::{
     PresenceService, PresenceStatus, StatusNote, UserPresence, WorkLocation, WorkLocationKind,
     WorkLocationSource, error_status, is_endpoint_missing,
 };
+pub use priority_contacts::list_priority_contacts;
 pub use rc_list::RcList;
 pub use reactions::{
     CustomEmoji, custom_emoji, emotion_glyph, emotion_key, emotion_keys, insert_skin_tone,

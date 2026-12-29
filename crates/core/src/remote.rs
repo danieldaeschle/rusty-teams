@@ -866,6 +866,10 @@ pub trait Remote {
         Err(Error::Unsupported("recording policy"))
     }
 
+    async fn priority_contacts(&self) -> Result<Vec<String>> {
+        Err(Error::Unsupported("priority contacts"))
+    }
+
     async fn allow_priority_messages(&self) -> Result<bool> {
         Err(Error::Unsupported("messaging policy"))
     }
@@ -2285,6 +2289,10 @@ impl Remote for Graph {
         Ok(LanguageSettingsClient::new(self.session())
             .read_recording_policy()
             .await?)
+    }
+
+    async fn priority_contacts(&self) -> Result<Vec<String>> {
+        Ok(chatsvc::list_priority_contacts(self.session()).await?)
     }
 
     async fn allow_priority_messages(&self) -> Result<bool> {

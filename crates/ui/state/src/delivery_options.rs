@@ -1,3 +1,6 @@
+use std::time::Duration;
+
+use chatsvc::emotions::user_id_from_mri;
 use gpui_kit::Context;
 use store::MessageImportance;
 use teams_core::NOTES_CHAT_ID;
@@ -14,6 +17,7 @@ pub fn urgent_too_many_members() -> String {
     app_base::ui_locale::tr("state.delivery.urgent_too_many")
 }
 const MEETING_KIND: &str = "meeting";
+const PRIORITY_CONTACTS_REFRESH: Duration = Duration::from_secs(60 * 60);
 
 impl DeliveryOption {
     pub fn header_text(&self) -> String {
@@ -124,6 +128,35 @@ impl AppState {
             editing,
             policy_allows_urgent: self.allow_priority_messages,
         })
+    }
+
+    /// Reads the list now and then again and again: nothing tells when it changes in Teams.
+    pub fn follow_priority_contacts(&mut self, cx: &mut Context<Self>) {
+        if self.engine.is_none() {
+            return;
+        }
+        self.priority_contacts_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(Some(engine)) = this.update(cx, |state, _| state.engine.clone()) else {
+                    return;
+                };
+                let read = runtime::spawn(async move { engine.priority_contacts().await });
+                let read = read.await.ok().and_then(Result::ok);
+                this.update(cx, |state, _| match read {
+                    Some(contacts) => {
+                        state.priority_contacts = contacts
+                            .iter()
+                            .map(|mri| user_id_from_mri(mri).to_owned())
+                            .collect()
+                    }
+                    None => state.account_settings_failed = true,
+                })
+                .ok();
+                cx.background_executor()
+                    .timer(PRIORITY_CONTACTS_REFRESH)
+                    .await;
+            }
+        }));
     }
 
     pub fn refresh_messaging_policy(&mut self, cx: &mut Context<Self>) {
