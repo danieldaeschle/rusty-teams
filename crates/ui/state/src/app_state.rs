@@ -28,6 +28,7 @@ use crate::notice::Notice;
 use crate::notify::LateArrivals;
 use crate::presence_link::LinkSignal;
 use crate::profile_state::{ProfileCache, ProfileRequest};
+use crate::sidebar_model::name_general_channels;
 use crate::translation::TranslationState;
 use crate::typing::TypingState;
 use crate::work_sign_out::WorkSignOut;
@@ -820,7 +821,8 @@ impl AppState {
 
     pub fn new(store: Arc<Store>, mode: Mode) -> Self {
         let rail_order = store.meta(teams_core::META_RAIL_ORDER).ok().flatten();
-        let sidebar = store.sidebar().unwrap_or_default();
+        let mut sidebar = store.sidebar().unwrap_or_default();
+        name_general_channels(&mut sidebar);
         let speed_dial = crate::call::speed_dial::load(&store);
         let chat_list_width = crate::chat_list_width::ChatListWidth::load(&store);
         let notifications_paused_until = crate::notify::pause::load(&store);
@@ -3450,6 +3452,7 @@ impl AppState {
         self.sidebar_load.local_change();
         if let Ok(sidebar) = self.store.sidebar() {
             self.sidebar = sidebar;
+            name_general_channels(&mut self.sidebar);
             self.clear_badges_of_read_marks_on_their_way();
             self.apply_bot_titles();
         }
@@ -3469,6 +3472,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.sidebar = loaded.sidebar;
+        name_general_channels(&mut self.sidebar);
         self.clear_badges_of_read_marks_on_their_way();
         self.apply_bot_titles();
         self.calls_list.invalidate();

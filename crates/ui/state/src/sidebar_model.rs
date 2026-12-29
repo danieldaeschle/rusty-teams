@@ -1005,6 +1005,23 @@ fn section(
     }
 }
 
+const GENERAL_CHANNEL: &str = "General";
+
+/// Teams shows the standard channel in the language of the account until somebody renames it.
+/// No other channel can have this name.
+pub fn shown_channel_name(name: &str) -> String {
+    match name {
+        GENERAL_CHANNEL | "" => tr("sidebar.general_channel"),
+        name => name.to_owned(),
+    }
+}
+
+pub(crate) fn name_general_channels(sidebar: &mut store::Sidebar) {
+    for channel in sidebar.teams.iter_mut().flat_map(|team| &mut team.channels) {
+        channel.name = shown_channel_name(&channel.name);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
@@ -1117,6 +1134,16 @@ mod tests {
             now: Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 0).unwrap(),
             offset: chrono::FixedOffset::east_opt(0).unwrap().into(),
         }
+    }
+
+    #[test]
+    fn only_the_standard_channel_is_named_in_the_language_of_the_app() {
+        let _guard = app_base::ui_locale::locale_test_lock();
+        app_base::ui_locale::apply_locale("de");
+        assert_eq!(shown_channel_name("General"), "Allgemein");
+        assert_eq!(shown_channel_name("Incidents"), "Incidents");
+        app_base::ui_locale::apply_locale("en");
+        assert_eq!(shown_channel_name("General"), "General");
     }
 
     #[test]
