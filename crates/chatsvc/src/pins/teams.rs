@@ -93,6 +93,13 @@ impl<T: CsaTransport> Pins<T> {
         parse_team_layout(&self.teams_body().await?)
     }
 
+    /// The teams, and of every chat in the same answer whether Teams forbids copying out of it, where it
+    /// tells that.
+    pub async fn teams_and_copy_blocks(&self) -> Result<(Vec<TeamLayout>, Vec<(String, bool)>)> {
+        let body = self.teams_body().await?;
+        Ok((parse_team_layout(&body)?, parse_copy_blocks(&body)))
+    }
+
     pub async fn confirmed_channel_layout(
         &self,
         team: &str,
@@ -206,6 +213,18 @@ pub fn parse_team_layout(body: &Value) -> Result<Vec<TeamLayout>> {
         .and_then(Value::as_array)
         .ok_or_else(|| Error::UnexpectedAnswer("teams missing".into()))?;
     Ok(teams.iter().filter_map(parse_team).collect())
+}
+
+fn parse_copy_blocks(body: &Value) -> Vec<(String, bool)> {
+    body["chats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|chat| {
+            let id = text(chat, "id")?;
+            Some((id, crate::copy_restriction::told_copy_block(chat)?))
+        })
+        .collect()
 }
 
 fn flag(value: &Value, key: &str) -> Option<bool> {
@@ -657,6 +676,20 @@ mod tests {
             .map(|channel| channel.threaded)
             .collect();
         assert_eq!(threaded, [true, false, false, false]);
+    }
+
+    #[test]
+    fn the_chats_of_the_answer_tell_whether_copying_is_forbidden() {
+        let body = json!({"chats": [
+            {"id": "19:a", "meetingInformation": {"isCopyRestrictionEnforced": true}},
+            {"id": "19:b", "meetingInformation": {"isCopyRestrictionEnforced": false}},
+            {"id": "19:unknown"},
+        ]});
+        assert_eq!(
+            parse_copy_blocks(&body),
+            [("19:a".to_owned(), true), ("19:b".to_owned(), false)]
+        );
+        assert!(parse_copy_blocks(&json!({"teams": []})).is_empty());
     }
 
     #[test]

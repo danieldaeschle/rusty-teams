@@ -173,7 +173,7 @@ pub use compose_drafts::{
     ComposeContent, compose_content, compose_content_with_files, compose_draft_record,
     scheduled_draft_record,
 };
-pub use copy_restriction::copy_blocked;
+pub use copy_restriction::{copy_blocked, copy_blocked_conversations};
 pub use custom_emoji_catalog::{saved_custom_emoji, store_custom_emoji};
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,
@@ -194,7 +194,7 @@ pub use events::CoreEvent;
 pub use external_image::external_image_url;
 pub use folders::{
     BoxFuture, ChatFolder, ChatsvcFolderSource, FolderChange, FolderKind, FolderSort, FolderSource,
-    store_section_settings, stored_section_settings,
+    TeamLayoutAnswer, store_section_settings, stored_section_settings,
 };
 pub use forwarded::{
     FORWARD_LOADING_TEXT, FORWARD_UNAVAILABLE_TEXT, FORWARDED_CONTENT_TYPE, ForwardHeader,

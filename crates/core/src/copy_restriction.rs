@@ -28,6 +28,30 @@ pub fn copy_blocked(store: &Store, conversation_id: &str) -> bool {
         .any(|key| stored(store, key).contains(conversation_id))
 }
 
+/// Every conversation Teams forbids copying out of, as far as this computer knows.
+pub fn copy_blocked_conversations(store: &Store) -> BTreeSet<String> {
+    let mut blocked = stored(store, META_BLOCKED_CHATS);
+    blocked.append(&mut stored(store, META_BLOCKED_CHANNELS));
+    blocked
+}
+
+/// `answers` has the chats Teams told about; the others keep what is known.
+pub(crate) fn save_blocked_chats(store: &Store, answers: &[(String, bool)]) -> Result<()> {
+    let known = stored(store, META_BLOCKED_CHATS);
+    let mut chats = known.clone();
+    for (chat_id, blocked) in answers {
+        if *blocked {
+            chats.insert(chat_id.clone());
+        } else {
+            chats.remove(chat_id);
+        }
+    }
+    if chats != known {
+        save(store, META_BLOCKED_CHATS, &chats)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn save_blocked_channels(store: &Store, teams: &[TeamLayoutRecord]) -> Result<()> {
     let channels = teams
         .iter()
@@ -42,15 +66,7 @@ impl<R: Remote> SyncEngine<R> {
     /// Asks Teams whether copying out of a chat is forbidden. Channels come with the list of teams.
     pub async fn refresh_copy_block(&self, chat_id: &str) -> Result<bool> {
         let blocked = self.remote.chat_copy_blocked(chat_id).await?;
-        let mut chats = stored(&self.store, META_BLOCKED_CHATS);
-        let changed = if blocked {
-            chats.insert(chat_id.to_owned())
-        } else {
-            chats.remove(chat_id)
-        };
-        if changed {
-            save(&self.store, META_BLOCKED_CHATS, &chats)?;
-        }
+        save_blocked_chats(&self.store, &[(chat_id.to_owned(), blocked)])?;
         Ok(blocked)
     }
 }

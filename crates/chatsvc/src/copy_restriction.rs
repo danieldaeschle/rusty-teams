@@ -6,6 +6,11 @@ const ENFORCED: &str = "isCopyRestrictionEnforced";
 /// the organizer of a meeting can forbid it, and so can a sensitivity label. The label of a team
 /// can bring one for its content along.
 pub fn copy_blocked(conversation: &Value) -> bool {
+    told_copy_block(conversation) == Some(true)
+}
+
+/// None when the answer has none of the fields: then nothing is known.
+pub(crate) fn told_copy_block(conversation: &Value) -> Option<bool> {
     let label = &conversation["sensitivityLabel"];
     [
         &conversation["meetingInformation"],
@@ -13,7 +18,8 @@ pub fn copy_blocked(conversation: &Value) -> bool {
         &label["defaultContentLabel"]["protectTeamsLabelAction"],
     ]
     .iter()
-    .any(|source| source[ENFORCED].as_bool() == Some(true))
+    .filter_map(|source| source[ENFORCED].as_bool())
+    .reduce(|one, other| one || other)
 }
 
 #[cfg(test)]

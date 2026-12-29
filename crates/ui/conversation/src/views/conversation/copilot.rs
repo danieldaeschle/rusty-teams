@@ -180,6 +180,11 @@ impl ConversationView {
         let failed = failed_answer(&writer_display_name(cx));
         if let Some(profile) = crate::agents::local_writer(cx) {
             let state = self.app.read(cx);
+            if teams_core::copy_blocked(&state.store, &chat_id) {
+                let refusal = Err(tr("message_menu.copy_blocked"));
+                self.settle_copilot(generation, index, refusal, cx);
+                return;
+            }
             let chat = message_context::chat_title(state, &chat_id);
             let thread = message_context::recent_thread(state, &chat_id);
             let user = message_context::ask_prompt(&chat, &thread, &prompt);

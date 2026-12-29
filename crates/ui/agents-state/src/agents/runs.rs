@@ -653,6 +653,9 @@ impl AgentRuns {
             .find(|profile| profile.id == action.agent_id)
             .cloned()
             .ok_or_else(|| tr("agent_run.action_agent_gone"))?;
+        if teams_core::copy_blocked(&self.app.read(cx).store, conversation_id) {
+            return Err(tr("message_menu.copy_blocked"));
+        }
         let context = message_context::build(self.app.read(cx), conversation_id, message_id)
             .ok_or_else(|| tr("agent_run.message_gone"))?;
         let chosen_working_dir = options

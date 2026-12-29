@@ -47,8 +47,7 @@ const WAIT_FOR_EVENT: &str = "wait_for_event";
 const SCHEDULE_WAKEUP: &str = "schedule_wakeup";
 const FOLLOW_UP: &str = "follow_up";
 const SESSION_ID: &str = "session_id";
-pub(crate) const NOT_ALLOWED: &str =
-    "conversation not found or not allowed (allow it in rusty-teams Settings > MCP and CLI)";
+pub(crate) const NOT_ALLOWED: &str = "conversation not found or not allowed (allow it in rusty-teams Settings > MCP and CLI; one that forbids copying stays closed)";
 pub(crate) const NOT_LOADED: &str =
     "this conversation could not be loaded: check conversation_id, or try again later";
 pub(crate) const WRITE_DISABLED: &str =
