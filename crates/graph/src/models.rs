@@ -220,6 +220,12 @@ pub struct Chat {
     /// Whether the chat waits for the account to accept or block it; only the chat service says so.
     #[serde(default)]
     pub request: Option<bool>,
+    /// The key of the store's `ChatWriting`; only the chat service says so.
+    #[serde(default)]
+    pub writing: Option<String>,
+    /// Who may write in the chat of a meeting also outside it: its organizer.
+    #[serde(default)]
+    pub writes_always: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

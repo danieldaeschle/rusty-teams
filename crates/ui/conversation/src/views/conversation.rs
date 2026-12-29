@@ -4038,6 +4038,56 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_chat_of_a_meeting_is_locked_outside_it(cx: &mut TestAppContext) {
+        use store::ChatWriting;
+
+        const CHAT: &str = "demo-chat-meeting-standup";
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (handle, app) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, mode);
+                state.sidebar = state.store.sidebar().unwrap();
+                state.selection = Some(Selection::Chat(CHAT.into()));
+                state
+            });
+            let shared = app.clone();
+            let (handle, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (handle, app)
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let mut locked = |writing: ChatWriting, running: bool| {
+            app.update(&mut visual, |state, cx| {
+                for chat in &mut state.sidebar.chats {
+                    chat.writing = Some(writing);
+                }
+                state.live_meetings.clear();
+                if running {
+                    state.demo_live_meetings();
+                }
+                cx.emit(AppEvent::LiveMeeting);
+            });
+            visual.run_until_parked();
+            visual
+                .debug_bounds(super::channel_lock::CHANNEL_LOCK_TAG)
+                .is_some()
+        };
+        assert!(!locked(ChatWriting::Open, false));
+        assert!(locked(ChatWriting::Off, true));
+        assert!(locked(ChatWriting::NotMember, false));
+        assert!(locked(ChatWriting::DuringMeeting, false));
+        assert!(!locked(ChatWriting::DuringMeeting, true));
+    }
+
+    #[gpui_kit::test]
     fn a_locked_channel_says_why_nobody_can_write(cx: &mut TestAppContext) {
         use store::{ChannelAccess, ChannelLock};
 

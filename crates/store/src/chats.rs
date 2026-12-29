@@ -4,12 +4,12 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Row, TransactionBehavior, params};
 
 use crate::error::Result;
-use crate::models::{ChatPreview, ChatRecord, MemberRecord, resolved_name};
+use crate::models::{ChatPreview, ChatRecord, ChatWriting, MemberRecord, resolved_name};
 use crate::store::{Store, json_ids};
 use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_millis};
 
 const CHAT_COLUMNS: &str = "id, kind, title, member_summary, last_message_at, last_read_at, unread, \
-     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, preview_at, picture_url, threaded, request";
+     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, preview_at, picture_url, threaded, request, writing";
 
 /// A listing older than the stored line: its line time is older, or it has a line it cannot read
 /// (no line time, not a kept line) and its last message is older than a known line (a line, a
@@ -53,8 +53,8 @@ impl Store {
             let sql = format!(
                 "INSERT INTO chats (id, kind, title, member_summary, last_message_at, last_read_at, unread,
                     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, preview_at, picture_url,
-                    listed_departure_at, threaded, request)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14, ?16, CASE WHEN ?19 THEN ?5 END, ?20, ?21)
+                    listed_departure_at, threaded, request, writing)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14, ?16, CASE WHEN ?19 THEN ?5 END, ?20, ?21, ?22)
                  ON CONFLICT (id) DO UPDATE SET
                     kind = excluded.kind,
                     title = CASE WHEN excluded.title IN ('(only you)', 'Unknown User') AND chats.title NOT IN ('', '?', '(only you)', 'Unknown User')
@@ -92,6 +92,7 @@ impl Store {
                     picture_url = CASE WHEN ?17 THEN excluded.picture_url ELSE chats.picture_url END,
                     threaded = COALESCE(excluded.threaded, chats.threaded),
                     request = COALESCE(excluded.request, chats.request),
+                    writing = COALESCE(excluded.writing, chats.writing),
                     listed_departure_at = CASE WHEN ?19
                         THEN COALESCE(MAX(excluded.listed_departure_at, chats.listed_departure_at), chats.listed_departure_at, excluded.listed_departure_at)
                         WHEN excluded.last_message_at >= chats.listed_departure_at THEN NULL
@@ -133,6 +134,7 @@ impl Store {
                     chat.keeps_stored_time,
                     chat.threaded,
                     chat.request,
+                    chat.writing.map(ChatWriting::key),
                 ])?;
                 clear_members.execute([&chat.id])?;
                 // People and bots share the table; loading splits them again by
@@ -476,6 +478,9 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
         picture_known: false,
         threaded: row.get(14)?,
         request: row.get(15)?,
+        writing: row
+            .get::<_, Option<String>>(16)?
+            .and_then(|key| ChatWriting::from_key(&key)),
         read_from_server: false,
         last_event_system: false,
         keeps_stored_preview: false,

@@ -65,6 +65,8 @@ pub struct ChatRecord {
     /// Whether the chat waits for the account to accept or block it. `None`: the source does not say,
     /// and what is stored stays.
     pub request: Option<bool>,
+    /// Whether the account may write here. `None`: the source does not say, and what is stored stays.
+    pub writing: Option<ChatWriting>,
     /// Not stored: `last_read_at` and `unread` are the server's read state, so they replace the
     /// stored ones; no `last_read_at` then means never read. Without it the later of the stored
     /// and the given read time counts.
@@ -377,6 +379,38 @@ pub enum ChannelLock {
     ChannelArchived,
     Muted,
     Moderated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatWriting {
+    Open,
+    /// The chat of the meeting is off.
+    Off,
+    /// Only while the meeting runs.
+    DuringMeeting,
+    NotMember,
+}
+
+impl ChatWriting {
+    pub fn key(self) -> &'static str {
+        match self {
+            ChatWriting::Open => "open",
+            ChatWriting::Off => "off",
+            ChatWriting::DuringMeeting => "during_meeting",
+            ChatWriting::NotMember => "not_member",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        [
+            ChatWriting::Open,
+            ChatWriting::Off,
+            ChatWriting::DuringMeeting,
+            ChatWriting::NotMember,
+        ]
+        .into_iter()
+        .find(|writing| writing.key() == key)
+    }
 }
 
 impl ChannelLock {

@@ -2250,6 +2250,9 @@ conversation:
   loading_newer: Caricamento dei messaggi più recenti
   beginning: "Questo è l'inizio della conversazione"
   locked_moderated_reply: "Solo i moderatori del canale possono rispondere."
+  locked_chat_not_member: "Non puoi inviare messaggi perché non sei un membro della chat."
+  locked_chat_during_meeting: "La chat è disponibile solo durante la riunione"
+  locked_chat_off: "La chat è disattivata per questa riunione"
   locked_moderated_post: "Solo i moderatori dei canali possono pubblicare post in questo canale."
   locked_muted_reply: "Sei stato silenziato, quindi non puoi rispondere."
   locked_muted_post: "Sei stato silenziato, quindi non puoi iniziare una conversazione."

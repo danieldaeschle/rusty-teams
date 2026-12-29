@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use graph::{Attachment, Chat, Mention, Message, Reaction};
 use regex::Regex;
 use store::{
-    ChannelRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord, TeamRecord,
-    is_bot_id, resolved_name,
+    ChannelRecord, ChatRecord, ChatWriting, MemberRecord, MessageImportance, MessageRecord,
+    TeamRecord, is_bot_id, resolved_name,
 };
 
 use crate::adaptive_card::card_content_text;
@@ -132,8 +132,18 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         picture_known: chat.picture_known,
         threaded: chat.threaded,
         request: chat.request,
+        writing: writing(chat, my_user_id),
         read_from_server: true,
     }
+}
+
+fn writing(chat: &Chat, my_user_id: &str) -> Option<ChatWriting> {
+    let writing = ChatWriting::from_key(chat.writing.as_deref()?)?;
+    let organizer = chat.writes_always.as_deref() == Some(my_user_id);
+    Some(match writing {
+        ChatWriting::DuringMeeting if organizer => ChatWriting::Open,
+        writing => writing,
+    })
 }
 
 fn is_unread(

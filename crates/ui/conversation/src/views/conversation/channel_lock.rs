@@ -1,8 +1,8 @@
-//! A channel nobody, or not this user, can write in: Teams says why in place of the composer.
+//! A channel or chat nobody, or not this user, can write in: Teams says why in place of the composer.
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use store::ChannelLock;
+use store::{ChannelLock, ChatWriting};
 
 use super::ConversationView;
 use crate::app_state::Selection;
@@ -12,14 +12,22 @@ use crate::theme;
 pub(super) const CHANNEL_LOCK_TAG: &str = "channel-lock-notice";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct WriteLock {
-    lock: ChannelLock,
-    reply: bool,
+pub(super) enum WriteLock {
+    Channel { lock: ChannelLock, reply: bool },
+    ChatOff,
+    ChatDuringMeeting,
+    ChatNotMember,
 }
 
 impl WriteLock {
     pub(super) fn text(self) -> String {
-        tr(match (self.lock, self.reply) {
+        let (lock, reply) = match self {
+            WriteLock::Channel { lock, reply } => (lock, reply),
+            WriteLock::ChatOff => return tr("conversation.locked_chat_off"),
+            WriteLock::ChatDuringMeeting => return tr("conversation.locked_chat_during_meeting"),
+            WriteLock::ChatNotMember => return tr("conversation.locked_chat_not_member"),
+        };
+        tr(match (lock, reply) {
             (ChannelLock::TeamArchived, _) => "conversation.locked_team_archived",
             (ChannelLock::ChannelArchived, _) => "conversation.locked_channel_archived",
             (ChannelLock::Muted, false) => "conversation.locked_muted_post",
@@ -48,7 +56,32 @@ impl ConversationView {
         if self.composer.read(cx).is_editing() {
             return None;
         }
-        self.channel_lock(!self.in_feed(), cx)
+        self.chat_lock(cx)
+            .or_else(|| self.channel_lock(!self.in_feed(), cx))
+    }
+
+    fn chat_lock(&self, cx: &App) -> Option<WriteLock> {
+        if self.draft_active {
+            return None;
+        }
+        let Selection::Chat(chat_id) = &self.current.as_ref()?.selection else {
+            return None;
+        };
+        let state = self.app.read(cx);
+        let chat = state
+            .sidebar
+            .chats
+            .iter()
+            .find(|chat| chat.id == *chat_id)?;
+        match chat.writing? {
+            ChatWriting::Open => None,
+            ChatWriting::Off => Some(WriteLock::ChatOff),
+            ChatWriting::NotMember => Some(WriteLock::ChatNotMember),
+            ChatWriting::DuringMeeting => state
+                .running_meeting(chat_id)
+                .is_none()
+                .then_some(WriteLock::ChatDuringMeeting),
+        }
     }
 
     pub(super) fn channel_lock(&self, reply: bool, cx: &App) -> Option<WriteLock> {
@@ -64,7 +97,7 @@ impl ConversationView {
         } else {
             access.post_lock
         };
-        lock.map(|lock| WriteLock { lock, reply })
+        lock.map(|lock| WriteLock::Channel { lock, reply })
     }
 
     pub(super) fn composer_or_lock(&self, cx: &App) -> AnyElement {
