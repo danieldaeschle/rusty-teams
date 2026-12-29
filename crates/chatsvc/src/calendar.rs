@@ -424,6 +424,32 @@ pub struct Calendar<T: CardTransport = SessionCardTransport> {
 /// In the 401 for a mailbox on an on-premises Exchange server, sent even when the token is valid.
 const BACKEND_REFUSAL: &str = "Office365 backend request";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mailbox {
+    Cloud,
+    OnPremises,
+}
+
+/// The server can answer with a timed-out lookup; which providers then count is what Teams web checks.
+fn mailbox_location(settings: &Value) -> Mailbox {
+    let value = &settings["userPropertiesSettings"]["value"];
+    let autodiscover = &value["autodiscoverSettings"];
+    let online = |provider: &str| autodiscover[provider]["serverLocation"] == "Exchange Online";
+    let timed_out = |provider: &str| {
+        autodiscover[provider]["mailboxDiscoverabilityError"]["errorCode"] == "TaskTimedOut"
+    };
+    let lookup_timed_out = if value["isOnCloud"] == true {
+        timed_out("rest") || timed_out("substrate")
+    } else {
+        timed_out("ews")
+    };
+    if autodiscover.is_null() || online("ews") || online("rest") || lookup_timed_out {
+        Mailbox::Cloud
+    } else {
+        Mailbox::OnPremises
+    }
+}
+
 static ROUTE_CHOICES: LazyLock<Mutex<HashMap<Option<String>, Arc<AtomicBool>>>> =
     LazyLock::new(Mutex::default);
 
@@ -1290,6 +1316,122 @@ mod tests {
 
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../tests/fixtures/calendar_view.json")).unwrap()
+    }
+
+    #[test]
+    fn a_settings_answer_tells_where_the_mailbox_is() {
+        use serde_json::json;
+
+        let answer = |is_on_cloud: bool, autodiscover: Value| {
+            json!({"userPropertiesSettings": {"value": {
+                "isOnCloud": is_on_cloud,
+                "autodiscoverSettings": autodiscover,
+            }}})
+        };
+        let at = |location: &str| json!({"serverLocation": location});
+        let timed_out = || {
+            json!({
+                "serverLocation": "",
+                "mailboxDiscoverabilityError": {"errorCode": "TaskTimedOut"},
+            })
+        };
+        let cases = [
+            (
+                "no value",
+                json!({"userPropertiesSettings": {}}),
+                Mailbox::Cloud,
+            ),
+            (
+                "no autodiscoverSettings",
+                json!({"userPropertiesSettings": {"value": {"isOnCloud": false}}}),
+                Mailbox::Cloud,
+            ),
+            (
+                "null autodiscoverSettings",
+                answer(false, Value::Null),
+                Mailbox::Cloud,
+            ),
+            (
+                "ews in Exchange Online",
+                answer(true, json!({"ews": at("Exchange Online"), "rest": at("")})),
+                Mailbox::Cloud,
+            ),
+            (
+                "rest in Exchange Online",
+                answer(false, json!({"ews": at(""), "rest": at("Exchange Online")})),
+                Mailbox::Cloud,
+            ),
+            (
+                "on cloud, rest timed out",
+                answer(true, json!({"rest": timed_out()})),
+                Mailbox::Cloud,
+            ),
+            (
+                "on cloud, substrate timed out",
+                answer(true, json!({"substrate": timed_out()})),
+                Mailbox::Cloud,
+            ),
+            (
+                "not on cloud, ews timed out",
+                answer(false, json!({"ews": timed_out()})),
+                Mailbox::Cloud,
+            ),
+            (
+                "empty server locations",
+                answer(false, json!({"ews": at(""), "rest": at("")})),
+                Mailbox::OnPremises,
+            ),
+            (
+                "another server location",
+                answer(true, json!({"rest": at("Somewhere Else")})),
+                Mailbox::OnPremises,
+            ),
+            (
+                "no providers",
+                answer(false, json!({})),
+                Mailbox::OnPremises,
+            ),
+            (
+                "not on cloud, rest and substrate timed out",
+                answer(
+                    false,
+                    json!({"ews": at(""), "rest": timed_out(), "substrate": timed_out()}),
+                ),
+                Mailbox::OnPremises,
+            ),
+            (
+                "on cloud, only ews timed out",
+                answer(true, json!({"ews": timed_out(), "rest": at("")})),
+                Mailbox::OnPremises,
+            ),
+            (
+                "not on cloud, ews failed without a timeout",
+                answer(
+                    false,
+                    json!({"ews": {
+                        "serverLocation": "",
+                        "mailboxDiscoverabilityError": {"errorCode": "AnotherError"},
+                    }}),
+                ),
+                Mailbox::OnPremises,
+            ),
+            (
+                "only substrate in Exchange Online",
+                answer(true, json!({"substrate": at("Exchange Online")})),
+                Mailbox::OnPremises,
+            ),
+            (
+                "isOnCloud missing, ews timed out",
+                json!({"userPropertiesSettings": {"value": {
+                    "autodiscoverSettings": {"ews": timed_out()},
+                }}}),
+                Mailbox::Cloud,
+            ),
+        ];
+
+        for (case, settings, expected) in cases {
+            assert_eq!(mailbox_location(&settings), expected, "{case}");
+        }
     }
 
     #[test]
