@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,13 +21,18 @@ pub struct SupportBundle {
     pub folder_name: String,
 }
 
-pub fn write_support_bundle(data_dir: &Path, client: &ClientInfo) -> io::Result<SupportBundle> {
-    write_support_bundle_from(data_dir, client, &report_directory())
+pub fn write_support_bundle(
+    data_dir: &Path,
+    client: &ClientInfo,
+    names: &[String],
+) -> io::Result<SupportBundle> {
+    write_support_bundle_from(data_dir, client, names, &report_directory())
 }
 
 fn write_support_bundle_from(
     data_dir: &Path,
     client: &ClientInfo,
+    names: &[String],
     call_reports: &Path,
 ) -> io::Result<SupportBundle> {
     let folder_name = support::bundle_folder_name(Utc::now());
@@ -36,27 +42,52 @@ fn write_support_bundle_from(
     fs::write(directory.join("README.md"), support::readme_text())?;
     write_scrubbed_text(
         &app_base::diagnostics::read_merged(DIAGNOSTICS_MERGE_CAP),
+        names,
         &directory.join(DIAGNOSTICS_NAME),
     )?;
     write_scrubbed_text(
         &app_base::crash_log::read_merged(CRASH_MERGE_CAP),
+        names,
         &directory.join(CRASH_NAME),
     )?;
     copy_recent_call_reports(&directory, call_reports)?;
-    copy_latest_call_timeline(&directory)?;
+    copy_latest_call_timeline(&directory, names)?;
     Ok(SupportBundle {
         directory,
         folder_name,
     })
 }
 
-fn write_scrubbed_text(raw: &str, destination: &Path) -> io::Result<()> {
+fn write_scrubbed_text(raw: &str, names: &[String], destination: &Path) -> io::Result<()> {
     if raw.trim().is_empty() {
         return Ok(());
     }
     let mut scrubber = Scrubber::default();
+    for name in names_in(raw, names) {
+        scrubber.register_person("", name);
+    }
     let scrubbed = crate::caldav_credentials::redact_secret_text(&scrubber.scrub(raw));
     fs::write(destination, scrubbed)
+}
+
+/// The names whose words are all in the text. A cache knows thousands, a log names a few.
+fn names_in<'a>(text: &str, names: &'a [String]) -> Vec<&'a String> {
+    let words = |text: &str| -> HashSet<String> {
+        text.split(|character: char| !character.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let known = words(text);
+    names
+        .iter()
+        .filter(|name| {
+            let parts = words(name);
+            // A single word can be any word of the log, except in a script without spaces.
+            (parts.len() > 1 && parts.is_subset(&known))
+                || (!name.is_ascii() && text.contains(name.trim()) && !name.trim().is_empty())
+        })
+        .collect()
 }
 
 fn copy_recent_call_reports(bundle: &Path, reports: &Path) -> io::Result<()> {
@@ -85,7 +116,7 @@ fn copy_recent_call_reports(bundle: &Path, reports: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn copy_latest_call_timeline(bundle: &Path) -> io::Result<()> {
+fn copy_latest_call_timeline(bundle: &Path, names: &[String]) -> io::Result<()> {
     let Some(dumps) = support::call_dumps_dir() else {
         return Ok(());
     };
@@ -106,7 +137,7 @@ fn copy_latest_call_timeline(bundle: &Path) -> io::Result<()> {
         return Ok(());
     }
     let raw = fs::read_to_string(timeline)?;
-    write_scrubbed_text(&raw, &bundle.join(TIMELINE_NAME))
+    write_scrubbed_text(&raw, names, &bundle.join(TIMELINE_NAME))
 }
 
 #[cfg(test)]
@@ -159,7 +190,7 @@ mod tests {
 
         let reports = root.path().join("call-reports");
         fs::create_dir_all(&reports).unwrap();
-        let bundle = write_support_bundle_from(&data, &sample_client(), &reports).unwrap();
+        let bundle = write_support_bundle_from(&data, &sample_client(), &[], &reports).unwrap();
         let client = fs::read_to_string(bundle.directory.join("client.md")).unwrap();
         assert!(client.contains("### Client"));
         assert!(client.contains("Debug logging:"));
@@ -171,6 +202,20 @@ mod tests {
         }
         assert!(!bundle.directory.join("store.db").exists());
         assert!(bundle.directory.join("README.md").is_file());
+    }
+
+    #[test]
+    fn known_people_are_not_named() {
+        let root = tempdir().unwrap();
+        let log = root.path().join("log");
+        let names = ["Ana Example", "Bo Other", "Live", "王小明"].map(str::to_owned);
+        let raw = "live: connected\nroom of Ana Example not found\nroom of 王小明 not found\n";
+        write_scrubbed_text(raw, &names, &log).unwrap();
+        let text = fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            text,
+            "live: connected\nroom of person-1 not found\nroom of person-2 not found\n"
+        );
     }
 
     #[test]
@@ -187,7 +232,7 @@ mod tests {
         )
         .unwrap();
 
-        let bundle = write_support_bundle_from(&data, &sample_client(), &reports).unwrap();
+        let bundle = write_support_bundle_from(&data, &sample_client(), &[], &reports).unwrap();
         assert!(bundle.directory.join("20260101T000000Z-echo.md").is_file());
         assert!(
             bundle

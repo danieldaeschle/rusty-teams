@@ -2,7 +2,7 @@
 
 Every endpoint Rusty Teams calls that is not `graph.microsoft.com`, grouped by service. Guardrail: each lives behind a clearly named module; `crates/chatsvc/tests/internal_endpoints.rs` fails when a non-Graph host string shows up outside the allowed module paths.
 
-How requests leave the app: Rust never sends Microsoft requests directly. `session::Session` (`crates/session/src/session.rs`) runs `crates/session/assets/fetch.js` inside the signed-in Teams or Outlook page (CDP or WebView2); the page attaches the bearer token from the MSAL cache, so the token never leaves the page. Only CDN images and sounds go through the gpui HTTP client.
+How requests leave the app: most requests go out from Rust itself (`crates/session/src/native.rs`), with the access token that the signed-in Teams or Outlook page handed over. That includes Graph, chat, file downloads and the live connection. A session policy that a proxy such as Defender for Cloud Apps applies to the page does not cover them. The others go through the page: `session::Session` (`crates/session/src/session.rs`) runs `crates/session/assets/fetch.js` inside the signed-in Teams or Outlook page (CDP or WebView2); the page attaches the bearer token from the MSAL cache. CDN images and sounds go through the gpui HTTP client.
 
 Columns: R = read, W = write. "Graph?" = could Graph replace it.
 

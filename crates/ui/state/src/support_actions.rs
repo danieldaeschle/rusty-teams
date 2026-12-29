@@ -25,7 +25,11 @@ impl AppState {
     pub fn create_support_bundle(&self) -> Result<SupportBundle, String> {
         let data_dir =
             support::local_data_dir().ok_or_else(|| "data directory unavailable".to_owned())?;
-        support_bundle::write_support_bundle(&data_dir, &self.client_info())
+        let names = self
+            .store
+            .known_names()
+            .map_err(|error| error.to_string())?;
+        support_bundle::write_support_bundle(&data_dir, &self.client_info(), &names)
             .map_err(|error| error.to_string())
     }
 

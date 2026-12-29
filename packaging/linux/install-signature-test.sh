@@ -7,8 +7,8 @@ trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home" XDG_DATA_HOME="$tmp/data" RELEASE="$tmp/release"
 mkdir -p "$tmp/bin" "$RELEASE"
 printf '#!/bin/sh\n' >"$RELEASE/teams"
-tar czf "$RELEASE/rusty-teams-test-linux-amd64.tar.gz" -C "$RELEASE" teams
-(cd "$RELEASE" && sha256sum rusty-teams-test-linux-amd64.tar.gz >SHA256SUMS)
+tar czf "$RELEASE/rusty-teams-0.13.0-linux-amd64.tar.gz" -C "$RELEASE" teams
+(cd "$RELEASE" && sha256sum rusty-teams-0.13.0-linux-amd64.tar.gz >SHA256SUMS)
 cat >"$tmp/bin/curl" <<'CURL'
 #!/bin/sh
 set -eu
@@ -19,7 +19,7 @@ done
 case "$1" in
   */releases/latest)
     printf '"browser_download_url": "https://fixture.invalid/%s/%s"\n' \
-      "$TAG" rusty-teams-test-linux-amd64.tar.gz "$TAG" SHA256SUMS ;;
+      "$TAG" "${FILE:-rusty-teams-0.13.0-linux-amd64.tar.gz}" "$TAG" SHA256SUMS ;;
   https://fixture.invalid/*) cp "$RELEASE/${1##*/}" "$output" 2>/dev/null ;;
   *) exit 1 ;;
 esac
@@ -42,7 +42,7 @@ sed "s|^PUBLIC_KEYS=.*|PUBLIC_KEYS=\"$public\"|" "$here/../../site/install.sh" >
 
 refused() {
   rm -rf "$tmp/prefix"
-  if TAG=v0.13.0 sh "$tmp/install.sh" --prefix "$tmp/prefix" >"$tmp/out" 2>"$tmp/errors"; then
+  if TAG="${TAG:-v0.13.0}" sh "$tmp/install.sh" --prefix "$tmp/prefix" >"$tmp/out" 2>"$tmp/errors"; then
     echo "installed $1" >&2
     exit 1
   fi
@@ -58,6 +58,22 @@ TAG=v0.13.0 sh "$tmp/install.sh" --prefix "$tmp/prefix" | grep -Fx "Signature OK
 echo "changed" >>"$RELEASE/SHA256SUMS"
 refused "with a changed list" "not signed by the release key"
 rm "$RELEASE/SHA256SUMS.sig"
-(cd "$RELEASE" && sha256sum rusty-teams-test-linux-amd64.tar.gz >SHA256SUMS)
-TAG=v0.12.0 sh "$tmp/install.sh" --prefix "$tmp/old" | grep -F "no signed checksums yet"
+(cd "$RELEASE" && sha256sum rusty-teams-0.13.0-linux-amd64.tar.gz >SHA256SUMS)
+TAG=v0.13.0-nightly.202612300900 refused "a new nightly without a signature" "is not from the release"
+for name in 0.12.0 0.12.9 0.13.0-nightly.202612300900; do
+  rm -f "$RELEASE"/*.tar.gz
+  tar czf "$RELEASE/rusty-teams-$name-linux-amd64.tar.gz" -C "$RELEASE" teams
+  (cd "$RELEASE" && sha256sum ./*.tar.gz | sed 's|\./||' >SHA256SUMS)
+  FILE="rusty-teams-$name-linux-amd64.tar.gz" TAG="v$name" refused "$name without a signature" "has no signature"
+done
+known="v0.13.0-nightly.202612300900 $(sha256sum "$RELEASE/SHA256SUMS" | cut -d' ' -f1)"
+sed "s|^UNSIGNED_RELEASES=\"|&\n$known|" "$tmp/install.sh" >"$tmp/known.sh"
+FILE="rusty-teams-$name-linux-amd64.tar.gz" TAG="v$name" sh "$tmp/known.sh" --prefix "$tmp/old" | grep -F "its list is the known one"
+
+# Without openssl 3 nothing is installed, unless asked for.
+printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/openssl"
+chmod +x "$tmp/bin/openssl"
+FILE="rusty-teams-$name-linux-amd64.tar.gz" TAG="v$name" refused "without openssl 3" "needs openssl 3"
+FILE="rusty-teams-$name-linux-amd64.tar.gz" TAG="v$name" sh "$tmp/install.sh" --no-signature --prefix "$tmp/unchecked" | grep -F "was not checked"
+[[ -x "$tmp/unchecked/teams" ]]
 echo "signed checksums ok"

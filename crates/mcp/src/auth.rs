@@ -80,6 +80,14 @@ impl AuthState {
         }
     }
 
+    /// A proxy can send any Host, but it names the caller it speaks for.
+    fn came_through_a_proxy(headers: &HeaderMap) -> bool {
+        headers.keys().any(|name| {
+            let name = name.as_str();
+            matches!(name, "forwarded" | "via" | "x-real-ip") || name.starts_with("x-forwarded-")
+        })
+    }
+
     fn token_valid(&self, headers: &HeaderMap) -> bool {
         header_text(headers, AUTHORIZATION)
             .and_then(|value| value.strip_prefix(BEARER_PREFIX))
@@ -98,7 +106,10 @@ pub async fn require_auth(
     next: Next,
 ) -> Response {
     let headers = request.headers();
-    if !auth.host_allowed(headers) || !auth.origin_allowed(headers) {
+    if !auth.host_allowed(headers)
+        || !auth.origin_allowed(headers)
+        || (!auth.through_proxy && AuthState::came_through_a_proxy(headers))
+    {
         return StatusCode::FORBIDDEN.into_response();
     }
     let caller = if auth.token_valid(headers) {
@@ -144,6 +155,19 @@ mod tests {
             map.insert(name.clone(), HeaderValue::from_str(value).unwrap());
         }
         map
+    }
+
+    #[test]
+    fn a_forwarded_request_is_told_from_one_on_this_computer() {
+        let name = axum::http::HeaderName::from_static;
+        for header in ["forwarded", "via", "x-real-ip", "x-forwarded-for"] {
+            assert!(AuthState::came_through_a_proxy(&headers(&[(
+                name(header),
+                "a"
+            )])));
+        }
+        let local = headers(&[(HOST, "127.0.0.1:47615"), (AUTHORIZATION, "Bearer secret")]);
+        assert!(!AuthState::came_through_a_proxy(&local));
     }
 
     #[test]

@@ -186,9 +186,21 @@ impl Proposal {
 
     fn may_skip_review(&self, state: &HubState, policy: &AgentPolicy) -> bool {
         !needs_review(state, &self.conversation_id, self.writer.as_deref())
+            && self.goes_out_within_the_window(state)
             && self
                 .local_paths()
                 .all(|path| policy.allows_attachment(path))
+    }
+
+    /// A time window does not cover a message Teams sends after its end.
+    fn goes_out_within_the_window(&self, state: &HubState) -> bool {
+        let Some(send_at) = self.send_at.filter(|_| state.policy.review) else {
+            return true;
+        };
+        state
+            .free_writing
+            .get(&self.conversation_id)
+            .is_some_and(|window| send_at <= window.until)
     }
 
     /// It has something the compose box cannot hold, a time or a forwarded message. So it cannot
@@ -3729,6 +3741,32 @@ mod tests {
             .collect();
         assert_eq!(kinds.len(), 3);
         assert_eq!(kinds[1], None);
+    }
+
+    #[test]
+    fn a_window_does_not_cover_a_message_scheduled_after_its_end() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let until = now_millis() + chrono::Duration::minutes(15);
+        hub.grant_free_writing("c1", until, None, None, false);
+        let skips = |send_at| {
+            let proposal = hub
+                .add_proposal(NewProposal {
+                    conversation_id: "c1".into(),
+                    text: "later".into(),
+                    send_at: Some(send_at),
+                    ..Default::default()
+                })
+                .unwrap();
+            let state = hub.lock();
+            proposal.may_skip_review(&state, &effective_policy(&state))
+        };
+        assert!(skips(until));
+        assert!(!skips(until + chrono::Duration::minutes(1)));
+        hub.set_policy(AgentPolicy {
+            review: false,
+            ..open_policy()
+        });
+        assert!(skips(until + chrono::Duration::days(1)));
     }
 
     #[test]

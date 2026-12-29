@@ -426,7 +426,8 @@ pub fn install_panic_diagnostics_hook() {
 pub fn readme_text() -> String {
     format!(
         "Attach the files in this folder to a GitHub issue on {REPOSITORY}.\n\
-         The app store, cookies, and tokens are not included.\n"
+         The app store, cookies, and tokens are not included. Names, addresses and links are\n\
+         replaced, but look through the files first: a name can still be in them.\n"
     )
 }
 

@@ -10,14 +10,17 @@ use rodio::Source as _;
 /// What is written to the speaker at once, so a pause is heard after this long at most.
 const PIECES_PER_SECOND: usize = 10;
 const IDLE: Duration = Duration::from_millis(30);
-/// No voice message is longer than this; it bounds the memory of the decoded sound.
+/// No voice message is longer than this.
 const LONGEST: Duration = Duration::from_secs(30 * 60);
+/// Half an hour of mono sound at 48 kHz, 173 MB: a small file can hold hours of silence.
+const MOST_SAMPLES: usize = 30 * 60 * 48_000;
 const UNCHANGED: usize = usize::MAX;
+const FULL_SCALE: f32 = i16::MAX as f32;
 
 pub struct Recording {
     pub(crate) rate: u32,
     pub(crate) channels: u16,
-    samples: Vec<f32>,
+    samples: Vec<i16>,
 }
 
 impl Recording {
@@ -30,7 +33,11 @@ impl Recording {
             .build()
             .map_err(|error| error.to_string())?;
         let (rate, channels) = (decoder.sample_rate().get(), decoder.channels().get());
-        let samples: Vec<f32> = decoder.take_duration(LONGEST).collect();
+        let samples: Vec<i16> = decoder
+            .take_duration(LONGEST)
+            .take(MOST_SAMPLES)
+            .map(|sample| (sample.clamp(-1., 1.) * FULL_SCALE) as i16)
+            .collect();
         if samples.is_empty() {
             return Err("the recording is empty".to_owned());
         }
@@ -171,7 +178,11 @@ fn run(recording: &Recording, control: &Control, speaker: &mut dyn Speaker) -> R
             return Ok(());
         }
         let end = (at + piece).min(recording.samples.len());
-        speaker.write(&recording.samples[at..end])?;
+        let sound: Vec<f32> = recording.samples[at..end]
+            .iter()
+            .map(|sample| f32::from(*sample) / FULL_SCALE)
+            .collect();
+        speaker.write(&sound)?;
         at = end;
         if control.jump.load(Ordering::SeqCst) == UNCHANGED {
             control.position.store(at, Ordering::SeqCst);
@@ -237,7 +248,7 @@ mod tests {
         Recording {
             rate: 1000,
             channels: 2,
-            samples: (0..seconds * 2000).map(|at| at as f32).collect(),
+            samples: (0..seconds * 2000).map(|at| (at / 2000) as i16).collect(),
         }
     }
 
@@ -265,7 +276,7 @@ mod tests {
         assert!(!playback.failed());
         assert_eq!(playback.position(), Duration::from_secs(3));
         let heard = heard.lock().unwrap();
-        assert_eq!((heard[0], heard.len()), (2000., 4000));
+        assert_eq!((heard[0], heard.len()), (1. / FULL_SCALE, 4000));
     }
 
     #[test]
@@ -281,7 +292,7 @@ mod tests {
         assert_eq!(playback.position(), Duration::from_secs(59));
         playback.set_paused(false);
         wait(|| playback.ended());
-        assert!(heard.lock().unwrap().contains(&118_000.));
+        assert!(heard.lock().unwrap().contains(&(59. / FULL_SCALE)));
     }
 
     #[test]

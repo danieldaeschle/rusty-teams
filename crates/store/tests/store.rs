@@ -2327,6 +2327,10 @@ fn display_names_prefer_members_then_latest_sender_name() {
     let unresolved = stored.iter().find(|record| record.message_id == "m6");
     assert_eq!(unresolved.unwrap().sender_name, None);
     assert!(store.display_names(&[]).unwrap().is_empty());
+    let known = store.known_names().unwrap();
+    for name in ["Ada Example", "Ada Sender", "Sam New"] {
+        assert!(known.iter().any(|known| known == name), "{name}");
+    }
 }
 
 #[test]

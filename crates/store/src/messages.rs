@@ -728,6 +728,25 @@ impl Store {
         Ok(people)
     }
 
+    /// The name of everybody in a cached chat or message.
+    pub fn known_names(&self) -> Result<Vec<String>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare(
+            "SELECT display_name FROM chat_members
+             UNION
+             SELECT (SELECT sender_name FROM messages
+                     WHERE sender_id = sender.id AND sender_name NOT IN ('', '?')
+                       AND sender_name NOT LIKE 'orgid:%'
+                     ORDER BY created_at DESC LIMIT 1)
+             FROM (SELECT DISTINCT sender_id AS id FROM messages INDEXED BY messages_by_sender) sender",
+        )?;
+        let names = statement
+            .query_map([], |row| row.get::<_, Option<String>>(0))?
+            .filter_map(|name| name.transpose())
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(names)
+    }
+
     pub fn display_names(&self, user_ids: &[String]) -> Result<HashMap<String, String>> {
         if user_ids.is_empty() {
             return Ok(HashMap::new());
