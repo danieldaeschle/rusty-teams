@@ -75,14 +75,28 @@ pub struct ResentMessage {
 /// The conversation to refresh and, only if this pass posted, the delivery to confirm.
 type ResendUpdate = (String, Option<ResentMessage>);
 
+/// What the message of this outbox row is posted with, on every try.
+pub fn client_message_id(outbox_id: &str) -> Option<String> {
+    Uuid::parse_str(outbox_id)
+        .ok()
+        .map(chatsvc::client_message_id)
+}
+
+/// Messages of this pass that are some row's own: the same text in another row is one more message.
+type Claimed = Mutex<HashSet<String>>;
+
 pub async fn deliver(
     engine: &Arc<Engine>,
+    outbox_id: &str,
     conversation_id: &str,
     target: OutboxTarget,
     thread_root_id: Option<&str>,
     outgoing: &Outgoing,
 ) -> teams_core::Result<Delivered> {
-    let extras = outgoing.extras();
+    let extras = teams_core::MessageExtras {
+        client_message_id: client_message_id(outbox_id),
+        ..outgoing.extras()
+    };
     let html = outgoing.html();
     let mentions = &outgoing.mentions;
     let quoted: Vec<&str> = outgoing
@@ -184,27 +198,43 @@ fn is_permanent(error: &teams_core::Error) -> bool {
     }
 }
 
+/// Letters and digits, or for a message without any, such as one emoji, all that is there.
 fn comparable(text: &str) -> String {
-    text.chars()
-        .filter(|character| character.is_alphanumeric())
-        .collect()
+    let words: String = text.chars().filter(|c| c.is_alphanumeric()).collect();
+    if words.is_empty() {
+        text.split_whitespace().collect()
+    } else {
+        words
+    }
 }
 
-fn is_duplicate(
+fn sent_with_same_text(
     recent: &[MessageRecord],
     my_user_id: &str,
     created_at: DateTime<Utc>,
     text: &str,
-) -> bool {
+    claimed: &Claimed,
+) -> Option<String> {
     let wanted = comparable(text);
+    if wanted.is_empty() {
+        return None;
+    }
     let since = created_at - chrono::Duration::seconds(DUPLICATE_WINDOW_SECONDS);
-    !wanted.is_empty()
-        && recent.iter().any(|message| {
+    let claimed = locked(claimed);
+    recent
+        .iter()
+        .find(|message| {
             !message.deleted
                 && message.sender_id.as_deref() == Some(my_user_id)
                 && message.created_at >= since
+                && !claimed.contains(&message.message_id)
                 && comparable(&plain_text(&message.body_html)) == wanted
         })
+        .map(|message| message.message_id.clone())
+}
+
+fn locked(claimed: &Claimed) -> std::sync::MutexGuard<'_, HashSet<String>> {
+    claimed.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 /// A file-only message has no caption to compare, and repeated captions can refer to
@@ -250,6 +280,7 @@ async fn personal_already_sent(
     store: &Store,
     record: &OutboxRecord,
     outgoing: &Outgoing,
+    claimed: &Claimed,
 ) -> bool {
     let _ = refresh_personal_conversation(session, store, &record.conversation_id).await;
     let Some(me) = store
@@ -263,7 +294,8 @@ async fn personal_already_sent(
     let Ok(recent) = store.messages(&record.conversation_id, None, RECENT_MESSAGES) else {
         return false;
     };
-    is_duplicate(&recent, &me, record.created_at, &outgoing.text())
+    let sent = sent_with_same_text(&recent, &me, record.created_at, &outgoing.text(), claimed);
+    sent.is_some_and(|id| locked(claimed).insert(id))
 }
 
 /// The same text in another thread is another message.
@@ -280,6 +312,7 @@ async fn already_sent(
     engine: &Engine,
     record: &mut OutboxRecord,
     outgoing: &Outgoing,
+    claimed: &Claimed,
 ) -> teams_core::Result<bool> {
     if let Err(error) = engine.fetch_newer(&record.conversation_id).await {
         let chat = engine
@@ -292,7 +325,20 @@ async fn already_sent(
         return Ok(false);
     };
     let store = engine.store();
-    let mut recent = store.messages(&record.conversation_id, None, RECENT_MESSAGES)?;
+    // Chat messages carry an id of ours. Graph, which takes the posts of channels, has none.
+    if store.channel(&record.conversation_id)?.is_none()
+        && let Some(id) = client_message_id(&record.id)
+    {
+        let root = record.thread_root_id.as_deref();
+        let posted = engine
+            .find_posted(&record.conversation_id, root, &id)
+            .await?;
+        return Ok(posted.is_some());
+    }
+    let mut recent = match record.thread_root_id.as_deref() {
+        Some(root) => store.thread_messages(&record.conversation_id, root)?,
+        None => store.messages(&record.conversation_id, None, RECENT_MESSAGES)?,
+    };
     keep_place(&mut recent, record.thread_root_id.as_deref());
     if outgoing.share_in_main {
         keep_shared(
@@ -302,46 +348,54 @@ async fn already_sent(
     }
     if !outgoing.files.is_empty() {
         let since = record.created_at - chrono::Duration::seconds(DUPLICATE_WINDOW_SECONDS);
-        return Ok(recent.iter().any(|message| {
+        let sent = recent.iter().find(|message| {
             !message.deleted
                 && message.sender_id.as_deref() == Some(&me.user_id)
                 && message.created_at >= since
+                && !locked(claimed).contains(&message.message_id)
                 && sent_files_match(message, outgoing, record.thread_root_id.as_deref())
-        }));
+        });
+        return Ok(sent.is_some_and(|sent| locked(claimed).insert(sent.message_id.clone())));
     }
-    Ok(is_duplicate(
-        &recent,
-        &me.user_id,
-        record.created_at,
-        &outgoing.text(),
-    ))
+    let text = outgoing.text();
+    let sent = sent_with_same_text(&recent, &me.user_id, record.created_at, &text, claimed);
+    Ok(sent.is_some_and(|id| locked(claimed).insert(id)))
 }
 
 async fn attempt(
     engine: &Arc<Engine>,
     record: &mut OutboxRecord,
     outgoing: &Outgoing,
+    claimed: &Claimed,
 ) -> teams_core::Result<Option<Delivered>> {
-    // Graph has no idempotency key: a send cut off by the quit may have gone through.
-    // A likely duplicate stops the retry but does not confirm this particular send.
-    if already_sent(engine, record, outgoing).await? {
+    // A send cut off by the quit may have gone through. It stops the retry but does not confirm
+    // this particular send.
+    if already_sent(engine, record, outgoing, claimed).await? {
         return Ok(None);
     }
-    deliver(
+    let delivered = deliver(
         engine,
+        &record.id,
         &record.conversation_id,
         record.target,
         record.thread_root_id.as_deref(),
         outgoing,
     )
-    .await
-    .map(Some)
+    .await?;
+    if let Delivered::Complete {
+        message_id: Some(id),
+    } = &delivered
+    {
+        locked(claimed).insert(id.clone());
+    }
+    Ok(Some(delivered))
 }
 
 async fn resend(
     engine: &Arc<Engine>,
     record: &mut OutboxRecord,
     outgoing: &Outgoing,
+    claimed: &Claimed,
 ) -> Result<Option<Delivered>, String> {
     let mut failure = String::new();
     for attempt_number in 0..=RETRY_BACKOFF.len() {
@@ -361,7 +415,7 @@ async fn resend(
         } else {
             return Ok(None);
         }
-        match attempt(engine, record, outgoing).await {
+        match attempt(engine, record, outgoing, claimed).await {
             Ok(posted) => return Ok(posted),
             Err(error) if is_permanent(&error) => return Err(short_error(&error)),
             Err(error) => failure = short_error(&error),
@@ -370,10 +424,14 @@ async fn resend(
     Err(failure)
 }
 
-async fn resend_record(engine: &Arc<Engine>, mut record: OutboxRecord) -> ResendUpdate {
+async fn resend_record(
+    engine: &Arc<Engine>,
+    mut record: OutboxRecord,
+    claimed: &Claimed,
+) -> ResendUpdate {
     let store = engine.store();
     let outcome = match outgoing_of(&record) {
-        Some(outgoing) => resend(engine, &mut record, &outgoing).await,
+        Some(outgoing) => resend(engine, &mut record, &outgoing, claimed).await,
         None => Err(app_base::ui_locale::tr("state.outbox.unreadable")),
     };
     settle_resend(store, record, outcome)
@@ -532,10 +590,11 @@ async fn personal_attempt(
     outgoing: &Outgoing,
     uploaded: &mut Vec<AmsImage>,
     display_name: &str,
+    claimed: &Claimed,
 ) -> teams_core::Result<Delivered> {
     ensure_personal_sendable(record.target, outgoing)?;
     // A compose send that posted and then failed to delete its row must not be posted again.
-    if personal_already_sent(session, store, record, outgoing).await {
+    if personal_already_sent(session, store, record, outgoing, claimed).await {
         return Ok(Delivered::Complete { message_id: None });
     }
     let body = personal_body_html(outgoing, uploaded, |image| {
@@ -553,6 +612,7 @@ async fn personal_attempt(
     )
     .await
     .map_err(teams_core::Error::from)?;
+    locked(claimed).insert(message_id.clone());
     Ok(Delivered::Complete {
         message_id: Some(message_id),
     })
@@ -661,6 +721,7 @@ async fn personal_resend(
     record: &OutboxRecord,
     outgoing: &Outgoing,
     display_name: &str,
+    claimed: &Claimed,
 ) -> Result<(), String> {
     let mut failure = String::new();
     let mut uploaded = Vec::new();
@@ -685,6 +746,7 @@ async fn personal_resend(
             outgoing,
             &mut uploaded,
             display_name,
+            claimed,
         )
         .await
         {
@@ -702,13 +764,23 @@ async fn personal_resend_record(
     store: &store::Store,
     record: OutboxRecord,
     display_name: &str,
+    claimed: &Claimed,
 ) {
     if session.is_revoked() {
         return;
     }
     let outcome = match outgoing_of(&record) {
         Some(outgoing) => {
-            personal_resend(session, messages, store, &record, &outgoing, display_name).await
+            personal_resend(
+                session,
+                messages,
+                store,
+                &record,
+                &outgoing,
+                display_name,
+                claimed,
+            )
+            .await
         }
         None => Err(app_base::ui_locale::tr("state.outbox.unreadable")),
     };
@@ -794,9 +866,10 @@ impl AppState {
                     finished.clone(),
                 );
                 runtime::handle().spawn(async move {
+                    let claimed = Claimed::default();
                     for record in records {
                         let settled = if replay_row(&store, &held, &record.id) {
-                            resend_record(&engine, record).await
+                            resend_record(&engine, record, &claimed).await
                         } else {
                             (conversation_id.clone(), None)
                         };
@@ -845,6 +918,7 @@ impl AppState {
                 // One task per chat, so a slow image holds up only its own chat.
                 runtime::handle().spawn(async move {
                     let messages = chatsvc::personal::messages(&session);
+                    let claimed = Claimed::default();
                     for record in records {
                         if replay_row(&store, &held, &record.id) {
                             personal_resend_record(
@@ -853,6 +927,7 @@ impl AppState {
                                 &store,
                                 record,
                                 &display_name,
+                                &claimed,
                             )
                             .await;
                         }
@@ -971,6 +1046,7 @@ mod tests {
 
     fn message(sender: &str, second: u32, html: &str) -> MessageRecord {
         MessageRecord {
+            message_id: format!("m{second}"),
             sender_id: Some(sender.to_owned()),
             created_at: Utc.with_ymd_and_hms(2026, 10, 6, 9, 0, second).unwrap(),
             body_html: html.to_owned(),
@@ -991,7 +1067,7 @@ mod tests {
         let sent_already = |in_thread: Option<&str>, wanted: Option<&str>| {
             let mut recent = vec![reply(in_thread)];
             keep_place(&mut recent, wanted);
-            is_duplicate(&recent, "me", sent_at(30), "Yes")
+            sent_with_same_text(&recent, "me", sent_at(30), "Yes", &Claimed::default()).is_some()
         };
         assert!(sent_already(Some("a"), Some("a")));
         assert!(sent_already(None, None));
@@ -1007,13 +1083,19 @@ mod tests {
             ..message("me", 25, "<p>Yes</p>")
         };
         let mut recent = vec![reply("thread-only")];
-        assert!(is_duplicate(&recent, "me", sent_at(30), "Yes"));
+        assert!(
+            sent_with_same_text(&recent, "me", sent_at(30), "Yes", &Claimed::default()).is_some()
+        );
         let shared = HashSet::from(["both".to_owned()]);
         keep_shared(&mut recent, &shared);
-        assert!(!is_duplicate(&recent, "me", sent_at(30), "Yes"));
+        assert!(
+            sent_with_same_text(&recent, "me", sent_at(30), "Yes", &Claimed::default()).is_none()
+        );
         recent = vec![reply("thread-only"), reply("both")];
         keep_shared(&mut recent, &shared);
-        assert!(is_duplicate(&recent, "me", sent_at(30), "Yes"));
+        assert!(
+            sent_with_same_text(&recent, "me", sent_at(30), "Yes", &Claimed::default()).is_some()
+        );
     }
 
     fn sending(id: &str, conversation_id: &str, second: u32) -> OutboxRecord {
@@ -1238,15 +1320,28 @@ mod tests {
     #[test]
     fn an_own_message_with_the_same_text_after_the_send_is_a_duplicate() {
         let recent = [message("me", 31, "<p>Hello <at>Ada</at>!</p>")];
-        assert!(is_duplicate(&recent, "me", sent_at(30), "Hello @Ada!"));
+        assert!(
+            sent_with_same_text(
+                &recent,
+                "me",
+                sent_at(30),
+                "Hello @Ada!",
+                &Claimed::default()
+            )
+            .is_some()
+        );
     }
 
     #[test]
     fn a_message_up_to_five_seconds_before_the_send_still_counts() {
         let recent = [message("me", 25, "<p>Hi</p>")];
-        assert!(is_duplicate(&recent, "me", sent_at(30), "Hi"));
+        assert!(
+            sent_with_same_text(&recent, "me", sent_at(30), "Hi", &Claimed::default()).is_some()
+        );
         let recent = [message("me", 24, "<p>Hi</p>")];
-        assert!(!is_duplicate(&recent, "me", sent_at(30), "Hi"));
+        assert!(
+            sent_with_same_text(&recent, "me", sent_at(30), "Hi", &Claimed::default()).is_none()
+        );
     }
 
     #[test]
@@ -1255,16 +1350,40 @@ mod tests {
             message("other", 31, "<p>Hi</p>"),
             message("me", 32, "<p>Bye</p>"),
         ];
-        assert!(!is_duplicate(&recent, "me", sent_at(30), "Hi"));
+        assert!(
+            sent_with_same_text(&recent, "me", sent_at(30), "Hi", &Claimed::default()).is_none()
+        );
         let image_only = [message("me", 31, "<img src=\"x\">")];
-        assert!(!is_duplicate(&image_only, "me", sent_at(30), ""));
+        assert!(
+            sent_with_same_text(&image_only, "me", sent_at(30), "", &Claimed::default()).is_none()
+        );
+    }
+
+    #[test]
+    fn the_same_text_twice_is_two_messages_and_an_emoji_is_a_text() {
+        let claimed = Claimed::default();
+        let recent = [
+            message("me", 31, "<p>ok</p>"),
+            message("me", 32, "<p>👍</p>"),
+        ];
+        let sent = |text: &str| {
+            let id = sent_with_same_text(&recent, "me", sent_at(30), text, &claimed)?;
+            locked(&claimed).insert(id.clone());
+            Some(id)
+        };
+        assert!(sent("ok").is_some());
+        assert_eq!(sent("ok"), None);
+        assert_eq!(sent("👎"), None);
+        assert!(sent("👍").is_some());
     }
 
     #[test]
     fn deleted_messages_are_no_duplicates() {
         let mut deleted = message("me", 31, "<p>Hi</p>");
         deleted.deleted = true;
-        assert!(!is_duplicate(&[deleted], "me", sent_at(30), "Hi"));
+        assert!(
+            sent_with_same_text(&[deleted], "me", sent_at(30), "Hi", &Claimed::default()).is_none()
+        );
     }
 
     #[test]

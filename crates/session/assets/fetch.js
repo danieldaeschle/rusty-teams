@@ -130,8 +130,10 @@
         form.set('brk_redirect_uri', nestedApp.brokerRedirectUri);
       }
       try {
+        // Defender for Cloud Apps changes the implicit type of a URLSearchParams body to text/plain.
+        // Entra then answers 400 without a CORS header, so we set the form type explicitly.
         const response = await fetch(`https://login.microsoftonline.com/${tenant || homeTenant(refreshToken) || 'organizations'}/oauth2/v2.0/token`,
-          {method: 'POST', body: form});
+          {method: 'POST', body: form.toString(), headers: {'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'}});
         const answer = await response.json();
         if (!response.ok) { if (!refused()) refreshError = [answer.error || `HTTP ${response.status}`, (answer.error_description || '').split(/\r?\n/)[0]].filter(Boolean).join(': '); continue; }
         const scopes = (answer.scope || '').split(' ');

@@ -78,6 +78,112 @@ const THREAD_PROPERTIES: [&str; 5] = [
 /// reaction in the chats where the store cannot tell.
 const REREAD_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const META_CSA_SYNC_TOKEN: &str = "personal.csa_sync_token.v2";
+const MAX_PROFILE_NAME_LOOKUPS: usize = 16;
+const PROFILE_RETRY_COOLDOWN: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Default)]
+struct ProfileNameCache {
+    names: HashMap<String, Option<String>>,
+    retry_after: HashMap<String, Instant>,
+    in_flight: bool,
+    dirty: bool,
+}
+
+struct InFlightGuard(Arc<Mutex<ProfileNameCache>>);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.lock().expect("profile cache lock").in_flight = false;
+    }
+}
+const META_ACTIVITY_FEED: &str = "activity_feed";
+const ACTIVITY_SYNC_INTERVAL: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct ActivitySyncState {
+    last_sync: Option<Instant>,
+    in_flight: bool,
+}
+
+#[derive(Default)]
+struct PendingActivityMarks {
+    marked_read: HashSet<String>,
+    marked_all_read_ms: Option<i64>,
+}
+
+impl PendingActivityMarks {
+    fn apply_and_prune(&mut self, snapshot: &mut chatsvc::ActivitySnapshot) {
+        self.marked_read.retain(|message_id| {
+            snapshot
+                .items
+                .iter()
+                .any(|item| item.message_id == *message_id && !snapshot.is_read(item))
+        });
+        for message_id in &self.marked_read {
+            snapshot.mark_read(message_id);
+        }
+        match self.marked_all_read_ms {
+            Some(marked_ms) if snapshot.horizons.bookmark_ms >= marked_ms => {
+                self.marked_all_read_ms = None;
+            }
+            Some(marked_ms) => snapshot.mark_all_read(marked_ms),
+            None => {}
+        }
+    }
+}
+
+/// Kept with the session: another account has a feed of its own.
+type ActivityMarks = Mutex<PendingActivityMarks>;
+
+pub(crate) fn record_personal_activity_read(
+    session: &Session,
+    store: &Store,
+    message_ids: &[String],
+) {
+    let marks = session.extension::<ActivityMarks>();
+    let mut marks = marks.lock().expect("pending activity marks lock");
+    for message_id in message_ids {
+        marks.marked_read.insert(message_id.clone());
+    }
+    update_stored_activity_locked(store, &mut marks);
+}
+
+pub(crate) fn record_personal_activity_all_read(session: &Session, store: &Store, now_ms: i64) {
+    let marks = session.extension::<ActivityMarks>();
+    let mut marks = marks.lock().expect("pending activity marks lock");
+    marks.marked_all_read_ms = Some(
+        marks
+            .marked_all_read_ms
+            .map_or(now_ms, |previous| previous.max(now_ms)),
+    );
+    update_stored_activity_locked(store, &mut marks);
+}
+
+fn update_stored_activity_locked(store: &Store, marks: &mut PendingActivityMarks) {
+    let Some(text) = store.meta(META_ACTIVITY_FEED).ok().flatten() else {
+        return;
+    };
+    let Ok(mut snapshot) = serde_json::from_str::<chatsvc::ActivitySnapshot>(&text) else {
+        return;
+    };
+    marks.apply_and_prune(&mut snapshot);
+    if let Ok(serialized) = serde_json::to_string(&snapshot) {
+        let _ = store.set_meta(META_ACTIVITY_FEED, &serialized);
+    }
+}
+
+struct ActivityInFlightGuard(Arc<Mutex<ActivitySyncState>>);
+
+impl Drop for ActivityInFlightGuard {
+    fn drop(&mut self) {
+        self.0.lock().expect("activity sync lock").in_flight = false;
+    }
+}
+
+fn activity_sync_due(last_sync: Option<Instant>, now: Instant) -> bool {
+    last_sync
+        .is_none_or(|previous| now.saturating_duration_since(previous) >= ACTIVITY_SYNC_INTERVAL)
+}
 
 /// How many requests a pass has open at a time. Each lane is its own connection to the page, so
 /// the pass neither waits for calls, presence and sends nor holds them up.
@@ -180,8 +286,10 @@ struct SyncCache {
     read_up_to_since: Option<Instant>,
     read_failures: HashMap<String, ReadFailure>,
     rosters: Rosters,
+    profile_cache: Arc<Mutex<ProfileNameCache>>,
     full_conversations_synced: bool,
     last_folders_sync: Option<Instant>,
+    activity_sync: Arc<Mutex<ActivitySyncState>>,
 }
 
 /// The signed-in display name recorded by [`remember_me`], for the outbox's personal send
@@ -329,7 +437,7 @@ pub async fn supervise_personal(
                     break;
                 }
             }
-            match sync_once(&lanes, &store, &events, &mut cache).await {
+            match sync_once(&session, &lanes, &store, &events, &mut cache).await {
                 Ok(()) => {
                     if std::mem::take(&mut first_pass) {
                         crate::diagnostics::record(format!(
@@ -416,8 +524,9 @@ pub(crate) async fn check_personal_session(
 }
 
 async fn sync_once(
+    session: &Session,
     lanes: &Lanes,
-    store: &Store,
+    store: &Arc<Store>,
     events: &EventSender,
     cache: &mut SyncCache,
 ) -> chatsvc::Result<()> {
@@ -460,7 +569,6 @@ async fn sync_once(
     let mut name_hints = HashMap::new();
     let updates = match csa_result {
         Ok(updates) => {
-            remember_sync_token(store, &updates);
             remember_me(store, &updates);
             infer_me_from_chats(store, &updates);
             name_hints = name_hints_from_updates(&updates);
@@ -500,6 +608,10 @@ async fn sync_once(
         }
     }
     collect_name_hints_from_conversations(&conversations, &mut name_hints);
+    {
+        let profile_cache = cache.profile_cache.lock().expect("profile cache lock");
+        add_known_names(store, &profile_cache.names, &mut name_hints);
+    }
 
     let my_user_id = store.meta(META_USER_ID).ok().flatten().unwrap_or_default();
     let stored = StoredChats::load(store);
@@ -531,6 +643,26 @@ async fn sync_once(
     let mut chats = merge_chats(csa_chats, chatsvc_chats);
     listed_departures_move_the_chat(&mut chats);
     let hidden_until = collect_hidden_until(updates.as_ref(), &conversations);
+    let cleared: Vec<(String, i64)> =
+        collect_until(updates.as_ref(), &conversations, &["clearHistoryTime"])
+            .into_iter()
+            .collect();
+    let cleared = store.clear_histories(&cleared, |conversation_id| {
+        for event in [
+            CoreEvent::MessagesChanged {
+                conversation_id: conversation_id.to_owned(),
+            },
+            CoreEvent::SidebarChanged,
+        ] {
+            let _ = events.send(BackendEvent::Core(event));
+        }
+    });
+    match (cleared, &updates) {
+        (Ok(()), Some(updates)) => remember_sync_token(store, updates),
+        (Ok(()), None) => {}
+        // Without the new token the next pass gets the same changes again.
+        (Err(error), _) => log::warn!("a removed chat history was not deleted here: {error}"),
+    }
     let mut hidden_ids = Vec::new();
     chats.retain(|chat| {
         let is_hidden = hidden_until.get(&chat.id).is_some_and(|&until_ms| {
@@ -613,17 +745,100 @@ async fn sync_once(
             .filter(|chat| read.contains(&chat.id))
             .map(|chat| (chat.id.clone(), last_message_of(chat))),
     );
-    // Names only arrive with messages, so a pass that fetched nothing has nothing to retitle.
-    // Previews are filled from the stored messages on every pass, for a chat that still has a
-    // blank preview or a deleted latest message.
-    let retitled = fetched > 0 && enrich_titles_from_messages(store, &my_user_id);
+    // Names come from messages first; members who have never sent a message in the chat
+    // (or 1:1 chats without a message yet) fall back to the middle-tier user profile endpoint
+    // in a detached background task. Only sync_once writes enriched chats to the store, so
+    // background lookups can never overwrite newer titles or member lists.
+    let (cached_names, names_dirty) = {
+        let mut profile_cache = cache.profile_cache.lock().expect("profile cache lock");
+        let dirty = std::mem::take(&mut profile_cache.dirty);
+        (profile_cache.names.clone(), dirty)
+    };
+    let retitled = (fetched > 0 || changed || names_dirty)
+        && enrich_titles_from_messages_with_profiles(store, &my_user_id, &cached_names);
     let previews_changed = backfill_missing_previews(store, &to_read);
     // Unread counts are counted from the stored messages, so new or changed ones (an edit, a
-    // deletion) reload the chat list too.
+    // deletion) reload the chat list too. Emit SidebarChanged before spawning Activity sync so
+    // a stalled 48:notifications fetch never delays chat updates.
     if retitled || previews_changed || changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
+    spawn_profile_name_resolution(session, store, cache.profile_cache.clone());
+    spawn_personal_activity_sync(session, store, events, cache.activity_sync.clone());
     Ok(())
+}
+
+/// Fetches the consumer `48:notifications` feed on `teams.live.com` off the chat sync path
+/// (at most one fetch in flight, throttled to `ACTIVITY_SYNC_INTERVAL`).
+fn spawn_personal_activity_sync(
+    session: &Session,
+    store: &Arc<Store>,
+    events: &EventSender,
+    activity_sync: Arc<Mutex<ActivitySyncState>>,
+) {
+    let now = Instant::now();
+    {
+        let mut state = activity_sync.lock().expect("activity sync lock");
+        if state.in_flight || !activity_sync_due(state.last_sync, now) {
+            return;
+        }
+        state.in_flight = true;
+        state.last_sync = Some(now);
+    }
+    let transport = PersonalCookieTransport::new(&session.with_independent_page_queue());
+    let marks = session.extension::<ActivityMarks>();
+    let store = store.clone();
+    let events = events.clone();
+    tokio::spawn(async move {
+        let _guard = ActivityInFlightGuard(activity_sync);
+        let feed = chatsvc::ActivityFeed::with_conversation_url(
+            transport,
+            chatsvc::personal::activity_feed_url(),
+        );
+        let mut snapshot = match feed.snapshot().await {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                log::debug!("personal activity feed sync failed: {error}");
+                return;
+            }
+        };
+        if persist_activity_snapshot(&marks, &store, &mut snapshot) {
+            let _ = events.send(BackendEvent::Core(CoreEvent::ActivityChanged));
+        }
+    });
+}
+
+/// Stores `snapshot` under `activity_feed` meta when it differs from the saved value,
+/// preserving pending local read marks until the server confirms them.
+/// Returns `true` when the stored value changed.
+fn persist_activity_snapshot(
+    marks: &ActivityMarks,
+    store: &Store,
+    snapshot: &mut chatsvc::ActivitySnapshot,
+) -> bool {
+    let mut marks = marks.lock().expect("pending activity marks lock");
+    marks.apply_and_prune(snapshot);
+    let previous = match store.meta(META_ACTIVITY_FEED) {
+        Ok(Some(text)) => serde_json::from_str::<chatsvc::ActivitySnapshot>(&text).ok(),
+        Ok(None) => None,
+        Err(error) => {
+            log::warn!("could not read stored personal activity feed: {error}");
+            return false;
+        }
+    };
+    if previous.as_ref() == Some(snapshot) {
+        return false;
+    }
+    let Ok(serialized) = serde_json::to_string(snapshot) else {
+        return false;
+    };
+    match store.set_meta(META_ACTIVITY_FEED, &serialized) {
+        Ok(()) => true,
+        Err(error) => {
+            log::warn!("could not store personal activity feed: {error}");
+            false
+        }
+    }
 }
 
 async fn fetch_all_conversations(
@@ -654,23 +869,37 @@ fn timestamp_ms_field(value: &Value, key: &str) -> Option<i64> {
     (ms > 0).then_some(ms)
 }
 
-fn hidden_until_from_chat(chat: &Value) -> Option<i64> {
+/// The latest of the times `names` on the chat or in its properties.
+fn until_from_chat(chat: &Value, names: &[&str]) -> Option<i64> {
     let props = chat.get("properties");
-    [
-        timestamp_ms_field(chat, "historyHiddenTime"),
-        timestamp_ms_field(chat, "clearHistoryTime"),
-        props.and_then(|p| timestamp_ms_field(p, "historyHiddenTime")),
-        props.and_then(|p| timestamp_ms_field(p, "clearHistoryTime")),
-    ]
-    .into_iter()
-    .flatten()
-    .max()
+    names
+        .iter()
+        .flat_map(|name| {
+            [
+                timestamp_ms_field(chat, name),
+                props.and_then(|props| timestamp_ms_field(props, name)),
+            ]
+        })
+        .flatten()
+        .max()
 }
 
 /// Collects `historyHiddenTime` / `clearHistoryTime` (epoch ms) from CSA updates and chatsvc
 /// conversations so hidden/cleared personal chats stay out of the list until a newer message
 /// arrives (matching `hidden_chats.rs` for work accounts).
 fn collect_hidden_until(updates: Option<&Value>, conversations: &[Value]) -> HashMap<String, i64> {
+    collect_until(
+        updates,
+        conversations,
+        &["historyHiddenTime", "clearHistoryTime"],
+    )
+}
+
+fn collect_until(
+    updates: Option<&Value>,
+    conversations: &[Value],
+    names: &[&str],
+) -> HashMap<String, i64> {
     let mut hidden: HashMap<String, i64> = HashMap::new();
     let csa_chats = updates
         .and_then(|u| u.get("chats"))
@@ -681,7 +910,7 @@ fn collect_hidden_until(updates: Option<&Value>, conversations: &[Value]) -> Has
         let Some(id) = chat.get("id").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(until_ms) = hidden_until_from_chat(chat) {
+        if let Some(until_ms) = until_from_chat(chat, names) {
             hidden
                 .entry(id.to_owned())
                 .and_modify(|existing| *existing = (*existing).max(until_ms))
@@ -1648,7 +1877,7 @@ pub async fn load_older_personal(
     if !verify_older_history_owner(&store, &session).await? {
         return Ok(Vec::new());
     }
-    let records: Vec<_> = page
+    let mut records: Vec<_> = page
         .messages
         .iter()
         .filter_map(|native| {
@@ -1656,6 +1885,11 @@ pub async fn load_older_personal(
             message_record(&conversation_id, &graph)
         })
         .collect();
+    // The service still lists the messages of a removed history. They say nothing about where
+    // this page ends either: one changed lately can come before newer messages.
+    if let Some(until) = store.history_cleared_until(&conversation_id)? {
+        records.retain(|record| record.created_at.timestamp_millis() > until);
+    }
     let oldest = records.iter().map(|record| record.created_at).min();
     store.upsert_messages_with_sync_state(
         &conversation_id,
@@ -2161,8 +2395,142 @@ fn mri_user_id(mri_or_url: &str) -> String {
     chatsvc::graph_events::user_id(mri).to_owned()
 }
 
+/// The listing names only a few people. Without the names known already, every pass would put
+/// "Unknown User" back over them.
+fn add_known_names(
+    store: &Store,
+    profile_names: &HashMap<String, Option<String>>,
+    names: &mut HashMap<String, String>,
+) {
+    for member in store
+        .recent_chats(TRACKED_CHATS)
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|chat| chat.members)
+        .filter(|member| !is_placeholder_name(&member.display_name))
+    {
+        if let Some(id) = member.user_id {
+            names.entry(id).or_insert(member.display_name);
+        }
+    }
+    for (id, name) in profile_names {
+        if let Some(name) = name {
+            names.entry(id.clone()).or_insert_with(|| name.clone());
+        }
+    }
+}
+
+/// Collects non-bot member IDs whose stored display name is still a placeholder and that
+/// neither message history, `cached`, nor an active retry cooldown currently covers.
+fn unresolved_member_ids(
+    store: &Store,
+    cached: &HashMap<String, Option<String>>,
+    retry_after: &HashMap<String, Instant>,
+    now: Instant,
+    limit: usize,
+) -> Vec<String> {
+    let Ok(chats) = store.recent_chats(TRACKED_CHATS) else {
+        return Vec::new();
+    };
+    let mut wanted: Vec<String> = chats
+        .iter()
+        .flat_map(|chat| chat.members.iter())
+        .filter(|member| is_placeholder_name(&member.display_name))
+        .filter_map(|member| member.user_id.as_deref())
+        .filter(|id| !id.is_empty() && !store::is_bot_id(id))
+        .flat_map(|id| [id.to_owned(), mri_user_id(id)])
+        .collect();
+    wanted.sort();
+    wanted.dedup();
+    let message_names = store.display_names(&wanted).unwrap_or_default();
+    let mut ids: Vec<String> = chats
+        .iter()
+        .flat_map(|chat| chat.members.iter())
+        .filter(|member| is_placeholder_name(&member.display_name))
+        .filter_map(|member| member.user_id.as_deref())
+        .filter(|id| !id.is_empty() && !store::is_bot_id(id))
+        .map(mri_user_id)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids.into_iter()
+        .filter(|id| {
+            !message_names.contains_key(id)
+                && !cached.contains_key(id)
+                && retry_after.get(id).is_none_or(|until| now >= *until)
+        })
+        .take(limit)
+        .collect()
+}
+
+/// Runs profile lookups off the `sync_once` critical path (at most one batch in flight).
+/// Stores only resolved names into `profile_cache` and marks `dirty`; `sync_once` owns all
+/// `upsert_chats` writes so background lookups can never overwrite newer chat state.
+fn spawn_profile_name_resolution(
+    session: &Session,
+    store: &Arc<Store>,
+    profile_cache: Arc<Mutex<ProfileNameCache>>,
+) {
+    let missing = {
+        let mut cache = profile_cache.lock().expect("profile cache lock");
+        if cache.in_flight {
+            return;
+        }
+        let missing = unresolved_member_ids(
+            store,
+            &cache.names,
+            &cache.retry_after,
+            Instant::now(),
+            MAX_PROFILE_NAME_LOOKUPS,
+        );
+        if missing.is_empty() {
+            return;
+        }
+        cache.in_flight = true;
+        missing
+    };
+    let profile_session = session.with_independent_page_queue();
+    tokio::spawn(async move {
+        let _guard = InFlightGuard(profile_cache.clone());
+        for user_id in missing {
+            let key = mri_user_id(&user_id);
+            match chatsvc::personal::fetch_display_name(&profile_session, &user_id).await {
+                Ok(Some(name)) if !is_placeholder_name(&name) => {
+                    let mut cache = profile_cache.lock().expect("profile cache lock");
+                    cache.retry_after.remove(&key);
+                    cache.names.insert(key, Some(name));
+                    cache.dirty = true;
+                }
+                Ok(_) => {
+                    let mut cache = profile_cache.lock().expect("profile cache lock");
+                    cache.retry_after.remove(&key);
+                    cache.names.insert(key, None);
+                }
+                Err(error) => {
+                    log::debug!("personal profile name lookup failed: {error}");
+                    let mut cache = profile_cache.lock().expect("profile cache lock");
+                    cache
+                        .retry_after
+                        .insert(key, Instant::now() + PROFILE_RETRY_COOLDOWN);
+                }
+            }
+        }
+    });
+}
+
 /// CSA members ship without names; message `imdisplayname` fills them after the first fetch.
+#[cfg(test)]
 fn enrich_titles_from_messages(store: &Store, my_user_id: &str) -> bool {
+    enrich_titles_from_messages_with_profiles(store, my_user_id, &HashMap::new())
+}
+
+/// Fills placeholder member names from stored message `imdisplayname` values, falling back to
+/// `profile_names` fetched from the middle-tier profile endpoint.
+fn enrich_titles_from_messages_with_profiles(
+    store: &Store,
+    my_user_id: &str,
+    profile_names: &HashMap<String, Option<String>>,
+) -> bool {
     let Ok(chats) = store.recent_chats(TRACKED_CHATS) else {
         return false;
     };
@@ -2188,7 +2556,13 @@ fn enrich_titles_from_messages(store: &Store, my_user_id: &str) -> bool {
             if !is_placeholder_name(&member.display_name) {
                 continue;
             }
-            if let Some(name) = names.get(id).or_else(|| names.get(&mri_user_id(id))) {
+            let bare_id = mri_user_id(id);
+            let resolved = names
+                .get(id)
+                .or_else(|| names.get(&bare_id))
+                .or_else(|| profile_names.get(id).and_then(Option::as_ref))
+                .or_else(|| profile_names.get(&bare_id).and_then(Option::as_ref));
+            if let Some(name) = resolved {
                 member.display_name = name.clone();
                 members_changed = true;
             }
@@ -3427,6 +3801,13 @@ mod tests {
         assert_eq!(hidden.get("19:hidden@thread.v2"), Some(&1_700_000_005_000));
         assert_eq!(hidden.get("19:cleared@thread.v2"), Some(&1_700_000_009_000));
         assert!(!hidden.contains_key("19:visible@thread.v2"));
+        // Only a removed history deletes messages here, not a hidden chat.
+        let cleared = collect_until(Some(&updates), &conversations, &["clearHistoryTime"]);
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(
+            cleared.get("19:cleared@thread.v2"),
+            Some(&1_700_000_009_000)
+        );
     }
 
     #[test]
@@ -3607,5 +3988,192 @@ mod tests {
             ..chat
         };
         assert!(store_changed_chats(&store, &[newer]));
+    }
+
+    #[test]
+    fn enrich_titles_fills_unnamed_group_member_from_profile_names() {
+        let store = Store::open_in_memory().unwrap();
+        let chat = ChatRecord {
+            id: "19:group-silent-member".into(),
+            kind: "group".into(),
+            title: "Training Group".into(),
+            member_summary: "Known Peer, Unknown User".into(),
+            members: vec![
+                MemberRecord {
+                    user_id: Some("me-1".into()),
+                    display_name: "Me".into(),
+                    ..Default::default()
+                },
+                MemberRecord {
+                    user_id: Some("peer-1".into()),
+                    display_name: "Known Peer".into(),
+                    ..Default::default()
+                },
+                MemberRecord {
+                    user_id: Some("silent-1".into()),
+                    display_name: "Unknown User".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        store.upsert_chats(&[chat]).unwrap();
+        let mut profiles = HashMap::new();
+        profiles.insert("silent-1".into(), Some("Silent Peer".into()));
+
+        assert!(enrich_titles_from_messages_with_profiles(
+            &store, "me-1", &profiles
+        ));
+        let reloaded = store.chat("19:group-silent-member").unwrap().unwrap();
+        assert_eq!(reloaded.title, "Training Group");
+        assert_eq!(reloaded.member_summary, "Known Peer, Silent Peer");
+        let silent = reloaded
+            .members
+            .iter()
+            .find(|member| member.user_id.as_deref() == Some("silent-1"))
+            .unwrap();
+        assert_eq!(silent.display_name, "Silent Peer");
+
+        // The next listing does not name them again.
+        let mut names = HashMap::from([("peer-1".to_owned(), "New Name".to_owned())]);
+        add_known_names(&store, &HashMap::new(), &mut names);
+        assert_eq!(names["silent-1"], "Silent Peer");
+        assert_eq!(names["peer-1"], "New Name");
+
+        // A name the chat learned later is newer than the one from the profile.
+        let profiles = HashMap::from([("silent-1".to_owned(), Some("Old Name".to_owned()))]);
+        let mut names = HashMap::new();
+        add_known_names(&store, &profiles, &mut names);
+        assert_eq!(names["silent-1"], "Silent Peer");
+    }
+
+    #[test]
+    fn unresolved_member_ids_skips_cached_and_cooldown_entries() {
+        let store = Store::open_in_memory().unwrap();
+        let chat = ChatRecord {
+            id: "19:group-cooldown".into(),
+            kind: "group".into(),
+            title: "Training".into(),
+            members: vec![
+                MemberRecord {
+                    user_id: Some("8:live:failing-1".into()),
+                    display_name: "Unknown User".into(),
+                    ..Default::default()
+                },
+                MemberRecord {
+                    user_id: Some("8:live:cached-1".into()),
+                    display_name: "Unknown User".into(),
+                    ..Default::default()
+                },
+                MemberRecord {
+                    user_id: Some("8:live:pending-1".into()),
+                    display_name: "Unknown User".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        store.upsert_chats(&[chat]).unwrap();
+        let now = Instant::now();
+        let mut cached = HashMap::new();
+        cached.insert("cached-1".into(), None);
+        let mut retry_after = HashMap::new();
+        retry_after.insert("failing-1".into(), now + PROFILE_RETRY_COOLDOWN);
+
+        let result = unresolved_member_ids(&store, &cached, &retry_after, now, 1);
+        assert_eq!(result, vec!["pending-1".to_owned()]);
+    }
+
+    #[test]
+    fn persist_activity_snapshot_and_throttle_interval() {
+        let now = Instant::now();
+        assert!(activity_sync_due(None, now));
+        assert!(!activity_sync_due(Some(now), now + Duration::from_secs(10)));
+        assert!(activity_sync_due(Some(now), now + ACTIVITY_SYNC_INTERVAL));
+
+        let marks = ActivityMarks::default();
+        let store = Store::open_in_memory().unwrap();
+        let mut snapshot = chatsvc::ActivitySnapshot {
+            items: Vec::new(),
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 100,
+                bookmark_ms: 50,
+            },
+        };
+        assert!(persist_activity_snapshot(&marks, &store, &mut snapshot));
+        assert!(!persist_activity_snapshot(&marks, &store, &mut snapshot));
+
+        let mut updated = chatsvc::ActivitySnapshot {
+            items: Vec::new(),
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 200,
+                bookmark_ms: 50,
+            },
+        };
+        assert!(persist_activity_snapshot(&marks, &store, &mut updated));
+        assert!(store.meta(META_ACTIVITY_FEED).unwrap().is_some());
+    }
+
+    #[test]
+    fn pending_marks_survive_stale_snapshot_reload() {
+        // 1. Individual mark_read tested separately with version_ms > bookmark_ms so the item
+        // starts genuinely unread before apply_and_prune runs.
+        let mut single_marks = PendingActivityMarks::default();
+        single_marks.marked_read.insert("msg-1".to_owned());
+
+        let mut unread = chatsvc::ActivitySnapshot {
+            items: vec![chatsvc::ActivityItem {
+                message_id: "msg-1".to_owned(),
+                activity_type: "mention".to_owned(),
+                timestamp_ms: 400,
+                version_ms: 400,
+                read_flag: false,
+                ..Default::default()
+            }],
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 100,
+                bookmark_ms: 100,
+            },
+        };
+        assert!(!unread.is_read(&unread.items[0]));
+        single_marks.apply_and_prune(&mut unread);
+        assert!(unread.items[0].read_flag);
+        assert!(single_marks.marked_read.contains("msg-1"));
+
+        let mut confirmed_single = chatsvc::ActivitySnapshot {
+            items: vec![chatsvc::ActivityItem {
+                read_flag: true,
+                ..unread.items[0].clone()
+            }],
+            horizons: unread.horizons.clone(),
+        };
+        single_marks.apply_and_prune(&mut confirmed_single);
+        assert!(single_marks.marked_read.is_empty());
+
+        // 2. Mark-all tested separately until the server confirms bookmark_ms >= marked_all_read_ms.
+        let mut all_marks = PendingActivityMarks {
+            marked_all_read_ms: Some(500),
+            ..Default::default()
+        };
+        let mut stale_all = chatsvc::ActivitySnapshot {
+            items: Vec::new(),
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 100,
+                bookmark_ms: 100,
+            },
+        };
+        all_marks.apply_and_prune(&mut stale_all);
+        assert_eq!(stale_all.horizons.bookmark_ms, 500);
+        assert_eq!(all_marks.marked_all_read_ms, Some(500));
+
+        let mut confirmed_all = chatsvc::ActivitySnapshot {
+            items: Vec::new(),
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 600,
+                bookmark_ms: 500,
+            },
+        };
+        all_marks.apply_and_prune(&mut confirmed_all);
+        assert_eq!(all_marks.marked_all_read_ms, None);
     }
 }

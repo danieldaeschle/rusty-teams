@@ -37,6 +37,14 @@ pub const PEOPLE_SEARCH_USERS: &str = "https://teams.live.com/api/mt/beta/users/
 /// Notes chat id used by the personal client (self notes).
 pub const NOTES_CONVERSATION_ID: &str = "48:notes";
 
+/// Activity feed conversation URL on the consumer chatsvc host (`48:notifications`).
+pub fn activity_feed_url() -> String {
+    format!(
+        "{CHATSVC_CONVERSATIONS}/{}",
+        encode_component(crate::ACTIVITY_FEED_ID)
+    )
+}
+
 pub fn messages_url(conversation_id: &str) -> String {
     format!(
         "{}/{}/messages",

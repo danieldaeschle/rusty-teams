@@ -210,6 +210,11 @@ impl Composer {
         }
     }
 
+    /// The attachments of the chat's own draft, also while a message is edited.
+    pub(super) fn draft_tray(&mut self) -> &mut AttachmentTray {
+        self.tray_before_edit.as_mut().unwrap_or(&mut self.tray)
+    }
+
     fn tray_of(&mut self, id: u64) -> &mut AttachmentTray {
         self.tray_before_edit
             .as_mut()
@@ -221,8 +226,10 @@ impl Composer {
         self.editing.as_ref().map(|edit| edit.message_id.clone())
     }
 
+    /// The uploads of files that wait in another chat go on.
     pub(super) fn cancel_uploads(&mut self) {
-        for (_, handle) in self.uploads.drain() {
+        let tray = &self.tray;
+        for (_, handle) in self.uploads.extract_if(|id, _| !tray.is_put_away(*id)) {
             handle.cancel();
         }
     }
@@ -609,6 +616,7 @@ impl Composer {
             return;
         };
         let id = job.id;
+        let chat = conversation_id.clone();
         let (event_sender, mut event_receiver) =
             tokio::sync::mpsc::unbounded_channel::<UploadEvent>();
         let finished_sender = event_sender.clone();
@@ -645,6 +653,11 @@ impl Composer {
                 let Some(reference) = uploaded.reference() else {
                     return UploadResult::Failed;
                 };
+                let (answer, may_share) = tokio::sync::oneshot::channel();
+                let _ = event_sender.send(UploadEvent::MayShare(answer));
+                if may_share.await != Ok(true) {
+                    return UploadResult::ShareFailed(uploaded);
+                }
                 let end = match engine.share_attachment(&conversation_id, &uploaded).await {
                     Ok(link) => super::super::attachment_tray::ShareEnd::Linked(link),
                     Err(error) => {
@@ -671,6 +684,11 @@ impl Composer {
             while let Some(event) = event_receiver.recv().await {
                 let updated = this.update(cx, |this, cx| {
                     let orphan = match event {
+                        UploadEvent::MayShare(answer) => {
+                            let outsider = this.app.read(cx).chat_has_external_member(&chat);
+                            let _ = answer.send(!outsider);
+                            None
+                        }
                         UploadEvent::Progress(percent) => {
                             this.tray_of(id).set_progress(id, percent);
                             None

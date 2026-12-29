@@ -409,6 +409,7 @@ impl RenderEnv {
                     &message.key,
                     &message.files,
                     view.clone(),
+                    state.web_pages.clone(),
                 )
             });
         let open_image = (is_real

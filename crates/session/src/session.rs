@@ -10,6 +10,7 @@ use tokio::time::{Instant, sleep};
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::events::{CallReason, TabControl};
+use crate::extensions::Extensions;
 use crate::native::NativeHttp;
 use crate::personal_account::OS_SSO_TOOK_PERSONAL_ACCOUNT;
 use crate::request::{ApiResponse, Method, Outcome, Request, WireRequest, WireResult};
@@ -169,6 +170,7 @@ pub struct Session {
     revoked: Arc<AtomicBool>,
     /// How many calls hold the tab, over all clones.
     holds: Arc<AtomicUsize>,
+    extensions: Arc<Extensions>,
 }
 
 impl Session {
@@ -203,6 +205,7 @@ impl Session {
             token_waits: Arc::default(),
             revoked: Arc::new(AtomicBool::new(false)),
             holds: Arc::default(),
+            extensions: Arc::default(),
         })
     }
 
@@ -256,6 +259,7 @@ impl Session {
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
             tenant: Some(tenant_id.to_ascii_lowercase().into()),
+            extensions: Arc::default(),
             ..self.clone()
         }
     }
@@ -514,6 +518,12 @@ impl Session {
     /// Ends with the last clone of this session, so a cache can drop what it holds for it.
     pub fn lifetime(&self) -> SessionLifetime {
         SessionLifetime(Arc::downgrade(&self.cache_epoch))
+    }
+
+    /// State another crate keeps for this session, one value per type: clones share it, a session
+    /// in another tenant starts with its own.
+    pub fn extension<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
+        self.extensions.get_or_default()
     }
 
     pub async fn request(
@@ -1160,6 +1170,7 @@ impl Session {
             return Ok(None);
         };
         let mut slot = tab.lock().await;
+        let lease = self.transport.lease_page(app).await;
         // Recheck after the queue wait: a revoke can land while this call is blocked.
         self.ensure_live()?;
         // Sleep stops the browser but leaves this connection. Drop it so the next call opens
@@ -1179,9 +1190,10 @@ impl Session {
         let control = slot.as_ref().expect("connection set above");
         let mut outcome = control
             .evaluate_request_with_reason(
-                expression.clone(),
+                expression,
                 self.config.evaluate_timeout + extra,
                 has_write,
+                lease,
                 reason,
             )
             .await;
@@ -1193,6 +1205,8 @@ impl Session {
             if !has_write && !still_loading {
                 // A revoke during the first read must stay LoginRequired, not retry on a new tab.
                 self.ensure_live()?;
+                let lease = self.transport.lease_page(app).await;
+                self.ensure_live()?;
                 match self.transport.open(app, false).await {
                     Ok(Some((control, _))) => {
                         self.ensure_live()?;
@@ -1201,6 +1215,7 @@ impl Session {
                                 expression,
                                 self.config.evaluate_timeout + extra,
                                 has_write,
+                                lease,
                                 reason,
                             )
                             .await;
@@ -1854,6 +1869,62 @@ mod tests {
         assert!(started.elapsed() < session.config.login_page_wait);
     }
 
+    /// A page that the host can claim for a navigation, and that opens when the test says so.
+    #[derive(Default)]
+    struct LeasedPage {
+        page: Arc<tokio::sync::RwLock<()>>,
+        opening: tokio::sync::Notify,
+        may_open: tokio::sync::Notify,
+    }
+
+    impl Transport for LeasedPage {
+        fn check(&self) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(&self, _app: App, _with_events: bool) -> BoxFuture<'_, Result<Option<OpenedTab>>> {
+            Box::pin(async {
+                self.opening.notify_one();
+                self.may_open.notified().await;
+                Ok(None)
+            })
+        }
+
+        fn wake(&self, _app: App) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self, _: &'static [App]) -> BoxFuture<'_, Result<Diagnosis>> {
+            Box::pin(async { Ok(Diagnosis::default()) })
+        }
+
+        fn lease_page(&self, _app: App) -> BoxFuture<'_, Option<crate::PageLease>> {
+            Box::pin(async { Some(self.page.clone().read_owned().await) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_script_waits_for_a_navigation_and_keeps_the_next_one_away_until_it_ends() {
+        let host = Arc::new(LeasedPage::default());
+        let session = Session::with_transport(host.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let navigation = host.page.clone().try_write_owned().unwrap();
+        let script = tokio::spawn(async move {
+            session
+                .evaluate_in_allowing(App::Teams, "1", Duration::ZERO, false)
+                .await
+        });
+        let early = tokio::time::timeout(Duration::from_millis(20), host.opening.notified()).await;
+        assert!(early.is_err(), "the script ran during the navigation");
+        drop(navigation);
+        host.opening.notified().await;
+        assert!(host.page.try_write().is_err(), "the page is in use");
+        host.may_open.notify_one();
+        script.await.unwrap().unwrap();
+        assert!(host.page.try_write().is_ok());
+    }
+
     #[tokio::test]
     async fn a_tenant_session_asks_the_page_for_that_tenant_only() {
         let home =
@@ -1871,6 +1942,33 @@ mod tests {
         assert_eq!(tenant_of(&home), Value::Null);
         assert_eq!(tenant_of(&guest), json!("aaaa-guest"));
         assert_eq!(home.tenant(), None);
+    }
+
+    #[tokio::test]
+    async fn clones_share_extensions_and_another_tenant_has_its_own() {
+        let home =
+            Session::with_transport(Arc::new(HoldRecorder::default()), SessionConfig::default())
+                .await
+                .unwrap();
+        home.extension::<StdMutex<Vec<u8>>>()
+            .lock()
+            .unwrap()
+            .push(1);
+        let shared = [home.clone(), home.with_independent_page_queue()];
+        for session in &shared {
+            assert_eq!(
+                *session.extension::<StdMutex<Vec<u8>>>().lock().unwrap(),
+                [1]
+            );
+        }
+        let guest = home.in_tenant("AAAA-Guest");
+        assert!(
+            guest
+                .extension::<StdMutex<Vec<u8>>>()
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     fn forced_in(expression: &str) -> bool {

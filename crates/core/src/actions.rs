@@ -975,16 +975,29 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Teams' "Remove chat history": the chat stays hidden until a message newer than the last one.
     pub async fn remove_chat_history(&self, chat_id: &str) -> Result<()> {
-        let last_message_at = self.store.newest_listed_at(chat_id)?;
+        let last_message_at = self.store.newest_known_at(chat_id)?;
+        self.remove_chat_history_until(chat_id, last_message_at)
+            .await
+    }
+
+    /// `last_message_at`: from before the caller took the chat off the list (`newest_known_at`).
+    pub async fn remove_chat_history_until(
+        &self,
+        chat_id: &str,
+        last_message_at: Option<DateTime<Utc>>,
+    ) -> Result<()> {
         let cleared_until_ms = cleared_until_ms(last_message_at, Utc::now());
         match self
             .remote
             .clear_chat_history(chat_id, cleared_until_ms)
             .await
         {
-            Ok(()) => self.with_locally_hidden(|locally| {
-                locally.hide(chat_id, last_message_at.unwrap_or_else(Utc::now))
-            })?,
+            Ok(()) => {
+                self.with_locally_hidden(|locally| {
+                    locally.hide(chat_id, last_message_at.unwrap_or_else(Utc::now))
+                })?;
+                self.clear_histories(&[(chat_id.to_owned(), cleared_until_ms)])?;
+            }
             Err(error) if self.is_missing_stored_unconfirmed_one_on_one(chat_id, &error)? => {}
             Err(error) => return Err(error),
         }
@@ -1042,14 +1055,34 @@ impl<R: Remote> SyncEngine<R> {
             .unwrap_or_else(Utc::now);
         self.with_locally_hidden(|locally| locally.hide(chat_id, hidden_after))?;
         self.store.remove_chats(&[chat_id.to_owned()])?;
+        self.store.forget_history(chat_id)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
+    }
+
+    /// The id of the chat message posted with `client_message_id`, also in a thread of the chat.
+    pub async fn find_posted(
+        &self,
+        chat_id: &str,
+        thread_root_id: Option<&str>,
+        client_message_id: &str,
+    ) -> Result<Option<String>> {
+        let found = (self.remote.find_posted(chat_id, client_message_id)).await?;
+        match thread_root_id {
+            Some(root_id) if found.is_none() => {
+                let thread = ConversationRef::channel_reply(chat_id, root_id).conversation_id();
+                self.remote.find_posted(&thread, client_message_id).await
+            }
+            _ => Ok(found),
+        }
     }
 
     pub async fn remove_chat_member(&self, chat_id: &str, user_id: &str) -> Result<()> {
         self.remote.remove_chat_member(chat_id, user_id).await?;
         self.receipts.member_changes.note(chat_id);
-        crate::native::forget_roster_member(&self.store, chat_id, user_id);
+        if let Some(native) = self.remote.native_cache() {
+            native.forget_roster_member(&self.store, chat_id, user_id);
+        }
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.members
                 .retain(|member| member.user_id.as_deref() != Some(user_id));
@@ -1067,7 +1100,9 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.remove_chat_agent(chat_id, bot_id).await?;
         self.receipts.member_changes.note(chat_id);
         self.forget_chat_app(chat_id, bot_id);
-        crate::native::forget_roster_member(&self.store, chat_id, bot_id);
+        if let Some(native) = self.remote.native_cache() {
+            native.forget_roster_member(&self.store, chat_id, bot_id);
+        }
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.bots
                 .retain(|bot| bot.user_id.as_deref() != Some(bot_id));

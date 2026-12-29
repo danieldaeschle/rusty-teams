@@ -81,6 +81,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0063](0063-search-shows-local-results-first.md) | Search shows local results first, then takes Teams' order |
 | [0065](0065-windows-call-follows-the-headset-mute-button.md) | On Windows a call follows the mute button of a USB headset |
 | [0066](0066-away-after-is-a-local-choice.md) | The time before Away is a local choice, Never included |
+| [0067](0067-the-idle-personal-page-gets-light.md) | The idle page of a personal account gets light |
 | [0070](0070-merged-view-of-peoples-calendars.md) | People's calendars can share one grid |
 | [0071](0071-mcp-file-attachments.md) | MCP drafts keep a snapshot of each attached file |
 | [0075](0075-a-turned-off-everyone-stays-quiet.md) | An @everyone whose setting is Off stays quiet |
@@ -132,5 +133,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0122](0122-linux-package-repositories.md) | Linux packages update through signed repositories next to the site |
 | [0123](0123-app-dialogs-in-the-main-window.md) | App dialogs with a web page open inside the main window |
 | [0124](0124-manage-access-direct-grants.md) | Manage access changes only verified direct grants |
+| [0125](0125-the-repository-can-move.md) | The app finds its releases by repository number, so the repository can move |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

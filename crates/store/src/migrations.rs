@@ -261,6 +261,14 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0063_agent_uploads.sql"),
         after: None,
     },
+    Migration {
+        script: include_str!("migrations/0064_thread_state_sync.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0065_cleared_history.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

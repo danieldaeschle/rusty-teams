@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Обезличенная диагностика и недавние отчеты о звонках на этом компьютере
     create_bundle_button: Создать
     open_issue: Обращение на GitHub
-    open_issue_detail: Открывает danieldaeschle/rusty-teams с заранее заполненным черновиком
+    open_issue_detail: "Открывает %{repository} с заранее заполненным черновиком"
     open_issue_button: Открыть
     copy_summary: Сводка о клиенте
     copy_summary_detail: Копирует тот же английский блок, что и в обращении
@@ -699,7 +699,7 @@ install:
   not_now: Не сейчас
   dont_ask: "Больше не спрашивать"
   failed: "Не удалось установить: %{detail}"
-  removed: Удалено из меню приложений
+  removed: "Удалено из меню приложений и автозапуска. Данные входа и сообщения остаются на этом устройстве. Чтобы удалить их, выйдите из учётной записи до закрытия приложения."
   remove_failed: "Не удалось удалить: %{detail}"
   menu_title: Меню приложений
   installed_detail: "Установлено в %{folder}"
@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: Разрешить и запустить
     start: Запустить
     message_placeholder: Введите сообщение для отправки
-    chat_invisible: "Агенты пока не видят этот чат."
+    chat_invisible: "Агенты пока не могут читать и писать здесь. При запуске включится сервер MCP, этот чат откроется для агентов, и они смогут писать во всех разрешённых чатах."
     extra_placeholder: "например: только бэкенд, открыть PR по завершении"
     action_default: действие по умолчанию
     from_session: из сеанса
@@ -2917,6 +2917,18 @@ team_dialog:
   limit_reached: "Команда не создана: достигнуто максимальное число разрешенных команд."
   created_soon: "Команда %{team} создана. Скоро она появится в списке."
 channel_dialog:
+  layout: "Макет канала"
+  posts_detail: "Создайте запись с темой. Ответы появятся под ней."
+  threads_detail: "Пишите внизу и открывайте ответы на боковой панели."
+  layout_private: "Это закрытый канал. Rusty Teams меняет макет только в стандартных каналах."
+  layout_read_only: "В режиме чтения макет менять нельзя."
+  layout_offline: "Для смены макета подключитесь к Teams снова."
+  layout_partial: "Сведения сохранены. Макет не подтверждён. Обновите канал перед повторной попыткой."
+  layout_saving: "Сохранение макета канала…"
+  layout_loading: "Проверка макета канала в Teams…"
+  layout_unavailable: "Не удалось подтвердить команду, стандартный тип канала или права на изменение. Проверьте канал в Teams и повторите попытку."
+  layout_shared: "Макет изменится для всех участников канала."
+  layout_failed: "Teams не подтвердил изменение. Обновите канал."
   channel_name: "Название канала"
   choose_type: "Выберите тип канала"
   create_title: "Создать канал для команды «%{team}»"
@@ -3263,7 +3275,7 @@ shared_tab:
   modified_by: "Кем изменено"
   name: "Имя"
   new_folder: "Новая папка"
-  open_sharepoint: "Открыть в SharePoint ↗"
+  open_sharepoint: "Открыть в SharePoint"
   saved: "Сохранено"
   size: "Размер"
   move_to: "Переместить в"
@@ -3290,6 +3302,14 @@ shared_tab:
   version_restore_title: "Восстановить версию %{id} файла \"%{name}\"?"
   version_restore_body: "Будет создана новая текущая версия с содержимым выбранной версии."
   version_restored: "Версия %{id} восстановлена."
+  share: "Поделиться"
+  share_title: "Поделиться: %{name}"
+  share_role_view: "Просмотр"
+  share_role_edit: "Редактирование"
+  share_scope_org: "Сотрудники вашей организации"
+  share_scope_anyone: "Все, у кого есть ссылка"
+  share_create_link: "Создать и скопировать ссылку"
+  share_link_created: "Ссылка общего доступа создана и скопирована."
 switcher:
   created_by: "Автор: %{author}"
   find_in_this_channel: "Найти в этом канале"

@@ -60,7 +60,11 @@ pub fn record_actions(recording: bool, transcribing: bool) -> Vec<(RecordAction,
             ),
         ],
         (true, false) => vec![labelled(RecordAction::Stop(StopScope::Both))],
-        (false, true) => vec![labelled(RecordAction::Stop(StopScope::TranscriptionOnly))],
+        (false, true) => vec![
+            labelled(RecordAction::Start(RecordingKind::Video)),
+            labelled(RecordAction::Start(RecordingKind::AudioOnly)),
+            labelled(RecordAction::Stop(StopScope::TranscriptionOnly)),
+        ],
     }
 }
 
@@ -135,17 +139,14 @@ mod tests {
     }
 
     #[test]
-    fn a_single_running_part_offers_the_one_matching_stop() {
+    fn recording_alone_offers_its_stop_and_transcription_alone_still_offers_recording() {
         assert_eq!(
             record_actions(true, false),
             [(RecordAction::Stop(StopScope::Both), "Stop recording")]
         );
         assert_eq!(
-            record_actions(false, true),
-            [(
-                RecordAction::Stop(StopScope::TranscriptionOnly),
-                "Stop transcription"
-            )]
+            labels(false, true),
+            ["Start recording", "Record audio only", "Stop transcription"]
         );
     }
 

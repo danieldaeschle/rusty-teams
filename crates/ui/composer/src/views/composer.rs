@@ -121,6 +121,8 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 enum UploadEvent {
+    /// Asked before the chat gets access: somebody from outside can have joined meanwhile.
+    MayShare(tokio::sync::oneshot::Sender<bool>),
     Progress(u8),
     Uploaded(UploadedFile),
     Finished(UploadResult),
@@ -1418,19 +1420,19 @@ impl Composer {
             self.synced_draft = None;
             self.draft_before_edit = None;
             let carry = self.carry_images_into.take().as_deref() == Some(conversation_id);
-            self.move_voice(conversation_id);
+            self.leave_place(carry, cx);
+            self.take_voice(conversation_id);
             self.conversation_id = Some(conversation_id.to_owned());
             self.draft_thread = thread_root.map(str::to_owned);
             self.restored_subject = None;
             self.close_rewrite();
             self.close_attach_menu(window, cx);
-            self.end_edit_tray(false, cx);
-            self.cancel_uploads();
             let dropped = if carry {
                 self.tray.keep_images_only()
             } else {
                 self.tray.clear()
             };
+            self.cancel_uploads();
             self.discard_uploaded(dropped, cx);
             self.remove_orphan_image_tokens(window, cx);
             self.replies.clear();
@@ -1452,13 +1454,18 @@ impl Composer {
             } else if kept_draft {
                 self.preserve_stored_draft = Some(conversation_id.to_owned());
             }
+            // After the draft: loading it empties the tray.
+            if let Some(place) = self.place() {
+                self.tray.take_back(&place);
+            }
+            if self.files_refused(cx) {
+                self.drop_refused_files(cx);
+            }
             cx.notify();
         } else {
             self.carry_images_into = None;
         }
     }
-
-    /// The draft's images follow the user into this chat; any other switch clears the tray.
 
     /// Quotes one more message after the others. `false` when Teams allows no further quote.
     pub fn add_reply(&mut self, reply: ReplyPreview, cx: &mut Context<Self>) -> bool {
@@ -1943,7 +1950,7 @@ impl Composer {
         // Replace leftover pictures; file chips stay so a running upload is not dropped.
         // Pending reads stay too: `add_pending` uses the same Reading state for files.
         self.tray.discard_images_except(&[]);
-        let draft = Draft::from_markdown(text);
+        let draft = emoji::draft_from_markdown(text, &self.app.read(cx).custom_emoji);
         self.mention_inputs.clear();
         let content =
             self.with_mention_tokens(InputContent::new(draft.text().to_owned()), &draft, mentions);

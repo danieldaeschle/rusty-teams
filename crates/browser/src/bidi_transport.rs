@@ -563,7 +563,7 @@ mod tests {
     #[tokio::test]
     async fn the_key_gets_its_expiry_before_firefox_is_asked_to_quit() {
         let (port, methods) = fake_firefox(true).await;
-        let bidi = Bidi::new(port);
+        let bidi = Bidi::new(port.into());
         keep_msal_cache_key(&bidi).await.unwrap();
         quit(&bidi).await.unwrap();
         let methods = methods.lock().unwrap().clone();
@@ -574,7 +574,7 @@ mod tests {
     #[tokio::test]
     async fn a_refused_quit_is_an_error() {
         let (port, _) = fake_firefox(false).await;
-        let bidi = Bidi::new(port);
+        let bidi = Bidi::new(port.into());
         assert!(quit(&bidi).await.is_err());
     }
 

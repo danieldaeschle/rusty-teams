@@ -30,7 +30,7 @@ pub use geometry::{EmbedBounds, local_cutouts};
 #[cfg(windows)]
 pub use host::{HostConfig, start};
 #[cfg(windows)]
-pub use main_embed::{EmbedHost, MainEmbed, configure_shared_host, shared_host};
+pub use main_embed::{EmbedHost, MainEmbed, embed_host};
 #[cfg(windows)]
 pub use transport::{HostState, WebViewTransport};
 

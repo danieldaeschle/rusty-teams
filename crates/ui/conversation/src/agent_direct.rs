@@ -17,6 +17,7 @@ use crate::agent_api::{self, ProposalEntry};
 use crate::app_state::AppState;
 use crate::backend::Engine;
 use crate::delivery_options::{UrgentAvailability, urgent_too_many_members};
+use crate::emoji;
 use crate::i18n::tr;
 use crate::notice::short_error;
 use crate::outbox::{Delivered, deliver, new_outbox_id, outbox_record};
@@ -30,8 +31,10 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
     let Some(api) = agent_api::handle(cx) else {
         return;
     };
+    load_custom_emoji(&state, cx);
     let reacting: Rc<RefCell<HashSet<String>>> = Rc::default();
     cx.observe(&api, move |_, cx| {
+        load_custom_emoji(&state, cx);
         for entry in agent_api::direct_messages(cx) {
             send_message(&state, entry, cx);
         }
@@ -42,6 +45,13 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// In the composer the first typed colon loads the catalog; nobody types an agent's message.
+fn load_custom_emoji(state: &Entity<AppState>, cx: &mut App) {
+    if agent_api::policy(cx).enabled {
+        state.update(cx, AppState::load_custom_emoji);
+    }
 }
 
 fn live_engine(
@@ -163,7 +173,7 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         conversation_id,
         target,
         thread_root_id,
-        outgoing: outgoing_for(&entry, quote, destination),
+        outgoing: outgoing_for(&entry, quote, destination, &state.read(cx).custom_emoji),
     };
     if let Some(send_at) = entry.proposal.send_at {
         return schedule(state, engine, entry.proposal, delivery, send_at, cx);
@@ -546,6 +556,7 @@ fn send_batch(
         thread_root_id.as_deref(),
     );
     let me = engine.me().map(|person| person.user_id);
+    let custom_emoji = state.read(cx).custom_emoji.clone();
     let weak_state = state.downgrade();
     let messages = proposal.messages.clone();
     let base_mentions = outgoing.mentions;
@@ -630,7 +641,7 @@ fn send_batch(
 
             let msg_outgoing = Outgoing {
                 banner: None,
-                draft: teams_core::Draft::from_markdown(text),
+                draft: emoji::draft_from_markdown(text, &custom_emoji),
                 subject: None,
                 mentions: filter_mentions(&base_mentions, text),
                 replies: if index == 0 {
@@ -667,9 +678,11 @@ fn send_batch(
             let send_engine = engine.clone();
             let send_conv = conversation_id.clone();
             let send_root = thread_root_id.clone();
+            let send_id = msg_delivery.id.clone();
             let result = runtime::spawn(async move {
                 deliver(
                     &send_engine,
+                    &send_id,
                     &send_conv,
                     target,
                     send_root.as_deref(),
@@ -745,9 +758,11 @@ fn deliver_queued(state: &Entity<AppState>, engine: Arc<Engine>, delivery: Deliv
     });
     let receiver = runtime::spawn({
         let conversation_id = conversation_id.clone();
+        let outbox_id = outbox_id.clone();
         async move {
             deliver(
                 &engine,
+                &outbox_id,
                 &conversation_id,
                 target,
                 thread_root_id.as_deref(),
@@ -855,6 +870,7 @@ fn apply_change(
         reacting.borrow_mut().remove(&reaction.id);
         return;
     }
+    let custom_emoji = state.read(cx).custom_emoji.clone();
     let receiver = runtime::spawn({
         let (conversation_id, message_id) = (conversation_id.clone(), message_id.clone());
         let action = reaction.action.clone();
@@ -883,7 +899,7 @@ fn apply_change(
                         .await
                 }
                 MessageAction::Edit { text, mentions } => {
-                    let (html, mentions) = direct_edit(&text, &mentions);
+                    let (html, mentions) = direct_edit(&text, &mentions, &custom_emoji);
                     engine
                         .edit_post_confirmed(&conversation_id, &message_id, &html, &mentions, None)
                         .await
@@ -925,6 +941,7 @@ fn apply_change(
 fn direct_edit(
     text: &str,
     mentions: &[ProposalMention],
+    custom_emoji: &[String],
 ) -> (String, Vec<teams_core::MentionInput>) {
     let mentions: Vec<teams_core::MentionInput> = mentions
         .iter()
@@ -932,7 +949,7 @@ fn direct_edit(
         .collect();
     let html = Outgoing {
         banner: None,
-        draft: teams_core::Draft::from_markdown(text),
+        draft: emoji::draft_from_markdown(text, custom_emoji),
         subject: None,
         mentions: mentions.clone(),
         replies: Vec::new(),
@@ -953,7 +970,7 @@ mod tests {
 
     use store::{ChatRecord, MemberRecord, MessageRecord, OutboxTarget, Store};
 
-    use super::{Route, files_refusal, route};
+    use super::{Route, direct_edit, files_refusal, route};
     use crate::agent_api::ProposalEntry;
     use crate::app_state::{AppState, Mode};
     use crate::views::proposal_parts::sample_entry;
@@ -964,6 +981,14 @@ mod tests {
             reply_to_id: reply_to_id.map(str::to_owned),
             ..MessageRecord::default()
         }
+    }
+
+    #[test]
+    fn emoji_codes_of_a_direct_edit_are_saved_as_emoji() {
+        let custom = ["team-party;demo-party".to_owned()];
+        let (html, _) = direct_edit("now :team-party: :smile:", &[], &custom);
+        assert!(html.contains("itemid=\"team-party;demo-party\""), "{html}");
+        assert!(!html.contains(":smile:"), "{html}");
     }
 
     #[test]

@@ -85,7 +85,7 @@ settings:
     create_bundle_detail: Opgeschoonde diagnostiek en recente gespreksrapporten op deze computer
     create_bundle_button: Maken
     open_issue: GitHub-issue
-    open_issue_detail: Opent danieldaeschle/rusty-teams met een vooraf ingevuld concept
+    open_issue_detail: "Opent %{repository} met een vooraf ingevuld concept"
     open_issue_button: Openen
     copy_summary: Clientoverzicht
     copy_summary_detail: Kopieer hetzelfde Engelse blok dat in de issue wordt gebruikt
@@ -397,7 +397,7 @@ install:
   not_now: Niet nu
   dont_ask: Niet opnieuw vragen
   failed: "Installeren is mislukt: %{detail}"
-  removed: Verwijderd uit het toepassingsmenu
+  removed: "Verwijderd uit het toepassingsmenu en uit automatisch starten. Je aanmelding en berichten blijven op dit apparaat. Meld je af voordat je afsluit om ze te verwijderen."
   remove_failed: "Verwijderen is mislukt: %{detail}"
   menu_title: Toepassingsmenu
   installed_detail: "Geïnstalleerd in %{folder}"
@@ -801,7 +801,7 @@ agents:
     allow_and_start: Toestaan en starten
     start: Starten
     message_placeholder: Typ het bericht dat je wilt verzenden
-    chat_invisible: Agents kunnen deze chat nog niet zien.
+    chat_invisible: "Agents kunnen hier nog niet lezen en schrijven. Starten zet de MCP-server aan, opent deze chat voor agents en laat ze schrijven in alle toegestane chats."
     extra_placeholder: "bijv. alleen de backend, open een PR als het klaar is"
     action_default: standaard van de actie
     from_session: uit de sessie
@@ -1111,6 +1111,14 @@ shared_tab:
   version_restore_title: "Versie %{id} van \"%{name}\" herstellen?"
   version_restore_body: "Hiermee wordt een nieuwe huidige versie gemaakt met de inhoud van de geselecteerde versie."
   version_restored: "Versie %{id} hersteld."
+  share: "Delen"
+  share_title: "Delen: %{name}"
+  share_role_view: "Kan weergeven"
+  share_role_edit: "Kan bewerken"
+  share_scope_org: "Personen in uw organisatie"
+  share_scope_anyone: "Iedereen met de koppeling"
+  share_create_link: "Koppeling maken en kopiëren"
+  share_link_created: "Deelkoppeling gemaakt en gekopieerd."
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
 chat_pop_out:
@@ -1126,3 +1134,17 @@ members:
 errors:
   core:
     no_agent_entitlement: "deze agent heeft geen app in de chat om te verwijderen"
+
+channel_dialog:
+  layout: "Kanaalindeling"
+  posts_detail: "Plaats een bericht met onderwerp en lees de reacties eronder."
+  threads_detail: "Typ onderaan en open reacties in een zijpaneel."
+  layout_private: "Dit kanaal is privé. Rusty Teams kan alleen de indeling van standaardkanalen wijzigen."
+  layout_read_only: "De indeling is vergrendeld in de alleen-lezenmodus."
+  layout_offline: "Maak opnieuw verbinding met Teams om de indeling te wijzigen."
+  layout_partial: "Details opgeslagen. Indeling niet bevestigd. Vernieuw het kanaal voordat je het opnieuw probeert."
+  layout_saving: "Kanaalindeling opslaan…"
+  layout_loading: "Kanaalindeling controleren in Teams…"
+  layout_unavailable: "Het team, het standaardkanaaltype of de bewerkingsrechten konden niet worden bevestigd. Controleer het kanaal in Teams en probeer het opnieuw."
+  layout_shared: "De indeling verandert voor iedereen in dit kanaal."
+  layout_failed: "Teams kon de wijziging niet bevestigen. Vernieuw het kanaal."
