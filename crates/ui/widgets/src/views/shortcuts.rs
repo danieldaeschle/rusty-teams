@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 
 use gpui_kit::component::input::Enter;
 use gpui_kit::*;
@@ -210,8 +211,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, GlobalOverTextFields, "Open Activity", "ctrl-1", Some("cmd-1"), OpenActivity),
     shortcut!(Navigation, GlobalOverTextFields, "Show Chats", "ctrl-2", Some("cmd-2"), OpenChatsTab),
     shortcut!(Navigation, GlobalOverTextFields, "Show Channels", "ctrl-3", Some("cmd-3"), OpenChannelsTab),
-    shortcut!(Navigation, GlobalOverTextFields, "Open Saved", "ctrl-4", Some("cmd-4"), OpenSaved),
-    shortcut!(Navigation, GlobalOverTextFields, "Open Calendar", "ctrl-shift-4", Some("cmd-shift-4"), OpenCalendar),
+    shortcut!(Navigation, GlobalOverTextFields, "Open Saved", "ctrl-shift-4", Some("cmd-shift-4"), OpenSaved),
+    shortcut!(Navigation, GlobalOverTextFields, "Open Calendar", "ctrl-4", Some("cmd-4"), OpenCalendar),
     shortcut!(Navigation, GlobalOverTextFields, "Show Calls", "ctrl-5", Some("cmd-5"), OpenCallsTab),
     shortcut!(Navigation, GlobalOverTextFields, "Open Agents", "ctrl-6", Some("cmd-6"), OpenAgents),
     shortcut!(Navigation, GlobalOverTextFields, "Go back", "alt-left", Some("cmd-["), GoBack),
@@ -313,11 +314,65 @@ pub fn ends_push_to_talk(key: &str) -> bool {
     }
 }
 
+/// The tabs of the bar in their usual order. Ctrl+1 opens the first one of the bar, as in Teams.
+const TAB_LABELS: [&str; 6] = [
+    "Open Activity",
+    "Show Chats",
+    "Show Channels",
+    "Open Calendar",
+    "Show Calls",
+    "Open Agents",
+];
+const TAB_KEYS: [(&str, &str); 6] = [
+    ("ctrl-1", "cmd-1"),
+    ("ctrl-2", "cmd-2"),
+    ("ctrl-3", "cmd-3"),
+    ("ctrl-4", "cmd-4"),
+    ("ctrl-5", "cmd-5"),
+    ("ctrl-6", "cmd-6"),
+];
+
+thread_local! {
+    static TAB_PLACES: Cell<[&'static str; 6]> = const { Cell::new(TAB_LABELS) };
+}
+
+/// `shown` first, then the tabs the bar does not show.
+fn tab_places(shown: &[&'static str]) -> [&'static str; 6] {
+    let mut places = TAB_LABELS;
+    places.sort_by_key(|label| {
+        let place = shown.iter().position(|one| one == label);
+        place.unwrap_or(shown.len())
+    });
+    places
+}
+
+/// Gives the tabs of the bar the number keys of their places.
+pub fn number_tabs(shown: &[&'static str], cx: &mut App) {
+    let places = tab_places(shown);
+    if TAB_PLACES.replace(places) != places {
+        cx.defer(bind_again);
+    }
+}
+
 impl Shortcut {
+    pub fn default_keys(&self) -> &'static str {
+        match TAB_PLACES.get().iter().position(|tab| *tab == self.label) {
+            Some(place) => TAB_KEYS[place].0,
+            None => self.keys,
+        }
+    }
+
+    fn default_mac_keys(&self) -> Option<&'static str> {
+        match TAB_PLACES.get().iter().position(|tab| *tab == self.label) {
+            Some(place) => Some(TAB_KEYS[place].1),
+            None => self.mac_keys,
+        }
+    }
+
     pub fn keys_for_platform(&self) -> &'static str {
-        match self.mac_keys {
+        match self.default_mac_keys() {
             Some(mac_keys) if cfg!(target_os = "macos") => mac_keys,
-            _ => self.keys,
+            _ => self.default_keys(),
         }
     }
 
@@ -342,10 +397,13 @@ impl Shortcut {
             .chain(linux_keys)
             .filter(|(label, _)| *label == self.label)
             .map(|(_, alternate)| *alternate);
-        [self.keys]
+        [self.default_keys()]
             .into_iter()
             .chain(alternates)
-            .chain(self.mac_keys.filter(|_| cfg!(target_os = "macos")))
+            .chain(
+                self.default_mac_keys()
+                    .filter(|_| cfg!(target_os = "macos")),
+            )
             .map(Cow::Borrowed)
             .collect()
     }

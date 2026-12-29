@@ -4,7 +4,7 @@ use gpui_kit::component::{tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::shortcuts::keys_for_label;
+use super::shortcuts::{keys_for_label, number_tabs};
 use super::sidebar::{SidebarTab, SidebarView};
 use super::widgets::{RAIL_BADGE, badge_pill, filled_icon, icon};
 use crate::activity_center::ActivityCenter;
@@ -440,7 +440,7 @@ fn badge(badge: RailBadge) -> Option<Div> {
 }
 
 impl Render for RailView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.sidebar.read(cx).tab();
         let activity_unread = self.activity.read(cx).feed().bell_count()
             + crate::agent_api::unseen_proposal_count(cx);
@@ -473,6 +473,12 @@ impl Render for RailView {
         let place = |item: &RailItem| self.order.iter().position(|tab| *tab == item.tab);
         items.sort_by_key(place);
         let shown: Vec<SidebarTab> = items.iter().map(|item| item.tab).collect();
+        let labels: Vec<&'static str> = items.iter().map(|item| item.shortcut_label).collect();
+        // The keys belong to the whole app: two windows with different bars would redraw each other
+        // without end.
+        if window.is_window_active() {
+            number_tabs(&labels, cx);
+        }
         let entries: Vec<AnyElement> = items
             .iter()
             .enumerate()

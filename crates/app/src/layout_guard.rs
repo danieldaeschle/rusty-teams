@@ -1024,7 +1024,7 @@ pub(crate) mod frames {
         open(&mut visual, Selection::Channel(channel.to_owned()));
         let at_channel = shown(&mut visual);
         assert_eq!(at_channel.1.as_deref(), Some(channel));
-        visual.simulate_keystrokes("ctrl-shift-4");
+        visual.simulate_keystrokes("ctrl-4");
         assert_eq!(shown(&mut visual).0, "calendar");
 
         visual.dispatch_action(GoBack);
@@ -1051,11 +1051,11 @@ pub(crate) mod frames {
         assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
         // Activity without an item opened is no place, as in the Teams web client: Calendar,
         // Activity, Calendar again, then Back returns to the chat, not to Activity.
-        visual.simulate_keystrokes("ctrl-shift-4");
+        visual.simulate_keystrokes("ctrl-4");
         assert_eq!(shown(&mut visual).0, "calendar");
         visual.simulate_keystrokes("ctrl-1");
         assert_eq!(shown(&mut visual).0, "activity");
-        visual.simulate_keystrokes("ctrl-shift-4");
+        visual.simulate_keystrokes("ctrl-4");
         assert_eq!(shown(&mut visual).0, "calendar");
         visual.dispatch_action(GoBack);
         let back = shown(&mut visual);
@@ -9759,7 +9759,7 @@ pub(crate) mod frames {
         use crate::call::week_grid::CalendarSpan;
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
-        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "ctrl-4");
         calendar_keys(&mut visual, "alt-shift-3");
         visual.update(|window, cx| window.draw(cx).clear(cx));
         let grid = visual
@@ -9783,10 +9783,10 @@ pub(crate) mod frames {
         use crate::call::week_grid::CalendarSpan;
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
-        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "ctrl-4");
         calendar_keys(&mut visual, "alt-shift-3");
         click_control(&mut visual, "calendar-date-title");
-        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "ctrl-4");
         calendar_keys(&mut visual, "alt-shift-1");
         assert!(
             visual
@@ -9811,7 +9811,7 @@ pub(crate) mod frames {
                 cal.update_calendar_behaviour(|prefs| prefs.show_week_numbers = true, cx)
             });
         });
-        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "ctrl-4");
         calendar_keys(&mut visual, "alt-shift-4");
         assert_eq!(calendar_span(&state, &mut visual), CalendarSpan::Month);
 
@@ -9883,7 +9883,7 @@ pub(crate) mod frames {
             })
         };
         assert!(in_popover(&mut visual), "the open list has the keys");
-        visual.simulate_keystrokes("ctrl-shift-4");
+        visual.simulate_keystrokes("ctrl-4");
         visual.run_until_parked();
         assert!(in_popover(&mut visual));
     }
@@ -9893,7 +9893,7 @@ pub(crate) mod frames {
         let (handle, _state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         calendar_keys(&mut visual, "ctrl-e");
-        calendar_keys(&mut visual, "ctrl-shift-4");
+        calendar_keys(&mut visual, "ctrl-4");
         let in_field = visual.update(|window, cx| {
             window.draw(cx).clear(cx);
             window
