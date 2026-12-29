@@ -747,14 +747,12 @@ impl CalendarState {
                 }
                 state.calendar_week.loading = false;
                 let (mut fresh, failures, failed_google, home) = loaded;
-                let previous = std::mem::take(&mut state.calendar_week.events);
-                retain_peek_details(&previous, &mut fresh);
                 let mut previous_sources = std::mem::take(&mut state.calendar_week.source_events);
                 previous_sources.append(&mut state.calendar_week.restored_events);
+                retain_peek_details(&previous_sources, &mut fresh);
                 let restored =
                     failed_source_events(&previous_sources, &fresh, &failures, &failed_google);
-                let mut events = merge_fresh_and_restored(&fresh, &restored, home_calendar(&home));
-                retain_peek_details(&previous, &mut events);
+                let events = merge_fresh_and_restored(&fresh, &restored, home_calendar(&home));
                 state.forget_grid_answers(&fresh);
                 state.calendar_week.source_events = fresh;
                 state.calendar_week.restored_events = restored;
@@ -1098,8 +1096,11 @@ fn home_calendar(home: &store::CalendarRef) -> Option<chatsvc::HomeCalendar<'_>>
     })
 }
 
+/// Only Outlook lists its events without the details that opening the card reads. What another
+/// calendar leaves out was removed there. `previous` holds the events of each source, not the
+/// merged ones: a merged Outlook event can show details of its Google copy.
 fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent]) {
-    for event in events {
+    for event in events.iter_mut().filter(|event| event.source.is_outlook()) {
         let Some(old) = previous
             .iter()
             .find(|candidate| same_source_event(candidate, event))
@@ -1124,8 +1125,7 @@ fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent])
         if event.series_master_id.is_none() {
             event.series_master_id = old.series_master_id.clone();
         }
-        // Google always sends the reminders: none means that they were turned off.
-        if event.reminders.is_empty() && event.source != CalendarSource::Google {
+        if event.reminders.is_empty() {
             event.reminders = old.reminders.clone();
         }
         if event.reminder.is_none() {
@@ -2221,6 +2221,38 @@ mod tests {
             "calendar grid: 2026-11-15T23:00Z..2026-11-20T23:00Z outlook=3 google=- caldav=- in 412 ms; \
              Google failed: client_secret is missing"
         );
+    }
+
+    #[test]
+    fn only_outlook_events_keep_details_that_a_reload_leaves_out() {
+        use CalendarSource::{CalDav, Google, Ics, Outlook, OutlookOther};
+        for source in [Outlook, Google, CalDav, Ics, OutlookOther] {
+            for new_location in [None, Some("Room 2".to_owned())] {
+                let fresh = CalendarEvent {
+                    location: new_location,
+                    ..event("meeting", source, 9)
+                };
+                let mut previous = fresh.clone();
+                with_demo_details(&mut previous);
+                previous.body_preview = Some("Agenda".into());
+                previous.response_counts = Some(chatsvc::AttendeeResponseCounts::default());
+                previous.reminders = vec![10];
+                previous.series = true;
+                previous.series_master_id = Some("series".into());
+
+                let mut reloaded = [fresh.clone()];
+                super::retain_peek_details(std::slice::from_ref(&previous), &mut reloaded);
+                let expected = if source == Outlook {
+                    CalendarEvent {
+                        location: fresh.location.or(previous.location.clone()),
+                        ..previous
+                    }
+                } else {
+                    fresh
+                };
+                assert_eq!(reloaded, [expected], "{source:?}");
+            }
+        }
     }
 
     #[test]
