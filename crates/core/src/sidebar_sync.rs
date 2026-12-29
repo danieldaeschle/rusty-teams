@@ -1257,15 +1257,14 @@ fn is_folder_chat(id: &str) -> bool {
 }
 
 /// Graph refuses `/me/joinedTeams` for a guest of an org that does not let guests read its groups
-/// (`GetUserGroupsRequest` … Forbidden), while Teams itself still lists the teams.
+/// (`GetUserGroupsRequest` … Forbidden) or whose Conditional Access asks for more than this
+/// sign-in has (401), while Teams itself still lists the teams.
 fn is_forbidden(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Graph(graph::Error::Session(session::Error::Api {
-            status: 403,
-            ..
-        }))
-    )
+    let Error::Graph(graph::Error::Session(session::Error::Api { status, body, .. })) = error
+    else {
+        return false;
+    };
+    *status == 403 || session::is_policy_refusal(*status, body)
 }
 
 fn listed_channel(channel: chatsvc::ListedChannel) -> graph::Channel {

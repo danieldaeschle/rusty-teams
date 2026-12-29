@@ -641,7 +641,10 @@ impl Session {
                     !requests[index].anonymous && answer.asks_for_a_new_token()
                 });
             if unauthorized_first_try {
-                let reload = reload_helps(scope);
+                let reload = reload_helps(scope)
+                    && pending.iter().zip(&answers).any(|(&index, answer)| {
+                        !requests[index].anonymous && answer.asks_for_a_reload()
+                    });
                 log::info!(
                     "session: 401 from {} ({}), {}",
                     unauthorized_places(&batch, &answers),
@@ -2268,27 +2271,28 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_mailbox_on_an_own_exchange_server_is_not_asked_twice() {
-        let mut refusal = page_result(401, None);
-        refusal["results"][0]["body"] = json!({
-            "message": "Failed to execute Office365 backend request GetCalendarViewRequest_User. Response Status Code: Unauthorized"
-        });
-        let tab = ScriptedTab::answering(vec![refusal]);
-        let session = Session::with_transport(tab.clone(), SessionConfig::default())
-            .await
-            .unwrap();
-        let request = Request::get("https://teams.cloud.microsoft/api/mt/emea/v2.1/me/calendars");
-        let started = tokio::time::Instant::now();
-        let answers = session
-            .batch(
-                std::slice::from_ref(&request),
-                &Scope::new("https://api.spaces.skype.com", "user_impersonation"),
-            )
-            .await
-            .unwrap();
-        assert!(answers[0].is_mailbox_refusal());
-        assert_eq!(tab.expressions().len(), 1);
-        assert_eq!(started.elapsed(), Duration::ZERO);
+    async fn a_refusal_that_a_reload_cannot_change_leaves_the_tabs_alone() {
+        let mailbox = json!({"message": "Failed to execute Office365 backend request GetCalendarViewRequest_User. Response Status Code: Unauthorized"});
+        let policy = json!({"error": {"message": "Unauthorized: Additional claims required {\"access_token\":{\"capolids\":{\"essential\":true}}}"}});
+        for (body, tries) in [(mailbox, 1), (policy, 2)] {
+            let mut refusal = page_result(401, None);
+            refusal["results"][0]["body"] = body;
+            let tab = ScriptedTab::answering(vec![refusal.clone(), refusal]);
+            let config = SessionConfig {
+                unauthorized_reload_wait: Duration::from_secs(30),
+                ..SessionConfig::default()
+            };
+            let session = Session::with_transport(tab.clone(), config).await.unwrap();
+            let request = Request::get("https://graph.microsoft.com/v1.0/me/joinedTeams");
+            let started = tokio::time::Instant::now();
+            let answers = session
+                .batch(std::slice::from_ref(&request), &Scope::graph("User.Read"))
+                .await
+                .unwrap();
+            assert_eq!(answers[0].status, 401);
+            assert_eq!(tab.expressions().len(), tries);
+            assert!(started.elapsed() < Duration::from_secs(10));
+        }
     }
 
     #[test]

@@ -1001,6 +1001,9 @@ async fn forward_core_events(engine: Arc<Engine>, events: EventSender) {
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => CoreEvent::SidebarChanged,
             Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
         };
+        if let CoreEvent::Error { message } = &event {
+            crate::diagnostics::record(format!("sync: {message}"));
+        }
         if events.send(BackendEvent::Core(event)).is_err() {
             return;
         }
