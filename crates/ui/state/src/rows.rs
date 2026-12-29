@@ -802,6 +802,26 @@ pub fn message_text(record: &MessageRecord) -> String {
         .join("\n")
 }
 
+/// A message for the clipboard: plain text with the addresses of its links, and HTML.
+pub fn message_copy(record: &MessageRecord) -> (String, String) {
+    let own_spans: Vec<Span> = message_spans(record)
+        .into_iter()
+        .filter(|span| !matches!(span, Span::Quote { .. }))
+        .collect();
+    let forwarded = forwarded_texts(record);
+    let mut html = message_draft(record).to_html();
+    for text in &forwarded {
+        html.push_str(&teams_core::plain_text_to_html(text));
+    }
+    let text = strip_image_placeholders(layout_blocks(&own_spans))
+        .into_iter()
+        .filter_map(|block| block.copied_text())
+        .chain(forwarded)
+        .collect::<Vec<_>>()
+        .join("\n");
+    (text, html)
+}
+
 /// The message as the composer edits it, formatting kept.
 pub fn message_draft(record: &MessageRecord) -> Draft {
     let own_spans: Vec<Span> = message_spans(record)

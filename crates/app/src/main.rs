@@ -531,6 +531,9 @@ fn main() {
                 &app_base::app_name(),
             );
             gpui_kit::init(cx);
+            cx.set_global(gpui_kit::base::RichCopyWriter(|copy, cx| {
+                app_base::rich_clipboard::write(copy.text, copy.html, cx)
+            }));
             #[cfg(target_os = "macos")]
             let browser_on_quit = browser.clone();
             cx.on_app_quit(move |cx| {

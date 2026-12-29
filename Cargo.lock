@@ -380,6 +380,7 @@ dependencies = [
 name = "app-base"
 version = "0.12.0"
 dependencies = [
+ "arboard",
  "base64 0.22.1",
  "chrono",
  "core-foundation 0.10.1",

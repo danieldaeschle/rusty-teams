@@ -4,6 +4,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use teams_core::{Align, Cell, CellPlace, FontSize, PROFILE_LINK_PREFIX, Span};
 
+use super::rich_copy::is_web_address;
 use crate::search_filters::same_user;
 
 pub const IMAGE_PLACEHOLDER: &str = "[image]";
@@ -144,6 +145,25 @@ impl Inline {
             })
             .map(|segment| self.text[segment.range.clone()].replace(CODE_PADDING, ""))
             .collect()
+    }
+
+    fn text_with_addresses(&self) -> String {
+        let mut text = String::new();
+        let mut last_link = None;
+        for segment in &self.segments {
+            let link = segment.link.as_deref().filter(|url| is_web_address(url));
+            match link {
+                Some(url) if last_link == Some(url) => {}
+                Some(url) => text.push_str(url),
+                None if segment.emoji.is_some()
+                    && &self.text[segment.range.clone()] == EMOJI_PLACEHOLDER => {}
+                None => {
+                    text.push_str(&self.text[segment.range.clone()].replace(CODE_PADDING, ""));
+                }
+            }
+            last_link = link;
+        }
+        text
     }
 
     pub fn starts_rtl(&self) -> bool {
@@ -362,15 +382,24 @@ pub fn table_images(block: &Block) -> Vec<&str> {
 
 impl Block {
     pub fn markdown(&self) -> Option<String> {
+        self.written(&Inline::plain_text)
+    }
+
+    /// `markdown` with the address of a link in place of its text, as Teams copies a message.
+    pub fn copied_text(&self) -> Option<String> {
+        self.written(&Inline::text_with_addresses)
+    }
+
+    fn written(&self, text_of: &dyn Fn(&Inline) -> String) -> Option<String> {
         let join = |blocks: &[Block]| {
             blocks
                 .iter()
-                .filter_map(Block::markdown)
+                .filter_map(|block| block.written(text_of))
                 .collect::<Vec<_>>()
                 .join("\n")
         };
         match self {
-            Block::Paragraph(inline) | Block::Heading { inline, .. } => Some(inline.plain_text()),
+            Block::Paragraph(inline) | Block::Heading { inline, .. } => Some(text_of(inline)),
             Block::Code { code, .. } => Some(format!("```\n{code}\n```")),
             Block::CodeLine { code } => Some(format!("`{code}`")),
             Block::List {
@@ -392,7 +421,7 @@ impl Block {
                 rows.iter()
                     .map(|row| {
                         row.iter()
-                            .map(|cell| cell.inline.plain_text())
+                            .map(|cell| text_of(&cell.inline))
                             .collect::<Vec<_>>()
                             .join(" | ")
                     })
@@ -1224,6 +1253,24 @@ mod tests {
         assert_eq!(inline.segments.len(), 3);
         assert!(inline.segments[1].style.bold && inline.segments[1].style.italic);
         assert_eq!(inline.segments[1].range, 2..3);
+    }
+
+    #[test]
+    fn a_copied_message_has_the_address_in_place_of_the_link_text() {
+        let url = "https://example.org/join".to_owned();
+        let blocks = layout_blocks(&[
+            text("Here: "),
+            Span::Link {
+                url,
+                children: vec![text("Join "), Span::Bold(vec![text("now")])],
+            },
+            text("!"),
+        ]);
+        assert_eq!(blocks[0].markdown().unwrap(), "Here: Join now!");
+        assert_eq!(
+            blocks[0].copied_text().unwrap(),
+            "Here: https://example.org/join!"
+        );
     }
 
     #[test]

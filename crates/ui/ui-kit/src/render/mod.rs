@@ -6,6 +6,7 @@ pub mod link_menu;
 mod link_tooltip;
 #[cfg(all(test, target_os = "linux"))]
 mod mark_tests;
+mod rich_copy;
 #[cfg(test)]
 mod rtl_input_tests;
 #[cfg(test)]

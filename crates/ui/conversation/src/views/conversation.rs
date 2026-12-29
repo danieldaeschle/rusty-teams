@@ -128,7 +128,7 @@ use crate::read_state::ReadTrigger;
 use crate::render::hooks::{QuoteJump, with_quote_jump};
 use crate::rows::{
     Delivery, LocalImage, MessageRow, PendingReactions, Row, RowContext, StartInfo, chat_rows,
-    message_text, placeholder_rows, thread_channel_rows, thread_list_rows, thread_rows,
+    message_copy, placeholder_rows, thread_channel_rows, thread_list_rows, thread_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -1891,7 +1891,8 @@ impl ConversationView {
             .ok()
             .and_then(|mut found| found.remove(message_id));
         if let Some(record) = record {
-            cx.write_to_clipboard(ClipboardItem::new_string(message_text(&record)));
+            let (text, html) = message_copy(&record);
+            app_base::rich_clipboard::write(text, html, cx);
         }
     }
 
