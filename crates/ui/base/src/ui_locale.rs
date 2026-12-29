@@ -789,6 +789,7 @@ mod tests {
         assert_eq!(tr("sidebar.delete_section"), "Remove section");
         apply_locale("de");
         assert_eq!(tr("common.cancel"), "Abbrechen");
+        assert_eq!(tr("sidebar.delete_section"), "Abschnitt entfernen");
     }
 
     #[test]

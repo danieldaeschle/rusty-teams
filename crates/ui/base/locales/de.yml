@@ -1848,7 +1848,7 @@ sidebar:
   view_all: "Alle"
   view_unread_only: "Nur ungelesene"
   see_read: "Gelesene anzeigen"
-  delete_section: Abschnitt löschen
+  delete_section: Abschnitt entfernen
   delete_section_title: "Abschnitt «%{name}» löschen?"
   delete_section_detail: Chats darin werden zurück zu Chats verschoben.
   new_channel: Neuer Kanal

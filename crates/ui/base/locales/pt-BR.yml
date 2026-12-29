@@ -1848,7 +1848,7 @@ sidebar:
   view_all: "Tudo"
   view_unread_only: "Somente não lidos"
   see_read: "Ver lidos"
-  delete_section: Excluir seção
+  delete_section: Remover seção
   delete_section_title: "Excluir seção \"%{name}\"?"
   delete_section_detail: Os chats nela voltarão para Chats.
   new_channel: Novo canal

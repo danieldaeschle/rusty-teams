@@ -1848,7 +1848,7 @@ sidebar:
   view_all: "모두"
   view_unread_only: "읽지 않은 항목만"
   see_read: "읽은 항목 보기"
-  delete_section: "섹션 삭제"
+  delete_section: "섹션 제거"
   delete_section_title: "\"%{name}\" 섹션을 삭제하시겠습니까?"
   delete_section_detail: "이 섹션의 채팅은 다시 '채팅' 섹션으로 이동합니다."
   new_channel: "새 채널"

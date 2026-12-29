@@ -1848,7 +1848,7 @@ sidebar:
   view_all: "Tất cả"
   view_unread_only: "Chỉ chưa đọc"
   see_read: "Xem mục đã đọc"
-  delete_section: "Xóa mục"
+  delete_section: "Loại bỏ mục"
   delete_section_title: "Xóa mục \"%{name}\"?"
   delete_section_detail: "Các cuộc trò chuyện trong mục sẽ chuyển về Trò chuyện."
   new_channel: "Kênh mới"

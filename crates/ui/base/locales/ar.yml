@@ -1848,7 +1848,7 @@ sidebar:
   view_all: "الكل"
   view_unread_only: "غير المقروءة فقط"
   see_read: "عرض المقروءة"
-  delete_section: حذف القسم
+  delete_section: إزالة المقطع
   delete_section_title: "حذف القسم \"%{name}\"؟"
   delete_section_detail: تنتقل المحادثات فيه مرة أخرى إلى المحادثات.
   new_channel: قناة جديدة

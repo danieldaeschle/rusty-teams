@@ -1848,7 +1848,7 @@ sidebar:
   view_all: "Όλα"
   view_unread_only: "Μόνο μη αναγνωσμένα"
   see_read: "Εμφάνιση αναγνωσμένων"
-  delete_section: Διαγραφή ενότητας
+  delete_section: Κατάργηση ενότητας
   delete_section_title: "Διαγραφή ενότητας «%{name}»;"
   delete_section_detail: Οι συνομιλίες της μεταφέρονται πίσω στις Συνομιλίες.
   new_channel: Νέο κανάλι

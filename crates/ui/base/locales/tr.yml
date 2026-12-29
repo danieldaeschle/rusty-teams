@@ -1848,7 +1848,7 @@ sidebar:
   view_all: "Tümü"
   view_unread_only: "Yalnızca okunmamış"
   see_read: "Okunanları gör"
-  delete_section: Bölümü sil
+  delete_section: Bölümü kaldır
   delete_section_title: "\"%{name}\" bölümü silinsin mi?"
   delete_section_detail: İçindeki sohbetler Sohbetler'e geri taşınır.
   new_channel: Yeni kanal
