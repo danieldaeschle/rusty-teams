@@ -3805,15 +3805,17 @@ mod tests {
 
     #[test]
     fn pending_marks_survive_stale_snapshot_reload() {
-        let mut marks = PendingActivityMarks::default();
-        marks.marked_read.insert("msg-1".to_owned());
-        marks.marked_all_read_ms = Some(500);
+        // 1. Individual mark_read tested separately with version_ms > bookmark_ms so the item
+        // starts genuinely unread before apply_and_prune runs.
+        let mut single_marks = PendingActivityMarks::default();
+        single_marks.marked_read.insert("msg-1".to_owned());
 
-        let mut stale = chatsvc::ActivitySnapshot {
+        let mut unread = chatsvc::ActivitySnapshot {
             items: vec![chatsvc::ActivityItem {
                 message_id: "msg-1".to_owned(),
                 activity_type: "mention".to_owned(),
                 timestamp_ms: 400,
+                version_ms: 400,
                 read_flag: false,
                 ..Default::default()
             }],
@@ -3822,20 +3824,45 @@ mod tests {
                 bookmark_ms: 100,
             },
         };
-        marks.apply_and_prune(&mut stale);
-        assert!(stale.is_read(&stale.items[0]));
-        assert_eq!(stale.horizons.bookmark_ms, 500);
-        // Pending mark-all stays retained until the server confirms bookmark_ms >= 500.
-        assert_eq!(marks.marked_all_read_ms, Some(500));
+        assert!(!unread.is_read(&unread.items[0]));
+        single_marks.apply_and_prune(&mut unread);
+        assert!(unread.items[0].read_flag);
+        assert!(single_marks.marked_read.contains("msg-1"));
 
-        let mut confirmed = chatsvc::ActivitySnapshot {
-            items: stale.items.clone(),
+        let mut confirmed_single = chatsvc::ActivitySnapshot {
+            items: vec![chatsvc::ActivityItem {
+                read_flag: true,
+                ..unread.items[0].clone()
+            }],
+            horizons: unread.horizons.clone(),
+        };
+        single_marks.apply_and_prune(&mut confirmed_single);
+        assert!(single_marks.marked_read.is_empty());
+
+        // 2. Mark-all tested separately until the server confirms bookmark_ms >= marked_all_read_ms.
+        let mut all_marks = PendingActivityMarks {
+            marked_all_read_ms: Some(500),
+            ..Default::default()
+        };
+        let mut stale_all = chatsvc::ActivitySnapshot {
+            items: Vec::new(),
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 100,
+                bookmark_ms: 100,
+            },
+        };
+        all_marks.apply_and_prune(&mut stale_all);
+        assert_eq!(stale_all.horizons.bookmark_ms, 500);
+        assert_eq!(all_marks.marked_all_read_ms, Some(500));
+
+        let mut confirmed_all = chatsvc::ActivitySnapshot {
+            items: Vec::new(),
             horizons: chatsvc::ActivityHorizons {
                 seen_ms: 600,
                 bookmark_ms: 500,
             },
         };
-        marks.apply_and_prune(&mut confirmed);
-        assert_eq!(marks.marked_all_read_ms, None);
+        all_marks.apply_and_prune(&mut confirmed_all);
+        assert_eq!(all_marks.marked_all_read_ms, None);
     }
 }
