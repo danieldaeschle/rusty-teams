@@ -628,6 +628,8 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o077, 0);
         }
+        #[cfg(windows)]
+        super::super::private_archive_windows::check(&fs::File::open(&path).unwrap()).unwrap();
     }
 
     #[test]
