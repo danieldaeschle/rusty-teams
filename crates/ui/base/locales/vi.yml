@@ -2782,6 +2782,7 @@ state:
     caldav_no_calendars: "Không tìm thấy lịch sự kiện nào trong tài khoản CalDAV này"
     caldav_url_empty: "URL CalDAV đang trống"
     url_credentials: "Hãy nhập tên người dùng và mật khẩu ứng dụng vào các trường của biểu mẫu, không đưa vào URL"
+    url_not_encrypted: "Địa chỉ này không được mã hóa nên mật khẩu của bạn có thể bị đọc trên mạng. Hãy dùng địa chỉ có https://"
     ics_url_empty: "URL ICS đang trống"
     ics_scheme: "Lược đồ URL ICS không được hỗ trợ: %{scheme}"
     caldav_password_missing: "Thiếu mật khẩu CalDAV cho %{user}: %{error}"

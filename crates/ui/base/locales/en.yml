@@ -2782,6 +2782,7 @@ state:
     caldav_no_calendars: "No event calendars found on this CalDAV account"
     caldav_url_empty: "CalDAV URL is empty"
     url_credentials: "Put the username and app password in the form fields, not in the URL"
+    url_not_encrypted: "This address is not encrypted, so your password could be read on the network. Use an address with https://"
     ics_url_empty: "ICS URL is empty"
     ics_scheme: "Unsupported ICS URL scheme: %{scheme}"
     caldav_password_missing: "CalDAV password missing for %{user}: %{error}"

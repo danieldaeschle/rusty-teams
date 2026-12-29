@@ -2782,6 +2782,7 @@ state:
     caldav_no_calendars: Bu CalDAV hesabında etkinlik takvimi bulunamadı
     caldav_url_empty: CalDAV URL'si boş
     url_credentials: Kullanıcı adını ve uygulama parolasını URL'ye değil form alanlarına yazın
+    url_not_encrypted: "Bu adres şifrelenmiyor, parolanız ağda okunabilir. https:// ile başlayan bir adres kullanın"
     ics_url_empty: ICS URL'si boş
     ics_scheme: "Desteklenmeyen ICS URL şeması: %{scheme}"
     caldav_password_missing: "%{user} için CalDAV parolası eksik: %{error}"

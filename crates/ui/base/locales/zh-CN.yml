@@ -2782,6 +2782,7 @@ state:
     caldav_no_calendars: "在此 CalDAV 帐户中未找到事件日历"
     caldav_url_empty: "CalDAV URL 为空"
     url_credentials: "请在表单中填写用户名和应用专用密码，不要将它们写入 URL"
+    url_not_encrypted: "此地址未加密，您的密码可能会在网络上被读取。请使用以 https:// 开头的地址"
     ics_url_empty: "ICS URL 为空"
     ics_scheme: "不支持的 ICS URL 协议：%{scheme}"
     caldav_password_missing: "缺少 %{user} 的 CalDAV 密码：%{error}"

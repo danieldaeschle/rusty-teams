@@ -2782,6 +2782,7 @@ state:
     caldav_no_calendars: "V tomto účte CalDAV sa nenašli žiadne kalendáre udalostí"
     caldav_url_empty: "Adresa URL CalDAV je prázdna"
     url_credentials: "Používateľské meno a heslo aplikácie zadajte do polí formulára, nie do adresy URL"
+    url_not_encrypted: "Táto adresa nie je šifrovaná a vaše heslo by sa dalo prečítať v sieti. Použite adresu s https://"
     ics_url_empty: "Adresa URL ICS je prázdna"
     ics_scheme: "Nepodporovaná schéma adresy URL ICS: %{scheme}"
     caldav_password_missing: "Chýba heslo CalDAV pre používateľa %{user}: %{error}"

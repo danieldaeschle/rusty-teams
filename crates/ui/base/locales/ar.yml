@@ -2782,6 +2782,7 @@ state:
     caldav_no_calendars: "لم يتم العثور على تقويمات أحداث في حساب CalDAV هذا"
     caldav_url_empty: "رابط CalDAV فارغ"
     url_credentials: "ضع اسم المستخدم وكلمة مرور التطبيق في حقول النموذج، وليس في الرابط"
+    url_not_encrypted: "هذا العنوان غير مشفّر، ويمكن قراءة كلمة مرورك على الشبكة. استخدم عنوانًا يبدأ بـ https://"
     ics_url_empty: "رابط ICS فارغ"
     ics_scheme: "نظام رابط ICS غير مدعوم: %{scheme}"
     caldav_password_missing: "كلمة مرور CalDAV مفقودة لـ%{user}: %{error}"

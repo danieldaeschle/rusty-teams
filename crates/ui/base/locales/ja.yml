@@ -2439,6 +2439,7 @@ state:
     caldav_no_calendars: "この CalDAV アカウントにイベントの予定表が見つかりません"
     caldav_url_empty: "CalDAV URL が空です"
     url_credentials: "ユーザー名とアプリ パスワードは URL ではなくフォームの欄に入力してください"
+    url_not_encrypted: "このアドレスは暗号化されていないため、パスワードがネットワーク上で読み取られる可能性があります。https:// のアドレスを使用してください"
     ics_url_empty: "ICS URL が空です"
     ics_scheme: "サポートされていない ICS URL のスキーム: %{scheme}"
     caldav_password_missing: "%{user} の CalDAV パスワードがありません: %{error}"

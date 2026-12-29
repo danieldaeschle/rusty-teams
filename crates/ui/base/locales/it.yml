@@ -2782,6 +2782,7 @@ state:
     caldav_no_calendars: Nessun calendario eventi trovato in questo account CalDAV
     caldav_url_empty: "L'URL CalDAV è vuoto"
     url_credentials: "Inserisci nome utente e password per le app nei campi del modulo, non nell'URL"
+    url_not_encrypted: "Questo indirizzo non è crittografato e la password potrebbe essere letta in rete. Usa un indirizzo con https://"
     ics_url_empty: "L'URL ICS è vuoto"
     ics_scheme: "Schema URL ICS non supportato: %{scheme}"
     caldav_password_missing: "Password CalDAV mancante per %{user}: %{error}"

@@ -2782,6 +2782,7 @@ state:
     caldav_no_calendars: "В этой учетной записи CalDAV не найдены календари событий"
     caldav_url_empty: "URL CalDAV пуст"
     url_credentials: "Укажите имя пользователя и пароль приложения в полях формы, а не в URL"
+    url_not_encrypted: "Этот адрес не шифруется, и ваш пароль можно прочитать в сети. Используйте адрес с https://"
     ics_url_empty: "URL ICS пуст"
     ics_scheme: "Неподдерживаемая схема URL ICS: %{scheme}"
     caldav_password_missing: "Не указан пароль CalDAV для %{user}: %{error}"
