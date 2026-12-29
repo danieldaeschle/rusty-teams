@@ -649,10 +649,10 @@ pub struct SidebarView {
     _runs_observation: Option<Subscription>,
 }
 
-fn preview_text(preview: &Preview) -> Option<(String, bool)> {
+fn preview_text(preview: &Preview, show_deleted: bool) -> Option<(String, bool)> {
     match preview {
         Preview::Empty => None,
-        Preview::Deleted => Some((deleted_chat_preview(), true)),
+        Preview::Deleted => show_deleted.then(|| (deleted_chat_preview(), true)),
         Preview::Event(text) => Some((text.clone(), true)),
         Preview::Typing(text) => Some((text.clone(), true)),
         Preview::Text {
@@ -1582,7 +1582,9 @@ impl SidebarView {
                         .child(div().truncate().child(proposal_label(agent))),
                 ),
                 (None, Some(local)) => Some(local_preview_row(local, preview_color)),
-                (None, None) => preview_text(&item.preview).map(|(text, italic)| {
+                (None, None) => {
+                    let show_deleted = self.state.read(cx).deleted_message_display.show_in_preview();
+                    preview_text(&item.preview, show_deleted).map(|(text, italic)| {
                     h_flex()
                         .flex_1()
                         .min_w_0()
@@ -1593,7 +1595,8 @@ impl SidebarView {
                         .when(italic, |preview| preview.italic())
                         .text_color(preview_color)
                         .child(div().truncate().child(emoji_text(text)))
-                }),
+                    })
+                }
             };
             v_flex()
                 .flex_1()

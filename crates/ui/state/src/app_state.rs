@@ -512,6 +512,7 @@ pub struct AppState {
     pub channel_post_order: crate::chat_settings_actions::ChannelPostOrder,
     marking_channels_read: bool,
     pub status_icons: crate::chat_settings_actions::StatusIcons,
+    pub deleted_message_display: crate::chat_settings_actions::DeletedMessageDisplay,
     pub quick_view_displays: crate::quick_view_display::QuickViewDisplays,
     /// The app bar is folded into the menu button at every window width.
     pub app_bar_auto_collapse: bool,
@@ -817,6 +818,8 @@ impl AppState {
             crate::chat_settings_actions::stored_actions_on_right_click(&store);
         let channel_post_order = crate::chat_settings_actions::stored_channel_post_order(&store);
         let status_icons = crate::chat_settings_actions::stored_status_icons(&store);
+        let deleted_message_display =
+            crate::chat_settings_actions::stored_deleted_message_display(&store);
         let quick_view_displays = crate::quick_view_display::QuickViewDisplays::stored(&store);
         let app_bar_auto_collapse =
             crate::chat_settings_actions::stored_app_bar_auto_collapse(&store);
@@ -1026,6 +1029,7 @@ impl AppState {
             channel_post_order,
             marking_channels_read: false,
             status_icons,
+            deleted_message_display,
             quick_view_displays,
             app_bar_auto_collapse,
             demo_chat_desktop: HashMap::new(),

@@ -487,6 +487,7 @@ struct RebuildPlan {
     start: Option<StartInfo>,
     channel_post_order: ChannelPostOrder,
     channel_kind: ChannelKind,
+    show_deleted_messages: bool,
 }
 
 struct LoadedRecords {
@@ -587,6 +588,13 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
             has_older,
         ),
         ViewMode::Thread(root_id) => (thread_rows(records, root_id, context), false),
+    };
+    let rows = if plan.show_deleted_messages {
+        rows
+    } else {
+        rows.into_iter()
+            .filter(|row| !matches!(row, Row::Message(message) if message.deleted))
+            .collect()
     };
     BuiltRows {
         rows,

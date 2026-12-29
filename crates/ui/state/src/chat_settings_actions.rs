@@ -15,6 +15,7 @@ const META_ACTIONS_ON_RIGHT_CLICK: &str = "chat.message_actions_on_right_click";
 const META_CHANNEL_POST_ORDER: &str = "chat.channel_post_order";
 const META_APP_BAR_AUTO_COLLAPSE: &str = "ui.app_bar_auto_collapse";
 const META_STATUS_ICONS: &str = "chat.message_status_icons";
+const META_DELETED_MESSAGE_DISPLAY: &str = "chat.deleted_message_display";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChannelPostOrder {
@@ -117,6 +118,49 @@ pub fn stored_channel_post_order(store: &Store) -> ChannelPostOrder {
 pub fn stored_status_icons(store: &Store) -> StatusIcons {
     let stored = store.meta(META_STATUS_ICONS).ok().flatten();
     StatusIcons::from_meta(stored.as_deref())
+}
+
+/// Where deleted-message placeholders are shown in the app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DeletedMessageDisplay {
+    #[default]
+    Both,
+    ChatOnly,
+    PreviewOnly,
+    Hidden,
+}
+
+impl DeletedMessageDisplay {
+    fn as_meta(self) -> &'static str {
+        match self {
+            Self::Both => "both",
+            Self::ChatOnly => "chat_only",
+            Self::PreviewOnly => "preview_only",
+            Self::Hidden => "hidden",
+        }
+    }
+
+    fn from_meta(value: Option<&str>) -> Self {
+        match value {
+            Some("chat_only") => Self::ChatOnly,
+            Some("preview_only") => Self::PreviewOnly,
+            Some("hidden") => Self::Hidden,
+            _ => Self::Both,
+        }
+    }
+
+    pub fn show_in_chat(self) -> bool {
+        matches!(self, Self::Both | Self::ChatOnly)
+    }
+
+    pub fn show_in_preview(self) -> bool {
+        matches!(self, Self::Both | Self::PreviewOnly)
+    }
+}
+
+pub fn stored_deleted_message_display(store: &Store) -> DeletedMessageDisplay {
+    let stored = store.meta(META_DELETED_MESSAGE_DISPLAY).ok().flatten();
+    DeletedMessageDisplay::from_meta(stored.as_deref())
 }
 
 /// Teams shows no read state at all while the own read receipts setting is off.
@@ -225,6 +269,7 @@ impl AppState {
             self.actions_on_right_click,
             self.channel_post_order,
             self.status_icons,
+            self.deleted_message_display,
             self.quick_view_displays,
         );
         let stored = (
@@ -232,6 +277,7 @@ impl AppState {
             stored_actions_on_right_click(&self.store),
             stored_channel_post_order(&self.store),
             stored_status_icons(&self.store),
+            stored_deleted_message_display(&self.store),
             QuickViewDisplays::stored(&self.store),
         );
         if current != stored {
@@ -240,10 +286,12 @@ impl AppState {
                 self.actions_on_right_click,
                 self.channel_post_order,
                 self.status_icons,
+                self.deleted_message_display,
                 self.quick_view_displays,
             ) = stored;
-            // An open chat has to work out its receipts again.
+            // An open chat has to work out its receipts and deleted rows again.
             cx.emit(AppEvent::ChatSettings);
+            cx.emit(AppEvent::Sidebar);
         }
     }
 
@@ -267,6 +315,23 @@ impl AppState {
         self.status_icons = icons;
         let _ = self.store.set_meta(META_STATUS_ICONS, icons.as_meta());
         cx.emit(AppEvent::ChatSettings);
+        cx.notify();
+    }
+
+    pub fn set_deleted_message_display(
+        &mut self,
+        display: DeletedMessageDisplay,
+        cx: &mut Context<Self>,
+    ) {
+        if self.deleted_message_display == display {
+            return;
+        }
+        self.deleted_message_display = display;
+        let _ = self
+            .store
+            .set_meta(META_DELETED_MESSAGE_DISPLAY, display.as_meta());
+        cx.emit(AppEvent::ChatSettings);
+        cx.emit(AppEvent::Sidebar);
         cx.notify();
     }
 
@@ -360,6 +425,58 @@ mod tests {
         assert_eq!(stored_status_icons(&store), StatusIcons::Ticks);
         store.set_meta(META_STATUS_ICONS, "unknown").unwrap();
         assert_eq!(stored_status_icons(&store), StatusIcons::Teams);
+    }
+
+    #[test]
+    fn deleted_message_display_is_a_local_setting_that_starts_showing_both() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(
+            stored_deleted_message_display(&store),
+            DeletedMessageDisplay::Both
+        );
+        assert!(DeletedMessageDisplay::Both.show_in_chat());
+        assert!(DeletedMessageDisplay::Both.show_in_preview());
+
+        store
+            .set_meta(
+                META_DELETED_MESSAGE_DISPLAY,
+                DeletedMessageDisplay::ChatOnly.as_meta(),
+            )
+            .unwrap();
+        let stored = stored_deleted_message_display(&store);
+        assert_eq!(stored, DeletedMessageDisplay::ChatOnly);
+        assert!(stored.show_in_chat());
+        assert!(!stored.show_in_preview());
+
+        store
+            .set_meta(
+                META_DELETED_MESSAGE_DISPLAY,
+                DeletedMessageDisplay::PreviewOnly.as_meta(),
+            )
+            .unwrap();
+        let stored = stored_deleted_message_display(&store);
+        assert_eq!(stored, DeletedMessageDisplay::PreviewOnly);
+        assert!(!stored.show_in_chat());
+        assert!(stored.show_in_preview());
+
+        store
+            .set_meta(
+                META_DELETED_MESSAGE_DISPLAY,
+                DeletedMessageDisplay::Hidden.as_meta(),
+            )
+            .unwrap();
+        let stored = stored_deleted_message_display(&store);
+        assert_eq!(stored, DeletedMessageDisplay::Hidden);
+        assert!(!stored.show_in_chat());
+        assert!(!stored.show_in_preview());
+
+        store
+            .set_meta(META_DELETED_MESSAGE_DISPLAY, "unknown")
+            .unwrap();
+        assert_eq!(
+            stored_deleted_message_display(&store),
+            DeletedMessageDisplay::Both
+        );
     }
 
     #[test]

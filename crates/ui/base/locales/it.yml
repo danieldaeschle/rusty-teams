@@ -451,6 +451,12 @@ settings:
     status_icons_detail: "Come i tuoi messaggi mostrano che sono stati inviati e visualizzati"
     status_icons_teams: "Teams (cerchio e occhio)"
     status_icons_ticks: "Segni di spunta"
+    deleted_messages: "Deleted messages"
+    deleted_messages_detail: "Where deleted-message placeholders are shown"
+    deleted_messages_both: "Show in chat and previews"
+    deleted_messages_chat_only: "Show in chat only"
+    deleted_messages_preview_only: "Show in previews only"
+    deleted_messages_hidden: "Don't show"
     message_actions: Mostra le azioni sui messaggi con il clic destro
     meeting_section: "Mostra le chat delle riunioni in una sezione separata"
     muted_section: Mostra gli elementi disattivati in una sezione separata

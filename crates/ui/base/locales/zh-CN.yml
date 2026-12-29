@@ -451,6 +451,12 @@ settings:
     status_icons_detail: "你自己的消息如何显示已发送和已读"
     status_icons_teams: "Teams（圆圈对勾和眼睛）"
     status_icons_ticks: "对勾"
+    deleted_messages: "Deleted messages"
+    deleted_messages_detail: "Where deleted-message placeholders are shown"
+    deleted_messages_both: "Show in chat and previews"
+    deleted_messages_chat_only: "Show in chat only"
+    deleted_messages_preview_only: "Show in previews only"
+    deleted_messages_hidden: "Don't show"
     message_actions: 右键单击时显示消息操作
     meeting_section: "在单独的分区中显示会议聊天"
     muted_section: 在单独的分区中显示已静音的项目

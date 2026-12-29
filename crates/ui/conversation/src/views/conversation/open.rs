@@ -1146,6 +1146,7 @@ impl ConversationView {
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
             channel_kind: self.channel_kind(cx),
+            show_deleted_messages: self.app.read(cx).deleted_message_display.show_in_chat(),
         })
     }
     pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {

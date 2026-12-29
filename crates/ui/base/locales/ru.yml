@@ -451,6 +451,12 @@ settings:
     status_icons_detail: "Как ваши сообщения показывают, что они отправлены и просмотрены"
     status_icons_teams: "Teams (круг с галочкой и глазом)"
     status_icons_ticks: "Галочки"
+    deleted_messages: "Deleted messages"
+    deleted_messages_detail: "Where deleted-message placeholders are shown"
+    deleted_messages_both: "Show in chat and previews"
+    deleted_messages_chat_only: "Show in chat only"
+    deleted_messages_preview_only: "Show in previews only"
+    deleted_messages_hidden: "Don't show"
     message_actions: Показывать действия с сообщением при щелчке правой кнопкой
     meeting_section: "Показывать чаты собраний в отдельном разделе"
     muted_section: Показывать чаты с отключенным звуком в отдельном разделе

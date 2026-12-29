@@ -5,7 +5,7 @@ use teams_core::{ChatSection, ChatSettingChange};
 
 use super::account::{DENSITY, ENTER_KEY, Labeled, account_select, label_of};
 use crate::app_state::{AppState, QuickView};
-use crate::chat_settings_actions::{ChannelPostOrder, StatusIcons};
+use crate::chat_settings_actions::{ChannelPostOrder, DeletedMessageDisplay, StatusIcons};
 use crate::i18n::tr;
 use crate::quick_view_display::QuickViewDisplay;
 use crate::theme;
@@ -30,6 +30,25 @@ const STATUS_ICONS: [Labeled<StatusIcons>; 2] = [
     Labeled {
         label: "settings.chats.status_icons_ticks",
         value: StatusIcons::Ticks,
+    },
+];
+
+const DELETED_MESSAGES: [Labeled<DeletedMessageDisplay>; 4] = [
+    Labeled {
+        label: "settings.chats.deleted_messages_both",
+        value: DeletedMessageDisplay::Both,
+    },
+    Labeled {
+        label: "settings.chats.deleted_messages_chat_only",
+        value: DeletedMessageDisplay::ChatOnly,
+    },
+    Labeled {
+        label: "settings.chats.deleted_messages_preview_only",
+        value: DeletedMessageDisplay::PreviewOnly,
+    },
+    Labeled {
+        label: "settings.chats.deleted_messages_hidden",
+        value: DeletedMessageDisplay::Hidden,
     },
 ];
 
@@ -85,6 +104,24 @@ fn status_icons_row(app: &Entity<AppState>, current: StatusIcons) -> Div {
             label_of(&STATUS_ICONS, current),
             false,
             labeled_choices(app, &STATUS_ICONS, current, AppState::set_status_icons),
+        ),
+    )
+}
+
+fn deleted_messages_row(app: &Entity<AppState>, current: DeletedMessageDisplay) -> Div {
+    control_row(
+        tr("settings.chats.deleted_messages"),
+        tr("settings.chats.deleted_messages_detail"),
+        select(
+            "settings-deleted-messages",
+            label_of(&DELETED_MESSAGES, current),
+            false,
+            labeled_choices(
+                app,
+                &DELETED_MESSAGES,
+                current,
+                AppState::set_deleted_message_display,
+            ),
         ),
     )
 }
@@ -263,4 +300,5 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             }),
         )
         .child(status_icons_row(app, state.status_icons))
+        .child(deleted_messages_row(app, state.deleted_message_display))
 }

@@ -451,6 +451,12 @@ settings:
     status_icons_detail: "Kendi iletilerinizin gönderildiğini ve görüldüğünü nasıl gösterdiği"
     status_icons_teams: "Teams (daire ve göz)"
     status_icons_ticks: "Onay işaretleri"
+    deleted_messages: "Deleted messages"
+    deleted_messages_detail: "Where deleted-message placeholders are shown"
+    deleted_messages_both: "Show in chat and previews"
+    deleted_messages_chat_only: "Show in chat only"
+    deleted_messages_preview_only: "Show in previews only"
+    deleted_messages_hidden: "Don't show"
     message_actions: İleti eylemlerini sağ tıklamada göster
     meeting_section: "Toplantı sohbetlerini kendi bölümlerinde göster"
     muted_section: Sessize alınan öğeleri kendi bölümlerinde göster

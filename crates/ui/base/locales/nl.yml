@@ -297,6 +297,12 @@ settings:
     status_icons_detail: "Hoe je eigen berichten laten zien dat ze zijn verzonden en gezien"
     status_icons_teams: "Teams (cirkel en oog)"
     status_icons_ticks: "Vinkjes"
+    deleted_messages: "Deleted messages"
+    deleted_messages_detail: "Where deleted-message placeholders are shown"
+    deleted_messages_both: "Show in chat and previews"
+    deleted_messages_chat_only: "Show in chat only"
+    deleted_messages_preview_only: "Show in previews only"
+    deleted_messages_hidden: "Don't show"
     message_actions: Berichtacties tonen bij rechtsklikken
     meeting_section: "Vergaderingschats in een eigen sectie tonen"
     muted_section: Gedempte items in een eigen sectie tonen
