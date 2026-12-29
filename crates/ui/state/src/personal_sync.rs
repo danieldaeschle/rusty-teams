@@ -520,6 +520,10 @@ async fn sync_once(
         }
     }
     collect_name_hints_from_conversations(&conversations, &mut name_hints);
+    {
+        let profile_cache = cache.profile_cache.lock().expect("profile cache lock");
+        add_known_names(store, &profile_cache.names, &mut name_hints);
+    }
 
     let my_user_id = store.meta(META_USER_ID).ok().flatten().unwrap_or_default();
     let stored = StoredChats::load(store);
@@ -2189,6 +2193,31 @@ fn mri_user_id(mri_or_url: &str) -> String {
     chatsvc::graph_events::user_id(mri).to_owned()
 }
 
+/// The listing names only a few people. Without the names known already, every pass would put
+/// "Unknown User" back over them.
+fn add_known_names(
+    store: &Store,
+    profile_names: &HashMap<String, Option<String>>,
+    names: &mut HashMap<String, String>,
+) {
+    for (id, name) in profile_names {
+        if let Some(name) = name {
+            names.entry(id.clone()).or_insert_with(|| name.clone());
+        }
+    }
+    for member in store
+        .recent_chats(TRACKED_CHATS)
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|chat| chat.members)
+        .filter(|member| !is_placeholder_name(&member.display_name))
+    {
+        if let Some(id) = member.user_id {
+            names.entry(id).or_insert(member.display_name);
+        }
+    }
+}
+
 /// Collects non-bot member IDs whose stored display name is still a placeholder and that
 /// neither message history, `cached`, nor an active retry cooldown currently covers.
 fn unresolved_member_ids(
@@ -3795,6 +3824,12 @@ mod tests {
             .find(|member| member.user_id.as_deref() == Some("silent-1"))
             .unwrap();
         assert_eq!(silent.display_name, "Silent Peer");
+
+        // The next listing does not name them again.
+        let mut names = HashMap::from([("peer-1".to_owned(), "New Name".to_owned())]);
+        add_known_names(&store, &HashMap::new(), &mut names);
+        assert_eq!(names["silent-1"], "Silent Peer");
+        assert_eq!(names["peer-1"], "New Name");
     }
 
     #[test]
