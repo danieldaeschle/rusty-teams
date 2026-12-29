@@ -1,16 +1,17 @@
 use std::sync::{Arc, Mutex};
 
+use chatsvc::Result;
 use chatsvc::outlook_people_calendars::{PeopleList, read_people_calendars};
 use serde_json::{Value, json};
 use session::{
     App, BoxFuture, Diagnosis, OpenedTab, Session, SessionConfig, TabChannel, Transport,
 };
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct MailboxTab {
     list: (u16, Value),
-    calendar_view: (u16, Value),
-    unexpected: Arc<Mutex<Vec<String>>>,
+    calendar_view: Option<(u16, Value)>,
+    checks: Arc<Mutex<Vec<String>>>,
 }
 
 impl MailboxTab {
@@ -23,11 +24,13 @@ impl MailboxTab {
             self.list.clone()
         } else if url.contains("action=GetUserConfiguration&") {
             (200, json!({}))
-        } else if url.contains("/v2.1/me/calendars/calendarView?") {
-            self.calendar_view.clone()
         } else {
-            self.unexpected.lock().unwrap().push(url.to_owned());
-            (400, Value::Null)
+            let path = url.split('?').next().unwrap_or_default();
+            self.checks.lock().unwrap().push(path.to_owned());
+            let Some(answer) = self.calendar_view.clone() else {
+                return Value::Null;
+            };
+            answer
         };
         json!({"results": [{"status": status, "body": body, "retryAfter": null}]})
     }
@@ -61,22 +64,86 @@ impl Transport for MailboxTab {
     }
 }
 
+async fn read(mailbox: &MailboxTab) -> Result<PeopleList> {
+    let session = Session::with_transport(Arc::new(mailbox.clone()), SessionConfig::default())
+        .await
+        .unwrap();
+    read_people_calendars(&session).await
+}
+
+fn mailbox_refusal() -> Option<(u16, Value)> {
+    Some((
+        401,
+        json!({"message": "Failed to execute Office365 backend request GetCalendarViewRequest_User. Response Status Code: Unauthorized"}),
+    ))
+}
+
 #[tokio::test]
 async fn an_on_premises_mailbox_has_no_peoples_calendars_and_no_error() {
     let mailbox = MailboxTab {
         list: (500, Value::Null),
-        calendar_view: (
-            401,
-            json!({"message": "Failed to execute Office365 backend request GetCalendarViewRequest_User. Response Status Code: Unauthorized"}),
-        ),
-        unexpected: Arc::default(),
+        calendar_view: mailbox_refusal(),
+        ..MailboxTab::default()
     };
-    let session = Session::with_transport(Arc::new(mailbox.clone()), SessionConfig::default())
-        .await
-        .unwrap();
 
-    let people = read_people_calendars(&session).await;
+    let people = read(&mailbox).await;
 
-    assert_eq!(*mailbox.unexpected.lock().unwrap(), Vec::<String>::new());
+    assert_eq!(
+        *mailbox.checks.lock().unwrap(),
+        ["https://teams.cloud.microsoft/api/mt/emea/v2.1/me/calendars/calendarView"]
+    );
     assert_eq!(people.unwrap(), PeopleList::default());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_list_stays_an_error_without_a_mailbox_refusal() {
+    let cases = [
+        ("calendar loads", Some((200, json!({"value": []})))),
+        ("403", Some((403, Value::Null))),
+        ("404", Some((404, Value::Null))),
+        (
+            "ordinary 401",
+            Some((401, json!({"message": "Unauthorized"}))),
+        ),
+        ("failed check", None),
+    ];
+    for (case, calendar_view) in cases {
+        let mailbox = MailboxTab {
+            list: (500, Value::Null),
+            calendar_view,
+            ..MailboxTab::default()
+        };
+
+        let people = read(&mailbox).await;
+
+        assert!(
+            people
+                .as_ref()
+                .is_err_and(|error| error.to_string().contains("GetCalendarFoldersV2: HTTP 500")),
+            "{case}: {people:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_loaded_list_shows_its_people_without_asking_the_calendar() {
+    let person = json!({
+        "__type": "LinkedCalendarEntry:#Exchange",
+        "ItemId": {"Id": "ada"},
+        "OwnerEmailAddress": "ada@example.com",
+    });
+    let mailbox = MailboxTab {
+        list: (
+            200,
+            json!({"CalendarGroups": [{"GroupType": 2, "Calendars": [person]}]}),
+        ),
+        calendar_view: mailbox_refusal(),
+        ..MailboxTab::default()
+    };
+
+    let people = read(&mailbox).await.unwrap().people;
+
+    let emails: Vec<&str> = people.iter().map(|person| person.email.as_str()).collect();
+    assert_eq!(emails, ["ada@example.com"]);
+    assert_eq!(*mailbox.checks.lock().unwrap(), Vec::<String>::new());
 }
