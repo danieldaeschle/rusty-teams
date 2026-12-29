@@ -17,18 +17,17 @@ use chatsvc::{
     ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability, ForwardResult,
     Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
     LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
-    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState,
-    PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
-    SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers,
-    TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
-    WorkLocationKind,
+    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PresenceLookup,
+    PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange, SavedMessage,
+    ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers, TranslateRequest,
+    Translation, TranslationTrigger, Translator, WindowDirection, WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
     Channel, Chat, CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FolderDownloadOperation,
     Graph, IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
-    OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
-    UploadDestination, UploadedFile, User,
+    OutgoingMention, Photo, Presence, QuickSite, Recipient, ShareLinkScope, ShareLinkType,
+    SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
@@ -400,6 +399,15 @@ pub trait Remote {
         Err(Error::Unsupported("restoring an item version"))
     }
 
+    async fn create_library_sharing_link(
+        &self,
+        _entry: &DriveEntry,
+        _link_type: ShareLinkType,
+        _scope: ShareLinkScope,
+    ) -> Result<String> {
+        Err(Error::Unsupported("creating a sharing link"))
+    }
+
     async fn find_folder_item(
         &self,
         _folder: &DriveFolder,
@@ -608,14 +616,6 @@ pub trait Remote {
         Err(Error::Unsupported("following posts"))
     }
 
-    async fn post_follow_states(
-        &self,
-        _channel_id: &str,
-        _root_ids: &[String],
-    ) -> Result<HashMap<String, PostFollowState>> {
-        Err(Error::Unsupported("post follow states"))
-    }
-
     async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {
         Err(Error::Unsupported("call history"))
     }
@@ -743,6 +743,12 @@ pub trait Remote {
         _channel_id: &str,
     ) -> Result<chatsvc::ChannelFeed> {
         Err(Error::Unsupported("the channel feed"))
+    }
+
+    /// The follow and read state of the threads or posts of a channel that changed at or after
+    /// `since_ms` (`0`: all of them), as the Teams web client reads it.
+    async fn rc_list(&self, _channel_id: &str, _since_ms: i64) -> Result<chatsvc::RcList> {
+        Err(Error::Unsupported("the reply chain metadata list"))
     }
 
     async fn set_message_links(&self, _target: &MessageTarget, _links_json: &str) -> Result<()> {
@@ -1638,6 +1644,15 @@ impl Remote for Graph {
         Ok(Graph::restore_library_item_version(self, folder, entry, version_id).await?)
     }
 
+    async fn create_library_sharing_link(
+        &self,
+        entry: &DriveEntry,
+        link_type: ShareLinkType,
+        scope: ShareLinkScope,
+    ) -> Result<String> {
+        Ok(Graph::create_library_sharing_link(self, entry, link_type, scope).await?)
+    }
+
     async fn find_folder_item(
         &self,
         folder: &DriveFolder,
@@ -1913,16 +1928,6 @@ impl Remote for Graph {
             .await?)
     }
 
-    async fn post_follow_states(
-        &self,
-        channel_id: &str,
-        root_ids: &[String],
-    ) -> Result<HashMap<String, PostFollowState>> {
-        Ok(Messages::new(self.session())
-            .post_follow_states(channel_id, root_ids)
-            .await?)
-    }
-
     async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {
         Ok(Messages::new(self.session()).list_call_logs().await?)
     }
@@ -2085,6 +2090,12 @@ impl Remote for Graph {
     ) -> Result<chatsvc::ChannelFeed> {
         Ok(Pins::new(self.session())
             .channel_feed(team_thread_id, channel_id)
+            .await?)
+    }
+
+    async fn rc_list(&self, channel_id: &str, since_ms: i64) -> Result<chatsvc::RcList> {
+        Ok(Messages::new(self.session())
+            .rc_list(channel_id, since_ms)
             .await?)
     }
 

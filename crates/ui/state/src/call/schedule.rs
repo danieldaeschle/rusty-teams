@@ -263,7 +263,12 @@ pub(super) fn draft_with_times(
         return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
     }
     let times = if values.options.all_day {
-        all_day_times(date, end_date)
+        let times = all_day_times(date, end_date);
+        EventTimes {
+            start: start.unwrap_or(times.start),
+            end: end.unwrap_or(times.end),
+            ..times
+        }
     } else {
         let typed = (date.and_time(values.start), end_date.and_time(values.end));
         timed(typed, zone, time_zone_name.as_deref(), start, end)?

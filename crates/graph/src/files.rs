@@ -579,7 +579,7 @@ fn unauthorized(error: &Error) -> bool {
 }
 
 /// Sharing errors carry a generic message; the code and inner error in the body name the cause.
-fn share_error(error: session::Error) -> Error {
+pub(crate) fn share_error(error: session::Error) -> Error {
     match error {
         session::Error::Api { status, body, .. } => {
             let code = body
