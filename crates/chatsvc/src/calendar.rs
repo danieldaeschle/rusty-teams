@@ -6,9 +6,11 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use session::{ApiResponse, Method, Request, Session};
+use tokio::sync::OnceCell;
 
 use crate::cards::{CardTransport, DEFAULT_MT_REGION, SessionCardTransport, spaces_scope};
 use crate::error::{Error, Result};
+use crate::language_settings::with_headers;
 
 mod all_day;
 mod availability;
@@ -417,7 +419,7 @@ pub struct Calendar<T: CardTransport = SessionCardTransport> {
     transport: T,
     url: String,
     create_url: String,
-    prefer_classic: Arc<AtomicBool>,
+    prefer_classic: Arc<OnceCell<AtomicBool>>,
     mt_region: String,
 }
 
@@ -430,7 +432,7 @@ enum Mailbox {
     OnPremises,
 }
 
-/// The server can answer with a timed-out lookup; which providers then count is what Teams web checks.
+/// A timed-out server lookup counts as cloud. `isOnCloud` selects the providers, as in Teams web.
 fn mailbox_location(settings: &Value) -> Mailbox {
     let value = &settings["userPropertiesSettings"]["value"];
     let autodiscover = &value["autodiscoverSettings"];
@@ -450,11 +452,11 @@ fn mailbox_location(settings: &Value) -> Mailbox {
     }
 }
 
-static ROUTE_CHOICES: LazyLock<Mutex<HashMap<Option<String>, Arc<AtomicBool>>>> =
+static ROUTE_CHOICES: LazyLock<Mutex<HashMap<Option<String>, Arc<OnceCell<AtomicBool>>>>> =
     LazyLock::new(Mutex::default);
 
 /// Callers build a new `Calendar` per request, so the route that worked is kept per tenant.
-fn shared_route_choice(tenant: Option<&str>) -> Arc<AtomicBool> {
+fn shared_route_choice(tenant: Option<&str>) -> Arc<OnceCell<AtomicBool>> {
     ROUTE_CHOICES
         .lock()
         .unwrap()
@@ -481,7 +483,7 @@ impl<T: CardTransport> Calendar<T> {
     pub fn with_transport(transport: T, mt_region: &str) -> Self {
         Calendar {
             transport,
-            prefer_classic: Arc::new(AtomicBool::new(false)),
+            prefer_classic: Arc::default(),
             url: format!(
                 "https://teams.cloud.microsoft/api/mt/{mt_region}/v2.1/me/calendars/calendarView"
             ),
@@ -541,7 +543,11 @@ impl<T: CardTransport> Calendar<T> {
             start.format(QUERY_TIME_FORMAT),
             end.format(QUERY_TIME_FORMAT),
         );
-        let prefer_classic = self.prefer_classic.load(Ordering::Relaxed);
+        let route_choice = self
+            .prefer_classic
+            .get_or_init(|| self.route_from_mailbox())
+            .await;
+        let prefer_classic = route_choice.load(Ordering::Relaxed);
         let (first, fallback) = if prefer_classic {
             (classic, url)
         } else {
@@ -560,12 +566,25 @@ impl<T: CardTransport> Calendar<T> {
             .await
         {
             Ok(reply) if reply.is_success() => {
-                self.prefer_classic
-                    .store(!prefer_classic, Ordering::Relaxed);
+                route_choice.store(!prefer_classic, Ordering::Relaxed);
                 Ok((reply, fallback))
             }
             _ => Ok((response, first)),
         }
+    }
+
+    async fn route_from_mailbox(&self) -> AtomicBool {
+        let url = format!(
+            "https://teams.cloud.microsoft/api/mt/{}/beta/users/useraggregatesettings",
+            self.mt_region
+        );
+        let body = serde_json::json!({"userPropertiesSettings": true});
+        let request = with_headers(Request::with_body(Method::Post, url, body));
+        let mailbox = match self.transport.send(request, spaces_scope()).await {
+            Ok(answer) if answer.is_success() => mailbox_location(&answer.body),
+            _ => Mailbox::Cloud,
+        };
+        AtomicBool::new(mailbox == Mailbox::OnPremises)
     }
 }
 
@@ -1303,6 +1322,13 @@ mod tests {
 
     impl CardTransport for Canned {
         async fn send(&self, request: Request, scope: Scope) -> Result<ApiResponse> {
+            if request.url.ends_with("/beta/users/useraggregatesettings") {
+                return Ok(ApiResponse {
+                    status: 500,
+                    body: Value::Null,
+                    retry_after: None,
+                });
+            }
             let mut sent = self.sent.lock().unwrap();
             let status = self.statuses[sent.len()];
             sent.push((request, scope));
@@ -1316,6 +1342,200 @@ mod tests {
 
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../tests/fixtures/calendar_view.json")).unwrap()
+    }
+
+    struct ByUrl {
+        answer: fn(&str) -> Result<(u16, Value)>,
+        sent: Mutex<Vec<(Request, Scope)>>,
+    }
+
+    impl CardTransport for ByUrl {
+        async fn send(&self, request: Request, scope: Scope) -> Result<ApiResponse> {
+            let answer = (self.answer)(&request.url);
+            self.sent.lock().unwrap().push((request, scope));
+            answer.map(|(status, body)| ApiResponse {
+                status,
+                body,
+                retry_after: None,
+            })
+        }
+    }
+
+    fn on_premises_mailbox(url: &str) -> Result<(u16, Value)> {
+        Ok(if url.ends_with("/beta/users/useraggregatesettings") {
+            (
+                200,
+                serde_json::json!({"userPropertiesSettings": {"value": {"autodiscoverSettings": {
+                    "ews": {"serverLocation": ""},
+                    "rest": {"serverLocation": ""},
+                }}}}),
+            )
+        } else if url.contains("/beta/me/calendarEvents?") {
+            (
+                200,
+                serde_json::from_str(include_str!(
+                    "../tests/fixtures/classic_calendar_events.json"
+                ))
+                .unwrap(),
+            )
+        } else {
+            (
+                401,
+                serde_json::json!({"message": "Failed to execute Office365 backend request"}),
+            )
+        })
+    }
+
+    #[tokio::test]
+    async fn an_on_premises_week_comes_from_the_classic_calendar_without_asking_the_cloud_one() {
+        let calendar = Calendar::with_transport(
+            ByUrl {
+                answer: on_premises_mailbox,
+                sent: Mutex::new(Vec::new()),
+            },
+            "emea",
+        );
+        let start = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
+
+        let events = calendar
+            .calendar_view(start, start + Duration::days(7))
+            .await
+            .unwrap();
+
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].object_id, "synthetic-event");
+        let sent = calendar.transport.sent.lock().unwrap();
+        let calendar_requests: Vec<&str> = sent
+            .iter()
+            .map(|(request, _)| request.url.as_str())
+            .filter(|url| !url.ends_with("/useraggregatesettings"))
+            .collect();
+        assert_eq!(
+            calendar_requests,
+            [
+                "https://teams.cloud.microsoft/api/mt/emea/beta/me/calendarEvents?StartDate=2026-10-12T00:00:00Z&EndDate=2026-10-19T00:00:00Z"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn two_calendar_loads_ask_for_the_mailbox_settings_once() {
+        let calendar = Calendar::with_transport(
+            ByUrl {
+                answer: on_premises_mailbox,
+                sent: Mutex::new(Vec::new()),
+            },
+            "emea",
+        );
+        let start = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
+
+        for _ in 0..2 {
+            calendar
+                .calendar_view(start, start + Duration::days(7))
+                .await
+                .unwrap();
+        }
+
+        let sent = calendar.transport.sent.lock().unwrap();
+        let settings_requests: Vec<&(Request, Scope)> = sent
+            .iter()
+            .filter(|(request, _)| request.url.ends_with("/useraggregatesettings"))
+            .collect();
+        assert_eq!(settings_requests.len(), 1);
+        let (request, scope) = settings_requests[0];
+        assert_eq!(request.method, Method::Post);
+        assert_eq!(
+            request.url,
+            "https://teams.cloud.microsoft/api/mt/emea/beta/users/useraggregatesettings"
+        );
+        assert_eq!(
+            request.body,
+            Some(serde_json::json!({"userPropertiesSettings": true}))
+        );
+        assert_eq!(*scope, spaces_scope());
+    }
+
+    const CLOUD_WEEK: &str = "https://teams.cloud.microsoft/api/mt/emea/v2.1/me/calendars/calendarView?startDate=2026-10-12T00:00:00Z&endDate=2026-10-19T00:00:00Z";
+    const CLASSIC_WEEK: &str = "https://teams.cloud.microsoft/api/mt/emea/beta/me/calendarEvents?StartDate=2026-10-12T00:00:00Z&EndDate=2026-10-19T00:00:00Z";
+
+    fn calendar_by_url(answer: fn(&str) -> Result<(u16, Value)>) -> Calendar<ByUrl> {
+        let sent = Mutex::new(Vec::new());
+        Calendar::with_transport(ByUrl { answer, sent }, "emea")
+    }
+
+    async fn load_week(calendar: &Calendar<ByUrl>) -> Result<Vec<CalendarEvent>> {
+        let start = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
+        calendar
+            .calendar_view(start, start + Duration::days(7))
+            .await
+    }
+
+    fn urls_by_kind(calendar: &Calendar<ByUrl>) -> (Vec<String>, Vec<String>) {
+        let sent = calendar.transport.sent.lock().unwrap();
+        sent.iter()
+            .map(|(request, _)| request.url.clone())
+            .partition(|url| url.ends_with("/useraggregatesettings"))
+    }
+
+    #[tokio::test]
+    async fn a_failed_settings_lookup_leaves_the_calendar_on_the_cloud_route_without_a_retry() {
+        let calendar = calendar_by_url(|url| {
+            if url.ends_with("/useraggregatesettings") {
+                Err(Error::Session(session::Error::Cdp("synthetic".into())))
+            } else {
+                Ok((200, fixture()))
+            }
+        });
+
+        let first = load_week(&calendar).await;
+        let second = load_week(&calendar).await;
+
+        first.unwrap();
+        second.unwrap();
+        let (settings_urls, calendar_urls) = urls_by_kind(&calendar);
+        assert_eq!(settings_urls.len(), 1);
+        assert_eq!(calendar_urls, [CLOUD_WEEK, CLOUD_WEEK]);
+    }
+
+    #[tokio::test]
+    async fn a_mailbox_in_exchange_online_loads_from_the_cloud_calendar_only() {
+        let calendar = calendar_by_url(|url| {
+            if url.ends_with("/useraggregatesettings") {
+                Ok((
+                    200,
+                    serde_json::json!({"userPropertiesSettings": {"value": {"autodiscoverSettings": {
+                        "ews": {"serverLocation": ""},
+                        "rest": {"serverLocation": "Exchange Online"},
+                    }}}}),
+                ))
+            } else {
+                Ok((200, fixture()))
+            }
+        });
+
+        load_week(&calendar).await.unwrap();
+
+        let (_, calendar_urls) = urls_by_kind(&calendar);
+        assert_eq!(calendar_urls, [CLOUD_WEEK]);
+    }
+
+    #[tokio::test]
+    async fn a_learned_route_wins_over_the_mailbox_location() {
+        let calendar = calendar_by_url(|url| {
+            if url.contains("/beta/me/calendarEvents?") {
+                Ok((404, Value::Null))
+            } else if url.contains("/calendarView?") {
+                Ok((200, fixture()))
+            } else {
+                on_premises_mailbox(url)
+            }
+        });
+
+        load_week(&calendar).await.unwrap();
+        load_week(&calendar).await.unwrap();
+
+        let (_, calendar_urls) = urls_by_kind(&calendar);
+        assert_eq!(calendar_urls, [CLASSIC_WEEK, CLOUD_WEEK, CLOUD_WEEK]);
     }
 
     #[test]
@@ -1993,9 +2213,15 @@ mod tests {
 
     #[test]
     fn the_route_choice_is_shared_per_tenant() {
-        shared_route_choice(Some("route-choice-test-a")).store(true, Ordering::Relaxed);
-        assert!(shared_route_choice(Some("route-choice-test-a")).load(Ordering::Relaxed));
-        assert!(!shared_route_choice(Some("route-choice-test-b")).load(Ordering::Relaxed));
+        let first = shared_route_choice(Some("route-choice-test-a"));
+        assert!(Arc::ptr_eq(
+            &first,
+            &shared_route_choice(Some("route-choice-test-a"))
+        ));
+        assert!(!Arc::ptr_eq(
+            &first,
+            &shared_route_choice(Some("route-choice-test-b"))
+        ));
     }
 
     #[tokio::test]
