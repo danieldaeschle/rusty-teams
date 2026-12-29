@@ -2917,6 +2917,18 @@ team_dialog:
   limit_reached: "Il team non è stato creato perché hai già raggiunto il numero massimo di team consentiti."
   created_soon: "Il team %{team} è stato creato. A breve comparirà nell'elenco."
 channel_dialog:
+  layout: "Layout del canale"
+  posts_detail: "Crea un post con oggetto e leggi le risposte sotto."
+  threads_detail: "Scrivi in basso e apri le risposte nel pannello laterale."
+  layout_private: "Questo canale è privato. Rusty Teams può cambiare il layout solo dei canali standard."
+  layout_read_only: "Layout bloccato in sola lettura."
+  layout_offline: "Riconnettiti a Teams per modificare il layout."
+  layout_partial: "Dettagli salvati. Layout non confermato. Aggiorna il canale prima di riprovare."
+  layout_saving: "Salvataggio del layout del canale…"
+  layout_loading: "Verifica del layout del canale in Teams…"
+  layout_unavailable: "Impossibile verificare il team, il tipo di canale standard o le autorizzazioni di modifica. Controlla il canale in Teams e riprova."
+  layout_shared: "Il layout cambierà per tutti i membri del canale."
+  layout_failed: "Teams non ha confermato la modifica. Aggiorna il canale."
   channel_name: Nome del canale
   choose_type: Scegli un tipo di canale
   create_title: "Crea un canale per il team \"%{team}\""

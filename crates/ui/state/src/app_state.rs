@@ -392,6 +392,7 @@ pub struct AppState {
     pub restorable_deletes: crate::restorable_deletes::RestorableDeletes,
     pub typing: TypingState,
     typing_timer_running: bool,
+    pub(crate) saving_channel_layouts: HashSet<String>,
     pub(crate) sidebar_load: crate::sidebar_load::SidebarLoad,
     pub(crate) warm_chats: crate::warm_chats::WarmChats,
     pub(crate) warm_thread_states: crate::warm_thread_states::WarmThreadStates,
@@ -924,6 +925,7 @@ impl AppState {
             restorable_deletes: Default::default(),
             typing: TypingState::default(),
             typing_timer_running: false,
+            saving_channel_layouts: HashSet::new(),
             sidebar_load: Default::default(),
             warm_chats: Default::default(),
             warm_thread_states: Default::default(),
@@ -3575,6 +3577,9 @@ impl AppState {
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::Core(CoreEvent::SidebarChanged) => self.reload_sidebar_after_sync(cx),
+            BackendEvent::Core(CoreEvent::ChannelLayoutChanged { channel_id }) => {
+                self.apply_channel_layout(&channel_id, cx);
+            }
             BackendEvent::Core(CoreEvent::ChatRekeyed {
                 old_id,
                 new_id,
