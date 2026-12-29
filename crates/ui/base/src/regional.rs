@@ -484,6 +484,17 @@ mod tests {
     }
 
     #[test]
+    fn greece_writes_a_decimal_comma() {
+        let style = style(RegionalPrefs::default(), &system("el-GR"), None);
+        let date = NaiveDate::from_ymd_opt(2026, 3, 9).unwrap();
+        assert_eq!(style.first_day(), Weekday::Mon);
+        format::set_date_style(Some(style));
+        assert_eq!(format::date_label(date), "09/03/2026");
+        assert_eq!(format::decimal_label(1.5, 1), "1,5");
+        format::set_date_style(None);
+    }
+
+    #[test]
     fn taiwan_system_locales_format_as_taiwan() {
         // Ubuntu's Taiwan regional format reports `LC_TIME=lzh_TW` (Literary
         // Chinese), and glibc also ships cmn/hak/nan_TW. The region decides

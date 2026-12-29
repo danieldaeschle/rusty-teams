@@ -52,9 +52,9 @@ const LANGUAGE_REGIONS: [(&str, &str); 5] = [
     ("fa", "ir"),
 ];
 /// Languages that write a decimal comma (CLDR), except the locales below.
-const DECIMAL_COMMA_LANGUAGES: [&str; 17] = [
+const DECIMAL_COMMA_LANGUAGES: [&str; 18] = [
     "de", "fr", "it", "es", "pt", "nl", "sv", "da", "nb", "no", "fi", "pl", "cs", "sk", "ru", "tr",
-    "uk",
+    "uk", "el",
 ];
 const DECIMAL_POINT_LOCALES: [&str; 4] = ["de-ch", "de-li", "it-ch", "es-mx"];
 const TWELVE_HOUR_CLOCK: &str = "%-I:%M %p";
@@ -256,6 +256,30 @@ pub fn month_name(date: NaiveDate) -> String {
     crate::ui_locale::tr(&format!("calendar.month.m{:02}", date.month()))
 }
 
+/// Greek has another ending beside a day, and the catalog has only the one that stands alone.
+const GREEK_MONTHS_OF_A_DAY: [&str; 12] = [
+    "Ιανουαρίου",
+    "Φεβρουαρίου",
+    "Μαρτίου",
+    "Απριλίου",
+    "Μαΐου",
+    "Ιουνίου",
+    "Ιουλίου",
+    "Αυγούστου",
+    "Σεπτεμβρίου",
+    "Οκτωβρίου",
+    "Νοεμβρίου",
+    "Δεκεμβρίου",
+];
+
+/// Month name beside a day: "December", but "Δεκεμβρίου" and not "Δεκέμβριος".
+pub fn month_name_of_a_day(date: NaiveDate) -> String {
+    match crate::ui_locale::active_language().as_str() {
+        "el" => GREEK_MONTHS_OF_A_DAY[date.month0() as usize].to_owned(),
+        _ => month_name(date),
+    }
+}
+
 /// "November 2026" / "2026년 11월" — month title of the month grid.
 pub fn month_year_label(date: NaiveDate) -> String {
     match current_date_style().and_then(|style| style.units) {
@@ -322,7 +346,7 @@ pub fn calendar_range_label(start: NaiveDate, end: NaiveDate) -> String {
         date.format(style.map_or("%-d", |style| style.day_number()))
             .to_string()
     };
-    let (start_month, end_month) = (month_name(start), month_name(end));
+    let (start_month, end_month) = (month_name_of_a_day(start), month_name_of_a_day(end));
     if style.is_none_or(|style| style.month_first()) {
         let to = format!("{end_month} {}, {}", day(end), end.year());
         return if start == end {
@@ -473,7 +497,7 @@ pub fn long_date_label(date: NaiveDate) -> String {
     if let Some(units) = style.and_then(|style| style.units) {
         return date.format(units.date).to_string();
     }
-    let month = month_name(date);
+    let month = month_name_of_a_day(date);
     let day = date.day();
     if style.is_none_or(|style| style.month_first()) {
         format!("{month} {day}, {}", date.year())
@@ -719,6 +743,23 @@ mod tests {
         assert_eq!(first_day_for_locale("en-US-u-hc-h23"), Weekday::Sun);
         set_date_locale(None);
         assert_eq!(regional_first_day(), Weekday::Mon);
+    }
+
+    #[test]
+    fn a_greek_month_has_another_ending_beside_a_day() {
+        let _guard = crate::ui_locale::locale_test_lock();
+        let date = |month, day| NaiveDate::from_ymd_opt(2026, month, day).unwrap();
+        crate::ui_locale::apply_locale("el");
+        set_date_locale(Some("el-GR"));
+        assert_eq!(month_year_label(date(12, 28)), "Δεκέμβριος 2026");
+        assert_eq!(long_date_label(date(12, 28)), "28 Δεκεμβρίου 2026");
+        assert_eq!(long_date_label(date(5, 1)), "1 Μαΐου 2026");
+        assert_eq!(
+            calendar_range_label(date(10, 30), date(11, 12)),
+            "30 Οκτωβρίου - 12 Νοεμβρίου, 2026"
+        );
+        set_date_locale(None);
+        crate::ui_locale::apply_locale("en");
     }
 
     #[test]
