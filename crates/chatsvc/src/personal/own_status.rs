@@ -3,6 +3,8 @@
 //! Teams web writes it to `teams.live.com/ups/global/v1` with the same bodies a work account uses.
 //! The page script adds the SkypeToken and the bearer of the middle tier.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use chrono::Utc;
 use serde_json::Value;
 use session::{ApiResponse, Request, Scope, Session};
@@ -19,6 +21,17 @@ use crate::presence::{
 };
 
 const PERSONAL_PRESENCE_BASE: &str = "https://teams.live.com/ups/global/v1";
+/// Same-origin consumer UPS proxies. `global` answers 404 (via `behavioroverride: redirectAs404`)
+/// for accounts homed in a specific region, so fallback probes each region directly while keeping
+/// the `teams.live.com/ups/` origin restriction intact.
+const PERSONAL_PRESENCE_BASES: [&str; 4] = [
+    PERSONAL_PRESENCE_BASE,
+    "https://teams.live.com/ups/noam/v1",
+    "https://teams.live.com/ups/emea/v1",
+    "https://teams.live.com/ups/apac/v1",
+];
+/// Index of the UPS base that last succeeded, tried first next time.
+static ANSWERING_BASE: AtomicUsize = AtomicUsize::new(0);
 
 /// Adds what Teams web sends with every request to the consumer presence service.
 pub struct PersonalPresenceTransport<T> {
@@ -40,8 +53,45 @@ impl<T: MessageTransport> CardTransport for PersonalPresenceTransport<T> {
         if let Some(endpoint_id) = &self.endpoint_id {
             add(ENDPOINT_ID_HEADER, endpoint_id);
         }
-        self.inner.send(request).await
+        send_with_region_fallback(&self.inner, request, &ANSWERING_BASE).await
     }
+}
+
+async fn send_with_region_fallback<T: MessageTransport>(
+    inner: &T,
+    request: Request,
+    answering_base: &AtomicUsize,
+) -> Result<ApiResponse> {
+    let Some(suffix) = request
+        .url
+        .strip_prefix(PERSONAL_PRESENCE_BASE)
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+    else {
+        return inner.send(request).await;
+    };
+    let first_index = answering_base.load(Ordering::Relaxed) % PERSONAL_PRESENCE_BASES.len();
+    let mut last_miss = None;
+    for step in 0..PERSONAL_PRESENCE_BASES.len() {
+        let index = (first_index + step) % PERSONAL_PRESENCE_BASES.len();
+        let candidate = Request {
+            url: format!("{}{suffix}", PERSONAL_PRESENCE_BASES[index]),
+            ..request.clone()
+        };
+        let answer = inner.send(candidate).await?;
+        if answer.is_success() {
+            answering_base.store(index, Ordering::Relaxed);
+            return Ok(answer);
+        }
+        // Only retry other regions on 404 (redirectAs404 / wrong region, or DELETE after another
+        // session updated the shared cache); keep the cached region on transient errors
+        // (401/429/5xx) and avoid duplicating non-idempotent requests on status 0.
+        if answer.status != 404 {
+            return Ok(answer);
+        }
+        last_miss = Some(answer);
+    }
+    answering_base.store(0, Ordering::Relaxed);
+    Ok(last_miss.expect("at least one presence base was tried"))
 }
 
 /// `endpoint_id` is the one of the live connection, once there is one.
@@ -71,4 +121,85 @@ pub async fn own_status(session: &Session, user_id: &str) -> Result<PresenceStat
         &mri_for_user_id(user_id),
         Utc::now(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use serde_json::json;
+
+    use super::*;
+
+    struct RegionTransport {
+        home_fragment: &'static str,
+        status_on_miss: u16,
+        seen: Mutex<Vec<String>>,
+    }
+
+    impl MessageTransport for RegionTransport {
+        async fn send(&self, request: Request) -> Result<ApiResponse> {
+            self.seen.lock().unwrap().push(request.url.clone());
+            let matched = request.url.contains(self.home_fragment);
+            Ok(ApiResponse {
+                status: if matched { 200 } else { self.status_on_miss },
+                retry_after: None,
+                body: json!(null),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn redirects_as_404_fall_back_to_regional_ups_proxy_and_remember_it() {
+        let answering_base = AtomicUsize::new(0);
+        let transport = RegionTransport {
+            home_fragment: "/ups/emea/v1/",
+            status_on_miss: 404,
+            seen: Mutex::new(Vec::new()),
+        };
+        let request = Request::get("https://teams.live.com/ups/global/v1/me/forceavailability/");
+
+        let first = send_with_region_fallback(&transport, request.clone(), &answering_base)
+            .await
+            .unwrap();
+        assert_eq!(first.status, 200);
+        assert_eq!(
+            *transport.seen.lock().unwrap(),
+            vec![
+                "https://teams.live.com/ups/global/v1/me/forceavailability/",
+                "https://teams.live.com/ups/noam/v1/me/forceavailability/",
+                "https://teams.live.com/ups/emea/v1/me/forceavailability/",
+            ]
+        );
+
+        transport.seen.lock().unwrap().clear();
+        let second = send_with_region_fallback(&transport, request, &answering_base)
+            .await
+            .unwrap();
+        assert_eq!(second.status, 200);
+        assert_eq!(
+            *transport.seen.lock().unwrap(),
+            vec!["https://teams.live.com/ups/emea/v1/me/forceavailability/"]
+        );
+    }
+
+    #[tokio::test]
+    async fn non_redirect_error_stops_without_probing_other_regions() {
+        let answering_base = AtomicUsize::new(0);
+        let transport = RegionTransport {
+            home_fragment: "/ups/emea/v1/",
+            status_on_miss: 401,
+            seen: Mutex::new(Vec::new()),
+        };
+        let request = Request::get("https://teams.live.com/ups/global/v1/me/forceavailability/");
+
+        let answer = send_with_region_fallback(&transport, request, &answering_base)
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 401);
+        assert_eq!(
+            *transport.seen.lock().unwrap(),
+            vec!["https://teams.live.com/ups/global/v1/me/forceavailability/"]
+        );
+    }
 }
