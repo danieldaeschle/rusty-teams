@@ -386,6 +386,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn display_name_of_checks_pointers_and_trims() {
+        assert_eq!(
+            display_name_of(&json!({ "value": { "displayName": "  Peer One  " } })).as_deref(),
+            Some("Peer One")
+        );
+        assert_eq!(
+            display_name_of(&json!({ "value": { "profile": { "displayName": "Peer Two" } } }))
+                .as_deref(),
+            Some("Peer Two")
+        );
+        assert_eq!(
+            display_name_of(&json!({ "displayName": "Peer Three" })).as_deref(),
+            Some("Peer Three")
+        );
+        assert_eq!(
+            display_name_of(&json!({ "value": { "displayName": "   " } })),
+            None
+        );
+        assert_eq!(display_name_of(&json!({})), None);
+    }
+
+    #[test]
     fn the_profile_names_the_picture_to_load() {
         let body =
             json!({"value": {"imageUri": "https://pictures.example/cid:1/$value?hashKey=''"}});

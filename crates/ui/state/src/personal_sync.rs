@@ -79,6 +79,22 @@ const THREAD_PROPERTIES: [&str; 5] = [
 const REREAD_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const META_CSA_SYNC_TOKEN: &str = "personal.csa_sync_token.v2";
 const MAX_PROFILE_NAME_LOOKUPS: usize = 16;
+const PROFILE_RETRY_COOLDOWN: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Default)]
+struct ProfileNameCache {
+    names: HashMap<String, Option<String>>,
+    retry_after: HashMap<String, Instant>,
+    in_flight: bool,
+}
+
+struct InFlightGuard(Arc<Mutex<ProfileNameCache>>);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.lock().expect("profile cache lock").in_flight = false;
+    }
+}
 
 /// How many requests a pass has open at a time. Each lane is its own connection to the page, so
 /// the pass neither waits for calls, presence and sends nor holds them up.
@@ -181,7 +197,7 @@ struct SyncCache {
     read_up_to_since: Option<Instant>,
     read_failures: HashMap<String, ReadFailure>,
     rosters: Rosters,
-    display_names: HashMap<String, Option<String>>,
+    profile_cache: Arc<Mutex<ProfileNameCache>>,
     full_conversations_synced: bool,
     last_folders_sync: Option<Instant>,
 }
@@ -420,7 +436,7 @@ pub(crate) async fn check_personal_session(
 async fn sync_once(
     session: &Session,
     lanes: &Lanes,
-    store: &Store,
+    store: &Arc<Store>,
     events: &EventSender,
     cache: &mut SyncCache,
 ) -> chatsvc::Result<()> {
@@ -617,23 +633,29 @@ async fn sync_once(
             .map(|chat| (chat.id.clone(), last_message_of(chat))),
     );
     // Names come from messages first; members who have never sent a message in the chat
-    // (or 1:1 chats without a message yet) fall back to the middle-tier user profile endpoint.
-    let profile_session = session.with_independent_page_queue();
-    let newly_resolved = resolve_missing_member_names(
-        &profile_session,
-        store,
-        &mut cache.display_names,
-        MAX_PROFILE_NAME_LOOKUPS,
-    )
-    .await;
-    let retitled = (fetched > 0 || newly_resolved || changed)
-        && enrich_titles_from_messages_with_profiles(store, &my_user_id, &cache.display_names);
+    // (or 1:1 chats without a message yet) fall back to the middle-tier user profile endpoint
+    // in a detached background task so slow profile requests never block chat sync.
+    let cached_names = cache
+        .profile_cache
+        .lock()
+        .expect("profile cache lock")
+        .names
+        .clone();
+    let retitled = (fetched > 0 || changed)
+        && enrich_titles_from_messages_with_profiles(store, &my_user_id, &cached_names);
     let previews_changed = backfill_missing_previews(store, &to_read);
     // Unread counts are counted from the stored messages, so new or changed ones (an edit, a
     // deletion) reload the chat list too.
     if retitled || previews_changed || changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
+    spawn_profile_name_resolution(
+        session,
+        store,
+        &my_user_id,
+        events,
+        cache.profile_cache.clone(),
+    );
     Ok(())
 }
 
@@ -2173,10 +2195,12 @@ fn mri_user_id(mri_or_url: &str) -> String {
 }
 
 /// Collects non-bot member IDs whose stored display name is still a placeholder and that
-/// neither message history nor `cached` has resolved yet.
+/// neither message history, `cached`, nor an active retry cooldown currently covers.
 fn unresolved_member_ids(
     store: &Store,
     cached: &HashMap<String, Option<String>>,
+    retry_after: &HashMap<String, Instant>,
+    now: Instant,
     limit: usize,
 ) -> Vec<String> {
     let Ok(chats) = store.recent_chats(TRACKED_CHATS) else {
@@ -2204,41 +2228,82 @@ fn unresolved_member_ids(
     ids.sort();
     ids.dedup();
     ids.into_iter()
-        .filter(|id| !message_names.contains_key(id) && !cached.contains_key(id))
+        .filter(|id| {
+            !message_names.contains_key(id)
+                && !cached.contains_key(id)
+                && retry_after.get(id).is_none_or(|until| now >= *until)
+        })
         .take(limit)
         .collect()
 }
 
-/// Fetches display names for up to `limit` unresolved personal chat members using the
-/// middle-tier user profile endpoint. Returns `true` when at least one new name was found.
-async fn resolve_missing_member_names(
+/// Runs profile lookups off the `sync_once` critical path (at most one batch in flight).
+fn spawn_profile_name_resolution(
     session: &Session,
-    store: &Store,
-    cached: &mut HashMap<String, Option<String>>,
-    limit: usize,
-) -> bool {
-    let missing = unresolved_member_ids(store, cached, limit);
-    if missing.is_empty() {
-        return false;
-    }
-    let mut found_any = false;
-    for user_id in missing {
-        match chatsvc::personal::fetch_display_name(session, &user_id).await {
-            Ok(Some(name)) if !is_placeholder_name(&name) => {
-                found_any = true;
-                cached.insert(mri_user_id(&user_id), Some(name));
-            }
-            Ok(_) => {
-                // Record confirmed misses so we do not re-fetch every sync pass.
-                cached.insert(mri_user_id(&user_id), None);
-            }
-            Err(error) => {
-                // Leave transient errors uncached so a later pass can retry.
-                log::debug!("personal profile name lookup failed for {user_id}: {error}");
+    store: &Arc<Store>,
+    my_user_id: &str,
+    events: &EventSender,
+    profile_cache: Arc<Mutex<ProfileNameCache>>,
+) {
+    let missing = {
+        let mut cache = profile_cache.lock().expect("profile cache lock");
+        if cache.in_flight {
+            return;
+        }
+        let missing = unresolved_member_ids(
+            store,
+            &cache.names,
+            &cache.retry_after,
+            Instant::now(),
+            MAX_PROFILE_NAME_LOOKUPS,
+        );
+        if missing.is_empty() {
+            return;
+        }
+        cache.in_flight = true;
+        missing
+    };
+    let profile_session = session.with_independent_page_queue();
+    let store = store.clone();
+    let my_user_id = my_user_id.to_owned();
+    let events = events.clone();
+    tokio::spawn(async move {
+        let _guard = InFlightGuard(profile_cache.clone());
+        let mut found_any = false;
+        for user_id in missing {
+            let key = mri_user_id(&user_id);
+            match chatsvc::personal::fetch_display_name(&profile_session, &user_id).await {
+                Ok(Some(name)) if !is_placeholder_name(&name) => {
+                    found_any = true;
+                    let mut cache = profile_cache.lock().expect("profile cache lock");
+                    cache.retry_after.remove(&key);
+                    cache.names.insert(key, Some(name));
+                }
+                Ok(_) => {
+                    let mut cache = profile_cache.lock().expect("profile cache lock");
+                    cache.retry_after.remove(&key);
+                    cache.names.insert(key, None);
+                }
+                Err(error) => {
+                    log::debug!("personal profile name lookup failed for {user_id}: {error}");
+                    let mut cache = profile_cache.lock().expect("profile cache lock");
+                    cache
+                        .retry_after
+                        .insert(key, Instant::now() + PROFILE_RETRY_COOLDOWN);
+                }
             }
         }
-    }
-    found_any
+        if found_any {
+            let names = profile_cache
+                .lock()
+                .expect("profile cache lock")
+                .names
+                .clone();
+            if enrich_titles_from_messages_with_profiles(&store, &my_user_id, &names) {
+                let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
+            }
+        }
+    });
 }
 
 /// CSA members ship without names; message `imdisplayname` fills them after the first fetch.
@@ -3749,5 +3814,42 @@ mod tests {
             .find(|member| member.user_id.as_deref() == Some("silent-1"))
             .unwrap();
         assert_eq!(silent.display_name, "Silent Peer");
+    }
+
+    #[test]
+    fn unresolved_member_ids_skips_cached_and_cooldown_entries() {
+        let store = Store::open_in_memory().unwrap();
+        let chat = ChatRecord {
+            id: "19:group-cooldown".into(),
+            kind: "group".into(),
+            title: "Training".into(),
+            members: vec![
+                MemberRecord {
+                    user_id: Some("8:live:failing-1".into()),
+                    display_name: "Unknown User".into(),
+                    ..Default::default()
+                },
+                MemberRecord {
+                    user_id: Some("8:live:cached-1".into()),
+                    display_name: "Unknown User".into(),
+                    ..Default::default()
+                },
+                MemberRecord {
+                    user_id: Some("8:live:pending-1".into()),
+                    display_name: "Unknown User".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        store.upsert_chats(&[chat]).unwrap();
+        let now = Instant::now();
+        let mut cached = HashMap::new();
+        cached.insert("cached-1".into(), None);
+        let mut retry_after = HashMap::new();
+        retry_after.insert("failing-1".into(), now + PROFILE_RETRY_COOLDOWN);
+
+        let result = unresolved_member_ids(&store, &cached, &retry_after, now, 1);
+        assert_eq!(result, vec!["pending-1".to_owned()]);
     }
 }
