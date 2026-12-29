@@ -3366,6 +3366,15 @@ share_bar:
   keep_visible: Çubuğu görünür tut
   unpin: Çubuğun sabitlemesini kaldır
 shared_tab:
+  cache_scanned: "Önbellekteki %{count} ileti tarandı. Sonuçlar eksik olabilir."
+  cache_more: "Önbellekten daha fazla ileti yükle"
+  cache_end: "Yerel önbelleğin sonu"
+  cache_limit: "Yerel tarama sınırına ulaşıldı"
+  cache_error: "Yerel önbellek okunamadı."
+  cache_loading: "Yerel önbellek okunuyor…"
+  cache_page: "%{count} sonuç · Sayfa %{page}/%{pages}"
+  cache_previous: "Önceki sayfa"
+  cache_next: "Sonraki sayfa"
   access_overview: "Erişimi yönet"
   access_people: "Kişiler"
   access_groups: "Gruplar"

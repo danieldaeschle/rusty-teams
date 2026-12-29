@@ -511,9 +511,10 @@ impl ConversationView {
             view.update(cx, |this, cx| this.run_recap(command, window, cx))
                 .ok();
         });
+        let initial_items = self.initial_shared_items(cx);
+        let initial_generation = self.initial_shared_generation();
         let file_indices: Rc<Vec<usize>> = Rc::new(
-            self.shared
-                .items
+            initial_items
                 .iter()
                 .enumerate()
                 .filter(|(_, item)| matches!(item.content, SharedContent::File(_)))
@@ -524,7 +525,7 @@ impl ConversationView {
         let file_states = self.item_download_states(&state.downloads);
         let files = file_indices
             .iter()
-            .map(|index| self.shared.items[*index].clone())
+            .map(|index| initial_items[*index].clone())
             .collect::<Vec<_>>();
         let file_labels = file_indices
             .iter()
@@ -538,11 +539,27 @@ impl ConversationView {
             let view = cx.weak_entity();
             Rc::new(move |command, window, cx| {
                 let command = match command {
-                    SharedCommand::OpenItem(index) => SharedCommand::OpenItem(file_indices[index]),
-                    SharedCommand::JumpToPost(index) => {
-                        SharedCommand::JumpToPost(file_indices[index])
+                    SharedCommand::OpenItem(index) => {
+                        let Some(&original) = file_indices.get(index) else {
+                            return;
+                        };
+                        SharedCommand::RecapItem(
+                            original,
+                            initial_generation,
+                            crate::views::shared_tab::MessageItemAction::Open,
+                        )
                     }
-                    other => other,
+                    SharedCommand::JumpToPost(index) => {
+                        let Some(&original) = file_indices.get(index) else {
+                            return;
+                        };
+                        SharedCommand::RecapItem(
+                            original,
+                            initial_generation,
+                            crate::views::shared_tab::MessageItemAction::JumpToPost,
+                        )
+                    }
+                    _ => return,
                 };
                 view.update(cx, |this, cx| this.run_shared(command, window, cx))
                     .ok();

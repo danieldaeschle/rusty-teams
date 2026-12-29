@@ -3366,6 +3366,15 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  cache_scanned: "Esaminati %{count} messaggi nella cache. I risultati potrebbero essere incompleti."
+  cache_more: "Carica altri messaggi dalla cache"
+  cache_end: "Fine della cache locale"
+  cache_limit: "Limite di ricerca locale raggiunto"
+  cache_error: "Impossibile leggere la cache locale."
+  cache_loading: "Lettura della cache locale…"
+  cache_page: "%{count} risultati · Pagina %{page} di %{pages}"
+  cache_previous: "Pagina precedente"
+  cache_next: "Pagina successiva"
   access_overview: "Gestisci accesso"
   access_people: "Persone"
   access_groups: "Gruppi"

@@ -9,6 +9,7 @@ use std::sync::{
 use std::time::Instant;
 
 use crate::office_files::OfficeFile;
+use chrono::{Local, Offset as _};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -35,9 +36,10 @@ use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::backend::Engine;
 use crate::channel_files::{
-    Crumb, DownloadSource, LibraryPath, LibrarySort, MessageFilter, SharedContent, SharedItem,
-    file_card, library_file, library_name_matches, library_version, shared_items, sorted_entries,
-    visible_library_indices,
+    Crumb, DownloadSource, INITIAL_SHARED_CACHE_LIMIT, LibraryPath, LibrarySort,
+    MAX_SHARED_CACHE_LIMIT, MessageFilter, SHARED_CACHE_STEP, SharedCacheWindow, SharedContent,
+    SharedItem, SharedResultPage, file_card, library_file, library_name_matches, library_version,
+    shared_cache_window, shared_result_page, sorted_entries, visible_library_indices,
 };
 use crate::documents::open_preferred_in_app;
 use crate::downloads::{self, DownloadKey, MAX_BULK_DOWNLOAD_FILES};
@@ -60,7 +62,6 @@ use crate::views::shared_tab::{
 
 const LIBRARY_KEY: &str = "library";
 const NEW_FOLDER_PLACEHOLDER: &str = "conversation.shared.folder_name";
-const ITEM_SCAN_LIMIT: usize = 5000;
 const MAX_SELECTED_ARCHIVE_ROOTS: usize = 50;
 
 struct BulkDeleteCancellation {
@@ -301,6 +302,59 @@ enum ConflictAnswer {
     Replace,
 }
 
+/// Local Shared scan only. A pending read is owned by a unique marker and
+/// cannot publish into another selection/organization. The last successful
+/// window remains usable while a larger read is running or after a failure.
+struct MessageCache {
+    context: Option<(String, usize)>,
+    store: Option<Weak<store::Store>>,
+    limit: usize,
+    scanned: usize,
+    more: bool,
+    failed: bool,
+    pending: Option<Arc<()>>,
+    dirty: bool,
+    page: usize,
+    expanded_items: Option<Vec<SharedItem>>,
+    failed_limit: Option<usize>,
+}
+
+impl Default for MessageCache {
+    fn default() -> Self {
+        Self {
+            context: None,
+            store: None,
+            limit: INITIAL_SHARED_CACHE_LIMIT,
+            scanned: 0,
+            more: false,
+            failed: false,
+            pending: None,
+            dirty: false,
+            page: 0,
+            expanded_items: None,
+            failed_limit: None,
+        }
+    }
+}
+
+impl MessageCache {
+    fn matches_store(&self, store: &Arc<store::Store>) -> bool {
+        self.store
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .is_some_and(|previous| Arc::ptr_eq(&previous, store))
+    }
+
+    fn invalidate_pending(&mut self) {
+        self.pending = None;
+        self.dirty = false;
+    }
+
+    fn expandable(&self) -> bool {
+        self.more && self.limit < MAX_SHARED_CACHE_LIMIT && self.pending.is_none()
+    }
+}
+
 pub(super) struct SharedState {
     scope: SharedScope,
     filter: MessageFilter,
@@ -326,6 +380,8 @@ pub(super) struct SharedState {
     batch_answers: HashMap<u64, ConflictAnswer>,
     pub(super) items: Vec<SharedItem>,
     message_generation: u64,
+    initial_generation: u64,
+    message_cache: MessageCache,
     listed_at: Option<Instant>,
 }
 
@@ -356,6 +412,8 @@ impl Default for SharedState {
             batch_answers: HashMap::new(),
             items: Vec::new(),
             message_generation: 0,
+            initial_generation: 0,
+            message_cache: MessageCache::default(),
             listed_at: None,
         }
     }
@@ -398,6 +456,9 @@ impl SharedState {
     }
 
     pub(super) fn cover_bulk_delete_context(&mut self) {
+        self.message_cache.invalidate_pending();
+        self.message_generation += 1;
+        self.initial_generation += 1;
         self.cancel_bulk_delete();
         // An open confirmation may predate the cover even if no batch is
         // running yet. Invalidate its generation without stranding a load.
@@ -482,6 +543,7 @@ impl SharedState {
         }
         self.cancel_bulk_delete();
         self.query = query;
+        self.message_cache.page = 0;
         self.message_generation += 1;
         self.selected.clear();
         self.clear_edit();
@@ -498,6 +560,7 @@ impl SharedState {
         if !self.query.is_empty() {
             self.cancel_bulk_delete();
             self.query.clear();
+            self.message_cache.page = 0;
             self.message_generation += 1;
             self.selected.clear();
             if matches!(&self.listing, Listing::Ready(_)) {
@@ -521,22 +584,83 @@ impl SharedState {
     fn set_items(&mut self, items: Vec<SharedItem>) {
         if self.items != items {
             self.items = items;
-            self.message_generation += 1;
+            self.initial_generation += 1;
+            if self.message_cache.expanded_items.is_none() {
+                self.message_cache.page = 0;
+                self.message_generation += 1;
+            }
         }
     }
 
     fn set_filter(&mut self, filter: MessageFilter) {
         if self.filter != filter {
             self.filter = filter;
+            self.message_cache.page = 0;
             self.message_generation += 1;
         }
+    }
+
+    fn set_cache_window(&mut self, window: SharedCacheWindow) {
+        let changed = self.message_cache.limit != window.scan_limit
+            || self.message_cache.scanned != window.scanned_messages
+            || self.message_cache.more != window.has_more_cached;
+        self.message_cache.limit = window.scan_limit;
+        self.message_cache.scanned = window.scanned_messages;
+        self.message_cache.more = window.has_more_cached;
+        self.message_cache.failed = false;
+        self.message_cache.failed_limit = None;
+        if window.scan_limit == INITIAL_SHARED_CACHE_LIMIT {
+            self.message_cache.expanded_items = None;
+            self.set_items(window.items);
+        } else if self.message_cache.expanded_items.as_ref() != Some(&window.items) {
+            self.message_cache.expanded_items = Some(window.items);
+            self.message_cache.page = 0;
+            self.message_generation += 1;
+        }
+        if changed {
+            self.message_generation += 1;
+        }
+    }
+
+    fn initial_item(&self, index: usize, generation: u64) -> Option<&SharedItem> {
+        (generation == self.initial_generation)
+            .then(|| self.items.get(index))
+            .flatten()
+    }
+
+    fn message_items(&self) -> &[SharedItem] {
+        self.message_cache
+            .expanded_items
+            .as_deref()
+            .unwrap_or(&self.items)
+    }
+
+    fn message_page(&self) -> SharedResultPage {
+        let now = Local::now();
+        shared_result_page(
+            self.message_items(),
+            self.filter,
+            &self.query,
+            now.date_naive(),
+            now.offset().fix(),
+            self.message_cache.page,
+        )
+    }
+
+    fn visible_message_item(&self, index: usize, generation: u64) -> Option<&SharedItem> {
+        let item = self.message_item(index, generation)?;
+        self.message_page()
+            .groups
+            .iter()
+            .any(|(_, members)| members.contains(&index))
+            .then_some(item)
     }
 
     fn message_item(&self, index: usize, generation: u64) -> Option<&SharedItem> {
         if self.scope != SharedScope::Messages || generation != self.message_generation {
             return None;
         }
-        self.items
+        self.message_items()
             .get(index)
             .filter(|item| item.matches_query(self.filter, &self.query))
     }
@@ -827,6 +951,7 @@ impl ConversationView {
         self.shared = SharedState {
             generation: self.shared.generation + 1,
             message_generation: self.shared.message_generation + 1,
+            initial_generation: self.shared.initial_generation + 1,
             mutation_running: self.shared.mutation_running,
             uploads_running: self.shared.uploads_running,
             creations_running: self.shared.creations_running,
@@ -984,7 +1109,9 @@ impl ConversationView {
         }
         self.shared.cancel_bulk_delete();
         self.pane = pane;
+        self.shared.message_cache.invalidate_pending();
         self.shared.message_generation += 1;
+        self.shared.initial_generation += 1;
         self.shared.close_search();
         self.shared.selected.clear();
         self.shared.clear_edit();
@@ -1006,14 +1133,182 @@ impl ConversationView {
     }
 
     pub(super) fn refresh_shared_items(&mut self, cx: &mut Context<Self>) {
-        let Some(conversation_id) = self.conversation_id() else {
+        let Some(conversation) = self.conversation_id() else {
+            return;
+        };
+        let (store, epoch, shown) = {
+            let state = self.app.read(cx);
+            (
+                state.store.clone(),
+                state.org_visibility_epoch(),
+                state.shown,
+            )
+        };
+        if !shown || self.covered {
+            return;
+        }
+        let context = (conversation.clone(), epoch);
+        if self.shared.message_cache.context.as_ref() != Some(&context)
+            || !self.shared.message_cache.matches_store(&store)
+        {
+            self.shared.message_cache = MessageCache {
+                context: Some(context),
+                store: Some(Arc::downgrade(&store)),
+                ..Default::default()
+            };
+            self.shared.set_items(Vec::new());
+            self.shared.message_generation += 1;
+            self.shared.initial_generation += 1;
+        }
+        let limit = self.shared.message_cache.limit;
+        let messages_visible = self.shared_active() && self.shared.scope == SharedScope::Messages;
+        if limit == INITIAL_SHARED_CACHE_LIMIT {
+            if self.shared.message_cache.pending.is_some() {
+                self.shared.message_cache.dirty = true;
+                return;
+            }
+            // Keep the existing immediate initial window for recap/details.
+            match shared_cache_window(&store, &conversation, limit) {
+                Ok(window) => self.shared.set_cache_window(window),
+                Err(_) => {
+                    self.shared.message_cache.failed = true;
+                    self.shared.message_cache.failed_limit = Some(limit);
+                }
+            }
+            cx.notify();
+            return;
+        }
+        // Recap and the details flyout retain the original independent
+        // initial cache. An expanded Shared scan never replaces their rows.
+        if self.recap_active() || self.channel_details_open {
+            if let Ok(window) =
+                shared_cache_window(&store, &conversation, INITIAL_SHARED_CACHE_LIMIT)
+            {
+                self.shared.set_items(window.items);
+            }
+            cx.notify();
+        }
+        if !messages_visible {
+            return;
+        }
+        if self.shared.message_cache.pending.is_some() {
+            self.shared.message_cache.dirty = true;
+            return;
+        }
+        self.read_expanded_shared_cache(limit, cx);
+    }
+
+    /// Re-entering the visible organization/view without a Messages event
+    /// must repopulate its initial cache. Never silently expand a new context.
+    pub(super) fn refresh_shared_after_visibility_change(&mut self, cx: &mut Context<Self>) {
+        if self.covered
+            || (!self.shared_active() && !self.recap_active() && !self.channel_details_open)
+        {
+            return;
+        }
+        let state = self.app.read(cx);
+        if !state.shown {
+            return;
+        }
+        if !self.initial_message_cache_current(cx) {
+            self.refresh_shared_items(cx);
+        }
+    }
+
+    fn read_expanded_shared_cache(&mut self, limit: usize, cx: &mut Context<Self>) {
+        if self.shared.message_cache.pending.is_some() {
+            return;
+        }
+        let Some((conversation, epoch)) = self.shared.message_cache.context.clone() else {
             return;
         };
         let store = self.app.read(cx).store.clone();
-        let records = store
-            .messages(&conversation_id, None, ITEM_SCAN_LIMIT)
-            .unwrap_or_default();
-        self.shared.set_items(shared_items(&records));
+        let marker = Arc::new(());
+        self.shared.message_cache.pending = Some(marker.clone());
+        self.shared.message_cache.failed = false;
+        self.shared.message_cache.failed_limit = None;
+        cx.notify();
+        let scanned_store = store.clone();
+        let scanned_conversation = conversation.clone();
+        let work = cx.background_executor().spawn(async move {
+            shared_cache_window(&scanned_store, &scanned_conversation, limit)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                if !this
+                    .shared
+                    .message_cache
+                    .pending
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &marker))
+                {
+                    return;
+                }
+                let dirty = this.shared.message_cache.dirty;
+                this.shared.message_cache.invalidate_pending();
+                let state = this.app.read(cx);
+                let current = state.shown
+                    && !this.covered
+                    && state.org_visibility_epoch() == epoch
+                    && Arc::ptr_eq(&state.store, &store)
+                    && this.shared.message_cache.matches_store(&state.store)
+                    && this.conversation_id().as_deref() == Some(conversation.as_str())
+                    && this.shared.message_cache.context.as_ref() == Some(&(conversation, epoch));
+                if !current {
+                    return;
+                }
+                match result {
+                    Ok(window) => {
+                        this.shared.set_cache_window(window);
+                        if dirty {
+                            this.refresh_shared_items(cx);
+                        }
+                    }
+                    Err(_) => {
+                        this.shared.message_cache.failed = true;
+                        this.shared.message_cache.failed_limit = Some(limit);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn initial_message_cache_current(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        state.shown
+            && !self.covered
+            && self.shared.message_cache.matches_store(&state.store)
+            && self
+                .shared
+                .message_cache
+                .context
+                .as_ref()
+                .is_some_and(|(conversation, epoch)| {
+                    *epoch == state.org_visibility_epoch()
+                        && self.conversation_id().as_deref() == Some(conversation.as_str())
+                })
+    }
+
+    pub(super) fn initial_shared_items(&self, cx: &App) -> &[SharedItem] {
+        if self.initial_message_cache_current(cx) {
+            &self.shared.items
+        } else {
+            &[]
+        }
+    }
+
+    pub(super) fn initial_shared_generation(&self) -> u64 {
+        self.shared.initial_generation
+    }
+
+    fn current_message_cache(&self, cx: &App) -> bool {
+        self.shared_active()
+            && self.shared.scope == SharedScope::Messages
+            && self.initial_message_cache_current(cx)
     }
 
     fn download_library_entry(
@@ -1234,20 +1529,65 @@ impl ConversationView {
                     &run,
                 )
             }
-            SharedScope::Messages => render_messages(
-                MessagesView {
-                    items: &self.shared.items,
-                    generation: self.shared.message_generation,
-                    filter: self.shared.filter,
-                    query: &self.shared.query,
-                    search: self.shared.search.as_ref().map(|(input, _)| input),
-                    download_states: self.item_download_states(downloads),
-                    has_library: !self.in_chat(),
-                    can_upload: self.can_upload_to_chat(cx),
-                    uploading: self.chat_upload_running,
-                },
-                &run,
-            ),
+            SharedScope::Messages => {
+                let current = self.current_message_cache(cx);
+                let page = if current {
+                    self.shared.message_page()
+                } else {
+                    let now = Local::now();
+                    shared_result_page(
+                        &[],
+                        MessageFilter::All,
+                        "",
+                        now.date_naive(),
+                        now.offset().fix(),
+                        0,
+                    )
+                };
+                let conversation = self.conversation_id().unwrap_or_default();
+                let download_states = page
+                    .groups
+                    .iter()
+                    .flat_map(|(_, indices)| indices)
+                    .filter_map(|&index| {
+                        let item = self.shared.message_items().get(index)?;
+                        let SharedContent::File(card) = &item.content else {
+                            return None;
+                        };
+                        let key = DownloadKey::new(&conversation, &item.message_id, &card.open_url);
+                        downloads.state(&key).cloned().map(|state| (index, state))
+                    })
+                    .collect();
+                render_messages(
+                    MessagesView {
+                        items: if current {
+                            self.shared.message_items()
+                        } else {
+                            &[]
+                        },
+                        generation: self.shared.message_generation,
+                        filter: self.shared.filter,
+                        query: &self.shared.query,
+                        search: self.shared.search.as_ref().map(|(input, _)| input),
+                        download_states,
+                        has_library: !self.in_chat(),
+                        can_upload: self.can_upload_to_chat(cx),
+                        uploading: self.chat_upload_running,
+                        page,
+                        scanned: if current {
+                            self.shared.message_cache.scanned
+                        } else {
+                            0
+                        },
+                        cache_ready: current,
+                        cache_more: current && self.shared.message_cache.more,
+                        cache_can_expand: current && self.shared.message_cache.expandable(),
+                        cache_loading: current && self.shared.message_cache.pending.is_some(),
+                        cache_failed: current && self.shared.message_cache.failed,
+                    },
+                    &run,
+                )
+            }
         }
     }
 
@@ -1309,6 +1649,7 @@ impl ConversationView {
             SharedCommand::Scope(scope) => {
                 if self.shared.scope != scope {
                     self.shared.cancel_bulk_delete();
+                    self.shared.message_cache.invalidate_pending();
                     self.shared.message_generation += 1;
                     self.shared.close_search();
                     self.shared.selected.clear();
@@ -1322,6 +1663,44 @@ impl ConversationView {
                     self.refresh_shared_items(cx);
                 }
                 cx.notify();
+            }
+            SharedCommand::ExpandMessageCache(generation) => {
+                if self.current_message_cache(cx)
+                    && generation == self.shared.message_generation
+                    && self.shared.message_cache.expandable()
+                {
+                    let limit = (self.shared.message_cache.limit + SHARED_CACHE_STEP)
+                        .min(MAX_SHARED_CACHE_LIMIT);
+                    self.read_expanded_shared_cache(limit, cx);
+                }
+            }
+            SharedCommand::RetryMessageCache(generation) => {
+                if self.current_message_cache(cx)
+                    && generation == self.shared.message_generation
+                    && self.shared.message_cache.pending.is_none()
+                {
+                    let failed = self
+                        .shared
+                        .message_cache
+                        .failed_limit
+                        .unwrap_or(self.shared.message_cache.limit);
+                    if failed > INITIAL_SHARED_CACHE_LIMIT {
+                        self.read_expanded_shared_cache(failed, cx);
+                    } else {
+                        self.refresh_shared_items(cx);
+                    }
+                }
+            }
+            SharedCommand::MessagePage(requested, generation) => {
+                if self.current_message_cache(cx) && generation == self.shared.message_generation {
+                    let page = self.shared.message_page();
+                    let next = requested.min(page.pages - 1);
+                    if next != page.page {
+                        self.shared.message_cache.page = next;
+                        self.shared.message_generation += 1;
+                        cx.notify();
+                    }
+                }
             }
             SharedCommand::Filter(filter) => {
                 self.shared.set_filter(filter);
@@ -1570,84 +1949,93 @@ impl ConversationView {
                 }
             }
             SharedCommand::MessageItem(index, generation, action) => {
-                if !self.shared_active() {
+                if !self.current_message_cache(cx) {
                     return;
                 }
-                let Some(item) = self.shared.message_item(index, generation) else {
-                    return;
-                };
-                match action {
-                    MessageItemAction::CopyLink => {
-                        if let Some(url) = item.copy_url()
-                            && !app_ui_kit::copy_guard::refused(cx)
-                        {
-                            cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
-                            self.app.update(cx, |state, cx| {
-                                state.raise_notice(tr("conversation.notice.link_copied"), None, cx)
-                            });
-                        }
-                    }
-                    // Use the existing open/jump behavior, after validating
-                    // the exact visible message row, as opposed to a stale index.
-                    MessageItemAction::Open => {
-                        self.run_shared(SharedCommand::OpenItem(index), window, cx);
-                    }
-                    MessageItemAction::Download => {
-                        if let SharedContent::File(card) = item.content.clone() {
-                            let message_id = item.message_id.clone();
-                            self.activate_file(
-                                &conversation_id,
-                                &message_id,
-                                card,
-                                DownloadSource::Share,
-                                cx,
-                            );
-                        }
-                    }
-                    MessageItemAction::JumpToPost => {
-                        self.run_shared(SharedCommand::JumpToPost(index), window, cx);
-                    }
-                }
-            }
-            SharedCommand::OpenItem(index) => {
-                let Some(item) = self.shared.items.get(index).cloned() else {
-                    return;
-                };
-                match item.content {
-                    SharedContent::File(card) => {
-                        if !open_preferred_in_app(&card.open_url, &card.name, cx)
-                            && !self.preview_file(
-                                card.clone(),
-                                DownloadSource::Share,
-                                &item.message_id,
-                                window,
-                                cx,
-                            )
-                        {
-                            self.activate_file(
-                                &conversation_id,
-                                &item.message_id,
-                                card,
-                                DownloadSource::Share,
-                                cx,
-                            )
-                        }
-                    }
-                    SharedContent::Link(url) => app_ui_kit::render::hooks::open_link(&url, cx),
-                }
-            }
-            SharedCommand::JumpToPost(index) => {
-                let Some(message_id) = self
-                    .shared
-                    .items
-                    .get(index)
-                    .map(|item| item.message_id.clone())
+                let Some(item) = self.shared.visible_message_item(index, generation).cloned()
                 else {
                     return;
                 };
-                // jump_to_post only leaves the Shared pane for channels; a chat would scroll behind it.
+                self.run_shared_item(item, action, &conversation_id, window, cx);
+            }
+            SharedCommand::RecapItem(index, generation, action) => {
+                if !self.recap_active()
+                    || !self.initial_message_cache_current(cx)
+                    || generation != self.shared.initial_generation
+                {
+                    return;
+                }
+                let Some(item) = self
+                    .shared
+                    .initial_item(index, generation)
+                    .filter(|item| matches!(item.content, SharedContent::File(_)))
+                    .cloned()
+                else {
+                    return;
+                };
+                self.run_shared_item(item, action, &conversation_id, window, cx);
+            }
+            // The recap UI wrapper maps these local display indices to a
+            // generation-checked RecapItem. No naked index can act here.
+            SharedCommand::OpenItem(_) | SharedCommand::JumpToPost(_) => {}
+        }
+    }
+
+    fn run_shared_item(
+        &mut self,
+        item: SharedItem,
+        action: MessageItemAction,
+        conversation_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            MessageItemAction::CopyLink => {
+                if let Some(url) = item.copy_url()
+                    && !app_ui_kit::copy_guard::refused(cx)
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
+                    self.app.update(cx, |state, cx| {
+                        state.raise_notice(tr("conversation.notice.link_copied"), None, cx)
+                    });
+                }
+            }
+            MessageItemAction::Open => match item.content {
+                SharedContent::File(card) => {
+                    if !open_preferred_in_app(&card.open_url, &card.name, cx)
+                        && !self.preview_file(
+                            card.clone(),
+                            DownloadSource::Share,
+                            &item.message_id,
+                            window,
+                            cx,
+                        )
+                    {
+                        self.activate_file(
+                            conversation_id,
+                            &item.message_id,
+                            card,
+                            DownloadSource::Share,
+                            cx,
+                        );
+                    }
+                }
+                SharedContent::Link(url) => app_ui_kit::render::hooks::open_link(&url, cx),
+            },
+            MessageItemAction::Download => {
+                if let SharedContent::File(card) = item.content {
+                    self.activate_file(
+                        conversation_id,
+                        &item.message_id,
+                        card,
+                        DownloadSource::Share,
+                        cx,
+                    );
+                }
+            }
+            MessageItemAction::JumpToPost => {
                 self.select_pane(ChannelPane::Posts, cx);
-                self.jump_to_message(&conversation_id, &message_id, cx);
+                self.jump_to_message(conversation_id, &item.message_id, cx);
             }
         }
     }
@@ -3326,6 +3714,22 @@ impl ConversationView {
     }
 
     pub(super) fn cancel_bulk_delete_if_session_changed(&mut self, cx: &App) {
+        let state = self.app.read(cx);
+        if self
+            .shared
+            .message_cache
+            .context
+            .as_ref()
+            .is_some_and(|(_, epoch)| {
+                *epoch != state.org_visibility_epoch()
+                    || !self.shared.message_cache.matches_store(&state.store)
+            })
+        {
+            self.shared.message_cache = MessageCache::default();
+            self.shared.set_items(Vec::new());
+            self.shared.message_generation += 1;
+            self.shared.initial_generation += 1;
+        }
         if self
             .shared
             .pending_folder_archive
@@ -7050,6 +7454,169 @@ mod tests {
         });
         draw(&mut visual);
         assert!(visual.debug_bounds("access-role-0").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn shared_cache_expands_paginates_and_rejects_stale_rows(cx: &mut gpui_kit::TestAppContext) {
+        use super::{
+            ChannelPane, ConversationView, INITIAL_SHARED_CACHE_LIMIT, MessageFilter,
+            SHARED_CACHE_STEP, SharedScope,
+        };
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, WindowOptions};
+        use std::sync::Arc;
+        use store::{MessageRecord, Store};
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let timestamp = chrono::Utc::now() + chrono::Duration::days(1);
+        let records = (0..=INITIAL_SHARED_CACHE_LIMIT).map(|i| {
+            let name = if i == 0 { Some("Older-only.docx".to_owned()) }
+                else if i > INITIAL_SHARED_CACHE_LIMIT - 201 { Some(format!("CachePage-{i:05}.docx")) }
+                else { None };
+            MessageRecord {
+                conversation_id: "demo-channel-1-1".into(),
+                message_id: format!("cache-test-{i:05}"),
+                reply_to_id: None, sender_id: None, sender_name: Some("Synthetic".into()),
+                created_at: timestamp, edited_at: None, deleted: false, body_html: "<p>Message</p>".into(),
+                attachments_json: name.map(|name| format!(r#"[{{"content_type":"reference","name":"{name}","url":"https://x/{name}","text":null,"size":10}}]"#)).unwrap_or_else(|| "[]".into()),
+                reactions_json: "[]".into(), mentions_json: "[]".into(), sender_application_id: None,
+                links_json: "[]".into(), subject: None, call_event_json: None, importance: Default::default(),
+                shared_in_main: false,
+            }
+        }).collect::<Vec<_>>();
+        store.upsert_messages(&records).unwrap();
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        read_only: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                view.run_shared(SharedCommand::Scope(SharedScope::Messages), window, cx);
+                view.shared.set_filter(MessageFilter::Files);
+                view.shared.set_query("Older-only".into());
+                assert_eq!(
+                    view.shared.message_cache.scanned,
+                    INITIAL_SHARED_CACHE_LIMIT
+                );
+                assert!(view.shared.message_cache.expandable());
+                assert_eq!(view.shared.message_page().matched, 0);
+                let generation = view.shared.message_generation;
+                let initial_generation = view.shared.initial_generation;
+                assert!(view.shared.initial_item(0, initial_generation).is_some());
+                view.run_shared(SharedCommand::ExpandMessageCache(generation), window, cx);
+                assert!(view.shared.message_cache.pending.is_some());
+                // A stale duplicate must not launch another scan.
+                let marker = view.shared.message_cache.pending.clone().unwrap();
+                view.run_shared(SharedCommand::ExpandMessageCache(generation), window, cx);
+                assert!(Arc::ptr_eq(
+                    view.shared.message_cache.pending.as_ref().unwrap(),
+                    &marker
+                ));
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(view.shared.message_cache.pending.is_none());
+                assert_eq!(
+                    view.shared.message_cache.limit,
+                    INITIAL_SHARED_CACHE_LIMIT + SHARED_CACHE_STEP
+                );
+                let result = view.shared.message_page();
+                assert_eq!(result.matched, 1);
+                let old = result.groups[0].1[0];
+                assert_eq!(view.shared.message_items()[old].name(), "Older-only.docx");
+                assert!(
+                    !view
+                        .shared
+                        .items
+                        .iter()
+                        .any(|item| item.name() == "Older-only.docx")
+                );
+                view.shared.set_query("CachePage-".into());
+                let page = view.shared.message_page();
+                assert_eq!(page.matched, 201);
+                assert_eq!(page.pages, 2);
+                let first = page.groups[0].1[0];
+                let generation = view.shared.message_generation;
+                assert!(
+                    view.shared
+                        .visible_message_item(first, generation)
+                        .is_some()
+                );
+                view.run_shared(SharedCommand::MessagePage(1, generation), window, cx);
+                assert_eq!(view.shared.message_page().page, 1);
+                assert!(
+                    view.shared
+                        .visible_message_item(first, generation)
+                        .is_none()
+                );
+                assert!(
+                    view.shared
+                        .visible_message_item(first, view.shared.message_generation)
+                        .is_none()
+                );
+                let last = view.shared.message_page().groups[0].1[0];
+                assert!(
+                    view.shared
+                        .visible_message_item(last, view.shared.message_generation)
+                        .is_some()
+                );
+                let limit = view.shared.message_cache.limit;
+                let old_initial_generation = view.shared.initial_generation;
+                view.read_expanded_shared_cache(limit + SHARED_CACHE_STEP, cx);
+                view.set_covered(true, cx);
+                assert!(view.shared.message_cache.pending.is_none());
+                assert!(
+                    view.shared
+                        .initial_item(0, old_initial_generation)
+                        .is_none()
+                );
+                view.set_covered(false, cx);
+                view.select_pane(ChannelPane::Posts, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                assert_eq!(
+                    view.shared.message_cache.limit,
+                    INITIAL_SHARED_CACHE_LIMIT + SHARED_CACHE_STEP
+                );
+                view.select_pane(ChannelPane::Shared, cx);
+                view.run_shared(SharedCommand::Scope(SharedScope::Messages), window, cx);
+                let app = view.app.clone();
+                app.update(cx, |state, cx| state.set_shown(false, cx));
+                view.cancel_bulk_delete_if_session_changed(cx);
+                assert!(!view.initial_message_cache_current(cx));
+                app.update(cx, |state, cx| state.set_shown(true, cx));
+                view.refresh_shared_after_visibility_change(cx);
+                assert!(view.initial_message_cache_current(cx));
+                assert_eq!(view.shared.message_cache.limit, INITIAL_SHARED_CACHE_LIMIT);
+                assert!(view.shared.message_cache.expanded_items.is_none());
+                assert!(view.shared.message_cache.expandable());
+            });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

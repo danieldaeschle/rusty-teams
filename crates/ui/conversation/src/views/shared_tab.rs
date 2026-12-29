@@ -1,7 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use chrono::{Local, Offset as _};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
@@ -27,7 +26,7 @@ use crate::office_files::OfficeFile;
 
 use crate::channel_files::{
     LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedItem,
-    grouped_items, size_label, visible_library_indices,
+    SharedResultPage, size_label, visible_library_indices,
 };
 use crate::downloads::{DownloadState, MAX_BULK_DOWNLOAD_FILES, percent_label};
 use crate::i18n::{tr, tr_with};
@@ -68,6 +67,9 @@ pub enum AccessTab {
 pub enum SharedCommand {
     Scope(SharedScope),
     Filter(MessageFilter),
+    ExpandMessageCache(u64),
+    RetryMessageCache(u64),
+    MessagePage(usize, u64),
     ToggleSearch,
     UploadToChat,
     Sort(LibrarySortField),
@@ -110,6 +112,7 @@ pub enum SharedCommand {
     OpenItem(usize),
     JumpToPost(usize),
     MessageItem(usize, u64, MessageItemAction),
+    RecapItem(usize, u64, MessageItemAction),
 }
 
 pub type SharedRun = Rc<dyn Fn(SharedCommand, &mut Window, &mut App)>;
@@ -152,11 +155,18 @@ pub struct MessagesView<'a> {
     pub filter: MessageFilter,
     pub query: &'a str,
     pub search: Option<&'a Entity<InputState>>,
-    pub download_states: Vec<Option<DownloadState>>,
+    pub download_states: HashMap<usize, DownloadState>,
     pub has_library: bool,
     /// Files can be sent to the chat from here.
     pub can_upload: bool,
     pub uploading: bool,
+    pub page: SharedResultPage,
+    pub scanned: usize,
+    pub cache_ready: bool,
+    pub cache_more: bool,
+    pub cache_can_expand: bool,
+    pub cache_loading: bool,
+    pub cache_failed: bool,
 }
 
 pub fn download_label(state: Option<&DownloadState>) -> Option<String> {
@@ -2036,14 +2046,117 @@ pub fn item_row(
 }
 
 pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
-    let now = Local::now();
-    let groups = grouped_items(
-        view.items,
-        view.filter,
-        view.query,
-        now.date_naive(),
-        now.offset().fix(),
-    );
+    let SharedResultPage {
+        groups,
+        matched,
+        page,
+        pages,
+    } = view.page;
+    let generation = view.generation;
+    let action_button = |id: &'static str, label: String, command: SharedCommand, enabled: bool| {
+        let run = run.clone();
+        Button::new(id)
+            .ghost()
+            .compact()
+            .label(label)
+            .tab_stop(true)
+            .disabled(!enabled)
+            .on_click(move |_, window, cx| run(command, window, cx))
+    };
+    let cache_status = view.cache_ready.then(|| {
+        let state = if view.cache_loading {
+            tr("shared_tab.cache_loading")
+        } else if view.cache_failed {
+            tr("shared_tab.cache_error")
+        } else if view.cache_more && !view.cache_can_expand {
+            tr("shared_tab.cache_limit")
+        } else if !view.cache_more {
+            tr("shared_tab.cache_end")
+        } else {
+            String::new()
+        };
+        v_flex()
+            .flex_none()
+            .w_full()
+            .px(px(SIDE_PADDING))
+            .pb(px(6.))
+            .child(
+                div()
+                    .text_size(theme::text_caption())
+                    .text_color(theme::text_muted())
+                    .child(tr_with(
+                        "shared_tab.cache_scanned",
+                        &[("count", &view.scanned.to_string())],
+                    )),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap(px(8.))
+                    .items_center()
+                    .when(!state.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .text_size(theme::text_caption())
+                                .text_color(theme::text_soft())
+                                .child(state),
+                        )
+                    })
+                    .when(view.cache_can_expand, |row| {
+                        row.child(action_button(
+                            "shared-cache-more",
+                            tr("shared_tab.cache_more"),
+                            SharedCommand::ExpandMessageCache(generation),
+                            true,
+                        ))
+                    })
+                    .when(view.cache_failed && !view.cache_loading, |row| {
+                        row.child(action_button(
+                            "shared-cache-retry",
+                            tr("common.retry"),
+                            SharedCommand::RetryMessageCache(generation),
+                            true,
+                        ))
+                    }),
+            )
+    });
+    let pager = view.cache_ready.then(|| {
+        h_flex()
+            .w_full()
+            .flex_none()
+            .px(px(SIDE_PADDING))
+            .py(px(6.))
+            .gap(px(8.))
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(theme::text_caption())
+                    .text_color(theme::text_muted())
+                    .child(tr_with(
+                        "shared_tab.cache_page",
+                        &[
+                            ("count", &matched.to_string()),
+                            ("page", &(page + 1).to_string()),
+                            ("pages", &pages.to_string()),
+                        ],
+                    )),
+            )
+            .when(pages > 1, |row| {
+                row.child(action_button(
+                    "shared-cache-previous",
+                    tr("shared_tab.cache_previous"),
+                    SharedCommand::MessagePage(page.saturating_sub(1), generation),
+                    page > 0,
+                ))
+                .child(action_button(
+                    "shared-cache-next",
+                    tr("shared_tab.cache_next"),
+                    SharedCommand::MessagePage(page + 1, generation),
+                    page + 1 < pages,
+                ))
+            })
+    });
     let body = if groups.is_empty() {
         centered_note(tr(if view.query.trim().is_empty() {
             "shared_tab.empty_messages"
@@ -2053,7 +2166,7 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
         .into_any_element()
     } else {
         v_flex()
-            .id("shared-messages")
+            .id(("shared-messages", page))
             .w_full()
             .flex_1()
             .min_h_0()
@@ -2074,8 +2187,8 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
                     .children(indices.into_iter().map(|index| {
                         let download = view
                             .download_states
-                            .get(index)
-                            .and_then(|state| download_label(state.as_ref()));
+                            .get(&index)
+                            .and_then(|state| download_label(Some(state)));
                         item_row(
                             index,
                             &view.items[index],
@@ -2121,7 +2234,9 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
                     )
                 }),
         )
+        .children(cache_status)
         .child(body)
+        .children(pager)
         .into_any_element()
 }
 
