@@ -96,6 +96,94 @@ impl Drop for InFlightGuard {
         self.0.lock().expect("profile cache lock").in_flight = false;
     }
 }
+const META_ACTIVITY_FEED: &str = "activity_feed";
+const ACTIVITY_SYNC_INTERVAL: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct ActivitySyncState {
+    last_sync: Option<Instant>,
+    in_flight: bool,
+}
+
+#[derive(Default)]
+struct PendingActivityMarks {
+    marked_read: HashSet<String>,
+    marked_all_read_ms: Option<i64>,
+}
+
+impl PendingActivityMarks {
+    fn apply_and_prune(&mut self, snapshot: &mut chatsvc::ActivitySnapshot) {
+        self.marked_read.retain(|message_id| {
+            snapshot
+                .items
+                .iter()
+                .any(|item| item.message_id == *message_id && !snapshot.is_read(item))
+        });
+        for message_id in &self.marked_read {
+            snapshot.mark_read(message_id);
+        }
+        match self.marked_all_read_ms {
+            Some(marked_ms) if snapshot.horizons.bookmark_ms >= marked_ms => {
+                self.marked_all_read_ms = None;
+            }
+            Some(marked_ms) => snapshot.mark_all_read(marked_ms),
+            None => {}
+        }
+    }
+}
+
+/// Kept with the session: another account has a feed of its own.
+type ActivityMarks = Mutex<PendingActivityMarks>;
+
+pub(crate) fn record_personal_activity_read(
+    session: &Session,
+    store: &Store,
+    message_ids: &[String],
+) {
+    let marks = session.extension::<ActivityMarks>();
+    let mut marks = marks.lock().expect("pending activity marks lock");
+    for message_id in message_ids {
+        marks.marked_read.insert(message_id.clone());
+    }
+    update_stored_activity_locked(store, &mut marks);
+}
+
+pub(crate) fn record_personal_activity_all_read(session: &Session, store: &Store, now_ms: i64) {
+    let marks = session.extension::<ActivityMarks>();
+    let mut marks = marks.lock().expect("pending activity marks lock");
+    marks.marked_all_read_ms = Some(
+        marks
+            .marked_all_read_ms
+            .map_or(now_ms, |previous| previous.max(now_ms)),
+    );
+    update_stored_activity_locked(store, &mut marks);
+}
+
+fn update_stored_activity_locked(store: &Store, marks: &mut PendingActivityMarks) {
+    let Some(text) = store.meta(META_ACTIVITY_FEED).ok().flatten() else {
+        return;
+    };
+    let Ok(mut snapshot) = serde_json::from_str::<chatsvc::ActivitySnapshot>(&text) else {
+        return;
+    };
+    marks.apply_and_prune(&mut snapshot);
+    if let Ok(serialized) = serde_json::to_string(&snapshot) {
+        let _ = store.set_meta(META_ACTIVITY_FEED, &serialized);
+    }
+}
+
+struct ActivityInFlightGuard(Arc<Mutex<ActivitySyncState>>);
+
+impl Drop for ActivityInFlightGuard {
+    fn drop(&mut self) {
+        self.0.lock().expect("activity sync lock").in_flight = false;
+    }
+}
+
+fn activity_sync_due(last_sync: Option<Instant>, now: Instant) -> bool {
+    last_sync
+        .is_none_or(|previous| now.saturating_duration_since(previous) >= ACTIVITY_SYNC_INTERVAL)
+}
 
 /// How many requests a pass has open at a time. Each lane is its own connection to the page, so
 /// the pass neither waits for calls, presence and sends nor holds them up.
@@ -201,6 +289,7 @@ struct SyncCache {
     profile_cache: Arc<Mutex<ProfileNameCache>>,
     full_conversations_synced: bool,
     last_folders_sync: Option<Instant>,
+    activity_sync: Arc<Mutex<ActivitySyncState>>,
 }
 
 /// The signed-in display name recorded by [`remember_me`], for the outbox's personal send
@@ -646,12 +735,87 @@ async fn sync_once(
         && enrich_titles_from_messages_with_profiles(store, &my_user_id, &cached_names);
     let previews_changed = backfill_missing_previews(store, &to_read);
     // Unread counts are counted from the stored messages, so new or changed ones (an edit, a
-    // deletion) reload the chat list too.
+    // deletion) reload the chat list too. Emit SidebarChanged before spawning Activity sync so
+    // a stalled 48:notifications fetch never delays chat updates.
     if retitled || previews_changed || changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
     spawn_profile_name_resolution(session, store, cache.profile_cache.clone());
+    spawn_personal_activity_sync(session, store, events, cache.activity_sync.clone());
     Ok(())
+}
+
+/// Fetches the consumer `48:notifications` feed on `teams.live.com` off the chat sync path
+/// (at most one fetch in flight, throttled to `ACTIVITY_SYNC_INTERVAL`).
+fn spawn_personal_activity_sync(
+    session: &Session,
+    store: &Arc<Store>,
+    events: &EventSender,
+    activity_sync: Arc<Mutex<ActivitySyncState>>,
+) {
+    let now = Instant::now();
+    {
+        let mut state = activity_sync.lock().expect("activity sync lock");
+        if state.in_flight || !activity_sync_due(state.last_sync, now) {
+            return;
+        }
+        state.in_flight = true;
+        state.last_sync = Some(now);
+    }
+    let transport = PersonalCookieTransport::new(&session.with_independent_page_queue());
+    let marks = session.extension::<ActivityMarks>();
+    let store = store.clone();
+    let events = events.clone();
+    tokio::spawn(async move {
+        let _guard = ActivityInFlightGuard(activity_sync);
+        let feed = chatsvc::ActivityFeed::with_conversation_url(
+            transport,
+            chatsvc::personal::activity_feed_url(),
+        );
+        let mut snapshot = match feed.snapshot().await {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                log::debug!("personal activity feed sync failed: {error}");
+                return;
+            }
+        };
+        if persist_activity_snapshot(&marks, &store, &mut snapshot) {
+            let _ = events.send(BackendEvent::Core(CoreEvent::ActivityChanged));
+        }
+    });
+}
+
+/// Stores `snapshot` under `activity_feed` meta when it differs from the saved value,
+/// preserving pending local read marks until the server confirms them.
+/// Returns `true` when the stored value changed.
+fn persist_activity_snapshot(
+    marks: &ActivityMarks,
+    store: &Store,
+    snapshot: &mut chatsvc::ActivitySnapshot,
+) -> bool {
+    let mut marks = marks.lock().expect("pending activity marks lock");
+    marks.apply_and_prune(snapshot);
+    let previous = match store.meta(META_ACTIVITY_FEED) {
+        Ok(Some(text)) => serde_json::from_str::<chatsvc::ActivitySnapshot>(&text).ok(),
+        Ok(None) => None,
+        Err(error) => {
+            log::warn!("could not read stored personal activity feed: {error}");
+            return false;
+        }
+    };
+    if previous.as_ref() == Some(snapshot) {
+        return false;
+    }
+    let Ok(serialized) = serde_json::to_string(snapshot) else {
+        return false;
+    };
+    match store.set_meta(META_ACTIVITY_FEED, &serialized) {
+        Ok(()) => true,
+        Err(error) => {
+            log::warn!("could not store personal activity feed: {error}");
+            false
+        }
+    }
 }
 
 async fn fetch_all_conversations(
@@ -3832,5 +3996,98 @@ mod tests {
 
         let result = unresolved_member_ids(&store, &cached, &retry_after, now, 1);
         assert_eq!(result, vec!["pending-1".to_owned()]);
+    }
+
+    #[test]
+    fn persist_activity_snapshot_and_throttle_interval() {
+        let now = Instant::now();
+        assert!(activity_sync_due(None, now));
+        assert!(!activity_sync_due(Some(now), now + Duration::from_secs(10)));
+        assert!(activity_sync_due(Some(now), now + ACTIVITY_SYNC_INTERVAL));
+
+        let marks = ActivityMarks::default();
+        let store = Store::open_in_memory().unwrap();
+        let mut snapshot = chatsvc::ActivitySnapshot {
+            items: Vec::new(),
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 100,
+                bookmark_ms: 50,
+            },
+        };
+        assert!(persist_activity_snapshot(&marks, &store, &mut snapshot));
+        assert!(!persist_activity_snapshot(&marks, &store, &mut snapshot));
+
+        let mut updated = chatsvc::ActivitySnapshot {
+            items: Vec::new(),
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 200,
+                bookmark_ms: 50,
+            },
+        };
+        assert!(persist_activity_snapshot(&marks, &store, &mut updated));
+        assert!(store.meta(META_ACTIVITY_FEED).unwrap().is_some());
+    }
+
+    #[test]
+    fn pending_marks_survive_stale_snapshot_reload() {
+        // 1. Individual mark_read tested separately with version_ms > bookmark_ms so the item
+        // starts genuinely unread before apply_and_prune runs.
+        let mut single_marks = PendingActivityMarks::default();
+        single_marks.marked_read.insert("msg-1".to_owned());
+
+        let mut unread = chatsvc::ActivitySnapshot {
+            items: vec![chatsvc::ActivityItem {
+                message_id: "msg-1".to_owned(),
+                activity_type: "mention".to_owned(),
+                timestamp_ms: 400,
+                version_ms: 400,
+                read_flag: false,
+                ..Default::default()
+            }],
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 100,
+                bookmark_ms: 100,
+            },
+        };
+        assert!(!unread.is_read(&unread.items[0]));
+        single_marks.apply_and_prune(&mut unread);
+        assert!(unread.items[0].read_flag);
+        assert!(single_marks.marked_read.contains("msg-1"));
+
+        let mut confirmed_single = chatsvc::ActivitySnapshot {
+            items: vec![chatsvc::ActivityItem {
+                read_flag: true,
+                ..unread.items[0].clone()
+            }],
+            horizons: unread.horizons.clone(),
+        };
+        single_marks.apply_and_prune(&mut confirmed_single);
+        assert!(single_marks.marked_read.is_empty());
+
+        // 2. Mark-all tested separately until the server confirms bookmark_ms >= marked_all_read_ms.
+        let mut all_marks = PendingActivityMarks {
+            marked_all_read_ms: Some(500),
+            ..Default::default()
+        };
+        let mut stale_all = chatsvc::ActivitySnapshot {
+            items: Vec::new(),
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 100,
+                bookmark_ms: 100,
+            },
+        };
+        all_marks.apply_and_prune(&mut stale_all);
+        assert_eq!(stale_all.horizons.bookmark_ms, 500);
+        assert_eq!(all_marks.marked_all_read_ms, Some(500));
+
+        let mut confirmed_all = chatsvc::ActivitySnapshot {
+            items: Vec::new(),
+            horizons: chatsvc::ActivityHorizons {
+                seen_ms: 600,
+                bookmark_ms: 500,
+            },
+        };
+        all_marks.apply_and_prune(&mut confirmed_all);
+        assert_eq!(all_marks.marked_all_read_ms, None);
     }
 }
