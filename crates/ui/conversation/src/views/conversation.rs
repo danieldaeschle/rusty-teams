@@ -25,6 +25,11 @@ use teams_core::{
     ExecuteAction, FileCard, FileKind, ImageRef, MessageDensity, WindowDirection, without_islands,
 };
 
+mod channel_about;
+#[cfg(any(test, feature = "test-support"))]
+pub use channel_about::{
+    CHANNEL_DETAILS_DESCRIPTION_TAG, CHANNEL_DETAILS_OPTIONS_TAG, CHANNEL_DETAILS_UPDATES_TAG,
+};
 mod channel_details;
 #[cfg(any(test, feature = "test-support"))]
 pub use channel_details::{
@@ -457,6 +462,7 @@ pub struct ConversationView {
     copilot: copilot::CopilotPane,
     pinned_posts_expanded: bool,
     details_people_expanded: bool,
+    details_updates_expanded: bool,
     channel_details_scroll: ScrollHandle,
     scroller_watch: Option<(EntityId, Subscription)>,
     pin_previews: HashMap<String, pins::PinPreview>,
@@ -1257,6 +1263,7 @@ impl ConversationView {
             copilot: copilot::CopilotPane::default(),
             pinned_posts_expanded: false,
             details_people_expanded: false,
+            details_updates_expanded: false,
             channel_details_scroll: ScrollHandle::new(),
             scroller_watch: None,
             pin_previews: HashMap::new(),

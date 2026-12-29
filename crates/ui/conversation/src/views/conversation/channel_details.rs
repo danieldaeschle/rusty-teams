@@ -9,6 +9,7 @@ use gpui_kit::*;
 use store::MessageRecord;
 use teams_core::FileKind;
 
+use super::channel_about::SHOWN_FACES;
 use super::thread_pane::MIN_TIMELINE_WIDTH;
 use super::{ChannelPane, ConversationView};
 use crate::app_state::Selection;
@@ -120,7 +121,7 @@ pub(super) fn shown_pin_count(total: usize, expanded: bool) -> usize {
 }
 
 impl ConversationView {
-    fn details_channel_id(&self) -> Option<String> {
+    pub(super) fn details_channel_id(&self) -> Option<String> {
         match &self.current.as_ref()?.selection {
             Selection::Channel(channel_id) => Some(channel_id.clone()),
             Selection::Chat(_) => None,
@@ -202,11 +203,13 @@ impl ConversationView {
         self.channel_details_open = !self.channel_details_open;
         self.pinned_posts_expanded = false;
         self.details_people_expanded = false;
+        self.details_updates_expanded = false;
         if self.channel_details_open {
             self.close_thread_pane(None, cx);
             self.find_panel = None;
             self.find_subscription = None;
             self.refresh_shared_items(cx);
+            self.load_channel_about(cx);
         }
         cx.notify();
     }
@@ -253,7 +256,11 @@ impl ConversationView {
             .px(px(PANE_PADDING))
             .pb(px(PANE_PADDING))
             .gap(px(4.));
-        let people = if is_chat && !expanded {
+        let people = if expanded {
+            Vec::new()
+        } else if let Some(about) = state.channel_about(&channel_id).filter(|_| !is_chat) {
+            about.people.clone()
+        } else {
             state
                 .sidebar
                 .chats
@@ -261,12 +268,15 @@ impl ConversationView {
                 .find(|chat| chat.id == channel_id)
                 .map(|chat| member_rows(chat, directory.me.as_ref()))
                 .unwrap_or_default()
-        } else {
-            Vec::new()
         };
         let mut wanted_people: Vec<String> = Vec::new();
         if !people.is_empty() {
-            let shown_people = shown_people_count(people.len(), self.details_people_expanded);
+            let faces = !is_chat && !self.details_people_expanded;
+            let shown_people = if faces {
+                people.len().min(SHOWN_FACES)
+            } else {
+                shown_people_count(people.len(), self.details_people_expanded)
+            };
             // Status and photos of the listed people, asked for once the pane is drawn.
             wanted_people = people
                 .iter()
@@ -282,15 +292,23 @@ impl ConversationView {
                     tr("conversation.details.people"),
                     people.len()
                 )));
-            for (index, person) in people.iter().take(shown_people).enumerate() {
-                section = section.child(self.person_row(index, person, directory));
+            if faces {
+                section = section.child(self.channel_faces(&channel_id, &people, directory, cx));
+            } else {
+                for (index, person) in people.iter().take(shown_people).enumerate() {
+                    section = section.child(self.person_row(index, person, directory));
+                }
             }
-            if people.len() > shown_people {
+            if faces || people.len() > shown_people {
                 section = section.child(
                     Button::new("channel-details-see-all-people")
                         .ghost()
                         .label(tr("conversation.details.see_all"))
-                        .tooltip(tr("conversation.details.see_all_people"))
+                        .tooltip(tr(if is_chat {
+                            "conversation.details.see_all_people"
+                        } else {
+                            "conversation.details.see_all_channel_people"
+                        }))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.details_people_expanded = true;
                             cx.notify();
@@ -298,6 +316,10 @@ impl ConversationView {
                 );
             }
             body = body.child(section);
+        }
+        let about_channel = !is_chat && !expanded;
+        if about_channel {
+            body = body.children(self.channel_description_section(&channel_id, cx));
         }
         if !items.is_empty() {
             let mut section = v_flex()
@@ -323,6 +345,11 @@ impl ConversationView {
                 );
             }
             body = body.child(section);
+        }
+        if about_channel {
+            body = body
+                .child(self.channel_options_section(&channel_id, cx))
+                .children(self.channel_updates_section(&channel_id, cx));
         }
         let (shared_rows, more_shared) = shared_file_rows(&self.shared.items);
         if !expanded && !shared_rows.is_empty() {
@@ -623,7 +650,7 @@ fn shown_people_count(total: usize, expanded: bool) -> usize {
     }
 }
 
-fn section_title(text: String) -> Div {
+pub(super) fn section_title(text: String) -> Div {
     div()
         .py(px(8.))
         .text_size(theme::text_body())

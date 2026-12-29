@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: "عرض كل المنشورات المثبتة"
     see_all_shared: عرض جميع الملفات المشتركة
     see_all_people: عرض جميع الأشخاص في هذه المحادثة
+    see_all_channel_people: "عرض كل الأشخاص"
+    add_people: "إضافة أشخاص"
+    description: "الوصف"
+    add_description: "إضافة وصف"
+    edit_description: "تحرير الوصف"
+    options: "الخيارات"
+    updates: "التحديثات"
     back: رجوع
     pinned_post: منشور مثبّت
   thread_pane:

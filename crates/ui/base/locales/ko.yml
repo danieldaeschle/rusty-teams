@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: "고정된 모든 게시물 보기"
     see_all_shared: "공유된 파일 모두 보기"
     see_all_people: "이 채팅의 모든 사용자 보기"
+    see_all_channel_people: "모든 사람 보기"
+    add_people: "구성원 추가"
+    description: "설명"
+    add_description: "설명 추가"
+    edit_description: "설명 편집"
+    options: "옵션"
+    updates: "업데이트"
     back: "뒤로"
     pinned_post: "고정된 게시물"
   thread_pane:

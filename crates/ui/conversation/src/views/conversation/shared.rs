@@ -834,6 +834,7 @@ impl ConversationView {
         };
         if self.channel_details_open {
             self.refresh_shared_items(cx);
+            self.load_channel_about(cx);
         }
         self.reload_channel_tabs(cx);
     }

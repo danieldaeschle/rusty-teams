@@ -15,6 +15,7 @@ pub mod card_actions;
 pub mod card_inputs;
 pub mod card_refresh;
 pub mod card_state;
+pub mod channel_about;
 pub mod channel_files;
 pub mod channel_menu;
 pub mod chat_actions;

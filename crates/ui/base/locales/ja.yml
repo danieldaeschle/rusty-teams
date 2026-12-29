@@ -1912,6 +1912,13 @@ conversation:
     see_all_pinned: "ピン留めされたすべての投稿を表示"
     see_all_shared: 共有ファイルをすべて表示
     see_all_people: このチャットの全員を表示
+    see_all_channel_people: "すべてのユーザーを表示"
+    add_people: "メンバーの追加"
+    description: "説明"
+    add_description: "説明の追加"
+    edit_description: "説明の編集"
+    options: "オプション"
+    updates: "更新"
     back: 戻る
     pinned_post: ピン留めした投稿
   header:

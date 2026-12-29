@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: Переглянути всі закріплені дописи
     see_all_shared: Переглянути всі спільні файли
     see_all_people: Переглянути всіх у цьому чаті
+    see_all_channel_people: "Переглянути всіх користувачів"
+    add_people: "Додати користувачів"
+    description: "Опис"
+    add_description: "Додати опис"
+    edit_description: "Редагувати опис"
+    options: "Параметри"
+    updates: "Оновлення"
     back: Назад
     pinned_post: Закріплений допис
   thread_pane:

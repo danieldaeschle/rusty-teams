@@ -413,6 +413,7 @@ pub struct AppState {
     pub shows_documents: bool,
     pub document: Option<crate::documents::OpenDocument>,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
+    pub(crate) channel_about: Option<crate::channel_about::ChannelAbout>,
     pub join_teams: Option<crate::join_teams::JoinTeams>,
     /// `None` when the organization does not let the user create teams, or did not tell yet.
     pub team_creation: Option<teams_core::TeamCreation>,
@@ -963,6 +964,7 @@ impl AppState {
             shows_documents: false,
             document: None,
             manage_team: None,
+            channel_about: None,
             join_teams: None,
             team_creation: None,
             team_creation_known: false,

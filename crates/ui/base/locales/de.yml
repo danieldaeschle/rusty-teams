@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: Alle angehefteten Beiträge anzeigen
     see_all_shared: Alle geteilten Dateien anzeigen
     see_all_people: Alle Personen in diesem Chat anzeigen
+    see_all_channel_people: "Alle Personen anzeigen"
+    add_people: "Personen hinzufügen"
+    description: "Beschreibung"
+    add_description: "Beschreibung hinzufügen"
+    edit_description: "Beschreibung bearbeiten"
+    options: "Optionen"
+    updates: "Aktualisierungen"
     back: Zurück
     pinned_post: Angehefteter Beitrag
   thread_pane:

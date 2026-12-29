@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: "Εμφάνιση όλων των καρφιτσωμένων δημοσιεύσεων"
     see_all_shared: Προβολή όλων των κοινόχρηστων αρχείων
     see_all_people: Προβολή όλων των ατόμων στη συνομιλία
+    see_all_channel_people: "Εμφάνιση όλων των ατόμων"
+    add_people: "Προσθήκη ατόμων"
+    description: "Περιγραφή"
+    add_description: "Προσθήκη περιγραφής"
+    edit_description: "Επεξεργασία περιγραφής"
+    options: "Επιλογές"
+    updates: "Ενημερώσεις"
     back: Πίσω
     pinned_post: Καρφιτσωμένη δημοσίευση
   thread_pane:

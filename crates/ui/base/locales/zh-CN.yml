@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: "查看所有已固定的项目"
     see_all_shared: 查看所有共享文件
     see_all_people: 查看此聊天中的所有人
+    see_all_channel_people: "查看所有人"
+    add_people: "添加人员"
+    description: "描述"
+    add_description: "添加说明"
+    edit_description: "编辑说明"
+    options: "选项"
+    updates: "更新"
     back: 返回
     pinned_post: 已固定的帖子
   thread_pane:

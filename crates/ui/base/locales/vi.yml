@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: "Xem tất cả bài đăng đã ghim"
     see_all_shared: "Xem tất cả tệp đã chia sẻ"
     see_all_people: "Xem mọi người trong cuộc trò chuyện này"
+    see_all_channel_people: "Xem tất cả mọi người"
+    add_people: "Thêm người"
+    description: "Mô tả"
+    add_description: "Thêm mô tả"
+    edit_description: "Chỉnh sửa mô tả"
+    options: "Tùy chọn"
+    updates: "Cập nhật"
     back: "Quay lại"
     pinned_post: "Bài đăng đã ghim"
   thread_pane:

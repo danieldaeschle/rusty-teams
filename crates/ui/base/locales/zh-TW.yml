@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: "查看所有已釘選的文章"
     see_all_shared: 查看所有共用檔案
     see_all_people: 查看此聊天中的所有成員
+    see_all_channel_people: "查看所有人員"
+    add_people: "新增人員"
+    description: "描述"
+    add_description: "新增描述"
+    edit_description: "編輯描述"
+    options: "選項"
+    updates: "最新資訊"
     back: 返回
     pinned_post: 已釘選貼文
   thread_pane:

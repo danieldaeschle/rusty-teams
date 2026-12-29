@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: Zobacz wszystkie przypięte wpisy
     see_all_shared: Zobacz wszystkie udostępnione pliki
     see_all_people: Zobacz wszystkich na tym czacie
+    see_all_channel_people: "Zobacz wszystkie kontakty"
+    add_people: "Dodaj osoby"
+    description: "Opis"
+    add_description: "Dodaj opis"
+    edit_description: "Edytuj opis"
+    options: "Opcje"
+    updates: "Aktualizacje"
     back: Wstecz
     pinned_post: Przypięty wpis
   thread_pane:

@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: "Afficher toutes les publications épinglées"
     see_all_shared: Voir tous les fichiers partagés
     see_all_people: Voir tout le monde dans cette conversation
+    see_all_channel_people: "Afficher tous les contacts"
+    add_people: "Ajouter des personnes"
+    description: "Description"
+    add_description: "Ajouter une description"
+    edit_description: "Modifier la description"
+    options: "Options"
+    updates: "Mises à jour"
     back: Retour
     pinned_post: Message épinglé
   thread_pane:

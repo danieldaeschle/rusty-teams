@@ -3928,6 +3928,15 @@ pub fn join_candidates() -> Vec<teams_core::JoinCandidate> {
     .collect()
 }
 
+pub fn channel_description(channel_id: &str) -> String {
+    match channel_id {
+        "demo-channel-1-1" => {
+            "News for everyone who works on the product: releases, plans and dates.".to_owned()
+        }
+        _ => String::new(),
+    }
+}
+
 pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
     std::iter::once((DEMO_USER_ID, DEMO_USER_NAME, DEMO_USER_EMAIL))
         .chain(

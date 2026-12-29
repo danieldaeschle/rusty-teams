@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: Zobraziť všetky pripnuté príspevky
     see_all_shared: Zobraziť všetky zdieľané súbory
     see_all_people: Zobraziť všetkých v tomto chate
+    see_all_channel_people: "Zobraziť všetkých ľudí"
+    add_people: "Pridať ľudí"
+    description: "Popis"
+    add_description: "Pridať popis"
+    edit_description: "Upraviť popis"
+    options: "Možnosti"
+    updates: "Aktualizácie"
     back: Späť
     pinned_post: Pripnutý príspevok
   thread_pane:

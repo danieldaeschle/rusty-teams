@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: See all pinned posts
     see_all_shared: See all shared files
     see_all_people: See everyone in this chat
+    see_all_channel_people: "See all people"
+    add_people: "Add people"
+    description: "Description"
+    add_description: "Add description"
+    edit_description: "Edit description"
+    options: "Options"
+    updates: "Updates"
     back: Back
     pinned_post: Pinned post
   thread_pane:

@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: "Ver todas as postagens fixadas"
     see_all_shared: "Ver todos os arquivos compartilhados"
     see_all_people: "Ver todas as pessoas neste chat"
+    see_all_channel_people: "Ver todas as pessoas"
+    add_people: "Adicionar pessoas"
+    description: "Descrição"
+    add_description: "Adicionar descrição"
+    edit_description: "Editar descrição"
+    options: "Opções"
+    updates: "Atualizações"
     back: "Voltar"
     pinned_post: "Postagem fixada"
   thread_pane:

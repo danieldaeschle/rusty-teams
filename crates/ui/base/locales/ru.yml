@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: Показать все закрепленные публикации
     see_all_shared: Показать все общие файлы
     see_all_people: Показать всех участников этого чата
+    see_all_channel_people: "Просмотреть всех людей"
+    add_people: "Добавить людей"
+    description: "Описание"
+    add_description: "Добавить описание"
+    edit_description: "Изменить описание"
+    options: "Параметры"
+    updates: "Обновления"
     back: Назад
     pinned_post: Закрепленная публикация
   thread_pane:

@@ -2182,6 +2182,13 @@ conversation:
     see_all_pinned: "Sabitlenmiş tüm gönderileri görüntüle"
     see_all_shared: Tüm paylaşılan dosyaları gör
     see_all_people: Bu sohbetteki herkesi gör
+    see_all_channel_people: "Tüm kişileri görüntüle"
+    add_people: "Kişi ekle"
+    description: "Açıklama"
+    add_description: "Açıklama ekle"
+    edit_description: "Açıklamayı düzenle"
+    options: "Seçenekler"
+    updates: "Güncelleştirmeler"
     back: Geri
     pinned_post: Sabitlenmiş gönderi
   thread_pane:

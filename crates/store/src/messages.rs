@@ -694,6 +694,24 @@ impl Store {
         Ok(found)
     }
 
+    /// Newest first: the lines about people, names and pins. Calls are not among them.
+    pub fn system_messages(
+        &self,
+        conversation_id: &str,
+        limit: usize,
+    ) -> Result<Vec<MessageRecord>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages
+             WHERE conversation_id = ?1 AND deleted = 0 AND call_event_json IS NOT NULL
+               AND json_valid(call_event_json)
+               AND json_extract(call_event_json, '$.roster.change') IS NOT NULL
+             ORDER BY created_at DESC, message_id DESC LIMIT ?2"
+        ))?;
+        let rows = statement.query_map(params![conversation_id, limit as i64], message_from_row)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+    }
+
     /// Newest first: (message_id, reactions_json) of the sender's undeleted messages.
     pub fn reaction_state_of_sender(
         &self,

@@ -42,8 +42,8 @@ pub(crate) use app_composer::views::{
     skin_tone_choices,
 };
 pub(crate) use app_people::views::{
-    add_people_dialog, channel_menu, chat_menu, chat_target, new_chat, new_meeting_dialog,
-    profile_card, switcher,
+    add_people_dialog, channel_admin_dialogs, channel_menu, chat_menu, chat_target, new_chat,
+    new_meeting_dialog, profile_card, switcher,
 };
 pub(crate) use app_ui_kit::{
     channel_tabs, file_badge, image_memory, reaction_proposal_pill, scroll_edge, widgets,
