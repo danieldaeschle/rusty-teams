@@ -2889,6 +2889,7 @@ attachments:
   sent_as_file: "%{size}, wysłano jako plik"
   share_failed: "Udostępnianie nie powiodło się."
   too_large: "%{name} jest większy niż %{size} MB."
+  personal_upload_unsupported: "Jeszcze niedostępne dla osobistych kont Teams Free."
   upload_failed: "Przekazywanie nie powiodło się."
   uploading: "Przekazywanie %{percent} %"
 card:

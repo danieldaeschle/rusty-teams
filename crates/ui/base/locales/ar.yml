@@ -2889,6 +2889,7 @@ attachments:
   sent_as_file: "%{size}، تم الإرسال كملف"
   share_failed: "فشلت المشاركة."
   too_large: "%{name} أكبر من %{size} ميغابايت."
+  personal_upload_unsupported: "غير متاح لحسابات Teams Free الشخصية بعد."
   upload_failed: "فشل الرفع."
   uploading: "جارٍ الرفع %{percent} %"
 card:
