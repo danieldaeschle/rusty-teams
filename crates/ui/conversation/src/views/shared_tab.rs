@@ -1591,7 +1591,7 @@ mod tests {
     fn library_more_actions_rename_is_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(
             cx,
-            "down down down down down enter",
+            "down down down down down down enter",
             SharedCommand::Rename(0, 42),
             false,
         );
@@ -1601,7 +1601,7 @@ mod tests {
     fn library_more_actions_folder_color_is_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(
             cx,
-            "down down down down down down left down enter",
+            "down down down down down down down left down enter",
             SharedCommand::FolderColor(0, 42, 1),
             false,
         );
@@ -1611,7 +1611,7 @@ mod tests {
     fn library_more_actions_delete_is_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(
             cx,
-            "down down down down down down down enter",
+            "down down down down down down down down enter",
             SharedCommand::Delete(0, 42),
             false,
         );
@@ -1621,13 +1621,13 @@ mod tests {
     fn library_more_actions_copy_and_move_are_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(
             cx,
-            "down down down enter",
+            "down down down down enter",
             SharedCommand::Copy(0, 42),
             false,
         );
         keyboard_menu_command(
             cx,
-            "down down down down enter",
+            "down down down down down enter",
             SharedCommand::Move(0, 42),
             false,
         );
