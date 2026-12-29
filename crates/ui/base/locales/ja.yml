@@ -2563,6 +2563,7 @@ channel_dialog:
   layout_private: "これはプライベート チャネルです。Rusty Teams では標準チャネルのみレイアウトを変更できます。"
   layout_read_only: "読み取り専用では変更できません。"
   layout_offline: "レイアウトを変更するには Teams に再接続してください。"
+  layout_saving: "チャネルのレイアウトを保存中…"
   layout_loading: "Teams でチャネルのレイアウトを確認しています…"
   layout_unavailable: "チーム、標準チャネルの種類、または編集権限を確認できませんでした。Teams でチャネルを確認し、もう一度お試しください。"
   layout_shared: "チャネルの全員のレイアウトが変わります。"

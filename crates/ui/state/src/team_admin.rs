@@ -176,6 +176,37 @@ impl AppState {
             .map(|(_, value)| value)
     }
 
+    // A layout confirmation changes no memberships, unread counts or directory entries.
+    // Read the current row so an older queued event cannot undo a newer sync.
+    pub(crate) fn apply_channel_layout(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Ok(Some((_, threaded))) = self.store.editable_channel_layout(id) else {
+            self.reload_sidebar_after_sync(cx);
+            return;
+        };
+        let Some(team) = self
+            .sidebar
+            .teams
+            .iter_mut()
+            .find(|team| team.channels.iter().any(|channel| channel.id == id))
+        else {
+            self.reload_sidebar_after_sync(cx);
+            return;
+        };
+        // Invalidate any full sidebar snapshot started before this confirmation.
+        self.sidebar_load.local_change();
+        let ids = &mut team.threaded_channel_ids;
+        if threaded == ids.iter().any(|channel| channel == id) {
+            return;
+        }
+        if threaded {
+            ids.push(id.to_owned());
+        } else {
+            ids.retain(|channel| channel != id);
+        }
+        cx.emit(crate::app_state::AppEvent::Sidebar);
+        cx.notify();
+    }
+
     pub fn set_channel_layout(&mut self, id: &str, threaded: bool, cx: &mut Context<Self>) {
         let failure = app_base::ui_locale::tr("channel_dialog.layout_failed");
         if self.editable_channel_layout(id).is_none() {
@@ -185,13 +216,29 @@ impl AppState {
         match self.chat_action_engine(cx) {
             Some(Some(engine)) => {
                 let id = id.to_owned();
-                self.run_channel_action(
-                    failure,
-                    async move { engine.set_channel_layout(&id, threaded).await },
-                    |_, _| {},
-                    None,
-                    cx,
-                );
+                let saving = app_base::ui_locale::tr("channel_dialog.layout_saving");
+                if !self.saving_channel_layouts.insert(id.clone()) {
+                    return;
+                }
+                self.raise_notice(saving, None, cx);
+                let notice = self.notice_count;
+                let target = id.clone();
+                let result = crate::runtime::spawn(async move {
+                    engine.set_channel_layout(&target, threaded).await
+                });
+                cx.spawn(async move |this, cx| {
+                    let saved = matches!(result.await, Ok(Ok(())));
+                    let _ = this.update(cx, |state, cx| {
+                        state.saving_channel_layouts.remove(&id);
+                        if state.notice.as_ref().is_some_and(|n| n.id == notice) {
+                            state.dismiss_notice(cx);
+                        }
+                        if !saved {
+                            state.raise_notice(failure, None, cx);
+                        }
+                    });
+                })
+                .detach();
             }
             Some(None) => {
                 if let Ok(Some((team, _))) = self.store.editable_channel_layout(id)
@@ -200,7 +247,7 @@ impl AppState {
                         .save_confirmed_channel_layout(&team, id, threaded)
                         .unwrap_or(false)
                 {
-                    self.reload_sidebar(cx);
+                    self.apply_channel_layout(id, cx);
                 } else {
                     self.raise_notice(failure, None, cx);
                 }

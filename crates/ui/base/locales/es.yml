@@ -1112,6 +1112,7 @@ channel_dialog:
   layout_private: "Este canal es privado. Rusty Teams solo permite cambiar el diseño de canales estándar."
   layout_read_only: "El diseño está bloqueado en modo de solo lectura."
   layout_offline: "Vuelve a conectarte a Teams para cambiar el diseño."
+  layout_saving: "Guardando el diseño del canal…"
   layout_loading: "Comprobando el diseño del canal en Teams…"
   layout_unavailable: "No se pudo verificar el equipo, el tipo de canal estándar o los permisos de edición. Revisa el canal en Teams y vuelve a intentarlo."
   layout_shared: "El diseño cambiará para todos los miembros del canal."

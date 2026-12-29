@@ -1360,10 +1360,20 @@ async fn channel_layout_requires_rights_and_confirmation() {
             }
         }
         assert!(source.calls.lock().unwrap().is_empty());
+        let mut events = engine.subscribe();
         assert_eq!(
             engine.set_channel_layout(SECRET, true).await.is_ok(),
             confirmed
         );
+        if confirmed {
+            assert_eq!(
+                events.try_recv().unwrap(),
+                CoreEvent::ChannelLayoutChanged {
+                    channel_id: SECRET.to_owned()
+                }
+            );
+        }
+        assert!(events.try_recv().is_err());
         assert!(
             !store
                 .save_confirmed_channel_layout("other", SECRET, !confirmed)

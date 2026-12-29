@@ -130,7 +130,9 @@ impl<R: Remote> SyncEngine<R> {
         {
             return Err(Error::Unsupported("channel changed during layout save"));
         }
-        let _ = self.events.send(CoreEvent::SidebarChanged);
+        let _ = self.events.send(CoreEvent::ChannelLayoutChanged {
+            channel_id: channel_id.to_owned(),
+        });
         Ok(())
     }
 

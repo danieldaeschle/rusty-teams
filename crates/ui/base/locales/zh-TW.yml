@@ -2923,6 +2923,7 @@ channel_dialog:
   layout_private: "這是私人頻道。Rusty Teams 僅支援變更標準頻道的版面配置。"
   layout_read_only: "唯讀模式下無法變更版面配置。"
   layout_offline: "請重新連線至 Teams 以變更版面配置。"
+  layout_saving: "正在儲存頻道版面配置…"
   layout_loading: "正在透過 Teams 檢查頻道版面配置…"
   layout_unavailable: "無法驗證團隊、標準頻道類型或編輯權限。請在 Teams 中檢查頻道後再試一次。"
   layout_shared: "這會變更頻道中所有人的版面配置。"

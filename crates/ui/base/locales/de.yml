@@ -2923,6 +2923,7 @@ channel_dialog:
   layout_private: "Dies ist ein privater Kanal. In Rusty Teams lässt sich das Layout nur für Standardkanäle ändern."
   layout_read_only: "Im Lesemodus ist das Layout gesperrt."
   layout_offline: "Verbinde dich erneut mit Teams, um das Layout zu ändern."
+  layout_saving: "Kanallayout wird gespeichert…"
   layout_loading: "Kanallayout wird in Teams geprüft…"
   layout_unavailable: "Team, Standardkanaltyp oder Bearbeitungsrechte konnten nicht bestätigt werden. Prüfe den Kanal in Teams und versuche es erneut."
   layout_shared: "Dies ändert das Layout für alle im Kanal."

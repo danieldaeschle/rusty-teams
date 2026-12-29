@@ -353,13 +353,20 @@ impl FolderSource for ChatsvcFolderSource {
         threaded: bool,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            let start = std::time::Instant::now();
             self.team_admin
                 .set_channel_layout(channel, threaded)
                 .await?;
+            let written = std::time::Instant::now();
             let saved = self
                 .pins
                 .confirmed_channel_layout(channel.team_thread_id, channel.channel_id)
                 .await?;
+            log::debug!(
+                "channel layout: write {:?}, confirmation {:?}",
+                written.duration_since(start),
+                written.elapsed()
+            );
             if saved != Some(threaded) {
                 return Err(Error::Unsupported(
                     "Teams did not confirm the requested layout",

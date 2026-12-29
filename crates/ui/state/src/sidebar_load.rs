@@ -153,6 +153,54 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn confirmed_channel_layout_updates_without_a_full_sidebar_load(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let id = "demo-channel-1-2";
+        let (team, initial) = store.editable_channel_layout(id).unwrap().unwrap();
+        let app = cx.update(|cx| {
+            cx.new(|_| {
+                AppState::new(
+                    store.clone(),
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                )
+            })
+        });
+        for value in [!initial, !initial, initial] {
+            assert!(
+                store
+                    .save_confirmed_channel_layout(&team, id, value)
+                    .unwrap()
+            );
+            cx.update(|cx| {
+                app.update(cx, |state, cx| {
+                    state.apply(
+                        BackendEvent::Core(CoreEvent::ChannelLayoutChanged {
+                            channel_id: id.to_owned(),
+                        }),
+                        cx,
+                    );
+                    assert!(!state.sidebar_load.running);
+                    assert_eq!(
+                        state
+                            .sidebar
+                            .teams
+                            .iter()
+                            .flat_map(|t| &t.threaded_channel_ids)
+                            .filter(|s| s.as_str() == id)
+                            .count(),
+                        usize::from(value)
+                    );
+                })
+            });
+        }
+    }
+
+    #[gpui_kit::test]
     fn a_synced_sidebar_loads_in_the_background_and_bursts_load_once_more(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
