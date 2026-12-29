@@ -431,15 +431,13 @@ fn is_on_premises(settings: &Value) -> bool {
     let value = &settings["userPropertiesSettings"]["value"];
     let autodiscover = &value["autodiscoverSettings"];
     let online = |provider: &str| autodiscover[provider]["serverLocation"] == "Exchange Online";
-    let timed_out = |provider: &str| {
-        autodiscover[provider]["mailboxDiscoverabilityError"]["errorCode"] == "TaskTimedOut"
-    };
-    let lookup_timed_out = if value["isOnCloud"] == true {
-        timed_out("rest") || timed_out("substrate")
-    } else {
-        timed_out("ews")
-    };
-    !(autodiscover.is_null() || online("ews") || online("rest") || lookup_timed_out)
+    let timed_out =
+        autodiscover["ews"]["mailboxDiscoverabilityError"]["errorCode"] == "TaskTimedOut";
+    !(value["isOnCloud"] == true
+        || autodiscover.is_null()
+        || online("ews")
+        || online("rest")
+        || timed_out)
 }
 
 static ROUTE_CHOICES: LazyLock<Mutex<HashMap<Option<String>, Arc<OnceCell<AtomicBool>>>>> =
@@ -1544,7 +1542,7 @@ mod tests {
             ),
             (
                 "ews in Exchange Online",
-                answer(true, json!({"ews": at("Exchange Online"), "rest": at("")})),
+                answer(false, json!({"ews": at("Exchange Online"), "rest": at("")})),
                 false,
             ),
             (
@@ -1553,19 +1551,26 @@ mod tests {
                 false,
             ),
             (
-                "on cloud, rest timed out",
-                answer(true, json!({"rest": timed_out()})),
-                false,
-            ),
-            (
-                "on cloud, substrate timed out",
-                answer(true, json!({"substrate": timed_out()})),
-                false,
-            ),
-            (
                 "not on cloud, ews timed out",
                 answer(false, json!({"ews": timed_out()})),
                 false,
+            ),
+            (
+                "on cloud, empty server locations",
+                answer(true, json!({"ews": at(""), "rest": at("")})),
+                false,
+            ),
+            (
+                "isOnCloud missing, discovery failed without a timeout",
+                json!({"userPropertiesSettings": {"value": {"autodiscoverSettings": {
+                    "ews": {"mailboxStatus": "Discoverable", "serverLocation": ""},
+                    "rest": {
+                        "mailboxStatus": "Unknown",
+                        "serverLocation": "",
+                        "mailboxDiscoverabilityError": {"errorCode": "CalendarEventsFetchFailed"},
+                    },
+                }}}}),
+                true,
             ),
             (
                 "empty server locations",
@@ -1574,7 +1579,7 @@ mod tests {
             ),
             (
                 "another server location",
-                answer(true, json!({"rest": at("Somewhere Else")})),
+                answer(false, json!({"rest": at("Somewhere Else")})),
                 true,
             ),
             ("no providers", answer(false, json!({})), true),
@@ -1584,11 +1589,6 @@ mod tests {
                     false,
                     json!({"ews": at(""), "rest": timed_out(), "substrate": timed_out()}),
                 ),
-                true,
-            ),
-            (
-                "on cloud, only ews timed out",
-                answer(true, json!({"ews": timed_out(), "rest": at("")})),
                 true,
             ),
             (
@@ -1604,7 +1604,7 @@ mod tests {
             ),
             (
                 "only substrate in Exchange Online",
-                answer(true, json!({"substrate": at("Exchange Online")})),
+                answer(false, json!({"substrate": at("Exchange Online")})),
                 true,
             ),
             (
