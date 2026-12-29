@@ -318,6 +318,14 @@ impl Store {
         Ok(())
     }
 
+    pub fn rename_team(&self, team_id: &str, name: &str) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE teams SET name = ?2 WHERE id = ?1",
+            params![team_id, name],
+        )?;
+        Ok(())
+    }
+
     pub fn remove_channel(&self, channel_id: &str) -> Result<()> {
         self.lock()?
             .execute("DELETE FROM channels WHERE id = ?1", [channel_id])?;

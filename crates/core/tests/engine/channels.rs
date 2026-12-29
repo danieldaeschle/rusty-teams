@@ -846,6 +846,35 @@ async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description()
     );
 }
 #[tokio::test]
+async fn an_owner_renames_and_deletes_a_team_while_graph_still_has_the_old_state() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_sidebar_full().await.unwrap();
+    let names = || -> Vec<String> {
+        let teams = engine.store().sidebar().unwrap().teams;
+        teams.into_iter().map(|team| team.team.name).collect()
+    };
+    let rename = chatsvc::TeamChange::Edit {
+        name: Some("Crew".into()),
+        description: None,
+        check_name: false,
+    };
+    engine.change_team("team-1", rename).await.unwrap();
+    assert_eq!(names(), ["Crew"]);
+
+    let delete = chatsvc::TeamChange::Delete;
+    engine.change_team("team-1", delete).await.unwrap();
+    assert_eq!(
+        source.calls.lock().unwrap().last().unwrap(),
+        &format!("change {CHANNEL} team-1 Delete")
+    );
+    engine.refresh_sidebar_full().await.unwrap();
+    assert!(names().is_empty());
+}
+#[tokio::test]
 async fn a_left_team_stays_gone_while_graph_still_lists_it() {
     let fake = Arc::new(Fake::default());
     *fake.teams.lock().unwrap() =

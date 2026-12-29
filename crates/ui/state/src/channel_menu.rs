@@ -34,6 +34,10 @@ pub enum TeamMenuItem {
     ManageTags,
     CopyLink,
     Leave,
+    Edit,
+    Archive,
+    Restore,
+    Delete,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +80,10 @@ impl TeamMenuItem {
             TeamMenuItem::ManageTags => app_base::ui_locale::tr("state.channel.manage_tags"),
             TeamMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
             TeamMenuItem::Leave => app_base::ui_locale::tr("state.channel.leave_team"),
+            TeamMenuItem::Edit => app_base::ui_locale::tr("state.channel.edit_team"),
+            TeamMenuItem::Archive => app_base::ui_locale::tr("state.channel.archive_team"),
+            TeamMenuItem::Restore => app_base::ui_locale::tr("state.channel.restore_team"),
+            TeamMenuItem::Delete => app_base::ui_locale::tr("state.channel.delete_team"),
         }
     }
 }
@@ -169,6 +177,16 @@ pub struct TeamMenuState {
     pub can_leave: bool,
     /// The organization turned tags off.
     pub tags_off: bool,
+    pub owner: OwnerMenu,
+}
+
+/// What the menu of a team offers to its owners only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OwnerMenu {
+    #[default]
+    None,
+    Active,
+    Archived,
 }
 
 pub fn team_menu_entries(state: TeamMenuState) -> Vec<MenuEntry<TeamMenuItem>> {
@@ -191,6 +209,21 @@ pub fn team_menu_entries(state: TeamMenuState) -> Vec<MenuEntry<TeamMenuItem>> {
     entries.push(MenuEntry::Item(TeamMenuItem::CopyLink));
     if state.can_leave {
         entries.push(MenuEntry::Item(TeamMenuItem::Leave));
+    }
+    if state.owner != OwnerMenu::None {
+        entries.push(MenuEntry::Separator);
+    }
+    match state.owner {
+        OwnerMenu::None => {}
+        OwnerMenu::Active => entries.extend([
+            MenuEntry::Item(TeamMenuItem::Edit),
+            MenuEntry::Item(TeamMenuItem::Archive),
+            MenuEntry::Item(TeamMenuItem::Delete),
+        ]),
+        OwnerMenu::Archived => entries.extend([
+            MenuEntry::Item(TeamMenuItem::Restore),
+            MenuEntry::Item(TeamMenuItem::Delete),
+        ]),
     }
     entries
 }
@@ -550,7 +583,7 @@ mod tests {
     use crate::team_admin::ChannelAdmin;
 
     use super::{
-        ChannelMenuItem, ChannelMenuState, MenuEntry, TeamMenuItem, TeamMenuState,
+        ChannelMenuItem, ChannelMenuState, MenuEntry, OwnerMenu, TeamMenuItem, TeamMenuState,
         channel_menu_entries, channel_visibility_failure, pin_failure, post_pin_dialog,
         post_pin_failure, post_pin_notice, team_menu_entries, team_visibility_failure,
     };
@@ -767,6 +800,26 @@ mod tests {
                 "Copy link",
                 "Leave team"
             ]
+        );
+    }
+
+    #[test]
+    fn only_owners_edit_archive_and_delete_a_team() {
+        let of = |owner| {
+            let state = TeamMenuState {
+                owner,
+                ..TeamMenuState::default()
+            };
+            labels(&team_menu_entries(state), TeamMenuItem::label).split_off(5)
+        };
+        assert!(of(OwnerMenu::None).is_empty());
+        assert_eq!(
+            of(OwnerMenu::Active),
+            ["-", "Edit team", "Archive team", "Delete team"]
+        );
+        assert_eq!(
+            of(OwnerMenu::Archived),
+            ["-", "Restore team", "Delete team"]
         );
     }
 
