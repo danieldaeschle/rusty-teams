@@ -36,7 +36,6 @@ impl ChannelFilter {
                     .cloned()
                     .collect();
                 (!channels.is_empty()).then(|| SidebarTeam {
-                    access: team.access.clone(),
                     channels,
                     hidden: false,
                     hidden_channel_ids: Vec::new(),

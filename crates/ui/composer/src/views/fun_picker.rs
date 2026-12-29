@@ -1105,8 +1105,8 @@ impl Render for FunPicker {
 #[cfg(test)]
 mod tests {
     use super::{
-        EmojiRow, STICKER_COLUMNS, StickerChip, Tab, emoji_rows, masonry, matching_custom,
-        sticker_rows,
+        EmojiRow, RECENT_LABEL, RECENT_TAB, STICKER_COLUMNS, StickerChip, Tab, emoji, emoji_rows,
+        masonry, matching_custom, sections, sticker_rows,
     };
 
     #[test]

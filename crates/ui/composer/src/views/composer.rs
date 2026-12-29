@@ -56,9 +56,9 @@ mod toolbar;
 mod upload;
 pub mod voice;
 use history::step_kind;
+use mentions::Copied;
 #[cfg(any(test, feature = "test-support"))]
 pub use mentions::active_mention;
-use mentions::{Copied, CopiedMention};
 use upload::{image_id, image_token};
 
 use super::attachment_tray::{AttachmentTray, LoadedFile, UploadResult};

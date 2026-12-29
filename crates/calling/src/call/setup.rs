@@ -912,11 +912,15 @@ pub(super) async fn prepare(
     // The app knows how the call starts from `watch_urgent`. Told again here, it would count as a
     // mute by someone else.
     if prepared {
-        setup_step(
+        let entered = setup_step(
             control,
             signaling.enter_prepared(&conversation, &participant, initial.endpoint_is_muted),
         )
-        .await?;
+        .await;
+        if matches!(entered, Err(Error::Signaling(_))) {
+            live.entry_refused = Some((start_camera, options.camera.clone()));
+        }
+        entered?;
     } else {
         match setup_step(
             control,
