@@ -1851,6 +1851,10 @@ sidebar:
   not_sent: Не надіслано
   see_more: "Показати більше (%{count})"
   see_less: Показати менше
+  row_unread: "Непрочитано"
+  row_muted: "Без звуку"
+  expanded: "Розгорнуто"
+  collapsed: "Згорнуто"
   new_section: Новий розділ
   rename_section: Перейменувати розділ
   move_up: Перемістити вгору

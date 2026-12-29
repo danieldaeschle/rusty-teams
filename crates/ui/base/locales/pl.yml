@@ -1851,6 +1851,10 @@ sidebar:
   not_sent: Nie wysłano
   see_more: "Pokaż więcej (%{count})"
   see_less: Pokaż mniej
+  row_unread: "Nieprzeczytane"
+  row_muted: "Wyciszone"
+  expanded: "Rozwinięte"
+  collapsed: "Zwinięte"
   new_section: Nowa sekcja
   rename_section: Zmień nazwę sekcji
   move_up: Przenieś w górę

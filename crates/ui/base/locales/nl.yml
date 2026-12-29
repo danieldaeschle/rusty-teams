@@ -906,6 +906,10 @@ sidebar:
   not_sent: Niet verzonden
   see_more: "Meer weergeven (%{count})"
   see_less: Minder weergeven
+  row_unread: "Ongelezen"
+  row_muted: "Gedempt"
+  expanded: "Uitgevouwen"
+  collapsed: "Samengevouwen"
   new_section: Nieuwe sectie
   rename_section: Sectie hernoemen
   move_up: Omhoog verplaatsen

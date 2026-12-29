@@ -1851,6 +1851,10 @@ sidebar:
   not_sent: Gönderilmedi
   see_more: Daha fazlasını gör (%{count})
   see_less: "Daha az göster"
+  row_unread: "Okunmadı"
+  row_muted: "Sessize alındı"
+  expanded: "Genişletilmiş"
+  collapsed: "Daraltılmış"
   new_section: Yeni bölüm
   rename_section: Bölümü yeniden adlandır
   move_up: Yukarı taşı

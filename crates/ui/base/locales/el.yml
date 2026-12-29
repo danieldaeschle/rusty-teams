@@ -1851,6 +1851,10 @@ sidebar:
   not_sent: Δεν στάλθηκε
   see_more: "Εμφάνιση περισσότερων (%{count})"
   see_less: Εμφάνιση λιγότερων
+  row_unread: "Μη αναγνωσμένο"
+  row_muted: "Σε σίγαση"
+  expanded: "Ανεπτυγμένο"
+  collapsed: "Συμπτυγμένο"
   new_section: Νέα ενότητα
   rename_section: Μετονομασία ενότητας
   move_up: "Μετακίνηση προς τα επάνω"
