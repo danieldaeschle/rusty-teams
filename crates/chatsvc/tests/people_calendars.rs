@@ -23,7 +23,7 @@ impl MailboxTab {
         let (status, body) = if url.contains("action=GetCalendarFoldersV2&") {
             self.list.clone()
         } else if url.contains("action=GetUserConfiguration&") {
-            (200, json!({}))
+            (self.list.0, json!({}))
         } else {
             self.checks.lock().unwrap().push(url.to_owned());
             let Some(answer) = self.calendar_view.clone() else {
@@ -70,18 +70,14 @@ async fn read(mailbox: &MailboxTab) -> Result<PeopleList> {
     read_people_calendars(&session).await
 }
 
-fn mailbox_refusal() -> Option<(u16, Value)> {
-    Some((
-        401,
-        json!({"message": "Failed to execute Office365 backend request GetCalendarViewRequest_User. Response Status Code: Unauthorized"}),
-    ))
-}
-
 #[tokio::test]
 async fn an_on_premises_mailbox_has_no_peoples_calendars_and_no_error() {
     let mailbox = MailboxTab {
         list: (500, Value::Null),
-        calendar_view: mailbox_refusal(),
+        calendar_view: Some((
+            401,
+            json!({"message": "Failed to execute Office365 backend request GetCalendarViewRequest_User. Response Status Code: Unauthorized"}),
+        )),
         ..MailboxTab::default()
     };
 
@@ -143,7 +139,6 @@ async fn a_loaded_list_shows_its_people_without_asking_the_calendar() {
             200,
             json!({"CalendarGroups": [{"GroupType": 2, "Calendars": [person]}]}),
         ),
-        calendar_view: mailbox_refusal(),
         ..MailboxTab::default()
     };
 
