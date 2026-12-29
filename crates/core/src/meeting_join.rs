@@ -530,6 +530,8 @@ mod tests {
             let encoded = anchor.replace("teams.", &format!("teams{dot}"));
             assert_eq!(meeting_link_in_html(&encoded).as_deref(), Some(JOIN_LINK));
         }
+        let percent = anchor.replace("teams.", "teams%2e");
+        assert!(meeting_link_in_html(&percent).is_some());
         assert_eq!(
             meeting_link_in_html("<p>see <a href=\"https://example.com\">x</a></p>"),
             None
