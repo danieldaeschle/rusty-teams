@@ -456,6 +456,19 @@ impl Composer {
             return;
         }
         let Some(engine) = engine else {
+            // A personal account has no engine; its chats name their members.
+            let state = self.app.read(cx);
+            if state.personal_session.is_none() {
+                return;
+            }
+            let store = state.store.clone();
+            let candidates = teams_core::stored_mention_candidates(
+                &store,
+                &conversation_id,
+                &query,
+                MENTION_LIMIT,
+            );
+            self.apply_candidates(&query, candidates.unwrap_or_default(), keep_selection, cx);
             return;
         };
         // The picker shows the known agents now; a changed list asks again for the query open then,
