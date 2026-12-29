@@ -90,6 +90,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/beta/users/fetchShortProfile?...&includeBots=true` | POST | `crates/chatsvc/src/bot_profiles.rs` | bot names and images | R | no |
 | `/beta/users/useraggregatesettings` | POST | `crates/chatsvc/src/language_settings.rs`, `crates/chatsvc/src/sound_settings.rs` | translation, voice and recording policy settings, messaging policy (`allowPriorityMessages`, `allowPasteInternetImage`) | R | no |
 | `/beta/users/languageAccountSettings` | PATCH | `crates/chatsvc/src/language_settings.rs` | translation preferences | W | no |
+| `/beta/atpsafelinks/getpolicy/` | GET | `crates/chatsvc/src/safe_links.rs` | whether links go through Defender Safe Links at the click (`isATPSafelinksEnabled`, `cookie`, `webAffinitizedUrl`) | R | no |
 | `/beta/users/getUserTranscriptMeetingSettings/tenant/{tenantId}/user/{userId}` | GET | `crates/chatsvc/src/transcript_settings.rs` | speaker attribution preference in live captions and transcripts (`attributionSettings.enableSpeakerAttribution`) | R | no |
 | `/beta/users/updateUserTranscriptMeetingSettings/tenant/{tenantId}/user/{userId}` | PUT | `crates/chatsvc/src/transcript_settings.rs` | update speaker attribution preference in live captions and transcripts | W | no |
 | `/beta/usersettings/{mri}/ringtonesettings` | POST | `crates/chatsvc/src/sound_settings.rs` | ringtone | W | no |

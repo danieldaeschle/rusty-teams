@@ -166,8 +166,8 @@ pub use chatsvc::{
 };
 pub use chatsvc::{
     ChannelPrivacy, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinableTeam,
-    JoinedByCode, LeaveTeamOutcome, RecordingPolicy, TeamCreation, TeamMemberChange,
-    TeamMemberOutcome, TeamPrivacy,
+    JoinedByCode, LeaveTeamOutcome, RecordingPolicy, SafeLinksPolicy, TeamCreation,
+    TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
 };
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,

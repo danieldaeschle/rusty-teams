@@ -53,6 +53,7 @@ pub mod realtime;
 pub mod recap;
 pub mod receipts;
 pub mod recording_policy;
+pub mod safe_links;
 pub mod saved;
 pub mod settings;
 pub mod sound_settings;
@@ -170,6 +171,7 @@ pub use recap::{
 };
 pub use receipts::{MemberHorizon, Receipts};
 pub use recording_policy::{RecordingPolicy, parse_recording_policy};
+pub use safe_links::{SafeLinksClient, SafeLinksPolicy, needs_check as link_needs_check};
 pub use saved::SavedMessage;
 pub use settings::{
     AppConsumptionHorizon, ChatSection, ChatSectionSettings, UserSettings,

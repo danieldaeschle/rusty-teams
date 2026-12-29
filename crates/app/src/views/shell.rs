@@ -167,12 +167,10 @@ fn open_link(url: &str, cx: &mut App) {
     }
     if let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() {
         let text = opening_link_text(url);
-        let browser = crate::external_browser::load(&handle.0.read(cx).store);
-        handle
-            .0
-            .clone()
-            .update(cx, |state, cx| state.raise_notice(text, None, cx));
-        crate::external_browser::open_url_for_browser(cx, &browser, url);
+        handle.0.clone().update(cx, |state, cx| {
+            state.raise_notice(text, None, cx);
+            state.open_checked_link(url, cx);
+        });
         return;
     }
     app_base::open_link::open_url(cx, url);

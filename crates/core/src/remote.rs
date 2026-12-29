@@ -20,9 +20,9 @@ use chatsvc::{
     LanguageSettings, LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions,
     MessageLanguage, MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins,
     PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
-    SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers,
-    TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
-    WorkLocationKind,
+    SafeLinksClient, SafeLinksPolicy, SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote,
+    ThreadActivity, ThreadMembers, TranslateRequest, Translation, TranslationTrigger, Translator,
+    WindowDirection, WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -886,6 +886,10 @@ pub trait Remote {
     /// The MRIs of the blocked people.
     async fn blocked_people(&self) -> Result<Vec<String>> {
         Err(Error::Unsupported("blocked contacts"))
+    }
+
+    async fn safe_links_policy(&self) -> Result<SafeLinksPolicy> {
+        Err(Error::Unsupported("safe links policy"))
     }
 
     async fn allow_priority_messages(&self) -> Result<bool> {
@@ -2336,6 +2340,13 @@ impl Remote for Graph {
 
     async fn blocked_people(&self) -> Result<Vec<String>> {
         Ok(ChatRequests::new(self.session()).blocked().await?)
+    }
+
+    async fn safe_links_policy(&self) -> Result<SafeLinksPolicy> {
+        Ok(SafeLinksClient::new(self.session())
+            .await
+            .read_policy()
+            .await?)
     }
 
     async fn allow_priority_messages(&self) -> Result<bool> {

@@ -520,6 +520,7 @@ pub struct AppState {
     pub(crate) call_share_sound_once: Option<bool>,
     pub recording_policy: teams_core::RecordingPolicy,
     pub allow_priority_messages: bool,
+    pub(crate) safe_links: crate::safe_links::SafeLinks,
     /// The user ids of the people who come through "Do not disturb".
     pub priority_contacts: std::collections::HashSet<String>,
     pub(crate) priority_contacts_task: Option<Task<()>>,
@@ -713,6 +714,7 @@ impl AppState {
         self.refresh_translation_settings(cx);
         self.refresh_recording_policy(cx);
         self.refresh_messaging_policy(cx);
+        self.refresh_safe_links(cx);
         self.follow_priority_contacts(cx);
         self.refresh_sound_settings(cx);
         self.refresh_chat_settings(cx);
@@ -1049,6 +1051,7 @@ impl AppState {
             call_share_sound_once: None,
             recording_policy: teams_core::RecordingPolicy::default(),
             allow_priority_messages: true,
+            safe_links: Default::default(),
             priority_contacts: Default::default(),
             priority_contacts_task: None,
             account_sounds: None,

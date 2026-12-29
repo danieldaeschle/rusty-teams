@@ -75,6 +75,7 @@ pub mod remote_image;
 pub mod renewal_wait;
 pub mod restorable_deletes;
 pub mod rows;
+mod safe_links;
 pub mod saved_pictures;
 pub mod scheduled;
 pub mod scheduled_rows;

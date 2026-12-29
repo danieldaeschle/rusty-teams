@@ -1601,7 +1601,7 @@ impl ConversationView {
                             )
                         }
                     }
-                    SharedContent::Link(url) => app_base::open_link::open_url(cx, &url),
+                    SharedContent::Link(url) => app_ui_kit::render::hooks::open_link(&url, cx),
                 }
             }
             SharedCommand::JumpToPost(index) => {
