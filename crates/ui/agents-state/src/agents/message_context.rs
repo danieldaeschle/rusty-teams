@@ -230,6 +230,7 @@ mod tests {
             picture_url: None,
             threaded: None,
             request: None,
+            writing: None,
             picture_known: false,
             read_from_server: false,
         });

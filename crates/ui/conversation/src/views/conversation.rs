@@ -2207,6 +2207,11 @@ impl ConversationView {
         }
     }
 
+    /// Not while a notice or a chat request stands in place of the composer.
+    fn takes_dropped_files(&self, cx: &App) -> bool {
+        self.shared_active() || (self.write_lock(cx).is_none() && self.chat_request(cx).is_none())
+    }
+
     fn render_drop_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let target = match self.current.as_ref().map(|current| &current.selection) {
             Some(Selection::Chat(_)) => DropTarget::Chat,
@@ -2222,6 +2227,7 @@ impl ConversationView {
         let (heading, detail) = drop_overlay_text(title, target, self.drag_file_count.max(1));
         let composer = self.composer.clone();
         let access_overview_active = self.access_overview_active(cx);
+        let refused = !self.takes_dropped_files(cx);
         div()
             .id("drop-overlay")
             .absolute()
@@ -2231,7 +2237,7 @@ impl ConversationView {
             .opacity(0.)
             .bg(theme::drop_background())
             .drag_over::<ExternalPaths>(move |style, _, _, cx| {
-                if access_overview_active || composer.read(cx).is_editing() {
+                if refused || access_overview_active || composer.read(cx).is_editing() {
                     style
                 } else {
                     style.opacity(1.)
@@ -2250,6 +2256,9 @@ impl ConversationView {
                 let paths = dropped.paths().to_vec();
                 if this.shared_active() {
                     this.upload_paths(paths, window, cx);
+                    return;
+                }
+                if !this.takes_dropped_files(cx) {
                     return;
                 }
                 this.composer
@@ -4050,7 +4059,7 @@ mod tests {
             demo: true,
             ..Default::default()
         };
-        let (handle, app) = cx.update(|cx| {
+        let (handle, app, view) = cx.update(|cx| {
             let app = cx.new(|_| {
                 let mut state = AppState::new(store, mode);
                 crate::demo::seed_directory(&mut state);
@@ -4059,11 +4068,12 @@ mod tests {
                 state
             });
             let shared = app.clone();
-            let (handle, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| ConversationView::new(shared, window, cx))
-            })
-            .unwrap();
-            (handle, app)
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(shared, window, cx))
+                })
+                .unwrap();
+            (handle, app, view)
         });
         let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
@@ -4075,7 +4085,14 @@ mod tests {
         let first = visual.debug_bounds("suggested-replies/0").unwrap().center();
         visual.simulate_click(first, Modifiers::default());
         visual.run_until_parked();
-        assert!(visual.debug_bounds("suggested-replies").is_none());
+        // The demo sends nothing and puts the text back.
+        let text = view.read_with(&visual, |view, cx| {
+            view.composer
+                .read(cx)
+                .unsent(cx)
+                .map(|unsent| unsent.text())
+        });
+        assert_eq!(text.as_deref(), Some("Remind me on Wednesday"));
         app.update(&mut visual, |state, cx| {
             let mut ask = |number: u32| {
                 let link = format!("teams-citation:{CHAT}|answer|{number}");
@@ -4193,6 +4210,7 @@ mod tests {
         });
         view.update(&mut visual, |_, cx| cx.notify());
         assert_eq!(shown(&mut visual), [true, true]);
+        assert!(!view.read_with(&visual, |view, cx| view.takes_dropped_files(cx)));
     }
 
     #[gpui_kit::test]
