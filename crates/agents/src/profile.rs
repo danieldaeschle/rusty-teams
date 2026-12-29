@@ -68,6 +68,10 @@ pub enum AgentBackend {
 pub struct AgentProfile {
     pub id: String,
     pub name: String,
+    /// Where the keyring has the API key. The one in `backend` goes first: it is newer, or there
+    /// is no keyring.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key_id: String,
     pub environment: Environment,
     pub command: String,
     pub output: OutputFormat,
@@ -93,6 +97,24 @@ impl AgentProfile {
 
     pub fn is_chat(&self) -> bool {
         !self.is_command()
+    }
+
+    pub fn api_key(&self) -> &str {
+        match &self.backend {
+            AgentBackend::OpenAi { api_key, .. } | AgentBackend::Anthropic { api_key, .. } => {
+                api_key
+            }
+            AgentBackend::Command => "",
+        }
+    }
+
+    pub fn set_api_key(&mut self, key: String) {
+        match &mut self.backend {
+            AgentBackend::OpenAi { api_key, .. } | AgentBackend::Anthropic { api_key, .. } => {
+                *api_key = key
+            }
+            AgentBackend::Command => {}
+        }
     }
 
     pub fn backend_label(&self) -> String {
@@ -142,6 +164,7 @@ impl AgentProfile {
         Self {
             id: "claude".to_string(),
             name: "Claude Code (WSL)".to_string(),
+            key_id: String::new(),
             environment: Environment::Wsl { distro: None },
             command: CLAUDE_COMMAND.to_string(),
             output: OutputFormat::ClaudeStreamJson,
@@ -155,6 +178,7 @@ impl AgentProfile {
         Self {
             id: "claude-host".to_string(),
             name: "Claude Code".to_string(),
+            key_id: String::new(),
             environment: Environment::Host,
             command: CLAUDE_COMMAND.to_string(),
             output: OutputFormat::ClaudeStreamJson,
@@ -168,6 +192,7 @@ impl AgentProfile {
         Self {
             id: "copilot-host".to_string(),
             name: "Copilot CLI".to_string(),
+            key_id: String::new(),
             environment: Environment::Host,
             command: COPILOT_COMMAND.to_string(),
             output: OutputFormat::CopilotJsonl,
@@ -310,6 +335,7 @@ impl AgentProfile {
         Self {
             id: "copilot".to_string(),
             name: "Copilot CLI (WSL)".to_string(),
+            key_id: String::new(),
             environment: Environment::Wsl { distro: None },
             command: COPILOT_COMMAND.to_string(),
             output: OutputFormat::CopilotJsonl,

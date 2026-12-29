@@ -1604,7 +1604,8 @@ agents:
     agent: Agent
     api_key: API anahtarı
     api_key_saved: Bir anahtar kayıtlı. Değiştirmek için yenisini yazın. Ollama boş kalabilir.
-    api_key_stored: Yerel uygulama veritabanında saklanır. Ollama boş kalabilir.
+    api_key_stored: "Bu bilgisayarın anahtarlığında saklanır. Anahtarlık yoksa yerel uygulama veritabanında saklanır. Ollama boş kalabilir."
+    api_key_unreadable: "Bu bilgisayarın anahtarlığı API anahtarını vermedi. Anahtarlığın kilidini açın veya anahtarı ayarlarda yeniden girin."
     ask_extra: Ek talimat iste
     ask_extra_detail: Her çalıştırmadan önce pencere
     base_url: Temel URL

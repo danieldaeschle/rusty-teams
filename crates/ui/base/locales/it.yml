@@ -1604,7 +1604,8 @@ agents:
     agent: Agente
     api_key: Chiave API
     api_key_saved: È già salvata una chiave. Digitane una nuova per sostituirla. Per Ollama può restare vuota.
-    api_key_stored: "Archiviata nel database locale dell'app. Per Ollama può restare vuota."
+    api_key_stored: "Archiviata nel portachiavi di questo computer. Se non c'è, nel database locale dell'app. Per Ollama può restare vuota."
+    api_key_unreadable: "Il portachiavi di questo computer non ha restituito la chiave API. Sbloccare il portachiavi o inserire di nuovo la chiave nelle impostazioni."
     ask_extra: Richiedi istruzioni aggiuntive
     ask_extra_detail: Finestra di dialogo prima di ogni esecuzione
     base_url: URL di base

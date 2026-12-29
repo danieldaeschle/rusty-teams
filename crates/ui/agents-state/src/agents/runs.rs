@@ -22,6 +22,7 @@ use crate::app_state::AppState;
 use crate::notice::truncated;
 use crate::runtime;
 
+mod key_store;
 mod wakeups;
 
 pub use wakeups::{HeldRevision, PendingFollowUp, PendingWakeup};
@@ -335,6 +336,8 @@ pub struct AgentRuns {
     follow_ups: Vec<PendingFollowUp>,
     held_revisions: HashMap<String, Vec<HeldRevision>>,
     resuming_revisions: HashMap<u64, Vec<HeldRevision>>,
+    new_keys: HashSet<String>,
+    moving_keys: bool,
 }
 
 impl EventEmitter<AgentRunsEvent> for AgentRuns {}
@@ -402,7 +405,15 @@ impl AgentRuns {
             follow_ups,
             held_revisions: HashMap::new(),
             resuming_revisions: HashMap::new(),
+            new_keys: HashSet::new(),
+            moving_keys: false,
         };
+        agent_runs.move_keys(cx);
+        cx.on_app_quit(|runs, cx| {
+            runs.keep_new_keys(cx);
+            async {}
+        })
+        .detach();
         mcp_bridge::set_app_sessions(agent_runs.app_sessions(), cx);
         agent_runs.ensure_ticking(cx);
         agent_runs.start_resumes(cx);
@@ -556,8 +567,11 @@ impl AgentRuns {
         change: impl FnOnce(&mut AgentSettings),
         cx: &mut Context<Self>,
     ) {
+        let before = self.settings.agents.clone();
         change(&mut self.settings);
-        run_store::save_settings(&self.app.read(cx).store, &self.settings);
+        self.note_changed_keys(&before);
+        self.save_settings(cx);
+        self.move_keys(cx);
         // An edited command can gain or lose its resume.
         mcp_bridge::set_app_sessions(self.app_sessions(), cx);
         cx.notify();
