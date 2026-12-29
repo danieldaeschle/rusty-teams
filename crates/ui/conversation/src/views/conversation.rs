@@ -50,6 +50,8 @@ mod appear_tracker;
 mod chat_call_tests;
 #[cfg(test)]
 mod copilot_tests;
+#[cfg(test)]
+mod covering_pane_tests;
 mod header;
 mod header_fit;
 #[cfg(any(test, feature = "test-support"))]
@@ -2888,9 +2890,7 @@ impl Render for ConversationView {
                             .w(px(FIND_PANEL_WIDTH))
                             .min_w_0()
                             .flex_shrink(1.)
-                            .when(find_overlays, |slot| {
-                                slot.absolute().top_0().right_0().bottom_0().max_w_full()
-                            })
+                            .when(find_overlays, laid_over_the_chat)
                             .child(panel)
                     })),
             )
@@ -3220,6 +3220,16 @@ fn add_people_button(app: &Entity<AppState>, chat_id: &str) -> AnyElement {
         .tooltip(tr("members.add_people"))
         .on_click(move |_, window, cx| open_add_people(&app, &chat_id, true, window, cx))
         .into_any_element()
+}
+
+/// A side pane with no room beside the chat. No click goes through it to the chat below.
+fn laid_over_the_chat<E: Styled + InteractiveElement>(pane: E) -> E {
+    pane.absolute()
+        .top_0()
+        .right_0()
+        .bottom_0()
+        .max_w_full()
+        .occlude()
 }
 
 fn runway(content: impl IntoElement, comfy: bool) -> AnyElement {
