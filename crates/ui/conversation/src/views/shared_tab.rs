@@ -1592,7 +1592,7 @@ mod tests {
         keyboard_menu_command(
             cx,
             "down down down enter",
-            SharedCommand::ShareAccess(0, 42),
+            SharedCommand::Share(0, 42),
             false,
         );
     }
