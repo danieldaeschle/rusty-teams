@@ -2255,6 +2255,21 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn emoji_codes_of_a_proposal_load_as_emoji(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.load_proposal("done :team-party: :smile:", &[], Vec::new(), window, cx);
+                assert_eq!(composer.input.read(cx).tokens().len(), 2);
+            });
+        });
+        let html = typist.outgoing().html();
+        assert!(html.contains("itemid=\"team-party;demo-party\""), "{html}");
+        assert!(!html.contains(":smile:"), "{html}");
+    }
+
+    #[gpui_kit::test]
     fn undo_restores_the_mention_when_plain_text_repeats_the_surname(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();
