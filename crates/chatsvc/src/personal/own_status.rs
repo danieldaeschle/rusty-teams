@@ -86,10 +86,12 @@ async fn send_with_region_fallback<T: MessageTransport>(
         // session updated the shared cache); keep the cached region on transient errors
         // (401/429/5xx) and avoid duplicating non-idempotent requests on status 0.
         if answer.status != 404 {
-            // Preserve the original 404 if a later regional probe hits a transient outage or
-            // status 0, so callers such as Link::report_with_recovery still see the missing
-            // resource instead of the secondary probe failure.
-            if let Some(first_404) = last_miss
+            // For non-DELETE requests, preserve the original 404 if a later regional probe hits
+            // status 0 or 5xx so callers like Link::report_with_recovery still see the missing
+            // resource. For DELETE, return the later outage so Link::retire_endpoints keeps
+            // retrying until every region confirms 404.
+            if request.method != session::Method::Delete
+                && let Some(first_404) = last_miss
                 && (answer.status == 0 || answer.status >= 500)
             {
                 return Ok(first_404);
@@ -297,5 +299,31 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(answer.status, 404);
+    }
+
+    #[tokio::test]
+    async fn delete_keeps_later_outage_so_retries_continue() {
+        struct OutageAfter404(Mutex<usize>);
+        impl MessageTransport for OutageAfter404 {
+            async fn send(&self, _request: Request) -> Result<ApiResponse> {
+                let mut count = self.0.lock().unwrap();
+                *count += 1;
+                let status = if *count == 1 { 404 } else { 503 };
+                Ok(ApiResponse {
+                    status,
+                    retry_after: None,
+                    body: json!(null),
+                })
+            }
+        }
+        let answering_base = AtomicUsize::new(0);
+        let request = Request {
+            method: session::Method::Delete,
+            ..Request::get("https://teams.live.com/ups/global/v1/me/endpoints/ep-1")
+        };
+        let answer = send_with_region_fallback(&OutageAfter404(Mutex::new(0)), request, &answering_base)
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 503);
     }
 }
