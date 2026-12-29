@@ -1,8 +1,8 @@
 //! Release check for every install kind. A Linux copy under `~/.local` asks, then
 //! downloads and swaps. Windows downloads quietly from the shell poll. Every other
-//! release build opens the release page and leaves the binary in place. Flatpak and
-//! a build without a release tag stay quiet. Settings > General uses `updates.enabled`
-//! and `updates.nightly`.
+//! release build — including the single-file Flatpak bundle — opens the release page
+//! and leaves the binary in place. A build without a release tag stays quiet.
+//! Settings > General uses `updates.enabled` and `updates.nightly`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -207,17 +207,12 @@ pub fn set_nightly(enabled: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Flatpak updates through the package. A build without a release tag does not look.
+/// A build without a release tag (or with updates disabled) does not look.
+/// Single-file Flatpak bundles have no repository URL for `flatpak update`, so
+/// they check releases and open the release page instead of self-updating.
 pub fn checks_releases() -> bool {
     if app_base::updater::updates_disabled() {
         return false;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let flatpak = std::env::var_os("FLATPAK_ID");
-        if flatpak.is_some_and(|id| !id.is_empty()) {
-            return false;
-        }
     }
     app_base::version::release_tag().is_some()
 }
