@@ -357,6 +357,7 @@ impl ConversationView {
             return;
         }
         if plain {
+            self.show_started_new_chat(window, cx);
             self.show_unsent_new_chat(window, cx);
         }
         self.draft
@@ -376,6 +377,7 @@ impl ConversationView {
     }
     pub(super) fn leave_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_unsent_new_chat(cx);
+        self.keep_started_new_chat(cx);
         self.draft_active = false;
         self.draft_created = None;
         self.draft_error = None;

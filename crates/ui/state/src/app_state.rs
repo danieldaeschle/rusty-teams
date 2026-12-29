@@ -316,6 +316,10 @@ pub struct AppState {
     pub late_arrivals: LateArrivals,
     pub acked_urgent: std::collections::HashSet<String>,
     pub new_chat: bool,
+    /// A started new chat waits behind another one, so the list shows its row.
+    pub new_chat_kept: bool,
+    /// The open new chat closes without being kept.
+    pub new_chat_discarded: bool,
     /// What the New chat page starts with, taken by the view that shows it.
     pub new_chat_start: NewChatStart,
     /// Group chats whose new picture is being sent: a second one waits, or the older could land last.
@@ -885,6 +889,8 @@ impl AppState {
             late_arrivals: LateArrivals::default(),
             acked_urgent: Default::default(),
             new_chat: false,
+            new_chat_kept: false,
+            new_chat_discarded: false,
             new_chat_start: NewChatStart::default(),
             pictures_in_flight: HashSet::new(),
             outbox_resending: false,
@@ -3205,6 +3211,18 @@ impl AppState {
         cx.emit(AppEvent::Selection);
         cx.notify();
         cx.emit(AppEvent::ShowConversation);
+    }
+
+    /// Throws a started new chat away, open or waiting.
+    pub fn discard_new_chat(&mut self, cx: &mut Context<Self>) {
+        self.new_chat_kept = false;
+        if self.new_chat {
+            self.new_chat_discarded = true;
+            self.close_new_chat(cx);
+        } else {
+            cx.emit(AppEvent::Sidebar);
+            cx.notify();
+        }
     }
 
     pub fn close_new_chat(&mut self, cx: &mut Context<Self>) {

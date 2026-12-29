@@ -1234,13 +1234,15 @@ impl SidebarView {
         }
     }
 
-    fn draft_row(&self) -> impl IntoElement {
+    fn draft_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let selected = self.state.read(cx).new_chat;
         let pencil = match theme::shade() {
             theme::Shade::HighContrast => theme::background(),
             theme::Shade::Dark | theme::Shade::Light => theme::text(),
         };
         h_flex()
             .id("new-chat-draft")
+            .group("new-chat-draft")
             .mx(px(6.))
             .h(px(ROW_HEIGHT))
             .flex_none()
@@ -1248,8 +1250,16 @@ impl SidebarView {
             .gap(px(12.))
             .items_center()
             .rounded(px(8.))
-            .bg(theme::surface_raised())
-            .contrast_outline()
+            .cursor_pointer()
+            .when(selected, |row| {
+                row.bg(theme::surface_raised()).contrast_outline()
+            })
+            .when(!selected, |row| {
+                row.hover(|row| row.bg(theme::row_hover()))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.state.update(cx, |state, cx| state.start_new_chat(cx))
+                    }))
+            })
             .child(
                 div()
                     .size(px(AVATAR_SIZE))
@@ -1279,6 +1289,23 @@ impl SidebarView {
                             .text_size(theme::text_small())
                             .text_color(theme::text_muted())
                             .child(tr("sidebar.draft")),
+                    ),
+            )
+            .child(
+                div()
+                    .invisible()
+                    .group_hover("new-chat-draft", |button| button.visible())
+                    .child(
+                        Button::new("new-chat-discard")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .tooltip(tr("proposal.discard"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.state
+                                    .update(cx, |state, cx| state.discard_new_chat(cx))
+                            })),
                     ),
             )
     }
@@ -1854,7 +1881,7 @@ impl SidebarView {
                     .selection
                     .clone()
                     .filter(|_| !state.new_chat && state.quick_view.is_none()),
-                state.new_chat,
+                state.new_chat || state.new_chat_kept,
             )
         };
         let mut faces: Vec<String> = Vec::new();
@@ -1872,7 +1899,7 @@ impl SidebarView {
         let row_height = chat_row_height(compact);
         let directory_state = self.state.clone();
         if drafting {
-            list = list.child(self.draft_row());
+            list = list.child(self.draft_row(cx));
             y += ROW_HEIGHT;
         }
         if !self.chat_filter.is_active()
