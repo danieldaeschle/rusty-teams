@@ -865,6 +865,10 @@ calls:
     mic_level: マイクのレベル
     push_to_talk: ミュート解除中 - %{keys} を離すとミュートします
     hand_raised: 手を挙げています
+    hand_goes_down: "数秒後に手を下ろします"
+    you_spoke: "あなたが話し終わったことを確認しました。"
+    keep_hand: "手を上げたままにする"
+    five_minutes_left: "会議の残り時間は 5 分です。"
     hand_position: "挙手 %{position}"
     reconnecting: 再接続しています...
     microphone: マイク

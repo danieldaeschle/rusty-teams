@@ -976,6 +976,10 @@ calls:
     mic_level: Úroveň mikrofónu
     push_to_talk: Mikrofón je zapnutý – uvoľnením klávesov %{keys} ho stíšite
     hand_raised: Zdvihnutá ruka
+    hand_goes_down: "Do niekoľkých sekúnd sa prestanete hlásiť"
+    you_spoke: "Všimli sme si, že ste hovorili."
+    keep_hand: "Hlásiť sa naďalej"
+    five_minutes_left: "Zostáva 5 minút schôdze."
     hand_position: "Ruka %{position}"
     reconnecting: Znova sa pripája...
     microphone: Mikrofón

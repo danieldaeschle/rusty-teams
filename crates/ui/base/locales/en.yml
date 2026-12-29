@@ -976,6 +976,10 @@ calls:
     mic_level: Microphone level
     push_to_talk: Unmuted - release %{keys} to mute
     hand_raised: Hand raised
+    hand_goes_down: "Lowering your hand in a few seconds"
+    you_spoke: "We noticed you've spoken."
+    keep_hand: "Keep it raised"
+    five_minutes_left: "5 minutes left in your meeting."
     hand_position: "Hand %{position}"
     reconnecting: Reconnecting...
     microphone: Microphone

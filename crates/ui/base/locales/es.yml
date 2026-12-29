@@ -558,6 +558,10 @@ calls:
     music_mode: Modo música
     push_to_talk: "Micrófono activo: suelta %{keys} para silenciar"
     hand_raised: Mano levantada
+    hand_goes_down: "La mano se bajará en unos segundos"
+    you_spoke: "Hemos notado que ha hablado."
+    keep_hand: "Mantenerla levantada"
+    five_minutes_left: "Quedan 5 minutos en la reunión."
     hand_position: "Mano %{position}"
     reconnecting: Reconectando...
     microphone: Micrófono

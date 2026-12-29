@@ -976,6 +976,10 @@ calls:
     mic_level: Poziom mikrofonu
     push_to_talk: Wyciszenie wyłączone - puść %{keys}, aby wyciszyć
     hand_raised: Ręka podniesiona
+    hand_goes_down: "Twoja ręka zostanie opuszczona za kilka sekund"
+    you_spoke: "Zauważyliśmy zakończenie wypowiedzi."
+    keep_hand: "Trzymaj ją uniesioną"
+    five_minutes_left: "Pozostało 5 minut spotkania."
     hand_position: "Ręka %{position}"
     reconnecting: Ponowne łączenie...
     microphone: Mikrofon

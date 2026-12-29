@@ -976,6 +976,10 @@ calls:
     mic_level: Mikrofon düzeyi
     push_to_talk: "Ses açık - sesi kapatmak için %{keys} tuşunu bırakın"
     hand_raised: El kaldırıldı
+    hand_goes_down: "El simgesi birkaç saniye içinde indirilecek"
+    you_spoke: "Konuşmanızı tamamladığınızı fark ettik."
+    keep_hand: "Kaldırılmış durumda tut"
+    five_minutes_left: "Toplantınızın bitmesine 5 dakika kaldı."
     hand_position: El %{position}
     reconnecting: Yeniden bağlanılıyor...
     microphone: Mikrofon

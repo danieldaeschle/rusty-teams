@@ -976,6 +976,10 @@ calls:
     mic_level: Livello del microfono
     push_to_talk: "Audio attivato - rilascia %{keys} per disattivarlo"
     hand_raised: Mano alzata
+    hand_goes_down: "La mano sarà abbassata tra qualche secondo"
+    you_spoke: "Abbiamo notato che l’intervento è concluso."
+    keep_hand: "Mantienila alzata"
+    five_minutes_left: "5 minuti rimanenti nella riunione."
     hand_position: "Mano %{position}"
     reconnecting: Riconnessione in corso...
     microphone: Microfono

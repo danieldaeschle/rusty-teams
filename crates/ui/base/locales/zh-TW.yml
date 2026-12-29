@@ -976,6 +976,10 @@ calls:
     mic_level: 麥克風音量
     push_to_talk: 已取消靜音 - 放開 %{keys} 即可靜音
     hand_raised: 已舉手
+    hand_goes_down: "數秒鐘後會自動停止舉手"
+    you_spoke: "您應該已經發言完畢。"
+    keep_hand: "維持舉手狀態"
+    five_minutes_left: "會議還剩 5 分鐘。"
     hand_position: "舉手順序 %{position}"
     reconnecting: 重新連線中...
     microphone: 麥克風

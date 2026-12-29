@@ -339,6 +339,42 @@ impl AppState {
         }
     }
 
+    pub fn check_meeting_alerts(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let model = &mut call.model;
+        let shown = |model: &CallModel| (model.end_alert.is_shown(), model.hand_alert.is_shown());
+        let before = shown(model);
+        let end = call
+            .meeting_info
+            .end
+            .filter(|_| call.meeting_info.all_day.is_none() && model.is_live() && !model.lobby);
+        model.end_alert.step(end, chrono::Utc::now());
+        let raised = model.own_hand.is_some();
+        let lower = model.hand_alert.step(raised, model.local_speaking, now);
+        if shown(model) != before {
+            cx.notify();
+        }
+        if lower {
+            self.toggle_call_hand(cx);
+        }
+    }
+
+    pub fn close_meeting_end_alert(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.model.end_alert.close();
+            cx.notify();
+        }
+    }
+
+    pub fn keep_call_hand_raised(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.model.hand_alert.keep_raised();
+            cx.notify();
+        }
+    }
+
     /// Asks who is the only one left in a meeting whether to stay, and leaves without an answer.
     pub fn check_alone_in_meeting(&mut self, now: Instant, cx: &mut Context<Self>) {
         let Some(call) = self.call.as_mut() else {

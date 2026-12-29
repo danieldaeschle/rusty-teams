@@ -976,6 +976,10 @@ calls:
     mic_level: Рівень мікрофона
     push_to_talk: Мікрофон увімкнено — відпустіть %{keys}, щоб вимкнути
     hand_raised: Руку піднято
+    hand_goes_down: "Опускання руки за кілька секунд"
+    you_spoke: "Ми помітили, що ви говорили."
+    keep_hand: "Залишити піднятою"
+    five_minutes_left: "На нараді залишилося 5 хвилин."
     hand_position: "Рука №%{position}"
     reconnecting: Повторне з’єднання...
     microphone: Мікрофон

@@ -547,6 +547,10 @@ calls:
     music_mode: Muziekmodus
     push_to_talk: "Niet gedempt: laat %{keys} los om te dempen"
     hand_raised: Hand opgestoken
+    hand_goes_down: "Uw hand wordt over een paar seconden omlaag gehaald"
+    you_spoke: "We hebben vastgesteld dat u klaar bent met spreken."
+    keep_hand: "Omhoog houden"
+    five_minutes_left: "Nog 5 minuten resterend in uw vergadering."
     hand_position: "Hand %{position}"
     reconnecting: Opnieuw verbinden...
     microphone: Microfoon

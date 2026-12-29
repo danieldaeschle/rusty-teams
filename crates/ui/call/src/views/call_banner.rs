@@ -1,9 +1,15 @@
 //! The colored lines above the stage of a call. Where the buttons don't fit beside the text, in a
 //! small window, beside a wide chat or in another language, they go on in the next line.
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
+use super::call_health::dark_text;
+use super::widgets::symbol;
+use crate::app_state::AppState;
+use crate::call::CallModel;
+use crate::i18n::tr;
 use crate::theme;
 
 const HEIGHT: f32 = 40.;
@@ -54,4 +60,50 @@ pub(super) fn banner_buttons() -> Div {
         .gap_y(px(LINE_GAP))
         .items_center()
         .justify_center()
+}
+
+pub(super) fn close_button(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(24.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .hover(|button| button.bg(dark_text().opacity(0.12)))
+        .child(symbol("close", 16., dark_text()))
+}
+
+pub(super) fn meeting_end_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {
+    let app = app.clone();
+    model.end_alert.is_shown().then(|| {
+        call_banner("call-end-banner", theme::amber(), dark_text())
+            .child(banner_text(tr("calls.chrome.five_minutes_left")))
+            .child(close_button("call-end-close").on_click(move |_, _, cx| {
+                app.update(cx, |state, cx| state.close_meeting_end_alert(cx))
+            }))
+            .into_any_element()
+    })
+}
+
+pub(super) fn lower_hand_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {
+    let app = app.clone();
+    model.hand_alert.is_shown().then(|| {
+        call_banner("call-hand-banner", theme::surface_raised(), theme::text())
+            .child(banner_text(format!(
+                "{} - {}",
+                tr("calls.chrome.hand_goes_down"),
+                tr("calls.chrome.you_spoke")
+            )))
+            .child(
+                Button::new("call-keep-hand")
+                    .label(tr("calls.chrome.keep_hand"))
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |state, cx| state.keep_call_hand_raised(cx))
+                    }),
+            )
+            .into_any_element()
+    })
 }

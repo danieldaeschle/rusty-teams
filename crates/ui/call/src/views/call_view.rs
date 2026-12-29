@@ -16,7 +16,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
-use super::call_banner::{banner_buttons, banner_text, call_banner};
+use super::call_banner::{
+    banner_buttons, banner_text, call_banner, lower_hand_banner, meeting_end_banner,
+};
 use super::call_breakout::breakout_button;
 use super::call_control_fold::{
     Foldable, FoldedControls, TITLE_RESERVE, fixed_controls_width, folded_for_width, in_more_menu,
@@ -1827,6 +1829,8 @@ pub fn render_call_view(
         ))
         .children(lock_banner(app, model))
         .children(health_banner(app, model))
+        .children(meeting_end_banner(app, model))
+        .children(lower_hand_banner(app, model))
         .when(
             model.camera_on && state.call_backgrounds.selection_missing(),
             |banners| {

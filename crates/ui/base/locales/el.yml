@@ -976,6 +976,10 @@ calls:
     mic_level: Στάθμη μικροφώνου
     push_to_talk: Μικρόφωνο ενεργό — αφήστε τα %{keys} για σίγαση
     hand_raised: Σηκωμένο χέρι
+    hand_goes_down: "Το χέρι σας θα κατέβει σε λίγα δευτερόλεπτα"
+    you_spoke: "Παρατηρήσαμε ότι ολοκληρώσατε την ομιλία σας."
+    keep_hand: "Κρατήστε το ανυψωμένο"
+    five_minutes_left: "Απομένουν 5 λεπτά στη σύσκεψή σας."
     hand_position: "Χέρι %{position}"
     reconnecting: Επανασύνδεση…
     microphone: Μικρόφωνο

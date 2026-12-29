@@ -976,6 +976,10 @@ calls:
     mic_level: مستوى الميكروفون
     push_to_talk: غير مكتوم - أفلت %{keys} للكتم
     hand_raised: اليد مرفوعة
+    hand_goes_down: "سيتم خفض يدك خلال ثوان قليلة"
+    you_spoke: "لاحظنا أنك انتهيت من التحدث."
+    keep_hand: "الاحتفاظ به مرفوع"
+    five_minutes_left: "متبقي 5 دقائق في اجتماعك."
     hand_position: "اليد رقم %{position}"
     reconnecting: إعادة الاتصال...
     microphone: "الميكروفون"

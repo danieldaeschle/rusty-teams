@@ -976,6 +976,10 @@ calls:
     mic_level: 麦克风音量
     push_to_talk: 已取消静音，松开 %{keys} 即可静音
     hand_raised: 已举手
+    hand_goes_down: "几秒钟后会将你手放下"
+    you_spoke: "我们注意到你已发言。"
+    keep_hand: "保持举起"
+    five_minutes_left: "会议还剩 5 分钟。"
     hand_position: "举手顺序 %{position}"
     reconnecting: 正在重新连接…
     microphone: 麦克风

@@ -976,6 +976,10 @@ calls:
     mic_level: Mikrofonpegel
     push_to_talk: Entstummt – %{keys} loslassen zum Stummschalten
     hand_raised: "Hand erhoben"
+    hand_goes_down: "Absenken Ihrer Hand in wenigen Sekunden"
+    you_spoke: "Wir haben bemerkt, dass Sie gesprochen haben."
+    keep_hand: "Hochhalten"
+    five_minutes_left: "Noch 5 Minuten in Ihrer Besprechung."
     hand_position: "Hand %{position}"
     reconnecting: Verbindung wird wiederhergestellt...
     microphone: Mikrofon
