@@ -73,7 +73,8 @@ impl Store {
                     last_read_at = CASE WHEN ?18 AND NOT COALESCE({older_listing}, FALSE) THEN excluded.last_read_at
                          ELSE COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
                          END,
-                    unread = CASE WHEN ?12 OR {older_listing} THEN chats.unread AND (
+                    unread = CASE WHEN ?23 THEN TRUE
+                         WHEN ?12 OR {older_listing} THEN chats.unread AND (
                             chats.last_message_at IS NULL
                             OR COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at) IS NULL
                             OR chats.last_message_at > COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
@@ -135,6 +136,7 @@ impl Store {
                     chat.threaded,
                     chat.request,
                     chat.writing.map(ChatWriting::key),
+                    chat.marked_unread_at.is_some(),
                 ])?;
                 clear_members.execute([&chat.id])?;
                 // People and bots share the table; loading splits them again by
@@ -482,6 +484,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
             .get::<_, Option<String>>(16)?
             .and_then(|key| ChatWriting::from_key(&key)),
         read_from_server: false,
+        marked_unread_at: None,
         last_event_system: false,
         keeps_stored_preview: false,
         without_last_message: false,

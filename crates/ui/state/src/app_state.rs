@@ -397,7 +397,8 @@ pub struct AppState {
     pub followed_presence: Vec<crate::presence_follow::FollowedPerson>,
     pub dismissed_absence_notices: std::collections::HashSet<String>,
     pub followed_changes: Vec<(String, String)>,
-    pub keep_unread: Option<String>,
+    /// Chats marked as unread that stay so while they are open, here or in a window of their own.
+    pub(crate) keep_unread: HashSet<String>,
     /// The main window shows a page such as the calendar in place of the selected conversation.
     pub conversation_covered: bool,
     pub restorable_deletes: crate::restorable_deletes::RestorableDeletes,
@@ -950,7 +951,7 @@ impl AppState {
             followed_presence: Vec::new(),
             dismissed_absence_notices: Default::default(),
             followed_changes: Vec::new(),
-            keep_unread: None,
+            keep_unread: HashSet::new(),
             conversation_covered: false,
             restorable_deletes: Default::default(),
             typing: TypingState::default(),
@@ -2129,6 +2130,7 @@ impl AppState {
                 cx.notify();
             }
             cx.emit(AppEvent::Jump);
+            self.read_kept_unread(selection.conversation_id(), cx);
         } else {
             self.select(selection, cx);
         }
@@ -2934,9 +2936,7 @@ impl AppState {
 
     /// Clears the badge in the store and sends the receipt. True when the sidebar must reload.
     fn read_chat(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
-        if self.keeps_unread(conversation_id) {
-            self.keep_unread = None;
-        }
+        self.stop_keeping_unread(conversation_id);
         if self.mode.demo {
             let Some(chat) = self
                 .sidebar
@@ -3255,6 +3255,7 @@ impl AppState {
                 cx.emit(AppEvent::Sidebar);
                 cx.notify();
             }
+            self.read_kept_unread(selection.conversation_id(), cx);
             return;
         }
         // A jump whose conversation was left before its rows landed must not run on a later visit.
@@ -3262,7 +3263,7 @@ impl AppState {
             .take_if(|jump| jump.selection != selection);
         let conversation_id = selection.conversation_id().to_owned();
         self.selection = Some(selection);
-        self.keep_unread = None;
+        self.stop_keeping_unread(&conversation_id);
         self.forward_selection = None;
         cx.emit(AppEvent::Selection);
         cx.notify();
@@ -3674,6 +3675,10 @@ impl AppState {
                 self.refresh_own_status(cx);
                 cx.emit(AppEvent::Status);
             }
+            BackendEvent::Core(CoreEvent::ChatUnreadMarkChanged {
+                chat_id,
+                marked_unread,
+            }) => self.follow_unread_mark(chat_id, marked_unread),
             BackendEvent::Core(CoreEvent::SidebarChanged) => self.reload_sidebar_after_sync(cx),
             BackendEvent::Core(CoreEvent::ChannelLayoutChanged { channel_id }) => {
                 self.apply_channel_layout(&channel_id, cx);
@@ -5507,6 +5512,57 @@ mod tests {
 
         assert!(store.chat("c1").unwrap().unwrap().unread);
         assert!(cx.update(|cx| app.read(cx).sidebar.chats[0].unread));
+    }
+
+    #[gpui_kit::test]
+    fn an_open_chat_marked_unread_on_another_device_stays_unread_until_it_is_read(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .upsert_chats(&[chat("open", "First", true), chat("other", "Second", true)])
+            .unwrap();
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), mode)));
+        let is_unread = |id: &str| store.chat(id).unwrap().unwrap().unread;
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.reload_sidebar(cx);
+                state.selection = Some(Selection::Chat("open".into()));
+                let change_mark =
+                    |state: &mut AppState, chat_id: &str, marked_unread, cx: &mut _| {
+                        let change = CoreEvent::ChatUnreadMarkChanged {
+                            chat_id: chat_id.to_owned(),
+                            marked_unread,
+                        };
+                        state.apply(BackendEvent::Core(change), cx);
+                    };
+                change_mark(state, "open", true, cx);
+                change_mark(state, "other", true, cx);
+                assert!(state.keeps_unread("open"));
+                // It can be open in a window of its own.
+                assert!(state.keeps_unread("other"));
+
+                // The list can show it as read before the mark is stored.
+                state.sidebar.chats[0].unread = false;
+                state.reload_sidebar(cx);
+                change_mark(state, "other", false, cx);
+                assert!(!state.keeps_unread("other"));
+                assert!(state.keeps_unread("open"));
+                change_mark(state, "open", false, cx);
+                assert!(!state.keeps_unread("open"));
+
+                change_mark(state, "open", true, cx);
+                state.select(Selection::Chat("open".into()), cx);
+                assert!(!state.keeps_unread("open"));
+                assert!(!is_unread("open"));
+                assert!(is_unread("other"));
+            })
+        });
     }
 
     #[gpui_kit::test]

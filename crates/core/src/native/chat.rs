@@ -138,6 +138,7 @@ pub fn graph_chat(conversation: &Value, members: Vec<Value>, bots: Vec<Value>) -
         "viewpoint": {
             "lastMessageReadDateTime": read_time(read.consumed_until_ms),
             "isHidden": null,
+            "markedUnread": read.marked_unread().map(|(from, at)| json!({"from": from, "at": at})),
         },
         "pictureUrl": group_picture(kind, thread),
         "pictureKnown": true,
@@ -443,6 +444,25 @@ mod tests {
             chat_type(&json!({"id": "19:ann_bob@unq.gbl.spaces"})),
             Some("oneOnOne")
         );
+    }
+
+    #[test]
+    fn a_read_chat_with_an_unread_bookmark_is_unread() {
+        let record = |bookmark: &str| {
+            let mut group = conversation("19:a@thread.v2", "Chat");
+            group["properties"]["consumptionHorizonBookmark"] = json!(bookmark);
+            chat_record(&graph_chat(&group, Vec::new(), Vec::new()).unwrap(), "me")
+        };
+        let marked = record("1794474789020;1794474999000;1794474789021");
+        assert!(marked.unread);
+        let millis = |time: Option<DateTime<Utc>>| time.unwrap().timestamp_millis();
+        assert_eq!(millis(marked.last_read_at), 1794474789020);
+        assert_eq!(millis(marked.marked_unread_at), 1794474999000);
+
+        let cleared = record("0;1794474999000;0");
+        assert!(!cleared.unread);
+        assert_eq!(millis(cleared.last_read_at), 1794474789021);
+        assert_eq!(cleared.marked_unread_at, None);
     }
 
     #[test]

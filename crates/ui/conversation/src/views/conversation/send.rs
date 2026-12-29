@@ -164,6 +164,12 @@ impl ConversationView {
             None => self.send(outgoing, window, cx),
         }
     }
+    fn read_kept_unread(&self, cx: &mut Context<Self>) {
+        if let Some(chat_id) = self.conversation_id() {
+            self.app
+                .update(cx, |state, cx| state.read_kept_unread(&chat_id, cx));
+        }
+    }
     pub(super) fn typing_root(&self) -> Option<String> {
         match self.current.as_ref().map(|current| &current.mode) {
             Some(ViewMode::Thread(root_id)) => Some(root_id.clone()),
@@ -460,6 +466,7 @@ impl ConversationView {
         ) {
             store.put_outbox(&record).ok();
         }
+        self.read_kept_unread(cx);
         self.notice = None;
         self.rebuild(false, cx);
         if self.in_feed() {
@@ -580,8 +587,10 @@ impl ConversationView {
         if let Some(record) = record {
             state.store.put_outbox(&record).ok();
         }
-        self.app
-            .update(cx, |state, _| state.begin_outbox_compose(id.clone()));
+        self.app.update(cx, |state, cx| {
+            state.read_kept_unread(&conversation_id, cx);
+            state.begin_outbox_compose(id.clone())
+        });
         let (app, conversation, outbox_id) =
             (self.app.clone(), conversation_id.clone(), id.clone());
         let receiver = runtime::spawn(async move {

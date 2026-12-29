@@ -217,7 +217,13 @@ impl ForwardDialog {
                 this.created = created.or(this.created.take());
                 this.sending = false;
                 match outcome {
-                    Ok(target) => cx.emit(ForwardDialogEvent::Sent { target, notice }),
+                    Ok(target) => {
+                        // Writing in the chat ends its mark as unread, and so does a forward.
+                        this.app.update(cx, |state, cx| {
+                            state.read_kept_unread(target.conversation_id(), cx)
+                        });
+                        cx.emit(ForwardDialogEvent::Sent { target, notice })
+                    }
                     Err(reason) => this.error = Some(reason),
                 }
                 cx.notify();

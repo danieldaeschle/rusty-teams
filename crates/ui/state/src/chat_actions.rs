@@ -23,7 +23,29 @@ pub const PICTURE_IN_FLIGHT: &str = "group_picture.in_flight";
 
 impl AppState {
     pub fn keeps_unread(&self, chat_id: &str) -> bool {
-        self.keep_unread.as_deref() == Some(chat_id)
+        self.keep_unread.contains(chat_id)
+    }
+
+    /// A chat marked as unread on another device while it is open here stays unread, like one
+    /// marked here. Once it is read there, new messages here may mark it read again.
+    pub(crate) fn follow_unread_mark(&mut self, chat_id: String, marked_unread: bool) {
+        if marked_unread {
+            self.keep_unread.insert(chat_id);
+        } else {
+            self.keep_unread.remove(&chat_id);
+        }
+    }
+
+    /// A chat that is opened is read as usual, also when it was marked as unread before.
+    pub fn stop_keeping_unread(&mut self, chat_id: &str) {
+        self.keep_unread.remove(chat_id);
+    }
+
+    /// Writing in the chat or a click on it ends its mark as unread.
+    pub fn read_kept_unread(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        if self.keeps_unread(chat_id) {
+            self.mark_chat_read(chat_id, cx);
+        }
     }
 
     pub fn mark_chat_unread(&mut self, chat_id: &str, cx: &mut Context<Self>) {
@@ -48,9 +70,7 @@ impl AppState {
         let last_read_at =
             message_created_at.unwrap_or(last_message_at) - Duration::milliseconds(1);
         let _ = self.store.mark_chat_unread(chat_id, last_read_at);
-        if self.selection == Some(Selection::Chat(chat_id.to_owned())) {
-            self.keep_unread = Some(chat_id.to_owned());
-        }
+        self.keep_unread.insert(chat_id.to_owned());
         self.reload_sidebar(cx);
         let Some(engine) = engine_or_demo else {
             return;
@@ -68,9 +88,7 @@ impl AppState {
             },
             move |state, cx| {
                 let _ = state.store.mark_chat_read(&revert_id, restored_read_at);
-                if state.keep_unread.as_deref() == Some(revert_id.as_str()) {
-                    state.keep_unread = None;
-                }
+                state.keep_unread.remove(&revert_id);
                 state.reload_sidebar(cx);
             },
             |_, _| {},
@@ -784,7 +802,6 @@ impl AppState {
             Some(next_id) => self.select(self.list_selection(next_id), cx),
             None => {
                 self.selection = None;
-                self.keep_unread = None;
                 cx.emit(crate::app_state::AppEvent::Selection);
                 cx.notify();
             }

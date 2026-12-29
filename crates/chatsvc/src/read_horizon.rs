@@ -16,6 +16,14 @@ pub struct ReadHorizon {
 }
 
 impl ReadHorizon {
+    /// The bookmark this app has just set, as a listing will show it.
+    pub fn set_bookmark(&mut self, bookmark: &str) {
+        let bookmark = parse_horizon(Some(bookmark));
+        self.bookmark_ms = bookmark.arrival_ms;
+        self.bookmark_timestamp_ms = bookmark.timestamp_ms;
+        self.bookmark_message_set = bookmark.message_set;
+    }
+
     pub fn from_conversation(conversation: &Value) -> Self {
         let properties = &conversation["properties"];
         let horizon = parse_horizon(properties["consumptionhorizon"].as_str());
@@ -62,6 +70,15 @@ impl ReadHorizon {
             .as_deref()
             .is_some_and(|from| !my_user_id.is_empty() && from.contains(my_user_id));
         unread && !from_me
+    }
+
+    /// The user's "Mark as unread": unread from the first time on, marked at the second.
+    pub fn marked_unread(&self) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+        let is_marked = self.bookmark_ms != 0 && self.bookmark_message_set;
+        is_marked
+            .then(|| DateTime::from_timestamp_millis(self.bookmark_ms))
+            .flatten()
+            .zip(DateTime::from_timestamp_millis(self.bookmark_timestamp_ms))
     }
 
     pub fn last_message_at(&self) -> Option<DateTime<Utc>> {
@@ -221,6 +238,21 @@ mod tests {
             Some(("2026-10-16T17:32:50.9470000Z", "8:orgid:other")),
         );
         assert!(!unread(&value));
+    }
+
+    #[test]
+    fn only_a_bookmark_with_a_message_is_a_mark_as_unread() {
+        let marked = |bookmark| {
+            ReadHorizon::from_conversation(&conversation(None, bookmark, None)).marked_unread()
+        };
+        let time = |ms| DateTime::from_timestamp_millis(ms).unwrap();
+        assert_eq!(
+            marked(Some("1792171970000;1792171971513;42")),
+            Some((time(1792171970000), time(1792171971513)))
+        );
+        for unset in [None, Some("0;1697436994849;0"), Some("garbage")] {
+            assert_eq!(marked(unset), None, "{unset:?}");
+        }
     }
 
     #[test]

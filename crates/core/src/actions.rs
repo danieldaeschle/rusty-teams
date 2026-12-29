@@ -792,14 +792,13 @@ impl<R: Remote> SyncEngine<R> {
                 &read_horizon::read_up_to(last_message_at, now),
             )
             .await?;
-        if is_notes_chat(conversation_id) || self.has_unread_bookmark(conversation_id) {
-            self.remote
-                .set_read_bookmark(conversation_id, &read_horizon::cleared_bookmark(now))
-                .await?;
-        }
+        // Always: another device can have marked the chat as unread since the last listing.
+        self.set_read_bookmark(conversation_id, &read_horizon::cleared_bookmark(now))
+            .await?;
         self.confirmed_reads.lock().unwrap().confirm(
             conversation_id,
             last_message_at,
+            now,
             std::time::Instant::now(),
         );
         self.store
@@ -835,7 +834,7 @@ impl<R: Remote> SyncEngine<R> {
         {
             // Held until the store has it: a refresh with older states must not write in between.
             let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
-            confirmed.confirm(channel_id, last_message_at, accepted);
+            confirmed.confirm(channel_id, last_message_at, now, accepted);
             self.store.mark_channel_read(channel_id)?;
             self.store.clear_channel_mentions(channel_id)?;
         }
@@ -873,25 +872,32 @@ impl<R: Remote> SyncEngine<R> {
         chat_id: &str,
         message_created_at: DateTime<Utc>,
     ) -> Result<()> {
+        let now = Utc::now();
         let last_read_at = message_created_at - Duration::milliseconds(1);
         let bookmark = read_horizon::bookmark_at(
             message_created_at,
             &self.message_id_at(chat_id, message_created_at)?,
-            Utc::now(),
+            now,
         );
-        self.remote.set_read_bookmark(chat_id, &bookmark).await?;
-        self.confirmed_reads.lock().unwrap().forget(chat_id);
+        self.set_read_bookmark(chat_id, &bookmark).await?;
+        self.confirmed_reads.lock().unwrap().confirm_unread(
+            chat_id,
+            last_read_at,
+            now,
+            std::time::Instant::now(),
+        );
         self.store.mark_chat_unread(chat_id, last_read_at)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }
 
-    fn has_unread_bookmark(&self, chat_id: &str) -> bool {
-        self.chat_states
-            .lock()
-            .unwrap()
-            .get(chat_id)
-            .is_some_and(|state| state.read.bookmark_message_set)
+    async fn set_read_bookmark(&self, chat_id: &str, bookmark: &str) -> Result<()> {
+        self.remote.set_read_bookmark(chat_id, bookmark).await?;
+        // A read of the recent chats need not list this one again.
+        if let Some(state) = self.chat_states.lock().unwrap().get_mut(chat_id) {
+            state.read.set_bookmark(bookmark);
+        }
+        Ok(())
     }
 
     fn message_id_at(&self, chat_id: &str, created_at: DateTime<Utc>) -> Result<String> {

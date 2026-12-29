@@ -879,10 +879,17 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub(crate) fn keep_confirmed_reads(&self, records: &mut [ChatRecord]) {
-        self.confirmed_reads
+        let changed_elsewhere = self
+            .confirmed_reads
             .lock()
             .unwrap()
             .apply(records, std::time::Instant::now());
+        for mark in changed_elsewhere {
+            let _ = self.events.send(CoreEvent::ChatUnreadMarkChanged {
+                chat_id: mark.chat_id,
+                marked_unread: mark.is_set,
+            });
+        }
     }
 
     fn any_chat_changed(&self, records: &[ChatRecord]) -> Result<bool> {

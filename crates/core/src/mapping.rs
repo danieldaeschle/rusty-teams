@@ -74,10 +74,15 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         .last_message_time()
         .or(chat.created_date_time)
         .or(chat.last_updated_date_time);
+    let marked_unread = chat
+        .viewpoint
+        .as_ref()
+        .and_then(|viewpoint| viewpoint.marked_unread);
     let last_read_at = chat
         .viewpoint
         .as_ref()
-        .and_then(|viewpoint| viewpoint.last_message_read_date_time);
+        .and_then(|viewpoint| viewpoint.last_message_read_date_time)
+        .map(|read| marked_unread.map_or(read, |marked| read.min(marked.from)));
     let last_from_me = chat
         .last_message_preview
         .as_ref()
@@ -108,8 +113,9 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         last_message_at,
         preview_at: last_message_at.filter(|_| !keeps_stored_preview && !line_unreadable),
         last_read_at,
-        unread: !last_event_system
-            && is_unread(chat.last_message_time(), last_read_at, last_from_me),
+        unread: marked_unread.is_some()
+            || !last_event_system
+                && is_unread(chat.last_message_time(), last_read_at, last_from_me),
         muted: false,
         members,
         bots,
@@ -136,6 +142,7 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         request: chat.request,
         writing: writing(chat, my_user_id),
         read_from_server: true,
+        marked_unread_at: marked_unread.map(|marked| marked.at),
     }
 }
 
