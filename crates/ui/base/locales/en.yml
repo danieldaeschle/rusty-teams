@@ -699,7 +699,7 @@ install:
   not_now: Not now
   dont_ask: "Don't ask again"
   failed: "Could not install: %{detail}"
-  removed: Removed from the application menu
+  removed: "Removed from the application menu. Your sign-in and cached messages stay; sign out to delete them."
   remove_failed: "Could not remove: %{detail}"
   menu_title: Application menu
   installed_detail: "Installed in %{folder}"

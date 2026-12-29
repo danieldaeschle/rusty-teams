@@ -31,17 +31,30 @@ pub fn is_build_output(executable: &Path) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
     data_dir: PathBuf,
+    config_dir: Option<PathBuf>,
 }
 
 impl Layout {
     pub fn new(data_dir: impl Into<PathBuf>) -> Layout {
         Layout {
             data_dir: data_dir.into(),
+            config_dir: None,
+        }
+    }
+
+    pub fn with_config_dir(
+        data_dir: impl Into<PathBuf>,
+        config_dir: impl Into<PathBuf>,
+    ) -> Layout {
+        Layout {
+            data_dir: data_dir.into(),
+            config_dir: Some(config_dir.into()),
         }
     }
 
     pub fn current() -> Option<Layout> {
-        directories::BaseDirs::new().map(|base| Layout::new(base.data_dir()))
+        directories::BaseDirs::new()
+            .map(|base| Layout::with_config_dir(base.data_dir(), base.config_dir()))
     }
 
     pub fn applications_dir(&self) -> PathBuf {
@@ -179,7 +192,28 @@ pub fn uninstall(layout: &Layout) -> io::Result<()> {
     }
     // Only when empty: anything else in there belongs to the user.
     let _ = fs::remove_dir(&install_dir);
+    remove_autostart_entries(layout)?;
     refresh_desktop_caches(layout);
+    Ok(())
+}
+
+fn remove_autostart_entries(layout: &Layout) -> io::Result<()> {
+    let Some(config_dir) = &layout.config_dir else {
+        return Ok(());
+    };
+    let autostart_dir = config_dir.join("autostart");
+    remove(autostart_dir.join(format!("{DESKTOP_ID}.desktop")))?;
+    for entry in fs::read_dir(&autostart_dir).into_iter().flatten().flatten() {
+        let is_ours = entry.file_name().to_str().is_some_and(|name| {
+            name.starts_with(&format!("{DESKTOP_ID}-")) && name.ends_with(".desktop")
+        });
+        if is_ours
+            && fs::read_to_string(entry.path())
+                .is_ok_and(|text| text.contains(crate::autostart::AUTOSTART_FLAG))
+        {
+            remove(entry.path())?;
+        }
+    }
     Ok(())
 }
 
@@ -817,6 +851,32 @@ mod tests {
         fs::write(layout.install_dir().join("notes.txt"), b"mine").unwrap();
         uninstall(&layout).unwrap();
         assert!(layout.install_dir().join("notes.txt").exists());
+    }
+
+    #[test]
+    fn uninstall_removes_autostart_entries_but_keeps_unrelated_ones() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("config");
+        let autostart = config.join("autostart");
+        fs::create_dir_all(&autostart).unwrap();
+
+        let main_entry = autostart.join(format!("{DESKTOP_ID}.desktop"));
+        let account_entry = autostart.join(format!("{DESKTOP_ID}-work.desktop"));
+        let foreign_entry = autostart.join("other-app.desktop");
+        fs::write(&main_entry, "[Desktop Entry]\nExec=\"/tmp/teams\" --autostart\n").unwrap();
+        fs::write(
+            &account_entry,
+            "[Desktop Entry]\nExec=\"/tmp/teams\" --autostart\n",
+        )
+        .unwrap();
+        fs::write(&foreign_entry, "[Desktop Entry]\nExec=other\n").unwrap();
+
+        let layout = Layout::with_config_dir(home.path().join("share"), &config);
+        uninstall(&layout).unwrap();
+
+        assert!(!main_entry.exists());
+        assert!(!account_entry.exists());
+        assert!(foreign_entry.exists());
     }
 
     #[test]
