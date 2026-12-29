@@ -9690,6 +9690,7 @@ dependencies = [
  "apple-native-keyring-store",
  "chrono",
  "directories",
+ "ego-tree",
  "flate2",
  "keyring-core",
  "log",

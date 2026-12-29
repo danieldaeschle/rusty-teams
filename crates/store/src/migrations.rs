@@ -269,6 +269,10 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0065_cleared_history.sql"),
         after: None,
     },
+    Migration {
+        script: "",
+        after: Some(search::reindex_formatted),
+    },
 ];
 
 pub fn latest_version() -> i64 {
