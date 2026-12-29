@@ -1647,7 +1647,13 @@ impl ConversationView {
     }
 
     fn render_typing_line(&mut self, cx: &App) -> Option<AnyElement> {
-        self.typing_shown = self.typing_faces(cx);
+        let request = self.chat_request(cx);
+        let hidden = request.is_some_and(|request| self.shows_request_page(&request));
+        self.typing_shown = if hidden {
+            Vec::new()
+        } else {
+            self.typing_faces(cx)
+        };
         let faces = &self.typing_shown;
         if faces.is_empty() {
             return None;
