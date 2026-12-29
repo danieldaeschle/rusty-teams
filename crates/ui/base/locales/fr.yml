@@ -1802,6 +1802,8 @@ sidebar:
   proposal_from: "Proposition de %{agent}"
   show_message_previews: Afficher les aperçus des messages
   mark_all_read: Tout marquer comme lu
+  mark_all_read_question: "Marquer tout ce qui est dans cette liste comme lu ?"
+  mark_all_read_detail: "Cette action est irréversible."
   collapse_all: Réduire toutes les sections
   hidden_teams: Équipes masquées
   shared_channel: "Canal partagé"

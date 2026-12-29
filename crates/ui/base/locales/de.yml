@@ -1404,7 +1404,7 @@ calls:
   stage:
     bring_back: "Zurückholen"
     full_window_hint: "Doppelklicken oder Esc drücken, um die Vollfensteransicht zu verlassen"
-    pop_out: "In eigenem Fenster öffnen"
+    pop_out: "Popout"
     popped: "Der freigegebene Inhalt ist in einem eigenen Fenster geöffnet"
     reset_zoom: "Zoom zurücksetzen"
     shared_content: "Freigegebener Inhalt"
@@ -1802,6 +1802,8 @@ sidebar:
   proposal_from: "Vorschlag von %{agent}"
   show_message_previews: Nachrichtenvorschauen anzeigen
   mark_all_read: Alle als gelesen markieren
+  mark_all_read_question: "Alles in dieser Liste als gelesen markieren?"
+  mark_all_read_detail: "Das lässt sich nicht rückgängig machen."
   collapse_all: Alle Abschnitte einklappen
   hidden_teams: Ausgeblendete Teams
   shared_channel: "Geteilter Kanal"

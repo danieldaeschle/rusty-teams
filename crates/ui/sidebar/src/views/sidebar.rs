@@ -1,9 +1,11 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -398,6 +400,9 @@ fn list_menu_button(id: &'static str) -> Button {
         .tooltip(tr("sidebar.more_options"))
 }
 
+pub const MARK_ALL_READ_CONFIRM_TAG: &str = "mark-all-read-confirm";
+const SKIP_MARK_ALL_READ_QUESTION: &str = "sidebar.mark_all_read.dont_ask";
+
 /// A menu item that shows the shortcut doing the same.
 fn shortcut_item(label: String, shortcut: &'static str) -> PopupMenuItem {
     let row_label = label.clone();
@@ -415,9 +420,9 @@ fn mark_all_read_item(sidebar: &WeakEntity<SidebarView>, read_only: bool) -> Pop
     shortcut_item(tr("sidebar.mark_all_read"), MARK_ALL_READ_LABEL)
         .icon(menu_icon(IconName::Glasses))
         .disabled(read_only)
-        .on_click(move |_, _, cx| {
+        .on_click(move |_, window, cx| {
             sidebar
-                .update(cx, |sidebar, cx| sidebar.mark_list_read(cx))
+                .update(cx, |sidebar, cx| sidebar.ask_mark_list_read(window, cx))
                 .ok();
         })
 }
@@ -1148,7 +1153,56 @@ impl SidebarView {
     }
 
     /// Marks everything in the open list as read.
-    pub fn mark_list_read(&mut self, cx: &mut Context<Self>) {
+    /// Asks first, as Teams does, until the user ticks "Don't ask again".
+    pub fn ask_mark_list_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if state.mode.read_only {
+            return;
+        }
+        let skip = state.store.meta(SKIP_MARK_ALL_READ_QUESTION).ok().flatten();
+        if skip.as_deref() == Some("1") {
+            return self.mark_list_read(cx);
+        }
+        let sidebar = cx.entity().downgrade();
+        let dont_ask = Rc::new(Cell::new(false));
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (sidebar, ticked, chosen) = (sidebar.clone(), dont_ask.clone(), dont_ask.clone());
+            let checkbox = Checkbox::new("mark-all-read-dont-ask")
+                .label(tr("install.dont_ask"))
+                .checked(dont_ask.get())
+                .on_click(move |checked, window, _| {
+                    ticked.set(*checked);
+                    window.refresh();
+                });
+            let cancel = Button::new("mark-all-read-cancel")
+                .label(tr("common.cancel"))
+                .on_click(|_, window, cx| window.close_dialog(cx));
+            let confirm = Button::new("mark-all-read-confirm")
+                .debug_selector(|| MARK_ALL_READ_CONFIRM_TAG.into())
+                .primary()
+                .label(tr("sidebar.mark_all_read"))
+                .on_click(move |_, window, cx| {
+                    sidebar
+                        .update(cx, |sidebar, cx| {
+                            if chosen.get() {
+                                let store = &sidebar.state.read(cx).store;
+                                let _ = store.set_meta(SKIP_MARK_ALL_READ_QUESTION, "1");
+                            }
+                            sidebar.mark_list_read(cx)
+                        })
+                        .ok();
+                    window.close_dialog(cx);
+                });
+            alert
+                .title(tr("sidebar.mark_all_read_question"))
+                .description(tr("sidebar.mark_all_read_detail"))
+                .child(checkbox)
+                .footer(DialogFooter::new().child(cancel).child(confirm))
+                .on_ok(|_, _, _| false)
+        });
+    }
+
+    fn mark_list_read(&mut self, cx: &mut Context<Self>) {
         let tab = self.tab;
         self.state.update(cx, |state, cx| {
             if state.mode.read_only {

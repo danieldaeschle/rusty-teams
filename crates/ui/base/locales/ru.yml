@@ -1404,7 +1404,7 @@ calls:
   stage:
     bring_back: "Вернуть"
     full_window_hint: "Дважды щелкните или нажмите Esc, чтобы выйти из режима полного окна"
-    pop_out: "В отдельное окно"
+    pop_out: "Отдельное окно"
     popped: "Общее содержимое открыто в отдельном окне"
     reset_zoom: "Сбросить масштаб"
     shared_content: "Общее содержимое"
@@ -1802,6 +1802,8 @@ sidebar:
   proposal_from: "Предложение от %{agent}"
   show_message_previews: Показывать предварительный просмотр сообщений
   mark_all_read: Пометить все как прочитанные
+  mark_all_read_question: "Отметить всё в этом списке как прочитанное?"
+  mark_all_read_detail: "Это действие нельзя отменить."
   collapse_all: Свернуть все разделы
   hidden_teams: Скрытые команды
   shared_channel: "Общий канал"

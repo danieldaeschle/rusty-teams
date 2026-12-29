@@ -2473,7 +2473,12 @@ impl Render for AppShell {
                     .update(cx, |sidebar, cx| sidebar.clear_filters(window, cx));
             }))
             .on_action(cx.listener(|this, _: &MarkAllRead, window, cx| {
-                this.act_on_list(SidebarView::mark_list_read, window, cx)
+                if this.covers_list(window, cx) || !this.sidebar.read(cx).shows_list() {
+                    cx.propagate();
+                    return;
+                }
+                this.sidebar
+                    .update(cx, |sidebar, cx| sidebar.ask_mark_list_read(window, cx))
             }))
             .on_action(cx.listener(|this, _: &CollapseAllSections, window, cx| {
                 this.act_on_list(SidebarView::collapse_list, window, cx)

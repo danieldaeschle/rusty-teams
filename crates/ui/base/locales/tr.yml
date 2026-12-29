@@ -1404,7 +1404,7 @@ calls:
   stage:
     bring_back: Geri getir
     full_window_hint: Tam pencereden çıkmak için çift tıklayın veya Esc'ye basın
-    pop_out: Ayrı pencerede aç
+    pop_out: Ayrı pencere
     popped: Paylaşılan içerik kendi penceresinde açık
     reset_zoom: Yakınlaştırmayı sıfırla
     shared_content: Paylaşılan içerik
@@ -1802,6 +1802,8 @@ sidebar:
   proposal_from: "%{agent} önerisi"
   show_message_previews: İleti önizlemelerini göster
   mark_all_read: Tümünü okundu olarak işaretle
+  mark_all_read_question: "Bu listedeki her şey okundu olarak işaretlensin mi?"
+  mark_all_read_detail: "Bu işlem geri alınamaz."
   collapse_all: Tüm bölümleri daralt
   hidden_teams: Gizli ekipler
   shared_channel: "Paylaşılan kanal"

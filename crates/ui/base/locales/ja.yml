@@ -1588,6 +1588,8 @@ sidebar:
   proposal_from: "%{agent} からの提案"
   show_message_previews: メッセージのプレビューを表示
   mark_all_read: すべて既読にする
+  mark_all_read_question: "このリストのすべてを既読にしますか?"
+  mark_all_read_detail: "この操作は元に戻せません。"
   collapse_all: すべてのセクションを折りたたむ
   hidden_teams: 非表示のチーム
   shared_channel: "共有チャネル"

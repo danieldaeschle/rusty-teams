@@ -1802,6 +1802,8 @@ sidebar:
   proposal_from: "%{agent}의 제안"
   show_message_previews: "메시지 미리 보기 표시"
   mark_all_read: "모두 읽음으로 표시"
+  mark_all_read_question: "이 목록의 모든 항목을 읽음으로 표시할까요?"
+  mark_all_read_detail: "이 작업은 취소할 수 없습니다."
   collapse_all: "모든 섹션 축소"
   hidden_teams: "숨겨진 팀"
   shared_channel: "공유 채널"

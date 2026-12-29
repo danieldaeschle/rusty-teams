@@ -1802,6 +1802,8 @@ sidebar:
   proposal_from: "来自 %{agent} 的建议"
   show_message_previews: 显示消息预览
   mark_all_read: 全部标记为已读
+  mark_all_read_question: "将此列表中的所有内容标记为已读?"
+  mark_all_read_detail: "此操作无法撤消。"
   collapse_all: 折叠所有分区
   hidden_teams: 隐藏的团队
   shared_channel: "共享频道"

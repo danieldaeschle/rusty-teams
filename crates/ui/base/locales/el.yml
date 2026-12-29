@@ -1802,6 +1802,8 @@ sidebar:
   proposal_from: "Πρόταση από %{agent}"
   show_message_previews: Εμφάνιση προεπισκοπήσεων μηνυμάτων
   mark_all_read: Σήμανση όλων ως αναγνωσμένων
+  mark_all_read_question: "Σήμανση όλων σε αυτή τη λίστα ως αναγνωσμένων;"
+  mark_all_read_detail: "Αυτή η ενέργεια δεν μπορεί να αναιρεθεί."
   collapse_all: Σύμπτυξη όλων των ενοτήτων
   hidden_teams: Κρυφές ομάδες
   shared_channel: "Κοινόχρηστο κανάλι"

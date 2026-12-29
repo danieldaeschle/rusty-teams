@@ -1404,7 +1404,7 @@ calls:
   stage:
     bring_back: "Obnoviť"
     full_window_hint: "Dvojitým kliknutím alebo stlačením Esc opustíte celé okno"
-    pop_out: "Otvoriť v samostatnom okne"
+    pop_out: "Nové okno"
     popped: "Zdieľaný obsah je otvorený v samostatnom okne"
     reset_zoom: "Obnoviť priblíženie"
     shared_content: "Zdieľaný obsah"
@@ -1802,6 +1802,8 @@ sidebar:
   proposal_from: "Návrh od agenta %{agent}"
   show_message_previews: Zobrazovať ukážky správ
   mark_all_read: Označiť všetko ako prečítané
+  mark_all_read_question: "Označiť všetko v tomto zozname ako prečítané?"
+  mark_all_read_detail: "Túto akciu nie je možné vrátiť späť."
   collapse_all: Zbaliť všetky sekcie
   hidden_teams: Skryté tímy
   shared_channel: "Zdieľaný kanál"

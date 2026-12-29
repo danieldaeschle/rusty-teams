@@ -1802,6 +1802,8 @@ sidebar:
   proposal_from: "來自 %{agent} 的提案"
   show_message_previews: 顯示訊息預覽
   mark_all_read: 全部標示為已讀
+  mark_all_read_question: "將此清單中的所有內容標示為已讀?"
+  mark_all_read_detail: "此動作無法復原。"
   collapse_all: 摺疊所有區段
   hidden_teams: 隱藏的團隊
   shared_channel: "共用頻道"

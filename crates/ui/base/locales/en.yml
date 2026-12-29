@@ -1802,6 +1802,8 @@ sidebar:
   proposal_from: "Proposal from %{agent}"
   show_message_previews: Show message previews
   mark_all_read: Mark all as read
+  mark_all_read_question: "Mark everything in this list as read?"
+  mark_all_read_detail: "This can't be undone."
   collapse_all: Collapse all sections
   hidden_teams: Hidden teams
   shared_channel: "Shared channel"
