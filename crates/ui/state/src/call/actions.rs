@@ -4260,7 +4260,7 @@ mod tests {
         let (organizer, mut control) = app_with_commands(cx, live_meeting(true), None);
         cx.update(|cx| {
             organizer.update(cx, |state, cx| {
-                state.run_call_record_action(RecordAction::Start(RecordingKind::Video), cx);
+                state.start_call_recording(RecordingKind::Video, "de-DE", cx);
                 state.apply_call_update(7, CallUpdate::Recording(true), cx);
                 state.run_call_record_action(RecordAction::Stop(StopScope::Both), cx);
                 state.accept_recording_notice(cx);
@@ -4272,7 +4272,8 @@ mod tests {
             control.try_recv_command(),
             Some(CallCommand::StartRecording {
                 kind: RecordingKind::Video,
-                title: "Standup".into()
+                title: "Standup".into(),
+                language: "de-DE".into()
             })
         );
         assert_eq!(
@@ -4293,9 +4294,8 @@ mod tests {
         let (organizer, mut control) = app_with_commands(cx, live_meeting(true), None);
         cx.update(|cx| {
             organizer.update(cx, |state, cx| {
-                state.run_call_record_action(RecordAction::Start(RecordingKind::AudioOnly), cx);
-                state
-                    .run_call_record_action(RecordAction::Start(RecordingKind::TranscriptOnly), cx);
+                state.start_call_recording(RecordingKind::AudioOnly, "de-DE", cx);
+                state.start_call_recording(RecordingKind::TranscriptOnly, "fr-FR", cx);
                 state.run_call_record_action(RecordAction::Stop(StopScope::RecordingOnly), cx);
                 state.run_call_record_action(RecordAction::Stop(StopScope::TranscriptionOnly), cx);
             })
@@ -4305,14 +4305,16 @@ mod tests {
             control.try_recv_command(),
             Some(CallCommand::StartRecording {
                 kind: RecordingKind::AudioOnly,
-                title: title.clone()
+                title: title.clone(),
+                language: "de-DE".into()
             })
         );
         assert_eq!(
             control.try_recv_command(),
             Some(CallCommand::StartRecording {
                 kind: RecordingKind::TranscriptOnly,
-                title
+                title,
+                language: "fr-FR".into()
             })
         );
         assert_eq!(
@@ -4366,6 +4368,37 @@ mod tests {
         });
         assert!(chat_open && !transcript_open);
         assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_language_changes_while_only_the_transcript_runs(cx: &mut TestAppContext) {
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(7, CallUpdate::Transcribing(true), cx);
+                state.apply_call_update(7, CallUpdate::SpokenLanguage("pt-br".into()), cx);
+                assert_eq!(state.call_spoken_language(), "pt-BR");
+                state.choose_call_caption_language("de-DE", cx);
+            })
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetCaptionLanguage("de-DE".into()))
+        );
+        assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_next_meeting_starts_with_the_language_picked_last(cx: &mut TestAppContext) {
+        let _locale = app_base::ui_locale::locale_test_lock();
+        let (app, _control) = app_with_commands(cx, live_meeting(true), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.start_call_recording(RecordingKind::Video, "pt-BR", cx);
+                state.call.as_mut().unwrap().model.caption_language = None;
+                assert_eq!(state.call_spoken_language(), "pt-BR");
+            })
+        });
     }
 
     #[gpui_kit::test]

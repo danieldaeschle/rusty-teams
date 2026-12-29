@@ -337,6 +337,7 @@ impl Matrix {
                 vec![CallCommand::StartRecording {
                     kind,
                     title: SUBJECT.to_owned(),
+                    language: "en-US".to_owned(),
                 }]
             }
             "stop" => {

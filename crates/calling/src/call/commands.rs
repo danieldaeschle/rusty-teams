@@ -1595,11 +1595,16 @@ pub(super) async fn on_command(
                 s.caption_deadline = None;
             }
         }
-        Some(CallCommand::StartRecording { kind, title }) => {
+        Some(CallCommand::StartRecording {
+            kind,
+            title,
+            language,
+        }) => {
             if !s.is_echo {
                 s.recording_plan = RecordingPlan {
                     title,
                     kind,
+                    language,
                     ..RecordingPlan::default()
                 };
                 s.recording_flow.start_anew();

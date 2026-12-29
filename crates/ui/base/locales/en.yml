@@ -1361,6 +1361,8 @@ calls:
     size: "Size"
     spoken_language: "Spoken language"
     speaker_name: "Speaker name"
+    spoken_language_detail: "Choose the language everyone speaks. The transcript and the captions use it for everyone."
+    start: "Start"
     stop_detail: "The file is saved to the organizer's OneDrive and the link arrives in the meeting chat."
   stage:
     bring_back: "Bring back"

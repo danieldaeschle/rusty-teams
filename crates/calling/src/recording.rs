@@ -145,6 +145,7 @@ pub struct RecordingPlan {
     pub title: String,
     pub kind: RecordingKind,
     pub scope: StopScope,
+    pub language: String,
 }
 
 impl RecordingPlan {
@@ -166,6 +167,7 @@ pub struct StartDetails<'a> {
     pub meeting_title: &'a str,
     pub organizer_name: &'a str,
     pub correlation_id: &'a str,
+    pub spoken_language: &'a str,
 }
 
 /// The skype token is added inside the page, so the body travels without it.
@@ -181,7 +183,7 @@ pub fn start_body(kind: RecordingKind, details: StartDetails<'_>) -> Value {
         "meetingTitle": details.meeting_title,
         "exchangeId": null,
         "meetingOrganizer": details.organizer_name,
-        "spokenLanguage": "",
+        "spokenLanguage": details.spoken_language.to_ascii_lowercase(),
         "type": "start",
     });
     let mut body = json!({
@@ -437,6 +439,7 @@ mod tests {
             meeting_title: "Standup",
             organizer_name: "Me",
             correlation_id: "corr-1",
+            spoken_language: "pt-BR",
         }
     }
 
@@ -453,6 +456,7 @@ mod tests {
         let parameters = &body["actionParameters"];
         assert_eq!(parameters["type"], "start");
         assert_eq!(parameters["recordingMode"], "Normal");
+        assert_eq!(parameters["spokenLanguage"], "pt-br");
         assert_eq!(parameters["meetingTitle"], "Standup");
         assert_eq!(
             parameters["recordingStorageSettings"][0]["StorageType"],
@@ -519,6 +523,7 @@ mod tests {
             title: "Standup".into(),
             kind: RecordingKind::AudioOnly,
             scope: StopScope::RecordingOnly,
+            language: "de-DE".into(),
         };
         assert_eq!(
             plan.start(),

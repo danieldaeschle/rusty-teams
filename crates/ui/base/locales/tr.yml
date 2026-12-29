@@ -1361,6 +1361,8 @@ calls:
     size: Boyut
     spoken_language: Konuşma dili
     speaker_name: "Konuşmacı adı"
+    spoken_language_detail: "Herkesin konuştuğu dili seçin. Transkript ve alt yazılar bu dili herkes için kullanır."
+    start: "Başlat"
     stop_detail: Dosya düzenleyenin OneDrive'ına kaydedilir ve bağlantı toplantı sohbetine gelir.
   stage:
     bring_back: Geri getir

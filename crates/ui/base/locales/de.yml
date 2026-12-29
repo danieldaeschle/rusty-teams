@@ -1361,6 +1361,8 @@ calls:
     size: "Grösse"
     spoken_language: "Gesprochene Sprache"
     speaker_name: "Sprechername"
+    spoken_language_detail: "Wählen Sie die Sprache, die alle sprechen. Transkript und Untertitel verwenden sie für alle."
+    start: "Starten"
     stop_detail: "Die Datei wird im OneDrive der organisierenden Person gespeichert und der Link erscheint im Besprechungschat."
   stage:
     bring_back: "Zurückholen"

@@ -893,7 +893,8 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::IncomingVideo(enabled));
                 }
                 Some(CallCommand::SetCameraEffects(_) | CallCommand::SetVideoQuality(_) | CallCommand::SetVideoWants(_) | CallCommand::SetShareMotion(_) | CallCommand::SetShareStandout(_)) => {}
-                Some(CallCommand::StartRecording { kind, .. }) => {
+                Some(CallCommand::StartRecording { kind, language, .. }) => {
+                    control.send(CallUpdate::SpokenLanguage(language));
                     recording_on = kind != RecordingKind::TranscriptOnly;
                     transcribing_on = true;
                     control.send(CallUpdate::Recording(recording_on));
@@ -906,7 +907,7 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::Recording(recording_on));
                     control.send(CallUpdate::Transcribing(transcribing_on));
                 }
-                Some(CallCommand::SetCaptionLanguage(_)) => {}
+                Some(CallCommand::SetCaptionLanguage(language)) => control.send(CallUpdate::SpokenLanguage(language)),
                 Some(CallCommand::ConsentToRecording) => control.send(CallUpdate::ConsentRequired(false)),
                 Some(command @ (CallCommand::Hold(_) | CallCommand::HoldForSwitch)) => {
                     let hold = command != CallCommand::Hold(false);

@@ -1361,6 +1361,8 @@ calls:
     size: Dimensione
     spoken_language: Lingua parlata
     speaker_name: "Nome del relatore"
+    spoken_language_detail: "Scegli la lingua parlata da tutti. La trascrizione e i sottotitoli la usano per tutti."
+    start: "Avvia"
     stop_detail: "Il file viene salvato su OneDrive dell'organizzatore e il link viene condiviso nella chat della riunione."
   stage:
     bring_back: Ripristina

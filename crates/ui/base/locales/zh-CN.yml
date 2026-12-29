@@ -1361,6 +1361,8 @@ calls:
     size: "大小"
     spoken_language: "口述语言"
     speaker_name: "发言人姓名"
+    spoken_language_detail: "选择大家使用的语言。转录和字幕会对所有人使用该语言。"
+    start: "开始"
     stop_detail: "文件会保存到组织者的 OneDrive，链接会发送到会议聊天中。"
   stage:
     bring_back: "移回会议窗口"

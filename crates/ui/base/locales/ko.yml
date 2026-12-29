@@ -1361,6 +1361,8 @@ calls:
     size: "크기"
     spoken_language: "음성 언어"
     speaker_name: "화자 이름"
+    spoken_language_detail: "모두가 사용하는 언어를 선택하세요. 대화 기록과 캡션이 모든 사람에게 이 언어를 사용합니다."
+    start: "시작"
     stop_detail: "파일은 이끌이의 OneDrive에 저장되며 링크는 모임 채팅에 게시됩니다."
   stage:
     bring_back: "다시 가져오기"

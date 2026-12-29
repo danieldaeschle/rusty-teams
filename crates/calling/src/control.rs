@@ -125,6 +125,8 @@ pub enum CallCommand {
     StartRecording {
         kind: RecordingKind,
         title: String,
+        /// A tag of `SPOKEN_LANGUAGES`.
+        language: String,
     },
     StopRecording {
         scope: StopScope,
@@ -219,6 +221,8 @@ pub enum CallUpdate {
     RecordingPending(bool),
     RecordingAudioOnly(bool),
     Transcribing(bool),
+    /// The spoken language the recorder works with, for captions and the transcript alike.
+    SpokenLanguage(String),
     ConsentRequired(bool),
     Hold(HoldState),
     /// Sent after the local hold update, only in response to HoldForSwitch.

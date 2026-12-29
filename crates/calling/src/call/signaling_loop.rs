@@ -1744,6 +1744,16 @@ pub(super) async fn on_callback(
                     s.recording_audio_only = audio_only;
                     control.send(CallUpdate::RecordingAudioOnly(audio_only));
                 }
+                let spoken_language = s
+                    .roster
+                    .caption_bot()
+                    .and_then(|bot| bot.spoken_language.clone());
+                if let Some(language) =
+                    spoken_language.filter(|language| s.spoken_language.as_ref() != Some(language))
+                {
+                    s.spoken_language = Some(language.clone());
+                    control.send(CallUpdate::SpokenLanguage(language));
+                }
                 if s.caption_flow.wanted() {
                     run_bot_steps(
                         BotJob::Captions,

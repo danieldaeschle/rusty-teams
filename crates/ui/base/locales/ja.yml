@@ -1189,6 +1189,8 @@ calls:
     show_transcript: "トランスクリプトを表示"
     size: "サイズ"
     spoken_language: "音声言語"
+    spoken_language_detail: "全員が話している言語を選択してください。トランスクリプトと字幕は、全員に対してこの言語を使用します。"
+    start: "開始"
     stop_detail: "ファイルは開催者の OneDrive に保存され、リンクが会議チャットに届きます。"
   stage:
     bring_back: "元に戻す"

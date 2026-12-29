@@ -1361,6 +1361,8 @@ calls:
     size: "Veľkosť"
     spoken_language: "Hovorený jazyk"
     speaker_name: "Meno rečníka"
+    spoken_language_detail: "Vyberte jazyk, ktorým všetci hovoria. Prepis a titulky ho použijú pre všetkých."
+    start: "Spustiť"
     stop_detail: "Súbor sa uloží do OneDrivu organizátora a odkaz sa zobrazí v chate schôdze."
   stage:
     bring_back: "Obnoviť"

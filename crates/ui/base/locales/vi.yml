@@ -1361,6 +1361,8 @@ calls:
     size: "Kích cỡ"
     spoken_language: "Ngôn ngữ nói"
     speaker_name: "Tên người nói"
+    spoken_language_detail: "Chọn ngôn ngữ mà mọi người đang nói. Bản chép lời và phụ đề dùng ngôn ngữ này cho tất cả mọi người."
+    start: "Bắt đầu"
     stop_detail: "Tệp được lưu vào OneDrive của người tổ chức và liên kết sẽ được gửi trong trò chuyện cuộc họp."
   stage:
     bring_back: "Đưa trở lại"

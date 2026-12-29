@@ -1361,6 +1361,8 @@ calls:
     size: "الحجم"
     spoken_language: "اللغة المنطوقة"
     speaker_name: "اسم المتحدث"
+    spoken_language_detail: "اختر اللغة التي يتحدث بها الجميع. يستخدمها النص المكتوب والتسميات التوضيحية للجميع."
+    start: "بدء"
     stop_detail: "يتم حفظ الملف في OneDrive الخاص بالمنظم ويصل الرابط في محادثة الاجتماع."
   stage:
     bring_back: "إعادة"

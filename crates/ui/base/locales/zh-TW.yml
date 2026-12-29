@@ -1361,6 +1361,8 @@ calls:
     size: "大小"
     spoken_language: "口說語言"
     speaker_name: "發言者姓名"
+    spoken_language_detail: "選擇大家使用的語言。文字記錄和字幕會對所有人使用此語言。"
+    start: "開始"
     stop_detail: "檔案已儲存至主辦人的 OneDrive，連結會張貼在會議聊天中。"
   stage:
     bring_back: "移回視窗"

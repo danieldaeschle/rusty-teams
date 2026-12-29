@@ -27,6 +27,7 @@ pub mod hand_badge;
 pub mod prejoin_view;
 pub mod share_bar;
 pub mod share_panel;
+pub mod spoken_language;
 pub mod transfer_picker;
 
 pub(crate) use app_conversation::views::conversation;

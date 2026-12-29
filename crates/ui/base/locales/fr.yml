@@ -1361,6 +1361,8 @@ calls:
     size: "Taille"
     spoken_language: "Langue parlée"
     speaker_name: "Nom de l'intervenant"
+    spoken_language_detail: "Choisissez la langue parlée par tous. La transcription et les sous-titres l'utilisent pour tout le monde."
+    start: "Démarrer"
     stop_detail: "Le fichier est enregistré dans le OneDrive de l'organisateur et le lien arrive dans la conversation de la réunion."
   stage:
     bring_back: "Rétablir"

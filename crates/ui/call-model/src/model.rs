@@ -707,6 +707,11 @@ impl CallModel {
             CallUpdate::Recording(on) => self.recording = on,
             CallUpdate::RecordingAudioOnly(audio_only) => self.recording_audio_only = audio_only,
             CallUpdate::Transcribing(on) => self.transcribing = on,
+            CallUpdate::SpokenLanguage(tag) => {
+                if !self.language_pending {
+                    self.caption_language = calling::spoken_language(&tag).map(str::to_owned);
+                }
+            }
             CallUpdate::RecordingPending(pending) => self.record_pending = pending,
             CallUpdate::MeetingTenant(tenant) => self.meeting_tenant = Some(tenant),
             CallUpdate::ConsentRequired(required) => self.consent_required = required,
@@ -803,7 +808,7 @@ impl CallModel {
     }
 
     pub fn take_ready_caption_language(&mut self) -> Option<String> {
-        if self.language_pending && self.captions == CaptionState::On {
+        if self.language_pending && (self.captions == CaptionState::On || self.transcribing) {
             self.language_pending = false;
             return self.caption_language.clone();
         }

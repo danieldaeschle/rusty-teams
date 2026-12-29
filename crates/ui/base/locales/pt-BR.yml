@@ -1361,6 +1361,8 @@ calls:
     size: "Tamanho"
     spoken_language: "Idioma falado"
     speaker_name: "Nome do locutor"
+    spoken_language_detail: "Escolha o idioma que todos estão falando. A transcrição e as legendas usam esse idioma para todos."
+    start: "Iniciar"
     stop_detail: "O arquivo é salvo no OneDrive do organizador e o link chega no chat da reunião."
   stage:
     bring_back: "Trazer de volta"

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use calling::{CallCommand, CallSpec, Callee, EndKind, EndReason, HoldState};
+use calling::{CallCommand, CallSpec, Callee, EndKind, EndReason, HoldState, RecordingKind};
 use gpui_kit::*;
 
 use super::alone::AloneStep;
@@ -14,6 +14,7 @@ use crate::app_state::{AppEvent, AppState};
 use crate::data::is_one_on_one;
 
 const DEMO_ROOM_GUESTS: usize = 3;
+const SPOKEN_LANGUAGE_META_KEY: &str = "call_spoken_language";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferCandidate {
@@ -54,6 +55,7 @@ impl AppState {
             RecordAction::Start(kind) => CallCommand::StartRecording {
                 kind,
                 title: call.model.title.clone(),
+                language: self.call_spoken_language().to_owned(),
             },
             RecordAction::Stop(scope) => CallCommand::StopRecording { scope },
         };
@@ -104,12 +106,53 @@ impl AppState {
             return;
         };
         call.model.choose_caption_language(tag);
-        let captions_off = !call.model.captions_on();
-        if captions_off {
+        let unused = !call.model.captions_on() && !call.model.transcribing;
+        let _ = self.store.set_meta(SPOKEN_LANGUAGE_META_KEY, tag);
+        if unused {
             self.send_call_command(CallCommand::SetCaptions(true));
         }
         self.send_ready_caption_language();
         cx.notify();
+    }
+
+    /// What Teams preselects: the language of this meeting, else the last one picked, else the
+    /// language of the app.
+    pub fn call_spoken_language(&self) -> &'static str {
+        let meeting = self
+            .call
+            .as_ref()
+            .and_then(|call| call.model.caption_language.clone());
+        let picked = || self.store.meta(SPOKEN_LANGUAGE_META_KEY).ok().flatten();
+        let app = app_base::ui_locale::active_language();
+        // The system knows the region, "de" of the app does not.
+        let system = Some(app_base::ui_locale::os_language_tag())
+            .filter(|tag| tag.split(['-', '_']).next() == Some(app.as_str()));
+        meeting
+            .or_else(picked)
+            .or(system)
+            .and_then(|tag| calling::spoken_language(&tag))
+            .or_else(|| calling::spoken_language(&app))
+            .unwrap_or(calling::SPOKEN_LANGUAGES[0].0)
+    }
+
+    /// Starts a recording or transcription in the language picked for it.
+    pub fn start_call_recording(
+        &mut self,
+        kind: RecordingKind,
+        language: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let running = call.model.captions_on() || call.model.transcribing;
+        if running && call.model.caption_language.as_deref() != Some(language) {
+            self.choose_call_caption_language(language, cx);
+        } else {
+            call.model.caption_language = Some(language.to_owned());
+            let _ = self.store.set_meta(SPOKEN_LANGUAGE_META_KEY, language);
+        }
+        self.run_call_record_action(RecordAction::Start(kind), cx);
     }
 
     fn send_ready_caption_language(&mut self) {

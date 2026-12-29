@@ -1361,6 +1361,8 @@ calls:
     size: "Rozmiar"
     spoken_language: "Język mówiony"
     speaker_name: "Nazwa mówcy"
+    spoken_language_detail: "Wybierz język, którym mówią wszyscy. Transkrypcja i napisy używają go dla wszystkich."
+    start: "Rozpocznij"
     stop_detail: "Plik zostanie zapisany w usłudze OneDrive organizatora, a link pojawi się na czacie spotkania."
   stage:
     bring_back: "Przywróć"
