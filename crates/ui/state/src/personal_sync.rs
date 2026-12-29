@@ -642,13 +642,15 @@ async fn sync_personal_activity(
 ) -> bool {
     let should_sync = cache
         .last_activity_sync
-        .is_none_or(|at| at.elapsed() >= ACTIVITY_SYNC_INTERVAL);
+        .is_none_or(|last_sync| last_sync.elapsed() >= ACTIVITY_SYNC_INTERVAL);
     if !should_sync {
         return false;
     }
     cache.last_activity_sync = Some(Instant::now());
-    let feed =
-        chatsvc::ActivityFeed::with_conversation_url(transport, chatsvc::personal::activity_feed_url());
+    let feed = chatsvc::ActivityFeed::with_conversation_url(
+        transport,
+        chatsvc::personal::activity_feed_url(),
+    );
     let snapshot = match feed.snapshot().await {
         Ok(snapshot) => snapshot,
         Err(error) => {
@@ -656,18 +658,27 @@ async fn sync_personal_activity(
             return false;
         }
     };
-    let previous = store
-        .meta(META_ACTIVITY_FEED)
-        .ok()
-        .flatten()
-        .and_then(|text| serde_json::from_str::<chatsvc::ActivitySnapshot>(&text).ok());
+    let previous = match store.meta(META_ACTIVITY_FEED) {
+        Ok(Some(text)) => serde_json::from_str::<chatsvc::ActivitySnapshot>(&text).ok(),
+        Ok(None) => None,
+        Err(error) => {
+            log::warn!("could not read stored personal activity feed: {error}");
+            return false;
+        }
+    };
     if previous.as_ref() == Some(&snapshot) {
         return false;
     }
     let Ok(serialized) = serde_json::to_string(&snapshot) else {
         return false;
     };
-    store.set_meta(META_ACTIVITY_FEED, &serialized).is_ok()
+    match store.set_meta(META_ACTIVITY_FEED, &serialized) {
+        Ok(()) => true,
+        Err(error) => {
+            log::warn!("could not store personal activity feed: {error}");
+            false
+        }
+    }
 }
 
 async fn fetch_all_conversations(

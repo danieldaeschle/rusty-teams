@@ -337,16 +337,23 @@ fn timestamp_ms(value: &Value) -> Option<i64> {
 }
 
 /// Keeps pagination on `conversation_url` when a server echoes a different host in `backwardLink`.
+/// Rejects non-HTTPS, credentialed, or port-mismatched links and cross-host links with no query.
 fn backward_page_url(conversation_url: &str, backward_link: &str) -> Option<String> {
     let parsed = url::Url::parse(backward_link).ok()?;
     let base = url::Url::parse(conversation_url).ok()?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port() != base.port()
+    {
+        return None;
+    }
     if parsed.host_str() == base.host_str() {
         return Some(backward_link.to_owned());
     }
-    match parsed.query().filter(|query| !query.is_empty()) {
-        Some(query) => Some(format!("{conversation_url}/messages?{query}")),
-        None => Some(backward_link.to_owned()),
-    }
+    let query = parsed.query().filter(|query| !query.is_empty())?;
+    let trimmed_base = conversation_url.trim_end_matches('/');
+    Some(format!("{trimmed_base}/messages?{query}"))
 }
 
 #[cfg(test)]
@@ -526,6 +533,28 @@ mod tests {
         assert!(!snapshot.counts_for_bell(&item(350, true)));
     }
 
+    #[test]
+    fn backward_page_url_enforces_https_and_rewrites_cross_host_queries() {
+        let base = "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/48%3Anotifications";
+        assert_eq!(
+            backward_page_url(base, "https://teams.live.com/next?startTime=2").as_deref(),
+            Some("https://teams.live.com/next?startTime=2")
+        );
+        assert_eq!(
+            backward_page_url(base, "https://msgapi.teams.live.com/next?startTime=2").as_deref(),
+            Some("https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/48%3Anotifications/messages?startTime=2")
+        );
+        assert_eq!(backward_page_url(base, "https://evil.example/next"), None);
+        assert_eq!(
+            backward_page_url(base, "http://teams.live.com/next?startTime=2"),
+            None
+        );
+        assert_eq!(
+            backward_page_url(base, "https://user:pass@teams.live.com/next?startTime=2"),
+            None
+        );
+    }
+
     #[tokio::test]
     async fn snapshot_reads_the_horizons_then_pages_backward() {
         let transport = Canned::new(vec![
@@ -533,7 +562,7 @@ mod tests {
             (
                 200,
                 json!({"messages": [message("a", 10, json!({"activityType": "mention", "activityTimestamp": "10"}), "true")],
-                       "_metadata": {"backwardLink": "https://next"}}),
+                       "_metadata": {"backwardLink": "https://teams.cloud.microsoft/next?page=2"}}),
             ),
             (
                 200,
@@ -558,7 +587,7 @@ mod tests {
                 "{BASE}/messages?view=msnp24Equivalent|supportsMessageProperties&pageSize=200&startTime=1"
             )
         );
-        assert_eq!(requests[2].url, "https://next");
+        assert_eq!(requests[2].url, "https://teams.cloud.microsoft/next?page=2");
         assert_eq!(requests.len(), 3);
     }
 
