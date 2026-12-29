@@ -233,9 +233,10 @@ pub fn updates_disabled() -> bool {
 }
 
 pub fn check(paths: &UpdatePaths) -> bool {
-    if swap_forbidden() {
-        return false;
-    }
+    !swap_forbidden() && staged_is_ready(paths)
+}
+
+fn staged_is_ready(paths: &UpdatePaths) -> bool {
     let published = std::fs::read_to_string(&paths.version_file).ok();
     update_is_ready(
         running_version(),
@@ -267,20 +268,20 @@ pub fn current_paths() -> Option<UpdatePaths> {
 
 /// `open_link` is a message link still waiting for its chat; the new version opens it.
 /// `may_restart` is asked once everything is checked, right before the swap; without its yes
-/// nothing changes and the result is `false`.
-pub fn install_and_relaunch(
+/// nothing changes and the result is `false`. What it returns is kept until the swap is done.
+pub fn install_and_relaunch<Permit>(
     paths: &UpdatePaths,
     open_link: Option<&str>,
-    may_restart: impl FnOnce() -> bool,
+    may_restart: impl FnOnce() -> Option<Permit>,
 ) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     if paths.exe.extension().is_some_and(|ext| ext == "app") {
         return install_and_relaunch_macos(paths, open_link, may_restart);
     }
     crate::release_signature::verify_file(&paths.update_exe)?;
-    if !may_restart() {
+    let Some(_permit) = may_restart() else {
         return Ok(false);
-    }
+    };
     let files = RealFileSystem;
     let completed = apply_plan(&files, &swap_plan(paths))?;
     // A message link still waiting for its chat opens in the new version.
@@ -299,10 +300,10 @@ pub fn install_and_relaunch(
 }
 
 #[cfg(target_os = "macos")]
-fn install_and_relaunch_macos(
+fn install_and_relaunch_macos<Permit>(
     paths: &UpdatePaths,
     open_link: Option<&str>,
-    may_restart: impl FnOnce() -> bool,
+    may_restart: impl FnOnce() -> Option<Permit>,
 ) -> Result<bool, String> {
     crate::release_signature::verify_file(&paths.update_exe)?;
     let parent = paths
@@ -331,9 +332,9 @@ fn install_and_relaunch_macos(
     if !verify_status.success() {
         return Err(format!("Bundle signature invalid ({verify_status})"));
     }
-    if !may_restart() {
+    let Some(_permit) = may_restart() else {
         return Ok(false);
-    }
+    };
     let files = RealFileSystem;
     let completed = apply_plan(&files, &macos_swap_plan(paths, &extracted_app))?;
     let arguments = crate::start_flags::restart_arguments_with_link(open_link);
@@ -554,8 +555,10 @@ pub fn self_update_allowed() -> bool {
     }
     #[cfg(target_os = "macos")]
     {
-        return std::env::current_exe()
-            .is_ok_and(|executable| macos_update_allowed(&executable, is_dir_writable));
+        // Releases carry no app for Intel, those copies point at the release page.
+        return cfg!(target_arch = "aarch64")
+            && std::env::current_exe()
+                .is_ok_and(|executable| macos_update_allowed(&executable, is_dir_writable));
     }
     #[cfg(windows)]
     {
@@ -681,10 +684,10 @@ mod tests {
         let paths = install(directory.path());
         fs::write(&paths.update_exe, "#!/bin/sh\nexit 0\n").unwrap();
         fs::set_permissions(&paths.update_exe, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(check(&paths));
-        assert!(!install_and_relaunch(&paths, None, || false).unwrap());
+        assert!(staged_is_ready(&paths));
+        assert!(!install_and_relaunch(&paths, None, || None::<()>).unwrap());
         assert!(paths.update_exe.exists() && !paths.old_exe.exists());
-        assert!(install_and_relaunch(&paths, None, || true).unwrap());
+        assert!(install_and_relaunch(&paths, None, || Some(())).unwrap());
         assert_eq!(
             fs::read_to_string(&paths.exe).unwrap(),
             "#!/bin/sh\nexit 0\n"

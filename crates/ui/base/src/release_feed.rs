@@ -519,12 +519,9 @@ fn staged_version_allowed(staged_tag: &str, running_tag: &str) -> bool {
     }
 }
 
-/// Validates channel policy and version ordering, then installs the staged update
-/// while holding `STAGING_LOCK`, preventing a pre-release staged concurrently from
-/// slipping past an opt-out check and refusing downgrades when `running_tag` is set.
-/// Returns `Ok(false)` when this copy may not update, `may_restart` says no, the staged artifact is missing,
-/// a staged pre-release was discarded because the effective preference opts out, or
-/// the staged semver tag is not newer than `running_tag`.
+/// Installs the staged update when its channel and version are allowed, and starts it.
+/// Returns `Ok(false)` when this copy may not update, `may_restart` says no, or the staged update is
+/// missing, not allowed (then it is deleted) or was replaced meanwhile.
 pub fn install_allowed_staged(
     paths: &UpdatePaths,
     running_tag: Option<&str>,
@@ -532,27 +529,65 @@ pub fn install_allowed_staged(
     open_link: Option<&str>,
     may_restart: impl FnOnce() -> bool,
 ) -> Result<bool, String> {
-    let _guard = lock_staging();
     if crate::updater::swap_forbidden() {
         return Ok(false);
     }
+    install_staged(
+        paths,
+        running_tag,
+        include_prereleases,
+        open_link,
+        may_restart,
+    )
+}
+
+fn install_staged(
+    paths: &UpdatePaths,
+    running_tag: Option<&str>,
+    include_prereleases: bool,
+    open_link: Option<&str>,
+    may_restart: impl FnOnce() -> bool,
+) -> Result<bool, String> {
+    let allowed_tag = || allowed_staged_tag_unlocked(paths, running_tag, include_prereleases);
+    let checked = {
+        let _guard = lock_staging();
+        allowed_tag()
+    };
+    let Some(checked) = checked else {
+        return Ok(false);
+    };
+    // The lock is free while `may_restart` waits for the UI thread, which takes it too. From the
+    // second look on it is held, so no other update is staged in the middle of the swap.
+    crate::updater::install_and_relaunch(paths, open_link, || {
+        if !may_restart() {
+            return None;
+        }
+        let guard = lock_staging();
+        (allowed_tag().as_ref() == Some(&checked)).then_some(guard)
+    })
+}
+
+/// The tag of the staged update. One this copy must not install is deleted.
+fn allowed_staged_tag_unlocked(
+    paths: &UpdatePaths,
+    running_tag: Option<&str>,
+    include_prereleases: bool,
+) -> Option<String> {
     let effective_prereleases =
         read_nightly_preference_unlocked(paths).unwrap_or(include_prereleases);
     if !effective_prereleases && staged_is_prerelease_unlocked(paths) {
         remove_staged_unlocked(paths);
-        return Ok(false);
+        return None;
     }
     if !paths.update_exe.exists() || !paths.version_file.exists() {
-        return Ok(false);
+        return None;
     }
-    if let Some(running) = running_tag {
-        let staged_tag = fs::read_to_string(&paths.version_file).unwrap_or_default();
-        if !staged_version_allowed(&staged_tag, running) {
-            remove_staged_unlocked(paths);
-            return Ok(false);
-        }
+    let staged_tag = fs::read_to_string(&paths.version_file).unwrap_or_default();
+    if running_tag.is_some_and(|running| !staged_version_allowed(&staged_tag, running)) {
+        remove_staged_unlocked(paths);
+        return None;
     }
-    crate::updater::install_and_relaunch(paths, open_link, may_restart)
+    Some(staged_tag)
 }
 
 /// A newer release a previous run downloaded but did not install. A staged update that is not
@@ -1018,6 +1053,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_question_before_the_swap_does_not_hold_the_staging_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = UpdatePaths::beside(&directory.path().join("teams"));
+        write_partial(&paths);
+        stage(&paths, "v0.4.0", None, false).unwrap();
+        let installed = install_staged(&paths, Some("v0.3.0"), false, None, || {
+            assert!(!discard_unallowed_staged(&paths, false));
+            write_partial(&paths);
+            stage(&paths, "v0.5.0", None, false).unwrap()
+        });
+        assert!(!installed.unwrap(), "another update was staged meanwhile");
+        assert!(paths.update_exe.exists());
+    }
+
     /// What a finished download leaves for `stage`.
     fn write_partial(paths: &UpdatePaths) {
         fs::create_dir_all(paths.update_exe.parent().unwrap()).unwrap();
@@ -1348,13 +1398,13 @@ mod tests {
 
         write_partial(&paths);
         stage(&paths, "v0.3.0-nightly.1", None, false).unwrap();
-        assert!(!install_allowed_staged(&paths, None, false, None, || true).unwrap());
+        assert!(!install_staged(&paths, None, false, None, || true).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
 
         write_partial(&paths);
         stage(&paths, "v0.3.0", None, true).unwrap();
-        assert!(!install_allowed_staged(&paths, None, false, None, || true).unwrap());
+        assert!(!install_staged(&paths, None, false, None, || true).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
         assert!(!prerelease_marker(&paths).exists());
@@ -1378,13 +1428,13 @@ mod tests {
 
         write_partial(&paths);
         stage(&paths, "v0.2.0", None, false).unwrap();
-        assert!(!install_allowed_staged(&paths, Some("v0.3.0"), true, None, || true).unwrap());
+        assert!(!install_staged(&paths, Some("v0.3.0"), true, None, || true).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
 
         write_partial(&paths);
         stage(&paths, "v0.3.0", None, false).unwrap();
-        assert!(!install_allowed_staged(&paths, Some("v0.3.0"), true, None, || true).unwrap());
+        assert!(!install_staged(&paths, Some("v0.3.0"), true, None, || true).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
     }
@@ -1398,7 +1448,7 @@ mod tests {
         write_nightly_preference(&paths, false);
 
         // Even if the caller captured `include_prereleases = true` earlier, the lock re-read rejects it.
-        assert!(!install_allowed_staged(&paths, Some("v0.2.0"), true, None, || true).unwrap());
+        assert!(!install_staged(&paths, Some("v0.2.0"), true, None, || true).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
         assert!(!prerelease_marker(&paths).exists());

@@ -1105,7 +1105,9 @@ impl AppShell {
             let result = cx
                 .background_spawn(async move {
                     if demo_ready {
-                        updater::install_and_relaunch(&paths, open_link.as_deref(), may_restart)
+                        updater::install_and_relaunch(&paths, open_link.as_deref(), || {
+                            may_restart().then_some(())
+                        })
                     } else {
                         app_base::release_feed::install_allowed_staged(
                             &paths,
