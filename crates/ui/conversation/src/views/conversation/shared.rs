@@ -1242,6 +1242,8 @@ impl ConversationView {
                     search: self.shared.search.as_ref().map(|(input, _)| input),
                     download_states: self.item_download_states(downloads),
                     has_library: !self.in_chat(),
+                    can_upload: self.can_upload_to_chat(cx),
+                    uploading: self.chat_upload_running,
                 },
                 &run,
             ),
@@ -1325,6 +1327,7 @@ impl ConversationView {
                 cx.notify();
             }
             SharedCommand::ToggleSearch => self.toggle_shared_search(window, cx),
+            SharedCommand::UploadToChat => self.pick_files_for_chat(window, cx),
             SharedCommand::Sort(field) => {
                 self.shared.set_sort(self.shared.sort.select(field));
                 cx.notify();
@@ -1587,6 +1590,18 @@ impl ConversationView {
                     // the exact visible message row, as opposed to a stale index.
                     MessageItemAction::Open => {
                         self.run_shared(SharedCommand::OpenItem(index), window, cx);
+                    }
+                    MessageItemAction::Download => {
+                        if let SharedContent::File(card) = item.content.clone() {
+                            let message_id = item.message_id.clone();
+                            self.activate_file(
+                                &conversation_id,
+                                &message_id,
+                                card,
+                                DownloadSource::Share,
+                                cx,
+                            );
+                        }
                     }
                     MessageItemAction::JumpToPost => {
                         self.run_shared(SharedCommand::JumpToPost(index), window, cx);

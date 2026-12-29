@@ -73,6 +73,7 @@ mod render_env;
 mod scheduled;
 mod send;
 mod shared;
+mod shared_upload;
 mod suggested_replies;
 mod thread_pane;
 mod transcript;
@@ -428,6 +429,8 @@ pub struct ConversationView {
     typing_offset: Rc<Cell<f32>>,
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
+    /// Files picked in the Shared tab are on their way into the chat.
+    chat_upload_running: bool,
     header_width: Rc<Cell<f32>>,
     header_title_width: Cell<f32>,
     /// How wide the buttons of each conversation's header were drawn.
@@ -1231,6 +1234,7 @@ impl ConversationView {
             typing_offset: Rc::new(Cell::new(TYPING_BOTTOM_GAP)),
             typing_measure,
             typing_pulse,
+            chat_upload_running: false,
             header_width: Rc::default(),
             header_title_width: Cell::default(),
             header_buttons_width: RefCell::default(),
@@ -1655,7 +1659,9 @@ impl ConversationView {
 
     fn render_typing_line(&mut self, cx: &App) -> Option<AnyElement> {
         let request = self.chat_request(cx);
-        let hidden = request.is_some_and(|request| self.shows_request_page(&request));
+        let hidden = self.shared_active()
+            || self.recap_active()
+            || request.is_some_and(|request| self.shows_request_page(&request));
         self.typing_shown = if hidden {
             Vec::new()
         } else {
@@ -4299,6 +4305,7 @@ mod tests {
             .read_with(cx, |view, cx| view.chat_request(cx))
             .unwrap();
         assert!(view.read_with(cx, |view, _| view.shows_request_page(&request)));
+        assert!(!view.read_with(cx, |view, cx| view.can_upload_to_chat(cx)));
         view.update(cx, |view, cx| {
             view.mark_read(crate::read_state::ReadTrigger::Open, cx)
         });
@@ -4314,6 +4321,7 @@ mod tests {
             view.read_with(cx, |view, cx| view.chat_request(cx))
                 .is_none()
         );
+        assert!(view.read_with(cx, |view, cx| view.can_upload_to_chat(cx)));
     }
 
     #[gpui_kit::test]
