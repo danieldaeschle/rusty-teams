@@ -378,6 +378,8 @@ pub struct CallModel {
     pub remote_speaking: bool,
     pub speaking_mris: Vec<String>,
     pub connected_since: Option<Instant>,
+    /// When the meeting or group call itself began, before we joined it.
+    pub conversation_started: Option<Instant>,
     pub own_mri: Option<String>,
     pub tiles: Vec<Tile>,
     pub screen_sharer: Option<String>,
@@ -465,6 +467,7 @@ impl CallModel {
             remote_speaking: false,
             speaking_mris: Vec::new(),
             connected_since: None,
+            conversation_started: None,
             own_mri: None,
             tiles,
             screen_sharer: None,
@@ -1539,7 +1542,13 @@ impl CallModel {
     }
 
     pub fn timer_text(&self, now: Instant) -> String {
-        self.elapsed(now).map(format_elapsed).unwrap_or_default()
+        let Some(own) = self.elapsed(now) else {
+            return String::new();
+        };
+        let whole = self
+            .conversation_started
+            .map_or(own, |started| now.saturating_duration_since(started));
+        format_elapsed(own.max(whole))
     }
 
     pub fn has_reaction_controls(&self) -> bool {
@@ -1910,6 +1919,19 @@ mod tests {
         assert!(model.is_reconnecting());
         assert_eq!(model.connected_since, Some(since));
         assert!(!model.remote_speaking && !model.local_speaking);
+    }
+
+    #[test]
+    fn a_late_joiner_sees_how_long_the_meeting_runs() {
+        let mut model = connected_model();
+        let joined = model.connected_since.unwrap();
+        let now = joined + Duration::from_secs(700);
+        assert_eq!(model.timer_text(now), "11:40");
+        model.conversation_started = Some(joined + Duration::from_secs(100));
+        assert_eq!(model.timer_text(now), "11:40");
+        model.connected_since = Some(joined + Duration::from_secs(640));
+        assert_eq!(model.timer_text(now), "10:00");
+        assert_eq!(model.elapsed(now), Some(Duration::from_secs(60)));
     }
 
     #[test]

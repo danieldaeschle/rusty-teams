@@ -1176,6 +1176,7 @@ impl AppState {
             if let Some((address, display_name)) = pending_room {
                 self.invite_room_to_call(call_id, address, display_name, cx);
             }
+            self.sync_conversation_start();
             if finish_switch {
                 self.finish_meeting_switch(cx);
             } else if resumed {
@@ -1712,6 +1713,36 @@ impl AppState {
             info.fill_missing(super::MeetingInfo::demo(now));
         }
         info
+    }
+
+    fn sync_conversation_start(&mut self) {
+        let Some(call) = self.call.as_mut().filter(|call| {
+            matches!(call.model.kind, CallKind::Meeting | CallKind::Group)
+                && call.model.breakout.is_none()
+        }) else {
+            return;
+        };
+        let target = call.meeting_target.as_ref();
+        let started_at = target
+            .map(|target| target.thread_id.as_str())
+            .or(call.conversation_id.as_deref())
+            .and_then(|thread| self.live_meetings.get(thread))
+            .filter(|live| live.is_running(now_unix()))
+            .filter(|live| target.is_none_or(|target| live_matches_target(live, target)))
+            .and_then(|live| live.started_at);
+        if let Some(started_at) = started_at {
+            let age = Duration::from_secs((now_unix() - started_at).max(0).unsigned_abs());
+            let started = Instant::now().checked_sub(age);
+            let moved = match (call.model.conversation_started, started) {
+                (Some(old), Some(new)) => {
+                    old.max(new).duration_since(old.min(new)) >= Duration::from_secs(2)
+                }
+                _ => true,
+            };
+            if moved {
+                call.model.conversation_started = started;
+            }
+        }
     }
 
     /// Re-merges calendar and live meeting details into the active meeting's saved `meeting_info`
@@ -2883,6 +2914,7 @@ impl AppState {
         };
         if changed {
             self.refresh_call_meeting_info(cx);
+            self.sync_conversation_start();
             cx.emit(AppEvent::LiveMeeting);
             cx.notify();
         }
@@ -5550,6 +5582,15 @@ mod tests {
             let target = state.running_meeting(thread).unwrap().target().unwrap();
             state.call.as_mut().unwrap().meeting_target = Some(target);
             assert_eq!(state.meeting_banner().unwrap().1, "Release 42 rollout");
+            state.sync_conversation_start();
+            let started = state.call.as_ref().unwrap().model.conversation_started;
+            assert!(started.unwrap().elapsed() >= Duration::from_secs(453));
+            state.sync_conversation_start();
+            let model = &state.call.as_ref().unwrap().model;
+            assert_eq!(
+                model.conversation_started, started,
+                "the clock does not jump"
+            );
             state.call.as_mut().unwrap().model.lobby = true;
             assert!(state.meeting_banner().is_none());
             state.call.as_mut().unwrap().model.lobby = false;
