@@ -67,6 +67,7 @@ try {
   const BEARER_SCOPES = {
     "auth.fl": "https://auth.fl.teams.microsoft.com/teams.auth.readwrite",
     "mtsvc.fl": "https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite",
+    "personal.files": "https://my.microsoftpersonalcontent.com/v2/files.readwrite.all",
   };
 
   const BEARER_PATTERNS = {
