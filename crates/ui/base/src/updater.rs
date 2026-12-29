@@ -232,6 +232,16 @@ pub fn check(paths: &UpdatePaths) -> bool {
     ) && crate::release_signature::verify_file(&paths.update_exe).is_ok()
 }
 
+/// What starts this program again. After Remove its file is gone, and Linux still runs it through
+/// this link.
+pub fn running_program() -> std::io::Result<PathBuf> {
+    let program = std::env::current_exe()?;
+    if cfg!(target_os = "linux") && !program.exists() {
+        return Ok(PathBuf::from("/proc/self/exe"));
+    }
+    Ok(program)
+}
+
 pub fn current_paths() -> Option<UpdatePaths> {
     let exe = std::env::current_exe().ok()?;
     #[cfg(target_os = "macos")]

@@ -699,7 +699,7 @@ install:
   not_now: 以后再说
   dont_ask: "不再询问"
   failed: "无法安装：%{detail}"
-  removed: 已从应用程序菜单中移除
+  removed: "已从应用程序菜单和自动启动中移除。登录信息和消息会保留在此设备上。若要删除，请在退出应用前注销。"
   remove_failed: "无法移除：%{detail}"
   menu_title: 应用程序菜单
   installed_detail: "已安装到 %{folder}"
@@ -1568,7 +1568,7 @@ agents:
     allow_and_start: 允许并启动
     start: 启动
     message_placeholder: 键入要发送的消息
-    chat_invisible: "继续将启用 MCP，允许智能体访问此对话，并为所有已授权的对话开启写入权限。"
+    chat_invisible: "智能体目前还不能在此读取和写入。启动后将开启 MCP 服务器，向智能体开放此对话，并允许其在所有已授权的对话中写入。"
     extra_placeholder: "例如：只改后端，完成后创建 PR"
     action_default: 操作默认目录
     from_session: 来自会话
@@ -2918,6 +2918,18 @@ team_dialog:
   limit_reached: "未创建团队，因为你已达到允许的团队数量上限。"
   created_soon: "已创建团队 %{team}。它很快会显示在列表中。"
 channel_dialog:
+  layout: "频道布局"
+  posts_detail: "发布带主题的帖子，在下方查看回复。"
+  threads_detail: "在底部聊天，在侧边栏查看回复。"
+  layout_private: "这是专用频道。Rusty Teams 仅支持更改标准频道的布局。"
+  layout_read_only: "只读模式下无法更改布局。"
+  layout_offline: "请重新连接 Teams 以更改布局。"
+  layout_partial: "详情已保存。未能确认布局。请刷新频道后重试。"
+  layout_saving: "正在保存频道布局…"
+  layout_loading: "正在通过 Teams 检查频道布局…"
+  layout_unavailable: "无法验证团队、标准频道类型或编辑权限。请在 Teams 中检查频道后重试。"
+  layout_shared: "这会更改频道中所有人的布局。"
+  layout_failed: "Teams 无法确认更改。请刷新频道。"
   channel_name: "频道名称"
   choose_type: "选择频道类型"
   create_title: "为团队“%{team}”创建频道"
@@ -3254,6 +3266,14 @@ shared_tab:
   version_restore_title: "还原“%{name}”的版本 %{id}？"
   version_restore_body: "这将使用所选版本的内容创建一个新的当前版本。"
   version_restored: "已还原版本 %{id}。"
+  share: "共享"
+  share_title: "共享: %{name}"
+  share_role_view: "可查看"
+  share_role_edit: "可编辑"
+  share_scope_org: "组织内的人员"
+  share_scope_anyone: "知道链接的任何人"
+  share_create_link: "创建并复制链接"
+  share_link_created: "已创建并复制共享链接。"
 switcher:
   created_by: "创建者: %{author}"
   find_in_this_channel: "在此频道中查找"

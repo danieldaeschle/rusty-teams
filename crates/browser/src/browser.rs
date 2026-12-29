@@ -272,7 +272,7 @@ impl Browser {
         timeouts: Timeouts,
         apps: &'static [App],
     ) -> Browser {
-        let bidi = (config.engine == Engine::Firefox).then(|| Bidi::new(config.port));
+        let bidi = (config.engine == Engine::Firefox).then(|| Bidi::new(config.shared_port()));
         let mcas = AtomicBool::new(mcas_marker(&config).exists());
         Browser {
             inner: Arc::new(Inner {
@@ -338,7 +338,7 @@ impl Browser {
         if self.inner.config.uses_pipe() {
             self.pipe().map(Devtools::Pipe)
         } else {
-            Some(Devtools::Port(self.inner.config.port))
+            Some(Devtools::Port(self.inner.config.port()))
         }
     }
 
@@ -407,7 +407,7 @@ impl Browser {
                 None => false,
             }
         } else {
-            http::request(self.inner.config.port, "GET", "/", Duration::from_secs(2))
+            http::request(self.inner.config.port(), "GET", "/", Duration::from_secs(2))
                 .await
                 .is_ok_and(|response| response.status == 200)
         };
@@ -490,7 +490,7 @@ impl Browser {
 
     pub async fn tabs(&self) -> Result<Vec<Tab>, BrowserError> {
         if self.port_taken().await {
-            return Err(BrowserError::PortTaken(self.inner.config.port));
+            return Err(BrowserError::PortTaken(self.inner.config.port()));
         }
         let tabs = if let Some(bidi) = &self.inner.bidi {
             bidi.tabs().await?
@@ -547,7 +547,7 @@ impl Browser {
         let waking = self.inner.asleep.load(Ordering::SeqCst);
         if self.is_running().await {
             if self.port_taken().await {
-                return Err(BrowserError::PortTaken(self.inner.config.port));
+                return Err(BrowserError::PortTaken(self.inner.config.port()));
             }
             #[cfg(target_os = "macos")]
             {
@@ -880,7 +880,8 @@ impl Browser {
         ready_personal_account(&self.personal_sign_in_report().await)
     }
 
-    /// Ready flag and account name from the unparked Teams Free tab, if any.
+    /// Ready flag and account name from the Teams Free tab, if any. Also from a parked one: it has
+    /// the same storage.
     pub async fn personal_sign_in_report(&self) -> PersonalSignIn {
         let Ok(tabs) = self.tabs().await else {
             return PersonalSignIn::default();
@@ -888,9 +889,6 @@ impl Browser {
         let Some(tab) = targets::app_tab(&tabs, App::Personal) else {
             return PersonalSignIn::default();
         };
-        if tab.parked {
-            return PersonalSignIn::default();
-        }
         self.personal_sign_in(tab).await
     }
 
@@ -1015,7 +1013,7 @@ impl Browser {
             return Some(pid);
         }
         let launcher = self.inner.launcher.clone();
-        let port = self.inner.config.port;
+        let port = self.inner.config.port();
         tokio::task::spawn_blocking(move || launcher.window_pid(port))
             .await
             .ok()
@@ -1304,7 +1302,7 @@ impl Browser {
         if !self.is_wanted() || self.inner.config.uses_pipe() {
             return None;
         }
-        let Some(info) = crate::devtools::version(self.inner.config.port).await else {
+        let Some(info) = crate::devtools::version(self.inner.config.port()).await else {
             self.forget_owner();
             return None;
         };
@@ -1313,7 +1311,7 @@ impl Browser {
         }
         let path = url::Url::parse(&info.websocket_url).ok()?.path().to_owned();
         path.starts_with("/devtools/browser/")
-            .then(|| format!("ws://127.0.0.1:{}{path}", self.inner.config.port))
+            .then(|| format!("ws://127.0.0.1:{}{path}", self.inner.config.port()))
     }
 
     /// Where the identity broker's sign-in interception attaches while the app wants the
@@ -1374,7 +1372,7 @@ impl Browser {
         }
         let devtools = self
             .devtools()
-            .ok_or_else(|| BrowserError::NoBrowser(self.inner.config.port.to_string()))?;
+            .ok_or_else(|| BrowserError::NoBrowser(self.inner.config.port().to_string()))?;
         let result = devtools
             .browser_call("Target.getTargets", json!({}), CDP_TIMEOUT)
             .await?;
@@ -1415,14 +1413,14 @@ impl Browser {
         tokio::time::sleep(self.jitter()).await;
         if self.is_running().await {
             if self.port_taken().await {
-                return Err(BrowserError::PortTaken(config.port));
+                return Err(BrowserError::PortTaken(config.port()));
             }
             #[cfg(target_os = "macos")]
             {
                 crate::launch::FIRST_CHROME_START.call_once(|| {});
                 crate::launch::FIRST_FIREFOX_START.call_once(|| {});
             }
-            return Err(BrowserError::PortBusy(config.port));
+            return Err(BrowserError::PortBusy(config.port()));
         }
         let hint = self.inner.login_hint.get().and_then(|hint| hint());
         let request = LaunchRequest {
@@ -1435,7 +1433,7 @@ impl Browser {
             // start over to it through the profile lock.
             self.set_pipe(None);
             let launcher = self.inner.launcher.clone();
-            let port = config.port;
+            let port = config.port();
             let _ = tokio::task::spawn_blocking(move || launcher.kill_listener(port)).await;
         }
         if config.uses_pipe() || config.engine == Engine::Firefox {
@@ -1444,6 +1442,7 @@ impl Browser {
                 .await
                 .map_err(|error| BrowserError::Launch(std::io::Error::other(error)))??;
         }
+        config.renew_port();
         let pipe = self.inner.launcher.spawn(&request)?;
         if config.uses_pipe() && pipe.is_none() {
             return Err(BrowserError::Launch(std::io::Error::other(
@@ -1528,7 +1527,7 @@ impl Browser {
             // binds in between would pass.
             if self.answers().await {
                 if self.port_taken().await {
-                    return Err(BrowserError::PortTaken(self.inner.config.port));
+                    return Err(BrowserError::PortTaken(self.inner.config.port()));
                 }
                 return Ok(());
             }
@@ -1539,14 +1538,14 @@ impl Browser {
             // must not stay behind: close the pipe and stop the process.
             self.set_pipe(None);
             let launcher = self.inner.launcher.clone();
-            let port = self.inner.config.port;
+            let port = self.inner.config.port();
             let _ = tokio::task::spawn_blocking(move || launcher.kill_listener(port)).await;
             return Err(BrowserError::PipeTimeout {
                 seconds: timeouts.start.as_secs(),
             });
         }
         Err(BrowserError::StartTimeout {
-            port: self.inner.config.port,
+            port: self.inner.config.port(),
             seconds: timeouts.start.as_secs(),
         })
     }
@@ -1582,7 +1581,7 @@ impl Browser {
                 }
             }
             let launcher = self.inner.launcher.clone();
-            let port = self.inner.config.port;
+            let port = self.inner.config.port();
             let pid = {
                 let launcher = launcher.clone();
                 tokio::task::spawn_blocking(move || launcher.browser_pid(port))
@@ -1640,7 +1639,7 @@ impl Browser {
             // No port: only the process that started the browser holds its pipe.
             return false;
         }
-        let port = self.inner.config.port;
+        let port = self.inner.config.port();
         if !crate::launch::answers(port).await {
             self.forget_owner();
             return false;
@@ -1690,7 +1689,7 @@ impl Browser {
         let timeouts = &self.inner.timeouts;
         if !self.wait_until_stopped().await {
             if self.port_taken().await {
-                return Err(BrowserError::PortTaken(self.inner.config.port));
+                return Err(BrowserError::PortTaken(self.inner.config.port()));
             }
             if let Some(pipe) = self.pipe() {
                 // Chromium quits once its command stream ends.
@@ -1699,7 +1698,7 @@ impl Browser {
             }
             if kill_fallback && self.alive().await {
                 let launcher = self.inner.launcher.clone();
-                let port = self.inner.config.port;
+                let port = self.inner.config.port();
                 let _ = tokio::task::spawn_blocking(move || launcher.kill_listener(port)).await;
                 self.wait_until_stopped().await;
             }
@@ -1710,7 +1709,7 @@ impl Browser {
         self.forget_owner();
         if self.alive().await {
             return Err(BrowserError::StopTimeout {
-                port: self.inner.config.port,
+                port: self.inner.config.port(),
                 seconds: timeouts.stop.as_secs(),
             });
         }

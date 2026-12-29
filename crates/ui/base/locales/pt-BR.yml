@@ -699,7 +699,7 @@ install:
   not_now: Agora não
   dont_ask: "Não perguntar novamente"
   failed: "Não foi possível instalar: %{detail}"
-  removed: Removido do menu de aplicativos
+  removed: "Removido do menu de aplicativos e da inicialização automática. Sua entrada e suas mensagens ficam neste dispositivo. Para excluí-las, saia da conta antes de encerrar o aplicativo."
   remove_failed: "Não foi possível remover: %{detail}"
   menu_title: Menu de aplicativos
   installed_detail: "Instalado em %{folder}"
@@ -1568,7 +1568,7 @@ agents:
     allow_and_start: Permitir e iniciar
     start: Iniciar
     message_placeholder: Digite a mensagem para enviar
-    chat_invisible: "Os agentes ainda não conseguem ver este chat."
+    chat_invisible: "Os agentes ainda não podem ler nem escrever aqui. Ao iniciar, o servidor MCP é ativado, este chat é aberto para os agentes e eles podem escrever em todos os chats permitidos."
     extra_placeholder: "ex.: só o backend, abrir um PR ao terminar"
     action_default: padrão da ação
     from_session: da sessão
@@ -2918,6 +2918,18 @@ team_dialog:
   limit_reached: "A equipe não foi criada porque você já atingiu o limite de equipes permitidas."
   created_soon: "A equipe %{team} foi criada. Ela aparecerá na lista em breve."
 channel_dialog:
+  layout: "Layout do canal"
+  posts_detail: "Crie uma postagem com assunto e leia as respostas abaixo."
+  threads_detail: "Escreva embaixo e abra as respostas no painel lateral."
+  layout_private: "Este canal é privado. O Rusty Teams só altera o layout de canais padrão."
+  layout_read_only: "Layout bloqueado no modo somente leitura."
+  layout_offline: "Reconecte-se ao Teams para alterar o layout."
+  layout_partial: "Detalhes salvos. Layout não confirmado. Atualize o canal antes de tentar novamente."
+  layout_saving: "Salvando o layout do canal…"
+  layout_loading: "Verificando o layout do canal no Teams…"
+  layout_unavailable: "Não foi possível confirmar a equipe, o tipo de canal padrão ou as permissões de edição. Confira o canal no Teams e tente novamente."
+  layout_shared: "O layout mudará para todos no canal."
+  layout_failed: "O Teams não confirmou a alteração. Atualize o canal."
   channel_name: "Nome do canal"
   choose_type: "Escolher um tipo de canal"
   create_title: "Criar um canal para a equipe \"%{team}\""
@@ -3254,6 +3266,14 @@ shared_tab:
   version_restore_title: "Restaurar a versão %{id} de \"%{name}\"?"
   version_restore_body: "Isso cria uma nova versão atual com o conteúdo da versão selecionada."
   version_restored: "Versão %{id} restaurada."
+  share: "Compartilhar"
+  share_title: "Compartilhar: %{name}"
+  share_role_view: "Pode visualizar"
+  share_role_edit: "Pode editar"
+  share_scope_org: "Pessoas na sua organização"
+  share_scope_anyone: "Qualquer pessoa com o link"
+  share_create_link: "Criar e copiar link"
+  share_link_created: "Link de compartilhamento criado e copiado."
 switcher:
   created_by: "Criado por %{author}"
   find_in_this_channel: "Encontre neste canal"

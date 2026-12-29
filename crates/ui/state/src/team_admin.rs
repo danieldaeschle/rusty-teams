@@ -152,10 +152,143 @@ impl AppState {
         cx.background_spawn(async move { receiver.await.ok().and_then(Result::ok) })
     }
 
+    pub fn refresh_channel_layout(&self, id: &str, cx: &mut Context<Self>) -> Task<bool> {
+        let Some(engine) = self.engine.clone() else {
+            return Task::ready(false);
+        };
+        let id = id.to_owned();
+        let receiver =
+            crate::runtime::spawn(async move { engine.refresh_channel_layout(&id).await });
+        cx.background_spawn(async move { matches!(receiver.await, Ok(Ok(()))) })
+    }
+
+    pub fn editable_channel_layout(&self, id: &str) -> Option<bool> {
+        if self.mode.read_only
+            || (!self.mode.demo && self.engine.is_none())
+            || !self.channel_admin(id).can_edit
+        {
+            return None;
+        }
+        self.store
+            .editable_channel_layout(id)
+            .ok()
+            .flatten()
+            .map(|(_, value)| value)
+    }
+
+    // A layout confirmation changes no memberships, unread counts or directory entries.
+    // Read the current row so an older queued event cannot undo a newer sync.
+    pub(crate) fn apply_channel_layout(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Ok(Some((_, threaded))) = self.store.editable_channel_layout(id) else {
+            self.reload_sidebar_after_sync(cx);
+            return;
+        };
+        let Some(team) = self
+            .sidebar
+            .teams
+            .iter_mut()
+            .find(|team| team.channels.iter().any(|channel| channel.id == id))
+        else {
+            self.reload_sidebar_after_sync(cx);
+            return;
+        };
+        // Invalidate any full sidebar snapshot started before this confirmation.
+        self.sidebar_load.local_change();
+        let ids = &mut team.threaded_channel_ids;
+        if threaded == ids.iter().any(|channel| channel == id) {
+            return;
+        }
+        if threaded {
+            ids.push(id.to_owned());
+        } else {
+            ids.retain(|channel| channel != id);
+        }
+        cx.emit(crate::app_state::AppEvent::Sidebar);
+        cx.notify();
+    }
+
+    pub fn channel_layout_saving(&self, id: &str) -> bool {
+        self.saving_channel_layouts.contains(id)
+    }
+
+    /// True only if the editor can close because the save was accepted.
+    #[must_use]
+    pub fn set_channel_layout(
+        &mut self,
+        id: &str,
+        threaded: bool,
+        details: Option<(Option<String>, Option<String>)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let failure = app_base::ui_locale::tr("channel_dialog.layout_failed");
+        if self.editable_channel_layout(id).is_none() {
+            self.raise_notice(failure, None, cx);
+            return false;
+        }
+        match self.chat_action_engine(cx) {
+            Some(Some(engine)) => {
+                let id = id.to_owned();
+                let saving = app_base::ui_locale::tr("channel_dialog.layout_saving");
+                if !self.saving_channel_layouts.insert(id.clone()) {
+                    return false;
+                }
+                cx.notify();
+                self.raise_notice(saving, None, cx);
+                let notice = self.notice_count;
+                let target = id.clone();
+                let combined = details.is_some();
+                let result = crate::runtime::spawn(async move {
+                    if let Some((name, description)) = details {
+                        engine
+                            .edit_channel(&target, name.as_deref(), description.as_deref())
+                            .await?;
+                    }
+                    Ok::<_, teams_core::Error>(engine.set_channel_layout(&target, threaded).await)
+                });
+                cx.spawn(async move |this, cx| {
+                    let error = match result.await {
+                        Ok(Ok(Ok(()))) => None,
+                        Ok(Ok(Err(_))) if combined => {
+                            Some(app_base::ui_locale::tr("channel_dialog.layout_partial"))
+                        }
+                        Ok(Err(_)) => Some(edit_channel_failure()),
+                        _ => Some(failure),
+                    };
+                    let _ = this.update(cx, |state, cx| {
+                        state.saving_channel_layouts.remove(&id);
+                        cx.notify();
+                        if state.notice.as_ref().is_some_and(|n| n.id == notice) {
+                            state.dismiss_notice(cx);
+                        }
+                        if let Some(error) = error {
+                            state.raise_notice(error, None, cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            Some(None) => {
+                if let Ok(Some((team, _))) = self.store.editable_channel_layout(id)
+                    && self
+                        .store
+                        .save_confirmed_channel_layout(&team, id, threaded)
+                        .unwrap_or(false)
+                {
+                    self.apply_channel_layout(id, cx);
+                } else {
+                    self.raise_notice(failure, None, cx);
+                    return false;
+                }
+            }
+            None => return false,
+        }
+        true
+    }
+
     pub fn edit_channel(
         &mut self,
         channel_id: &str,
-        name: &str,
+        name: Option<&str>,
         description: Option<&str>,
         cx: &mut Context<Self>,
     ) {
@@ -164,14 +297,14 @@ impl AppState {
         };
         let (channel_id, name, description) = (
             channel_id.to_owned(),
-            name.to_owned(),
+            name.map(str::to_owned),
             description.map(str::to_owned),
         );
         self.run_channel_action(
             edit_channel_failure(),
             async move {
                 engine
-                    .edit_channel(&channel_id, &name, description.as_deref())
+                    .edit_channel(&channel_id, name.as_deref(), description.as_deref())
                     .await
             },
             |_, _| {},

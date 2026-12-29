@@ -699,7 +699,7 @@ install:
   not_now: 稍後再說
   dont_ask: "不要再詢問"
   failed: "無法安裝：%{detail}"
-  removed: 已從應用程式選單移除
+  removed: "已從應用程式選單和自動啟動移除。登入資訊和訊息會保留在此裝置上。若要刪除，請在結束應用程式前登出。"
   remove_failed: "無法移除：%{detail}"
   menu_title: 應用程式選單
   installed_detail: "已安裝於 %{folder}"
@@ -1568,7 +1568,7 @@ agents:
     allow_and_start: 允許並開始
     start: 開始
     message_placeholder: 輸入要傳送的訊息
-    chat_invisible: "代理程式目前還看不到這個聊天。"
+    chat_invisible: "代理程式目前還無法在此讀取和寫入。啟動後會開啟 MCP 伺服器，向代理程式開放這個聊天，並允許其在所有已允許的聊天中寫入。"
     extra_placeholder: "例如：只改後端、完成後建立 PR"
     action_default: 動作預設值
     from_session: 來自工作階段
@@ -2918,6 +2918,18 @@ team_dialog:
   limit_reached: "未建立團隊，因為您已達到允許的團隊數量上限。"
   created_soon: "已建立團隊 %{team}。它很快就會顯示在清單中。"
 channel_dialog:
+  layout: "頻道版面配置"
+  posts_detail: "張貼有主旨的貼文，在下方閱讀回覆。"
+  threads_detail: "在底部聊天，在側邊面板查看回覆。"
+  layout_private: "這是私人頻道。Rusty Teams 僅支援變更標準頻道的版面配置。"
+  layout_read_only: "唯讀模式下無法變更版面配置。"
+  layout_offline: "請重新連線至 Teams 以變更版面配置。"
+  layout_partial: "詳細資料已儲存。無法確認版面配置。請重新整理頻道後再試一次。"
+  layout_saving: "正在儲存頻道版面配置…"
+  layout_loading: "正在透過 Teams 檢查頻道版面配置…"
+  layout_unavailable: "無法驗證團隊、標準頻道類型或編輯權限。請在 Teams 中檢查頻道後再試一次。"
+  layout_shared: "這會變更頻道中所有人的版面配置。"
+  layout_failed: "Teams 無法確認變更。請重新整理頻道。"
   channel_name: "頻道名稱"
   choose_type: "選擇頻道類型"
   create_title: "為「%{team}」團隊建立頻道"
@@ -3254,6 +3266,14 @@ shared_tab:
   version_restore_title: "還原「%{name}」的版本 %{id}？"
   version_restore_body: "這會使用所選版本的內容建立新的目前版本。"
   version_restored: "已還原版本 %{id}。"
+  share: "共用"
+  share_title: "共用: %{name}"
+  share_role_view: "可檢視"
+  share_role_edit: "可編輯"
+  share_scope_org: "貴組織中的人員"
+  share_scope_anyone: "知道連結的任何人"
+  share_create_link: "建立並複製連結"
+  share_link_created: "已建立並複製共用連結。"
 switcher:
   created_by: "由 %{author} 建立"
   find_in_this_channel: "在此頻道中尋找"

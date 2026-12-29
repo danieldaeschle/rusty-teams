@@ -439,6 +439,18 @@ jobs:
           mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
           cat SHA256SUMS
 
+      # site/install.sh installs nothing from a release without this signature.
+      - name: Sign the checksums
+        if: steps.package.outputs.publish == 'true' && vars.RELEASE_PUBLIC_KEY != ''
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
+          openssl pkeyutl -sign -inkey "$key" -rawin -in release/SHA256SUMS | base64 -w0 > release/SHA256SUMS.sig
+
       # A Sigstore outage must not hold back the assets; the last step turns the job red instead.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         id: attest
