@@ -1735,6 +1735,11 @@ impl ConversationView {
             .update(cx, |composer, cx| composer.focus(window, cx));
     }
 
+    pub fn show_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.show_commands(window, cx));
+    }
+
     pub fn reply_to_latest_from_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.land_opening_rows(cx);
         self.move_composer(window, cx);

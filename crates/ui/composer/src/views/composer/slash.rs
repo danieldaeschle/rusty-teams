@@ -407,6 +407,16 @@ impl Composer {
         self.slash_popup = Some(SlashPopup::new(range, query, commands));
     }
 
+    /// The list opens from an empty message only, as it does when "/" is typed.
+    pub fn show_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus(window, cx);
+        if self.editing.is_none() && self.input.read(cx).value().is_empty() {
+            self.replace_text(0..0, "/", 0, window, cx);
+            self.update_slash(cx);
+            cx.notify();
+        }
+    }
+
     pub(super) fn accept_slash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(popup) = self.slash_popup.take() else {
             return;

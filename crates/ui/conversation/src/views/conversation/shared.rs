@@ -911,6 +911,22 @@ impl ConversationView {
         }
     }
 
+    /// The tabs beside the title in their order there, counted from 0.
+    pub fn open_header_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        let in_chat = self.in_chat();
+        if !in_chat && !self.in_feed() {
+            return;
+        }
+        let mut built_in = vec![ChannelPane::Posts, ChannelPane::Shared];
+        if in_chat && self.has_recap_tab(cx) {
+            built_in.push(ChannelPane::Recap);
+        }
+        match built_in.get(index) {
+            Some(pane) => self.select_pane(*pane, cx),
+            None => self.open_channel_tab(index - built_in.len(), cx),
+        }
+    }
+
     fn open_channel_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(tab) = self.channel_tabs.get(index).cloned() else {
             return;

@@ -192,6 +192,12 @@ impl ConversationView {
         )
     }
 
+    pub fn toggle_details_pane(&mut self, cx: &mut Context<Self>) {
+        if self.details_conversation_id().is_some() {
+            self.toggle_details(cx);
+        }
+    }
+
     pub(super) fn toggle_details(&mut self, cx: &mut Context<Self>) {
         self.channel_details_open = !self.channel_details_open;
         self.pinned_posts_expanded = false;

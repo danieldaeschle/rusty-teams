@@ -1839,6 +1839,16 @@ mod keys {
         let picker = typist
             .cx
             .update(|cx| typist.composer.read(cx).fun_picker.clone());
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("a", window, cx);
+                // The demo answers a GIF search from another thread, which the test does not allow.
+                composer.app.update(cx, |state, _| state.mode.demo = false);
+                composer.focus(window, cx);
+            });
+            window.render_frame(cx);
+        });
         typist.type_text("/gif");
         typist.press("enter");
         assert_eq!(typist.value(), "");
@@ -1849,6 +1859,40 @@ mod keys {
         assert!(!typist.cx.update(|cx| picker.read(cx).is_open(cx)));
         typist.type_text("again");
         assert_eq!(typist.value(), "again");
+    }
+
+    #[gpui_kit::test]
+    fn keys_make_lists_mark_as_important_and_show_the_commands(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.show_commands(window, cx))
+        });
+        assert_eq!(typist.value(), "/");
+        assert!(
+            typist
+                .cx
+                .update(|cx| composer.read(cx).slash_popup.is_some())
+        );
+        typist.press("backspace");
+        typist.type_text("one");
+        typist.press("secondary-shift-7");
+        assert!(typist.outgoing().html().contains("<ol>"));
+        typist.press("secondary-shift-8");
+        assert!(typist.outgoing().html().contains("<ul>"));
+        let importance = |typist: &mut Typist| {
+            typist
+                .cx
+                .update(|cx| typist.composer.read(cx).sendable_importance(cx))
+        };
+        // Debug builds give the key itself to the inspector of gpui-component.
+        let toggle = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+            window.dispatch_action(Box::new(crate::views::actions::ToggleImportant), cx)
+        };
+        typist.act(toggle);
+        assert_eq!(importance(&mut typist), store::MessageImportance::High);
+        typist.act(toggle);
+        assert_eq!(importance(&mut typist), store::MessageImportance::Normal);
     }
 
     #[gpui_kit::test]

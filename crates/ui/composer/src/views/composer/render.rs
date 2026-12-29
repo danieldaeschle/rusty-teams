@@ -17,11 +17,13 @@ use super::SEND_DIVIDER_HEIGHT;
 use super::STACKED_ACTIONS_WIDTH;
 
 use super::super::actions::{
-    COMPOSER_KEY_CONTEXT, DeleteTable, DeleteTableColumn, DeleteTableRow, EditLastMessage,
-    EditLink, InsertTableColumnLeft, InsertTableColumnRight, InsertTableLine, InsertTableRowAbove,
-    InsertTableRowBelow, PastePlainText, RemoveTableLine, ScheduleSend, SetHeading1, SetHeading2,
-    SetHeading3, SetParagraph, ToggleBold, ToggleCode, ToggleCodeBlock, ToggleFormatBar,
-    ToggleItalic, ToggleQuote, ToggleStrike, ToggleSubscript, ToggleSuperscript, ToggleUnderline,
+    AttachFile, COMPOSER_KEY_CONTEXT, DeleteTable, DeleteTableColumn, DeleteTableRow,
+    EditLastMessage, EditLink, InsertTableColumnLeft, InsertTableColumnRight, InsertTableLine,
+    InsertTableRowAbove, InsertTableRowBelow, PastePlainText, RemoveTableLine, ScheduleSend,
+    SetHeading1, SetHeading2, SetHeading3, SetParagraph, ToggleBold, ToggleBulletedList,
+    ToggleCode, ToggleCodeBlock, ToggleFormatBar, ToggleImportant, ToggleItalic,
+    ToggleNumberedList, ToggleQuote, ToggleStrike, ToggleSubscript, ToggleSuperscript,
+    ToggleUnderline,
 };
 use super::super::attachment_tray::{AltButton, PreviewImage, inline_preview, render_tray};
 use super::super::format_toolbar::{self};
@@ -794,6 +796,24 @@ impl Render for Composer {
             .on_action(cx.listener(|this, _: &ToggleQuote, window, cx| {
                 if !this.cell_has_focus(window, cx) {
                     this.toggle_lines(LineKind::Quote, window, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleNumberedList, window, cx| {
+                if !this.cell_has_focus(window, cx) {
+                    this.toggle_lines(LineKind::Numbered(0), window, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleBulletedList, window, cx| {
+                if !this.cell_has_focus(window, cx) {
+                    this.toggle_lines(LineKind::Bullet(0), window, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleImportant, window, cx| {
+                this.toggle_important(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &AttachFile, window, cx| {
+                if !this.files_refused(cx) {
+                    this.open_picker(window, cx)
                 }
             }))
             .capture_action(cx.listener(|this, _: &Undo, window, cx| {

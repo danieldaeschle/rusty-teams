@@ -481,6 +481,10 @@ impl ConversationView {
         .detach();
     }
 
+    pub(super) fn has_recap_tab(&self, cx: &App) -> bool {
+        !self.occurrences().is_empty() && self.is_meeting_chat(cx)
+    }
+
     pub(super) fn render_chat_tab_bar(
         &self,
         window: &Window,
@@ -489,7 +493,7 @@ impl ConversationView {
         if !self.in_chat() {
             return None;
         }
-        let with_recap = !self.occurrences().is_empty() && self.is_meeting_chat(cx);
+        let with_recap = self.has_recap_tab(cx);
         let available = self.room_for_tabs(window, cx);
         Some(render_chat_bar(
             &self.channel_tabs,
