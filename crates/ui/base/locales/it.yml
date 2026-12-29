@@ -699,7 +699,7 @@ install:
   not_now: Non ora
   dont_ask: Non chiedere più
   failed: "Impossibile installare: %{detail}"
-  removed: Rimosso dal menu delle applicazioni
+  removed: "Rimosso dal menu delle applicazioni e dall'avvio automatico. L'accesso e i messaggi restano su questo dispositivo finché non ti disconnetti."
   remove_failed: "Impossibile rimuovere: %{detail}"
   menu_title: Menu delle applicazioni
   installed_detail: "Installato in %{folder}"
@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: Consenti e avvia
     start: Avvia
     message_placeholder: Digita il messaggio da inviare
-    chat_invisible: Gli agenti non possono ancora vedere questa chat.
+    chat_invisible: "Gli agenti non possono ancora leggere e scrivere qui. L'avvio attiva il server MCP, apre questa chat agli agenti e consente loro di scrivere in tutte le chat autorizzate."
     extra_placeholder: "es. solo il backend, apri una PR al termine"
     action_default: "predefinito dell'azione"
     from_session: dalla sessione
