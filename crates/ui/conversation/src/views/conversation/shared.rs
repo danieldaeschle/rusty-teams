@@ -9,6 +9,7 @@ use std::sync::{
 use std::time::Instant;
 
 use crate::office_files::OfficeFile;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -3496,6 +3497,7 @@ fn open_version_history_dialog(
             footer = footer.child(
                 Button::new("version-history-sharepoint")
                     .ghost()
+                    .icon(IconName::ExternalLink)
                     .label(tr("shared_tab.open_sharepoint"))
                     .on_click(move |_, _, cx| {
                         app_base::open_link::open_url(cx, &sharepoint_url);
@@ -3825,6 +3827,7 @@ fn open_share_link_dialog(
             footer = footer.child(
                 Button::new("share-open-sharepoint")
                     .ghost()
+                    .icon(IconName::ExternalLink)
                     .label(tr("shared_tab.open_sharepoint"))
                     .on_click(move |_, _, cx| {
                         app_base::open_link::open_url(cx, &sharepoint_url);

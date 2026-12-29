@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Bu bilgisayardaki temizlenmiş tanılama verileri ve son arama raporları
     create_bundle_button: Oluştur
     open_issue: GitHub issue
-    open_issue_detail: danieldaeschle/rusty-teams'i önceden doldurulmuş bir taslakla açar
+    open_issue_detail: "%{repository}'i önceden doldurulmuş bir taslakla açar"
     open_issue_button: Aç
     copy_summary: İstemci özeti
     copy_summary_detail: Issue'da kullanılan İngilizce bloğun aynısını kopyalayın
@@ -3239,7 +3239,7 @@ shared_tab:
   modified_by: Değiştiren
   name: Ad
   new_folder: Yeni klasör
-  open_sharepoint: SharePoint'te aç ↗
+  open_sharepoint: SharePoint'te aç
   saved: Kaydedildi
   size: Boyut
   move_to: "Taşı"

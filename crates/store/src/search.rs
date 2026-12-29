@@ -12,7 +12,7 @@ use crate::time::{from_millis, to_millis};
 
 const SNIPPET_TOKENS: i64 = 12;
 const SENDER_FILTER: &str = "from:";
-// Removed conversations keep their cached history, but must not take a slot in the result limit.
+// Hidden conversations keep their cached history, but must not take a slot in the result limit.
 const LISTED_CONVERSATION: &str = "(k.conversation_id IN (SELECT id FROM chats)
     OR k.conversation_id IN (SELECT id FROM channels))";
 

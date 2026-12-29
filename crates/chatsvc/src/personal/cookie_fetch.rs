@@ -149,7 +149,7 @@ mod tests {
                 global.fetch = async (url, init) => {{
                   if (url.includes('/authz/')) return new Response(JSON.stringify({{skypeToken: {{skypetoken: 'skype', expiresIn: 3600}}}}));
                   if (url.includes('/oauth2/')) {{
-                    asked.push([url, init.body.get('refresh_token'), init.body.get('scope').split(' ')[0]]);
+                    asked.push([url, init.headers['Content-Type'], init.body.get('refresh_token'), init.body.get('scope').split(' ')[0]]);
                     return {renewal};
                   }}
                   asked.push([url, init.headers.Authorization]);
@@ -164,7 +164,7 @@ mod tests {
                     const later = await run('https://teams.live.com/ups/global/c');
                     return [...first, later].map((answer) => answer.status);
                   }})
-                  .then((statuses) => process.stdout.write(JSON.stringify([statuses, asked])));"#,
+                  .then((statuses) => process.stdout.write(JSON.stringify([statuses, asked.sort()])));"#,
                 page = include_str!("../../../session/tests/sealed_page.js"),
                 fetch = *PERSONAL_COOKIE_FETCH,
             );
@@ -178,6 +178,7 @@ mod tests {
         };
         let renewal = json!([
             "https://login.microsoftonline.com/tenant/oauth2/v2.0/token",
+            "application/x-www-form-urlencoded;charset=UTF-8",
             "mine",
             "https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite"
         ]);

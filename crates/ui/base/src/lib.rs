@@ -39,6 +39,7 @@ pub mod regional;
 mod registry;
 pub mod release_feed;
 pub mod release_signature;
+pub mod repository;
 pub mod runtime;
 pub mod schedule_time;
 pub mod shell_console;

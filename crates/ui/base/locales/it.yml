@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Diagnostica ripulita e report recenti delle chiamate su questo computer
     create_bundle_button: Crea
     open_issue: Segnalazione GitHub
-    open_issue_detail: "Apre danieldaeschle/rusty-teams con una bozza precompilata"
+    open_issue_detail: "Apre %{repository} con una bozza precompilata"
     open_issue_button: Apri
     copy_summary: Riepilogo del client
     copy_summary_detail: Copia lo stesso blocco in inglese usato nella segnalazione
@@ -3239,7 +3239,7 @@ shared_tab:
   modified_by: Modificato da
   name: Nome
   new_folder: Nuova cartella
-  open_sharepoint: Apri in SharePoint ↗
+  open_sharepoint: Apri in SharePoint
   saved: Salvato
   size: Dimensioni
   move_to: "Sposta in"
