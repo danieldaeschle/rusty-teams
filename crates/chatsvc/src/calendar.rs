@@ -1434,6 +1434,10 @@ mod tests {
             Some(serde_json::json!({"userPropertiesSettings": true}))
         );
         assert_eq!(*scope, spaces_scope());
+        assert_eq!(
+            request.headers,
+            with_headers(Request::get(String::new())).headers
+        );
     }
 
     #[tokio::test]
