@@ -2,6 +2,7 @@ mod app;
 mod approval;
 mod error;
 mod events;
+mod extensions;
 mod forget_sign_in;
 mod http;
 pub mod msal_key;
@@ -49,5 +50,7 @@ pub use session::{
 pub use strict_content::{GraphContentError, GraphContentRead, VerifiedLibraryFile};
 pub use token_plane::{CONSUMER_TENANT_ID, CONSUMERS_AUTHORITY, TokenPlane, TokenTransport};
 pub use trace::{RequestTrace, TraceSink};
-pub use transport::{BoxFuture, CdpTransport, Diagnosis, ExpectedUser, OpenedTab, Transport};
+pub use transport::{
+    BoxFuture, CdpTransport, Diagnosis, ExpectedUser, OpenedTab, PageLease, Transport,
+};
 pub use user_realm::{RealmKind, classify_realm_json};

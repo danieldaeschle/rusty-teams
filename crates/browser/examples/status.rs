@@ -10,7 +10,7 @@ async fn main() {
         }
     };
     let config = browser.config();
-    println!("platform: {:?}, port: {}", config.platform, config.port);
+    println!("platform: {:?}, port: {}", config.platform, config.port());
     match browser.status().await {
         Ok(status) if !status.running => println!("Chrome not running"),
         Ok(status) => {

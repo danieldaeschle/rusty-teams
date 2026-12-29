@@ -606,6 +606,12 @@ impl NotificationCenter {
         self.startup
     }
 
+    /// After something else changed the entry of the system.
+    pub fn read_auto_start(&mut self, cx: &mut Context<Self>) {
+        self.startup.auto_start = autostart::is_enabled(&crate::app_name());
+        cx.notify();
+    }
+
     pub fn set_auto_start(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if !self.demo_mode
             && let Err(error) = autostart::set_enabled(&crate::app_name(), enabled)

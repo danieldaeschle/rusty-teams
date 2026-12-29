@@ -88,7 +88,7 @@ pub struct ChannelFeed {
     pub threads: Vec<ThreadState>,
 }
 
-fn number(value: Option<&Value>) -> Option<i64> {
+pub(crate) fn number(value: Option<&Value>) -> Option<i64> {
     match value? {
         // An id may arrive as `1783430602049.0`, as `json_id::id_text` knows.
         Value::Number(number) => number.as_i64().or_else(|| {

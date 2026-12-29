@@ -106,7 +106,9 @@ use super::toolbar_placement::{PostMessageBounds, TimelineBounds, record_bounds}
 use super::widgets::{icon, symbol};
 use crate::active_locale::ActiveLocale;
 use crate::agents::{AgentRun, StartRequest};
-use crate::app_state::{AppEvent, AppState, CalendarRequest, Selection, selection_title};
+use crate::app_state::{
+    AppEvent, AppState, CalendarRequest, Selection, WebViewProfile, selection_title,
+};
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
 use crate::chat_settings_actions::ChannelPostOrder;
@@ -379,6 +381,7 @@ pub struct ConversationView {
     draft_active: bool,
     feedback: Option<proposal::Feedback>,
     draft_created: Option<(Vec<String>, String)>,
+    unsent_new_chat: Option<send::UnsentNewChat>,
     draft_error: Option<String>,
     saved_jump: Option<(Selection, String, Option<String>)>,
     rows: Rc<RefCell<Vec<Row>>>,
@@ -656,6 +659,7 @@ impl ConversationView {
         message_key: &str,
         files: &[FileCard],
         view: WeakEntity<Self>,
+        video: Option<WebViewProfile>,
     ) -> FileActions {
         let conversation_id = self.conversation_id().unwrap_or_default();
         let (key, cards) = (message_key.to_owned(), files.to_vec());
@@ -684,6 +688,7 @@ impl ConversationView {
                     })
                     .unwrap_or(false)
             }),
+            video,
         }
     }
 
@@ -1173,6 +1178,7 @@ impl ConversationView {
             draft_active: false,
             feedback: None,
             draft_created: None,
+            unsent_new_chat: None,
             draft_error: None,
             saved_jump: None,
             rows: Rc::new(RefCell::new(Vec::new())),
@@ -1722,9 +1728,6 @@ impl ConversationView {
     }
 
     fn set_hover(&mut self, slot: HoverSlot, key: &str, hovered: bool, cx: &mut Context<Self>) {
-        if hovered && matches!(slot, HoverSlot::Row) {
-            self.request_post_follow(key, cx);
-        }
         let pointer = self.pointer_on.slot(slot);
         if !hovered {
             if pointer.as_deref() == Some(key) {

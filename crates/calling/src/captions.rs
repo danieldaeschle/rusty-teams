@@ -238,6 +238,14 @@ impl CaptionFlow {
         }
     }
 
+    /// Also when an earlier start of this client still runs, such as the transcription a recording
+    /// is added to.
+    pub fn start_anew(&mut self) {
+        self.started = false;
+        self.reported = false;
+        self.wanted = true;
+    }
+
     pub fn stop(&mut self) {
         self.wanted = false;
         self.started = true;
@@ -305,6 +313,28 @@ mod tests {
             recording: false,
             audio_only: false,
         }
+    }
+
+    #[test]
+    fn a_recording_starts_beside_a_transcription_of_this_client() {
+        let mut flow = CaptionFlow::default();
+        let active: fn(&CaptionBot) -> bool = |bot| bot.recording;
+        flow.start_anew();
+        let present = bot(true, true);
+        assert_eq!(
+            flow.next_for(Some(&present), active),
+            CaptionStep::Start,
+            "the transcription"
+        );
+        assert_eq!(flow.next_for(Some(&present), active), CaptionStep::Wait);
+        flow.start_anew();
+        assert_eq!(
+            flow.next_for(Some(&present), active),
+            CaptionStep::Start,
+            "the recording"
+        );
+        flow.stop();
+        assert_eq!(flow.next_for(Some(&present), active), CaptionStep::Stop);
     }
 
     #[test]

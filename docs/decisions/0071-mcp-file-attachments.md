@@ -29,4 +29,4 @@ While files upload, the draft holds its conversation: the agent's next message t
 
 When the user discards the draft during an upload, the app deletes what it already uploaded. As in the composer, it does not try again when that fails, and files uploaded just before the app closes stay in OneDrive or in the channel's folder.
 
-The composer does not save attached files with a draft, whoever attached them. A draft moved there with Edit loses its files when the user changes the conversation or closes the app before sending, and the agent has to write it again. In a channel, the files move along when the user opens the reply box of another post.
+The composer keeps attached files with their chat until the app closes, but does not save them with the draft, whoever attached them. A draft moved there with Edit loses its files when the user closes the app before sending, and the agent has to write it again. In a channel, the files move along when the user opens the reply box of another post.

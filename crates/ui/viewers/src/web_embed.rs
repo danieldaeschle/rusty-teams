@@ -9,6 +9,4 @@ mod native_stub;
 #[cfg(not(windows))]
 use native_stub as native;
 
-#[cfg(windows)]
-pub use native::configure;
-pub use native::{Native, available};
+pub use native::Native;

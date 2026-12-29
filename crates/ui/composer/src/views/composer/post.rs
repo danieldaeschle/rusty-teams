@@ -270,6 +270,8 @@ impl Composer {
     ) {
         if !self.is_in(next_conversation_id, next_thread_root) {
             self.save_draft_now(cx);
+            let carry = self.carry_images_into.as_deref() == Some(next_conversation_id);
+            self.leave_place(carry, cx);
             self.conversation_id = None;
         }
     }

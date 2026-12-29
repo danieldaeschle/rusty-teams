@@ -19,12 +19,15 @@ use crate::error::BrowserError;
 
 const EVENT_BUFFER: usize = 1024;
 const READ_CHUNK: usize = 64 * 1024;
+const DETACHED: &str = "the tab was closed";
 const CLOSED: &str = "the browser closed the debugging pipe";
 /// The route key of [`PipeConnection::subscribe_browser`]; no `sessionId` starts with NUL.
 const BROWSER_ROUTE: &str = "\0browser";
 const DETACHED_MEMORY: usize = 64;
 
 type Reply = oneshot::Sender<Result<Value, BrowserError>>;
+/// Commands without an answer yet, with the tab session each was sent to.
+type Pending = HashMap<u64, (Option<String>, Reply)>;
 type Routes = Arc<Mutex<RouteTable>>;
 
 #[derive(Default)]
@@ -247,7 +250,7 @@ async fn pump<R, W>(
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let mut pending: HashMap<u64, Reply> = HashMap::new();
+    let mut pending = Pending::new();
     let mut buffer: Vec<u8> = Vec::new();
     let mut chunk = vec![0_u8; READ_CHUNK];
     loop {
@@ -256,13 +259,14 @@ async fn pump<R, W>(
             outgoing = commands.recv() => {
                 let Some(Outgoing { frame, reply }) = outgoing else { break };
                 let Some(id) = frame.get("id").and_then(Value::as_u64) else { continue };
+                let session = frame.get("sessionId").and_then(Value::as_str).map(str::to_owned);
                 let mut bytes = frame.to_string().into_bytes();
                 bytes.push(0);
                 if writer.write_all(&bytes).await.is_err() || writer.flush().await.is_err() {
                     let _ = reply.send(Err(BrowserError::Cdp(CLOSED.into())));
                     break;
                 }
-                pending.insert(id, reply);
+                pending.insert(id, (session, reply));
             }
             read = reader.read(&mut chunk) => {
                 let count = match read {
@@ -277,7 +281,7 @@ async fn pump<R, W>(
         }
     }
     let _ = closed.send(true);
-    for (_, reply) in pending.drain() {
+    for (_, (_, reply)) in pending.drain() {
         let _ = reply.send(Err(BrowserError::Cdp(CLOSED.into())));
     }
     if let Ok(mut routes) = routes.lock() {
@@ -300,12 +304,12 @@ fn take_frames(buffer: &mut Vec<u8>) -> Vec<Value> {
 
 fn dispatch(
     frame: Value,
-    pending: &mut HashMap<u64, Reply>,
+    pending: &mut Pending,
     events: &broadcast::Sender<Value>,
     routes: &Routes,
 ) {
     if let Some(id) = frame.get("id").and_then(Value::as_u64) {
-        if let Some(reply) = pending.remove(&id) {
+        if let Some((_, reply)) = pending.remove(&id) {
             let _ = reply.send(answer_of(&frame));
         }
         return;
@@ -313,11 +317,18 @@ fn dispatch(
     let Some(session) = frame.get("sessionId").and_then(Value::as_str) else {
         if frame.get("method").and_then(Value::as_str) == Some("Target.detachedFromTarget")
             && let Some(detached) = frame.pointer("/params/sessionId").and_then(Value::as_str)
-            && let Ok(mut routes) = routes.lock()
         {
-            // Dropping the route ends its subscriber, and a detach before the subscription is
-            // remembered for it: a detach can never be missed.
-            routes.detach(detached);
+            // Chromium sends no answers for a session that ended.
+            for (_, (_, reply)) in
+                pending.extract_if(|_, (session, _)| session.as_deref() == Some(detached))
+            {
+                let _ = reply.send(Err(BrowserError::Cdp(DETACHED.into())));
+            }
+            if let Ok(mut routes) = routes.lock() {
+                // Dropping the route ends its subscriber, and a detach before the subscription is
+                // remembered for it: a detach can never be missed.
+                routes.detach(detached);
+            }
         }
         let browser = routes
             .lock()
@@ -451,6 +462,27 @@ mod tests {
             .send(json!({"id": command["id"], "result": {"product": "Chrome/150"}}))
             .await;
         assert_eq!(soon(call).await.unwrap(), json!({"product": "Chrome/150"}));
+    }
+
+    #[tokio::test]
+    async fn a_detached_tab_ends_its_running_commands_only() {
+        let (pipe, mut browser) = connected();
+        let call = |session: &'static str| {
+            let pipe = pipe.clone();
+            tokio::spawn(async move { pipe.call("A", json!({}), Some(session)).await })
+        };
+        let gone = call("s1");
+        soon(browser.next_command()).await.unwrap();
+        let other = call("s2");
+        let command = soon(browser.next_command()).await.unwrap();
+        browser
+            .send(json!({"method": "Target.detachedFromTarget", "params": {"sessionId": "s1"}}))
+            .await;
+        assert!(soon(gone).await.unwrap().is_err());
+        browser
+            .send(json!({"id": command["id"], "result": 1}))
+            .await;
+        assert_eq!(soon(other).await.unwrap().unwrap(), json!(1));
     }
 
     #[tokio::test]
