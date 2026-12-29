@@ -3523,6 +3523,12 @@ shared_tab:
   create_hint: Oluşturmak için Enter, iptal için Esc
   empty_library: Henüz dosya yok. Dosyaları buraya yükleyin veya bırakın.
   empty_messages: Bu kanalda henüz dosya veya bağlantı paylaşılmadı.
+  empty_chat: "Bu sohbette paylaşılan içerik yok"
+  empty_chat_hint: "Bu sohbette dosya veya bağlantı paylaşmaya başlayın, bunlar burada görünecektir"
+  empty_chat_files: "Bu sohbette paylaşılan dosya yok"
+  empty_chat_files_hint: "Bu sohbette dosya paylaşmaya başlayın, dosyalar burada görünecektir"
+  empty_chat_links: "Bu sohbette paylaşılan bağlantı yok"
+  empty_chat_links_hint: "Bu sohbette bağlantıları paylaşmaya başlayın, bağlantılar burada görünecektir"
   failed_retry: Başarısız, yeniden denemek için tıklayın
   filter_all: Tümü
   filter_files: Dosyalar

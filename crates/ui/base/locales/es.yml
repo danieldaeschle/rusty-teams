@@ -1018,6 +1018,12 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  empty_chat: "No hay contenido compartido en este chat"
+  empty_chat_hint: "Empieza a compartir archivos o vínculos en este chat y aparecerán aquí"
+  empty_chat_files: "No hay archivos compartidos en este chat"
+  empty_chat_files_hint: "Empieza a compartir archivos en este chat y aparecerán aquí"
+  empty_chat_links: "No hay vínculos compartidos en este chat"
+  empty_chat_links_hint: "Empieza a compartir vínculos en este chat y aparecerán aquí"
   access_overview: "Administrar acceso"
   access_people: "Personas"
   access_groups: "Grupos"

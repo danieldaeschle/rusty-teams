@@ -1336,6 +1336,57 @@ fn centered_note(text: String) -> Div {
     centered().child(div().min_w_0().child(text))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EmptyMessagesCopy {
+    Note(&'static str),
+    TitleHint {
+        title: &'static str,
+        hint: &'static str,
+    },
+}
+
+/// A channel keeps the channel sentence. A chat names the chat, and Files or Links
+/// name that filter. A search with no hit stays the shared "no matches" line.
+fn empty_messages_copy(has_library: bool, query: &str, filter: MessageFilter) -> EmptyMessagesCopy {
+    if !query.trim().is_empty() {
+        return EmptyMessagesCopy::Note("sidebar.filter.no_matches");
+    }
+    if has_library {
+        return EmptyMessagesCopy::Note("shared_tab.empty_messages");
+    }
+    match filter {
+        MessageFilter::All => EmptyMessagesCopy::TitleHint {
+            title: "shared_tab.empty_chat",
+            hint: "shared_tab.empty_chat_hint",
+        },
+        MessageFilter::Files => EmptyMessagesCopy::TitleHint {
+            title: "shared_tab.empty_chat_files",
+            hint: "shared_tab.empty_chat_files_hint",
+        },
+        MessageFilter::Links => EmptyMessagesCopy::TitleHint {
+            title: "shared_tab.empty_chat_links",
+            hint: "shared_tab.empty_chat_links_hint",
+        },
+    }
+}
+
+fn empty_messages_note(view: &MessagesView<'_>) -> Div {
+    match empty_messages_copy(view.has_library, view.query, view.filter) {
+        EmptyMessagesCopy::Note(key) => centered_note(tr(key)),
+        EmptyMessagesCopy::TitleHint { title, hint } => centered()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().min_w_0().child(tr(title)))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(theme::text_caption())
+                    .text_color(theme::text_muted())
+                    .child(tr(hint)),
+            ),
+    }
+}
+
 fn new_folder_row(input: &Entity<InputState>, renaming: bool) -> Div {
     h_flex()
         .w_full()
@@ -2045,12 +2096,7 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
         now.offset().fix(),
     );
     let body = if groups.is_empty() {
-        centered_note(tr(if view.query.trim().is_empty() {
-            "shared_tab.empty_messages"
-        } else {
-            "sidebar.filter.no_matches"
-        }))
-        .into_any_element()
+        empty_messages_note(&view).into_any_element()
     } else {
         v_flex()
             .id("shared-messages")
@@ -2136,9 +2182,9 @@ mod tests {
     use teams_core::DriveEntry;
 
     use super::{
-        AccessOverviewView, FOLDER_COLORS, ROW_HEIGHT, SIDE_PADDING, SharedCommand, SharedRun,
-        entry_row, folder_badge_ink, relative_luminance, render_access_overview,
-        sharepoint_folder_color,
+        AccessOverviewView, EmptyMessagesCopy, FOLDER_COLORS, MessageFilter, ROW_HEIGHT,
+        SIDE_PADDING, SharedCommand, SharedRun, empty_messages_copy, entry_row, folder_badge_ink,
+        relative_luminance, render_access_overview, sharepoint_folder_color,
     };
     use crate::theme::Shade;
 
@@ -2157,6 +2203,43 @@ mod tests {
             e_tag: None,
             folder_color: None,
         }
+    }
+
+    #[test]
+    fn an_empty_chat_shared_tab_names_the_chat_and_a_channel_keeps_the_channel_sentence() {
+        assert_eq!(
+            empty_messages_copy(false, "", MessageFilter::All),
+            EmptyMessagesCopy::TitleHint {
+                title: "shared_tab.empty_chat",
+                hint: "shared_tab.empty_chat_hint",
+            }
+        );
+        assert_eq!(
+            empty_messages_copy(false, "", MessageFilter::Files),
+            EmptyMessagesCopy::TitleHint {
+                title: "shared_tab.empty_chat_files",
+                hint: "shared_tab.empty_chat_files_hint",
+            }
+        );
+        assert_eq!(
+            empty_messages_copy(false, "", MessageFilter::Links),
+            EmptyMessagesCopy::TitleHint {
+                title: "shared_tab.empty_chat_links",
+                hint: "shared_tab.empty_chat_links_hint",
+            }
+        );
+        assert_eq!(
+            empty_messages_copy(true, "", MessageFilter::Files),
+            EmptyMessagesCopy::Note("shared_tab.empty_messages")
+        );
+        assert_eq!(
+            empty_messages_copy(false, "report", MessageFilter::All),
+            EmptyMessagesCopy::Note("sidebar.filter.no_matches")
+        );
+        assert_eq!(
+            empty_messages_copy(true, "report", MessageFilter::Links),
+            EmptyMessagesCopy::Note("sidebar.filter.no_matches")
+        );
     }
 
     #[test]

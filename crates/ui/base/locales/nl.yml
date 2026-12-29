@@ -1007,6 +1007,12 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
+  empty_chat: "Geen inhoud gedeeld in deze chat"
+  empty_chat_hint: "Deel bestanden of koppelingen in deze chat en deze worden hier weergegeven"
+  empty_chat_files: "Geen bestanden gedeeld in deze chat"
+  empty_chat_files_hint: "Deel bestanden in deze chat en deze worden hier weergegeven"
+  empty_chat_links: "Geen koppelingen gedeeld in deze chat"
+  empty_chat_links_hint: "Deel koppelingen in deze chat en deze worden hier weergegeven"
   access_overview: "Toegang beheren"
   access_people: "Personen"
   access_groups: "Groepen"
