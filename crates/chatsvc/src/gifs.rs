@@ -7,7 +7,6 @@ use crate::error::{Error, Result};
 const FORBIDDEN_STATUS: u16 = 403;
 const RESULT_LIMIT: &str = "27";
 const RATING: &str = "g";
-const LANGUAGE: &str = "de-de";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gif {
@@ -41,9 +40,10 @@ impl<T: CardTransport> Gifs<T> {
         }
     }
 
-    /// An empty query returns the trending GIFs.
-    pub async fn search(&self, query: &str) -> Result<Vec<Gif>> {
-        let mut request = Request::with_body(Method::Post, &self.url, search_body(query));
+    /// An empty query returns the trending GIFs. `language` is the app language, such as `pt-BR`.
+    pub async fn search(&self, query: &str, language: &str) -> Result<Vec<Gif>> {
+        let body = search_body(query, language);
+        let mut request = Request::with_body(Method::Post, &self.url, body);
         request.headers = vec![(
             "content-type".to_owned(),
             "application/json;charset=UTF-8".to_owned(),
@@ -53,12 +53,12 @@ impl<T: CardTransport> Gifs<T> {
     }
 }
 
-fn search_body(query: &str) -> Value {
+fn search_body(query: &str, language: &str) -> Value {
     json!([
         {"name": "query", "value": query},
         {"name": "rating", "value": RATING},
         {"name": "limit", "value": RESULT_LIMIT},
-        {"name": "lang", "value": LANGUAGE},
+        {"name": "lang", "value": language.to_lowercase()},
     ])
 }
 
@@ -153,7 +153,7 @@ mod tests {
     #[tokio::test]
     async fn search_posts_the_query_to_the_giphy_command() {
         let gifs = gifs(200, fixture());
-        gifs.search("thumbs up").await.unwrap();
+        gifs.search("thumbs up", "pt-BR").await.unwrap();
         let sent = gifs.transport.sent.lock().unwrap();
         let (request, scope) = &sent[0];
         assert_eq!(request.method, Method::Post);
@@ -163,12 +163,13 @@ mod tests {
         );
         assert_eq!(request.body.as_ref().unwrap()[0]["value"], "thumbs up");
         assert_eq!(request.body.as_ref().unwrap()[2]["value"], "27");
+        assert_eq!(request.body.as_ref().unwrap()[3]["value"], "pt-br");
         assert_eq!(*scope, spaces_scope());
     }
 
     #[tokio::test]
     async fn results_carry_urls_titles_and_sizes() {
-        let found = gifs(200, fixture()).search("x").await.unwrap();
+        let found = gifs(200, fixture()).search("x", "en").await.unwrap();
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].title, "Baby Thank You GIF");
         assert!(found[0].url.ends_with("/giphy.gif"));
@@ -183,14 +184,14 @@ mod tests {
     #[tokio::test]
     async fn forbidden_means_disabled() {
         let outcome = gifs(403, json!({"errorCode": "Forbidden"}))
-            .search("")
+            .search("", "en")
             .await;
         assert!(matches!(outcome, Err(Error::GifsDisabled)));
     }
 
     #[tokio::test]
     async fn other_failures_are_api_errors() {
-        let outcome = gifs(500, Value::Null).search("").await;
+        let outcome = gifs(500, Value::Null).search("", "en").await;
         assert!(matches!(
             outcome,
             Err(Error::Session(session::Error::Api { status: 500, .. }))
