@@ -28,6 +28,8 @@ const POLL: Duration = Duration::from_secs(15);
 const RENEW_BEFORE_SECS: i64 = 4 * 60;
 /// With less left the full page stays: it would have to come back soon.
 const LIGHT_NEEDS_SECS: i64 = 20 * 60;
+/// Five minutes.
+const POLLS_WITHOUT_PEOPLE: u32 = 20;
 const CLAIM_WAIT: Duration = Duration::from_secs(10);
 const CLAIM_STEP: Duration = Duration::from_millis(100);
 const NAVIGATE_WAIT: Duration = Duration::from_secs(15);
@@ -43,8 +45,8 @@ const DOCUMENT_EXPRESSION: &str =
 /// How long the sockets may take to come back on the light page.
 const CONNECT_WAIT: Duration = Duration::from_secs(40);
 const CHECK_STEP: Duration = Duration::from_secs(1);
-/// Turns the light page on. Off until a renewal of the sign-in after a whole token was seen.
-const LIGHT_PAGE_VARIABLE: &str = "RUSTY_TEAMS_LIGHT_PAGE";
+/// Keeps the full page, for comparing and for support.
+const FULL_PAGE_VARIABLE: &str = "RUSTY_TEAMS_FULL_PAGE";
 
 /// Seconds left of the tokens the page's scripts use, found by what they are for. It counts the
 /// same entries as `findBearer` in `personal_cookie_fetch.js`. No token value leaves the page.
@@ -250,6 +252,8 @@ struct Watch {
     /// Whether the full page had the `people` token, so the light one needs it too.
     /// `None` until a full page was seen: the app can start on a tab that is already light.
     with_people: Option<bool>,
+    /// Polls in a row that found a full page without the `people` token.
+    without_people: u32,
     /// The full page had a socket for calls, so the light one has to get it back.
     with_calls: bool,
     /// The light page was checked since it loaded.
@@ -269,9 +273,18 @@ struct Unreadable {
 }
 
 impl Watch {
+    /// The web app renews the `people` token only when it asks for something with it, which a
+    /// hidden page may never do. A full page that goes without for a while has nothing to keep.
     fn needs_people(&mut self, parked: bool, tokens: &Tokens) -> bool {
+        if parked || tokens.people.is_some() {
+            self.without_people = 0;
+        } else {
+            self.without_people += 1;
+        }
         if tokens.people.is_some() {
             self.with_people = Some(true);
+        } else if self.without_people >= POLLS_WITHOUT_PEOPLE {
+            self.with_people = Some(false);
         } else if !parked {
             self.with_people.get_or_insert(false);
         }
@@ -294,7 +307,7 @@ impl Unreadable {
 }
 
 pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
-    let keep_full = std::env::var_os(LIGHT_PAGE_VARIABLE).is_none_or(|value| value != "1");
+    let keep_full = std::env::var_os(FULL_PAGE_VARIABLE).is_some_and(|value| value == "1");
     let page = Page {
         transport: browser::session_transport(&browser, endpoint),
         browser,
@@ -772,6 +785,26 @@ mod tests {
             }
         }
         assert_eq!(reloads, [2, 6, 10, 14]);
+    }
+
+    #[test]
+    fn a_renewed_sign_in_is_enough_when_the_people_token_does_not_come_back() {
+        let mut watch = Watch::default();
+        assert!(watch.needs_people(false, &tokens(8 * HOUR, 8 * HOUR)));
+        assert!(watch.needs_people(true, &tokens(60, 60)));
+        let renewed = tokens(8 * HOUR, 0);
+        for _ in 1..POLLS_WITHOUT_PEOPLE {
+            let with_people = watch.needs_people(false, &renewed);
+            assert_eq!(step(false, &renewed, with_people, true, false), Step::Stay);
+        }
+        let with_people = watch.needs_people(false, &renewed);
+        assert_eq!(
+            step(false, &renewed, with_people, true, false),
+            Step::Lighten
+        );
+        let with_people = watch.needs_people(true, &renewed);
+        assert_eq!(step(true, &renewed, with_people, true, false), Step::Stay);
+        assert!(watch.needs_people(false, &tokens(8 * HOUR, HOUR)));
     }
 
     /// The page's requests skip these entries, so one of them must not keep the page light.
