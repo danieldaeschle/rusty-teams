@@ -222,10 +222,13 @@ fn people_rows(
         })
         .collect();
     named.sort_by_cached_key(|(_, name)| store::name_sort_key(name));
-    let last = people.len() == 1;
+    // A failed reload leaves an older list on screen, the count comes with the tag.
+    let last = tag
+        .member_count
+        .map_or(people.len() == 1, |count| count == 1);
     let state = app.read(cx);
     // Whether somebody is the last one is known when Teams answered.
-    let waiting = state.changing_tags();
+    let waiting = state.changing_tags() || state.reading_tag(&tag.tag_id);
     let directory = &state.directory;
     named
         .into_iter()

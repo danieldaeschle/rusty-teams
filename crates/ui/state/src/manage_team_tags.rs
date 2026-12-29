@@ -201,6 +201,11 @@ impl AppState {
         self.tag_loads.changes > 0
     }
 
+    /// Who is in the tag is being read again, so the people shown may be old.
+    pub fn reading_tag(&self, tag_id: &str) -> bool {
+        self.tag_loads.list.is_some() || self.tag_loads.people.contains_key(tag_id)
+    }
+
     /// Replaces a load that is still running, whose answer may be older than the last change.
     fn load_team_tags(&mut self, cx: &mut Context<Self>) {
         let Some(open) = self.manage_team.as_mut() else {
