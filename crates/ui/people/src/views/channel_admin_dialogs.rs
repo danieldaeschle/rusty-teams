@@ -147,9 +147,9 @@ impl EditChannelForm {
         EditChannelForm {
             state,
             channel_id,
+            original_name: name.read(cx).value().to_string(),
             name,
             description,
-            original_name: current_name.to_owned(),
             original_description: String::new(),
             layout,
             _subscriptions: subscriptions,
@@ -165,10 +165,14 @@ impl EditChannelForm {
         let Some(text) = loaded else {
             return;
         };
-        self.original_description = text.clone();
         if self.description.read(cx).value().is_empty() {
             self.description
                 .update(cx, |input, cx| input.set_value(text, window, cx));
+            // The single-line input strips line breaks. Compare with its displayed
+            // value, so an untouched multiline description never becomes an edit.
+            self.original_description = self.description.read(cx).value().to_string();
+        } else {
+            self.original_description = text;
         }
         window.refresh();
         cx.notify();
@@ -314,11 +318,13 @@ impl EditChannelForm {
         let name = self.name.read(cx).value();
         self.state.update(cx, |state, cx| {
             // Never resend channel details for a layout-only edit.
-            if changes.details_changed() {
-                state.edit_channel(&self.channel_id, &name, changes.description.as_deref(), cx);
-            }
             if let Some(threaded) = changes.layout {
-                state.set_channel_layout(&self.channel_id, threaded, cx);
+                let details = changes
+                    .details_changed()
+                    .then(|| (name.to_string(), changes.description));
+                state.set_channel_layout(&self.channel_id, threaded, details, cx);
+            } else if changes.details_changed() {
+                state.edit_channel(&self.channel_id, &name, changes.description.as_deref(), cx);
             }
         });
         true
@@ -583,6 +589,39 @@ pub fn confirm_delete_channel(
 #[cfg(test)]
 mod channel_edit_tests {
     use super::{ChannelChanges, LayoutField};
+
+    #[gpui_kit::test]
+    fn channel_layout_preserves_multiline_description(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app_state::{AppState, Mode};
+        use gpui_kit::*;
+        cx.update(gpui_kit::init);
+        let (handle, form) = cx.update(|cx| {
+            let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+            let app = cx.new(|_| {
+                AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| super::EditChannelForm::new(app, "test".into(), "Test", window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| {
+            form.update(cx, |form, cx| {
+                form.fill_description(Some("One\r\nTwo\nThree".into()), window, cx);
+                form.layout = LayoutField::ready(false);
+                form.choose_layout(true, window, cx);
+                assert_eq!(form.changes(cx).layout, Some(true));
+                assert!(!form.changes(cx).details_changed());
+            });
+        });
+    }
 
     #[test]
     fn layout_only_never_resends_details() {

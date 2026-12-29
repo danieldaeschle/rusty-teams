@@ -2923,6 +2923,7 @@ channel_dialog:
   layout_private: "Tento kanál je súkromný. Rusty Teams mení rozloženie len v štandardných kanáloch."
   layout_read_only: "V režime čítania je rozloženie zamknuté."
   layout_offline: "Ak chcete zmeniť rozloženie, znova sa pripojte k Teams."
+  layout_partial: "Podrobnosti uložené. Rozloženie sa nepotvrdilo."
   layout_saving: "Ukladá sa rozloženie kanála…"
   layout_loading: "Overuje sa rozloženie kanála v Teams…"
   layout_unavailable: "Nepodarilo sa overiť tím, štandardný typ kanála alebo povolenia na úpravy. Skontrolujte kanál v Teams a skúste to znova."

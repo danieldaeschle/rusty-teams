@@ -2923,6 +2923,7 @@ channel_dialog:
   layout_private: "这是专用频道。Rusty Teams 仅支持更改标准频道的布局。"
   layout_read_only: "只读模式下无法更改布局。"
   layout_offline: "请重新连接 Teams 以更改布局。"
+  layout_partial: "详情已保存。未能确认布局。"
   layout_saving: "正在保存频道布局…"
   layout_loading: "正在通过 Teams 检查频道布局…"
   layout_unavailable: "无法验证团队、标准频道类型或编辑权限。请在 Teams 中检查频道后重试。"

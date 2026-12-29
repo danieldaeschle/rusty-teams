@@ -108,8 +108,11 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn set_channel_layout(&self, channel_id: &str, threaded: bool) -> Result<()> {
+        // Serialize layout edits without blocking unrelated folder operations.
+        let _guard = self.channel_layout_lock.lock().await;
+        let folder_guard = self.folder_write_lock.lock().await;
         let _write = self.layout_writes.begin();
-        let _guard = self.folder_write_lock.lock().await;
+        drop(folder_guard);
         let (team, current) = self
             .store
             .editable_channel_layout(channel_id)?

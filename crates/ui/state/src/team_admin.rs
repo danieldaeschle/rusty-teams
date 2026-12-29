@@ -207,7 +207,13 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn set_channel_layout(&mut self, id: &str, threaded: bool, cx: &mut Context<Self>) {
+    pub fn set_channel_layout(
+        &mut self,
+        id: &str,
+        threaded: bool,
+        details: Option<(String, Option<String>)>,
+        cx: &mut Context<Self>,
+    ) {
         let failure = app_base::ui_locale::tr("channel_dialog.layout_failed");
         if self.editable_channel_layout(id).is_none() {
             self.raise_notice(failure, None, cx);
@@ -223,18 +229,31 @@ impl AppState {
                 self.raise_notice(saving, None, cx);
                 let notice = self.notice_count;
                 let target = id.clone();
+                let combined = details.is_some();
                 let result = crate::runtime::spawn(async move {
-                    engine.set_channel_layout(&target, threaded).await
+                    if let Some((name, description)) = details {
+                        engine
+                            .edit_channel(&target, &name, description.as_deref())
+                            .await?;
+                    }
+                    Ok::<_, teams_core::Error>(engine.set_channel_layout(&target, threaded).await)
                 });
                 cx.spawn(async move |this, cx| {
-                    let saved = matches!(result.await, Ok(Ok(())));
+                    let error = match result.await {
+                        Ok(Ok(Ok(()))) => None,
+                        Ok(Ok(Err(_))) if combined => {
+                            Some(app_base::ui_locale::tr("channel_dialog.layout_partial"))
+                        }
+                        Ok(Err(_)) => Some(edit_channel_failure()),
+                        _ => Some(failure),
+                    };
                     let _ = this.update(cx, |state, cx| {
                         state.saving_channel_layouts.remove(&id);
                         if state.notice.as_ref().is_some_and(|n| n.id == notice) {
                             state.dismiss_notice(cx);
                         }
-                        if !saved {
-                            state.raise_notice(failure, None, cx);
+                        if let Some(error) = error {
+                            state.raise_notice(error, None, cx);
                         }
                     });
                 })

@@ -2923,6 +2923,7 @@ channel_dialog:
   layout_private: "To kanał prywatny. Rusty Teams zmienia układ tylko w kanałach standardowych."
   layout_read_only: "Układ jest zablokowany w trybie tylko do odczytu."
   layout_offline: "Połącz się ponownie z Teams, aby zmienić układ."
+  layout_partial: "Zapisano szczegóły. Nie potwierdzono układu."
   layout_saving: "Zapisywanie układu kanału…"
   layout_loading: "Sprawdzanie układu kanału w Teams…"
   layout_unavailable: "Nie udało się potwierdzić zespołu, standardowego typu kanału lub uprawnień do edycji. Sprawdź kanał w Teams i spróbuj ponownie."
