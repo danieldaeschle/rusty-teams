@@ -153,8 +153,8 @@ pub async fn fetch_display_name(session: &Session, user_id: &str) -> Result<Opti
     for mri in std::iter::once(primary).chain(legacy) {
         match profile_body(session, &mri).await {
             Ok(Some(body)) => {
-                if let Some(name) =
-                    display_name_of(&body).filter(|name| !name.eq_ignore_ascii_case("Unknown User") && name != "?")
+                if let Some(name) = display_name_of(&body)
+                    .filter(|name| !name.eq_ignore_ascii_case("Unknown User") && name != "?")
                 {
                     return Ok(Some(name));
                 }

@@ -2276,7 +2276,7 @@ fn spawn_profile_name_resolution(
                     cache.names.insert(key, None);
                 }
                 Err(error) => {
-                    log::debug!("personal profile name lookup failed for {user_id}: {error}");
+                    log::debug!("personal profile name lookup failed: {error}");
                     let mut cache = profile_cache.lock().expect("profile cache lock");
                     cache
                         .retry_after
