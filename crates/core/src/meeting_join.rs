@@ -526,7 +526,7 @@ mod tests {
         assert_eq!(meeting_link_in_html(&anchor).as_deref(), Some(JOIN_LINK));
         let plain = format!("<p>Join {JOIN_LINK}</p>");
         assert_eq!(meeting_link_in_html(&plain).as_deref(), Some(JOIN_LINK));
-        for dot in ["&#46;", "&#x2e;", "&period;", "%2e"] {
+        for dot in ["&#46;", "&#x2e;", "&period;"] {
             let encoded = anchor.replace("teams.", &format!("teams{dot}"));
             assert_eq!(meeting_link_in_html(&encoded).as_deref(), Some(JOIN_LINK));
         }

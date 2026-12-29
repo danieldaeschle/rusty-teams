@@ -164,7 +164,7 @@ mod tests {
                     const later = await run('https://teams.live.com/ups/global/c');
                     return [...first, later].map((answer) => answer.status);
                   }})
-                  .then((statuses) => process.stdout.write(JSON.stringify([statuses, asked])));"#,
+                  .then((statuses) => process.stdout.write(JSON.stringify([statuses, asked.sort()])));"#,
                 page = include_str!("../../../session/tests/sealed_page.js"),
                 fetch = *PERSONAL_COOKIE_FETCH,
             );
