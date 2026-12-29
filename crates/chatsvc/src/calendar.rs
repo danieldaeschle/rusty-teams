@@ -559,10 +559,12 @@ impl<T: CardTransport> Calendar<T> {
             .await
         {
             Ok(reply) if reply.is_success() => {
-                self.prefer_classic
-                    .get_or_init(|| async { AtomicBool::default() })
-                    .await
-                    .store(!prefer_classic, Ordering::Relaxed);
+                match self.prefer_classic.get() {
+                    Some(classic) => classic.store(!prefer_classic, Ordering::Relaxed),
+                    None => {
+                        let _ = self.prefer_classic.set(AtomicBool::new(!prefer_classic));
+                    }
+                }
                 Ok((reply, fallback))
             }
             _ => Ok((response, first)),
@@ -2256,6 +2258,49 @@ mod tests {
             calendar_urls,
             [CLOUD_WEEK, CLASSIC_WEEK, CLASSIC_WEEK, CLASSIC_WEEK]
         );
+    }
+
+    struct SecondLookupHangs(std::sync::atomic::AtomicUsize);
+
+    impl CardTransport for SecondLookupHangs {
+        async fn send(&self, request: Request, _: Scope) -> Result<ApiResponse> {
+            tokio::task::yield_now().await;
+            let (status, body) = if request.url.ends_with("/useraggregatesettings") {
+                if self.0.fetch_add(1, Ordering::Relaxed) > 0 {
+                    std::future::pending::<()>().await;
+                }
+                (500, Value::Null)
+            } else {
+                on_premises_mailbox(&request.url)?
+            };
+            Ok(ApiResponse {
+                status,
+                body,
+                retry_after: None,
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_load_keeps_its_events_without_waiting_for_another_lookup() {
+        let calendar = Calendar::with_transport(SecondLookupHangs(Default::default()), "emea");
+        let start = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
+        let load = || calendar.calendar_view(start, start + Duration::days(7));
+
+        let first = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            tokio::select! {
+                biased;
+                first = load() => first,
+                second = load() => second,
+            }
+        })
+        .await;
+
+        assert_eq!(
+            first.expect("waited for the other lookup").unwrap().len(),
+            3
+        );
+        assert_eq!(calendar.transport.0.load(Ordering::Relaxed), 2);
     }
 
     #[tokio::test]
