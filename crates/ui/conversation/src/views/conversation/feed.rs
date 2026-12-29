@@ -107,8 +107,10 @@ impl ConversationView {
 
     pub(super) fn open_new_post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mark_new_post_open(cx);
-        self.composer
-            .update(cx, |composer, cx| composer.focus(window, cx));
+        self.composer.update(cx, |composer, cx| {
+            composer.sync_subject_placeholder(window, cx);
+            composer.focus(window, cx)
+        });
     }
 
     pub(super) fn open_new_announcement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -205,6 +207,9 @@ impl ConversationView {
         let subject = subject.unwrap_or_default().to_owned();
         self.subject
             .update(cx, |input, cx| input.set_value(subject, window, cx));
+        self.composer.update(cx, |composer, cx| {
+            composer.sync_subject_placeholder(window, cx)
+        });
     }
 
     pub(super) fn has_subject(&self, cx: &App) -> bool {
