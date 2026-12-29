@@ -1422,11 +1422,14 @@ fn person_tile_body(
             call.pictures
                 .live(&VideoKey::Person(remote.mri.clone()), now)
         });
+    let name = state
+        .directory
+        .tagged_name(&remote.mri, &remote.name, usize::MAX);
     if let Some(image) = video {
         return video_tile(
             size,
             image,
-            &remote.name,
+            &name,
             model.tile_speaking(remote),
             remote.muted,
             extras,
@@ -1454,7 +1457,7 @@ fn person_tile_body(
     tile(
         size,
         avatar,
-        &remote.name,
+        &name,
         model.tile_speaking(remote),
         remote.muted,
         caption,
@@ -1773,7 +1776,12 @@ pub fn render_call_view(
         .w_full()
         .flex_none()
         .children(meeting_timer_line(app, call, model))
-        .children(lobby_banner(app, model, call.lobby_list_open))
+        .children(lobby_banner(
+            app,
+            model,
+            &state.directory,
+            call.lobby_list_open,
+        ))
         .children(lock_banner(app, model))
         .children(health_banner(app, model))
         .when(

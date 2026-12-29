@@ -1356,6 +1356,8 @@ calls:
     unpin: "Bỏ ghim"
     whiteboard: "Bảng trắng"
   people:
+    guest: "Khách"
+    unverified: "Chưa xác minh"
     admit_all: "Cho tất cả vào"
     allow_attendee_camera: "Cho phép người tham dự dùng camera"
     allow_attendee_mic: "Cho phép người tham dự dùng micrô"

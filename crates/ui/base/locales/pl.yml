@@ -1356,6 +1356,8 @@ calls:
     unpin: "Odepnij"
     whiteboard: "Tablica"
   people:
+    guest: "Gość"
+    unverified: "Niezweryfikowane"
     admit_all: "Wpuść wszystkich"
     allow_attendee_camera: "Zezwól uczestnikom na kamerę"
     allow_attendee_mic: "Zezwól uczestnikom na mikrofon"

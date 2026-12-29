@@ -1356,6 +1356,8 @@ calls:
     unpin: Sabitlemeyi kaldır
     whiteboard: Beyaz tahta
   people:
+    guest: "Konuk"
+    unverified: "Doğrulanmamış"
     admit_all: Tümünü kabul et
     allow_attendee_camera: Katılımcılar için kameraya izin ver
     allow_attendee_mic: Katılımcılar için mikrofona izin ver

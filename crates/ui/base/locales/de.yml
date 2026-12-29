@@ -1356,6 +1356,8 @@ calls:
     unpin: "Loslösen"
     whiteboard: "Whiteboard"
   people:
+    guest: "Gast"
+    unverified: "Nicht überprüft"
     admit_all: "Alle zulassen"
     allow_attendee_camera: "Kamera für Teilnehmende zulassen"
     allow_attendee_mic: "Mikrofon für Teilnehmende zulassen"

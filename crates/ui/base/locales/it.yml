@@ -1356,6 +1356,8 @@ calls:
     unpin: Non fissare più
     whiteboard: Lavagna
   people:
+    guest: "Guest"
+    unverified: "Non verificato"
     admit_all: Ammetti tutti
     allow_attendee_camera: Consenti la fotocamera ai partecipanti
     allow_attendee_mic: Consenti il microfono ai partecipanti

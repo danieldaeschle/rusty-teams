@@ -1356,6 +1356,8 @@ calls:
     unpin: "고정 해제"
     whiteboard: "Whiteboard"
   people:
+    guest: "게스트"
+    unverified: "확인되지 않음"
     admit_all: "모두 입장 허용"
     allow_attendee_camera: "참석자에 대해 카메라 사용 허용"
     allow_attendee_mic: "참석자에 대해 마이크 사용 허용"

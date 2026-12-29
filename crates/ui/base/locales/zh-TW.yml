@@ -1356,6 +1356,8 @@ calls:
     unpin: "取消釘選"
     whiteboard: "白板"
   people:
+    guest: "來賓"
+    unverified: "未驗證"
     admit_all: "全部准許"
     allow_attendee_camera: "允許出席者使用攝影機"
     allow_attendee_mic: "允許出席者使用麥克風"

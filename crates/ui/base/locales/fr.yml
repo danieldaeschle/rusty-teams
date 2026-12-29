@@ -1356,6 +1356,8 @@ calls:
     unpin: "Désépingler"
     whiteboard: "Tableau blanc"
   people:
+    guest: "Invité"
+    unverified: "Non vérifié"
     admit_all: "Tout admettre"
     allow_attendee_camera: "Autoriser la caméra pour les participants"
     allow_attendee_mic: "Autoriser le micro pour les participants"

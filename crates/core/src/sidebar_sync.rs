@@ -815,6 +815,7 @@ impl<R: Remote> SyncEngine<R> {
         let home_tenant = self.my_tenant_id().await.ok();
         self.store
             .upsert_external_people(&native.external_people(home_tenant.as_deref()))?;
+        self.store.add_guests(&native.guests())?;
         Ok(())
     }
 

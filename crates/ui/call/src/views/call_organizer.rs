@@ -24,6 +24,7 @@ use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{CAPTION_SHOWN, CallModel, CaptionPosition, Focus, contain_size};
+use crate::data::Directory;
 use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
 use crate::theme::{self, ElevatedSurface as _};
@@ -106,7 +107,7 @@ fn lobby_list(app: &Entity<AppState>, guests: &[(String, String)]) -> Div {
                         .min_w_0()
                         .truncate()
                         .text_size(theme::text_body())
-                        .child(truncated(name, LOBBY_NAME_LIMIT)),
+                        .child(name.clone()),
                 )
                 .child(
                     Button::new(SharedString::from(format!("lobby-admit-{mri}")))
@@ -132,6 +133,7 @@ fn lobby_list(app: &Entity<AppState>, guests: &[(String, String)]) -> Div {
 pub fn lobby_banner(
     app: &Entity<AppState>,
     model: &CallModel,
+    directory: &Directory,
     list_open: bool,
 ) -> Option<AnyElement> {
     if !model.can_admit() {
@@ -140,7 +142,10 @@ pub fn lobby_banner(
     let guests: Vec<(String, String)> = model
         .lobby_guests()
         .into_iter()
-        .map(|tile| (tile.mri.clone(), tile.name.clone()))
+        .map(|tile| {
+            let name = directory.tagged_name(&tile.mri, &tile.name, LOBBY_NAME_LIMIT);
+            (tile.mri.clone(), name)
+        })
         .collect();
     if guests.is_empty() {
         return None;

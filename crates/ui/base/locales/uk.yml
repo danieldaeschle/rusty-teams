@@ -1356,6 +1356,8 @@ calls:
     unpin: "Відкріпити"
     whiteboard: "Дошка"
   people:
+    guest: "Гість"
+    unverified: "Не перевірено"
     admit_all: "Впустити всіх"
     allow_attendee_camera: "Дозволити камеру учасникам"
     allow_attendee_mic: "Дозволити мікрофон учасникам"

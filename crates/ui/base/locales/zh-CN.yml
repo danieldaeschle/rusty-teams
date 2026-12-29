@@ -1356,6 +1356,8 @@ calls:
     unpin: "取消固定"
     whiteboard: "白板"
   people:
+    guest: "来宾"
+    unverified: "未验证"
     admit_all: "全部允许"
     allow_attendee_camera: "允许与会者使用摄像头"
     allow_attendee_mic: "允许与会者使用麦克风"

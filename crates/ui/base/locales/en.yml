@@ -1356,6 +1356,8 @@ calls:
     unpin: "Unpin"
     whiteboard: "Whiteboard"
   people:
+    guest: "Guest"
+    unverified: "Unverified"
     admit_all: "Admit all"
     allow_attendee_camera: "Allow camera for attendees"
     allow_attendee_mic: "Allow mic for attendees"

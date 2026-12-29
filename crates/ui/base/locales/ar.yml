@@ -1356,6 +1356,8 @@ calls:
     unpin: "إلغاء التثبيت"
     whiteboard: "لوحة بيضاء"
   people:
+    guest: "ضيف"
+    unverified: "لم يتم التحقق منه"
     admit_all: "السماح للجميع"
     allow_attendee_camera: "السماح بالكاميرا للحضور"
     allow_attendee_mic: "السماح بالميكروفون للحضور"

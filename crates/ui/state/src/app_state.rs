@@ -1360,6 +1360,13 @@ impl AppState {
             .unwrap_or_default()
             .into_iter()
             .collect();
+        self.directory.guests = self
+            .store
+            .guests()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        self.directory.personal_account = self.personal_session.is_some();
         self.reapply_section_changes();
         if let Ok(settings) = teams_core::stored_section_settings(&self.store) {
             self.directory.section_settings = settings;

@@ -28,7 +28,6 @@ use crate::call::{
     ActiveCall, CallModel, PeopleSections, PersonRow, people_count, people_sections,
 };
 use crate::i18n::{tr, tr_with};
-use crate::notice::truncated;
 use crate::theme::{self, ElevatedSurface as _};
 
 const HEADER_HEIGHT: f32 = 48.;
@@ -368,7 +367,7 @@ fn person_row(
                         .truncate()
                         .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(truncated(&row.name, NAME_LIMIT)),
+                        .child(state.directory.tagged_name(&row.mri, &row.name, NAME_LIMIT)),
                 )
                 .children(subtitle.map(|text| {
                     div()
@@ -476,7 +475,11 @@ fn lobby_section(
                             .truncate()
                             .text_size(theme::text_label())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(truncated(&guest.name, NAME_LIMIT)),
+                            .child(state.directory.tagged_name(
+                                &guest.mri,
+                                &guest.name,
+                                NAME_LIMIT,
+                            )),
                     )
                     .child(
                         Button::new(SharedString::from(format!(

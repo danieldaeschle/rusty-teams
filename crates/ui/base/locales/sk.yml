@@ -1356,6 +1356,8 @@ calls:
     unpin: "Odopnúť"
     whiteboard: "Tabuľa"
   people:
+    guest: "Hosť"
+    unverified: "Neoverené"
     admit_all: "Pustiť všetkých"
     allow_attendee_camera: "Povoliť kameru účastníkom"
     allow_attendee_mic: "Povoliť mikrofón účastníkom"
