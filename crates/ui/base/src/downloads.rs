@@ -917,10 +917,13 @@ impl PartFile {
         #[cfg(not(any(unix, windows)))]
         let _ = private_archive;
         #[cfg(windows)]
-        let file = if private_archive {
-            private_archive_windows::create(&builder, directory)?
-        } else {
-            builder.tempfile_in(directory)?
+        let (file, private_archive) = match private_archive
+            .then(|| private_archive_windows::create(&builder, directory))
+            .transpose()?
+            .flatten()
+        {
+            Some(file) => (file, true),
+            None => (builder.tempfile_in(directory)?, false),
         };
         #[cfg(not(windows))]
         let file = builder.tempfile_in(directory)?;

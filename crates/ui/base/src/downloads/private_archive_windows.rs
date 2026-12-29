@@ -2,6 +2,7 @@
 //! The final archive stays private, like Unix mode 0600. This protects against
 //! inherited read access, not same-user processes, privileged backup/admin
 //! access, or an adversary who can replace names in the destination directory.
+//! A network drive or a volume without access rights, such as a FAT stick, gets an ordinary file.
 
 use std::ffi::{OsStr, c_void};
 use std::fs::File;
@@ -168,36 +169,35 @@ impl Descriptor {
 }
 
 /// Canonicalized local DOS drive paths only, no UNC or mapped network drive.
-fn local_drive(directory: &Path) -> io::Result<()> {
+fn is_local_drive(directory: &Path) -> bool {
     let drive = match directory.components().next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {
             Prefix::VerbatimDisk(letter) | Prefix::Disk(letter) => letter,
-            _ => return Err(invalid()),
+            _ => return false,
         },
-        _ => return Err(invalid()),
+        _ => return false,
     };
     if !directory.is_absolute() {
-        return Err(invalid());
+        return false;
     }
     let root = [u16::from(drive), b':' as u16, b'\\' as u16, 0];
     // DRIVE_REMOVABLE=2, DRIVE_FIXED=3; the actual file volume is checked below.
     // SAFETY: NUL-terminated root path.
-    if !matches!(unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) }, 2 | 3) {
-        return Err(invalid());
-    }
-    Ok(())
+    matches!(unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) }, 2 | 3)
 }
 
-fn verify(file: &File, user: &UserSid) -> io::Result<()> {
+fn volume_keeps_acls(file: &File) -> io::Result<bool> {
+    const FILE_PERSISTENT_ACLS: u32 = 0x8;
     let handle = HANDLE(file.as_raw_handle());
     let mut flags = 0;
     // SAFETY: live file handle and writable output.
     unsafe { GetVolumeInformationByHandleW(handle, None, None, None, Some(&mut flags), None) }
         .map_err(win_error)?;
-    if flags & 0x8 == 0 {
-        return Err(invalid()); // FILE_PERSISTENT_ACLS
-    }
+    Ok(flags & FILE_PERSISTENT_ACLS != 0)
+}
 
+fn verify(file: &File, user: &UserSid) -> io::Result<()> {
+    let handle = HANDLE(file.as_raw_handle());
     let mut owner = PSID::default();
     let mut dacl = std::ptr::null_mut();
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
@@ -273,11 +273,14 @@ pub(super) fn check(file: &File) -> io::Result<()> {
     verify(file, &UserSid::current()?)
 }
 
+/// `None` where a file cannot have access rights of its own.
 pub(super) fn create(
     builder: &tempfile::Builder,
     directory: &Path,
-) -> io::Result<tempfile::NamedTempFile> {
-    local_drive(directory)?;
+) -> io::Result<Option<tempfile::NamedTempFile>> {
+    if !is_local_drive(directory) {
+        return Ok(None);
+    }
     let user = UserSid::current()?;
     let sid = user.string()?;
     let descriptor = Descriptor::new(&format!("O:{sid}D:P(A;;FA;;;{sid})"))?;
@@ -301,9 +304,12 @@ pub(super) fn create(
         // SAFETY: owned file handle from successful CreateFileW.
         Ok(unsafe { File::from_raw_handle(handle.0) })
     })?;
-    // NamedTempFile now owns cleanup. No payload was written; refuse unsupported ACLs.
+    // NamedTempFile now owns cleanup, and no payload was written.
+    if !volume_keeps_acls(named.as_file())? {
+        return Ok(None);
+    }
     verify(named.as_file(), &user)?;
-    Ok(named)
+    Ok(Some(named))
 }
 
 #[cfg(test)]
@@ -356,8 +362,10 @@ mod tests {
     }
 
     #[test]
-    fn archive_refuses_remote_drive_profile() {
-        assert!(local_drive(Path::new(r"\\server\share\folder")).is_err());
-        assert!(local_drive(Path::new(r"\\?\UNC\server\share\folder")).is_err());
+    fn an_archive_on_a_network_drive_is_an_ordinary_file() {
+        let builder = tempfile::Builder::new();
+        for share in [r"\\server\share\folder", r"\\?\UNC\server\share\folder"] {
+            assert!(create(&builder, Path::new(share)).unwrap().is_none());
+        }
     }
 }
