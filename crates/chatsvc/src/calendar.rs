@@ -1734,10 +1734,15 @@ mod tests {
                 .calendar_view(start, start + Duration::days(7))
                 .await
                 .unwrap();
-            assert_eq!(events.len(), 1);
+            assert_eq!(events.len(), 3);
             assert_eq!(events[0].object_id, "synthetic-event");
             assert_eq!(events[0].start, start + Duration::hours(9));
             assert_eq!(events[0].end, start + Duration::hours(10));
+            let flags: Vec<(bool, bool)> = events
+                .iter()
+                .map(|event| (event.all_day, event.cancelled))
+                .collect();
+            assert_eq!(flags, [(false, false), (true, false), (false, true)]);
         }
         let classic: Vec<bool> = calendar
             .transport
