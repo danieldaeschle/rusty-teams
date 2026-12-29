@@ -95,11 +95,11 @@ impl Sticker {
         picture_url(self.category, self.file)
     }
 
-    /// What the picker shows: the text of an editable sticker is only in its preview.
+    /// What the picker shows: a small still picture, even for an animated sticker.
+    /// Only this picture has the text of an editable sticker.
     pub fn preview_url(&self) -> String {
-        let (category, file) = (self.category, self.file);
+        let (category, file) = (self.category, self.file.replace(".gif", ".png"));
         match category {
-            _ if self.edit.is_none() => self.url(),
             MEME => format!("{PREVIEW_BASE}/meme/assets/Preview/{file}?v={IMAGE_VERSION}"),
             _ => format!(
                 "{PREVIEW_BASE}/stickers/en-us/assets/{category}/Preview/{file}?v={IMAGE_VERSION}"
@@ -209,6 +209,10 @@ mod tests {
         assert_eq!(
             sticker.url(),
             "https://statics.teams.cdn.office.net/evergreen-assets/stickerassets/clippy-250x250/Clippy_HelloThere.gif?v=5"
+        );
+        assert_eq!(
+            sticker.preview_url(),
+            "https://statics.teams.cdn.office.net/evergreen-assets/funstuff/stickers/en-us/assets/Clippy/Preview/Clippy_HelloThere.png?v=5"
         );
     }
 
