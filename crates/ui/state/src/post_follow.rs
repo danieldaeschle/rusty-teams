@@ -24,19 +24,15 @@ impl PostFollows {
         self.pending.get(key).map(|(state, _)| *state)
     }
 
-    /// Shows `state` until `settle` is called with the returned number. Gives back what was
-    /// pending before, for a change that fails.
-    fn begin(
-        &mut self,
-        key: PostKey,
-        state: PostFollowState,
-    ) -> (u64, Option<(PostFollowState, u64)>) {
+    /// Shows `state` until `settle` is called with the returned number.
+    fn begin(&mut self, key: PostKey, state: PostFollowState) -> u64 {
         self.changes += 1;
-        let previous = self.pending.insert(key, (state, self.changes));
-        (self.changes, previous)
+        self.pending.insert(key, (state, self.changes));
+        self.changes
     }
 
-    /// Takes the change `number` back, unless a later change of the same post is pending.
+    /// Ends the change `number`, whether Teams took it or not: the label reads the store from
+    /// there on, which holds what Teams took. A later change of the same post stays pending.
     fn settle(&mut self, key: &PostKey, number: u64) {
         if self
             .pending
@@ -45,13 +41,6 @@ impl PostFollows {
         {
             self.pending.remove(key);
         }
-    }
-
-    fn restore(&mut self, key: PostKey, previous: Option<(PostFollowState, u64)>) {
-        match previous {
-            Some(previous) => self.pending.insert(key, previous),
-            None => self.pending.remove(&key),
-        };
     }
 }
 
@@ -126,7 +115,8 @@ impl AppState {
 
     /// The roots of the threads of a channel that Teams said are followed when the channel's list
     /// was last read (at start, when the channel syncs). A cache that the next read of the channel
-    /// brings up to date, also for a change made on another device.
+    /// brings up to date, also for a change made on another device. It walks the stored rows: a
+    /// post without one joins it when its first follow is stored.
     pub fn followed_thread_roots(&self, channel_id: &str) -> Vec<String> {
         self.store
             .thread_states(channel_id)
@@ -167,7 +157,7 @@ impl AppState {
         } else {
             PostFollowState::ExplicitUnfollow
         };
-        let (number, previous) = self.post_follows.begin(key.clone(), next);
+        let number = self.post_follows.begin(key.clone(), next);
         cx.emit(crate::app_state::AppEvent::Directory);
         cx.notify();
         let Some(engine) = engine_or_demo else {
@@ -188,7 +178,7 @@ impl AppState {
                 Ok(())
             },
             move |state, cx| {
-                state.post_follows.restore(key, previous);
+                state.post_follows.settle(&key, number);
                 cx.emit(crate::app_state::AppEvent::Directory);
                 cx.notify();
             },
@@ -243,11 +233,9 @@ mod tests {
     #[test]
     fn a_change_in_flight_is_shown_until_it_settles_and_a_later_change_outlives_an_earlier_one() {
         let mut follows = super::PostFollows::default();
-        let (first, previous) = follows.begin(key(), PostFollowState::ExplicitFollow);
-        assert_eq!(previous, None);
+        let first = follows.begin(key(), PostFollowState::ExplicitFollow);
         assert_eq!(follows.get(&key()), Some(PostFollowState::ExplicitFollow));
-        let (second, previous) = follows.begin(key(), PostFollowState::ExplicitUnfollow);
-        assert_eq!(previous, Some((PostFollowState::ExplicitFollow, first)));
+        let second = follows.begin(key(), PostFollowState::ExplicitUnfollow);
         // The first answer arrives: the second change is still pending and stays.
         follows.settle(&key(), first);
         assert_eq!(follows.get(&key()), Some(PostFollowState::ExplicitUnfollow));
@@ -256,17 +244,16 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_change_restores_what_was_pending_before() {
+    fn two_changes_that_fail_in_the_order_they_were_sent_leave_nothing_pending() {
         let mut follows = super::PostFollows::default();
-        let (first, _) = follows.begin(key(), PostFollowState::ExplicitFollow);
-        let (_, previous) = follows.begin(key(), PostFollowState::ExplicitUnfollow);
-        follows.restore(key(), previous);
-        assert_eq!(follows.get(&key()), Some(PostFollowState::ExplicitFollow));
+        let first = follows.begin(key(), PostFollowState::ExplicitFollow);
+        let second = follows.begin(key(), PostFollowState::ExplicitUnfollow);
+        // The first fails while the second is still on its way: the second stays shown.
         follows.settle(&key(), first);
+        assert_eq!(follows.get(&key()), Some(PostFollowState::ExplicitUnfollow));
+        // The second fails too: the label is back to the store, not to the failed first change.
+        follows.settle(&key(), second);
         assert_eq!(follows.get(&key()), None);
-        let (_, previous) = follows.begin(key(), PostFollowState::ExplicitFollow);
-        follows.restore(key(), previous);
-        assert_eq!(follows.get(&key()), None, "nothing was pending before");
     }
 
     #[test]

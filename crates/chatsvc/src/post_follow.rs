@@ -38,7 +38,7 @@ impl PostFollowState {
         }
     }
 
-    /// The code `getrcmetadata` and the store use.
+    /// The code of the `rcmetadata` list and write of Teams, and of the store.
     pub fn code(self) -> i64 {
         match self {
             PostFollowState::ExplicitFollow => EXPLICIT_FOLLOW.into(),

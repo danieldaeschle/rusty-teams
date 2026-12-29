@@ -1512,7 +1512,7 @@ async fn a_list_with_more_than_one_page_stores_what_it_has_and_keeps_the_cursor(
 }
 
 #[tokio::test]
-async fn a_list_that_failed_changes_nothing_and_is_asked_again_at_once() {
+async fn a_list_that_failed_changes_nothing_and_is_asked_again_when_old_enough() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
     engine.read_thread_states(CHANNEL, MIN_AGE_NEVER).await;
@@ -1522,8 +1522,13 @@ async fn a_list_that_failed_changes_nothing_and_is_asked_again_at_once() {
         CHANNEL.to_owned(),
         rc_list_of(&[("1100", None, None)], 10, false),
     );
-    // A failure is no read: a long minimum age does not hold the retry back.
+    // The failed try counts for the throttle, so a channel that always fails is not asked at
+    // every sync.
     engine.read_thread_states(CHANNEL, MIN_AGE_NEVER).await;
+    assert!(engine.store().thread_states(CHANNEL).unwrap().is_empty());
+    engine
+        .read_thread_states(CHANNEL, std::time::Duration::ZERO)
+        .await;
     assert_eq!(engine.store().thread_states(CHANNEL).unwrap().len(), 1);
 }
 

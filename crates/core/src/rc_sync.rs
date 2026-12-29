@@ -11,7 +11,7 @@ pub(crate) const SYNC_MIN_AGE: Duration = Duration::from_secs(30);
 
 impl<R: Remote> SyncEngine<R> {
     /// Reads the follow and read state of every thread or post of a channel that changed since the
-    /// last read, and stores it. A channel that was read less than `min_age` ago is left alone.
+    /// last read, and stores it. A channel that was read, or tried, less than `min_age` ago is left alone.
     ///
     /// The cursor is the newest change time seen. It moves only after the rows were stored, and not
     /// when the answer held more than one page (the list is newest first, so the part after the
@@ -25,6 +25,11 @@ impl<R: Remote> SyncEngine<R> {
             .is_some_and(|ago| ago < min_age);
         if recently {
             return;
+        }
+        // The attempt counts, not only a success: a channel whose list always fails is not asked
+        // again at every sync, and a second read does not start while this one is on its way.
+        if let Ok(mut read) = self.rc_read_at.lock() {
+            read.insert(channel_id.to_owned(), Instant::now());
         }
         let since = self.store.thread_state_since(channel_id).unwrap_or(0);
         let list = match self.remote.rc_list(channel_id, since).await {
@@ -67,9 +72,6 @@ impl<R: Remote> SyncEngine<R> {
             // fetched: whether the list pages further back is not known.
             (true, _) => log::debug!("more thread states than one page: the cursor stays"),
             (false, None) => {}
-        }
-        if let Ok(mut read) = self.rc_read_at.lock() {
-            read.insert(channel_id.to_owned(), Instant::now());
         }
         if changed {
             self.announce(channel_id, true);

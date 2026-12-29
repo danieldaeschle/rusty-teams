@@ -3,16 +3,18 @@ use rusqlite::{OptionalExtension, params};
 use crate::error::Result;
 use crate::store::Store;
 
-/// The state of one thread of a Threads channel, as the channel feed gave it.
+/// The state of one thread or post of a channel, as the channel's list, its feed or a follow made
+/// here gave it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadStateRecord {
     pub root_id: String,
     /// Code of `PostFollowState`: 1 explicit follow, 2 implicit follow, 3 explicit unfollow, 0 when
-    /// Teams says there is none; `None` when the feed never said.
+    /// Teams says there is none; `None` when nothing said.
     pub follow: Option<i64>,
-    /// Newest reply id seen (`l2ch`).
+    /// Newest reply id seen (`ch` of the list, `l2ch` of the feed).
     pub seen_reply_id: Option<i64>,
-    /// Replies with a higher id are unread (`l2chBookmark`); `None` once the thread is read.
+    /// Replies with a higher id are unread (`chb` of the list, `l2chBookmark` of the feed); `None`
+    /// once the thread is read.
     pub unread_after: Option<i64>,
 }
 
