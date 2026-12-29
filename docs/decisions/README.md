@@ -132,5 +132,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0121](0121-mcp-attachment-folders.md) | Allow automatic sends from selected folders |
 | [0122](0122-linux-package-repositories.md) | Linux packages update through signed repositories next to the site |
 | [0123](0123-app-dialogs-in-the-main-window.md) | App dialogs with a web page open inside the main window |
+| [0124](0124-flatpak-release-notice.md) | Single-file Flatpak bundles check releases and open the release page |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).
