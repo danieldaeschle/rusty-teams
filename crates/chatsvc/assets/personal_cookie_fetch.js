@@ -34,7 +34,7 @@ try {
     return { home: homes.length === 1 ? homes[0] : null, ambiguous: false };
   };
 
-  const findBearer = (pattern, now, identity) => {
+  const findBearer = (pattern, now, identity, rejected) => {
     if (identity && identity.ambiguous) return null;
     const requiredHome = identity ? identity.home : null;
     let bearer = null;
@@ -44,7 +44,8 @@ try {
         entry.credentialType !== "AccessToken" ||
         (entry.tokenType && entry.tokenType !== "Bearer") ||
         typeof entry.secret !== "string" ||
-        !entry.secret
+        !entry.secret ||
+        entry.secret === rejected
       ) {
         continue;
       }
@@ -109,18 +110,17 @@ try {
 
   const bearerFor = async (service, identity, forceRefresh = false) => {
     const renewals = (cache.renewals = cache.renewals || {});
+    const rejectedBearers = (cache.rejectedBearers = cache.rejectedBearers || {});
     const key = identity && identity.home ? service + "|" + identity.home : null;
-    const known = key ? renewals[key] : null;
-    if (!forceRefresh && known && known.token && known.until > Date.now() + 60000) {
-      return known.token;
-    }
+    const rejected = key ? rejectedBearers[key] : null;
     const pattern =
       BEARER_PATTERNS[service] ||
       new RegExp(service.replace(".", "\\.") + "\\.teams\\.microsoft\\.com", "i");
-    const stored = forceRefresh ? null : findBearer(pattern, Date.now(), identity);
+    const stored = forceRefresh ? null : findBearer(pattern, Date.now(), identity, rejected);
     if (stored || !BEARER_SCOPES[service] || !identity || identity.ambiguous || !identity.home) {
       return stored;
     }
+    const known = renewals[key];
     if (forceRefresh || !known || (!known.running && known.until <= Date.now() + 60000)) {
       const renewal = { running: true, token: null, until: 0 };
       renewals[key] = renewal;
@@ -489,6 +489,10 @@ try {
     let response = await sendContent(contentBearer);
     if (response.status === 401) {
       signal.throwIfAborted();
+      if (currentIdentity && currentIdentity.home) {
+        const rejectedBearers = (cache.rejectedBearers = cache.rejectedBearers || {});
+        rejectedBearers["personal.files|" + currentIdentity.home] = contentBearer;
+      }
       const renewedBearer = await bearerFor("personal.files", currentIdentity, true);
       if (renewedBearer && renewedBearer !== contentBearer) {
         if (response.body) await response.body.cancel();
