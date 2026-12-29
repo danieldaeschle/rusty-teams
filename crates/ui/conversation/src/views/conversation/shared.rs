@@ -15,7 +15,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::*;
 use state::download_actions::{folder_archive_error_message, try_folder_archive_permit};
 use state::folder_archive::{FolderArchiveError, PreparedFolderArchive};
@@ -3669,14 +3669,11 @@ impl ShareLinkDialog {
     }
 
     fn option(&self, id: &'static str, label: &str, chosen: bool) -> Button {
-        let button = Button::new(id)
+        Button::new(id)
             .label(tr(label))
-            .disabled(matches!(self.step, ShareStep::Creating));
-        if chosen {
-            button.primary()
-        } else {
-            button.ghost()
-        }
+            .ghost()
+            .selected(chosen)
+            .disabled(matches!(self.step, ShareStep::Creating))
     }
 
     fn scope_option(
