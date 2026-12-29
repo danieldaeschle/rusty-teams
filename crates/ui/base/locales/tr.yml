@@ -2155,8 +2155,6 @@ conversation:
     send_to: "Gönder: yalnızca konu"
     send_to_both: "Gönder: konu ve sohbet"
     close: "Konuyu kapat"
-    follow: "Konuyu takip et"
-    unfollow: "Konuyu takip etmeyi bırak"
   header:
     back_to_channel: Kanala dön
     conversation: Konuşma

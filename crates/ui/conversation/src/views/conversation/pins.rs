@@ -328,29 +328,36 @@ impl ConversationView {
         let Selection::Channel(ref channel_id) = self.current.as_ref()?.selection else {
             return None;
         };
-        let me = self
-            .app
-            .read(cx)
-            .directory
-            .me
-            .as_ref()
-            .map(|me| me.user_id.clone());
-        let participated = self.rows.borrow().iter().find_map(|row| match row {
+        let in_rows = self.rows.borrow().iter().find_map(|row| match row {
             // A reply that is also a post of the channel has no follow state of its own.
             Row::Post(post) if post.root.key == message_id && post.root.reply_root.is_none() => {
                 Some(
                     post.messages().any(|message| message.own)
                         || post.summary.as_ref().is_some_and(|summary| {
                             summary.repliers.iter().any(|replier| {
-                                replier.sender_id.is_some() && replier.sender_id == me
+                                replier.sender_id.is_some()
+                                    && replier.sender_id == self.my_user_id(cx)
                             })
                         }),
                 )
             }
             _ => None,
         })?;
+        let participated = in_rows || self.took_part_in(channel_id, message_id, cx);
         let state = self.app.read(cx).post_follow_state(channel_id, message_id);
         Some(post_followed(state, participated))
+    }
+
+    /// Whether we wrote the root or a stored reply of the thread, loaded in this view or not.
+    /// The guess for a thread Teams has no follow state for, the same in the channel and the pane.
+    fn took_part_in(&self, channel_id: &str, root_id: &str, cx: &App) -> bool {
+        self.my_user_id(cx).is_some_and(|me| {
+            self.app
+                .read(cx)
+                .store
+                .thread_has_sender(channel_id, root_id, &me)
+                .unwrap_or(false)
+        })
     }
 
     /// `Some(followed)` for the thread the pane shows in a channel, `None` in a chat.
@@ -361,11 +368,12 @@ impl ConversationView {
         let root_id = self.pinned_thread.as_deref().filter(|_| self.in_pane)?;
         // Only used while Teams says nothing about the thread: writing the root or a reply
         // follows it.
-        let participated = self
+        let in_rows = self
             .rows
             .borrow()
             .iter()
             .any(|row| matches!(row, Row::Message(message) if message.own));
+        let participated = in_rows || self.took_part_in(channel_id, root_id, cx);
         let state = self.app.read(cx).post_follow_state(channel_id, root_id);
         Some(post_followed(state, participated))
     }

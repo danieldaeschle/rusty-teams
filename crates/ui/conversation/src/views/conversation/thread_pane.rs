@@ -12,6 +12,7 @@ use super::ConversationView;
 use super::feed::PostKey;
 use crate::app_state::Selection;
 use crate::i18n::tr;
+use crate::post_follow::follow_label;
 use crate::rows::{Row, reply_excerpt};
 use crate::sidebar_model::ChannelKind;
 use crate::theme;
@@ -19,6 +20,7 @@ use crate::views::composer::Composer;
 use crate::views::widgets::{icon, symbol};
 
 pub const THREAD_PANE_SEND_TO_TAG: &str = "thread-pane/send-to";
+pub const THREAD_PANE_FOLLOW_TAG: &str = "thread-pane/follow";
 pub const THREAD_PANE_TAG: &str = "shell/islands/main/thread-pane";
 pub(super) const PANE_HEADER_DIVIDER: &str = "shell/islands/main/thread-pane/header-divider";
 pub const THREAD_PANE_HANDLE_TAG: &str = "shell/islands/main/thread-pane/handle";
@@ -568,7 +570,7 @@ impl ConversationView {
                             .child(self.pane_title(cx)),
                     ),
             )
-            .child(self.render_pane_follow(cx))
+            .children(self.render_pane_follow(cx))
             .child(
                 Button::new("thread-pane-close")
                     .icon(IconName::X)
@@ -582,23 +584,25 @@ impl ConversationView {
     }
 
     /// The follow button of the header: nothing in a chat.
-    fn render_pane_follow(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(followed) = self.pane_follow(cx) else {
-            return div().into_any_element();
-        };
-        let (glyph, label) = if followed {
-            ("unfollow_thread", tr("conversation.thread_pane.unfollow"))
+    fn render_pane_follow(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let followed = self.pane_follow(cx)?;
+        let glyph = if followed {
+            "unfollow_thread"
         } else {
-            ("follow_thread", tr("conversation.thread_pane.follow"))
+            "follow_thread"
         };
-        Button::new("thread-pane-follow")
-            .icon(symbol(glyph, 16., theme::text()))
-            .ghost()
-            .size(px(BUTTON_SIZE))
-            .rounded(px(8.))
-            .tooltip(label)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_pane_follow(cx)))
-            .into_any_element()
+        let label = follow_label(followed);
+        Some(
+            Button::new("thread-pane-follow")
+                .debug_selector(|| THREAD_PANE_FOLLOW_TAG.into())
+                .icon(symbol(glyph, 16., theme::text()))
+                .ghost()
+                .size(px(BUTTON_SIZE))
+                .rounded(px(8.))
+                .tooltip(label)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_pane_follow(cx)))
+                .into_any_element(),
+        )
     }
 
     /// Whether a reply can go to the chat as well. The channels have no request for it yet.
@@ -898,11 +902,12 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_pane_follows_and_unfollows_its_thread_and_the_channel_has_no_such_button(
+    fn a_thread_we_wrote_in_starts_followed_and_the_pane_menu_and_button_agree(
         cx: &mut TestAppContext,
     ) {
+        // `i1` has a reply of ours and Teams (the demo) says nothing about its follow state.
         let s = setup(cx);
-        let root = s.answered.clone();
+        let root = "i1".to_owned();
         cx.update_window(s.window, |_, window, cx| {
             s.view
                 .update(cx, |view, cx| view.open_thread(root.clone(), window, cx));
@@ -912,29 +917,68 @@ mod tests {
         let pane = pane_of(&s.view, cx);
         s.view.read_with(cx, |view, cx| {
             assert_eq!(view.pane_follow(cx), None, "the channel view is not a pane");
-            assert_eq!(
+            assert!(
                 view.post_follow(&root, cx).is_some(),
-                true,
                 "its post can be followed"
             );
         });
-        let before = pane.read_with(cx, |pane, cx| pane.pane_follow(cx));
-        let before = before.expect("a channel thread can be followed");
-        pane.update(cx, |pane, cx| pane.toggle_pane_follow(cx));
         pane.read_with(cx, |pane, cx| {
-            assert_eq!(pane.pane_follow(cx), Some(!before));
-            // The menu of the root message in the pane takes the same state.
-            assert_eq!(pane.post_follow(&root, cx), Some(!before));
-            assert_eq!(pane.post_follow("someone-elses-reply", cx), None);
+            assert_eq!(
+                pane.pane_follow(cx),
+                Some(true),
+                "we took part, so it counts as followed"
+            );
         });
         pane.update(cx, |pane, cx| pane.toggle_pane_follow(cx));
         pane.read_with(cx, |pane, cx| {
-            assert_eq!(pane.pane_follow(cx), Some(before))
+            assert_eq!(pane.pane_follow(cx), Some(false));
+            // The menu of the root message in the pane takes the same state, a reply has no item.
+            assert_eq!(pane.post_follow(&root, cx), Some(false));
+            assert_eq!(pane.post_follow("someone-elses-reply", cx), None);
+        });
+        pane.update(cx, |pane, cx| pane.toggle_pane_follow(cx));
+        pane.read_with(cx, |pane, cx| assert_eq!(pane.pane_follow(cx), Some(true)));
+    }
+
+    #[gpui_kit::test]
+    fn the_message_menu_in_the_pane_offers_follow_on_the_root_only(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let root = "i6".to_owned();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(root.clone(), window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        let weak = pane.downgrade();
+        pane.read_with(cx, |pane, cx| {
+            let rows = pane.rows.borrow();
+            let menu_of = |key: &str| {
+                let message = rows
+                    .iter()
+                    .find_map(|row| match row {
+                        Row::Message(message) if message.key == key => Some(message),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("{key} is in the pane"));
+                pane.message_menu(message, Default::default(), None, weak.clone(), cx)
+            };
+            let root_menu = menu_of(&root);
+            assert!(
+                root_menu.toggle_follow.is_some(),
+                "the root offers Follow thread"
+            );
+            assert!(!root_menu.followed, "we never wrote in i6");
+            assert!(
+                menu_of("i6r1").toggle_follow.is_none(),
+                "a reply has no item"
+            );
         });
     }
 
     #[gpui_kit::test]
-    fn a_demo_thread_nobody_of_us_wrote_in_starts_unfollowed_and_can_be_followed(
+    fn a_demo_thread_none_of_us_wrote_in_starts_unfollowed_and_can_be_followed(
         cx: &mut TestAppContext,
     ) {
         let s = setup(cx);

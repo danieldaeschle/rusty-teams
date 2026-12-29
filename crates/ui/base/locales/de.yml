@@ -2155,8 +2155,6 @@ conversation:
     send_to: "Senden an: nur Thread"
     send_to_both: "Senden an: Thread und Chat"
     close: "Thread schliessen"
-    follow: "Thread verfolgen"
-    unfollow: "Thread nicht mehr verfolgen"
   header:
     back_to_channel: Zurück zum Kanal
     conversation: Unterhaltung
@@ -2763,7 +2761,7 @@ state:
     turned_on: "Thread wird verfolgt"
     turned_off: "Thread wird nicht mehr verfolgt"
     turn_on_failed: "Der Thread konnte nicht verfolgt werden"
-    turn_off_failed: "Der Thread konnte nicht mehr verfolgt werden"
+    turn_off_failed: "Das Verfolgen des Threads konnte nicht beendet werden"
   presence:
     last_seen: "Zuletzt online: %{time}"
     notify_when_available: "Bei Verfügbarkeit benachrichtigen"

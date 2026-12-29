@@ -76,7 +76,9 @@ mod thread_pane;
 mod transcript;
 mod transfer_picker;
 #[cfg(any(test, feature = "test-support"))]
-pub use thread_pane::{THREAD_PANE_HANDLE_TAG, THREAD_PANE_SEND_TO_TAG, THREAD_PANE_TAG};
+pub use thread_pane::{
+    THREAD_PANE_FOLLOW_TAG, THREAD_PANE_HANDLE_TAG, THREAD_PANE_SEND_TO_TAG, THREAD_PANE_TAG,
+};
 mod unsent;
 
 pub use unsent::any_unsent_message;

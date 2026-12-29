@@ -2155,8 +2155,6 @@ conversation:
     send_to: "Отправить в: только цепочка"
     send_to_both: "Отправить в: цепочка и чат"
     close: "Закрыть цепочку"
-    follow: "Следить за цепочкой"
-    unfollow: "Не следить за цепочкой"
   header:
     back_to_channel: Назад к каналу
     conversation: Беседа

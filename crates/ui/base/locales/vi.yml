@@ -2155,8 +2155,6 @@ conversation:
     send_to: "Gửi đến: chỉ chuỗi"
     send_to_both: "Gửi đến: chuỗi và trò chuyện"
     close: "Đóng chuỗi"
-    follow: "Theo dõi chuỗi"
-    unfollow: "Bỏ theo dõi chuỗi"
   header:
     back_to_channel: "Quay lại kênh"
     conversation: "Cuộc hội thoại"

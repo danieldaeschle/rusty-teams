@@ -2155,8 +2155,6 @@ conversation:
     send_to: "Send to: thread only"
     send_to_both: "Send to: thread and chat"
     close: "Close thread"
-    follow: "Follow thread"
-    unfollow: "Unfollow thread"
   header:
     back_to_channel: Back to channel
     conversation: Conversation

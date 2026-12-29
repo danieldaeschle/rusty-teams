@@ -2155,8 +2155,6 @@ conversation:
     send_to: "傳送至：僅討論串"
     send_to_both: "傳送至：討論串和聊天"
     close: "關閉討論串"
-    follow: "追蹤討論串"
-    unfollow: "取消追蹤討論串"
   header:
     back_to_channel: 返回頻道
     conversation: "交談"

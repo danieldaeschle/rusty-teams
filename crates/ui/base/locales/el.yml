@@ -2155,8 +2155,6 @@ conversation:
     send_to: "Αποστολή σε: μόνο νήμα"
     send_to_both: "Αποστολή σε: νήμα και συνομιλία"
     close: "Κλείσιμο νήματος"
-    follow: "Παρακολούθηση νήματος"
-    unfollow: "Διακοπή παρακολούθησης νήματος"
   header:
     back_to_channel: Επιστροφή στο κανάλι
     conversation: Συνομιλία

@@ -2155,8 +2155,6 @@ conversation:
     send_to: "Wyślij do: tylko wątek"
     send_to_both: "Wyślij do: wątek i czat"
     close: "Zamknij wątek"
-    follow: "Obserwuj wątek"
-    unfollow: "Przestań obserwować wątek"
   header:
     back_to_channel: Wróć do kanału
     conversation: Konwersacja

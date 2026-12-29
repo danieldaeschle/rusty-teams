@@ -2155,8 +2155,6 @@ conversation:
     send_to: "Envoyer à : fil uniquement"
     send_to_both: "Envoyer à : fil et conversation"
     close: "Fermer le fil"
-    follow: "Suivre le fil"
-    unfollow: "Ne plus suivre le fil"
   header:
     back_to_channel: Retour au canal
     conversation: Conversation

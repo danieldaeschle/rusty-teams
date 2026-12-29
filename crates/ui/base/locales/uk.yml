@@ -2155,8 +2155,6 @@ conversation:
     send_to: "Надіслати до: лише гілка"
     send_to_both: "Надіслати до: гілка та чат"
     close: "Закрити гілку"
-    follow: "Стежити за гілкою"
-    unfollow: "Не стежити за гілкою"
   header:
     back_to_channel: Назад до каналу
     conversation: Розмова

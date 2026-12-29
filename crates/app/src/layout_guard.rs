@@ -209,8 +209,8 @@ pub(crate) mod frames {
     };
     use crate::views::conversation::{
         FEED_EDGE_TAG, FORWARD_FOOTER_BAR_TAG, FORWARD_FOOTER_COUNT_TAG, FORWARD_FOOTER_NEXT_TAG,
-        FORWARD_FOOTER_TAG, HEADER_DIVIDER, MEMBERS_BUTTON, THREAD_PANE_HANDLE_TAG,
-        THREAD_PANE_SEND_TO_TAG, THREAD_PANE_TAG, TIMELINE_TAG, TYPING_TAG,
+        FORWARD_FOOTER_TAG, HEADER_DIVIDER, MEMBERS_BUTTON, THREAD_PANE_FOLLOW_TAG,
+        THREAD_PANE_HANDLE_TAG, THREAD_PANE_SEND_TO_TAG, THREAD_PANE_TAG, TIMELINE_TAG, TYPING_TAG,
     };
     use crate::views::downloads_dialog::{
         DOWNLOADS_DIALOG_TAG, DOWNLOADS_EMPTY_TAG, row_selector as downloads_row_selector,
@@ -7293,10 +7293,12 @@ pub(crate) mod frames {
         });
         visual.simulate_resize(size(px(760.), px(800.)));
         collect(&mut visual, Some(THREAD_FOOTER_TAG));
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
         let bubble = BUBBLE_TAGS
             .iter()
-            .find_map(|tag| visual.debug_bounds(tag))
-            .expect("a compact post bubble");
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .find(|bounds| timeline.contains(&bounds.center()))
+            .expect("a compact post bubble in view");
         visual.simulate_mouse_move(bubble.center(), None, Default::default());
         collect(&mut visual, Some(TOOLBAR_THREAD_TAG));
         let toolbar = visual.debug_bounds(MESSAGE_TOOLBAR_TAG).expect("toolbar");
@@ -7318,6 +7320,15 @@ pub(crate) mod frames {
         assert!(
             pane.left() >= main.left() && pane.right() <= main.right() + px(TOLERANCE),
             "narrow pane {pane:?} stays inside the main island {main:?}"
+        );
+        // The follow button sits in the pane header, inside the pane and left of the close button.
+        collect(&mut visual, Some(THREAD_PANE_FOLLOW_TAG));
+        let follow = visual
+            .debug_bounds(THREAD_PANE_FOLLOW_TAG)
+            .expect("follow button");
+        assert!(
+            follow.left() >= pane.left() && follow.right() <= pane.right(),
+            "the follow button {follow:?} stays inside the pane {pane:?}"
         );
     }
 

@@ -2155,8 +2155,6 @@ conversation:
     send_to: "发送到：仅会话"
     send_to_both: "发送到：会话和聊天"
     close: "关闭会话"
-    follow: "关注会话"
-    unfollow: "取消关注会话"
   header:
     back_to_channel: 返回频道
     conversation: 对话

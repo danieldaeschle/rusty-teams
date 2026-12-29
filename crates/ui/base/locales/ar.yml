@@ -2155,8 +2155,6 @@ conversation:
     send_to: "إرسال إلى: الخيط فقط"
     send_to_both: "إرسال إلى: الخيط والدردشة"
     close: "إغلاق الخيط"
-    follow: "متابعة الخيط"
-    unfollow: "إلغاء متابعة الخيط"
   header:
     back_to_channel: العودة إلى القناة
     conversation: محادثة

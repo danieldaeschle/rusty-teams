@@ -2155,8 +2155,6 @@ conversation:
     send_to: "Odoslať do: iba vlákno"
     send_to_both: "Odoslať do: vlákno a chat"
     close: "Zavrieť vlákno"
-    follow: "Sledovať vlákno"
-    unfollow: "Prestať sledovať vlákno"
   header:
     back_to_channel: Späť na kanál
     conversation: Konverzácia

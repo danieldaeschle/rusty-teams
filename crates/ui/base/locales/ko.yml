@@ -2155,8 +2155,6 @@ conversation:
     send_to: "보낼 곳: 스레드만"
     send_to_both: "보낼 곳: 스레드 및 채팅"
     close: "스레드 닫기"
-    follow: "스레드 팔로우"
-    unfollow: "스레드 팔로우 취소"
   header:
     back_to_channel: "채널로 돌아가기"
     conversation: "대화"
