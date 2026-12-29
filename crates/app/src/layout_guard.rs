@@ -2005,7 +2005,7 @@ pub(crate) mod frames {
         });
     }
 
-    fn header_name_width(name: &'static str, window: &gpui_kit::Window) -> f32 {
+    fn header_name_width(name: String, window: &gpui_kit::Window) -> f32 {
         use app_ui_kit::channel_tabs::TITLE_TEXT_SIZE;
         let mut style = window.text_style();
         style.font_weight = gpui_kit::FontWeight::SEMIBOLD;
@@ -2039,10 +2039,13 @@ pub(crate) mod frames {
         for locale in app_base::ui_locale::available_locales() {
             app_base::ui_locale::apply_locale(locale);
             for (channel, name, conversation) in places {
-                let whole = visual
-                    .update(|window, _| header_name_width(name, window))
-                    .min(HEADER_TITLE_MIN_WIDTH);
                 show_channel(&app, channel, conversation, &mut visual);
+                let shown_name = app.read_with(&visual, |state, _| state.channel_name(channel));
+                let whole = visual
+                    .update(|window, _| {
+                        header_name_width(shown_name.unwrap_or_else(|| name.to_owned()), window)
+                    })
+                    .min(HEADER_TITLE_MIN_WIDTH);
                 let mut title_width = |width: f32| {
                     visual.simulate_resize(size(px(width), px(800.)));
                     collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
@@ -2087,7 +2090,7 @@ pub(crate) mod frames {
             })
         });
         let whole = visual
-            .update(|window, _| header_name_width("Daily standup", window))
+            .update(|window, _| header_name_width("Daily standup".to_owned(), window))
             .min(HEADER_TITLE_MIN_WIDTH);
         for locale in app_base::ui_locale::available_locales() {
             app_base::ui_locale::apply_locale(locale);
