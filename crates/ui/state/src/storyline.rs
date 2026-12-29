@@ -2,9 +2,8 @@ use std::sync::Arc;
 
 use app_base::ui_locale::tr;
 use gpui_kit::*;
-use serde_json::json;
 use store::ChatRecord;
-use teams_core::{ChatApp, StorylinePolicy, is_notes_chat};
+use teams_core::{ChatApp, StorylinePolicy, entity_tab_link, is_notes_chat};
 
 use crate::account_context::TeamsContext;
 use crate::app_state::AppState;
@@ -16,8 +15,6 @@ use crate::task_dialog::{DialogLength, UrlDialog, open_url_dialog};
 
 pub const STORYLINE_APP_ID: &str = "683f3525-d193-4a67-8d91-22093beab1ca";
 pub const STORYLINE_ENTITY_ID: &str = "storyline";
-
-const ENTITY_LINK: &str = "https://teams.microsoft.com/l/entity";
 
 pub fn is_self_chat(chat: &ChatRecord, me: Option<&Person>) -> bool {
     if is_notes_chat(&chat.id) {
@@ -64,10 +61,7 @@ pub fn can_show_storyline_tab(
 }
 
 pub fn storyline_fallback_url(chat_id: &str) -> String {
-    let context = json!({"chatId": chat_id, "contextType": "chat"}).to_string();
-    let encoded_context: String =
-        url::form_urlencoded::byte_serialize(context.as_bytes()).collect();
-    format!("{ENTITY_LINK}/{STORYLINE_APP_ID}/{STORYLINE_ENTITY_ID}?context={encoded_context}")
+    entity_tab_link(chat_id, STORYLINE_APP_ID, STORYLINE_ENTITY_ID)
 }
 
 fn build_storyline_dialog(chat_id: &str, app: Option<&ChatApp>) -> UrlDialog {
