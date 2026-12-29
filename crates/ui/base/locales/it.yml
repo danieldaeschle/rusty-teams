@@ -822,6 +822,8 @@ calls:
     remove_participant_failed: Impossibile rimuovere questa persona
     mute_participant_failed: "Impossibile disattivare l'audio di questa persona"
     muted_by_someone: "Il microfono è stato disattivato. Qualcuno nella riunione ti ha disattivato l’audio."
+    speaking_while_muted: "Il microfono è disattivato."
+    unmute: "Riattiva microfono"
     mute_all_failed: "Impossibile disattivare l'audio di tutti"
     meeting_lock_failed: Impossibile modificare il blocco della riunione
     change_role_failed: Impossibile modificare il ruolo

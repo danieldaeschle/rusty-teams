@@ -822,6 +822,8 @@ calls:
     remove_participant_failed: Túto osobu sa nepodarilo odstrániť
     mute_participant_failed: Túto osobu sa nepodarilo stíšiť
     muted_by_someone: "Váš mikrofón bol stlmený. Stlmil vás niekto na schôdzi."
+    speaking_while_muted: "Váš mikrofón je stlmený."
+    unmute: "Zrušiť stlmenie"
     mute_all_failed: Nepodarilo sa stíšiť všetkých
     meeting_lock_failed: Nepodarilo sa zmeniť uzamknutie schôdzky
     change_role_failed: Túto rolu sa nepodarilo zmeniť

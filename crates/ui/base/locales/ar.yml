@@ -822,6 +822,8 @@ calls:
     remove_participant_failed: "تعذّرت إزالة هذا الشخص"
     mute_participant_failed: "تعذّر كتم صوت هذا الشخص"
     muted_by_someone: "تم كتم صوتك. قام شخص ما في الاجتماع بكتم صوتك."
+    speaking_while_muted: "الميكروفون مكتوم."
+    unmute: "إلغاء كتم الصوت"
     mute_all_failed: تعذّر كتم صوت الجميع
     meeting_lock_failed: تعذّر تغيير قفل الاجتماع
     change_role_failed: تعذّر تغيير تلك الصلاحية

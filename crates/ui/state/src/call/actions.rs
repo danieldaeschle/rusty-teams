@@ -1049,7 +1049,28 @@ impl AppState {
                     self.camera_starting.set(None);
                     cx.notify();
                 }
-                self.raise_notice(localize_notice(&text), None, cx);
+                let about_mute = matches!(
+                    text.as_str(),
+                    calling::notices::MUTED_BY_SOMEONE_NOTICE
+                        | calling::notices::SPEAKING_WHILE_MUTED_NOTICE
+                );
+                let can_unmute = call.model.muted && call.model.can_unmute();
+                if text == calling::notices::SPEAKING_WHILE_MUTED_NOTICE && !can_unmute {
+                    return;
+                }
+                let unmute = (about_mute && can_unmute).then(|| {
+                    NoticeAction::new(
+                        &app_base::ui_locale::tr("calls.notice.unmute"),
+                        move |state, cx| {
+                            if (state.call.as_ref())
+                                .is_some_and(|call| call.id == call_id && call.model.muted)
+                            {
+                                state.toggle_call_mute(cx);
+                            }
+                        },
+                    )
+                });
+                self.raise_notice(localize_notice(&text), unmute, cx);
                 return;
             }
             CallUpdate::WhiteboardUrl(url) => {
@@ -3221,6 +3242,30 @@ mod tests {
                 state.apply_call_update(7, CallUpdate::Muted(shown), cx);
                 state.toggle_call_mute(cx);
                 assert_eq!(control.try_recv_command(), Some(CallCommand::Mute(sent)));
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_notice_about_the_mute_offers_to_unmute(cx: &mut TestAppContext) {
+        use calling::MuteCommand;
+        use calling::notices::{MUTED_BY_SOMEONE_NOTICE, SPEAKING_WHILE_MUTED_NOTICE};
+
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        app.update(cx, |state, cx| {
+            state.apply_call_update(7, CallUpdate::Muted(false), cx);
+            let speaking = CallUpdate::Notice(SPEAKING_WHILE_MUTED_NOTICE.into());
+            state.apply_call_update(7, speaking.clone(), cx);
+            assert!(state.notice.is_none(), "unmuted in the meantime");
+            state.apply_call_update(7, CallUpdate::Muted(true), cx);
+            for notice in [CallUpdate::Notice(MUTED_BY_SOMEONE_NOTICE.into()), speaking] {
+                state.apply_call_update(7, notice, cx);
+                let action = state.notice.as_ref().unwrap().action.clone().unwrap();
+                (action.run)(state, cx);
+                assert_eq!(
+                    control.try_recv_command(),
+                    Some(CallCommand::Mute(MuteCommand::Unmute))
+                );
             }
         });
     }

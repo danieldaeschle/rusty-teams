@@ -280,6 +280,12 @@ pub(super) async fn on_stats(
     let remote_rms = s
         .tick_in_level
         .level(&snapshot.inbound_energy, snapshot.audio_level);
+    let live_microphone = !s.audio_disabled && !s.local_hold && s.software_audio.is_none();
+    if s.speaking_while_muted
+        .starts(s.muted && live_microphone, snapshot.local_level)
+    {
+        control.send(CallUpdate::Notice(SPEAKING_WHILE_MUTED_NOTICE.into()));
+    }
     let local_level = if s.muted && s.software_audio.is_none() {
         0.0
     } else {

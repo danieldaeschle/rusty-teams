@@ -822,6 +822,8 @@ calls:
     remove_participant_failed: 无法移除此人
     mute_participant_failed: 无法将此人静音
     muted_by_someone: "你已被静音。会议中有人将你静音。"
+    speaking_while_muted: "你的麦克风已静音。"
+    unmute: "取消静音"
     mute_all_failed: 无法将所有人静音
     meeting_lock_failed: 无法更改会议锁定状态
     change_role_failed: 无法更改该角色

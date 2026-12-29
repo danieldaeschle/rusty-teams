@@ -822,6 +822,8 @@ calls:
     remove_participant_failed: "Không đưa được người đó ra khỏi cuộc họp"
     mute_participant_failed: "Không tắt được micrô của người đó"
     muted_by_someone: "Bạn đã bị tắt tiếng. Ai đó trong cuộc họp đã tắt tiếng bạn."
+    speaking_while_muted: "Micrô của bạn đang tắt tiếng."
+    unmute: "Bật tiếng"
     mute_all_failed: "Không tắt được micrô của mọi người"
     meeting_lock_failed: "Không thay đổi được khóa cuộc họp"
     change_role_failed: "Không thay đổi được vai trò đó"

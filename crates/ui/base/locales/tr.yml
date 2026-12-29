@@ -822,6 +822,8 @@ calls:
     remove_participant_failed: Bu kişi çıkarılamadı
     mute_participant_failed: Bu kişinin sesi kapatılamadı
     muted_by_someone: "Sesiniz kapatıldı. Toplantıdaki biri sesinizi kapattı."
+    speaking_while_muted: "Mikrofonunuz kapalı."
+    unmute: "Sesi aç"
     mute_all_failed: Herkesin sesi kapatılamadı
     meeting_lock_failed: Toplantı kilidi değiştirilemedi
     change_role_failed: Bu rol değiştirilemedi

@@ -822,6 +822,8 @@ calls:
     remove_participant_failed: Не удалось удалить этого человека
     mute_participant_failed: Не удалось отключить звук этому участнику
     muted_by_someone: "Ваш микрофон выключен. Его выключил кто-то из участников собрания."
+    speaking_while_muted: "Ваш микрофон выключен."
+    unmute: "Включить микрофон"
     mute_all_failed: Не удалось отключить звук у всех участников
     meeting_lock_failed: Не удалось изменить блокировку собрания
     change_role_failed: Не удалось изменить эту роль

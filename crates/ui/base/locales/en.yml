@@ -822,6 +822,8 @@ calls:
     remove_participant_failed: Could not remove that person
     mute_participant_failed: Could not mute that person
     muted_by_someone: "You've been muted. Someone in the meeting muted you."
+    speaking_while_muted: "Your microphone is muted."
+    unmute: "Unmute"
     mute_all_failed: Could not mute everyone
     meeting_lock_failed: Could not change the meeting lock
     change_role_failed: Could not change that role

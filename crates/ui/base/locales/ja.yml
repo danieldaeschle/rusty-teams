@@ -723,6 +723,8 @@ calls:
     remove_participant_failed: このユーザーを削除できませんでした
     mute_participant_failed: このユーザーをミュートできませんでした
     muted_by_someone: "ミュートされました。会議の参加者があなたをミュートしました。"
+    speaking_while_muted: "マイクがミュートになっています。"
+    unmute: "ミュート解除"
     mute_all_failed: 全員をミュートできませんでした
     meeting_lock_failed: 会議のロックを変更できませんでした
     change_role_failed: その役割を変更できませんでした

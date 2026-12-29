@@ -822,6 +822,8 @@ calls:
     remove_participant_failed: Impossible de retirer cette personne
     mute_participant_failed: Impossible de couper le son de cette personne
     muted_by_someone: "Votre micro a été désactivé. Quelqu’un dans la réunion a désactivé votre micro."
+    speaking_while_muted: "Votre micro est désactivé."
+    unmute: "Réactiver le micro"
     mute_all_failed: Impossible de couper le son de tout le monde
     meeting_lock_failed: Impossible de modifier le verrouillage de la réunion
     change_role_failed: Impossible de modifier ce rôle

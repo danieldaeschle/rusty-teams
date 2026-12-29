@@ -822,6 +822,8 @@ calls:
     remove_participant_failed: Δεν ήταν δυνατή η αφαίρεση του ατόμου
     mute_participant_failed: Δεν ήταν δυνατή η σίγαση του ατόμου
     muted_by_someone: "Τεθήκατε σε σίγαση. Κάποιος στη σύσκεψη σάς έθεσε σε σίγαση."
+    speaking_while_muted: "Το μικρόφωνό σας είναι σε σίγαση."
+    unmute: "Κατάργηση σίγασης"
     mute_all_failed: Δεν ήταν δυνατή η σίγαση όλων
     meeting_lock_failed: Δεν ήταν δυνατή η αλλαγή του κλειδώματος σύσκεψης
     change_role_failed: Δεν ήταν δυνατή η αλλαγή ρόλου

@@ -822,6 +822,8 @@ calls:
     remove_participant_failed: "Не вдалося вилучити цю людину"
     mute_participant_failed: Не вдалося вимкнути мікрофон цій людині
     muted_by_someone: "Ваш мікрофон вимкнено. Його вимкнув хтось з учасників наради."
+    speaking_while_muted: "Ваш мікрофон вимкнено."
+    unmute: "Увімкнути мікрофон"
     mute_all_failed: Не вдалося вимкнути мікрофони всім
     meeting_lock_failed: Не вдалося змінити блокування наради
     change_role_failed: Не вдалося змінити цю роль
