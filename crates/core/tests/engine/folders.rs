@@ -458,6 +458,19 @@ impl FolderSource for FakeFolders {
         })
     }
 
+    fn change_team<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        change: &'a chatsvc::TeamChange,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let call = format!("change {team_thread_id} {group_id} {change:?}");
+            self.calls.lock().unwrap().push(call);
+            Ok(())
+        })
+    }
+
     fn leave_team<'a>(
         &'a self,
         team_thread_id: &'a str,

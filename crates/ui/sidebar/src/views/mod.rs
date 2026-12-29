@@ -11,6 +11,7 @@ mod section_icon;
 pub mod sidebar;
 pub mod status_menu;
 pub mod status_message_dialog;
+mod team_dialogs;
 pub mod window_zoom;
 
 pub(crate) use app_people::views::{

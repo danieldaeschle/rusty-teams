@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chatsvc::{
     ChannelEdit, ChannelPrivacy, CreateTeamOutcome, ExistingChannel, JoinableTeam,
-    LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, TeamCreation, TeamMemberChange,
+    LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, TeamChange, TeamCreation, TeamMemberChange,
     TeamMemberOutcome, TeamPrivacy,
 };
 use chrono::{Duration, Utc};
@@ -209,6 +209,55 @@ impl<R: Remote> SyncEngine<R> {
         Ok(outcome)
     }
 
+    /// Only for an owner.
+    pub async fn change_team(&self, team_id: &str, mut change: TeamChange) -> Result<()> {
+        if let TeamChange::Edit {
+            name: Some(_),
+            check_name,
+            ..
+        } = &mut change
+        {
+            let rules = self.team_creation().await.ok().flatten();
+            *check_name = rules.is_some_and(|rules| rules.check_name);
+        }
+        let team_thread_id = self
+            .store
+            .team_thread_id(team_id)?
+            .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))?;
+        let source = self.folder_source()?;
+        source
+            .change_team(&team_thread_id, team_id, &change)
+            .await?;
+        if change == TeamChange::Delete {
+            self.forget_team(team_id)?;
+            return Ok(());
+        }
+        self.refresh_teams(true).await;
+        if let Err(error) = self.refresh_team_layout(source, true).await {
+            self.report(format!("cannot refresh the team layout: {error}"));
+        }
+        // Graph still answers with the old name for some minutes.
+        if let TeamChange::Edit {
+            name: Some(name), ..
+        } = &change
+        {
+            self.store.rename_team(team_id, name)?;
+        }
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
+    /// Graph and CSA still list the team for some minutes.
+    fn forget_team(&self, team_id: &str) -> Result<()> {
+        let mut left = self.left_team_ids();
+        left.insert(team_id.to_owned(), Utc::now().timestamp_millis());
+        let text = serde_json::to_string(&left).unwrap_or_default();
+        self.store.set_meta(META_LEFT_TEAMS, &text)?;
+        self.store.remove_team(team_id)?;
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
     pub async fn leave_team(&self, team_id: &str) -> Result<LeaveTeamOutcome> {
         let team_thread_id = self
             .store
@@ -220,12 +269,7 @@ impl<R: Remote> SyncEngine<R> {
             .leave_team(&team_thread_id, team_id, &my_user_id)
             .await?;
         if outcome == LeaveTeamOutcome::Left {
-            let mut left = self.left_team_ids();
-            left.insert(team_id.to_owned(), Utc::now().timestamp_millis());
-            let text = serde_json::to_string(&left).unwrap_or_default();
-            self.store.set_meta(META_LEFT_TEAMS, &text)?;
-            self.store.remove_team(team_id)?;
-            let _ = self.events.send(CoreEvent::SidebarChanged);
+            self.forget_team(team_id)?;
         }
         Ok(outcome)
     }
