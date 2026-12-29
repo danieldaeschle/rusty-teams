@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: Allow and start
     start: Start
     message_placeholder: Type the message to send
-    chat_invisible: "Agents can't see this chat yet."
+    chat_invisible: "Continuing will enable MCP, allow agents to access this chat, and turn on write access for all allowed chats."
     extra_placeholder: "e.g. only the backend, open a PR when done"
     action_default: action default
     from_session: from session

@@ -871,4 +871,18 @@ mod tests {
             assert_eq!(outcome, expected, "{text:?}");
         }
     }
+
+    #[test]
+    fn allow_and_start_notice_names_mcp_and_write_access() {
+        let text = super::tr("agents.start.chat_invisible");
+        assert!(text.contains("MCP"), "notice should mention MCP: {text}");
+        assert!(
+            text.contains("write access"),
+            "notice should mention write access: {text}"
+        );
+        assert!(
+            text.contains("this chat"),
+            "notice should mention this chat: {text}"
+        );
+    }
 }
