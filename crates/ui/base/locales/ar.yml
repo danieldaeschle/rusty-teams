@@ -1837,6 +1837,10 @@ sidebar:
   not_sent: لم يُرسل
   see_more: "عرض المزيد (%{count})"
   see_less: عرض أقل
+  row_unread: "غير مقروء"
+  row_muted: "مكتوم"
+  expanded: "موسّع"
+  collapsed: "مطوي"
   new_section: قسم جديد
   rename_section: إعادة تسمية القسم
   move_up: تحريك لأعلى

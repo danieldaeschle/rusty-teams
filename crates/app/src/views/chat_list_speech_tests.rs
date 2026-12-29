@@ -1,0 +1,191 @@
+//! What the accessibility tree of the whole shell says about the app bar and the chat list.
+
+use gpui_kit::{AccessibleAction, Entity, TestAppContext, VisualTestContext, px, size};
+use serde_json::Value;
+use teams_core::ChatSection;
+
+use crate::app_state::{AppEvent, AppState, Selection};
+use crate::i18n::locale_test_lock;
+use crate::layout_guard::frames::{collect, mount};
+
+const CUSTOMERS: &str = "demo-folder-customers";
+const HIDDEN_TEAM: &str = "Archive 2025";
+const HIDDEN_TEAM_CHANNEL: &str = "demo-channel-4-1";
+const MENTIONED_CHANNEL: &str = "demo-channel-4-2";
+
+/// The demo with teams below the chats and every folder open, in a window tall enough for all.
+fn combined_list(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+    let (handle, app) = mount(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1280.), px(3000.)));
+    visual.update(|window, cx| {
+        window.activate_a11y_for_test();
+        app.update(cx, |state, cx| {
+            state.set_chat_section(ChatSection::CombinedView, true, cx);
+            state.toggle_collapsed(CUSTOMERS, cx);
+        });
+    });
+    collect(&mut visual, None);
+    (visual, app)
+}
+
+fn change(
+    visual: &mut VisualTestContext,
+    app: &Entity<AppState>,
+    change: impl FnOnce(&mut AppState, &mut gpui_kit::Context<AppState>),
+) {
+    visual.update(|_, cx| app.update(cx, change));
+    collect(visual, None);
+}
+
+/// The nodes of this role whose label starts with `label`.
+fn nodes(visual: &mut VisualTestContext, role: &str, label: &str) -> Vec<Value> {
+    let tree = visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("an accessibility tree");
+    let tree: Value = serde_json::from_str(&tree).unwrap();
+    let nodes = tree["nodes"].as_object().expect("nodes").values();
+    nodes
+        .map(|node| node["aria"].clone())
+        .filter(|aria| aria["role"] == role)
+        .filter(|aria| {
+            let spoken = aria["label"].as_str();
+            spoken.is_some_and(|spoken| spoken.starts_with(label))
+        })
+        .collect()
+}
+
+fn node(visual: &mut VisualTestContext, role: &str, label: &str) -> Value {
+    let mut found = nodes(visual, role, label);
+    assert_eq!(found.len(), 1, "{role} {label:?}: {found:?}");
+    found.remove(0)
+}
+
+fn offers(node: &Value, action: &str) -> bool {
+    let actions = node["on_action"].as_array();
+    actions.is_some_and(|actions| actions.iter().any(|offered| offered == action))
+}
+
+#[gpui_kit::test]
+fn the_chat_list_and_the_app_bar_are_read_out(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+
+    let entry = node(&mut visual, "Tab", "Chat, Unread: ");
+    assert_eq!(entry["selected"], true);
+    assert_eq!(node(&mut visual, "Tab", "Activity")["selected"], false);
+    assert_eq!(nodes(&mut visual, "Tree", "Chat").len(), 1);
+    assert!(!nodes(&mut visual, "Button", "New chat").is_empty());
+
+    let chat = node(
+        &mut visual,
+        "TreeItem",
+        "Customer North - Operations, Unread: 2, Important, ",
+    );
+    assert_eq!(chat["selected"], false);
+    assert_eq!(chat["level"], 1);
+    assert!(offers(&chat, "Click"), "{chat}");
+    let spoken = chat["label"].as_str().unwrap();
+    assert!(spoken.contains("Access is enabled now"), "{spoken}");
+
+    let team = node(&mut visual, "TreeItem", "Platform");
+    assert_eq!(team["expanded"], true);
+    let channel = node(&mut visual, "TreeItem", "Incidents, Unread, Mentions: 2, ");
+    assert_eq!(channel["selected"], false);
+    assert_eq!(channel["level"], 2);
+
+    change(&mut visual, &app, |state, cx| {
+        state.select(Selection::Chat("demo-chat-mara".into()), cx)
+    });
+    let open_chat = node(&mut visual, "TreeItem", "Mara Lindqvist, Available");
+    assert_eq!(open_chat["selected"], true);
+}
+
+#[gpui_kit::test]
+fn a_section_says_whether_it_is_open_and_what_it_hides(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+
+    let open = node(&mut visual, "TreeItem", "Customers");
+    assert_eq!(open["expanded"], true);
+    assert!(offers(&open, "Collapse"), "{open}");
+
+    change(&mut visual, &app, |state, cx| {
+        state.toggle_collapsed(CUSTOMERS, cx)
+    });
+    let closed = node(&mut visual, "TreeItem", "Customers, Unread: 2");
+    assert_eq!(closed["expanded"], false);
+    assert!(offers(&closed, "Expand"), "{closed}");
+}
+
+fn press(visual: &mut VisualTestContext, label: &str, action: AccessibleAction) {
+    visual.update(|window, cx| window.request_a11y_action_for_test(label, action, cx));
+    collect(visual, None);
+}
+
+#[gpui_kit::test]
+fn a_press_of_the_screen_reader_opens_a_chat_and_folds_a_section(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+
+    press(&mut visual, "Mara Lindqvist, ", AccessibleAction::Click);
+    app.read_with(&visual, |state, _| {
+        assert_eq!(
+            state.selection,
+            Some(Selection::Chat("demo-chat-mara".into()))
+        )
+    });
+
+    let folded = |visual: &VisualTestContext| {
+        app.read_with(visual, |state, _| state.collapsed.contains(CUSTOMERS))
+    };
+    for (action, expected) in [
+        (AccessibleAction::Collapse, true),
+        (AccessibleAction::Expand, false),
+        (AccessibleAction::Click, true),
+    ] {
+        press(&mut visual, "Customers", action);
+        assert_eq!(folded(&visual), expected, "{action:?}");
+    }
+}
+
+/// The button that shows on a chat row under the mouse.
+#[gpui_kit::test]
+fn a_chat_row_brings_no_button_that_does_nothing(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = combined_list(cx);
+    let rows = nodes(&mut visual, "TreeItem", "").len();
+    let tree = visual.update(|window, _| window.debug_a11y_tree_json());
+    let tree: Value = serde_json::from_str(&tree.unwrap()).unwrap();
+    let nodes = tree["nodes"].as_object().unwrap().values();
+    let unnamed = nodes
+        .filter(|node| node["aria"]["role"] == "Button" && node["aria"]["label"].is_null())
+        .count();
+    assert!(
+        rows > 10 && unnamed < rows / 2,
+        "{rows} rows, {unnamed} unnamed buttons"
+    );
+}
+
+/// A hidden team with a mention is listed twice while the hidden teams are open. Two nodes with one
+/// id panic here and lose the second row in a release build.
+#[gpui_kit::test]
+fn a_team_listed_twice_is_reported_twice(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+    change(&mut visual, &app, |state, cx| {
+        state.select(Selection::Channel(HIDDEN_TEAM_CHANNEL.into()), cx)
+    });
+    change(&mut visual, &app, |state, cx| {
+        let hidden = state
+            .sidebar
+            .teams
+            .iter_mut()
+            .find(|entry| entry.team.name == HIDDEN_TEAM)
+            .expect("the hidden demo team");
+        hidden.hidden_channel_ids.push(MENTIONED_CHANNEL.into());
+        cx.emit(AppEvent::Sidebar);
+        cx.notify();
+    });
+    assert_eq!(nodes(&mut visual, "TreeItem", HIDDEN_TEAM).len(), 2);
+}

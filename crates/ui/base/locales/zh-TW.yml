@@ -1837,6 +1837,10 @@ sidebar:
   not_sent: 未傳送
   see_more: "顯示更多 (%{count})"
   see_less: "查看較少"
+  row_unread: "未讀"
+  row_muted: "已靜音"
+  expanded: "已展開"
+  collapsed: "已摺疊"
   new_section: 新增區段
   rename_section: 重新命名區段
   move_up: 上移

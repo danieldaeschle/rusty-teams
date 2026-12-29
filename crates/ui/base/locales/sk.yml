@@ -1837,6 +1837,10 @@ sidebar:
   not_sent: Neodoslané
   see_more: "Zobraziť viac (%{count})"
   see_less: Zobraziť menej
+  row_unread: "Neprečítané"
+  row_muted: "Stlmené"
+  expanded: "Rozbalené"
+  collapsed: "Zbalené"
   new_section: Nová sekcia
   rename_section: Premenovať sekciu
   move_up: Posunúť nahor

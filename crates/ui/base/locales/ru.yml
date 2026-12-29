@@ -1837,6 +1837,10 @@ sidebar:
   not_sent: Не отправлено
   see_more: "Показать еще (%{count})"
   see_less: Показать меньше
+  row_unread: "Непрочитано"
+  row_muted: "Без звука"
+  expanded: "Развернуто"
+  collapsed: "Свернуто"
   new_section: Создать раздел
   rename_section: Переименовать раздел
   move_up: Переместить вверх

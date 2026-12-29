@@ -913,6 +913,10 @@ sidebar:
   not_sent: No enviado
   see_more: "Ver más (%{count})"
   see_less: Ver menos
+  row_unread: "No leído"
+  row_muted: "Silenciado"
+  expanded: "Expandido"
+  collapsed: "Contraído"
   new_section: Nueva sección
   rename_section: Cambiar el nombre de la sección
   move_up: Subir

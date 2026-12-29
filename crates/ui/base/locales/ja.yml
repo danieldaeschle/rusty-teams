@@ -1623,6 +1623,10 @@ sidebar:
   not_sent: 未送信
   see_more: "さらに表示 (%{count})"
   see_less: 表示を減らす
+  row_unread: "未読"
+  row_muted: "ミュート中"
+  expanded: "展開済み"
+  collapsed: "折りたたみ済み"
   new_section: 新しいセクション
   rename_section: セクションの名前を変更
   move_up: "上に移動"

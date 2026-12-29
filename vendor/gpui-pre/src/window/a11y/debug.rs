@@ -96,6 +96,16 @@ impl A11yDebug {
         self.last_node_info = node_info.clone();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn node_labelled(&self, label: &str) -> Option<NodeId> {
+        let nodes = &self.last_tree_update.as_ref()?.nodes;
+        let mut found = nodes
+            .iter()
+            .filter(|(_, node)| node.label().is_some_and(|text| text.starts_with(label)));
+        let (id, _) = found.next()?;
+        found.next().is_none().then_some(*id)
+    }
+
     /// Serialize the last tree update to a readable JSON string. Node ids are
     /// replaced with short ephemeral ids (`a`, `b`, ..., `z`, `aa`, ...).
     pub(crate) fn to_json(&self) -> Option<String> {
