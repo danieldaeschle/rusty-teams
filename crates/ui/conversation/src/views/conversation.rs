@@ -2209,7 +2209,8 @@ impl ConversationView {
             .unwrap_or_default();
         let (heading, detail) = drop_overlay_text(title, target, self.drag_file_count.max(1));
         let composer = self.composer.clone();
-        let access_overview_active = self.access_overview_active(cx);
+        let access_overview_active =
+            self.access_overview_active(cx) || self.selected_archive_blocks_upload();
         div()
             .id("drop-overlay")
             .absolute()
@@ -2858,6 +2859,8 @@ impl Render for ConversationView {
                     if this.escape_access_panel(window, cx) {
                         cx.stop_propagation();
                     }
+                } else if this.escape_selected_archive(window, cx) {
+                    cx.stop_propagation();
                 } else if this.reaction_details.is_some() {
                     this.close_reaction_details(cx);
                     cx.stop_propagation();

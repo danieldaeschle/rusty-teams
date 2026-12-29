@@ -51,6 +51,7 @@ mod italic;
 mod jumbo;
 mod legacy_card;
 mod library;
+mod library_selected_archive;
 mod line_fill;
 mod link_sync;
 mod links;
@@ -210,6 +211,9 @@ pub use graph::{
 pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use library::FolderDownloadApiError;
+pub use library_selected_archive::{
+    LibrarySelectedArchiveContext, PreparedSelectedLibraryArchive, SelectedArchiveGuard,
+};
 pub use links::{
     LinkPreview, first_public_link, is_cloud_file_link, is_public_link, link_preview,
     link_preview_with_attachments, public_links,

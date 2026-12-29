@@ -16,6 +16,7 @@ use super::{BulkDestination, PartFile};
 pub mod bridge;
 
 const MAX_ENTRIES: usize = 500;
+const MAX_SELECTED_ROOTS: usize = 50;
 const MAX_DEPTH: usize = 16;
 // Initial supported archive size leaves ample room for local/central headers
 // below the ZIP64 threshold. Increase only after actual large-file validation.
@@ -41,6 +42,7 @@ pub struct FolderZipEntry {
 pub struct FolderZipPlan {
     entries: Vec<FolderZipEntry>,
     total: u64,
+    multiple: bool,
 }
 
 fn invalid() -> io::Error {
@@ -102,7 +104,24 @@ fn collision_key(name: &str) -> io::Result<String> {
 }
 
 impl FolderZipPlan {
-    pub fn new(mut entries: Vec<FolderZipEntry>) -> io::Result<Self> {
+    pub fn new(entries: Vec<FolderZipEntry>) -> io::Result<Self> {
+        Self::validate(entries, None)
+    }
+
+    /// Explicit selection-only constructor. The frozen selected root identities
+    /// must match the complete root set exactly. File-only selections continue
+    /// to use the ordinary bulk download flow, not this archive.
+    pub fn new_selection(
+        entries: Vec<FolderZipEntry>,
+        expected_root_ids: &[String],
+    ) -> io::Result<Self> {
+        Self::validate(entries, Some(expected_root_ids))
+    }
+
+    fn validate(
+        mut entries: Vec<FolderZipEntry>,
+        selection: Option<&[String]>,
+    ) -> io::Result<Self> {
         if entries.is_empty() || entries.len() > MAX_ENTRIES {
             return Err(invalid());
         }
@@ -143,9 +162,25 @@ impl FolderZipPlan {
                     .ok_or_else(invalid)?;
             }
         }
-        // Exactly one root and every raw parent must be an explicit directory.
+        // Every raw parent must be an explicit directory. Preserve the
+        // existing one-folder constructor; only an explicit selection may
+        // approve multiple independent roots.
         let roots: Vec<_> = entries.iter().filter(|e| e.components.len() == 1).collect();
-        if roots.len() != 1 || roots[0].kind != FolderZipKind::Folder {
+        if let Some(expected) = selection {
+            if !(2..=MAX_SELECTED_ROOTS).contains(&expected.len())
+                || expected.len() != roots.len()
+                || !roots
+                    .iter()
+                    .any(|entry| entry.kind == FolderZipKind::Folder)
+            {
+                return Err(invalid());
+            }
+            let expected: HashSet<_> = expected.iter().map(String::as_str).collect();
+            let observed: HashSet<_> = roots.iter().map(|entry| entry.id.as_str()).collect();
+            if expected != observed {
+                return Err(invalid());
+            }
+        } else if roots.len() != 1 || roots[0].kind != FolderZipKind::Folder {
             return Err(invalid());
         }
         for entry in &entries {
@@ -159,13 +194,20 @@ impl FolderZipPlan {
         // Parent-before-child canonical order. Preserve original names, never
         // sanitize/truncate inner paths or merge colliding entries.
         entries.sort_by(|a, b| a.components.cmp(&b.components));
-        Ok(Self { entries, total })
+        Ok(Self {
+            entries,
+            total,
+            multiple: selection.is_some(),
+        })
     }
 
     /// Preserve the root name and extension where possible, but respect the
     /// same byte and normalized-name constraints the publisher enforces on
     /// all platforms. Do not propose a default that the writer will reject.
     pub fn suggested_archive_name(&self) -> String {
+        if self.multiple {
+            return "Archive.zip".into();
+        }
         let mut stem = self.entries[0].components[0].clone();
         loop {
             let candidate = format!("{}.zip", stem.trim_end_matches([' ', '.']));
@@ -354,6 +396,124 @@ mod tests {
                 .to_string_lossy()
                 .ends_with(".part"))
         );
+    }
+
+    fn selection_entries() -> Vec<FolderZipEntry> {
+        vec![
+            entry("alpha", &["Alpha"], FolderZipKind::Folder),
+            entry("nested", &["Alpha", "Empty"], FolderZipKind::Folder),
+            entry(
+                "inner",
+                &["Alpha", "Inner.txt"],
+                FolderZipKind::File { size: 2 },
+            ),
+            entry("beta", &["Beta"], FolderZipKind::Folder),
+            entry("direct", &["Z.txt"], FolderZipKind::File { size: 3 }),
+        ]
+    }
+
+    fn selected_ids() -> Vec<String> {
+        ["alpha", "beta", "direct"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn selected_zip_preserves_independent_roots_and_no_clobber() {
+        let entries = selection_entries();
+        assert!(FolderZipPlan::new(entries.clone()).is_err());
+        let plan = FolderZipPlan::new_selection(entries, &selected_ids()).unwrap();
+        assert_eq!(plan.suggested_archive_name(), "Archive.zip");
+        assert_eq!(plan.total_file_bytes(), 5);
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join(plan.suggested_archive_name());
+        fs::write(&target, b"existing").unwrap();
+        let path = write_folder_zip(
+            &plan,
+            &target,
+            BulkDestination::confirm(directory.path()).unwrap(),
+            &AtomicBool::new(false),
+            |entry| {
+                Ok(Cursor::new(match entry.id.as_str() {
+                    "direct" => b"xyz".to_vec(),
+                    "inner" => b"ab".to_vec(),
+                    _ => panic!("unexpected source"),
+                }))
+            },
+        )
+        .unwrap();
+        assert_ne!(path, target);
+        assert_eq!(fs::read(&target).unwrap(), b"existing");
+        let mut zip = ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+        assert_eq!(zip.len(), 5);
+        for folder in ["Alpha/", "Alpha/Empty/", "Beta/"] {
+            assert!(zip.by_name(folder).unwrap().is_dir());
+        }
+        let mut bytes = Vec::new();
+        zip.by_name("Z.txt")
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, b"xyz");
+        bytes.clear();
+        zip.by_name("Alpha/Inner.txt")
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, b"ab");
+        no_parts(directory.path());
+    }
+
+    #[test]
+    fn selected_zip_rejects_unapproved_collision_missing_parent_and_aggregate_size() {
+        let ids = selected_ids();
+        for bad in [
+            vec!["alpha".into(), "beta".into(), "unapproved".into()],
+            vec!["alpha".into(), "alpha".into(), "direct".into()],
+            vec!["alpha".into(), "beta".into()],
+        ] {
+            assert!(FolderZipPlan::new_selection(selection_entries(), &bad).is_err());
+        }
+        let mut entries = selection_entries();
+        entries[3].components = vec!["ALPHA".into()];
+        assert!(FolderZipPlan::new_selection(entries, &ids).is_err());
+        let mut entries = selection_entries();
+        entries[1].components = vec!["Z.txt".into(), "Child".into()];
+        assert!(FolderZipPlan::new_selection(entries, &ids).is_err());
+        let mut entries = selection_entries();
+        entries[2].kind = FolderZipKind::File { size: MAX_BYTES };
+        assert!(FolderZipPlan::new_selection(entries, &ids).is_err());
+        let mut entries = selection_entries();
+        entries[3].components = vec!["Ａlpha".into()];
+        assert!(FolderZipPlan::new_selection(entries, &ids).is_err());
+    }
+
+    #[test]
+    fn selected_zip_last_file_failure_never_publishes_any_archive() {
+        let plan = FolderZipPlan::new_selection(selection_entries(), &selected_ids()).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("Archive.zip");
+        let reached = AtomicBool::new(false);
+        let result = super::write_folder_zip(
+            &plan,
+            &target,
+            BulkDestination::confirm(directory.path()).unwrap(),
+            &AtomicBool::new(false),
+            |entry| {
+                if entry.id == "direct" {
+                    assert!(reached.load(Ordering::Acquire));
+                    Err(io::Error::other("last file failed"))
+                } else {
+                    reached.store(true, Ordering::Release);
+                    Ok(Cursor::new(b"ab".to_vec()))
+                }
+            },
+            || panic!("failed archive must not reach publication gate"),
+        );
+        assert!(result.is_err());
+        assert!(!target.exists());
+        no_parts(directory.path());
     }
 
     #[test]
