@@ -506,7 +506,8 @@ impl TeamsSource for AppSource {
 
     fn gifs(&self, query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
         Box::pin(async move {
-            let found = self.engine()?.search_gifs(&query).await;
+            let language = app_base::ui_locale::active_language();
+            let found = self.engine()?.search_gifs(&query, &language).await;
             let found = found.map_err(|error| SourceError::Failed(error.to_string()))?;
             Ok(found
                 .into_iter()
