@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet, hash_map::Entry};
 use chrono::{DateTime, Utc};
 use rusqlite::{OptionalExtension, Row, TransactionBehavior, params, params_from_iter};
 
+use crate::chat_history::cleared_until;
 use crate::error::Result;
 use crate::models::{
     MessageImportance, MessageRecord, RecentScope, SavedRecording, SyncState, UNKNOWN_USER_NAME,
@@ -845,7 +846,21 @@ fn upsert_messages_in_tx<'a>(
     let mut current = transaction.prepare_cached(&format!(
         "SELECT {MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ?1 AND message_id = ?2"
     ))?;
+    let mut cleared: HashMap<&str, Option<i64>> = HashMap::new();
     for (message, body) in messages.iter().zip(plain_bodies) {
+        let conversation_id = message.conversation_id.as_str();
+        let until = match cleared.get(conversation_id) {
+            Some(until) => *until,
+            None => {
+                let until = cleared_until(transaction, conversation_id)?;
+                cleared.insert(conversation_id, until);
+                until
+            }
+        };
+        if until.is_some_and(|until| to_millis(message.created_at) <= until) {
+            kept.insert(message.message_id.clone());
+            continue;
+        }
         let mut stored_sender_id: Option<String> = None;
         let stored: Option<(bool, Option<i64>, Option<String>, String)> = stored_row
             .query_row(

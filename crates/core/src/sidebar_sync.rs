@@ -55,6 +55,11 @@ enum StateScope {
     Recent,
 }
 
+/// Hidden or its history removed: the chat is off the list until a newer message.
+fn gone_until_ms(state: &ConversationState) -> Option<i64> {
+    state.hidden_at_ms.max(state.history_cleared_ms)
+}
+
 impl<R: Remote> SyncEngine<R> {
     pub async fn refresh_sidebar(&self) -> Result<SidebarSummary> {
         self.refresh_sidebar_with(false, StateScope::All).await
@@ -304,6 +309,12 @@ impl<R: Remote> SyncEngine<R> {
         listed: &[graph::Chat],
     ) -> Result<()> {
         let states = states.unwrap_or_default();
+        // Also a history removed in another Teams client.
+        let cleared: Vec<(String, i64)> = states
+            .iter()
+            .filter_map(|state| Some((state.id.clone(), state.history_cleared_ms?)))
+            .collect();
+        self.clear_histories(&cleared)?;
         let reported: Vec<&str> = states
             .iter()
             .filter(|state| state.hidden == Some(true))
@@ -311,7 +322,7 @@ impl<R: Remote> SyncEngine<R> {
             .collect();
         let timed_ids: Vec<String> = states
             .iter()
-            .filter(|state| state.hidden_at_ms.is_some())
+            .filter(|state| gone_until_ms(state).is_some())
             .map(|state| state.id.clone())
             .collect();
         let cached_times = self
@@ -340,7 +351,7 @@ impl<R: Remote> SyncEngine<R> {
         let hidden_by_time: Vec<&str> = states
             .iter()
             .filter(|state| {
-                let Some(hidden_at_ms) = state.hidden_at_ms else {
+                let Some(gone_until_ms) = gone_until_ms(state) else {
                     return false;
                 };
                 cached_times.get(&state.id).is_some_and(|last_message_at| {
@@ -349,7 +360,7 @@ impl<R: Remote> SyncEngine<R> {
                     (*last_message_at)
                         .max(departure)
                         .max(listed)
-                        .is_none_or(|last| last.timestamp_millis() <= hidden_at_ms)
+                        .is_none_or(|last| last.timestamp_millis() <= gone_until_ms)
                 })
             })
             .map(|state| state.id.as_str())
