@@ -2364,11 +2364,6 @@ fn add_known_names(
     profile_names: &HashMap<String, Option<String>>,
     names: &mut HashMap<String, String>,
 ) {
-    for (id, name) in profile_names {
-        if let Some(name) = name {
-            names.entry(id.clone()).or_insert_with(|| name.clone());
-        }
-    }
     for member in store
         .recent_chats(TRACKED_CHATS)
         .unwrap_or_default()
@@ -2378,6 +2373,11 @@ fn add_known_names(
     {
         if let Some(id) = member.user_id {
             names.entry(id).or_insert(member.display_name);
+        }
+    }
+    for (id, name) in profile_names {
+        if let Some(name) = name {
+            names.entry(id.clone()).or_insert_with(|| name.clone());
         }
     }
 }
@@ -3994,6 +3994,12 @@ mod tests {
         add_known_names(&store, &HashMap::new(), &mut names);
         assert_eq!(names["silent-1"], "Silent Peer");
         assert_eq!(names["peer-1"], "New Name");
+
+        // A name the chat learned later is newer than the one from the profile.
+        let profiles = HashMap::from([("silent-1".to_owned(), Some("Old Name".to_owned()))]);
+        let mut names = HashMap::new();
+        add_known_names(&store, &profiles, &mut names);
+        assert_eq!(names["silent-1"], "Silent Peer");
     }
 
     #[test]

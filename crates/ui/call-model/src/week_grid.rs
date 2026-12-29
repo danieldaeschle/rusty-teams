@@ -650,6 +650,21 @@ pub fn all_day_bars(days: &[WeekDay]) -> Vec<AllDayBar> {
     bars
 }
 
+/// The lowest line on which nothing covers the columns `first..=last`. `moving` is the event that
+/// is dragged there and leaves its own line.
+pub fn free_all_day_lane(bars: &[AllDayBar], first: usize, last: usize, moving: usize) -> usize {
+    (0..)
+        .find(|lane| {
+            !bars.iter().any(|bar| {
+                bar.lane == *lane
+                    && bar.event_index != moving
+                    && bar.first <= last
+                    && bar.last >= first
+            })
+        })
+        .unwrap_or(0)
+}
+
 /// How many lines the bars of a row use.
 pub fn all_day_lanes(bars: &[AllDayBar]) -> usize {
     bars.iter().map(|bar| bar.lane + 1).max().unwrap_or(0)
@@ -660,6 +675,25 @@ mod tests {
     use chrono::{FixedOffset, TimeZone};
 
     use super::*;
+
+    #[test]
+    fn a_dragged_bar_takes_a_line_that_is_free_on_its_new_days() {
+        let bar = |event_index, first, last, lane| AllDayBar {
+            event_index,
+            first,
+            last,
+            lane,
+        };
+        let bars = [
+            bar(0, 0, 1, 0),
+            bar(1, 2, 2, 0),
+            bar(2, 3, 4, 0),
+            bar(3, 4, 4, 1),
+        ];
+        assert_eq!(free_all_day_lane(&bars, 2, 3, 2), 1);
+        assert_eq!(free_all_day_lane(&bars, 3, 4, 2), 0);
+        assert_eq!(free_all_day_lane(&bars, 1, 4, 9), 2);
+    }
 
     fn event(start_hour: u32, start_minute: u32, minutes: i64) -> CalendarEvent {
         let start = Utc
