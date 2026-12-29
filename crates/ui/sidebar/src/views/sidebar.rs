@@ -69,9 +69,10 @@ pub mod chat_filter_bar;
 pub(super) mod spoken;
 pub mod sync_line;
 
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
 use spoken::{
     CHANNEL_LEVEL, Fold, ROW_LEVEL, SECTION_LEVEL, SpokenRow as _, channel_label, chat_label,
-    counted, group_label, joined, live_words,
+    group_label, live_words,
 };
 use sync_line::SyncDisplay;
 
@@ -1406,7 +1407,7 @@ impl SidebarView {
             })
             .when(live, |header| header.child(live_camera()))
             .on_toggle(
-                Fold::new(!section.collapsed, false),
+                Fold::new(!section.collapsed).fixed(is_pending_folder(&section.id)),
                 cx.listener(move |this, _, _, cx| {
                     let id = toggle_id.clone();
                     this.state
@@ -1460,7 +1461,7 @@ impl SidebarView {
             false,
         );
         let header = header.tree_row(SECTION_LEVEL, label).on_toggle(
-            Fold::new(!collapsed, false),
+            Fold::new(!collapsed),
             cx.listener(|this, _, _, cx| {
                 this.state.update(cx, |state, cx| {
                     state.toggle_collapsed(QUICK_VIEWS_SECTION_ID, cx)
@@ -2337,7 +2338,7 @@ impl SidebarView {
             .tree_row(SECTION_LEVEL, label)
             .children(badge.map(mention_badge))
             .when(live, |header| header.child(live_camera()))
-            .on_toggle(Fold::new(!collapsed, false), move |_, _, cx| {
+            .on_toggle(Fold::new(!collapsed), move |_, _, cx| {
                 state.update(cx, |state, cx| state.toggle_collapsed(TEAMS_SECTION_ID, cx))
             })
     }
@@ -2371,7 +2372,7 @@ impl SidebarView {
     ) {
         let directory = &state.directory;
         let team_id = &entry.team.id;
-        let fold = Fold::new(team_expanded(team_id, &self.collapsed_teams), filtering);
+        let fold = Fold::held_open(team_expanded(team_id, &self.collapsed_teams), filtering);
         let expanded = fold.is_open();
         let revealed = self.revealed_channel_teams.contains(team_id);
         let total_height = team_block_height(entry, expanded, hoisted_only, revealed, selected);
@@ -2884,7 +2885,7 @@ impl SidebarView {
             }
             if !hidden_teams.is_empty() {
                 let holds_selection = hidden_teams.iter().any(|entry| team_holds(entry, selected));
-                let fold = Fold::new(self.hidden_teams_open, holds_selection);
+                let fold = Fold::held_open(self.hidden_teams_open, holds_selection);
                 band.place_with(REVEAL_ROW_HEIGHT, || {
                     let toggle_view = view.clone();
                     self.reveal_row(

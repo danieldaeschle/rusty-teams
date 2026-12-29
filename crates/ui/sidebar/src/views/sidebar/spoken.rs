@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
 use gpui_kit::*;
 use store::{ChannelNotificationLevel, ChannelRecord, MessageImportance};
 
@@ -23,34 +24,41 @@ const LAST_LINE_LIMIT: usize = 120;
 /// Only the Windows accessibility adapter passes on whether an element is expanded.
 const EXPANDED_IS_REPORTED: bool = cfg!(target_os = "windows");
 
-/// Whether the rows below a row are shown.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Fold {
-    Open,
-    Closed,
-    /// A filter or the open channel shows them, so the row can't close.
-    HeldOpen,
+/// Whether the rows below a row are shown, and whether the row can change that.
+#[derive(Clone, Copy)]
+pub(super) struct Fold {
+    open: bool,
+    fixed: bool,
 }
 
 impl Fold {
-    pub fn new(open: bool, held_open: bool) -> Self {
-        match (open, held_open) {
-            (_, true) => Self::HeldOpen,
-            (true, false) => Self::Open,
-            (false, false) => Self::Closed,
+    pub fn new(open: bool) -> Self {
+        Self { open, fixed: false }
+    }
+
+    /// `held_open`: a filter or the open channel shows the rows, so the row can't close.
+    pub fn held_open(open: bool, held_open: bool) -> Self {
+        Self {
+            open: open || held_open,
+            fixed: held_open,
         }
+    }
+
+    pub fn fixed(self, fixed: bool) -> Self {
+        Self { fixed, ..self }
     }
 
     pub fn is_open(self) -> bool {
-        self != Self::Closed
+        self.open
     }
 
     fn change(self) -> Option<AccessibleAction> {
-        match self {
-            Self::Open => Some(AccessibleAction::Collapse),
-            Self::Closed => Some(AccessibleAction::Expand),
-            Self::HeldOpen => None,
-        }
+        let change = if self.open {
+            AccessibleAction::Collapse
+        } else {
+            AccessibleAction::Expand
+        };
+        (!self.fixed).then_some(change)
     }
 }
 
@@ -61,52 +69,37 @@ pub(super) trait SpokenRow: StatefulInteractiveElement + Sized {
             .aria_label(label)
     }
 
-    /// `act` runs for a click and for a screen reader's press. By default a press clicks the middle
-    /// of the element, which hits something else when the row is scrolled out of view.
-    fn on_press(self, act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        let act = Rc::new(act);
-        let pressed = act.clone();
-        self.on_click(move |event, window, cx| act(event, window, cx))
-            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-                pressed(&ClickEvent::default(), window, cx)
-            })
-    }
-
     /// Like `on_press`, for a row that opens and closes the rows below it.
     fn on_toggle(
         self,
         fold: Fold,
         act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let act = Rc::new(act);
-        let toggled = act.clone();
+        let open = Rc::new(Cell::new(fold.is_open()));
+        let is_open = open.clone();
+        let toggle = Rc::new(
+            move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                open.set(!open.get());
+                act(event, window, cx);
+            },
+        );
+        let press = toggle.clone();
         let row = self
             .aria_expanded(fold.is_open())
-            .on_press(move |event, window, cx| act(event, window, cx));
+            .on_press(move |event, window, cx| press(event, window, cx));
         let Some(change) = fold.change() else {
             return row;
         };
-        // A second request before the next frame asks for the same state again.
-        let changed = Cell::new(false);
         row.on_a11y_action(change, move |_, window, cx| {
-            if !changed.replace(true) {
-                toggled(&ClickEvent::default(), window, cx)
+            // Several requests can arrive before the next frame, and only some change the row.
+            if is_open.get() == fold.is_open() {
+                toggle(&ClickEvent::default(), window, cx)
             }
         })
     }
 }
 
 impl<E: StatefulInteractiveElement> SpokenRow for E {}
-
-/// The parts that say something, with a short pause between them.
-pub(in crate::views) fn joined(parts: impl IntoIterator<Item = String>) -> String {
-    let parts: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-    parts.join(", ")
-}
-
-pub(in crate::views) fn counted(name: &str, count: u32) -> String {
-    format!("{name}: {count}")
-}
 
 pub(in crate::views) fn unread_words(unread: Unread) -> String {
     let word = tr("sidebar.row_unread");

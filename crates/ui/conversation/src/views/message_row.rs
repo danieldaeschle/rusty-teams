@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -23,6 +24,7 @@ use super::reaction_picker::PickHandler;
 use super::reaction_pills::{ReactionControls, reaction_pills};
 use super::reaction_proposal_pill::{ReactionPill, reaction_pill};
 use super::scheduled_toolbar::{ScheduledMenu, scheduled_toolbar};
+use super::spoken::{SpokenMarks, message_label};
 use super::toolbar_placement::{HoverChange, TimelineBounds, ToolbarOverflow, placed_toolbar};
 use super::translation_line::{TranslationActions, translation_line};
 use super::widgets::{icon, symbol};
@@ -156,6 +158,10 @@ pub struct RowActions {
     /// When a local reminder is set: the tooltip of its clock mark.
     pub reminder: Option<SharedString>,
     pub pinned: bool,
+    /// Only for a post of a channel, which shows this itself.
+    pub new_post: bool,
+    /// A screen reader is running.
+    pub read_aloud: bool,
     pub translation: Option<TranslationActions>,
     pub timeline: TimelineBounds,
     pub agent_run: Option<AgentRun>,
@@ -336,7 +342,7 @@ pub(super) fn new_marker() -> Div {
     )
 }
 
-pub(super) fn deleted_tombstone(index: usize, undo_delete: SharedRowAction) -> Div {
+pub(super) fn deleted_tombstone(key: &str, undo_delete: SharedRowAction) -> Div {
     let line =
         h_flex()
             .gap(px(8.))
@@ -352,13 +358,14 @@ pub(super) fn deleted_tombstone(index: usize, undo_delete: SharedRowAction) -> D
     match undo_delete {
         Some(undo) => line.child(
             div()
-                .id(ElementId::Name(format!("undo-delete-{index}").into()))
+                .id(ElementId::Name(format!("undo-delete-{key}").into()))
                 .cursor_pointer()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::accent_text())
                 .hover(|link| link.underline())
                 .child(tr("conversation.undo_delete"))
-                .on_click(move |_, _, cx| undo(cx)),
+                .button_named(tr("conversation.undo_delete"))
+                .on_press(move |_, _, cx| undo(cx)),
         ),
         None => line,
     }
@@ -453,7 +460,7 @@ fn bubble(
         !row.deleted && matches!(row.delivery, Delivery::Delivered | Delivery::Sending)
     });
     let mut element = div()
-        .id(ElementId::Name(format!("bubble-{index}").into()))
+        .id(ElementId::Name(format!("bubble-{}", row.key).into()))
         .when_some(extras.hover.clone(), |element, hover| {
             element.on_hover(move |is_hovered, _, cx| hover(*is_hovered, cx))
         })
@@ -474,7 +481,7 @@ fn bubble(
             .border_1()
             .border_color(theme::border_strong())
             .py(px(6.))
-            .child(deleted_tombstone(index, extras.undo_delete));
+            .child(deleted_tombstone(&row.key, extras.undo_delete));
     }
     let failed = matches!(row.delivery, Delivery::Failed(_));
     let scheduled = matches!(row.delivery, Delivery::Scheduled(_));
@@ -541,7 +548,7 @@ fn bubble(
         &row.local_images,
         &row.sent_previews,
         &row.files,
-        &format!("message-{index}"),
+        &format!("message-{}", row.key),
         directory,
         extras.files.as_ref(),
         extras.open_image.as_ref(),
@@ -578,7 +585,7 @@ fn bubble(
             &row.images,
             &row.local_images,
             &row.sent_previews,
-            &format!("message-{index}"),
+            &format!("message-{}", row.key),
             own,
             trailing_room,
             table_layouts,
@@ -592,12 +599,12 @@ fn bubble(
     content = content.children(
         row.meeting_link
             .clone()
-            .map(|url| meeting_join_chip(format!("message-{index}-join"), url)),
+            .map(|url| meeting_join_chip(format!("message-{}-join", row.key), url)),
     );
     content = content.children(row.link_preview.as_ref().map(|preview| {
         link_preview_card(
             preview,
-            format!("message-{index}-link"),
+            format!("message-{}-link", row.key),
             directory,
             false,
             None,
@@ -607,7 +614,6 @@ fn bubble(
     if has_reactions {
         let pills = reaction_pills(
             &row.reactions,
-            index,
             own,
             directory,
             extras.react.clone(),
@@ -805,7 +811,8 @@ pub(super) fn policy_line(key: &str, mark: teams_core::PolicyMark, own: bool) ->
                         .text_color(theme::accent_text())
                         .hover(|link| link.underline())
                         .child(tr(link_text))
-                        .on_click(move |_, _, cx| {
+                        .button_named(tr(link_text))
+                        .on_press(move |_, _, cx| {
                             cx.stop_propagation();
                             app_ui_kit::render::hooks::open_link(link, cx);
                         })
@@ -814,7 +821,7 @@ pub(super) fn policy_line(key: &str, mark: teams_core::PolicyMark, own: bool) ->
 }
 
 /// The text, and the words and address of its link.
-fn policy_texts(
+pub(super) fn policy_texts(
     mark: teams_core::PolicyMark,
     own: bool,
 ) -> (&'static str, Option<&'static str>, &'static str) {
@@ -1133,23 +1140,20 @@ pub(super) fn has_text(row: &MessageRow) -> bool {
             && row.adaptive_cards.is_empty())
 }
 
-fn delivery_link(index: usize, name: &str, label: String, action: RowAction) -> Stateful<Div> {
+fn delivery_link(key: &str, name: &str, label: String, action: RowAction) -> Stateful<Div> {
     div()
-        .id(ElementId::Name(format!("{name}-{index}").into()))
+        .id(ElementId::Name(format!("{name}-{key}").into()))
         .cursor_pointer()
         .text_color(theme::red_tint())
         .underline()
+        .button_named(label.clone())
         .child(label)
         .when_some(action, |link, action| {
-            link.on_click(move |_, _, cx| action(cx))
+            link.on_press(move |_, _, cx| action(cx))
         })
 }
 
-pub(super) fn delivery_note(
-    row: &MessageRow,
-    delivery: DeliveryActions,
-    index: usize,
-) -> Option<AnyElement> {
+pub(super) fn delivery_note(row: &MessageRow, delivery: DeliveryActions) -> Option<AnyElement> {
     let DeliveryActions {
         retry,
         delete,
@@ -1168,24 +1172,34 @@ pub(super) fn delivery_note(
         }
         Delivery::Failed(_) => Some(
             note(tr("message_row.send_failed"))
-                .child(delivery_link(index, "retry", tr("common.retry"), retry))
-                .child(delivery_link(index, "delete", tr("common.delete"), delete))
+                .child(delivery_link(&row.key, "retry", tr("common.retry"), retry))
+                .child(delivery_link(
+                    &row.key,
+                    "delete",
+                    tr("common.delete"),
+                    delete,
+                ))
                 .into_any_element(),
         ),
         Delivery::Scheduled(ScheduledState::DeliveryFailed) => Some(
             note(tr("message_row.scheduled_failed"))
                 .child(delivery_link(
-                    index,
+                    &row.key,
                     "send-now",
                     tr("message_row.send_now"),
                     send_now,
                 ))
-                .child(delivery_link(index, "delete", tr("common.delete"), delete))
+                .child(delivery_link(
+                    &row.key,
+                    "delete",
+                    tr("common.delete"),
+                    delete,
+                ))
                 .into_any_element(),
         ),
         Delivery::Scheduled(ScheduledState::ChangeFailed) => Some(
             note(tr("message_row.scheduled_change_failed"))
-                .child(delivery_link(index, "retry", tr("common.retry"), retry))
+                .child(delivery_link(&row.key, "retry", tr("common.retry"), retry))
                 .into_any_element(),
         ),
     }
@@ -1211,6 +1225,36 @@ fn time_with_day(row: &MessageRow) -> String {
     }
 }
 
+/// Not the position in the list: a new message moves the others, and a screen reader's press goes
+/// to the element with this id.
+pub(super) fn row_id(key: &str) -> ElementId {
+    ElementId::Name(format!("row-{key}").into())
+}
+
+fn spoken_label(row: &MessageRow, actions: &RowActions, directory: &Directory) -> Option<String> {
+    if !actions.read_aloud {
+        return None;
+    }
+    let author = shown_author(row, actions.bot.as_ref(), directory);
+    let marks = SpokenMarks {
+        saved: actions.saved,
+        pinned: actions.pinned,
+        new_post: actions.new_post,
+        reminder: actions.reminder.as_ref().map(ToString::to_string),
+    };
+    Some(message_label(
+        row,
+        &author,
+        time_with_day(row),
+        marks,
+        directory,
+    ))
+}
+
+fn shown_author(row: &MessageRow, bot: Option<&BotIdentity>, directory: &Directory) -> String {
+    bot.map_or_else(|| display_author(row, directory), |bot| bot.name.clone())
+}
+
 fn left_row(
     row: &MessageRow,
     index: usize,
@@ -1227,7 +1271,7 @@ fn left_row(
     let reaction_proposal = extras.reaction_proposal.take();
     let under_author = extras.under_author.take();
     let first = !row.series.has_prev;
-    let author = bot.map_or_else(|| display_author(row, directory), |bot| bot.name.clone());
+    let author = shown_author(row, bot, directory);
     let profile_user = row.sender_id.as_deref().filter(|_| bot.is_none());
     let (max_width, table_layouts) = bubble_max_width(
         row,
@@ -1263,8 +1307,8 @@ fn left_row(
     column = column.child(with_mention_mark(bubble, row, compact));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
-    column = column.children(translation_line(row, index, translation.as_ref()));
-    if let Some(note) = delivery_note(row, delivery, index) {
+    column = column.children(translation_line(row, translation.as_ref()));
+    if let Some(note) = delivery_note(row, delivery) {
         column = column.child(note);
     }
     let lead = if let Some(bot) = bot.filter(|bot| first && bot.icon_url.is_some()) {
@@ -1330,8 +1374,8 @@ fn own_row(
     ));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
-    column = column.children(translation_line(row, index, translation.as_ref()));
-    if let Some(note) = delivery_note(row, delivery, index) {
+    column = column.children(translation_line(row, translation.as_ref()));
+    if let Some(note) = delivery_note(row, delivery) {
         column = column.child(note);
     }
     column
@@ -1347,7 +1391,7 @@ pub fn render_message_row(
     let directory = &app.read(cx).directory;
     if let Some(call) = &row.call {
         let selecting = actions.select.is_some();
-        let card = call_card_row(row, call, index, directory, actions.call);
+        let card = call_card_row(row, call, directory, actions.call);
         return if selecting {
             div()
                 .w_full()
@@ -1358,6 +1402,7 @@ pub fn render_message_row(
             card
         };
     }
+    let spoken = spoken_label(row, &actions, directory);
     let RowActions {
         select,
         bot,
@@ -1383,6 +1428,8 @@ pub fn render_message_row(
         agent_run,
         call: _,
         pinned: _,
+        new_post: _,
+        read_aloud: _,
         reaction_proposal,
         undo_delete,
         compact,
@@ -1433,7 +1480,9 @@ pub fn render_message_row(
     };
     let container = container.child(
         div()
-            .id(ElementId::Name(format!("row-{index}").into()))
+            .id(row_id(&row.key))
+            .role(Role::ListItem)
+            .when_some(spoken, |element, spoken| element.aria_label(spoken))
             .mx(px(-ROW_PADDING))
             .px(px(ROW_PADDING))
             .pt(spacing)
@@ -1517,13 +1566,64 @@ mod receipt_tests {
     }
 }
 
+/// A message of mine without any content.
+#[cfg(test)]
+pub(super) fn empty_row() -> MessageRow {
+    use crate::rows::{Delivery, Receipt, unknown_author};
+    use chrono::Utc;
+    use store::MessageImportance;
+
+    MessageRow {
+        key: "k1".to_owned(),
+        conversation_id: "c1".to_owned(),
+        author: unknown_author(),
+        sender_id: Some("me".to_owned()),
+        application_id: None,
+        created_at: Utc::now(),
+        series: Series::default(),
+        time: "09:00".to_owned(),
+        day_header: None,
+        group_day: None,
+        blocks: Vec::new(),
+        mentions_me: false,
+        jumbo: None,
+        edited: false,
+        deleted: false,
+        reactions: Vec::new(),
+        images: Vec::new(),
+        local_images: Vec::new(),
+        sent_previews: Vec::new(),
+        files: Vec::new(),
+        voice_notes: Vec::new(),
+        thread: None,
+        replied_in: None,
+        link_preview: None,
+        meeting_link: None,
+        adaptive_cards: Vec::new(),
+        subject: None,
+        banner: None,
+        importance: MessageImportance::Normal,
+        new_marker: false,
+        reply_root: None,
+        delivery: Delivery::Delivered,
+        own: true,
+        receipt: Receipt::Hidden,
+        receipt_label: None,
+        forwarded: false,
+        bot_notes: None,
+        policy_mark: None,
+        translation: None,
+        call: None,
+    }
+}
+
 #[cfg(test)]
 mod density_tests {
     use super::{
-        META_BOTTOM_INSET, bubble_padding_y, is_right_aligned, row_bubble_corners, row_spacing,
-        runway_width,
+        META_BOTTOM_INSET, bubble_padding_y, empty_row, is_right_aligned, row_bubble_corners,
+        row_spacing, runway_width,
     };
-    use crate::rows::Series;
+    use crate::rows::{MessageRow, Series};
 
     #[test]
     fn compact_density_tightens_gaps_and_bubble_padding() {
@@ -1566,57 +1666,14 @@ mod density_tests {
     fn a_row_names_its_author_and_its_day() {
         use super::display_author;
         use crate::data::{Directory, Person};
-        use crate::rows::{Delivery, MessageRow, Receipt, unknown_author};
-        use chrono::Utc;
-        use store::MessageImportance;
+        use crate::rows::Delivery;
 
         let mut directory = Directory::default();
         directory.me = Some(Person {
             user_id: "me".to_owned(),
             display_name: "Dana Demo".to_owned(),
         });
-        let base = MessageRow {
-            key: "k1".to_owned(),
-            conversation_id: "c1".to_owned(),
-            author: unknown_author(),
-            sender_id: Some("me".to_owned()),
-            application_id: None,
-            created_at: Utc::now(),
-            series: Series::default(),
-            time: "09:00".to_owned(),
-            day_header: None,
-            group_day: None,
-            blocks: Vec::new(),
-            mentions_me: false,
-            jumbo: None,
-            edited: false,
-            deleted: false,
-            reactions: Vec::new(),
-            images: Vec::new(),
-            local_images: Vec::new(),
-            sent_previews: Vec::new(),
-            files: Vec::new(),
-            voice_notes: Vec::new(),
-            thread: None,
-            replied_in: None,
-            link_preview: None,
-            meeting_link: None,
-            adaptive_cards: Vec::new(),
-            subject: None,
-            banner: None,
-            importance: MessageImportance::Normal,
-            new_marker: false,
-            reply_root: None,
-            delivery: Delivery::Delivered,
-            own: true,
-            receipt: Receipt::Hidden,
-            receipt_label: None,
-            forwarded: false,
-            bot_notes: None,
-            policy_mark: None,
-            translation: None,
-            call: None,
-        };
+        let base = empty_row();
 
         let mut past = base.clone();
         past.group_day = Some("Wed".to_owned());

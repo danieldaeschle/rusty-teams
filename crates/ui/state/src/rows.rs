@@ -1653,7 +1653,9 @@ pub fn thread_channel_rows(
             &timeline,
         );
         if let Some(root_id) = &record.reply_to_id {
-            post.replied_in = Some(replied_in(root_id, records, context));
+            let replied = replied_in(root_id, records, context);
+            post.root.replied_in = Some(Box::new(replied.clone()));
+            post.replied_in = Some(replied);
         }
         // After every post written before it; the "load older" row at the top has no time.
         let position = rows
@@ -2634,6 +2636,8 @@ mod tests {
         let said = |key: &str| copy_of(&rows, key).replied_in.clone().unwrap();
         assert_eq!(said("x1").root_id, "r1");
         assert_eq!(said("x1").preview, "Postmortem");
+        let read_out = copy_of(&rows, "x1").root.replied_in.as_deref();
+        assert_eq!(read_out, Some(&said("x1")));
         let preview = said("x2").preview;
         assert!(preview.starts_with("word word"), "{preview}");
         assert!(

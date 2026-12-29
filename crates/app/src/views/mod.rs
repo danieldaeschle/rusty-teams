@@ -13,6 +13,8 @@ mod manage_team_tags;
 mod manage_team_tags_tests;
 #[cfg(test)]
 mod message_context_menu_tests;
+#[cfg(test)]
+mod message_speech_tests;
 pub mod notice_toast;
 #[cfg(test)]
 mod popup_tooltip_tests;

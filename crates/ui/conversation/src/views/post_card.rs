@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -14,13 +15,14 @@ use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{add_reaction_pill, message_toolbar};
 use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
-    mention_mark, on_right_click, reminder_mark, subject_heading,
+    mention_mark, on_right_click, reminder_mark, row_id, subject_heading,
 };
 use super::post_fold::{POST_HEIGHT, PostFold, REPLY_HEIGHT, folded};
 use super::profile_card::opens_profile;
 use super::reaction_pills::{PILL_HEIGHT, reaction_pills};
 use super::reaction_proposal_pill::reaction_pill;
 use super::scheduled_toolbar::scheduled_toolbar;
+use super::spoken::{SpokenMarks, call_label, message_label};
 use super::toolbar_placement::{
     PostMessageBounds, ToolbarOverflow, placed_toolbar, record_message_bounds,
 };
@@ -101,7 +103,6 @@ pub(super) fn pinned_marker() -> Div {
 
 fn message_content(
     row: &MessageRow,
-    index: usize,
     directory: &Directory,
     actions: &mut RowActions,
     limit: f32,
@@ -110,7 +111,7 @@ fn message_content(
 ) -> Div {
     let mut content = v_flex().gap(px(6.));
     if row.deleted {
-        return content.child(deleted_tombstone(index, actions.undo_delete.clone()));
+        return content.child(deleted_tombstone(&row.key, actions.undo_delete.clone()));
     }
     if row.forwarded {
         content = content.child(forwarded_header());
@@ -127,7 +128,7 @@ fn message_content(
                     &row.images,
                     &row.local_images,
                     &row.sent_previews,
-                    &format!("message-{index}"),
+                    &format!("message-{}", row.key),
                     false,
                     directory,
                     actions.open_image.as_ref(),
@@ -141,7 +142,7 @@ fn message_content(
         &row.local_images,
         &row.sent_previews,
         &row.files,
-        &format!("message-{index}"),
+        &format!("message-{}", row.key),
         directory,
         actions.files.as_ref(),
         actions.open_image.as_ref(),
@@ -150,12 +151,12 @@ fn message_content(
     content = content.children(
         row.meeting_link
             .clone()
-            .map(|url| meeting_join_chip(format!("message-{index}-join"), url)),
+            .map(|url| meeting_join_chip(format!("message-{}-join", row.key), url)),
     );
     content = content.children(row.link_preview.as_ref().map(|preview| {
         link_preview_card(
             preview,
-            format!("message-{index}-link"),
+            format!("message-{}-link", row.key),
             directory,
             false,
             None,
@@ -174,7 +175,7 @@ fn message_content(
     if actions.highlight.is_some() {
         fold.folds.open(&row.key);
     }
-    let mut content = folded(content, &row.key, index, limit, fold);
+    let mut content = folded(content, &row.key, limit, fold);
     if !row.reactions.is_empty() {
         content = content.child(
             h_flex()
@@ -183,7 +184,6 @@ fn message_content(
                 .items_center()
                 .child(reaction_pills(
                     &row.reactions,
-                    index,
                     false,
                     directory,
                     actions.react.clone(),
@@ -278,18 +278,19 @@ fn message_block(
     if let (Role::Reply, Some(call)) = (role, &row.call) {
         let recap = std::mem::replace(&mut actions.call, CallActions::none()).recap;
         return div()
-            .id(ElementId::Name(format!("post-message-{index}").into()))
+            .id(row_id(&row.key))
+            .role(gpui_kit::Role::ListItem)
+            .aria_label(call_label(row, call))
             .w_full()
             .px(px(CARD_PADDING))
             .pb(px(CARD_PADDING))
             .bg(theme::reply_surface())
-            .child(notice_line(call, index, directory, recap));
+            .child(notice_line(call, directory, recap));
     }
     let profile_user = row.sender_id.as_deref().filter(|_| actions.bot.is_none());
     let content = match &row.call {
         Some(call) => v_flex().child(post_call_card(
             call,
-            index,
             std::mem::replace(&mut actions.call, CallActions::none()),
             directory,
         )),
@@ -299,12 +300,20 @@ fn message_block(
             } else {
                 REPLY_HEIGHT
             };
-            message_content(row, index, directory, &mut actions, limit, fold, cx)
+            message_content(row, directory, &mut actions, limit, fold, cx)
         }
     };
     let saved = actions.saved;
     let reminder = actions.reminder.clone();
     let pinned = actions.pinned && role == Role::Root;
+    let marks = SpokenMarks {
+        saved,
+        pinned,
+        new_post: actions.new_post,
+        reminder: reminder.as_ref().map(ToString::to_string),
+    };
+    let spoken = (actions.read_aloud)
+        .then(|| message_label(row, &author, row.time.clone(), marks, directory));
     let RowActions {
         delivery,
         reply,
@@ -321,8 +330,8 @@ fn message_block(
         context_menu,
         ..
     } = actions;
-    let note = delivery_note(row, delivery, index);
-    let translation = translation_line(row, index, translation_actions.as_ref());
+    let note = delivery_note(row, delivery);
+    let translation = translation_line(row, translation_actions.as_ref());
     let subject = row
         .subject
         .clone()
@@ -401,7 +410,9 @@ fn message_block(
             ),
     };
     div()
-        .id(ElementId::Name(format!("post-message-{index}").into()))
+        .id(row_id(&row.key))
+        .role(gpui_kit::Role::ListItem)
+        .when_some(spoken, |block, spoken| block.aria_label(spoken))
         .relative()
         .w_full()
         .p(px(CARD_PADDING))
@@ -435,9 +446,9 @@ fn message_block(
         })
 }
 
-fn replies_link(label: String, post_index: usize, open: Option<PostAction>) -> Stateful<Div> {
+fn replies_link(label: String, post_key: &str, open: Option<PostAction>) -> Stateful<Div> {
     div()
-        .id(ElementId::Name(format!("post-replies-{post_index}").into()))
+        .id(ElementId::Name(format!("post-replies-{post_key}").into()))
         .pl(px(CARD_PADDING + REPLY_AVATAR + REPLY_AVATAR_GAP))
         .pr(px(CARD_PADDING))
         .pb(px(8.))
@@ -447,7 +458,8 @@ fn replies_link(label: String, post_index: usize, open: Option<PostAction>) -> S
         .when_some(open, |link, open| {
             link.cursor_pointer()
                 .hover(|link| link.text_color(theme::accent_soft()))
-                .on_click(move |_, window, cx| open(window, cx))
+                .button_named(label.clone())
+                .on_press(move |_, window, cx| open(window, cx))
         })
         .child(label)
 }
@@ -465,7 +477,7 @@ fn locked_footer(text: String) -> Div {
 }
 
 fn reply_footer(
-    post_index: usize,
+    post_key: &str,
     open: Option<PostAction>,
     editor: Option<AnyElement>,
     directory: &Directory,
@@ -503,7 +515,7 @@ fn reply_footer(
         footer.py(px(CARD_PADDING - FOOTER_BUTTON_VERTICAL)).child(
             h_flex().child(
                 h_flex()
-                    .id(ElementId::Name(format!("post-reply-{post_index}").into()))
+                    .id(ElementId::Name(format!("post-reply-{post_key}").into()))
                     .gap(px(8.))
                     .px(px(FOOTER_BUTTON_PADDING))
                     .py(px(FOOTER_BUTTON_VERTICAL))
@@ -518,7 +530,8 @@ fn reply_footer(
                             .bg(theme::row_hover())
                             .text_color(theme::text_strong())
                     })
-                    .on_click(move |_, window, cx| open(window, cx))
+                    .button_named(tr("composer.reply_in_thread"))
+                    .on_press(move |_, window, cx| open(window, cx))
                     .children(own_avatar)
                     .child(tr("composer.reply_in_thread")),
             ),
@@ -668,7 +681,7 @@ pub fn render_post(
             .child(record_message_bounds(&message_bounds, &post.root.key)),
         );
     if let Some(label) = post.hidden_replies_label() {
-        card = card.child(replies_link(label, index, open_thread));
+        card = card.child(replies_link(label, &post.root.key, open_thread));
     }
     let has_footer = open_reply.is_some() || reply_editor.is_some() || reply_lock.is_some();
     let reply_count = post.replies.len();
@@ -691,7 +704,7 @@ pub fn render_post(
     }
     card = card.children(match reply_lock {
         Some(text) => Some(locked_footer(text)),
-        None => reply_footer(index, open_reply, reply_editor, directory),
+        None => reply_footer(&post.root.key, open_reply, reply_editor, directory),
     });
     if post.is_new {
         card = card.child(new_post_stripe()).child(new_post_badge());

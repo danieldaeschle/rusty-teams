@@ -1,8 +1,11 @@
 use super::file_badge::{file_badge, kind_description};
+use super::spoken::{file_label, image_label};
 use crate::i18n::tr;
 use crate::views::image_memory::bounded;
+use std::cell::Cell;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -193,6 +196,8 @@ fn image_view(
     let clip = image.video_url().is_some();
     let frame = div()
         .id(ElementId::Name(id.into()))
+        .role(Role::Image)
+        .aria_label(image_label(image))
         .relative()
         .w(px(width))
         .h(px(height))
@@ -211,7 +216,9 @@ fn image_view(
                 .cursor_pointer()
                 .child(play_badge())
                 .when_some(open_image, |frame, actions| {
-                    frame.on_click(move |_, _, cx| (actions.open)(&image, cx))
+                    frame
+                        .role(Role::Button)
+                        .on_press(move |_, _, cx| (actions.open)(&image, cx))
                 })
                 .into_any_element();
         }
@@ -293,9 +300,12 @@ fn save_button(
 ) -> Stateful<Div> {
     let look = downloads::button_look(state);
     let tooltip = look.tooltip.clone();
+    let label = look.tooltip.clone();
     let clickable = look.clickable;
     let button = div()
         .id(ElementId::Name(id.into()))
+        .button_named(label)
+        .aria_disabled(!clickable)
         .size(px(SAVE_BUTTON_SIZE))
         .flex_none()
         .flex()
@@ -308,7 +318,7 @@ fn save_button(
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::row_hover()))
         })
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             if clickable {
                 activate(index, cx);
@@ -492,6 +502,7 @@ fn file_view(
     v_flex()
         .id(ElementId::Name(id.into()))
         .debug_selector(|| FILE_CARD_TAG.into())
+        .button_named(file_label(card))
         .relative()
         .overflow_hidden()
         .w_full()
@@ -523,7 +534,7 @@ fn file_view(
                     .bg(theme::accent()),
             )
         })
-        .on_click(move |_, window, cx| {
+        .on_press(move |_, window, cx| {
             if external {
                 ask_before_opening(&url, open.clone(), window, cx);
             } else {
@@ -680,18 +691,21 @@ pub fn message_body_with_table_layouts(
     open_image: Option<&ImageActions>,
     cx: &App,
 ) -> Vec<AnyElement> {
+    // The same picture can stand in a message twice.
+    let placed = Cell::new(0);
     let placed_view = |url: &str, key: &str| -> Option<AnyElement> {
+        let nth = placed.replace(placed.get() + 1);
         match placement(url, images, local_images.len())? {
             Placement::Remote(position) => Some(image_view(
                 &images[position],
-                format!("{key}-image-{position}"),
+                format!("{key}-image-{position}-{nth}"),
                 directory,
                 open_image,
                 sent_preview(images, position, sent_previews),
             )),
             Placement::Local(position) => Some(local_image_view(
                 &local_images[position],
-                format!("{key}-local-image-{position}"),
+                format!("{key}-local-image-{position}-{nth}"),
             )),
         }
     };

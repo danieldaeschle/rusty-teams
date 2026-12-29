@@ -1994,7 +1994,7 @@ mod tests {
         line_and_word_width, readable, shrink_factors, split_highlights,
     };
     use crate::render::TableCell;
-    use crate::render::blocks::{EMOJI_PLACEHOLDER, Inline, Segment, StyleFlags};
+    use crate::render::blocks::{EMOJI_PLACEHOLDER, Inline, InlineEmoji, Segment, StyleFlags};
 
     #[test]
     fn my_name_is_red_also_inside_a_link() {
@@ -2117,7 +2117,10 @@ mod tests {
                 ..StyleFlags::default()
             },
             link: None,
-            emoji: Some("https://example.invalid/e.png".into()),
+            emoji: Some(InlineEmoji {
+                url: "https://example.invalid/e.png".into(),
+                words: "🙂".into(),
+            }),
         });
         let glyphs = emoji_glyphs(&inline);
         let overrides = inline_font_overrides(&inline, &glyphs, "Mono".into(), "Emoji".into());
@@ -2152,7 +2155,10 @@ mod tests {
             range: start..inline.text.len(),
             style: StyleFlags::default(),
             link: None,
-            emoji: Some("https://example.invalid/e.png".into()),
+            emoji: Some(InlineEmoji {
+                url: "https://example.invalid/e.png".into(),
+                words: "🙂".into(),
+            }),
         });
         // The skin tone joins the picture's emoji to one grapheme that is longer than the picture.
         inline.text.push('\u{1F3FD}');

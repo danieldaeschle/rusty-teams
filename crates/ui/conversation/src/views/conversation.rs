@@ -2509,7 +2509,7 @@ impl Render for ConversationView {
                             actions.under_author = message.replied_in.as_deref().map(|replied| {
                                 let open = env
                                     .open_thread_at(replied.root_id.clone(), message.key.clone());
-                                replied_in(replied, index, Some(open)).into_any_element()
+                                replied_in(replied, Some(open)).into_any_element()
                             });
                             if !message.series.has_prev
                                 && message.call.is_none()
@@ -2524,7 +2524,6 @@ impl Render for ConversationView {
                                     row,
                                     message,
                                     thread,
-                                    index,
                                     env.open_thread_of(message),
                                     compact,
                                     &env.app.read(cx).directory,
@@ -2629,6 +2628,7 @@ impl Render for ConversationView {
         )
         .with_row_style(StyleRefinement::default().px(px(0.)).pb(px(0.)))
         .wheel_mask(false)
+        .list_label(tr("search_page.messages"))
         // A short thread or Threads channel rests against the composer, like a chat.
         .bottom_aligned(self.posts_rest_at_bottom(in_feed, cx))
         .jump_button(!newest_on_top)
