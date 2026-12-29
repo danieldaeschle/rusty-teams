@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: Pusto. Przeciągnij tu czaty.
   message_deleted: Wiadomość usunięta
   chat_message_deleted: Ta wiadomość została usunięta
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "Wysłano obraz"
     gif: "📷 GIF"

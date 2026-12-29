@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: Boş. Sohbetleri buraya sürükleyin.
   message_deleted: İleti silindi
   chat_message_deleted: Bu ileti silindi
+  deleted_chat_fallback: "Send a message"
   preview:
     image: Bir resim gönderdi
     gif: 📷 GIF

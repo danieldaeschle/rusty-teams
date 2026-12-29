@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: 空的資料夾。可將聊天拖曳至此處。
   message_deleted: 訊息已刪除
   chat_message_deleted: 此訊息已刪除
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "傳送了圖片"
     gif: "📷 GIF"

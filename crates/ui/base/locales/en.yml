@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: Empty. Drag chats here.
   message_deleted: Message deleted
   chat_message_deleted: This message was deleted
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "Sent an image"
     gif: "📷 GIF"

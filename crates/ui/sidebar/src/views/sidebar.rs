@@ -652,7 +652,13 @@ pub struct SidebarView {
 fn preview_text(preview: &Preview, show_deleted: bool) -> Option<(String, bool)> {
     match preview {
         Preview::Empty => None,
-        Preview::Deleted => show_deleted.then(|| (deleted_chat_preview(), true)),
+        Preview::Deleted => {
+            if show_deleted {
+                Some((deleted_chat_preview(), true))
+            } else {
+                Some((app_base::ui_locale::tr("sidebar.deleted_chat_fallback"), true))
+            }
+        }
         Preview::Event(text) => Some((text.clone(), true)),
         Preview::Typing(text) => Some((text.clone(), true)),
         Preview::Text {

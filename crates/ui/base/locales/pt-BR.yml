@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: "Vazio. Arraste chats para cá."
   message_deleted: "Mensagem excluída"
   chat_message_deleted: "Esta mensagem foi excluída"
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "Enviou uma imagem"
     gif: "📷 GIF"

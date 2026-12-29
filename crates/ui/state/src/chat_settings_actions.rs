@@ -123,10 +123,11 @@ pub fn stored_status_icons(store: &Store) -> StatusIcons {
 /// Where deleted-message placeholders are shown in the app.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DeletedMessageDisplay {
-    #[default]
     Both,
     ChatOnly,
     PreviewOnly,
+    /// Matches official Teams Desktop/Web (no deleted placeholders in chat or previews).
+    #[default]
     Hidden,
 }
 
@@ -142,10 +143,10 @@ impl DeletedMessageDisplay {
 
     fn from_meta(value: Option<&str>) -> Self {
         match value {
+            Some("both") => Self::Both,
             Some("chat_only") => Self::ChatOnly,
             Some("preview_only") => Self::PreviewOnly,
-            Some("hidden") => Self::Hidden,
-            _ => Self::Both,
+            _ => Self::Hidden,
         }
     }
 
@@ -428,14 +429,25 @@ mod tests {
     }
 
     #[test]
-    fn deleted_message_display_is_a_local_setting_that_starts_showing_both() {
+    fn deleted_message_display_is_a_local_setting_that_starts_hidden() {
         let store = Store::open_in_memory().unwrap();
         assert_eq!(
             stored_deleted_message_display(&store),
-            DeletedMessageDisplay::Both
+            DeletedMessageDisplay::Hidden
         );
-        assert!(DeletedMessageDisplay::Both.show_in_chat());
-        assert!(DeletedMessageDisplay::Both.show_in_preview());
+        assert!(!DeletedMessageDisplay::Hidden.show_in_chat());
+        assert!(!DeletedMessageDisplay::Hidden.show_in_preview());
+
+        store
+            .set_meta(
+                META_DELETED_MESSAGE_DISPLAY,
+                DeletedMessageDisplay::Both.as_meta(),
+            )
+            .unwrap();
+        let stored = stored_deleted_message_display(&store);
+        assert_eq!(stored, DeletedMessageDisplay::Both);
+        assert!(stored.show_in_chat());
+        assert!(stored.show_in_preview());
 
         store
             .set_meta(
@@ -460,22 +472,11 @@ mod tests {
         assert!(stored.show_in_preview());
 
         store
-            .set_meta(
-                META_DELETED_MESSAGE_DISPLAY,
-                DeletedMessageDisplay::Hidden.as_meta(),
-            )
-            .unwrap();
-        let stored = stored_deleted_message_display(&store);
-        assert_eq!(stored, DeletedMessageDisplay::Hidden);
-        assert!(!stored.show_in_chat());
-        assert!(!stored.show_in_preview());
-
-        store
             .set_meta(META_DELETED_MESSAGE_DISPLAY, "unknown")
             .unwrap();
         assert_eq!(
             stored_deleted_message_display(&store),
-            DeletedMessageDisplay::Both
+            DeletedMessageDisplay::Hidden
         );
     }
 

@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: Vide. Glissez des conversations ici.
   message_deleted: Message supprimé
   chat_message_deleted: Ce message a été supprimé
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "A envoyé une image"
     gif: "📷 GIF"

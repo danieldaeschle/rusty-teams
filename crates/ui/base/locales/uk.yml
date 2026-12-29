@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: Порожньо. Перетягніть сюди чати.
   message_deleted: Повідомлення видалено
   chat_message_deleted: Це повідомлення видалено
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "Надіслано зображення"
     gif: "📷 GIF"

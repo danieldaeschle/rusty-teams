@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: "비어 있습니다. 채팅을 여기로 끌어서 놓으세요."
   message_deleted: "메시지 삭제됨"
   chat_message_deleted: "이 메시지가 삭제되었습니다"
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "이미지 보냄"
     gif: "📷 GIF"

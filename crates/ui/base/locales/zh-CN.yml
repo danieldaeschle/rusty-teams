@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: 这里还是空的。将聊天拖到此处。
   message_deleted: 消息已删除
   chat_message_deleted: 此消息已删除
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "发送了一张图片"
     gif: "📷 GIF"

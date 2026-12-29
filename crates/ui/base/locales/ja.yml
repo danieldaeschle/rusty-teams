@@ -1610,6 +1610,7 @@ sidebar:
   empty_folder: 空です。ここにチャットをドラッグしてください。
   message_deleted: メッセージが削除されました
   chat_message_deleted: このメッセージは削除されました
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "画像を送信しました"
     gif: "📷 GIF"

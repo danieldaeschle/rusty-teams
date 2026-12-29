@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: Пусто. Перетащите чаты сюда.
   message_deleted: Сообщение удалено
   chat_message_deleted: Это сообщение было удалено
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "Отправлено изображение"
     gif: "📷 GIF"

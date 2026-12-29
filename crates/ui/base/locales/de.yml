@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: Leer. Chats hierher ziehen.
   message_deleted: Nachricht gelöscht
   chat_message_deleted: Diese Nachricht wurde gelöscht
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "Hat ein Bild gesendet"
     gif: "📷 GIF"

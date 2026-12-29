@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: Prázdne. Presuňte sem chaty.
   message_deleted: Správa odstránená
   chat_message_deleted: Táto správa bola odstránená
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "Odoslal obrázok"
     gif: "📷 GIF"

@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: "Trống. Kéo cuộc trò chuyện vào đây."
   message_deleted: "Đã xóa tin nhắn"
   chat_message_deleted: "Tin nhắn này đã bị xóa"
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "Đã gửi một hình ảnh"
     gif: "📷 GIF"

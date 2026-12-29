@@ -1834,6 +1834,7 @@ sidebar:
   empty_folder: فارغ. اسحب المحادثات إلى هنا.
   message_deleted: تم حذف الرسالة
   chat_message_deleted: تم حذف هذه الرسالة
+  deleted_chat_fallback: "Send a message"
   preview:
     image: "أرسل صورة"
     gif: "📷 GIF"
