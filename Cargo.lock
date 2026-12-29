@@ -585,6 +585,7 @@ dependencies = [
  "teams-core",
  "tempfile",
  "tokio",
+ "unicode-normalization",
  "url",
  "uuid",
  "zip",
@@ -9403,6 +9404,7 @@ dependencies = [
  "tokio-tungstenite",
  "tower-layer",
  "tower-service",
+ "unicode-general-category",
  "url",
 ]
 

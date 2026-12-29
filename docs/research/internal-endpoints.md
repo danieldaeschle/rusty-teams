@@ -238,6 +238,9 @@ Teams on the web links (opened in a window, not requested by us): `crates/ui/sta
 |---|---|---|---|---|---|
 | `media*.giphy.com/...` (URL from message or GIF search) | GET | `crates/ui/state/src/remote_image.rs`, `crates/graph/src/content.rs` | GIF display | R | no |
 | `{site}/_api/v2.1/shares/{shareId}/driveItem`, `/drives/{d}/items/{i}/listItem`, `/media/transcripts`, `/media/transcripts/{t}/streamContent`, `DELETE /items/{i}` | GET, DELETE | `crates/chatsvc/src/recap.rs`, `crates/chatsvc/src/transcripts.rs` | recording item, expiry, transcripts, delete recording | R/W | partly - Graph `/shares`, listItem, `/onlineMeetings/{id}/transcripts` (vtt only, meeting-scoped), `DELETE /drives/{d}/items/{i}` |
+| `{site}/_api/web/currentuser` | GET | `crates/session/src/strict_permissions/sharepoint_provenance.rs` | Manage access: who asks, as a user of the site | R | no, Graph's permissions have no site user |
+| `{site}/_api/web/lists(guid'{list}')/items({id})` | GET | `crates/session/src/strict_permissions/sharepoint_provenance.rs` | Manage access: own rights on the item and whether it has its own permissions | R | no |
+| `{site}/_api/web/lists(guid'{list}')/items({id})/RoleAssignments/GetByPrincipalId({p})` | GET | `crates/session/src/strict_permissions/sharepoint_provenance.rs` | Manage access: the direct grant before it is changed | R | no |
 | pre-authenticated `downloadUrl` / `uploadUrl` (`*.sharepoint.com`, issued by Graph) | GET, PUT, DELETE | `crates/graph/src/files.rs` | file download, chunked upload | R/W | already Graph-issued; chunk PUT is the documented protocol |
 
 ## Local (not Microsoft)

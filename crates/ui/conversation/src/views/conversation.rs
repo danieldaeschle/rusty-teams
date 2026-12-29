@@ -2194,6 +2194,7 @@ impl ConversationView {
             .unwrap_or_default();
         let (heading, detail) = drop_overlay_text(title, target, self.drag_file_count.max(1));
         let composer = self.composer.clone();
+        let access_overview_active = self.access_overview_active(cx);
         div()
             .id("drop-overlay")
             .absolute()
@@ -2203,7 +2204,7 @@ impl ConversationView {
             .opacity(0.)
             .bg(theme::drop_background())
             .drag_over::<ExternalPaths>(move |style, _, _, cx| {
-                if composer.read(cx).is_editing() {
+                if access_overview_active || composer.read(cx).is_editing() {
                     style
                 } else {
                     style.opacity(1.)
@@ -2837,7 +2838,11 @@ impl Render for ConversationView {
                     })),
             )
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
-                if this.reaction_details.is_some() {
+                if this.access_overview_active(cx) {
+                    if this.escape_access_panel(window, cx) {
+                        cx.stop_propagation();
+                    }
+                } else if this.reaction_details.is_some() {
                     this.close_reaction_details(cx);
                     cx.stop_propagation();
                 } else if this.close_shared_search_on_escape(window, cx) {
