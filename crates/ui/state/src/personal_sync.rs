@@ -86,6 +86,7 @@ struct ProfileNameCache {
     names: HashMap<String, Option<String>>,
     retry_after: HashMap<String, Instant>,
     in_flight: bool,
+    dirty: bool,
 }
 
 struct InFlightGuard(Arc<Mutex<ProfileNameCache>>);
@@ -634,14 +635,14 @@ async fn sync_once(
     );
     // Names come from messages first; members who have never sent a message in the chat
     // (or 1:1 chats without a message yet) fall back to the middle-tier user profile endpoint
-    // in a detached background task so slow profile requests never block chat sync.
-    let cached_names = cache
-        .profile_cache
-        .lock()
-        .expect("profile cache lock")
-        .names
-        .clone();
-    let retitled = (fetched > 0 || changed)
+    // in a detached background task. Only sync_once writes enriched chats to the store, so
+    // background lookups can never overwrite newer titles or member lists.
+    let (cached_names, names_dirty) = {
+        let mut profile_cache = cache.profile_cache.lock().expect("profile cache lock");
+        let dirty = std::mem::take(&mut profile_cache.dirty);
+        (profile_cache.names.clone(), dirty)
+    };
+    let retitled = (fetched > 0 || changed || names_dirty)
         && enrich_titles_from_messages_with_profiles(store, &my_user_id, &cached_names);
     let previews_changed = backfill_missing_previews(store, &to_read);
     // Unread counts are counted from the stored messages, so new or changed ones (an edit, a
@@ -649,13 +650,7 @@ async fn sync_once(
     if retitled || previews_changed || changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
-    spawn_profile_name_resolution(
-        session,
-        store,
-        &my_user_id,
-        events,
-        cache.profile_cache.clone(),
-    );
+    spawn_profile_name_resolution(session, store, cache.profile_cache.clone());
     Ok(())
 }
 
@@ -2238,11 +2233,11 @@ fn unresolved_member_ids(
 }
 
 /// Runs profile lookups off the `sync_once` critical path (at most one batch in flight).
+/// Stores only resolved names into `profile_cache` and marks `dirty`; `sync_once` owns all
+/// `upsert_chats` writes so background lookups can never overwrite newer chat state.
 fn spawn_profile_name_resolution(
     session: &Session,
     store: &Arc<Store>,
-    my_user_id: &str,
-    events: &EventSender,
     profile_cache: Arc<Mutex<ProfileNameCache>>,
 ) {
     let missing = {
@@ -2264,20 +2259,16 @@ fn spawn_profile_name_resolution(
         missing
     };
     let profile_session = session.with_independent_page_queue();
-    let store = store.clone();
-    let my_user_id = my_user_id.to_owned();
-    let events = events.clone();
     tokio::spawn(async move {
         let _guard = InFlightGuard(profile_cache.clone());
-        let mut found_any = false;
         for user_id in missing {
             let key = mri_user_id(&user_id);
             match chatsvc::personal::fetch_display_name(&profile_session, &user_id).await {
                 Ok(Some(name)) if !is_placeholder_name(&name) => {
-                    found_any = true;
                     let mut cache = profile_cache.lock().expect("profile cache lock");
                     cache.retry_after.remove(&key);
                     cache.names.insert(key, Some(name));
+                    cache.dirty = true;
                 }
                 Ok(_) => {
                     let mut cache = profile_cache.lock().expect("profile cache lock");
@@ -2291,16 +2282,6 @@ fn spawn_profile_name_resolution(
                         .retry_after
                         .insert(key, Instant::now() + PROFILE_RETRY_COOLDOWN);
                 }
-            }
-        }
-        if found_any {
-            let names = profile_cache
-                .lock()
-                .expect("profile cache lock")
-                .names
-                .clone();
-            if enrich_titles_from_messages_with_profiles(&store, &my_user_id, &names) {
-                let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
             }
         }
     });
