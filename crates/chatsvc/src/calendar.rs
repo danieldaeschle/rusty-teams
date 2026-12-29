@@ -460,10 +460,7 @@ fn backend_refused(response: &ApiResponse) -> bool {
 
 impl Calendar<SessionCardTransport> {
     pub fn new(session: &Session) -> Self {
-        let mut calendar =
-            Calendar::with_transport(SessionCardTransport::new(session), DEFAULT_MT_REGION);
-        calendar.prefer_classic = shared_route_choice(session.tenant());
-        calendar
+        Self::for_tenant(SessionCardTransport::new(session), session.tenant())
     }
 }
 
@@ -479,6 +476,13 @@ impl<T: CardTransport> Calendar<T> {
                 "https://teams.cloud.microsoft/api/mt/{mt_region}/beta/me/calendarEvents/privateMeeting/schedulingService/create"
             ),
             mt_region: mt_region.to_owned(),
+        }
+    }
+
+    fn for_tenant(transport: T, tenant: Option<&str>) -> Self {
+        Calendar {
+            prefer_classic: shared_route_choice(tenant),
+            ..Calendar::with_transport(transport, DEFAULT_MT_REGION)
         }
     }
 
@@ -1378,9 +1382,13 @@ mod tests {
     const CLOUD_WEEK: &str = "https://teams.cloud.microsoft/api/mt/emea/v2.1/me/calendars/calendarView?startDate=2026-10-12T00:00:00Z&endDate=2026-10-19T00:00:00Z";
     const CLASSIC_WEEK: &str = "https://teams.cloud.microsoft/api/mt/emea/beta/me/calendarEvents?StartDate=2026-10-12T00:00:00Z&EndDate=2026-10-19T00:00:00Z";
 
-    fn calendar_by_url(answer: fn(&str) -> Result<(u16, Value)>) -> Calendar<ByUrl> {
+    fn by_url(answer: fn(&str) -> Result<(u16, Value)>) -> ByUrl {
         let sent = Mutex::new(Vec::new());
-        Calendar::with_transport(ByUrl { answer, sent }, "emea")
+        ByUrl { answer, sent }
+    }
+
+    fn calendar_by_url(answer: fn(&str) -> Result<(u16, Value)>) -> Calendar<ByUrl> {
+        Calendar::with_transport(by_url(answer), "emea")
     }
 
     async fn load_week(calendar: &Calendar<ByUrl>) -> Result<Vec<CalendarEvent>> {
@@ -2171,17 +2179,20 @@ mod tests {
         assert!(sent.iter().all(|(req, _)| req.url.contains("/v2.1/")));
     }
 
-    #[test]
-    fn the_route_choice_is_shared_per_tenant() {
-        let first = shared_route_choice(Some("route-choice-test-a"));
-        assert!(Arc::ptr_eq(
-            &first,
-            &shared_route_choice(Some("route-choice-test-a"))
-        ));
-        assert!(!Arc::ptr_eq(
-            &first,
-            &shared_route_choice(Some("route-choice-test-b"))
-        ));
+    #[tokio::test]
+    async fn calendars_of_one_tenant_share_the_settings_lookup_and_another_tenant_asks_again() {
+        let calendar_of = |tenant| Calendar::for_tenant(by_url(on_premises_mailbox), Some(tenant));
+        let first = calendar_of("shared-lookup-test-a");
+        let second = calendar_of("shared-lookup-test-a");
+        let other = calendar_of("shared-lookup-test-b");
+
+        for calendar in [&first, &second, &other] {
+            load_week(calendar).await.unwrap();
+        }
+
+        let settings_requests = [&first, &second, &other].map(|it| urls_by_kind(it).0.len());
+        assert_eq!(settings_requests, [1, 0, 1]);
+        assert_eq!(urls_by_kind(&second).1, [CLASSIC_WEEK]);
     }
 
     #[tokio::test]
