@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use chatsvc::{
-    Attendance, Occurrence, Recap, RecordingDetails, TranscriptFormat, TranscriptTurn,
-    days_until_expiry,
+    Attendance, AttendanceReport, Occurrence, Recap, RecordingDetails, TranscriptFormat,
+    TranscriptTurn, days_until_expiry,
 };
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::component::WindowExt as _;
@@ -18,6 +18,7 @@ use super::ConversationView;
 use super::render_env::recap_share;
 use crate::active_locale::localized_input;
 use crate::app_state::{AppState, Selection};
+use crate::attendance_report::attendance_file;
 use crate::channel_files::SharedContent;
 use crate::demo_recap;
 use crate::downloads::{self, DownloadState};
@@ -424,6 +425,7 @@ impl ConversationView {
             return;
         };
         let attendance_engine = engine.clone();
+        let held_at = occurrence.started_at;
         let loaded = runtime::spawn(async move {
             let recap = Recap::new(engine.remote().session());
             let details = recap.details(&occurrence).await?;
@@ -432,7 +434,7 @@ impl ConversationView {
         });
         let attendance = runtime::spawn(async move {
             Recap::new(attendance_engine.remote().session())
-                .attendance(&conversation_id)
+                .attendance(&conversation_id, held_at)
                 .await
         });
         cx.spawn(async move |this, cx| {
@@ -568,6 +570,7 @@ impl ConversationView {
                     .recap
                     .downloads
                     .get(&RecapDownload::Transcript(TranscriptFormat::Docx)),
+                attendance_state: self.recap.downloads.get(&RecapDownload::Attendance),
                 files: &files,
                 file_labels,
                 file_run,
@@ -824,13 +827,34 @@ impl ConversationView {
         let extension = match download {
             RecapDownload::Recording => RECORDING_EXTENSION,
             RecapDownload::Transcript(format) => format.query(),
+            RecapDownload::Attendance => "csv",
         };
-        let name = save_name(&occurrence, extension);
+        let mut name = save_name(&occurrence, extension);
+        if download == RecapDownload::Attendance {
+            name = format!("{} - {name}", tr("recap.attendance_report"));
+        }
+        // The file dialog can stay open while the tab moves on to another meeting.
+        let report = match self.recap.attendance.ready() {
+            Some(Attendance::Report(report)) if download == RecapDownload::Attendance => {
+                Some(report.clone())
+            }
+            _ => None,
+        };
+        let generation = self.recap.generation;
         let receiver = cx.prompt_for_new_path(&downloads::downloads_directory(), Some(&name));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(target))) = receiver.await {
-                this.update(cx, |this, cx| {
-                    this.save_to(download, occurrence, target, cx)
+                this.update(cx, |this, cx| match report {
+                    Some(report) => {
+                        let outcome = write_attendance(&occurrence, &report, target);
+                        if generation == this.recap.generation {
+                            this.recap
+                                .downloads
+                                .insert(download, finished_state(outcome));
+                            cx.notify();
+                        }
+                    }
+                    None => this.save_to(download, occurrence, target, cx),
                 })
                 .ok();
             }
@@ -906,6 +930,21 @@ impl ConversationView {
     }
 }
 
+fn write_attendance(
+    occurrence: &Occurrence,
+    report: &AttendanceReport,
+    target: PathBuf,
+) -> Result<PathBuf, String> {
+    let title = save_name(occurrence, "csv");
+    let title = title.trim_end_matches(".csv");
+    std::fs::write(&target, attendance_file(title, report))
+        .map(|()| {
+            downloads::mark_download(&target, None);
+            target
+        })
+        .map_err(|error| short_error(&error))
+}
+
 fn finished_state(outcome: Result<PathBuf, String>) -> DownloadState {
     match outcome {
         Ok(path) => DownloadState::Saved(path),
@@ -922,6 +961,10 @@ async fn save_download(
     events: &tokio::sync::mpsc::UnboundedSender<SaveEvent>,
 ) -> Result<PathBuf, String> {
     match download {
+        // Written from what the tab shows, without a request.
+        RecapDownload::Attendance => {
+            return Err(crate::i18n::tr("conversation.notice.not_connected"));
+        }
         RecapDownload::Transcript(format) => {
             let bytes = Recap::new(engine.remote().session())
                 .transcript_file(details, format)

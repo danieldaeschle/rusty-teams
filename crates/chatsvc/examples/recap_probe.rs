@@ -157,9 +157,9 @@ async fn main() {
     }
     let _ = std::fs::remove_dir_all(&directory);
 
-    match recap.attendance(&thread_id).await {
+    match recap.attendance(&thread_id, None).await {
         Ok(Attendance::TurnedOff) => println!("# attendance: turned off"),
-        Ok(Attendance::Report(records)) => println!("# attendance: {} records", records.len()),
+        Ok(Attendance::Report(report)) => println!("# attendance: {} records", report.people.len()),
         Err(error) => println!("# attendance: error {}", error_shape(&error)),
     }
 
