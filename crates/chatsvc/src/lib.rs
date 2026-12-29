@@ -12,6 +12,7 @@ pub mod channel_notifications;
 pub mod channel_visibility;
 pub mod chat_listing;
 pub mod chat_notifications;
+pub mod chat_requests;
 pub mod chat_settings;
 pub mod compose_copilot;
 pub mod conversations;
@@ -99,6 +100,7 @@ pub use channel_notifications::{ChannelNotificationLevel, ChannelNotifications, 
 pub use channel_visibility::{ChannelKind, ChannelMembership, ChannelTarget, ChannelVisibility};
 pub use chat_listing::{ChatListing, ConversationPage, MessagePage, aggregator_chat};
 pub use chat_notifications::{ChatNotificationMode, ChatNotificationWrite, DesktopNotifications};
+pub use chat_requests::{ChatRequests, is_chat_request};
 pub use chat_settings::{
     ActivityAlert, ChatAccountSettings, ChatSettingChange, ChatSettingsClient,
     ChatSettingsDocument, EnterKeyBehavior, MeetingChatNotifications, MessageDensity,

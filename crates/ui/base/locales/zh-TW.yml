@@ -2084,6 +2084,24 @@ translation:
   see_translation: 查看翻譯
   see_original: 查看原文
 conversation:
+  request:
+    title: "%{name} 想與您聊天"
+    external_title: "%{name} (外部) 想與您聊天"
+    group_title: "新的群組聊天要求: %{name}"
+    line: "新的聊天要求"
+    toast: "您有一則來自新連絡人的訊息"
+    warning: "來自陌生或意外人士的訊息可能是垃圾訊息或網路釣魚。切勿透過聊天分享帳戶資訊或核准登入要求。"
+    preview: "預覽訊息"
+    accept: "接受"
+    block: "封鎖"
+    leave: "離開"
+    accept_title: "要接受此聊天嗎?"
+    accept_text: "接受可能會危及貴組織的安全性。只有在確定這不是網路釣魚或垃圾訊息時才接受。"
+    accept_confirm: "接受並確認"
+    block_title: "要封鎖此人嗎?"
+    block_text: "遭封鎖的連絡人將無法撥話給您、傳送訊息給您或查看您的狀態。"
+    leave_title: "要離開此聊天嗎?"
+    leave_text: "您將不再收到此聊天的訊息。"
   tab:
     posts: 貼文
     shared: 共用
@@ -2593,6 +2611,8 @@ state:
     hide: "隱藏"
     undo: "復原"
     leave_chat: "離開聊天"
+    accept_chat: "接受聊天"
+    block_person: "封鎖連絡人"
     remove_from_chat: "從聊天中移除"
     add_people: "新增人員"
     remove_history: "移除聊天記錄"

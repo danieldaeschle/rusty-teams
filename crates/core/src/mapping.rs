@@ -131,6 +131,7 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         picture_url: chat.picture_url.clone(),
         picture_known: chat.picture_known,
         threaded: chat.threaded,
+        request: chat.request,
         read_from_server: true,
     }
 }

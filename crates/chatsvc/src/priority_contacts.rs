@@ -17,12 +17,12 @@ pub async fn list_priority_contacts(session: &Session) -> Result<Vec<String>> {
     let answer = session
         .request(Method::Get, &url, &spaces_scope(), None)
         .await?;
-    parse_priority_contacts(&answer.body)
+    parse_contact_list(&answer.body)
         .ok_or_else(|| Error::UnexpectedAnswer(format!("{url}: no list of priority contacts")))
 }
 
-/// Without any priority contact the answer has no `value`.
-fn parse_priority_contacts(body: &Value) -> Option<Vec<String>> {
+/// Without any contact the answer has no `value`. The list of blocked people has the same shape.
+pub(crate) fn parse_contact_list(body: &Value) -> Option<Vec<String>> {
     match &body.as_object()?.get("value") {
         None | Some(Value::Null) => Some(Vec::new()),
         Some(value) => Some(
@@ -44,11 +44,11 @@ mod tests {
     #[test]
     fn the_priority_contacts_are_a_list_of_mris() {
         assert_eq!(
-            parse_priority_contacts(&json!({"value": ["8:orgid:ann", "8:orgid:ben"]})),
+            parse_contact_list(&json!({"value": ["8:orgid:ann", "8:orgid:ben"]})),
             Some(vec!["8:orgid:ann".to_owned(), "8:orgid:ben".to_owned()])
         );
-        assert_eq!(parse_priority_contacts(&json!({})), Some(Vec::new()));
-        assert_eq!(parse_priority_contacts(&json!({"value": "x"})), None);
-        assert_eq!(parse_priority_contacts(&json!("sign in")), None);
+        assert_eq!(parse_contact_list(&json!({})), Some(Vec::new()));
+        assert_eq!(parse_contact_list(&json!({"value": "x"})), None);
+        assert_eq!(parse_contact_list(&json!("sign in")), None);
     }
 }

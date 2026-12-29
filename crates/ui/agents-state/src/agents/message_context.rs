@@ -229,6 +229,7 @@ mod tests {
             keeps_stored_time: false,
             picture_url: None,
             threaded: None,
+            request: None,
             picture_known: false,
             read_from_server: false,
         });

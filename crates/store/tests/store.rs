@@ -65,6 +65,7 @@ fn a_chat_picture_is_kept_until_a_source_that_knows_says_otherwise() {
     listed.picture_url = Some(picture.to_owned());
     listed.picture_known = true;
     listed.threaded = Some(true);
+    listed.request = Some(true);
     store.upsert_chats(&[listed]).unwrap();
     assert_eq!(
         store
@@ -94,6 +95,13 @@ fn a_chat_picture_is_kept_until_a_source_that_knows_says_otherwise() {
     store.upsert_chats(&[removed]).unwrap();
     let stored = store.chat("chat-picture").unwrap().unwrap();
     assert_eq!((stored.picture_url, stored.threaded), (None, Some(true)));
+    assert_eq!(stored.request, Some(true));
+
+    let mut accepted = chat("chat-picture", "Planning", Some(at(7)));
+    accepted.request = Some(false);
+    store.upsert_chats(&[accepted]).unwrap();
+    let stored = store.chat("chat-picture").unwrap().unwrap();
+    assert_eq!(stored.request, Some(false));
 }
 
 #[test]

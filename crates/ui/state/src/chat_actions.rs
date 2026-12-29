@@ -213,6 +213,57 @@ impl AppState {
         );
     }
 
+    pub fn is_chat_request(&self, chat_id: &str) -> bool {
+        let mut chats = self.sidebar.chats.iter();
+        chats.any(|chat| chat.id == chat_id && chat.request == Some(true))
+    }
+
+    /// `person_id` is the other person of a 1:1 chat, `None` in a group.
+    pub fn accept_chat(&mut self, chat_id: &str, person_id: Option<&str>, cx: &mut Context<Self>) {
+        let Some(chat) = self.chat_record(chat_id) else {
+            return;
+        };
+        let Some(engine_or_demo) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let mut accepted = chat.clone();
+        accepted.request = Some(false);
+        let _ = self.store.upsert_chats(std::slice::from_ref(&accepted));
+        self.reload_sidebar(cx);
+        let Some(engine) = engine_or_demo else {
+            return;
+        };
+        let (chat_id, person_id) = (chat_id.to_owned(), person_id.map(str::to_owned));
+        self.run_chat_action(
+            app_base::ui_locale::tr("state.label.accept_chat"),
+            async move { engine.accept_chat(&chat_id, person_id.as_deref()).await },
+            move |state, cx| state.restore_chat_locally(&chat, cx),
+            |_, _| {},
+            cx,
+        );
+    }
+
+    pub fn block_chat_person(&mut self, chat_id: &str, person_id: &str, cx: &mut Context<Self>) {
+        let Some(chat) = self.chat_record(chat_id) else {
+            return;
+        };
+        let Some(engine_or_demo) = self.chat_action_engine(cx) else {
+            return;
+        };
+        self.remove_chat_locally(chat_id, cx);
+        let Some(engine) = engine_or_demo else {
+            return;
+        };
+        let (chat_id, person_id) = (chat_id.to_owned(), person_id.to_owned());
+        self.run_chat_action(
+            app_base::ui_locale::tr("state.label.block_person"),
+            async move { engine.block_chat_person(&chat_id, &person_id).await },
+            move |state, cx| state.restore_chat_locally(&chat, cx),
+            |_, _| {},
+            cx,
+        );
+    }
+
     pub fn leave_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
         let Some(chat) = self.chat_record(chat_id) else {
             return;

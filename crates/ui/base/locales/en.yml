@@ -2084,6 +2084,24 @@ translation:
   see_translation: See translation
   see_original: See original
 conversation:
+  request:
+    title: "%{name} wants to chat with you"
+    external_title: "%{name} (External) wants to chat with you"
+    group_title: "New group chat request: %{name}"
+    line: "New chat request"
+    toast: "You have a message from a new contact"
+    warning: "Messages from unknown or unexpected people could be spam or phishing attempts. Never share your account information or authorize sign-in requests over chat."
+    preview: "Preview messages"
+    accept: "Accept"
+    block: "Block"
+    leave: "Leave"
+    accept_title: "Accept this chat?"
+    accept_text: "Accepting could put your org's security at risk. If you're sure this isn't phishing or spam, you can choose to accept."
+    accept_confirm: "Accept and confirm"
+    block_title: "Block this person?"
+    block_text: "Blocked contacts will be unable to call you, message you, or see your presence."
+    leave_title: "Leave this chat?"
+    leave_text: "You won't get messages from this chat anymore."
   tab:
     posts: Posts
     shared: Shared
@@ -2593,6 +2611,8 @@ state:
     hide: "Hide"
     undo: "Undo"
     leave_chat: "Leave chat"
+    accept_chat: "Accept chat"
+    block_person: "Block person"
     remove_from_chat: "Remove from chat"
     add_people: "Add people"
     remove_history: "Remove chat history"

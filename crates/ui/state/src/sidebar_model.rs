@@ -164,6 +164,9 @@ fn localized_preview(text: &str) -> String {
 }
 
 pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
+    if chat.request == Some(true) {
+        return Preview::Event(tr("conversation.request.line"));
+    }
     if chat.last_message_deleted {
         return Preview::Deleted;
     }

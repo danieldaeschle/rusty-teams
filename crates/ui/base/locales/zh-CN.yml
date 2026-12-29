@@ -2084,6 +2084,24 @@ translation:
   see_translation: 查看译文
   see_original: 查看原文
 conversation:
+  request:
+    title: "%{name} 想与你聊天"
+    external_title: "%{name} (外部) 想与你聊天"
+    group_title: "新的群聊请求: %{name}"
+    line: "新的聊天请求"
+    toast: "你收到一条来自新联系人的消息"
+    warning: "来自陌生或意外人员的消息可能是垃圾信息或网络钓鱼。切勿通过聊天分享帐户信息或批准登录请求。"
+    preview: "预览消息"
+    accept: "接受"
+    block: "阻止"
+    leave: "离开"
+    accept_title: "接受此聊天?"
+    accept_text: "接受可能会危及你组织的安全。请仅在确定这不是网络钓鱼或垃圾信息时接受。"
+    accept_confirm: "接受并确认"
+    block_title: "阻止此人?"
+    block_text: "被阻止的联系人将无法呼叫你、向你发送消息或查看你的状态。"
+    leave_title: "离开此聊天?"
+    leave_text: "你将不再收到此聊天的消息。"
   tab:
     posts: 帖子
     shared: 共享
@@ -2593,6 +2611,8 @@ state:
     hide: "隐藏"
     undo: "撤消"
     leave_chat: "离开聊天"
+    accept_chat: "接受聊天"
+    block_person: "阻止联系人"
     remove_from_chat: "从聊天中移除"
     add_people: "添加人员"
     remove_history: "移除聊天记录"

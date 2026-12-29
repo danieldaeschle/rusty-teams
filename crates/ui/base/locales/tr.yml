@@ -2084,6 +2084,24 @@ translation:
   see_translation: Çeviriyi gör
   see_original: Orijinali gör
 conversation:
+  request:
+    title: "%{name} sizinle sohbet etmek istiyor"
+    external_title: "%{name} (Harici) sizinle sohbet etmek istiyor"
+    group_title: "Yeni grup sohbeti isteği: %{name}"
+    line: "Yeni sohbet isteği"
+    toast: "Yeni bir kişiden mesajınız var"
+    warning: "Tanımadığınız veya beklemediğiniz kişilerden gelen mesajlar istenmeyen posta veya kimlik avı girişimi olabilir. Sohbette hesap bilgilerinizi asla paylaşmayın ve oturum açma isteklerini onaylamayın."
+    preview: "Mesajları önizle"
+    accept: "Kabul et"
+    block: "Engelle"
+    leave: "Ayrıl"
+    accept_title: "Bu sohbet kabul edilsin mi?"
+    accept_text: "Kabul etmek kuruluşunuzun güvenliğini riske atabilir. Yalnızca kimlik avı veya istenmeyen posta olmadığından eminseniz kabul edin."
+    accept_confirm: "Kabul et ve onayla"
+    block_title: "Bu kişi engellensin mi?"
+    block_text: "Engellenen kişiler sizi arayamaz, size mesaj gönderemez ve durumunuzu göremez."
+    leave_title: "Bu sohbetten ayrılmak istiyor musunuz?"
+    leave_text: "Bu sohbetten artık mesaj almayacaksınız."
   tab:
     posts: Gönderiler
     shared: Paylaşılanlar
@@ -2593,6 +2611,8 @@ state:
     hide: Gizle
     undo: Geri al
     leave_chat: Sohbetten ayrıl
+    accept_chat: "Sohbeti kabul et"
+    block_person: "Kişiyi engelle"
     remove_from_chat: Sohbetten çıkar
     add_people: Kişi ekle
     remove_history: Sohbet geçmişini kaldır

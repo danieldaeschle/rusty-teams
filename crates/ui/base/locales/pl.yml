@@ -2084,6 +2084,24 @@ translation:
   see_translation: Pokaż tłumaczenie
   see_original: Pokaż oryginał
 conversation:
+  request:
+    title: "%{name} chce z Tobą porozmawiać"
+    external_title: "%{name} (spoza organizacji) chce z Tobą porozmawiać"
+    group_title: "Nowa prośba o czat grupowy: %{name}"
+    line: "Nowa prośba o czat"
+    toast: "Masz wiadomość od nowego kontaktu"
+    warning: "Wiadomości od nieznanych lub nieoczekiwanych osób mogą być spamem lub próbą wyłudzenia danych. Nigdy nie podawaj na czacie informacji o koncie ani nie zatwierdzaj próśb o logowanie."
+    preview: "Podgląd wiadomości"
+    accept: "Zaakceptuj"
+    block: "Zablokuj"
+    leave: "Opuść"
+    accept_title: "Zaakceptować ten czat?"
+    accept_text: "Zaakceptowanie może zagrozić bezpieczeństwu Twojej organizacji. Zaakceptuj tylko wtedy, gdy masz pewność, że to nie phishing ani spam."
+    accept_confirm: "Zaakceptuj i potwierdź"
+    block_title: "Zablokować tę osobę?"
+    block_text: "Zablokowane kontakty nie mogą do Ciebie dzwonić, pisać ani widzieć Twojego statusu."
+    leave_title: "Opuścić ten czat?"
+    leave_text: "Nie będziesz już otrzymywać wiadomości z tego czatu."
   tab:
     posts: Wpisy
     shared: Udostępnione
@@ -2593,6 +2611,8 @@ state:
     hide: "Ukryj"
     undo: "Cofnij"
     leave_chat: "Opuść czat"
+    accept_chat: "Akceptowanie czatu"
+    block_person: "Blokowanie osoby"
     remove_from_chat: "Usuń z czatu"
     add_people: "Dodaj osoby"
     remove_history: "Usuń historię czatu"

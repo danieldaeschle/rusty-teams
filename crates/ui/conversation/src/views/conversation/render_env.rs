@@ -287,7 +287,9 @@ impl RenderEnv {
                 hovered,
             ),
         };
-        let actionable = is_real && !message.deleted;
+        let actionable = is_real
+            && !message.deleted
+            && !self.app.read(cx).is_chat_request(&message.conversation_id);
         let (menu, react, reaction_controls, add_reaction) = view
             .upgrade()
             .filter(|_| actionable)

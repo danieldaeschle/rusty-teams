@@ -16,8 +16,8 @@ use chatsvc::presence::{
     WorkLocationKind,
 };
 use chatsvc::{
-    Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result, ScheduledDrafts, TeamAdmin,
-    TeamPrivacy, ThreadMembers,
+    ChatRequests, Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result, ScheduledDrafts,
+    TeamAdmin, TeamPrivacy, ThreadMembers,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -399,6 +399,24 @@ async fn an_agent_is_removed_and_a_status_followed_as_teams_does() {
     let people = FollowedPeople::with_transport(&recorder, "emea");
     people.follow(PERSON, "tenant").await.unwrap();
     check("follow the status of somebody new", &recorder.write());
+}
+
+#[tokio::test]
+async fn a_chat_request_is_answered_as_teams_does() {
+    macro_rules! sent {
+        ($name:expr, |$requests:ident| $write:expr) => {{
+            let recorder = Recorder::answering(json!({}));
+            let $requests = ChatRequests::with_transports(&recorder, &recorder, "emea");
+            $write.await.unwrap();
+            check($name, &recorder.write());
+        }};
+    }
+    sent!("accept the chat of a person", |requests| requests
+        .accept_person(PERSON));
+    sent!("accept a group chat", |requests| requests
+        .accept_group(CHAT, PERSON));
+    sent!("block a person", |requests| requests.block(PERSON));
+    sent!("unblock a person", |requests| requests.unblock(PERSON));
 }
 
 #[tokio::test]

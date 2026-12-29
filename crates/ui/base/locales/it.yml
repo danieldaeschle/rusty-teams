@@ -2084,6 +2084,24 @@ translation:
   see_translation: Visualizza traduzione
   see_original: Visualizza originale
 conversation:
+  request:
+    title: "%{name} vuole chattare con te"
+    external_title: "%{name} (esterno) vuole chattare con te"
+    group_title: "Nuova richiesta di chat di gruppo: %{name}"
+    line: "Nuova richiesta di chat"
+    toast: "Hai un messaggio da un nuovo contatto"
+    warning: "I messaggi di persone sconosciute o inattese possono essere spam o tentativi di phishing. Non condividere mai i dati del tuo account e non autorizzare richieste di accesso in chat."
+    preview: "Anteprima messaggi"
+    accept: "Accetta"
+    block: "Blocca"
+    leave: "Abbandona"
+    accept_title: "Accettare questa chat?"
+    accept_text: "Accettare può mettere a rischio la sicurezza della tua organizzazione. Accetta solo se hai la certezza che non sia phishing o spam."
+    accept_confirm: "Accetta e conferma"
+    block_title: "Bloccare questa persona?"
+    block_text: "I contatti bloccati non possono chiamarti, scriverti o vedere la tua presenza."
+    leave_title: "Abbandonare questa chat?"
+    leave_text: "Non riceverai più messaggi da questa chat."
   tab:
     posts: Post
     shared: Condiviso
@@ -2593,6 +2611,8 @@ state:
     hide: Nascondi
     undo: Annulla
     leave_chat: Abbandona chat
+    accept_chat: "Accetta chat"
+    block_person: "Blocca persona"
     remove_from_chat: Rimuovi dalla chat
     add_people: Aggiungi persone
     remove_history: Rimuovi cronologia chat

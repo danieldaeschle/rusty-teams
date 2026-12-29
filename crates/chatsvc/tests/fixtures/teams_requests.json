@@ -225,6 +225,33 @@
       "path": "beta/chats/{conversation}/apps/entitlements/{app}",
       "body": null
     },
+    "accept the chat of a person": {
+      "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `acceptlist/manage`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/userSettings/acceptlist/manage",
+      "body": { "add": ["<string>"] }
+    },
+    "accept a group chat": {
+      "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `setMemberProperty_relationshipState`",
+      "method": "PUT",
+      "path": "v1/threads/{conversation}/members/{person}",
+      "body": { "relationshipState": "Accepted" }
+    },
+    "block a person": {
+      "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `blocklist/manage`; the report to Microsoft is left out",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/userSettings/blocklist/manage",
+      "body": { "add": ["<string>"] }
+    },
+    "unblock a person": {
+      "source": "web worker inner~4 `blocklist/manage`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/userSettings/blocklist/manage",
+      "body": { "remove": ["<string>"] }
+    },
     "follow the status of a contact": {
       "source": "web worker inner~4 `updateContact` (`beta/contactsv3/`), tried live 2026-12-27",
       "service": "middle tier",

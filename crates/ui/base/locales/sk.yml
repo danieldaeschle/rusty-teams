@@ -2084,6 +2084,24 @@ translation:
   see_translation: Zobraziť preklad
   see_original: Zobraziť originál
 conversation:
+  request:
+    title: "%{name} s vami chce četovať"
+    external_title: "%{name} (externé) s vami chce četovať"
+    group_title: "Nová žiadosť o skupinový čet: %{name}"
+    line: "Nová žiadosť o čet"
+    toast: "Máte správu od nového kontaktu"
+    warning: "Správy od neznámych alebo neočakávaných ľudí môžu byť spam alebo pokus o phishing. V čete nikdy nezdieľajte údaje o svojom konte ani neschvaľujte žiadosti o prihlásenie."
+    preview: "Zobraziť ukážku správ"
+    accept: "Prijať"
+    block: "Blokovať"
+    leave: "Opustiť"
+    accept_title: "Prijať tento čet?"
+    accept_text: "Prijatie môže ohroziť bezpečnosť vašej organizácie. Prijmite ho, len ak ste si istí, že nejde o phishing ani spam."
+    accept_confirm: "Prijať a potvrdiť"
+    block_title: "Blokovať túto osobu?"
+    block_text: "Blokované kontakty vám nemôžu volať, písať ani vidieť váš stav."
+    leave_title: "Opustiť tento čet?"
+    leave_text: "Z tohto četu už nebudete dostávať správy."
   tab:
     posts: Príspevky
     shared: Zdieľané
@@ -2593,6 +2611,8 @@ state:
     hide: "Skryť"
     undo: "Vrátiť späť"
     leave_chat: "Opustiť chat"
+    accept_chat: "Prijať čet"
+    block_person: "Blokovať osobu"
     remove_from_chat: "Odstrániť z chatu"
     add_people: "Pridať ľudí"
     remove_history: "Odstrániť históriu chatu"

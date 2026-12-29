@@ -62,6 +62,9 @@ pub struct ChatRecord {
     /// Whether a message can have a thread in this chat. `None`: the source does not say, and what
     /// is stored stays.
     pub threaded: Option<bool>,
+    /// Whether the chat waits for the account to accept or block it. `None`: the source does not say,
+    /// and what is stored stays.
+    pub request: Option<bool>,
     /// Not stored: `last_read_at` and `unread` are the server's read state, so they replace the
     /// stored ones; no `last_read_at` then means never read. Without it the later of the stored
     /// and the given read time counts.

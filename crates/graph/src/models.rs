@@ -217,6 +217,9 @@ pub struct Chat {
     /// Whether messages have threads here; only the chat service says so.
     #[serde(default)]
     pub threaded: Option<bool>,
+    /// Whether the chat waits for the account to accept or block it; only the chat service says so.
+    #[serde(default)]
+    pub request: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

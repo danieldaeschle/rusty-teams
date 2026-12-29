@@ -141,6 +141,7 @@ pub fn graph_chat(conversation: &Value, members: Vec<Value>, bots: Vec<Value>) -
         "pictureUrl": group_picture(kind, thread),
         "pictureKnown": true,
         "threaded": thread["chatModalityType"].as_str() == Some("Conversational"),
+        "request": chatsvc::is_chat_request(conversation),
     }))
     .ok()
 }

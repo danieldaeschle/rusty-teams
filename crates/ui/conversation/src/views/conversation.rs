@@ -56,6 +56,7 @@ mod header_fit;
 pub use header::BACK_TO_CHANNEL_TAG;
 #[cfg(any(test, feature = "test-support"))]
 pub use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
+mod chat_request;
 mod jump;
 mod notes_space;
 mod open;
@@ -462,6 +463,8 @@ pub struct ConversationView {
     rebuild_generation: u64,
     window_active: bool,
     covered: bool,
+    /// The chat request whose messages are shown before an answer.
+    previewed_request: Option<String>,
     /// The conversation opened without an engine, like the one reopened at start. Personal
     /// accounts never get an engine, so there it stays set and nothing waits for it.
     opened_offline: bool,
@@ -1255,6 +1258,7 @@ impl ConversationView {
             rebuild_generation: 0,
             window_active: window.is_window_active(),
             covered: false,
+            previewed_request: None,
             opened_offline: false,
             pane: ChannelPane::Posts,
             recap: recap::RecapState::default(),
@@ -2679,7 +2683,15 @@ impl Render for ConversationView {
         };
         self.watch_feed_scroll(cx);
         let feed_scrolled = top_new_post.is_some() && self.scroller.read(cx).is_scrolled_from_top();
-        let alternate = if drafting && self.current.is_none() && self.rows.borrow().is_empty() {
+        let request = self.chat_request(cx);
+        let request_page = request
+            .as_ref()
+            .filter(|request| self.shows_request_page(request))
+            .map(|request| self.render_request_page(request, cx));
+        let hides_request = request_page.is_some();
+        let alternate = if request_page.is_some() {
+            request_page
+        } else if drafting && self.current.is_none() && self.rows.borrow().is_empty() {
             let draft = self.draft.read(cx);
             let group_name = draft.group_name(cx);
             Some(draft.render_empty(&self.app.read(cx).directory, &group_name))
@@ -2773,11 +2785,15 @@ impl Render for ConversationView {
             .children(bottom_new_post.map(|post| runway(post, comfy)))
             .when(
                 !in_feed && !recap_active && !self.shared_active(),
-                |column| match &forward_selection {
-                    Some(snapshot) => {
+                |column| match (&request, &forward_selection) {
+                    _ if hides_request => column,
+                    (Some(request), _) => {
+                        column.child(runway(self.render_request_bar(request, cx), comfy))
+                    }
+                    (None, Some(snapshot)) => {
                         column.child(runway(self.render_forward_footer(snapshot, cx), comfy))
                     }
-                    None => column.child(runway(
+                    (None, None) => column.child(runway(
                         v_flex()
                             .w_full()
                             // The channel beside it shows them, and the pane has no say over them.
@@ -4011,6 +4027,61 @@ mod tests {
             cx.opened_url().as_deref(),
             Some("https://contoso.sharepoint.com/sites/demo/beach.jpg"),
             "without a connection it goes to the browser"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_request_is_a_page_until_it_is_accepted(cx: &mut TestAppContext) {
+        const CHAT: &str = "demo-chat-mara";
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mut chat = store.chat(CHAT).unwrap().unwrap();
+        chat.request = Some(true);
+        store.upsert_chats(&[chat]).unwrap();
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (handle, app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store.clone(), mode);
+                crate::demo::seed_directory(&mut state);
+                state.selection = Some(Selection::Chat(CHAT.into()));
+                state
+            });
+            let shared = app.clone();
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(shared, window, cx))
+                })
+                .unwrap();
+            (handle, app, view)
+        });
+        let draw = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        };
+        draw(cx);
+        let request = view
+            .read_with(cx, |view, cx| view.chat_request(cx))
+            .unwrap();
+        assert!(view.read_with(cx, |view, _| view.shows_request_page(&request)));
+        view.update(cx, |view, cx| {
+            view.mark_read(crate::read_state::ReadTrigger::Open, cx)
+        });
+        assert!(store.chat(CHAT).unwrap().unwrap().request == Some(true));
+
+        view.update(cx, |view, _| view.previewed_request = Some(CHAT.into()));
+        draw(cx);
+        assert!(!view.read_with(cx, |view, _| view.shows_request_page(&request)));
+
+        app.update(cx, |state, cx| state.accept_chat(CHAT, Some("mara"), cx));
+        draw(cx);
+        assert!(
+            view.read_with(cx, |view, cx| view.chat_request(cx))
+                .is_none()
         );
     }
 

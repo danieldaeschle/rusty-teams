@@ -2084,6 +2084,24 @@ translation:
   see_translation: Voir la traduction
   see_original: Voir l'original
 conversation:
+  request:
+    title: "%{name} souhaite discuter avec vous"
+    external_title: "%{name} (externe) souhaite discuter avec vous"
+    group_title: "Nouvelle demande de conversation de groupe : %{name}"
+    line: "Nouvelle demande de conversation"
+    toast: "Vous avez un message d’un nouveau contact"
+    warning: "Les messages de personnes inconnues ou inattendues peuvent être du spam ou des tentatives d’hameçonnage. Ne partagez jamais les informations de votre compte et n’autorisez pas de demandes de connexion par conversation."
+    preview: "Aperçu des messages"
+    accept: "Accepter"
+    block: "Bloquer"
+    leave: "Quitter"
+    accept_title: "Accepter cette conversation ?"
+    accept_text: "Accepter peut mettre en danger la sécurité de votre organisation. Acceptez seulement si vous êtes sûr qu’il ne s’agit ni d’hameçonnage ni de spam."
+    accept_confirm: "Accepter et confirmer"
+    block_title: "Bloquer cette personne ?"
+    block_text: "Les contacts bloqués ne peuvent pas vous appeler, vous écrire ni voir votre présence."
+    leave_title: "Quitter cette conversation ?"
+    leave_text: "Vous ne recevrez plus de messages de cette conversation."
   tab:
     posts: Publications
     shared: Fichiers
@@ -2593,6 +2611,8 @@ state:
     hide: "Masquer"
     undo: "Annuler"
     leave_chat: "Quitter la conversation"
+    accept_chat: "Accepter la conversation"
+    block_person: "Bloquer la personne"
     remove_from_chat: "Retirer de la conversation"
     add_people: "Ajouter des personnes"
     remove_history: "Supprimer l'historique de la conversation"

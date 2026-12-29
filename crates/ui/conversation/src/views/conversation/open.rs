@@ -1878,6 +1878,10 @@ impl ConversationView {
         if self.draft_active || self.pinned_thread.is_some() {
             return;
         }
+        // Somebody new learns nothing before the account accepts the chat.
+        if self.chat_request(cx).is_some() {
+            return;
+        }
         let state = self.app.read(cx);
         let Some(selection) = self.current.as_ref().map(|c| c.selection.clone()) else {
             return;

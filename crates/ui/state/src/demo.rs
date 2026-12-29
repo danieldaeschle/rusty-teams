@@ -36,6 +36,8 @@ pub const DEMO_HOME_ORG: &str = "00000000-0000-4000-8000-00000000c050";
 pub const DEMO_FABRIKAM_ORG: &str = "00000000-0000-4000-8000-00000000fab1";
 pub const DEMO_NORTHWIND_ORG: &str = "00000000-0000-4000-8000-0000000000aa";
 pub const DEMO_USER_NAME: &str = "Dana Demo";
+/// The id of the demo chat that is shown as a request of somebody new.
+const CHAT_REQUEST_VARIABLE: &str = "TEAMS_DEMO_CHAT_REQUEST";
 const DEMO_USER_EMAIL: &str = "dana.demo@example.com";
 const DEMO_TIME_ZONE: &str = "W. Europe Standard Time";
 pub const PHOTO_SIZE: usize = 48;
@@ -1220,6 +1222,7 @@ pub fn activity_snapshot() -> ActivitySnapshot {
 }
 
 fn seed_chats(store: &Store) {
+    let chat_request = std::env::var(CHAT_REQUEST_VARIABLE).ok();
     let chats: Vec<ChatRecord> = demo_chats()
         .into_iter()
         .map(|demo| ChatRecord {
@@ -1257,6 +1260,7 @@ fn seed_chats(store: &Store) {
             last_message_sender_name: demo.preview.map(|(_, name, _)| name.to_owned()),
             last_message_deleted: demo.deleted,
             threaded: Some(demo.id == UNREAD_CHAT),
+            request: Some(chat_request.as_deref() == Some(demo.id)),
             picture_url: (demo.id == RELEASE_CHAT).then(|| RELEASE_PICTURE_URL.to_owned()),
             picture_known: true,
             ..Default::default()

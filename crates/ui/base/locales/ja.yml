@@ -1821,6 +1821,24 @@ translation:
   see_translation: 翻訳を表示
   see_original: 原文を表示
 conversation:
+  request:
+    title: "%{name} さんがチャットを希望しています"
+    external_title: "%{name} さん (外部) がチャットを希望しています"
+    group_title: "新しいグループ チャットのリクエスト: %{name}"
+    line: "新しいチャットのリクエスト"
+    toast: "新しい連絡先からメッセージが届いています"
+    warning: "知らない人や心当たりのない人からのメッセージは、スパムやフィッシングの可能性があります。チャットでアカウント情報を共有したり、サインイン要求を承認したりしないでください。"
+    preview: "メッセージをプレビュー"
+    accept: "承諾"
+    block: "ブロック"
+    leave: "退出"
+    accept_title: "このチャットを承諾しますか?"
+    accept_text: "承諾すると組織のセキュリティが危険にさらされる可能性があります。フィッシングやスパムではないと確信できる場合のみ承諾してください。"
+    accept_confirm: "承諾して確認"
+    block_title: "このユーザーをブロックしますか?"
+    block_text: "ブロックした連絡先は、あなたへの通話やメッセージの送信、在席状況の確認ができなくなります。"
+    leave_title: "このチャットから退出しますか?"
+    leave_text: "このチャットのメッセージは届かなくなります。"
   tab:
     posts: 投稿
     shared: 共有
@@ -2253,6 +2271,8 @@ state:
     hide: "非表示"
     undo: "元に戻す"
     leave_chat: "チャットから退出"
+    accept_chat: "チャットの承諾"
+    block_person: "ユーザーのブロック"
     remove_from_chat: "チャットから削除"
     add_people: "ユーザーを追加"
     remove_history: "チャット履歴を削除"
