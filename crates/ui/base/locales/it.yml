@@ -3172,6 +3172,19 @@ message_menu:
   unpin: Non fissare più
   unsave: Rimuovi dai salvati
 message_row:
+  policy:
+    blocked: "Questo messaggio è stato bloccato a causa dei criteri dell'organizzazione."
+    file_type: "Questo messaggio è stato bloccato perché contiene un tipo di file non consentito."
+    harmful_content: "Questo messaggio è stato bloccato a causa di contenuto potenzialmente dannoso."
+    harmful_link: "Questo messaggio contiene un collegamento che potrebbe essere dannoso."
+    learn_more: "Scopri di più"
+    own_blocked: "Questo messaggio è stato bloccato."
+    own_blocked_reported: "Bloccato. L'hai segnalato al tuo amministratore."
+    own_flagged: "Questo messaggio è stato contrassegnato."
+    own_flagged_reported: "Contrassegnato. L'hai segnalato al tuo amministratore."
+    phishing: "Questo messaggio potrebbe essere un tentativo di phishing."
+    phishing_help: "Informazioni sulla protezione dal phishing"
+    what_is_this: "Che cos'è?"
   reminder_due: "Promemoria: %{time}"
   edited: Modificato
   citation_open: "Apri collegamento"

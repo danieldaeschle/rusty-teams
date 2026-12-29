@@ -1911,6 +1911,8 @@ impl ConversationView {
             .ok()
             .and_then(|mut found| found.remove(message_id));
         if let Some(record) = record {
+            let me = self.row_context(cx).my_user_id;
+            let record = teams_core::without_blocked_content(&record, me.as_deref());
             let (text, html) = message_copy(&record);
             app_base::rich_clipboard::write(text, html, cx);
         }
@@ -2158,6 +2160,7 @@ impl ConversationView {
             .flatten();
         let (delegate, manage_agents) = self.delegate_entries(key, cx);
         let post_followed = self.post_follow(key, cx);
+        let readable = !message.hides_content();
         MessageMenu {
             app: self.app.clone(),
             key: key.to_owned(),
@@ -2168,14 +2171,15 @@ impl ConversationView {
             open_thread: starts_thread.then(|| {
                 action(|this, key, window, cx| this.open_thread(key.to_owned(), window, cx))
             }),
-            forward: Some(action(|this, key, _, cx| this.forward_message(key, cx))),
-            forward_multiple: in_chat
+            forward: readable.then(|| action(|this, key, _, cx| this.forward_message(key, cx))),
+            forward_multiple: (in_chat && readable)
                 .then(|| action(|this, key, _, cx| this.start_forward_selection(key, cx))),
             copy_link: Some(action(|this, key, _, cx| this.copy_link(key, cx))),
             copy: action(|this, key, _, cx| this.copy_text(key, cx)),
-            translate: Some(action(|this, key, _, cx| this.translate_message(key, cx))),
+            translate: readable.then(|| action(|this, key, _, cx| this.translate_message(key, cx))),
             translate_label,
-            share_to_outlook: Some(action(|this, key, _, cx| this.share_to_outlook(key, cx))),
+            share_to_outlook: readable
+                .then(|| action(|this, key, _, cx| this.share_to_outlook(key, cx))),
             save: Some(action(|this, key, _, cx| this.toggle_saved(key, cx))),
             saved,
             // A message still sending has no server id yet, so Teams cannot keep a reminder.

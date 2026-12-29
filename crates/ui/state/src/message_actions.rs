@@ -399,9 +399,11 @@ impl AppState {
             self.raise_notice(app_base::ui_locale::tr("state.read_only.forward"), None, cx);
             return;
         }
+        let me = self.directory.me.as_ref().map(|me| me.user_id.as_str());
         let mut records: Vec<MessageRecord> = message_ids
             .iter()
             .filter_map(|message_id| self.message_record(conversation_id, message_id))
+            .filter(|record| !teams_core::hides_content(record, me))
             .collect();
         if records.is_empty() {
             return;

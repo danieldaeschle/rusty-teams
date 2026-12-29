@@ -17,9 +17,9 @@ use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
     BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, CallEvent, CallPhase, CallType,
     CardActionOutcome, ChatApp, Citation, FolderSort, Gif, Language, LanguageSettings, LinkPreview,
-    MentionCandidate, NOTES_CHAT_ID, PersonCandidate, PersonSource, PinnedMessage, SavedMessage,
-    SuggestedReply, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
-    TranslationStatus,
+    MentionCandidate, NOTES_CHAT_ID, POLICY_MARK_TYPE, PersonCandidate, PersonSource,
+    PinnedMessage, PolicyMark, PolicyRule, SavedMessage, SuggestedReply, TaskDialog,
+    TaskDialogKind, Translation, TranslationBehavior, TranslationStatus,
 };
 
 use crate::app_state::{AppState, Selection};
@@ -2056,6 +2056,9 @@ fn bot_messages() -> Vec<MessageRecord> {
         &full_width_card(),
     ));
     messages.push(bot_answer());
+    if std::env::var_os("TEAMS_DEMO_POLICY_MARKS").is_some() {
+        messages.extend(marked_messages());
+    }
     messages
 }
 
@@ -2132,6 +2135,50 @@ fn connector_card() -> serde_json::Value {
             "targets": [{"os": "default", "uri": "https://example.com/ci/128"}]
         }]
     })
+}
+
+/// Messages that a rule of the organization blocked or warns about, for a look at them.
+fn marked_messages() -> Vec<MessageRecord> {
+    let all = [
+        (PolicyRule::Organization, true),
+        (PolicyRule::FileType, true),
+        (PolicyRule::HarmfulLink, false),
+        (PolicyRule::Phishing, false),
+    ];
+    let senders = [(PRIYA_ID, "Priya Nair"), (DEMO_USER_ID, DEMO_USER_NAME)];
+    let mut minute = 30;
+    let mut messages = Vec::new();
+    for sender in senders {
+        for (rule, blocked) in all {
+            let mark = PolicyMark {
+                rule,
+                blocked,
+                reported: false,
+            };
+            let attachments = serde_json::json!([{
+                "content_type": POLICY_MARK_TYPE,
+                "name": null,
+                "url": null,
+                "text": null,
+                "content": serde_json::to_string(&mark).unwrap(),
+            }]);
+            messages.push(with_attachments(
+                message(
+                    BOT_CHAT,
+                    &format!("marked-{minute}"),
+                    None,
+                    sender,
+                    at(0, 16, minute),
+                    "<p>Please look at the list before Friday.</p>",
+                    "[]",
+                    false,
+                ),
+                &attachments.to_string(),
+            ));
+            minute += 1;
+        }
+    }
+    messages
 }
 
 /// An answer with the label, the sensitivity and the sources that Teams shows for AI.

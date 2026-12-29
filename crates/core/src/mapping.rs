@@ -15,6 +15,7 @@ use crate::call_event::CallEvent;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
 use crate::links::EMPTY_LINKS;
 use crate::markdown::plain_text_to_html;
+use crate::policy_mark::POLICY_MARK_TYPE;
 use crate::preview::OwnedPreview;
 use crate::roster_event::RosterEvent;
 use crate::stored::{AttachmentInfo, MentionInfo, QuoteInfo, ReactionInfo};
@@ -330,6 +331,7 @@ pub(crate) fn attachment_info(attachment: &Attachment) -> AttachmentInfo {
                             | FORWARDED_CONTENT_TYPE
                             | ANNOUNCEMENT_BANNER_TYPE
                             | BOT_NOTES_TYPE
+                            | POLICY_MARK_TYPE
                     )
                 )
         }),

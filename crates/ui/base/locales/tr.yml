@@ -3172,6 +3172,19 @@ message_menu:
   unpin: Sabitlemeyi kaldır
   unsave: "Bu mesajı kaydetme"
 message_row:
+  policy:
+    blocked: "Bu ileti, kuruluş ilkesi nedeniyle engellendi."
+    file_type: "Bu ileti izin verilmiyor bir dosya türü içerdiğinden engellendi."
+    harmful_content: "Bu ileti, zararlı olabilecek içerik nedeniyle engellendi."
+    harmful_link: "Bu ileti zararlı olabilecek bir bağlantı içeriyor."
+    learn_more: "Daha fazla bilgi edinin"
+    own_blocked: "Bu ileti engellendi."
+    own_blocked_reported: "Engellendi. Bunu yöneticinize raporladınız."
+    own_flagged: "Bu iletiye bayrak eklendi."
+    own_flagged_reported: "Bayrak eklendi. Bunu yöneticinize bildirdiniz."
+    phishing: "Bu ileti kimlik avı girişimi olabilir."
+    phishing_help: "Kimlik avı koruması hakkında bilgi edinin"
+    what_is_this: "Bu nedir?"
   reminder_due: "Anımsatıcı: %{time}"
   edited: Düzenlendi
   citation_open: "Bağlantıyı aç"
