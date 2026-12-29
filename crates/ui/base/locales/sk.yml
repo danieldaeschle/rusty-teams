@@ -3173,6 +3173,8 @@ message_menu:
 message_row:
   reminder_due: "Pripomienka: %{time}"
   edited: "Upravené"
+  citation_open: "Otvoriť prepojenie"
+  only_you: "Túto správu vidíte iba vy"
   forwarded: "Preposlané"
   new: "Nové"
   scheduled_change_failed: "Naplánovanú správu sa nepodarilo zmeniť."

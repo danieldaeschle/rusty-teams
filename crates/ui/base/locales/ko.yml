@@ -3173,6 +3173,8 @@ message_menu:
 message_row:
   reminder_due: "미리 알림: %{time}"
   edited: "편집됨"
+  citation_open: "링크 열기"
+  only_you: "사용자만 이 메시지를 볼 수 있습니다"
   forwarded: "전달됨"
   new: "신규"
   scheduled_change_failed: "예약된 메시지를 변경하지 못했습니다."

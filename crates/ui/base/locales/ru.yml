@@ -3173,6 +3173,8 @@ message_menu:
 message_row:
   reminder_due: "Напоминание: %{time}"
   edited: "Изменено"
+  citation_open: "Открыть ссылку"
+  only_you: "Это сообщение доступно только вам"
   forwarded: "Переслано"
   new: "Новое"
   scheduled_change_failed: "Не удалось изменить отложенное сообщение."

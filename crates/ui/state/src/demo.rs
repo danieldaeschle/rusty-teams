@@ -15,10 +15,10 @@ use teams_core::substrate_search::{
 };
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
-    CallEvent, CallPhase, CallType, CardActionOutcome, ChatApp, FolderSort, Gif, Language,
-    LanguageSettings, LinkPreview, MentionCandidate, NOTES_CHAT_ID, PersonCandidate, PersonSource,
-    PinnedMessage, SavedMessage, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
-    TranslationStatus,
+    BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, CallEvent, CallPhase, CallType,
+    CardActionOutcome, ChatApp, Citation, FolderSort, Gif, Language, LanguageSettings, LinkPreview,
+    MentionCandidate, NOTES_CHAT_ID, PersonCandidate, PersonSource, PinnedMessage, SavedMessage,
+    TaskDialog, TaskDialogKind, Translation, TranslationBehavior, TranslationStatus,
 };
 
 use crate::app_state::{AppState, Selection};
@@ -2054,6 +2054,7 @@ fn bot_messages() -> Vec<MessageRecord> {
         at(0, 16, 7),
         &full_width_card(),
     ));
+    messages.push(bot_answer());
     messages
 }
 
@@ -2130,6 +2131,66 @@ fn connector_card() -> serde_json::Value {
             "targets": [{"os": "default", "uri": "https://example.com/ci/128"}]
         }]
     })
+}
+
+/// An answer with the label, the sensitivity and the sources that Teams shows for AI.
+fn bot_answer() -> MessageRecord {
+    const ID: &str = "answer";
+    let source = |number: u32| {
+        format!("<a href=\"{CITATION_LINK_PREFIX}{BOT_CHAT}|{ID}|{number}\">[{number}]</a>")
+    };
+    let notes = BotNotes {
+        ai: true,
+        only_me: true,
+        sensitivity: Some(BotSensitivity {
+            title: "Confidential".to_owned(),
+            description: Some("Only for people at Contoso".to_owned()),
+        }),
+        citations: vec![
+            Citation {
+                number: 1,
+                title: "Release handbook".to_owned(),
+                excerpt: Some(
+                    "The code freeze starts two weeks before a release. Only fixes for blockers go in after that."
+                        .to_owned(),
+                ),
+                link: Some("https://contoso.sharepoint.com/release-handbook".to_owned()),
+            },
+            Citation {
+                number: 2,
+                title: "Notes of the release meeting".to_owned(),
+                excerpt: None,
+                link: None,
+            },
+        ],
+    };
+    let attachments = serde_json::json!([{
+        "content_type": BOT_NOTES_TYPE,
+        "name": null,
+        "url": null,
+        "text": null,
+        "content": serde_json::to_string(&notes).unwrap(),
+    }]);
+    let mut record = with_attachments(
+        message(
+            BOT_CHAT,
+            ID,
+            None,
+            ("", BOT_NAME),
+            at(0, 16, 20),
+            &format!(
+                "<p>The code freeze starts two weeks before the release {}. The next one is on Thursday {}.</p>",
+                source(1),
+                source(2)
+            ),
+            "[]",
+            false,
+        ),
+        &attachments.to_string(),
+    );
+    record.sender_id = None;
+    record.sender_application_id = Some(BOT_ID.to_owned());
+    record
 }
 
 fn bot_card_message(id: &str, time: DateTime<Utc>, card: &serde_json::Value) -> MessageRecord {

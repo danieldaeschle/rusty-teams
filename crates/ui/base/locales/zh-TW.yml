@@ -3173,6 +3173,8 @@ message_menu:
 message_row:
   reminder_due: "提醒: %{time}"
   edited: "已編輯"
+  citation_open: "開啟連結"
+  only_you: "只有您可以查看此訊息"
   forwarded: "已轉寄"
   new: "新訊息"
   scheduled_change_failed: "無法變更排程訊息。"

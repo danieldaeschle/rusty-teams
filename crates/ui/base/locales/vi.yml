@@ -3173,6 +3173,8 @@ message_menu:
 message_row:
   reminder_due: "Lời nhắc: %{time}"
   edited: "Đã chỉnh sửa"
+  citation_open: "Mở liên kết"
+  only_you: "Chỉ bạn mới có thể thấy tin nhắn này"
   forwarded: "Đã chuyển tiếp"
   new: "Mới"
   scheduled_change_failed: "Không thay đổi được tin nhắn đã lên lịch."

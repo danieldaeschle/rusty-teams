@@ -10,6 +10,7 @@ use store::{
 
 use crate::adaptive_card::card_content_text;
 use crate::announcement::ANNOUNCEMENT_BANNER_TYPE;
+use crate::bot_notes::BOT_NOTES_TYPE;
 use crate::call_event::CallEvent;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
 use crate::links::EMPTY_LINKS;
@@ -324,7 +325,12 @@ pub(crate) fn attachment_info(attachment: &Attachment) -> AttachmentInfo {
             is_card
                 || matches!(
                     attachment.content_type.as_deref(),
-                    Some("messageReference" | FORWARDED_CONTENT_TYPE | ANNOUNCEMENT_BANNER_TYPE)
+                    Some(
+                        "messageReference"
+                            | FORWARDED_CONTENT_TYPE
+                            | ANNOUNCEMENT_BANNER_TYPE
+                            | BOT_NOTES_TYPE
+                    )
                 )
         }),
         unavailable: false,

@@ -6,6 +6,7 @@ mod announcement;
 mod announcement_post;
 mod app_bar_sync;
 mod avatars;
+mod bot_notes;
 mod bot_partners;
 mod call_event;
 mod card_actions;
@@ -113,6 +114,9 @@ pub use app_bar_sync::{META_RAIL_ORDER, merge_rail_order};
 pub use avatars::{
     Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, avatar_cutoff, chat_picture_key,
     prepare_group_picture, team_avatar_key,
+};
+pub use bot_notes::{
+    BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, Citation, citation_of_link,
 };
 pub use call_event::{
     CallEvent, CallPhase, CallType, Recording, call_event, format_duration, parse_duration_seconds,

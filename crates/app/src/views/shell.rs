@@ -19,6 +19,7 @@ use super::call_controls::ring_chat;
 use super::call_pop_out::on_share_view_keys;
 use super::calls_page::CallsPage;
 use super::chat_pop_out;
+use super::citation_card::{CitationCard, CitationClosed};
 use super::cold_start_email::ColdStartEmailPrompt;
 use super::connection_banner::{render_connection_banner, render_pending_call_banner};
 use super::conversation::{ConversationView, any_unsent_message, hosted_conversation};
@@ -137,7 +138,10 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
         },
     });
     cx.set_global(RenderHooks {
-        open_profile_link: super::profile_card::open_profile_link,
+        open_profile_link: |url, position, cx| {
+            super::profile_card::open_profile_link(url, position, cx)
+                || super::citation_card::open_citation_link(url, position, cx)
+        },
         jump_to_quoted,
         inline_image,
         open_link,
@@ -351,6 +355,7 @@ pub struct AppShell {
     agent_dialog: Option<Entity<StartDialog>>,
     settings_dialog: Option<Entity<SettingsDialog>>,
     profile_card: Option<Entity<ProfileCard>>,
+    citation_card: Option<Entity<CitationCard>>,
     focus_handle: FocusHandle,
     open_target: Option<OpenTarget>,
     message_to_open: Option<(Selection, String)>,
@@ -413,6 +418,7 @@ fn shell_event(event: &AppEvent) -> bool {
             | AppEvent::Calendar(_)
             | AppEvent::Settings(_)
             | AppEvent::Profile
+            | AppEvent::Citation
             | AppEvent::Ring
             | AppEvent::MissedCall(_)
             | AppEvent::MeetingReminder
@@ -704,6 +710,9 @@ impl AppShell {
                 if matches!(event, AppEvent::Profile) {
                     this.open_profile_card(window, cx);
                 }
+                if matches!(event, AppEvent::Citation) {
+                    this.open_citation_card(window, cx);
+                }
                 if shell_event(event) {
                     cx.notify();
                 }
@@ -816,6 +825,7 @@ impl AppShell {
             agent_dialog: None,
             settings_dialog: None,
             profile_card: None,
+            citation_card: None,
             focus_handle,
             open_target,
             message_to_open: None,
@@ -1771,6 +1781,24 @@ impl AppShell {
         cx.notify();
     }
 
+    fn open_citation_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let request = self
+            .state
+            .update(cx, |state, _| state.citation_request.take());
+        let Some((citation, anchor)) = request else {
+            return;
+        };
+        let card = cx.new(|cx| CitationCard::new(citation, anchor, window, cx));
+        cx.subscribe_in(&card, window, |this, _, _: &CitationClosed, window, cx| {
+            this.citation_card = None;
+            this.restore_focus(window, cx);
+            cx.notify();
+        })
+        .detach();
+        self.citation_card = Some(card);
+        cx.notify();
+    }
+
     fn open_lightbox(
         &mut self,
         target: WindowId,
@@ -1875,6 +1903,7 @@ impl AppShell {
             || self.lightbox.is_some()
             || self.switcher.is_some()
             || self.profile_card.is_some()
+            || self.citation_card.is_some()
             || self.calendar_event_peek.is_some()
             || self.shows_cloud_picker(cx)
             || window.has_active_dialog(cx)
@@ -2626,6 +2655,7 @@ impl Render for AppShell {
             .children(self.agent_dialog.clone())
             .children(self.settings_dialog.clone())
             .children(self.profile_card.clone())
+            .children(self.citation_card.clone())
             .child(self.in_app_notifications.clone())
             .child(crate::frame_log::probe("last"))
     }

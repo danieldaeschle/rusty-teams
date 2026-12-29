@@ -72,6 +72,7 @@ pub const BUBBLE_TAGS: [&str; 12] = [
     "message-bubble/10",
     "message-bubble/11",
 ];
+pub const BOT_NOTES_TAG: &str = "message-bot-notes";
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
 pub const SUBJECT_TAG: &str = "message-subject";
 /// Teams draws the title of a post in a bubble larger than its text.
@@ -508,6 +509,11 @@ fn bubble(
     let saved = extras.saved;
     let reminder = extras.reminder.as_ref();
     let mut content = v_flex().gap(px(6.));
+    content = content.children(
+        row.bot_notes
+            .as_ref()
+            .and_then(|notes| bot_notes_line(&row.key, notes)),
+    );
     content = content.children(importance_header(row.importance, extras.compact));
     content = content.children(
         row.banner
@@ -711,6 +717,49 @@ fn agent_chip(run: Option<AgentRun>) -> Option<Div> {
             .py(px(2.))
             .child(run_chip(&run, theme::row_hover()))
     })
+}
+
+/// Above the text: only you see it, AI wrote it, how sensitive it is.
+pub(super) fn bot_notes_line(key: &str, notes: &teams_core::BotNotes) -> Option<Div> {
+    if !notes.ai && !notes.only_me && notes.sensitivity.is_none() {
+        return None;
+    }
+    let label = |name: &str, text: String, hint: Option<String>| {
+        div()
+            .id(ElementId::Name(format!("{key}-{name}").into()))
+            .px(px(6.))
+            .rounded(px(4.))
+            .bg(theme::row_hover())
+            .child(text)
+            .when_some(hint, |label, hint| {
+                label.tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                })
+            })
+    };
+    Some(
+        h_flex()
+            .debug_selector(|| BOT_NOTES_TAG.into())
+            .flex_wrap()
+            .gap(px(6.))
+            .text_size(theme::text_caption())
+            .text_color(theme::text_muted())
+            .when(notes.only_me, |line| line.child(tr("message_row.only_you")))
+            .when(notes.ai, |line| {
+                line.child(label(
+                    "ai",
+                    tr("composer.rewrite.ai_generated"),
+                    Some(tr("composer.rewrite.disclaimer")),
+                ))
+            })
+            .children(notes.sensitivity.as_ref().map(|sensitivity| {
+                label(
+                    "sensitivity",
+                    sensitivity.title.clone(),
+                    sensitivity.description.clone(),
+                )
+            })),
+    )
 }
 
 /// Teams: bold "Important!" / "Urgent!" in capitals above the message text.
@@ -1472,6 +1521,7 @@ mod density_tests {
             receipt: Receipt::Hidden,
             receipt_label: None,
             forwarded: false,
+            bot_notes: None,
             translation: None,
             call: None,
         };

@@ -3173,6 +3173,8 @@ message_menu:
 message_row:
   reminder_due: "提醒: %{time}"
   edited: "已编辑"
+  citation_open: "打开链接"
+  only_you: "只有你可以看到此消息"
   forwarded: "已转发"
   new: "新建"
   scheduled_change_failed: "无法更改定时消息。"

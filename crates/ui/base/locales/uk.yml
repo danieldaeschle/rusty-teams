@@ -3173,6 +3173,8 @@ message_menu:
 message_row:
   reminder_due: "Нагадування: %{time}"
   edited: "Змінено"
+  citation_open: "Відкрити посилання"
+  only_you: "Це повідомлення бачите лише ви"
   forwarded: "Переслано"
   new: "Нове"
   scheduled_change_failed: "Не вдалося змінити заплановане повідомлення."

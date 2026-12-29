@@ -2801,6 +2801,8 @@ message_menu:
   unsave: "このメッセージの保存を取り消す"
 message_row:
   edited: "編集済み"
+  citation_open: "リンクを開く"
+  only_you: "このメッセージはあなただけに表示されます"
   forwarded: "転送済み"
   new: "新規"
   scheduled_change_failed: "スケジュール済みメッセージを変更できませんでした。"

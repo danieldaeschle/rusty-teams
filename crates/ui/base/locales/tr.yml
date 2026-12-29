@@ -3173,6 +3173,8 @@ message_menu:
 message_row:
   reminder_due: "Anımsatıcı: %{time}"
   edited: Düzenlendi
+  citation_open: "Bağlantıyı aç"
+  only_you: "Bu iletiyi yalnızca siz görebilirsiniz"
   forwarded: İletildi
   new: Yeni
   scheduled_change_failed: Zamanlanmış ileti değiştirilemedi.

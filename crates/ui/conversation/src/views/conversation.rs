@@ -1508,6 +1508,7 @@ impl ConversationView {
             | AppEvent::CaptionsEnded { .. }
             | AppEvent::Settings(_)
             | AppEvent::Profile
+            | AppEvent::Citation
             | AppEvent::CallHistory
             | AppEvent::CustomEmoji
             | AppEvent::Ring
@@ -4035,6 +4036,51 @@ mod tests {
             Some("https://contoso.sharepoint.com/sites/demo/beach.jpg"),
             "without a connection it goes to the browser"
         );
+    }
+
+    #[gpui_kit::test]
+    fn an_ai_answer_says_so_and_opens_its_source(cx: &mut TestAppContext) {
+        const CHAT: &str = "demo-chat-wiki-bot";
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (handle, app) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, mode);
+                state.sidebar = state.store.sidebar().unwrap();
+                state.selection = Some(Selection::Chat(CHAT.into()));
+                state
+            });
+            let shared = app.clone();
+            let (handle, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (handle, app)
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        assert!(
+            visual
+                .debug_bounds(crate::views::message_row::BOT_NOTES_TAG)
+                .is_some()
+        );
+        app.update(&mut visual, |state, cx| {
+            let mut ask = |number: u32| {
+                let link = format!("teams-citation:{CHAT}|answer|{number}");
+                state.open_citation(&link, Point::default(), cx);
+                state
+                    .citation_request
+                    .take()
+                    .map(|(citation, _)| citation.title)
+            };
+            assert_eq!(ask(1).as_deref(), Some("Release handbook"));
+            assert_eq!(ask(3), None);
+        });
     }
 
     #[gpui_kit::test]

@@ -3173,6 +3173,8 @@ message_menu:
 message_row:
   reminder_due: "Erinnerung: %{time}"
   edited: "Bearbeitet"
+  citation_open: "Link öffnen"
+  only_you: "Nur Sie können diese Meldung sehen"
   forwarded: "Weitergeleitet"
   new: "Neu"
   scheduled_change_failed: "Die geplante Nachricht konnte nicht geändert werden."

@@ -351,6 +351,8 @@ fn message_block(
     .w(px(size))
     .flex_none()
     .child(avatar);
+    let notes = (row.bot_notes.as_ref())
+        .and_then(|notes| super::message_row::bot_notes_line(&row.key, notes));
     let layout = match role {
         Role::Root => v_flex()
             .w_full()
@@ -370,6 +372,7 @@ fn message_block(
                         pinned,
                     )),
             )
+            .children(notes)
             .child(details.debug_selector(|| POST_BODY_TAG.into())),
         Role::Reply => h_flex()
             .items_start()
@@ -389,6 +392,7 @@ fn message_block(
                         reminder.clone(),
                         pinned,
                     ))
+                    .children(notes)
                     .child(details),
             ),
     };

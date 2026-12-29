@@ -3173,6 +3173,8 @@ message_menu:
 message_row:
   reminder_due: "تذكير: %{time}"
   edited: "تم التحرير"
+  citation_open: "فتح الارتباط"
+  only_you: "يمكنك أنت فقط رؤية هذه الرسالة"
   forwarded: "تمت إعادة التوجيه"
   new: "جديد"
   scheduled_change_failed: "تعذر تغيير الرسالة المجدولة."

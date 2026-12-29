@@ -49,6 +49,21 @@ impl AppState {
         cx.notify();
     }
 
+    /// Opens the source behind a number in the answer of a bot.
+    pub fn open_citation(&mut self, link: &str, anchor: Point<Pixels>, cx: &mut Context<Self>) {
+        let citation =
+            teams_core::citation_of_link(link).and_then(|(conversation, message, number)| {
+                let record = self.store.message(conversation, message).ok()??;
+                let notes =
+                    teams_core::BotNotes::from_attachments(&teams_core::attachments(&record))?;
+                (notes.citations.into_iter()).find(|citation| citation.number == number)
+            });
+        if let Some(citation) = citation {
+            self.citation_request = Some((citation, anchor));
+            cx.emit(AppEvent::Citation);
+        }
+    }
+
     pub fn take_profile_request(&mut self) -> Option<ProfileRequest> {
         self.profile_request.take()
     }

@@ -3173,6 +3173,8 @@ message_menu:
 message_row:
   reminder_due: "Reminder: %{time}"
   edited: "Edited"
+  citation_open: "Open link"
+  only_you: "Only you can see this message"
   forwarded: "Forwarded"
   new: "New"
   scheduled_change_failed: "Couldn't change the scheduled message."

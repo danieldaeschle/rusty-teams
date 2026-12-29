@@ -3173,6 +3173,8 @@ message_menu:
 message_row:
   reminder_due: "Υπενθύμιση: %{time}"
   edited: "Έγινε επεξεργασία"
+  citation_open: "Άνοιγμα σύνδεσης"
+  only_you: "Μόνο εσείς μπορείτε να δείτε αυτό το μήνυμα"
   forwarded: "Προωθήθηκε"
   new: "Νέο"
   scheduled_change_failed: "Δεν ήταν δυνατή η αλλαγή του προγραμματισμένου μηνύματος."
