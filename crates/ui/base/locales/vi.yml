@@ -699,7 +699,7 @@ install:
   not_now: "Để sau"
   dont_ask: "Không hỏi lại"
   failed: "Không cài đặt được: %{detail}"
-  removed: "Đã gỡ khỏi menu ứng dụng và mục tự khởi động. Thông tin đăng nhập và tin nhắn vẫn ở trên thiết bị này cho đến khi bạn đăng xuất."
+  removed: "Đã gỡ khỏi menu ứng dụng và mục tự khởi động. Thông tin đăng nhập và tin nhắn vẫn ở trên thiết bị này. Để xóa chúng, hãy đăng xuất trước khi thoát."
   remove_failed: "Không gỡ bỏ được: %{detail}"
   menu_title: "Menu ứng dụng"
   installed_detail: "Đã cài đặt trong %{folder}"

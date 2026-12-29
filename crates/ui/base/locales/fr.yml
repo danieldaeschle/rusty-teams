@@ -699,7 +699,7 @@ install:
   not_now: Pas maintenant
   dont_ask: Ne plus demander
   failed: "Impossible d'installer : %{detail}"
-  removed: "Retiré du menu des applications et du démarrage automatique. Votre connexion et vos messages restent sur cet appareil jusqu'à votre déconnexion."
+  removed: "Retiré du menu des applications et du démarrage automatique. Votre connexion et vos messages restent sur cet appareil. Pour les supprimer, déconnectez-vous avant de quitter."
   remove_failed: "Impossible de retirer : %{detail}"
   menu_title: Menu des applications
   installed_detail: "Installé dans %{folder}"

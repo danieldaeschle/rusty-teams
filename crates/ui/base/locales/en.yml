@@ -699,7 +699,7 @@ install:
   not_now: Not now
   dont_ask: "Don't ask again"
   failed: "Could not install: %{detail}"
-  removed: "Removed from the application menu and from autostart. Your sign-in and messages stay on this device until you sign out."
+  removed: "Removed from the application menu and from autostart. Your sign-in and messages stay on this device. To delete them, sign out before you quit."
   remove_failed: "Could not remove: %{detail}"
   menu_title: Application menu
   installed_detail: "Installed in %{folder}"
