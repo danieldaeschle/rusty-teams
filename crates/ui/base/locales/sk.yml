@@ -3238,7 +3238,7 @@ shared_tab:
   modified_by: "Upravil"
   name: "Názov"
   new_folder: "Nový priečinok"
-  open_sharepoint: "Otvoriť v SharePointe ↗"
+  open_sharepoint: "Otvoriť v SharePointe"
   saved: "Uložené"
   size: "Veľkosť"
   move_to: "Presunúť do"

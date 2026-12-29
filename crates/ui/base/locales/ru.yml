@@ -3238,7 +3238,7 @@ shared_tab:
   modified_by: "Кем изменено"
   name: "Имя"
   new_folder: "Новая папка"
-  open_sharepoint: "Открыть в SharePoint ↗"
+  open_sharepoint: "Открыть в SharePoint"
   saved: "Сохранено"
   size: "Размер"
   move_to: "Переместить в"

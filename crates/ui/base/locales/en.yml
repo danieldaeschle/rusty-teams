@@ -3257,7 +3257,7 @@ shared_tab:
   modified_by: "Modified by"
   name: "Name"
   new_folder: "New folder"
-  open_sharepoint: "Open in SharePoint ↗"
+  open_sharepoint: "Open in SharePoint"
   saved: "Saved"
   size: "Size"
   move_to: "Move to"

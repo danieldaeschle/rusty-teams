@@ -2855,7 +2855,7 @@ shared_tab:
   modified_by: "更新者"
   name: "名前"
   new_folder: "新しいフォルダー"
-  open_sharepoint: "SharePoint で開く ↗"
+  open_sharepoint: "SharePoint で開く"
   saved: "保存しました"
   size: "サイズ"
   version_history: "バージョン履歴"

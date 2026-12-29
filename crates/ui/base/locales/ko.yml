@@ -3238,7 +3238,7 @@ shared_tab:
   modified_by: "수정한 사람"
   name: "이름"
   new_folder: "새 폴더"
-  open_sharepoint: "SharePoint에서 열기 ↗"
+  open_sharepoint: "SharePoint에서 열기"
   saved: "저장됨"
   size: "크기"
   move_to: "이동 위치"

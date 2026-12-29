@@ -3238,7 +3238,7 @@ shared_tab:
   modified_by: "Zmodyfikowane przez"
   name: "Nazwa"
   new_folder: "Nowy folder"
-  open_sharepoint: "Otwórz w SharePoint ↗"
+  open_sharepoint: "Otwórz w SharePoint"
   saved: "Zapisano"
   size: "Rozmiar"
   move_to: "Przenieś do"

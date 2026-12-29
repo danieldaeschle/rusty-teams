@@ -3238,7 +3238,7 @@ shared_tab:
   modified_by: "Người sửa đổi"
   name: "Tên"
   new_folder: "Thư mục mới"
-  open_sharepoint: "Mở trong SharePoint ↗"
+  open_sharepoint: "Mở trong SharePoint"
   saved: "Đã lưu"
   size: "Kích cỡ"
   move_to: "Di chuyển đến"
