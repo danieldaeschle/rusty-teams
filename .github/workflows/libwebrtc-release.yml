@@ -1,0 +1,26 @@
+# Opens an issue when LiveKit published a newer prebuilt libwebrtc than the pinned one.
+name: libwebrtc release
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Newer libwebrtc
+    if: github.repository == 'danieldaeschle/rusty-teams'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - run: python3 .github/scripts/libwebrtc_release.py --issue
+        env:
+          GH_TOKEN: ${{ github.token }}

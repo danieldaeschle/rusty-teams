@@ -39,10 +39,6 @@ sha256sum -c SHA256SUMS --ignore-missing
 
 Releases up to 0.10.1 have neither.
 
-## Third-party native libraries
+## Audio and video library
 
-Audio and video calls use LiveKit's prebuilt `libwebrtc`, pinned via `WEBRTC_TAG` in `vendor/webrtc-sys-build/src/lib.rs` (with local patches documented in `vendor/webrtc-sys/PATCH.md`). Because Dependabot and `cargo deny` do not track `libwebrtc` C++ builds, check for newer `webrtc-*` releases from `livekit/rust-sdks` with:
-
-```bash
-python3 scripts/check_libwebrtc_release.py --fail-on-update
-```
+Calls use LiveKit's prebuilt `libwebrtc`. The build is pinned in `vendor/webrtc-sys-build/src/lib.rs`, and the local patches are listed in `vendor/webrtc-sys/PATCH.md`. Dependabot and `cargo deny` do not see it, so a weekly job (`.github/workflows/libwebrtc-release.yml`) compares it with LiveKit's newest build and opens an issue when they differ.
