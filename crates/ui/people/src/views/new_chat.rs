@@ -1582,7 +1582,7 @@ mod tests {
         enter_action, fill_pick_from_lookup, merge_remote, pick_detail, remembered_exact_match,
         result_title, search_results, suggested_people,
     };
-    use crate::data::{Person, existing_one_on_one};
+    use crate::data::{Person, existing_group, existing_one_on_one};
 
     fn me() -> Person {
         Person {
@@ -1823,6 +1823,20 @@ mod tests {
         let found = existing_one_on_one(&chats, Some(&me()), "ann").map(|chat| chat.id.as_str());
         assert_eq!(found, Some("old"));
         assert!(existing_one_on_one(&chats, Some(&me()), "cid").is_none());
+    }
+
+    #[test]
+    fn a_group_is_found_by_exactly_its_people() {
+        let people = [("me", "Me"), ("ann", "Ann"), ("cid", "Cid")];
+        let mut chats = chats();
+        chats.push(chat("later", "group", &people, 12));
+        chats.push(chat("meeting", "meeting", &people, 20));
+        chats.push(chat("with a stranger", "group", &people, 30));
+        chats.last_mut().unwrap().members[2].user_id = None;
+        let found = |ids: &[&str]| existing_group(&chats, Some(&me()), ids).map(|chat| &*chat.id);
+        assert_eq!(found(&["cid", "ann"]), Some("later"));
+        assert_eq!(found(&["ann", "bob"]), None);
+        assert_eq!(found(&["ann", "bob", "cid"]), None);
     }
 
     #[test]

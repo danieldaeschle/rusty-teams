@@ -1059,6 +1059,26 @@ pub fn existing_one_on_one<'chats>(
     })
 }
 
+/// The group chat with exactly these people, the latest one first.
+pub fn existing_group<'chats>(
+    chats: &'chats [ChatRecord],
+    me: Option<&Person>,
+    user_ids: &[&str],
+) -> Option<&'chats ChatRecord> {
+    let wanted: HashSet<&str> = user_ids.iter().copied().collect();
+    chats
+        .iter()
+        .filter(|chat| chat.kind.eq_ignore_ascii_case("group"))
+        .filter(|chat| {
+            let people: Option<HashSet<&str>> = other_members(chat, me)
+                .chain(&chat.bots)
+                .map(|member| member.user_id.as_deref())
+                .collect();
+            people.is_some_and(|people| people == wanted)
+        })
+        .max_by_key(|chat| chat.last_message_at)
+}
+
 pub fn face_members(chat: &ChatRecord, me: Option<&Person>) -> Vec<(Option<String>, String)> {
     other_members(chat, me)
         .take(MEMBER_FACE_LIMIT)

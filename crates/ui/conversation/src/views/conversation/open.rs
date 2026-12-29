@@ -5,7 +5,7 @@ use super::super::jump_highlight::{JUMP_HIGHLIGHT_PERIOD, JumpHighlight};
 use super::super::new_chat::{NewChatDraft, NewChatEvent, Pick, composer_placeholder};
 use crate::app_state::{Selection, selection_title};
 use crate::chat_settings_actions::shown_receipt;
-use crate::data::{existing_one_on_one, is_one_on_one, others};
+use crate::data::{existing_group, existing_one_on_one, is_one_on_one, others};
 use crate::notice::short_error;
 use crate::people::{local_names, stored_names};
 use crate::read_state::{ReadTrigger, late_divider, plan_read, shown_unread};
@@ -398,11 +398,18 @@ impl ConversationView {
         }
     }
     pub(super) fn draft_target_chat(&self, cx: &App) -> Option<String> {
-        let chips = self.draft.read(cx).chips();
-        let [chip] = chips else {
-            return None;
-        };
+        let draft = self.draft.read(cx);
+        let chips = draft.chips();
         let state = self.app.read(cx);
+        let [chip] = chips else {
+            let user_ids: Vec<&str> = chips.iter().map(|chip| chip.user_id.as_str()).collect();
+            return (!chips.is_empty() && draft.group_name(cx).trim().is_empty())
+                .then(|| {
+                    existing_group(&state.sidebar.chats, state.directory.me.as_ref(), &user_ids)
+                })
+                .flatten()
+                .map(|chat| chat.id.clone());
+        };
         existing_one_on_one(
             &state.sidebar.chats,
             state.directory.me.as_ref(),
