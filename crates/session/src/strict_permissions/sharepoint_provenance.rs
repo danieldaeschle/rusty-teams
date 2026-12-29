@@ -607,7 +607,7 @@ fn token_actor(token: &str, audience: TokenAudience<'_>) -> Option<Actor> {
                     | "https://graph.microsoft.com/"
             ) && scopes
                 .split_ascii_whitespace()
-                .any(|scope| scope == required)
+                .any(|scope| scope == required || scope.strip_suffix(".All") == Some(required))
         }
         TokenAudience::SharePoint(origin) => {
             (aud == "00000003-0000-0ff1-ce00-000000000000"
@@ -1540,6 +1540,11 @@ mod tests {
         let origin = "https://contoso.sharepoint.com";
         assert!(token_actor(&graph, TokenAudience::Graph("Files.ReadWrite")).is_some());
         assert!(token_actor(&graph, TokenAudience::Graph("User.ReadBasic.All")).is_some());
+        let teams = synthetic(
+            "https://graph.microsoft.com",
+            "Files.ReadWrite.All Sites.ReadWrite.All",
+        );
+        assert!(token_actor(&teams, TokenAudience::Graph("Files.ReadWrite")).is_some());
         assert!(token_actor(&graph, TokenAudience::SharePoint(origin)).is_none());
         assert!(token_actor(&spo, TokenAudience::SharePoint(origin)).is_some());
         assert!(token_actor(&spo, TokenAudience::Graph("Files.ReadWrite")).is_none());
