@@ -5120,6 +5120,62 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn editing_a_chat_message_keeps_a_shared_contact(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let chat = "demo-chat-mara";
+        let mut message = store.messages(chat, None, 1).unwrap().remove(0);
+        message.message_id = "my-message".into();
+        message.sender_id = Some(crate::demo::DEMO_USER_ID.into());
+        message.body_html = r#"<p>Ask <at id="0">Ada</at></p>"#.into();
+        message.mentions_json =
+            r#"[{"user_id":"U1","name":"Ada","id":0,"target_id":"U1","shared_contact":true}]"#
+                .into();
+        store.upsert_messages(&[message]).unwrap();
+
+        let submitted = std::rc::Rc::new(std::cell::Cell::new(None));
+        let _subscription = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.directory.me = crate::data::me(&state.store);
+                state.selection = Some(Selection::Chat(chat.into()));
+                state
+            });
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(app, window, cx))
+                })
+                .unwrap();
+            let composer = view.read(cx).composer.clone();
+            let saved = submitted.clone();
+            let subscription = cx.subscribe(&composer, move |_, event, _| {
+                if let super::ComposerEvent::Submit(outgoing) = event {
+                    saved.set(Some(outgoing.clone()));
+                }
+            });
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| view.begin_edit("my-message", window, cx));
+                window.render_frame(cx);
+                window.press("end", cx);
+                window.input(" today", cx);
+                composer.update(cx, |composer, cx| composer.submit_current(window, cx));
+            })
+            .unwrap();
+            subscription
+        });
+        let outgoing = submitted.take().expect("chat edit submitted");
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, r#"<p>Ask <at id="0">Ada</at> today</p>"#);
+        assert_eq!(
+            placed[0].target,
+            graph::MentionTarget::Contact {
+                user_id: "U1".into()
+            }
+        );
+    }
+
+    #[gpui_kit::test]
     fn editing_a_channel_meeting_post_keeps_its_mentions(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());

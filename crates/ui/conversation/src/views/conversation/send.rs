@@ -1014,11 +1014,13 @@ impl ConversationView {
             teams_core::Draft::from_spans_with_mentions(&spans, &teams_core::mentions(&record))
         };
         if in_chat {
-            // A chat edit keeps its people and bots; an Everyone mention stays text as before.
+            // A chat edit keeps its people, contacts and bots; an Everyone mention stays text as before.
             mentions.retain(|mention| {
                 matches!(
                     mention.target,
-                    graph::MentionTarget::User { .. } | graph::MentionTarget::Bot { .. }
+                    graph::MentionTarget::User { .. }
+                        | graph::MentionTarget::Contact { .. }
+                        | graph::MentionTarget::Bot { .. }
                 )
             });
         } else {
