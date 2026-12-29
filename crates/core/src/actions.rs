@@ -1338,6 +1338,22 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         self.write_soft_delete(conversation_id, message_id).await?;
         let _ = self.refresh_message(conversation_id, message_id).await;
+        // Teams can still serve the message right after the delete: it is gone all the same.
+        if let Some(record) = self
+            .store
+            .messages_by_id(conversation_id, &[message_id.to_owned()])?
+            .remove(message_id)
+            && !record.deleted
+        {
+            let deleted = MessageRecord {
+                deleted: true,
+                body_html: String::new(),
+                shared_in_main: false,
+                ..record
+            };
+            let delta = self.ingest(conversation_id, vec![deleted])?;
+            self.announce(conversation_id, !delta.is_empty());
+        }
         Ok(())
     }
 
