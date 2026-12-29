@@ -11,6 +11,7 @@ use tokio::sync::OnceCell;
 use crate::cards::{CardTransport, DEFAULT_MT_REGION, SessionCardTransport, spaces_scope};
 use crate::error::{Error, Result};
 use crate::language_settings::with_headers;
+use crate::messages::ensure_success;
 
 mod all_day;
 mod availability;
@@ -535,11 +536,11 @@ impl<T: CardTransport> Calendar<T> {
             start.format(QUERY_TIME_FORMAT),
             end.format(QUERY_TIME_FORMAT),
         );
-        let route_choice = self
+        let prefer_classic = self
             .prefer_classic
-            .get_or_init(|| self.route_from_mailbox())
-            .await;
-        let prefer_classic = route_choice.load(Ordering::Relaxed);
+            .get_or_try_init(|| self.route_from_mailbox())
+            .await
+            .is_ok_and(|classic| classic.load(Ordering::Relaxed));
         let (first, fallback) = if prefer_classic {
             (classic, url)
         } else {
@@ -558,26 +559,26 @@ impl<T: CardTransport> Calendar<T> {
             .await
         {
             Ok(reply) if reply.is_success() => {
-                route_choice.store(!prefer_classic, Ordering::Relaxed);
+                self.prefer_classic
+                    .get_or_init(|| async { AtomicBool::default() })
+                    .await
+                    .store(!prefer_classic, Ordering::Relaxed);
                 Ok((reply, fallback))
             }
             _ => Ok((response, first)),
         }
     }
 
-    async fn route_from_mailbox(&self) -> AtomicBool {
+    async fn route_from_mailbox(&self) -> Result<AtomicBool> {
         let url = format!(
             "https://teams.cloud.microsoft/api/mt/{}/beta/users/useraggregatesettings",
             self.mt_region
         );
         let body = serde_json::json!({"userPropertiesSettings": true});
         let request = with_headers(Request::with_body(Method::Post, url, body));
-        let on_premises = self
-            .transport
-            .send(request, spaces_scope())
-            .await
-            .is_ok_and(|answer| is_on_premises(&answer.body));
-        AtomicBool::new(on_premises)
+        let answer = self.transport.send(request, spaces_scope()).await?;
+        ensure_success(&answer)?;
+        Ok(AtomicBool::new(is_on_premises(&answer.body)))
     }
 }
 
@@ -1449,7 +1450,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_settings_lookup_leaves_the_calendar_on_the_cloud_route_without_a_retry() {
+    async fn a_failed_settings_lookup_leaves_the_load_on_the_cloud_route_and_the_next_one_asks_again()
+     {
         let calendar = calendar_by_url(|url| {
             if url.ends_with("/useraggregatesettings") {
                 Err(Error::Session(session::Error::Cdp("synthetic".into())))
@@ -1464,7 +1466,7 @@ mod tests {
         first.unwrap();
         second.unwrap();
         let (settings_urls, calendar_urls) = urls_by_kind(&calendar);
-        assert_eq!(settings_urls.len(), 1);
+        assert_eq!(settings_urls.len(), 2);
         assert_eq!(calendar_urls, [CLOUD_WEEK, CLOUD_WEEK]);
     }
 
@@ -2193,6 +2195,67 @@ mod tests {
         let settings_requests = [&first, &second, &other].map(|it| urls_by_kind(it).0.len());
         assert_eq!(settings_requests, [1, 0, 1]);
         assert_eq!(urls_by_kind(&second).1, [CLASSIC_WEEK]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_settings_lookup_is_not_stored_for_the_tenant() {
+        let cases: [(&str, &str, fn(&str) -> Result<(u16, Value)>); 3] = [
+            ("transport error", "failed-lookup-test-transport", |url| {
+                if url.ends_with("/useraggregatesettings") {
+                    Err(Error::Session(session::Error::Cdp("synthetic".into())))
+                } else {
+                    Ok((200, fixture()))
+                }
+            }),
+            ("status 500", "failed-lookup-test-500", |url| {
+                if url.ends_with("/useraggregatesettings") {
+                    Ok((500, Value::Null))
+                } else {
+                    Ok((200, fixture()))
+                }
+            }),
+            ("status 403 with a page", "failed-lookup-test-403", |url| {
+                if url.ends_with("/useraggregatesettings") {
+                    Ok((403, Value::String("<html>".into())))
+                } else {
+                    Ok((200, fixture()))
+                }
+            }),
+        ];
+
+        for (case, tenant, failing) in cases {
+            let first = Calendar::for_tenant(by_url(failing), Some(tenant));
+            let second = Calendar::for_tenant(by_url(on_premises_mailbox), Some(tenant));
+
+            load_week(&first).await.expect(case);
+            load_week(&second).await.expect(case);
+
+            let (settings_urls, calendar_urls) = urls_by_kind(&second);
+            assert_eq!(settings_urls.len(), 1, "{case}");
+            assert_eq!(calendar_urls, [CLASSIC_WEEK], "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_route_learned_after_a_failed_lookup_is_kept_without_asking_again() {
+        let calendar = calendar_by_url(|url| {
+            if url.ends_with("/useraggregatesettings") {
+                Ok((500, Value::Null))
+            } else {
+                on_premises_mailbox(url)
+            }
+        });
+
+        for _ in 0..3 {
+            load_week(&calendar).await.unwrap();
+        }
+
+        let (settings_urls, calendar_urls) = urls_by_kind(&calendar);
+        assert_eq!(settings_urls.len(), 1);
+        assert_eq!(
+            calendar_urls,
+            [CLOUD_WEEK, CLASSIC_WEEK, CLASSIC_WEEK, CLASSIC_WEEK]
+        );
     }
 
     #[tokio::test]
