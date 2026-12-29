@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: تشخيصات مُنظّفة وتقارير مكالمات حديثة على هذا الحاسوب
     create_bundle_button: إنشاء
     open_issue: مشكلة على GitHub
-    open_issue_detail: يفتح danieldaeschle/rusty-teams مع مسودة جاهزة
+    open_issue_detail: "يفتح %{repository} مع مسودة جاهزة"
     open_issue_button: فتح
     copy_summary: ملخص العميل
     copy_summary_detail: انسخ نفس الكتلة الإنجليزية المستخدمة في المشكلة

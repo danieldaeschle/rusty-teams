@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: "Dữ liệu chẩn đoán đã lược thông tin nhạy cảm và báo cáo cuộc gọi gần đây trên máy tính này"
     create_bundle_button: "Tạo"
     open_issue: "Issue GitHub"
-    open_issue_detail: "Mở danieldaeschle/rusty-teams với bản nháp điền sẵn"
+    open_issue_detail: "Mở %{repository} với bản nháp điền sẵn"
     open_issue_button: "Mở"
     copy_summary: "Tóm tắt ứng dụng"
     copy_summary_detail: "Sao chép đúng khối tiếng Anh được dùng trong issue"

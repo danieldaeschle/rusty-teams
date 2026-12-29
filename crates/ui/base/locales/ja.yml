@@ -142,7 +142,7 @@ settings:
     create_bundle_detail: このコンピューター上の、個人情報を除いた診断情報と最近の通話レポート
     create_bundle_button: 作成
     open_issue: GitHub Issue
-    open_issue_detail: 下書きを入力済みの状態で danieldaeschle/rusty-teams を開きます
+    open_issue_detail: "下書きを入力済みの状態で %{repository} を開きます"
     open_issue_button: 開く
     copy_summary: クライアントの概要
     copy_summary_detail: Issue で使われるものと同じ英語のブロックをコピーします

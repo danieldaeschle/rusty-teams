@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: "Diagnostics anonymisés et rapports d'appels récents sur cet ordinateur"
     create_bundle_button: Créer
     open_issue: Ticket GitHub
-    open_issue_detail: Ouvre danieldaeschle/rusty-teams avec un brouillon prérempli
+    open_issue_detail: "Ouvre %{repository} avec un brouillon prérempli"
     open_issue_button: Ouvrir
     copy_summary: Résumé du client
     copy_summary_detail: Copie le même bloc anglais utilisé dans le ticket

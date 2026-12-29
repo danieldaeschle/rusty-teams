@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Scrubbed diagnostics and recent call reports on this computer
     create_bundle_button: Create
     open_issue: GitHub issue
-    open_issue_detail: Opens danieldaeschle/rusty-teams with a pre-filled draft
+    open_issue_detail: "Opens %{repository} with a pre-filled draft"
     open_issue_button: Open
     copy_summary: Client summary
     copy_summary_detail: Copy the same English block used in the issue

@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Oczyszczona diagnostyka i ostatnie raporty połączeń na tym komputerze
     create_bundle_button: Utwórz
     open_issue: Zgłoszenie na GitHubie
-    open_issue_detail: Otwiera danieldaeschle/rusty-teams z wypełnionym szkicem
+    open_issue_detail: "Otwiera %{repository} z wypełnionym szkicem"
     open_issue_button: Otwórz
     copy_summary: Podsumowanie klienta
     copy_summary_detail: Kopiuje ten sam angielski blok, który trafia do zgłoszenia

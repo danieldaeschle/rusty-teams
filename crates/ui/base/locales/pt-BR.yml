@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Diagnósticos higienizados e relatórios de chamada recentes neste computador
     create_bundle_button: Criar
     open_issue: Issue no GitHub
-    open_issue_detail: Abre danieldaeschle/rusty-teams com um rascunho preenchido
+    open_issue_detail: "Abre %{repository} com um rascunho preenchido"
     open_issue_button: Abrir
     copy_summary: Resumo do cliente
     copy_summary_detail: Copia o mesmo bloco em inglês usado na issue
