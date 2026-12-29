@@ -86,9 +86,17 @@ async fn send_with_region_fallback<T: MessageTransport>(
         // session updated the shared cache); keep the cached region on transient errors
         // (401/429/5xx) and avoid duplicating non-idempotent requests on status 0.
         if answer.status != 404 {
+            // Preserve the original 404 if a later regional probe hits a transient outage or
+            // status 0, so callers such as Link::report_with_recovery still see the missing
+            // resource instead of the secondary probe failure.
+            if let Some(first_404) = last_miss
+                && (answer.status == 0 || answer.status >= 500)
+            {
+                return Ok(first_404);
+            }
             return Ok(answer);
         }
-        last_miss = Some(answer);
+        last_miss.get_or_insert(answer);
     }
     answering_base.store(0, Ordering::Relaxed);
     Ok(last_miss.expect("at least one presence base was tried"))
@@ -262,5 +270,32 @@ mod tests {
             urls,
             vec!["https://teams.live.com/ups/global/v1/me/forceavailability/"]
         );
+    }
+
+    #[tokio::test]
+    async fn later_probe_outage_preserves_original_404() {
+        struct OutageAfter404(Mutex<usize>);
+        impl MessageTransport for OutageAfter404 {
+            async fn send(&self, _request: Request) -> Result<ApiResponse> {
+                let mut count = self.0.lock().unwrap();
+                *count += 1;
+                let status = if *count == 1 { 404 } else { 503 };
+                Ok(ApiResponse {
+                    status,
+                    retry_after: None,
+                    body: json!(null),
+                })
+            }
+        }
+        let answering_base = AtomicUsize::new(0);
+        let request = Request::with_body(
+            session::Method::Put,
+            "https://teams.live.com/ups/global/v1/me/forceavailability/",
+            json!({ "availability": "Busy" }),
+        );
+        let answer = send_with_region_fallback(&OutageAfter404(Mutex::new(0)), request, &answering_base)
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 404);
     }
 }
