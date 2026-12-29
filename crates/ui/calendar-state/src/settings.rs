@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use app_base::ui_locale::tr;
 use chatsvc::CalendarEvent;
-use chrono::Local;
+use chrono::{Local, NaiveDate};
 use gpui_kit::Context;
 use graph::MailboxWorkingHours;
 
@@ -103,12 +103,13 @@ impl CalendarState {
         change: impl FnOnce(&mut CalendarPrefs),
         cx: &mut Context<Self>,
     ) {
+        let shown = self.calendar_dates();
         change(&mut self.calendar_prefs);
         self.save_prefs();
         // The mailbox language can move the first day of week.
         let locale = self.calendar_prefs.mailbox_locale.clone();
         self.update_app(cx, |state, cx| state.set_mailbox_locale(locale, cx));
-        self.reanchor_calendar(cx);
+        self.reanchor_calendar(&shown, cx);
         cx.notify();
     }
 
@@ -124,8 +125,8 @@ impl CalendarState {
         cx.notify();
     }
 
-    /// Week start or work days may have moved: keep today, or most of the shown days.
-    pub(crate) fn reanchor_calendar(&mut self, cx: &mut Context<Self>) {
+    /// Week start or work days may have moved: keep today, or most of the `shown` days.
+    pub(crate) fn reanchor_calendar(&mut self, shown: &[NaiveDate], cx: &mut Context<Self>) {
         if let Some(start) = self.calendar_week.start {
             let span = self.calendar_week.span;
             let layout = self.calendar_layout();
@@ -134,7 +135,7 @@ impl CalendarState {
             self.calendar_week.start = Some(if shows_today {
                 span.start_for(today, &layout)
             } else {
-                span.realigned(start, &layout)
+                span.realigned(start, shown, &layout)
             });
             self.request_calendar_scroll_to_now(cx);
             self.load_calendar_week(cx);
@@ -261,14 +262,14 @@ fn work_hours_from(mailbox: &MailboxWorkingHours) -> WorkHours {
 mod tests {
     use std::sync::Arc;
 
-    use chrono::{Local, Weekday};
+    use chrono::{Duration, Local, Weekday};
     use gpui_kit::TestAppContext;
     use store::Store;
 
     use crate::app_state::Mode;
     use crate::backend::{BackendEvent, ConnectionState};
-    use crate::call::calendar_prefs::{DefaultView, WorkHours, load_calendar_prefs};
-    use crate::call::week_grid::CalendarSpan;
+    use crate::call::calendar_prefs::{CalendarPrefs, DefaultView, WorkHours, load_calendar_prefs};
+    use crate::call::week_grid::{CalendarSpan, week_start};
     use crate::test_support::calendar_with;
 
     #[gpui_kit::test]
@@ -320,6 +321,32 @@ mod tests {
                 }
             })
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_shown_work_day_stays_when_work_days_and_week_start_change_together(
+        cx: &mut TestAppContext,
+    ) {
+        use Weekday::{Sat, Sun, Wed};
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (_app_state, app) = calendar_with(store, Mode::default(), cx);
+        let wednesday = week_start(Local::now().date_naive() + Duration::weeks(10), Wed);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.update_calendar_prefs(|prefs| set_week(prefs, &[Wed], "en-GB"), cx);
+                state.show_calendar_date(wednesday, cx);
+                assert_eq!(state.calendar_dates(), [wednesday]);
+                let change = |prefs: &mut _| set_week(prefs, &[Wed, Sat, Sun], "ar-EG");
+                state.update_calendar_prefs(change, cx);
+                assert!(state.calendar_dates().contains(&wednesday));
+            })
+        });
+    }
+
+    fn set_week(prefs: &mut CalendarPrefs, work_days: &[Weekday], locale: &str) {
+        prefs.work_hours.days = work_days.to_vec();
+        prefs.mailbox_locale = Some(locale.to_owned());
     }
 
     #[gpui_kit::test]

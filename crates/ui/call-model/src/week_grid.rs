@@ -115,13 +115,17 @@ impl CalendarSpan {
         }
     }
 
-    /// Start of the range that keeps most days of the one from `start`, once `layout` has changed.
-    pub fn realigned(self, start: NaiveDate, layout: &WeekLayout) -> NaiveDate {
+    /// Start of the range that keeps most of the `shown` dates, once `layout` has changed.
+    pub fn realigned(
+        self,
+        start: NaiveDate,
+        shown: &[NaiveDate],
+        layout: &WeekLayout,
+    ) -> NaiveDate {
         match self {
             CalendarSpan::Day => start,
             CalendarSpan::WorkWeek | CalendarSpan::Week => {
                 let week = week_start(start, layout.first_day);
-                let shown = start..start + Duration::weeks(1);
                 let kept_days = |week: &NaiveDate| {
                     let dates = visible_dates(self, *week, layout);
                     dates.iter().filter(|date| shown.contains(date)).count()
@@ -779,44 +783,58 @@ mod tests {
     }
 
     #[test]
-    fn a_new_first_day_of_week_keeps_the_shown_work_days() {
+    fn new_work_days_and_first_day_keep_most_of_the_shown_work_days() {
         use Weekday::{Fri, Mon, Sat, Sun, Thu, Tue, Wed};
         let work_weeks = [
             vec![Mon, Tue, Wed, Thu, Fri],
             vec![Sun, Mon, Tue, Wed, Thu],
+            vec![Wed, Sat, Sun],
             vec![Sat, Sun],
             vec![Wed],
         ];
-        let span = CalendarSpan::WorkWeek;
-        for work_days in &work_weeks {
-            let starting = |first_day| WeekLayout {
-                first_day,
-                work_days: work_days.clone(),
-                ..WeekLayout::default()
-            };
-            let layouts = [Mon, Sat, Sun].map(starting);
-            for (before, after) in layouts
-                .iter()
-                .flat_map(|a| layouts.iter().map(move |b| (a, b)))
-            {
-                let shown = visible_dates(span, week_start(nov(10), before.first_day), before);
-                let start = week_start(nov(10), before.first_day);
-                let moved = visible_dates(span, span.realigned(start, after), after);
-                let kept = moved.iter().filter(|date| shown.contains(date)).count();
-                assert!(2 * kept >= shown.len(), "{shown:?} became {moved:?}");
+        let layouts: Vec<_> = work_weeks
+            .iter()
+            .flat_map(|work_days| {
+                [Mon, Sat, Sun].map(|first_day| WeekLayout {
+                    first_day,
+                    work_days: work_days.clone(),
+                    ..WeekLayout::default()
+                })
+            })
+            .collect();
+        for before in &layouts {
+            for after in &layouts {
+                assert_work_days_stay(nov(10), before, after);
             }
         }
+    }
+
+    /// No week around the shown one would keep more of its work days.
+    fn assert_work_days_stay(day: NaiveDate, before: &WeekLayout, after: &WeekLayout) {
+        let span = CalendarSpan::WorkWeek;
+        let start = week_start(day, before.first_day);
+        let shown = visible_dates(span, start, before);
+        let kept_from = |start: NaiveDate| {
+            let dates = visible_dates(span, start, after);
+            dates.iter().filter(|date| shown.contains(date)).count()
+        };
+        let moved = span.realigned(start, &shown, after);
+        let most = (-1..=2)
+            .map(|weeks| kept_from(week_start(start, after.first_day) + Duration::weeks(weeks)))
+            .max();
+        assert_eq!(Some(kept_from(moved)), most, "{shown:?} moved to {moved}");
     }
 
     fn assert_range_stays(day: NaiveDate, before: &WeekLayout, after: &WeekLayout) {
         let month = CalendarSpan::Month.start_for(day, before);
         assert_eq!(
-            CalendarSpan::Month.realigned(month, after),
+            CalendarSpan::Month.realigned(month, &[], after),
             CalendarSpan::Month.start_for(day, after)
         );
         for span in [CalendarSpan::Week, CalendarSpan::WorkWeek] {
             let start = span.start_for(day, before);
-            let moved = span.realigned(start, after);
+            let shown = visible_dates(span, start, before);
+            let moved = span.realigned(start, &shown, after);
             assert_eq!(moved.weekday(), after.first_day);
             assert!((moved - start).num_days().abs() <= 3, "{span:?} {day}");
         }
