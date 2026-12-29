@@ -149,7 +149,7 @@ pub use presence::{
     PresenceService, PresenceStatus, StatusNote, UserPresence, WorkLocation, WorkLocationKind,
     WorkLocationSource, error_status, is_endpoint_missing,
 };
-pub use rc_list::{RcList, parse_rc_list};
+pub use rc_list::RcList;
 pub use reactions::{
     CustomEmoji, custom_emoji, emotion_glyph, emotion_key, emotion_keys, insert_skin_tone,
     is_diverse_emoji, reaction_glyph_for_key, reaction_key, reaction_keys, reaction_keys_to_send,

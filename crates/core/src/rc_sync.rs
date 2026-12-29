@@ -51,17 +51,20 @@ impl<R: Remote> SyncEngine<R> {
         let changed = match self.store.upsert_thread_states(channel_id, &states) {
             Ok(changed) => changed,
             Err(error) => {
-                log::debug!("thread states of a channel not stored: {error}");
+                log::warn!("thread states of a channel not stored: {error}");
                 return;
             }
         };
         match (list.has_more, list.max_lu) {
             (false, Some(newest)) => {
                 if let Err(error) = self.store.set_thread_state_since(channel_id, newest) {
-                    log::debug!("thread state cursor not stored: {error}");
+                    log::warn!("thread state cursor not stored: {error}");
                     return;
                 }
             }
+            // A channel with more entries than one page: the newest page is stored, the cursor
+            // stays, and every later read asks for the same page again. The older part is not
+            // fetched: whether the list pages further back is not known.
             (true, _) => log::debug!("more thread states than one page: the cursor stays"),
             (false, None) => {}
         }

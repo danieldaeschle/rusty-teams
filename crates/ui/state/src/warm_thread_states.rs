@@ -19,12 +19,21 @@ const PASS_MIN_AGE: Duration = Duration::from_secs(600);
 
 /// Whether a pass over the channels is running, so a second sidebar sync does not start another.
 #[derive(Default)]
-pub struct WarmThreadStates {
+pub(crate) struct WarmThreadStates {
     running: Arc<AtomicBool>,
 }
 
+/// Clears the running flag when dropped.
+struct PassRunning(Arc<AtomicBool>);
+
+impl Drop for PassRunning {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// The channels worth reading: not those of a hidden team, and not hidden ones.
-pub fn channel_ids(sidebar: &Sidebar) -> Vec<String> {
+fn channel_ids(sidebar: &Sidebar) -> Vec<String> {
     sidebar
         .teams
         .iter()
@@ -40,7 +49,7 @@ pub fn channel_ids(sidebar: &Sidebar) -> Vec<String> {
 
 /// Runs `read` for every id, `limit` at a time. One that fails or finds nothing does not stop the
 /// others: `read` has no result to look at.
-pub async fn read_all<F, Fut>(ids: Vec<String>, limit: usize, read: F)
+async fn read_all<F, Fut>(ids: Vec<String>, limit: usize, read: F)
 where
     F: Fn(String) -> Fut,
     Fut: Future<Output = ()>,
@@ -63,14 +72,15 @@ impl AppState {
         if ids.is_empty() || self.warm_thread_states.running.swap(true, Ordering::AcqRel) {
             return;
         }
-        let running = self.warm_thread_states.running.clone();
+        let pass = PassRunning(self.warm_thread_states.running.clone());
         runtime::handle().spawn(async move {
+            // Cleared when the task ends, also when it panics or the runtime drops it.
+            let _pass = pass;
             read_all(ids, CONCURRENCY, |channel_id| {
                 let engine = engine.clone();
                 async move { engine.read_thread_states(&channel_id, PASS_MIN_AGE).await }
             })
             .await;
-            running.store(false, Ordering::Release);
         });
     }
 }
@@ -147,5 +157,23 @@ mod tests {
         let mut expected: Vec<String> = (0..10).map(|n| format!("c{n}")).collect();
         expected.sort();
         assert_eq!(seen, expected);
+    }
+
+    #[test]
+    fn the_running_flag_is_cleared_when_the_pass_ends_or_panics() {
+        let flag = Arc::new(AtomicBool::new(true));
+        drop(PassRunning(flag.clone()));
+        assert!(!flag.load(Ordering::Acquire));
+        flag.store(true, Ordering::Release);
+        let guard = PassRunning(flag.clone());
+        let panicked = std::panic::catch_unwind(move || {
+            let _guard = guard;
+            panic!("a read failed hard");
+        });
+        assert!(panicked.is_err());
+        assert!(
+            !flag.load(Ordering::Acquire),
+            "a panic must not block later passes"
+        );
     }
 }

@@ -40,7 +40,7 @@ impl Store {
                 let stored = known.iter().find(|stored| stored.root_id == state.root_id);
                 ThreadStateRecord {
                     follow: state.follow.or(stored.and_then(|stored| stored.follow)),
-                    // The newest reply seen only grows: a list entry without `ch` keeps it.
+                    // A list entry without `ch` keeps the newest reply seen that is stored.
                     seen_reply_id: state
                         .seen_reply_id
                         .or(stored.and_then(|stored| stored.seen_reply_id)),
