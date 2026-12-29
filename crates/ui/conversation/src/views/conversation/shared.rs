@@ -787,15 +787,15 @@ impl ConversationView {
             select: Rc::new(move |pane, cx| {
                 view.update(cx, |this, cx| this.select_pane(pane, cx)).ok();
             }),
-            open: Rc::new(move |index, window, cx| {
+            open: Rc::new(move |index, _, cx| {
                 tab_view
-                    .update(cx, |this, cx| this.open_channel_tab(index, window, cx))
+                    .update(cx, |this, cx| this.open_channel_tab(index, cx))
                     .ok();
             }),
         }
     }
 
-    fn open_channel_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_channel_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(tab) = self.channel_tabs.get(index).cloned() else {
             return;
         };
@@ -808,10 +808,8 @@ impl ConversationView {
                 .as_ref()
                 .map(|current| current.selection.clone())
             {
-                let handle = window.window_handle();
-                self.app.update(cx, |state, cx| {
-                    state.open_storyline_tab(&chat_id, Some(handle), cx);
-                });
+                self.app
+                    .update(cx, |state, cx| state.open_storyline_tab(&chat_id, cx));
             }
             return;
         }

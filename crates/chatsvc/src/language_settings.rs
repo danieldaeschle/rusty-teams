@@ -519,4 +519,27 @@ mod tests {
             .await;
         assert!(outcome.is_err());
     }
+
+    #[tokio::test]
+    async fn the_storyline_policy_is_read_from_the_same_route() {
+        let answer = json!({
+            "userResourcesSettings": {"value": {"licenseSettings": {"isYammerEnabled": true}}},
+            "teamsMessagingConfiguration": {"value": {"storyline": true}},
+            "messagingPolicy": {"value": {"allowStorylinePost": false}}
+        });
+        let transport = Canned {
+            answers: Mutex::new(vec![(200, answer)].into()),
+            requests: Mutex::new(Vec::new()),
+        };
+        let policy = LanguageSettingsClient::with_transport(&transport, "emea")
+            .read_storyline_policy()
+            .await
+            .unwrap();
+        assert!(policy.yammer_enabled && policy.storyline_enabled && !policy.allow_storyline_post);
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://teams.cloud.microsoft/api/mt/emea/beta/users/useraggregatesettings"
+        );
+    }
 }

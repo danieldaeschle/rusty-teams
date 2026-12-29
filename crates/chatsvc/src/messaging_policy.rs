@@ -102,5 +102,18 @@ mod tests {
                 allow_storyline_post: true,
             }
         );
+        let direct = json!({
+            "userResourcesSettings": {"licenseSettings": {"isYammerEnabled": true}},
+            "teamsMessagingConfiguration": {"storyline": true},
+            "messagingPolicy": {"allowStorylinePost": true}
+        });
+        assert_eq!(
+            parse_storyline_policy(&direct),
+            StorylinePolicy {
+                yammer_enabled: true,
+                storyline_enabled: true,
+                allow_storyline_post: true,
+            }
+        );
     }
 }
