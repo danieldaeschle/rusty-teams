@@ -8,7 +8,7 @@ macro_rules! symbols {
     };
 }
 
-const SYMBOLS: [(&str, &[u8]); 219] = symbols![
+const SYMBOLS: [(&str, &[u8]); 221] = symbols![
     "account_circle",
     "add",
     "alarm",
@@ -48,6 +48,8 @@ const SYMBOLS: [(&str, &[u8]); 219] = symbols![
     "cancel_presentation",
     "chat_bubble",
     "chat_bubble_fill",
+    "follow_thread",
+    "unfollow_thread",
     "check",
     "check_circle",
     "chevron_left",

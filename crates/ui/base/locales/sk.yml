@@ -2155,6 +2155,8 @@ conversation:
     send_to: "Odoslať do: iba vlákno"
     send_to_both: "Odoslať do: vlákno a chat"
     close: "Zavrieť vlákno"
+    follow: "Sledovať vlákno"
+    unfollow: "Prestať sledovať vlákno"
   header:
     back_to_channel: Späť na kanál
     conversation: Konverzácia
@@ -2755,12 +2757,13 @@ state:
     urgent_toast: "%{sender} odoslal/-a naliehavú správu"
   notifications:
     turn_off: "Vypnúť oznámenia"
-    turn_on: "Zapnúť oznámenia"
   post_follow:
-    turned_on: "Oznámenia sú zapnuté"
-    turned_off: "Oznámenia sú vypnuté"
-    turn_on_failed: "Nepodarilo sa zapnúť oznámenia"
-    turn_off_failed: "Nepodarilo sa vypnúť oznámenia"
+    follow: "Sledovať vlákno"
+    unfollow: "Prestať sledovať vlákno"
+    turned_on: "Vlákno sa sleduje"
+    turned_off: "Vlákno sa už nesleduje"
+    turn_on_failed: "Vlákno sa nepodarilo sledovať"
+    turn_off_failed: "Sledovanie vlákna sa nepodarilo zrušiť"
   presence:
     last_seen: "Naposledy online %{time}"
     notify_when_available: "Upozorniť, keď bude k dispozícii"

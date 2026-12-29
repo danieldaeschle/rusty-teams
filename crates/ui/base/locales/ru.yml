@@ -2155,6 +2155,8 @@ conversation:
     send_to: "Отправить в: только цепочка"
     send_to_both: "Отправить в: цепочка и чат"
     close: "Закрыть цепочку"
+    follow: "Следить за цепочкой"
+    unfollow: "Не следить за цепочкой"
   header:
     back_to_channel: Назад к каналу
     conversation: Беседа
@@ -2755,12 +2757,13 @@ state:
     urgent_toast: "%{sender} отправляет срочное сообщение"
   notifications:
     turn_off: "Отключить уведомления"
-    turn_on: "Включить уведомления"
   post_follow:
-    turned_on: "Уведомления включены"
-    turned_off: "Уведомления отключены"
-    turn_on_failed: "Не удалось включить уведомления"
-    turn_off_failed: "Не удалось отключить уведомления"
+    follow: "Следить за цепочкой"
+    unfollow: "Не следить за цепочкой"
+    turned_on: "Вы следите за цепочкой"
+    turned_off: "Вы больше не следите за цепочкой"
+    turn_on_failed: "Не удалось начать слежение за цепочкой"
+    turn_off_failed: "Не удалось прекратить слежение за цепочкой"
   presence:
     last_seen: "Был(-а) в сети: %{time}"
     notify_when_available: "Уведомить о доступности"

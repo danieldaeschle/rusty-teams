@@ -2155,6 +2155,8 @@ conversation:
     send_to: "보낼 곳: 스레드만"
     send_to_both: "보낼 곳: 스레드 및 채팅"
     close: "스레드 닫기"
+    follow: "스레드 팔로우"
+    unfollow: "스레드 팔로우 취소"
   header:
     back_to_channel: "채널로 돌아가기"
     conversation: "대화"
@@ -2755,12 +2757,13 @@ state:
     urgent_toast: "%{sender} 님이 긴급 메시지를 보냄"
   notifications:
     turn_off: "알림 끄기"
-    turn_on: "알림 켜기"
   post_follow:
-    turned_on: "알림 설정"
-    turned_off: "알림이 꺼짐"
-    turn_on_failed: "알림을 켤 수 없습니다"
-    turn_off_failed: "알림을 끌 수 없습니다"
+    follow: "스레드 팔로우"
+    unfollow: "스레드 팔로우 취소"
+    turned_on: "스레드를 팔로우했습니다"
+    turned_off: "스레드 팔로우를 취소했습니다"
+    turn_on_failed: "스레드를 팔로우할 수 없습니다"
+    turn_off_failed: "스레드 팔로우를 취소할 수 없습니다"
   presence:
     last_seen: "마지막 접속: %{time}"
     notify_when_available: "대화 가능할 때 알림"

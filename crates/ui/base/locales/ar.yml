@@ -2155,6 +2155,8 @@ conversation:
     send_to: "إرسال إلى: الخيط فقط"
     send_to_both: "إرسال إلى: الخيط والدردشة"
     close: "إغلاق الخيط"
+    follow: "متابعة الخيط"
+    unfollow: "إلغاء متابعة الخيط"
   header:
     back_to_channel: العودة إلى القناة
     conversation: محادثة
@@ -2755,12 +2757,13 @@ state:
     urgent_toast: "أرسل %{sender} رسالة عاجلة"
   notifications:
     turn_off: "إيقاف تشغيل الإعلامات"
-    turn_on: "تشغيل الإعلامات"
   post_follow:
-    turned_on: "تم تشغيل الإعلامات"
-    turned_off: "تم إيقاف تشغيل الإعلامات"
-    turn_on_failed: "تعذر تشغيل الإعلامات"
-    turn_off_failed: "تعذر إيقاف تشغيل الإعلامات"
+    follow: "متابعة الخيط"
+    unfollow: "إلغاء متابعة الخيط"
+    turned_on: "تمت متابعة الخيط"
+    turned_off: "تم إلغاء متابعة الخيط"
+    turn_on_failed: "تعذرت متابعة الخيط"
+    turn_off_failed: "تعذر إلغاء متابعة الخيط"
   presence:
     last_seen: "آخر ظهور %{time}"
     notify_when_available: "إرسال إعلام عند التوفر"

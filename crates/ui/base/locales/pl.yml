@@ -2155,6 +2155,8 @@ conversation:
     send_to: "Wyślij do: tylko wątek"
     send_to_both: "Wyślij do: wątek i czat"
     close: "Zamknij wątek"
+    follow: "Obserwuj wątek"
+    unfollow: "Przestań obserwować wątek"
   header:
     back_to_channel: Wróć do kanału
     conversation: Konwersacja
@@ -2755,12 +2757,13 @@ state:
     urgent_toast: "Użytkownik %{sender} wysłał pilną wiadomość"
   notifications:
     turn_off: "Wyłącz powiadomienia"
-    turn_on: "Włącz powiadomienia"
   post_follow:
-    turned_on: "Powiadomienia włączone"
-    turned_off: "Powiadomienia wyłączone"
-    turn_on_failed: "Nie można włączyć powiadomień"
-    turn_off_failed: "Nie można wyłączyć powiadomień"
+    follow: "Obserwuj wątek"
+    unfollow: "Przestań obserwować wątek"
+    turned_on: "Wątek jest obserwowany"
+    turned_off: "Wątek nie jest już obserwowany"
+    turn_on_failed: "Nie można obserwować wątku"
+    turn_off_failed: "Nie można przestać obserwować wątku"
   presence:
     last_seen: "Ostatnia aktywność: %{time}"
     notify_when_available: "Powiadom o dostępności"

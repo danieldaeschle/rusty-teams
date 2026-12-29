@@ -319,6 +319,12 @@ impl ConversationView {
 
     /// `Some(followed)` for a channel root post, `None` for everything else.
     pub(super) fn post_follow(&self, message_id: &str, cx: &App) -> Option<bool> {
+        if self.in_pane {
+            // In the thread pane only the root of the thread can be followed.
+            return (self.pinned_thread.as_deref() == Some(message_id))
+                .then(|| self.pane_follow(cx))
+                .flatten();
+        }
         let Selection::Channel(ref channel_id) = self.current.as_ref()?.selection else {
             return None;
         };
@@ -345,6 +351,29 @@ impl ConversationView {
         })?;
         let state = self.app.read(cx).post_follow_state(channel_id, message_id);
         Some(post_followed(state, participated))
+    }
+
+    /// `Some(followed)` for the thread the pane shows in a channel, `None` in a chat.
+    pub(super) fn pane_follow(&self, cx: &App) -> Option<bool> {
+        let Selection::Channel(ref channel_id) = self.current.as_ref()?.selection else {
+            return None;
+        };
+        let root_id = self.pinned_thread.as_deref().filter(|_| self.in_pane)?;
+        // Only used while Teams says nothing about the thread: writing the root or a reply
+        // follows it.
+        let participated = self
+            .rows
+            .borrow()
+            .iter()
+            .any(|row| matches!(row, Row::Message(message) if message.own));
+        let state = self.app.read(cx).post_follow_state(channel_id, root_id);
+        Some(post_followed(state, participated))
+    }
+
+    pub(super) fn toggle_pane_follow(&mut self, cx: &mut Context<Self>) {
+        if let Some(root_id) = self.pinned_thread.clone() {
+            self.toggle_post_follow(&root_id, cx);
+        }
     }
 
     pub(super) fn toggle_post_follow(&mut self, message_id: &str, cx: &mut Context<Self>) {

@@ -2155,6 +2155,8 @@ conversation:
     send_to: "Senden an: nur Thread"
     send_to_both: "Senden an: Thread und Chat"
     close: "Thread schliessen"
+    follow: "Thread verfolgen"
+    unfollow: "Thread nicht mehr verfolgen"
   header:
     back_to_channel: Zurück zum Kanal
     conversation: Unterhaltung
@@ -2755,12 +2757,13 @@ state:
     urgent_toast: "%{sender} hat eine dringende Nachricht gesendet"
   notifications:
     turn_off: "Benachrichtigungen deaktivieren"
-    turn_on: "Benachrichtigungen aktivieren"
   post_follow:
-    turned_on: "Benachrichtigungen aktiviert"
-    turned_off: "Benachrichtigungen deaktiviert"
-    turn_on_failed: "Benachrichtigungen konnten nicht aktiviert werden"
-    turn_off_failed: "Benachrichtigungen konnten nicht deaktiviert werden"
+    follow: "Thread verfolgen"
+    unfollow: "Thread nicht mehr verfolgen"
+    turned_on: "Thread wird verfolgt"
+    turned_off: "Thread wird nicht mehr verfolgt"
+    turn_on_failed: "Der Thread konnte nicht verfolgt werden"
+    turn_off_failed: "Der Thread konnte nicht mehr verfolgt werden"
   presence:
     last_seen: "Zuletzt online: %{time}"
     notify_when_available: "Bei Verfügbarkeit benachrichtigen"

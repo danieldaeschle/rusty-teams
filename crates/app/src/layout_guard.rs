@@ -7255,10 +7255,13 @@ pub(crate) mod frames {
             })
         });
         collect(&mut visual, Some(THREAD_FOOTER_TAG));
+        // The list also draws rows beyond the window, so the first bubble is not always on screen.
+        let timeline = visual.debug_bounds(TIMELINE_TAG).expect("timeline");
         let bubble = BUBBLE_TAGS
             .iter()
-            .find_map(|tag| visual.debug_bounds(tag))
-            .expect("a post bubble");
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .find(|bounds| timeline.contains(&bounds.center()))
+            .expect("a post bubble in view");
         visual.simulate_mouse_move(bubble.center(), None, Default::default());
         collect(&mut visual, Some(TOOLBAR_THREAD_TAG));
         let toolbar = visual.debug_bounds(MESSAGE_TOOLBAR_TAG).expect("toolbar");

@@ -2155,6 +2155,8 @@ conversation:
     send_to: "傳送至：僅討論串"
     send_to_both: "傳送至：討論串和聊天"
     close: "關閉討論串"
+    follow: "追蹤討論串"
+    unfollow: "取消追蹤討論串"
   header:
     back_to_channel: 返回頻道
     conversation: "交談"
@@ -2755,12 +2757,13 @@ state:
     urgent_toast: "%{sender} 傳送緊急訊息"
   notifications:
     turn_off: "關閉通知"
-    turn_on: "開啟通知"
   post_follow:
-    turned_on: "已開啟通知"
-    turned_off: "已關閉通知"
-    turn_on_failed: "無法開啟通知"
-    turn_off_failed: "無法關閉通知"
+    follow: "追蹤討論串"
+    unfollow: "取消追蹤討論串"
+    turned_on: "已追蹤討論串"
+    turned_off: "已取消追蹤討論串"
+    turn_on_failed: "無法追蹤討論串"
+    turn_off_failed: "無法取消追蹤討論串"
   presence:
     last_seen: "上次上線時間: %{time}"
     notify_when_available: "在對方有空時通知我"

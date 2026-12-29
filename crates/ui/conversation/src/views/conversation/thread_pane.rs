@@ -16,7 +16,7 @@ use crate::rows::{Row, reply_excerpt};
 use crate::sidebar_model::ChannelKind;
 use crate::theme;
 use crate::views::composer::Composer;
-use crate::views::widgets::icon;
+use crate::views::widgets::{icon, symbol};
 
 pub const THREAD_PANE_SEND_TO_TAG: &str = "thread-pane/send-to";
 pub const THREAD_PANE_TAG: &str = "shell/islands/main/thread-pane";
@@ -568,6 +568,7 @@ impl ConversationView {
                             .child(self.pane_title(cx)),
                     ),
             )
+            .child(self.render_pane_follow(cx))
             .child(
                 Button::new("thread-pane-close")
                     .icon(IconName::X)
@@ -577,6 +578,26 @@ impl ConversationView {
                     .tooltip(tr("conversation.thread_pane.close"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(PaneEvent::Close))),
             )
+            .into_any_element()
+    }
+
+    /// The follow button of the header: nothing in a chat.
+    fn render_pane_follow(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(followed) = self.pane_follow(cx) else {
+            return div().into_any_element();
+        };
+        let (glyph, label) = if followed {
+            ("unfollow_thread", tr("conversation.thread_pane.unfollow"))
+        } else {
+            ("follow_thread", tr("conversation.thread_pane.follow"))
+        };
+        Button::new("thread-pane-follow")
+            .icon(symbol(glyph, 16., theme::text()))
+            .ghost()
+            .size(px(BUTTON_SIZE))
+            .rounded(px(8.))
+            .tooltip(label)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_pane_follow(cx)))
             .into_any_element()
     }
 
@@ -874,6 +895,59 @@ mod tests {
             assert!(pane.in_pane);
             assert_eq!(pane.mode_thread_root().as_deref(), Some(root.as_str()));
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_pane_follows_and_unfollows_its_thread_and_the_channel_has_no_such_button(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(root.clone(), window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        s.view.read_with(cx, |view, cx| {
+            assert_eq!(view.pane_follow(cx), None, "the channel view is not a pane");
+            assert_eq!(
+                view.post_follow(&root, cx).is_some(),
+                true,
+                "its post can be followed"
+            );
+        });
+        let before = pane.read_with(cx, |pane, cx| pane.pane_follow(cx));
+        let before = before.expect("a channel thread can be followed");
+        pane.update(cx, |pane, cx| pane.toggle_pane_follow(cx));
+        pane.read_with(cx, |pane, cx| {
+            assert_eq!(pane.pane_follow(cx), Some(!before));
+            // The menu of the root message in the pane takes the same state.
+            assert_eq!(pane.post_follow(&root, cx), Some(!before));
+            assert_eq!(pane.post_follow("someone-elses-reply", cx), None);
+        });
+        pane.update(cx, |pane, cx| pane.toggle_pane_follow(cx));
+        pane.read_with(cx, |pane, cx| {
+            assert_eq!(pane.pane_follow(cx), Some(before))
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_demo_thread_nobody_of_us_wrote_in_starts_unfollowed_and_can_be_followed(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread("i6".into(), window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        pane.read_with(cx, |pane, cx| assert_eq!(pane.pane_follow(cx), Some(false)));
+        pane.update(cx, |pane, cx| pane.toggle_pane_follow(cx));
+        pane.read_with(cx, |pane, cx| assert_eq!(pane.pane_follow(cx), Some(true)));
     }
 
     #[gpui_kit::test]
