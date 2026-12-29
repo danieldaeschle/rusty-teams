@@ -699,7 +699,7 @@ install:
   not_now: Teraz nie
   dont_ask: "Znova sa nepýtať"
   failed: "Inštalácia zlyhala: %{detail}"
-  removed: "Odstránené z ponuky aplikácií a z automatického spúšťania. Prihlásenie a správy zostanú v tomto zariadení, kým sa neodhlásite."
+  removed: "Odstránené z ponuky aplikácií a z automatického spúšťania. Prihlásenie a správy zostávajú v tomto zariadení. Ak ich chcete odstrániť, odhláste sa pred ukončením aplikácie."
   remove_failed: "Odstránenie zlyhalo: %{detail}"
   menu_title: Ponuka aplikácií
   installed_detail: "Nainštalované v priečinku %{folder}"

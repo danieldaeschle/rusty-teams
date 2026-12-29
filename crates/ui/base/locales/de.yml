@@ -699,7 +699,7 @@ install:
   not_now: Nicht jetzt
   dont_ask: Nicht mehr fragen
   failed: "Installation fehlgeschlagen: %{detail}"
-  removed: "Aus dem Anwendungsmenü und dem Autostart entfernt. Anmeldung und Nachrichten bleiben auf diesem Gerät, bis Sie sich abmelden."
+  removed: "Aus dem Anwendungsmenü und dem Autostart entfernt. Anmeldung und Nachrichten bleiben auf diesem Gerät. Um sie zu löschen, melden Sie sich vor dem Beenden ab."
   remove_failed: "Entfernen fehlgeschlagen: %{detail}"
   menu_title: Anwendungsmenü
   installed_detail: "Installiert in %{folder}"

@@ -38,3 +38,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 ```
 
 Releases up to 0.10.1 have neither.
+
+## Audio and video library
+
+Calls use LiveKit's prebuilt `libwebrtc`. The build is pinned in `vendor/webrtc-sys-build/src/lib.rs`, and the local patches are listed in `vendor/webrtc-sys/PATCH.md`. Dependabot and `cargo deny` do not see it, so a weekly job (`.github/workflows/libwebrtc-release.yml`) compares it with LiveKit's newest build and opens an issue when they differ.

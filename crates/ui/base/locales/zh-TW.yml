@@ -699,7 +699,7 @@ install:
   not_now: 稍後再說
   dont_ask: "不要再詢問"
   failed: "無法安裝：%{detail}"
-  removed: "已從應用程式選單和自動啟動移除。登入資訊和訊息會保留在此裝置上，直到你登出。"
+  removed: "已從應用程式選單和自動啟動移除。登入資訊和訊息會保留在此裝置上。若要刪除，請在結束應用程式前登出。"
   remove_failed: "無法移除：%{detail}"
   menu_title: 應用程式選單
   installed_detail: "已安裝於 %{folder}"

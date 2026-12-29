@@ -699,7 +699,7 @@ install:
   not_now: Şimdi değil
   dont_ask: Bir daha sorma
   failed: "Yüklenemedi: %{detail}"
-  removed: "Uygulama menüsünden ve otomatik başlatmadan kaldırıldı. Oturumunuz ve iletileriniz, oturumu kapatana kadar bu cihazda kalır."
+  removed: "Uygulama menüsünden ve otomatik başlatmadan kaldırıldı. Oturumunuz ve iletileriniz bu cihazda kalır. Silmek için uygulamadan çıkmadan önce oturumu kapatın."
   remove_failed: "Kaldırılamadı: %{detail}"
   menu_title: Uygulama menüsü
   installed_detail: "%{folder} konumuna yüklendi"
