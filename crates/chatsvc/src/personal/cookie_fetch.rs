@@ -134,6 +134,71 @@ mod tests {
         );
     }
 
+    /// Teams web leaves the `mtsvc` token of a hidden page expired. Names and the status need it.
+    #[test]
+    fn an_expired_token_is_renewed_once_for_all_requests() {
+        let answers = |renewal: &str| {
+            let script = format!(
+                r#"{page}
+                const now = Date.now() / 1000;
+                const token = (secret, host, seconds) => [secret, {{credentialType: 'AccessToken', tokenType: 'Bearer', secret,
+                  homeAccountId: 'user.tenant', expiresOn: String(now + seconds), target: `https://${{host}}/.default`}}];
+                const refresh = (secret, home) => [secret, {{credentialType: 'RefreshToken', secret, clientId: 'client',
+                  homeAccountId: home, expiresOn: String(now + 3600)}}];
+                const asked = [];
+                global.fetch = async (url, init) => {{
+                  if (url.includes('/authz/')) return new Response(JSON.stringify({{skypeToken: {{skypetoken: 'skype', expiresIn: 3600}}}}));
+                  if (url.includes('/oauth2/')) {{
+                    asked.push([url, init.body.get('refresh_token'), init.body.get('scope').split(' ')[0]]);
+                    return {renewal};
+                  }}
+                  asked.push([url, init.headers.Authorization]);
+                  return new Response('{{}}');
+                }};
+                const run = async (url) => {{ const args = {{url, method: 'GET'}}; {fetch} }};
+                sealedPage([token('auth', 'auth.fl.teams.microsoft.com', 3600), token('old', 'mtsvc.fl.teams.microsoft.com', -60),
+                    refresh('other', 'other.tenant'), refresh('mine', 'user.tenant'),
+                    ['x.active-account-filters', {{homeAccountId: 'user.tenant'}}]])
+                  .then(async () => {{
+                    const first = await Promise.all(['a', 'b'].map((name) => run('https://teams.live.com/api/mt/' + name)));
+                    const later = await run('https://teams.live.com/ups/global/c');
+                    return [...first, later].map((answer) => answer.status);
+                  }})
+                  .then((statuses) => process.stdout.write(JSON.stringify([statuses, asked])));"#,
+                page = include_str!("../../../session/tests/sealed_page.js"),
+                fetch = *PERSONAL_COOKIE_FETCH,
+            );
+            let output = std::process::Command::new("node")
+                .args(["-e", &script])
+                .output()
+                .expect("node runs the Teams Free page script");
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap_or_else(|_| {
+                panic!("{}", String::from_utf8_lossy(&output.stderr));
+            })
+        };
+        let renewal = json!([
+            "https://login.microsoftonline.com/tenant/oauth2/v2.0/token",
+            "mine",
+            "https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite"
+        ]);
+        assert_eq!(
+            answers("new Response(JSON.stringify({access_token: 'new', expires_in: 3600}))"),
+            json!([
+                [200, 200, 200],
+                [
+                    renewal,
+                    ["https://teams.live.com/api/mt/a", "Bearer new"],
+                    ["https://teams.live.com/api/mt/b", "Bearer new"],
+                    ["https://teams.live.com/ups/global/c", "Bearer new"]
+                ]
+            ])
+        );
+        assert_eq!(
+            answers("new Response('{}', {status: 400})"),
+            json!([[0, 0, 0], [renewal]])
+        );
+    }
+
     /// An account can be at home in another region than `global` (#984). Its sign-in names the
     /// place, and the service can name another one with a 404. A foreign one gets no bearer.
     #[test]
