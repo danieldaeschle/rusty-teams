@@ -531,6 +531,15 @@ async fn sync_once(
     let mut chats = merge_chats(csa_chats, chatsvc_chats);
     listed_departures_move_the_chat(&mut chats);
     let hidden_until = collect_hidden_until(updates.as_ref(), &conversations);
+    let cleared: Vec<(String, i64)> =
+        collect_until(updates.as_ref(), &conversations, &["clearHistoryTime"])
+            .into_iter()
+            .collect();
+    for conversation_id in store.clear_histories(&cleared).unwrap_or_default() {
+        let _ = events.send(BackendEvent::Core(CoreEvent::MessagesChanged {
+            conversation_id,
+        }));
+    }
     let mut hidden_ids = Vec::new();
     chats.retain(|chat| {
         let is_hidden = hidden_until.get(&chat.id).is_some_and(|&until_ms| {
@@ -654,23 +663,37 @@ fn timestamp_ms_field(value: &Value, key: &str) -> Option<i64> {
     (ms > 0).then_some(ms)
 }
 
-fn hidden_until_from_chat(chat: &Value) -> Option<i64> {
+/// The latest of the times `names` on the chat or in its properties.
+fn until_from_chat(chat: &Value, names: &[&str]) -> Option<i64> {
     let props = chat.get("properties");
-    [
-        timestamp_ms_field(chat, "historyHiddenTime"),
-        timestamp_ms_field(chat, "clearHistoryTime"),
-        props.and_then(|p| timestamp_ms_field(p, "historyHiddenTime")),
-        props.and_then(|p| timestamp_ms_field(p, "clearHistoryTime")),
-    ]
-    .into_iter()
-    .flatten()
-    .max()
+    names
+        .iter()
+        .flat_map(|name| {
+            [
+                timestamp_ms_field(chat, name),
+                props.and_then(|props| timestamp_ms_field(props, name)),
+            ]
+        })
+        .flatten()
+        .max()
 }
 
 /// Collects `historyHiddenTime` / `clearHistoryTime` (epoch ms) from CSA updates and chatsvc
 /// conversations so hidden/cleared personal chats stay out of the list until a newer message
 /// arrives (matching `hidden_chats.rs` for work accounts).
 fn collect_hidden_until(updates: Option<&Value>, conversations: &[Value]) -> HashMap<String, i64> {
+    collect_until(
+        updates,
+        conversations,
+        &["historyHiddenTime", "clearHistoryTime"],
+    )
+}
+
+fn collect_until(
+    updates: Option<&Value>,
+    conversations: &[Value],
+    names: &[&str],
+) -> HashMap<String, i64> {
     let mut hidden: HashMap<String, i64> = HashMap::new();
     let csa_chats = updates
         .and_then(|u| u.get("chats"))
@@ -681,7 +704,7 @@ fn collect_hidden_until(updates: Option<&Value>, conversations: &[Value]) -> Has
         let Some(id) = chat.get("id").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(until_ms) = hidden_until_from_chat(chat) {
+        if let Some(until_ms) = until_from_chat(chat, names) {
             hidden
                 .entry(id.to_owned())
                 .and_modify(|existing| *existing = (*existing).max(until_ms))
@@ -1648,7 +1671,7 @@ pub async fn load_older_personal(
     if !verify_older_history_owner(&store, &session).await? {
         return Ok(Vec::new());
     }
-    let records: Vec<_> = page
+    let mut records: Vec<_> = page
         .messages
         .iter()
         .filter_map(|native| {
@@ -1657,6 +1680,10 @@ pub async fn load_older_personal(
         })
         .collect();
     let oldest = records.iter().map(|record| record.created_at).min();
+    // The service still lists the messages of a removed history.
+    if let Some(until) = store.history_cleared_until(&conversation_id)? {
+        records.retain(|record| record.created_at.timestamp_millis() > until);
+    }
     store.upsert_messages_with_sync_state(
         &conversation_id,
         &records,
@@ -3427,6 +3454,13 @@ mod tests {
         assert_eq!(hidden.get("19:hidden@thread.v2"), Some(&1_700_000_005_000));
         assert_eq!(hidden.get("19:cleared@thread.v2"), Some(&1_700_000_009_000));
         assert!(!hidden.contains_key("19:visible@thread.v2"));
+        // Only a removed history deletes messages here, not a hidden chat.
+        let cleared = collect_until(Some(&updates), &conversations, &["clearHistoryTime"]);
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(
+            cleared.get("19:cleared@thread.v2"),
+            Some(&1_700_000_009_000)
+        );
     }
 
     #[test]
