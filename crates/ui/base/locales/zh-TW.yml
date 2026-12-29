@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: 這台電腦上已去敏化的診斷資料與近期通話報告
     create_bundle_button: 建立
     open_issue: GitHub Issue
-    open_issue_detail: 開啟 danieldaeschle/rusty-teams 並預填草稿
+    open_issue_detail: "開啟 %{repository} 並預填草稿"
     open_issue_button: 開啟
     copy_summary: 用戶端摘要
     copy_summary_detail: 複製與 Issue 相同的英文資訊區塊
@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "要移除聊天記錄嗎？"
   unmute: "取消靜音"
 chat_pop_out:
+  close_again: "此視窗中的檔案、語音訊息、編輯或回覆尚未傳送。再次關閉視窗即可捨棄。"
   new_window: "在新視窗中開啟"
   new_window_thread: "在新視窗中開啟交談"
   not_sent: "請先傳送或移除此視窗中的檔案、語音訊息、編輯或回覆。"
@@ -3238,7 +3239,7 @@ shared_tab:
   modified_by: "修改者"
   name: "名稱"
   new_folder: "新增資料夾"
-  open_sharepoint: "在 SharePoint 中開啟 ↗"
+  open_sharepoint: "在 SharePoint 中開啟"
   saved: "已儲存"
   size: "大小"
   move_to: "移動到"
