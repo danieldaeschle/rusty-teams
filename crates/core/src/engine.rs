@@ -150,6 +150,7 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) settings_writes: UserWrites,
     /// Makes a refresh's check and its cache store one step against a write's own store.
     pub(crate) folder_write_lock: tokio::sync::Mutex<()>,
+    pub(crate) channel_layout_lock: tokio::sync::Mutex<()>,
     /// The newest expand or collapse of each section, so an older one never stores over it.
     pub(crate) folder_toggles: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     /// Per section, when its last expand or collapse started or finished, on `folder_toggle_seq`.
@@ -163,6 +164,11 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// Threads channels whose feed was read since the app started: the first sync of the others
     /// reads it even when no reply came, and so does the one after a read that failed.
     pub(crate) feed_read: Mutex<HashSet<String>>,
+    /// When the `rcmetadata` list of a channel was last read, since the app started.
+    pub(crate) rc_read_at: Mutex<HashMap<String, std::time::Instant>>,
+    /// Channels whose `rcmetadata` list is being read right now: a second read of one waits for
+    /// nothing and does not start, so an older answer never lands after a newer one.
+    pub(crate) rc_in_flight: Mutex<HashSet<String>>,
     /// Group pictures this app just set, by chat id: a chat listing fetched before the change landed
     /// would otherwise put the old picture back.
     pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
@@ -239,6 +245,7 @@ impl<R: Remote> SyncEngine<R> {
             layout_writes: UserWrites::default(),
             settings_writes: UserWrites::default(),
             folder_write_lock: tokio::sync::Mutex::new(()),
+            channel_layout_lock: tokio::sync::Mutex::new(()),
             folder_toggles: std::sync::Mutex::default(),
             folder_toggles_touched: std::sync::Mutex::default(),
             folder_toggle_seq: AtomicU64::new(0),
@@ -249,6 +256,8 @@ impl<R: Remote> SyncEngine<R> {
             presence_subscribing: tokio::sync::Mutex::new(()),
             avatars_in_flight: Mutex::new(HashSet::new()),
             feed_read: Mutex::new(HashSet::new()),
+            rc_read_at: Mutex::new(HashMap::new()),
+            rc_in_flight: Mutex::new(HashSet::new()),
             set_pictures: Mutex::new(HashMap::new()),
             confirmed_reads: Mutex::default(),
             confirmed_channel_reads: Mutex::default(),

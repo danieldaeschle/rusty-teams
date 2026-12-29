@@ -207,7 +207,7 @@ fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
         .ok_or_else(|| std::io::Error::other("no data folder"));
     let request = folder.and_then(|folder| leave_request(&folder, next_email));
     let result = request.and_then(|(marker, earlier)| {
-        let spawned = std::env::current_exe().and_then(|exe| {
+        let spawned = app_base::updater::running_program().and_then(|exe| {
             std::process::Command::new(exe)
                 .args(arguments)
                 .env(

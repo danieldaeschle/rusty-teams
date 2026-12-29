@@ -347,19 +347,6 @@ impl ConversationView {
         Some(post_followed(state, participated))
     }
 
-    pub(super) fn request_post_follow(&mut self, message_id: &str, cx: &mut Context<Self>) {
-        if let Some(Selection::Channel(channel_id)) = self
-            .current
-            .as_ref()
-            .map(|current| current.selection.clone())
-            && self.post_follow(message_id, cx).is_some()
-        {
-            self.app.update(cx, |state, cx| {
-                state.request_post_follow_state(&channel_id, message_id, cx)
-            });
-        }
-    }
-
     pub(super) fn toggle_post_follow(&mut self, message_id: &str, cx: &mut Context<Self>) {
         let Some(followed) = self.post_follow(message_id, cx) else {
             return;

@@ -180,6 +180,13 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(Error::Unsupported("channel creation without chatsvc")) })
     }
+    fn set_channel_layout<'a>(
+        &'a self,
+        _channel: ExistingChannel<'a>,
+        _threaded: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("channel layout without chatsvc")) })
+    }
     fn update_channel<'a>(
         &'a self,
         _channel: ExistingChannel<'a>,
@@ -338,6 +345,35 @@ impl FolderSource for ChatsvcFolderSource {
         mailbox: Mailbox<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { Ok(self.team_admin.create_channel(&channel, mailbox).await?) })
+    }
+
+    fn set_channel_layout<'a>(
+        &'a self,
+        channel: ExistingChannel<'a>,
+        threaded: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let start = std::time::Instant::now();
+            self.team_admin
+                .set_channel_layout(channel, threaded)
+                .await?;
+            let written = std::time::Instant::now();
+            let saved = self
+                .pins
+                .confirmed_channel_layout(channel.team_thread_id, channel.channel_id)
+                .await?;
+            log::debug!(
+                "channel layout: write {:?}, confirmation {:?}",
+                written.duration_since(start),
+                written.elapsed()
+            );
+            if saved != Some(threaded) {
+                return Err(Error::Unsupported(
+                    "Teams did not confirm the requested layout",
+                ));
+            }
+            Ok(())
+        })
     }
 
     fn update_channel<'a>(

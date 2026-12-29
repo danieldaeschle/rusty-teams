@@ -27,7 +27,7 @@ pub use files::{
 pub use library::{
     DriveEntry, DriveItemVersion, FolderDownloadError, FolderDownloadOperation,
     FolderPublicationGuard, LibraryFolderManifest, LibraryManifestError, LibraryManifestItem,
-    LibraryManifestKind,
+    LibraryManifestKind, ShareLinkScope, ShareLinkType,
 };
 pub use mailbox::{
     AutomaticRepliesSetting, AutomaticRepliesStatus, ExternalAudience, MailboxDateTime,

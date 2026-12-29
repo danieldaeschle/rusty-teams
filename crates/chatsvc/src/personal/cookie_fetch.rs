@@ -68,6 +68,12 @@ impl MessageTransport for PersonalCookieTransport {
     }
 }
 
+impl MessageTransport for &PersonalCookieTransport {
+    async fn send(&self, request: Request) -> Result<ApiResponse> {
+        PersonalCookieTransport::send(*self, request).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

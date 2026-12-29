@@ -810,7 +810,7 @@ async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description()
         .unwrap();
 
     engine
-        .edit_channel("19:secret@thread.tacv2", " Renamed ", None)
+        .edit_channel("19:secret@thread.tacv2", Some(" Renamed "), None)
         .await
         .unwrap();
     let calls = source.calls.lock().unwrap().clone();
@@ -824,9 +824,23 @@ async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description()
         .unwrap()
         .unwrap();
     assert_eq!(renamed.name, "Renamed");
+    // A second editor opened before the rename finished and only edited the description.
+    engine
+        .edit_channel("19:secret@thread.tacv2", None, Some("After"))
+        .await
+        .unwrap();
+    assert_eq!(
+        engine
+            .store()
+            .channel("19:secret@thread.tacv2")
+            .unwrap()
+            .unwrap()
+            .name,
+        "Renamed"
+    );
     assert!(
         engine
-            .edit_channel("19:secret@thread.tacv2", "  ", None)
+            .edit_channel("19:secret@thread.tacv2", Some("  "), None)
             .await
             .is_err()
     );
@@ -1369,4 +1383,250 @@ async fn a_feed_that_fails_after_a_good_read_is_read_again_by_a_sync_without_a_r
         3,
         "once it worked, a sync without a reply leaves it"
     );
+}
+
+fn rc_calls(fake: &Fake) -> Vec<String> {
+    fake.calls()
+        .into_iter()
+        .filter(|call| call.starts_with("rc_list"))
+        .collect()
+}
+
+fn rc_list_of(
+    entries: &[(&str, Option<chatsvc::PostFollowState>, Option<i64>)],
+    max_lu: i64,
+    has_more: bool,
+) -> chatsvc::RcList {
+    chatsvc::RcList {
+        threads: entries
+            .iter()
+            .map(|(root, follow, unread_after)| chatsvc::ThreadState {
+                root_id: (*root).to_owned(),
+                follow: follow.map_or(chatsvc::FeedFollow::Unknown, chatsvc::FeedFollow::State),
+                seen_reply_id: Some(70),
+                unread_after: *unread_after,
+            })
+            .collect(),
+        max_lu: Some(max_lu),
+        has_more,
+    }
+}
+
+const MIN_AGE_NEVER: std::time::Duration = std::time::Duration::from_secs(3600);
+
+#[tokio::test]
+async fn the_list_of_a_channel_is_stored_from_zero_and_then_from_its_newest_change() {
+    use chatsvc::PostFollowState::{ExplicitFollow, ExplicitUnfollow, ImplicitFollow};
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    // A Posts channel: not threaded, the feed read does not apply to it.
+    fake.rc_lists.lock().unwrap().insert(
+        CHANNEL.to_owned(),
+        rc_list_of(
+            &[
+                ("1100", Some(ImplicitFollow), None),
+                ("1200", None, Some(60)),
+            ],
+            5000,
+            false,
+        ),
+    );
+    engine
+        .read_thread_states(CHANNEL, std::time::Duration::ZERO)
+        .await;
+    assert_eq!(rc_calls(&fake), vec![format!("rc_list {CHANNEL} 0")]);
+    let stored = engine.store().thread_states(CHANNEL).unwrap();
+    assert_eq!(
+        stored
+            .iter()
+            .map(|row| (row.root_id.as_str(), row.follow, row.unread_after))
+            .collect::<Vec<_>>(),
+        vec![("1100", Some(2), None), ("1200", None, Some(60))]
+    );
+    assert_eq!(engine.store().thread_state_since(CHANNEL).unwrap(), 5000);
+
+    // Another device unfollowed one and followed the other: only those come back.
+    fake.rc_lists.lock().unwrap().insert(
+        CHANNEL.to_owned(),
+        rc_list_of(
+            &[
+                ("1100", Some(ExplicitUnfollow), None),
+                ("1200", Some(ExplicitFollow), Some(60)),
+            ],
+            7000,
+            false,
+        ),
+    );
+    engine
+        .read_thread_states(CHANNEL, std::time::Duration::ZERO)
+        .await;
+    assert_eq!(
+        rc_calls(&fake).last().unwrap(),
+        &format!("rc_list {CHANNEL} 5000")
+    );
+    let follows: Vec<_> = engine
+        .store()
+        .thread_states(CHANNEL)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.follow)
+        .collect();
+    assert_eq!(
+        follows,
+        vec![Some(3), Some(1)],
+        "changed elsewhere, changed here"
+    );
+    assert_eq!(engine.store().thread_state_since(CHANNEL).unwrap(), 7000);
+}
+
+#[tokio::test]
+async fn an_entry_that_says_nothing_about_following_keeps_what_is_stored() {
+    use chatsvc::PostFollowState::ExplicitFollow;
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    fake.rc_lists.lock().unwrap().insert(
+        CHANNEL.to_owned(),
+        rc_list_of(&[("1100", Some(ExplicitFollow), None)], 10, false),
+    );
+    engine
+        .read_thread_states(CHANNEL, std::time::Duration::ZERO)
+        .await;
+    fake.rc_lists.lock().unwrap().insert(
+        CHANNEL.to_owned(),
+        rc_list_of(&[("1100", None, Some(65))], 20, false),
+    );
+    engine
+        .read_thread_states(CHANNEL, std::time::Duration::ZERO)
+        .await;
+    let row = engine
+        .store()
+        .thread_state(CHANNEL, "1100")
+        .unwrap()
+        .unwrap();
+    assert_eq!((row.follow, row.unread_after), (Some(1), Some(65)));
+}
+
+#[tokio::test]
+async fn a_list_with_more_than_one_page_stores_what_it_has_and_keeps_the_cursor() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    fake.rc_lists.lock().unwrap().insert(
+        CHANNEL.to_owned(),
+        rc_list_of(&[("1100", None, Some(60))], 9000, true),
+    );
+    engine
+        .read_thread_states(CHANNEL, std::time::Duration::ZERO)
+        .await;
+    assert_eq!(engine.store().thread_states(CHANNEL).unwrap().len(), 1);
+    assert_eq!(
+        engine.store().thread_state_since(CHANNEL).unwrap(),
+        0,
+        "the older part after the page was not read: the next read starts again"
+    );
+}
+
+#[tokio::test]
+async fn a_list_that_failed_changes_nothing_and_is_asked_again_when_old_enough() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.read_thread_states(CHANNEL, MIN_AGE_NEVER).await;
+    assert!(engine.store().thread_states(CHANNEL).unwrap().is_empty());
+    assert_eq!(engine.store().thread_state_since(CHANNEL).unwrap(), 0);
+    fake.rc_lists.lock().unwrap().insert(
+        CHANNEL.to_owned(),
+        rc_list_of(&[("1100", None, None)], 10, false),
+    );
+    // The failed try counts for the throttle, so a channel that always fails is not asked at
+    // every sync.
+    engine.read_thread_states(CHANNEL, MIN_AGE_NEVER).await;
+    assert!(engine.store().thread_states(CHANNEL).unwrap().is_empty());
+    engine
+        .read_thread_states(CHANNEL, std::time::Duration::ZERO)
+        .await;
+    assert_eq!(engine.store().thread_states(CHANNEL).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_channel_read_a_moment_ago_is_not_read_again_until_it_is_old_enough() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    fake.rc_lists.lock().unwrap().insert(
+        CHANNEL.to_owned(),
+        rc_list_of(&[("1100", None, None)], 10, false),
+    );
+    engine
+        .read_thread_states(CHANNEL, std::time::Duration::ZERO)
+        .await;
+    engine.read_thread_states(CHANNEL, MIN_AGE_NEVER).await;
+    assert_eq!(rc_calls(&fake).len(), 1, "read a moment ago");
+    engine
+        .read_thread_states(CHANNEL, std::time::Duration::ZERO)
+        .await;
+    assert_eq!(rc_calls(&fake).len(), 2, "old enough for a minimum of zero");
+}
+
+#[tokio::test]
+async fn a_channel_is_not_read_again_while_its_list_is_on_its_way() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    fake.rc_lists.lock().unwrap().insert(
+        CHANNEL.to_owned(),
+        rc_list_of(&[("1100", None, None)], 10, false),
+    );
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *fake.rc_list_gate.lock().unwrap() = Some(gate.clone());
+    let zero = std::time::Duration::ZERO;
+    let first = engine.read_thread_states(CHANNEL, zero);
+    tokio::pin!(first);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(std::future::Future::poll(first.as_mut(), &mut context).is_pending());
+    assert_eq!(rc_calls(&fake).len(), 1, "the first read is on its way");
+
+    // Even with no minimum age, a second read of the channel does not start.
+    engine.read_thread_states(CHANNEL, zero).await;
+    assert_eq!(rc_calls(&fake).len(), 1, "no second read in flight");
+
+    gate.notify_one();
+    first.await;
+    assert_eq!(engine.store().thread_states(CHANNEL).unwrap().len(), 1);
+    engine.read_thread_states(CHANNEL, zero).await;
+    assert_eq!(rc_calls(&fake).len(), 2, "free again once the read ended");
+}
+
+#[tokio::test]
+async fn a_sync_of_any_channel_reads_its_list_once_and_announces_what_changed() {
+    use chatsvc::PostFollowState::ImplicitFollow;
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    without_bootstrap_reply(&fake);
+    *fake.delta_items.lock().unwrap() = vec![thread(40, 40, 0)];
+    fake.rc_lists.lock().unwrap().insert(
+        CHANNEL.to_owned(),
+        rc_list_of(&[("1100", Some(ImplicitFollow), None)], 10, false),
+    );
+    let mut events = engine.subscribe();
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(
+        rc_calls(&fake).len(),
+        1,
+        "the second sync a moment later does not ask again"
+    );
+    assert_eq!(
+        engine
+            .store()
+            .thread_state(CHANNEL, "1100")
+            .unwrap()
+            .unwrap()
+            .follow,
+        Some(2)
+    );
+    let mut announced = false;
+    while let Ok(event) = events.try_recv() {
+        announced |= event
+            == CoreEvent::MessagesChanged {
+                conversation_id: CHANNEL.to_owned(),
+            };
+    }
+    assert!(announced, "the view hears of the new state");
 }

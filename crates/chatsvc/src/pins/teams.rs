@@ -80,13 +80,25 @@ pub struct TeamLayout {
 }
 
 impl<T: CsaTransport> Pins<T> {
-    pub async fn team_layout(&self) -> Result<Vec<TeamLayout>> {
+    async fn teams_body(&self) -> Result<Value> {
         let answer = self
             .transport
             .send(Request::get(format!("{}?{TEAMS_QUERY}", self.base_url)))
             .await?;
         ensure_success(&answer)?;
-        parse_team_layout(&answer.body)
+        Ok(answer.body)
+    }
+
+    pub async fn team_layout(&self) -> Result<Vec<TeamLayout>> {
+        parse_team_layout(&self.teams_body().await?)
+    }
+
+    pub async fn confirmed_channel_layout(
+        &self,
+        team: &str,
+        channel: &str,
+    ) -> Result<Option<bool>> {
+        Ok(explicit_layout(&self.teams_body().await?, team, channel))
     }
 
     pub async fn team_listing(&self) -> Result<Vec<ListedTeam>> {
@@ -96,6 +108,36 @@ impl<T: CsaTransport> Pins<T> {
             .await?;
         ensure_success(&answer)?;
         parse_team_listing(&answer.body)
+    }
+}
+
+// The display fallback to Posts on missing modality is not a write acknowledgement.
+fn explicit_layout(body: &Value, team: &str, channel: &str) -> Option<bool> {
+    let found = body["teams"]
+        .as_array()?
+        .iter()
+        .find(|t| t["id"] == team && t["isDeleted"] != true)?["channels"]
+        .as_array()?
+        .iter()
+        .find(|c| c["id"] == channel && c["isDeleted"] != true)?;
+    match found["modality"].as_str()? {
+        THREADS_MODALITY => Some(true),
+        "PostReply" => Some(false),
+        _ => None,
+    }
+}
+
+#[test]
+fn channel_layout_requires_explicit_readback() {
+    for (value, expected) in [
+        ("PostReply", Some(false)),
+        ("Conversational", Some(true)),
+        ("unknown", None),
+    ] {
+        let body = serde_json::json!({"teams":[{"id":"team","channels":[{"id":"c","modality":value},{"id":"legacy"}]}]});
+        assert_eq!(explicit_layout(&body, "team", "c"), expected);
+        assert_eq!(explicit_layout(&body, "team", "legacy"), None);
+        assert_eq!(explicit_layout(&body, "other", "c"), None);
     }
 }
 
@@ -254,7 +296,12 @@ fn parse_team(team: &Value) -> Option<TeamLayout> {
                 .iter()
                 .filter(|channel| flag(channel, "isDeleted") != Some(true))
                 .filter_map(|channel| {
-                    let general = flag(channel, "isGeneral").unwrap_or(false);
+                    // Teams also identifies General by the team's own thread ID.
+                    let general = flag(channel, "isGeneral").unwrap_or_else(|| {
+                        team["id"]
+                            .as_str()
+                            .is_some_and(|id| !id.is_empty() && channel["id"] == id)
+                    });
                     let shown = if general {
                         general_shown
                     } else {
@@ -273,6 +320,7 @@ fn parse_team(team: &Value) -> Option<TeamLayout> {
                         substrate_group_id: channel
                             .get("substrateGroupId")
                             .and_then(Value::as_str)
+                            .filter(|id| !id.trim().is_empty())
                             .map(str::to_owned),
                         external_members: channel
                             .get("membershipSummary")
@@ -385,6 +433,19 @@ mod tests {
             .map(|channel| channel.external_members)
             .collect();
         assert_eq!(marked, [true, false, false]);
+    }
+
+    #[test]
+    fn channel_layout_uses_team_thread_when_general_flag_is_omitted() {
+        let body = json!({"teams":[{"id":"thread", "channels":[
+            {"id":"thread"}, {"id":"other","displayName":"General","substrateGroupId":""},
+            {"id":"private","substrateGroupId":"group"}
+        ]}]});
+        let channels = &parse_team_layout(&body).unwrap()[0].channels;
+        assert!(channels[0].general);
+        assert!(!channels[1].general);
+        assert!(channels[1].substrate_group_id.is_none());
+        assert_eq!(channels[2].substrate_group_id.as_deref(), Some("group"));
     }
 
     #[test]
