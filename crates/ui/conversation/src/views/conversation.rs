@@ -2899,6 +2899,8 @@ impl Render for ConversationView {
                     if this.escape_access_panel(window, cx) {
                         cx.stop_propagation();
                     }
+                } else if this.escape_selected_archive(window, cx) {
+                    cx.stop_propagation();
                 } else if this.reaction_details.is_some() {
                     this.close_reaction_details(cx);
                     cx.stop_propagation();
