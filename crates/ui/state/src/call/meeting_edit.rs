@@ -40,10 +40,7 @@ impl MeetingEdit {
                 end_date.and_time(NaiveTime::MIN) + Duration::days(1),
             )
         } else {
-            (
-                date.and_time(values.start),
-                end_date.and_time(values.end),
-            )
+            (date.and_time(values.start), end_date.and_time(values.end))
         };
         MeetingDraft {
             subject: values.subject.clone(),
@@ -153,12 +150,7 @@ fn all_day_range(event: &CalendarEvent, zone: &impl TimeZone) -> (NaiveDate, Nai
 pub fn edit_for(event: &CalendarEvent, zone: &impl TimeZone) -> MeetingEdit {
     let (date, end_date, start, end) = if event.all_day {
         let (first, last) = all_day_range(event, zone);
-        (
-            Some(first),
-            Some(last),
-            NaiveTime::MIN,
-            NaiveTime::MIN,
-        )
+        (Some(first), Some(last), NaiveTime::MIN, NaiveTime::MIN)
     } else {
         let start = event.start.with_timezone(zone).naive_local();
         let end = event.end.with_timezone(zone).naive_local();
@@ -507,10 +499,7 @@ mod tests {
         };
         let edit = edit_for(&event, &zone);
         assert!(edit.original.options.all_day);
-        assert_eq!(
-            edit.original.date,
-            NaiveDate::from_ymd_opt(2026, 12, 14)
-        );
+        assert_eq!(edit.original.date, NaiveDate::from_ymd_opt(2026, 12, 14));
         assert_eq!(
             edit.original.end_date,
             NaiveDate::from_ymd_opt(2026, 12, 15)

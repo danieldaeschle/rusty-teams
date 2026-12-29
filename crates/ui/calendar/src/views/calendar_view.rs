@@ -212,8 +212,7 @@ impl AllDayDrag {
     /// dropped outside the columns.
     fn new_dates(&self) -> Option<(NaiveDate, NaiveDate)> {
         let target = self.target?;
-        (target != self.first)
-            .then(|| (target, target + chrono::Duration::days(self.days)))
+        (target != self.first).then(|| (target, target + chrono::Duration::days(self.days)))
     }
 }
 
@@ -718,8 +717,8 @@ impl CalendarView {
     /// The day column under a window position in the all-day row, from the columns the grid drew.
     fn all_day_day_at(&self, position: Point<Pixels>) -> Option<NaiveDate> {
         let panels = self.panel_scroll.bounds();
-        let visible = panels.contains(&position)
-            && position.x >= panels.left() + px(self.gutter.get());
+        let visible =
+            panels.contains(&position) && position.x >= panels.left() + px(self.gutter.get());
         if !visible {
             return None;
         }
@@ -764,8 +763,8 @@ impl CalendarView {
         if !drag.moved {
             return;
         }
-        drag.target = day
-            .map(|day| drag.first + chrono::Duration::days((day - drag.anchor).num_days()));
+        drag.target =
+            day.map(|day| drag.first + chrono::Duration::days((day - drag.anchor).num_days()));
         cx.notify();
     }
 
@@ -3585,10 +3584,7 @@ mod tests {
         let (from, from_end) = all_day_dates(&before, Local);
         let (grab, to, target, shift) = view.read_with(&visual, |view, _| {
             let columns = view.day_columns.borrow();
-            let current = columns
-                .iter()
-                .position(|(date, _)| *date == from)
-                .unwrap();
+            let current = columns.iter().position(|(date, _)| *date == from).unwrap();
             let target = if current + 1 < columns.len() {
                 current + 1
             } else {
