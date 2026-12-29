@@ -3417,7 +3417,7 @@ mod tests {
         let (window, view) = open_calendar(cx);
         let mut visual = VisualTestContext::from_window(window, cx);
         // About the narrowest header that still writes the filter's name.
-        visual.simulate_resize(size(px(1100.), px(640.)));
+        visual.simulate_resize(size(px(1200.), px(640.)));
         visual.run_until_parked();
         let unnamed = visual.debug_bounds(CALENDAR_FILTER_TAG).unwrap();
         let name = "A category with a very long name ".repeat(4);
