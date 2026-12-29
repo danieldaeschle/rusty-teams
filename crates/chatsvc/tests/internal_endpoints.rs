@@ -58,6 +58,10 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
         "host check of documents shown in the app",
     ),
     ("app/src/views/chat_list_menu_tests.rs", "test fixture"),
+    (
+        "ui/conversation/src/views/conversation/chat_call_tests.rs",
+        "test fixture",
+    ),
 ];
 
 #[test]
