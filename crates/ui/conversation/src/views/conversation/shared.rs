@@ -1282,7 +1282,7 @@ impl ConversationView {
                 self.open_version_history(index, generation, window, cx);
             }
             SharedCommand::Share(index, generation) => {
-                self.open_share_dialog(index, generation, window, cx);
+                let _ = self.open_share_dialog(index, generation, window, cx);
             }
             SharedCommand::DownloadFolder(index, generation) => {
                 self.download_folder_archive(index, generation, cx);
@@ -3045,7 +3045,7 @@ impl ConversationView {
         // The dialog reads this view, which is being changed until this returns.
         let view = cx.entity();
         window.defer(cx, move |window, cx| {
-            if !view.read(cx).access_overview_active(cx) {
+            if !view.read(cx).access_overview_active(cx) && !window.has_active_dialog(cx) {
                 open_transfer_picker(view, kind, source_folder, path, entries, window, cx);
             }
         });
@@ -4531,28 +4531,78 @@ impl ConversationView {
         generation: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<Entity<ShareLinkDialog>> {
         let Some(entry) = self.library_entry(index, generation) else {
-            return;
+            return None;
         };
-        if !self.library_mutation_allowed(cx) {
-            return;
+        if !self.library_mutation_allowed(cx)
+            || self.covered
+            || self.shared.upload_conflict_open
+            || window.has_active_dialog(cx)
+        {
+            return None;
         }
+        let (Some(folder), Some(conversation)) = (
+            self.shared.path.as_ref().map(|path| path.current().clone()),
+            self.conversation_id(),
+        ) else {
+            return None;
+        };
+        let state = self.app.read(cx);
+        if !state.shown {
+            return None;
+        }
+        let guard = if state.mode.demo {
+            None
+        } else {
+            let Some(guard) = state
+                .engine
+                .as_ref()
+                .and_then(|engine| engine.access_overview_guard())
+            else {
+                return None;
+            };
+            Some(guard)
+        };
+        let context = FolderArchiveContext {
+            conversation,
+            folder,
+            entry: entry.clone(),
+            index,
+            generation,
+            org_epoch: state.org_visibility_epoch(),
+            demo: state.mode.demo,
+            engine: state.engine.as_ref().map(Arc::downgrade),
+        };
+        let account = state.account.clone();
+        let store = Arc::downgrade(&state.store);
         let view = cx.entity();
         let dialog = cx.new(|_| ShareLinkDialog {
             view,
-            entry: entry.clone(),
+            context,
+            account,
+            store,
+            guard,
+            focus: None,
             link_type: ShareLinkType::View,
             link_scope: ShareLinkScope::Organization,
             step: ShareStep::Choosing,
         });
-        open_share_link_dialog(dialog, entry, window, cx);
+        open_share_link_dialog(dialog.clone(), entry, window, cx);
+        dialog.update(cx, |dialog, cx| {
+            dialog.focus = window.focused(cx);
+        });
+        Some(dialog)
     }
 }
 
 struct ShareLinkDialog {
     view: Entity<ConversationView>,
-    entry: DriveEntry,
+    context: FolderArchiveContext,
+    account: store::account::Account,
+    store: Weak<store::Store>,
+    guard: Option<teams_core::SessionEpochGuard>,
+    focus: Option<FocusHandle>,
     link_type: ShareLinkType,
     link_scope: ShareLinkScope,
     step: ShareStep,
@@ -4567,6 +4617,28 @@ enum ShareStep {
 }
 
 impl ShareLinkDialog {
+    fn owns_dialog(&self, window: &mut Window, cx: &mut App) -> bool {
+        window.has_active_dialog(cx)
+            && self
+                .focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window) || focus.contains_focused(window, cx))
+    }
+
+    fn can_close(&self, window: &mut Window, cx: &mut App) -> bool {
+        !matches!(self.step, ShareStep::Creating) && self.owns_dialog(window, cx)
+    }
+
+    fn current(&self, cx: &App) -> bool {
+        let view = self.view.read(cx);
+        let state = view.app.read(cx);
+        view.folder_archive_context_matches(&self.context, cx)
+            && view.library_mutation_allowed(cx)
+            && state.account == self.account
+            && self.store.ptr_eq(&Arc::downgrade(&state.store))
+            && (self.context.demo || self.guard.as_ref().is_some_and(|guard| guard.is_current()))
+    }
+
     /// A link that is there already belongs to other settings, so it goes.
     fn choose(&mut self, change: impl FnOnce(&mut Self), cx: &mut Context<Self>) {
         if !matches!(self.step, ShareStep::Creating) {
@@ -4576,8 +4648,11 @@ impl ShareLinkDialog {
         }
     }
 
-    fn create_link(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.step, ShareStep::Creating) {
+    fn create_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.step, ShareStep::Creating)
+            || !self.owns_dialog(window, cx)
+            || !self.current(cx)
+        {
             return;
         }
         let (link_type, link_scope) = (self.link_type, self.link_scope);
@@ -4585,7 +4660,7 @@ impl ShareLinkDialog {
         let state = view.app.read(cx);
         if state.mode.demo {
             let library = &view.demo_library;
-            let url = library.create_sharing_link(&self.entry.id, link_type, link_scope);
+            let url = library.create_sharing_link(&self.context.entry.id, link_type, link_scope);
             self.show_created(url, cx);
             return;
         }
@@ -4596,23 +4671,32 @@ impl ShareLinkDialog {
         };
         self.step = ShareStep::Creating;
         cx.notify();
-        let entry = self.entry.clone();
+        let entry = self.context.entry.clone();
         let receiver = runtime::spawn(async move {
             engine
                 .create_library_sharing_link(&entry, link_type, link_scope)
                 .await
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let outcome = receiver.await;
-            this.update(cx, |dialog, cx| match outcome {
-                Ok(Ok(url)) => dialog.show_created(url, cx),
-                Ok(Err(error)) => {
-                    dialog.step = ShareStep::Failed(share_link_error(&error));
-                    cx.notify();
-                }
-                Err(_) => {
+            this.update_in(cx, |dialog, window, cx| {
+                if !dialog.current(cx) || !dialog.owns_dialog(window, cx) {
+                    // A dismissed/stale Share dialog must not copy a URL or
+                    // publish its result into a different foreground context.
                     dialog.step = ShareStep::Failed(tr("shared_tab.change_unconfirmed"));
                     cx.notify();
+                    return;
+                }
+                match outcome {
+                    Ok(Ok(url)) => dialog.show_created(url, cx),
+                    Ok(Err(error)) => {
+                        dialog.step = ShareStep::Failed(share_link_error(&error));
+                        cx.notify();
+                    }
+                    Err(_) => {
+                        dialog.step = ShareStep::Failed(tr("shared_tab.change_unconfirmed"));
+                        cx.notify();
+                    }
                 }
             })
             .ok();
@@ -4642,8 +4726,10 @@ impl ShareLinkDialog {
         cx: &mut Context<Self>,
     ) -> Button {
         self.option(id, label, self.link_scope == scope)
-            .on_click(cx.listener(move |dialog, _, _, cx| {
-                dialog.choose(|dialog| dialog.link_scope = scope, cx)
+            .on_click(cx.listener(move |dialog, _, window, cx| {
+                if dialog.current(cx) && dialog.owns_dialog(window, cx) {
+                    dialog.choose(|dialog| dialog.link_scope = scope, cx);
+                }
             }))
     }
 
@@ -4655,8 +4741,10 @@ impl ShareLinkDialog {
         cx: &mut Context<Self>,
     ) -> Button {
         self.option(id, label, self.link_type == link_type)
-            .on_click(cx.listener(move |dialog, _, _, cx| {
-                dialog.choose(|dialog| dialog.link_type = link_type, cx)
+            .on_click(cx.listener(move |dialog, _, window, cx| {
+                if dialog.current(cx) && dialog.owns_dialog(window, cx) {
+                    dialog.choose(|dialog| dialog.link_type = link_type, cx);
+                }
             }))
     }
 }
@@ -4716,7 +4804,9 @@ impl Render for ShareLinkDialog {
                         .label(tr("shared_tab.share_create_link"))
                         .disabled(creating)
                         .loading(creating)
-                        .on_click(cx.listener(|dialog, _, _, cx| dialog.create_link(cx))),
+                        .on_click(
+                            cx.listener(|dialog, _, window, cx| dialog.create_link(window, cx)),
+                        ),
                 ),
             );
         let line = |text: String, color: Hsla| {
@@ -4754,11 +4844,13 @@ impl Render for ShareLinkDialog {
                                     Button::new("share-copy-created-link")
                                         .ghost()
                                         .label(tr("common.copy_link"))
-                                        .on_click(move |_, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                copied.clone(),
-                                            ));
-                                        }),
+                                        .on_click(cx.listener(move |dialog, _, window, cx| {
+                                            if dialog.current(cx) && dialog.owns_dialog(window, cx)
+                                                && matches!(&dialog.step, ShareStep::Created(url) if url == &copied)
+                                            {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                                            }
+                                        })),
                                 ),
                         ),
                 )
@@ -4776,34 +4868,51 @@ fn open_share_link_dialog(
 ) {
     let title = tr_with("shared_tab.share_title", &[("name", &entry.name)]);
     let web_url = entry.web_url.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let creating = matches!(dialog_entity.read(cx).step, ShareStep::Creating);
         let mut footer = DialogFooter::new();
         if !web_url.is_empty() {
             let sharepoint_url = web_url.clone();
+            let owner = dialog_entity.clone();
             footer = footer.child(
                 Button::new("share-open-sharepoint")
                     .ghost()
                     .icon(IconName::ExternalLink)
                     .label(tr("shared_tab.open_sharepoint"))
-                    .on_click(move |_, _, cx| {
-                        app_base::open_link::open_url(cx, &sharepoint_url);
+                    .disabled(creating)
+                    .on_click(move |_, window, cx| {
+                        if owner.update(cx, |dialog, cx| {
+                            dialog.current(cx) && dialog.can_close(window, cx)
+                        }) {
+                            app_base::open_link::open_url(cx, &sharepoint_url);
+                        }
                     }),
             );
         }
+        let owner = dialog_entity.clone();
         footer = footer.child(
             Button::new("share-dialog-close")
                 .label(tr("common.close"))
-                .on_click(|_, window, cx| window.close_dialog(cx)),
+                .disabled(creating)
+                .on_click(move |_, window, cx| {
+                    if owner.update(cx, |dialog, cx| dialog.can_close(window, cx)) {
+                        window.close_dialog(cx);
+                    }
+                }),
         );
+        let owner = dialog_entity.clone();
+        let cancel_owner = dialog_entity.clone();
 
         dialog
             .title(title.clone())
             .width(px(500.))
+            .close_button(!creating)
+            .overlay_closable(!creating)
             .child(dialog_entity.clone())
             .footer(footer)
-            .on_ok(|_, window, cx| {
-                window.close_dialog(cx);
-                true
+            .on_ok(move |_, window, cx| owner.update(cx, |dialog, cx| dialog.can_close(window, cx)))
+            .on_cancel(move |_, window, cx| {
+                cancel_owner.update(cx, |dialog, cx| dialog.can_close(window, cx))
             })
     });
 }
@@ -5998,6 +6107,101 @@ mod tests {
                 new_epoch.publish_if_unhandled(false, unknown, PermissionChange::Remove, state, cx);
                 assert!(state.notice.is_none());
             });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn share_dialog_and_manage_access_reject_retained_callbacks(cx: &mut gpui_kit::TestAppContext) {
+        use super::{ChannelPane, ConversationView, ShareStep};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::component::WindowExt as _;
+        use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+        use std::sync::Arc;
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| {
+            let (dialog, index, generation) = view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                let Listing::Ready(listed) = &view.shared.listing else {
+                    panic!("listing")
+                };
+                let index = listed.iter().position(|entry| !entry.is_folder()).unwrap();
+                let generation = view.shared.generation;
+                let dialog = view
+                    .open_share_dialog(index, generation, window, cx)
+                    .unwrap();
+                view.open_access_overview(index, generation, window, cx);
+                assert!(!view.access_overview_active(cx));
+                assert!(
+                    view.open_share_dialog(index, generation, window, cx)
+                        .is_none()
+                );
+                (dialog, index, generation)
+            });
+            dialog.update(cx, |dialog, cx| {
+                assert!(dialog.current(cx));
+                assert!(dialog.owns_dialog(window, cx));
+                dialog.step = ShareStep::Creating;
+                assert!(!dialog.can_close(window, cx));
+                dialog.step = ShareStep::Choosing;
+                dialog.create_link(window, cx);
+                assert!(matches!(dialog.step, ShareStep::Created(_)));
+                // Retain the old callback, with a not-yet-submitted choice.
+                dialog.step = ShareStep::Choosing;
+            });
+            window.close_dialog(cx);
+            view.update(cx, |view, cx| {
+                view.open_access_overview(index, generation, window, cx);
+                assert!(view.access_overview_active(cx));
+                assert!(
+                    view.open_share_dialog(index, generation, window, cx)
+                        .is_none()
+                );
+            });
+            dialog.update(cx, |dialog, cx| {
+                dialog.create_link(window, cx);
+                assert!(matches!(dialog.step, ShareStep::Choosing));
+            });
+            let successor = view.update(cx, |view, cx| {
+                view.run_shared(SharedCommand::CloseAccessOverview, window, cx);
+                view.open_share_dialog(index, generation, window, cx)
+                    .unwrap()
+            });
+            dialog.update(cx, |dialog, cx| {
+                assert!(!dialog.owns_dialog(window, cx));
+                assert!(!dialog.can_close(window, cx));
+                dialog.create_link(window, cx);
+                assert!(matches!(dialog.step, ShareStep::Choosing));
+            });
+            view.update(cx, |view, _| view.shared.invalidate_library_generation());
+            successor.update(cx, |dialog, cx| {
+                assert!(!dialog.current(cx));
+                dialog.create_link(window, cx);
+                assert!(matches!(dialog.step, ShareStep::Choosing));
+            });
+            window.close_dialog(cx);
         });
     }
 
