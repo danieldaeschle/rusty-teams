@@ -2726,7 +2726,7 @@ impl Render for ConversationView {
             self.mark_activity_after_paint(cx);
             self.place_transcript(scroller, look, cx)
         };
-        let channel_details = self.render_channel_details(cx);
+        let channel_details = self.render_channel_details(window, cx);
         let thread_pane = self.render_thread_pane(window, cx);
         let copilot_island = self.render_copilot(cx);
         let find_panel = self.find_panel.clone().filter(|_| !drafting);
