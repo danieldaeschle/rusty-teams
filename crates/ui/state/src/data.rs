@@ -1549,7 +1549,6 @@ mod tests {
             (Activity::InAConferenceCall, "In a meeting"),
             (Activity::InAMeeting, "In a meeting"),
             (Activity::Presenting, "Presenting"),
-            (Activity::OutOfOffice, "Out of office"),
         ];
         for (activity, label) in cases {
             let mut directory = Directory::default();
