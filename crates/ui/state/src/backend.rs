@@ -1917,14 +1917,16 @@ fn event_resync(kind: &EventKind, unknown: bool) -> Option<Resync> {
 /// Joining a large meeting sends one activity per person. They share one read.
 const ACTIVITY_WAIT: Duration = Duration::from_millis(500);
 
-/// True for the first activity of a chat until [`ACTIVITY_WAIT`] is over.
-async fn waits_for_more_activity(conversation_id: &str) -> bool {
-    static WAITING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-    if !WAITING.lock().unwrap().insert(conversation_id.to_owned()) {
+/// True for the first activity of a chat until [`ACTIVITY_WAIT`] is over. Two loaded accounts or
+/// orgs can be in the same chat, and each reads it for itself.
+async fn waits_for_more_activity(store: &Arc<Store>, conversation_id: &str) -> bool {
+    static WAITING: Mutex<BTreeSet<(usize, String)>> = Mutex::new(BTreeSet::new());
+    let chat = (Arc::as_ptr(store) as usize, conversation_id.to_owned());
+    if !WAITING.lock().unwrap().insert(chat.clone()) {
         return false;
     }
     tokio::time::sleep(ACTIVITY_WAIT).await;
-    WAITING.lock().unwrap().remove(conversation_id);
+    WAITING.lock().unwrap().remove(&chat);
     true
 }
 
@@ -1941,7 +1943,7 @@ async fn handle_message_event(
         return;
     };
     if let RefreshPlan::Activity { conversation_id } = &plan
-        && !waits_for_more_activity(conversation_id).await
+        && !waits_for_more_activity(engine.store(), conversation_id).await
     {
         return;
     }
@@ -2511,12 +2513,18 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn activities_that_come_together_are_read_once() {
-        let (first, second) = tokio::join!(
-            waits_for_more_activity("together"),
-            waits_for_more_activity("together")
+        let [store, other] = [(); 2].map(|()| Arc::new(Store::open_in_memory().unwrap()));
+        let (first, second, elsewhere) = tokio::join!(
+            waits_for_more_activity(&store, "together"),
+            waits_for_more_activity(&store, "together"),
+            waits_for_more_activity(&other, "together")
         );
         assert!(first && !second);
-        assert!(waits_for_more_activity("together").await, "a later one");
+        assert!(elsewhere, "another account in the same chat");
+        assert!(
+            waits_for_more_activity(&store, "together").await,
+            "a later one"
+        );
     }
 
     #[test]

@@ -1,6 +1,5 @@
-use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -413,33 +412,24 @@ fn dial_in(entry: &Value) -> Option<DialIn> {
     })
 }
 
+/// Callers build a new `Calendar` per request, so the session keeps the route that worked.
+#[derive(Default)]
+struct RouteChoice(AtomicBool);
+
 pub struct Calendar<T: CardTransport = SessionCardTransport> {
     transport: T,
     url: String,
     create_url: String,
-    prefer_classic: Arc<AtomicBool>,
+    prefer_classic: Arc<RouteChoice>,
     mt_region: String,
-}
-
-static ROUTE_CHOICES: LazyLock<Mutex<HashMap<Option<String>, Arc<AtomicBool>>>> =
-    LazyLock::new(Mutex::default);
-
-/// Callers build a new `Calendar` per request, so the route that worked is kept per tenant.
-fn shared_route_choice(tenant: Option<&str>) -> Arc<AtomicBool> {
-    ROUTE_CHOICES
-        .lock()
-        .unwrap()
-        .entry(tenant.map(str::to_owned))
-        .or_default()
-        .clone()
 }
 
 impl Calendar<SessionCardTransport> {
     pub fn new(session: &Session) -> Self {
-        let mut calendar =
-            Calendar::with_transport(SessionCardTransport::new(session), DEFAULT_MT_REGION);
-        calendar.prefer_classic = shared_route_choice(session.tenant());
-        calendar
+        Calendar {
+            prefer_classic: session.extension(),
+            ..Calendar::with_transport(SessionCardTransport::new(session), DEFAULT_MT_REGION)
+        }
     }
 }
 
@@ -447,7 +437,7 @@ impl<T: CardTransport> Calendar<T> {
     pub fn with_transport(transport: T, mt_region: &str) -> Self {
         Calendar {
             transport,
-            prefer_classic: Arc::new(AtomicBool::new(false)),
+            prefer_classic: Arc::default(),
             url: format!(
                 "https://teams.cloud.microsoft/api/mt/{mt_region}/v2.1/me/calendars/calendarView"
             ),
@@ -520,7 +510,7 @@ impl<T: CardTransport> Calendar<T> {
             start.format(QUERY_TIME_FORMAT),
             end.format(QUERY_TIME_FORMAT),
         );
-        let prefer_classic = self.prefer_classic.load(Ordering::Relaxed);
+        let prefer_classic = self.prefer_classic.0.load(Ordering::Relaxed);
         let (first, fallback) = if prefer_classic {
             (classic, url)
         } else {
@@ -540,6 +530,7 @@ impl<T: CardTransport> Calendar<T> {
         {
             Ok(reply) if reply.is_success() => {
                 self.prefer_classic
+                    .0
                     .store(!prefer_classic, Ordering::Relaxed);
                 Ok((reply, fallback))
             }
@@ -1859,11 +1850,44 @@ mod tests {
         assert!(sent.iter().all(|(req, _)| req.url.contains("/v2.1/")));
     }
 
-    #[test]
-    fn the_route_choice_is_shared_per_tenant() {
-        shared_route_choice(Some("route-choice-test-a")).store(true, Ordering::Relaxed);
-        assert!(shared_route_choice(Some("route-choice-test-a")).load(Ordering::Relaxed));
-        assert!(!shared_route_choice(Some("route-choice-test-b")).load(Ordering::Relaxed));
+    struct OfflineBrowser;
+
+    impl session::Transport for OfflineBrowser {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn calendars_of_a_session_and_its_clone_share_the_route_choice() {
+        let session =
+            Session::with_transport(Arc::new(OfflineBrowser), session::SessionConfig::default())
+                .await
+                .unwrap();
+
+        let first = Calendar::new(&session);
+        let second = Calendar::new(&session.clone());
+
+        assert!(Arc::ptr_eq(&first.prefer_classic, &second.prefer_classic));
     }
 
     #[tokio::test]
