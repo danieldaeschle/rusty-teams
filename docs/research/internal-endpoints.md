@@ -54,6 +54,9 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/users/ME/conversations/{id}/rcmetadata/{rootId}` | PUT | `crates/chatsvc/src/saved.rs` | save / unsave message | W | no |
 | `/users/ME/conversations/48:reminders/messages?...` | GET | `crates/chatsvc/src/message_reminders.rs` | message reminders list (`duedate`, `completeddate`) | R | no - Graph has no message reminders |
 | `/users/ME/conversations/{id}/rcmetadata/{rootId}` | PUT | `crates/chatsvc/src/message_reminders.rs` | Remind me: set `{r, mid}`, complete `{r: 0}`, remove `{dr: true}` | W | no |
+| `/users/8:orgid:{me}/conversations/{id}/rcmetadata/{rootId}` | PUT | `crates/chatsvc/src/post_follow.rs` | follow or unfollow a thread or post: `{f: 1}` or `{f: 3}` | W | no |
+| `/users/ME/conversations/{id}/messages/{rootId}/properties?name=emotions` | PUT | `crates/chatsvc/src/post_follow.rs` | the `follow` annotation (`value` 1 or 0) after the follow write succeeded | W | no |
+| `/users/ME/conversations/{id}/rcmetadata?startTime=&pageSize=` | GET | `crates/chatsvc/src/rc_list.rs` | follow (`f`) and read state of the threads or posts of a channel changed since `startTime` (their `lu`), read from a stored cursor | R | no |
 | `/users/ME/conversations/48:calllogs/messages?...` | GET | `crates/chatsvc/src/calllog.rs` | call history | R | no - `callRecords` is app-only |
 | `/users/ME/properties` | GET | `crates/chatsvc/src/settings.rs` | user settings bag (sections, team order, skin tone, personal sound) | R | no |
 | `/users/ME/properties?name={key}` | PUT | `crates/chatsvc/src/settings.rs`, `crates/chatsvc/src/sound_settings.rs` | write user settings | W | no |
