@@ -726,6 +726,7 @@ install:
   hide: Hide
   update_ready_title: Update ready
   update_ready_body: "%{version} is downloaded. Restart Rusty Teams to finish the update."
+  update_ready_body_macos: "%{version} is downloaded. Restart Rusty Teams to finish the update. macOS will ask for microphone, camera, and screen permissions again after the update."
   later: Later
   restart_now: Restart now
   open_release: Open release

@@ -435,7 +435,7 @@ fn main() {
             agent_api::files::keep_clean(folder);
         }
     }
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     updater::clean_up_old_binary();
     #[cfg(windows)]
     if !arguments.demo {

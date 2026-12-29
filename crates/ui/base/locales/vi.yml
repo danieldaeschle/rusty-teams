@@ -726,6 +726,7 @@ install:
   hide: "Ẩn"
   update_ready_title: "Cập nhật đã sẵn sàng"
   update_ready_body: "Đã tải xuống %{version}. Khởi động lại Rusty Teams để hoàn tất cập nhật."
+  update_ready_body_macos: "Đã tải xuống %{version}. Khởi động lại Rusty Teams để hoàn tất cập nhật. macOS sẽ hỏi lại quyền micrô, camera và màn hình sau khi cập nhật."
   later: "Để sau"
   restart_now: "Khởi động lại ngay"
   open_release: "Mở trang phát hành"

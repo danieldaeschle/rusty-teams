@@ -934,7 +934,7 @@ impl AppShell {
                 });
             });
         }
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(updater::POLL_INTERVAL).await;
@@ -958,7 +958,10 @@ impl AppShell {
         shell
     }
 
-    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+    #[cfg_attr(
+        not(any(windows, target_os = "linux", target_os = "macos")),
+        allow(dead_code)
+    )]
     fn poll_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.state.read(cx).shown {
             return;
@@ -1021,8 +1024,8 @@ impl AppShell {
             unsent_message: any_unsent_message(cx) || self.state.read(cx).document.is_some(),
             in_call: crate::loaded_orgs::call_holder(cx).is_some(),
         });
-        // On Linux only the user restarts: the update dialog or the title bar button.
-        if idle && cfg!(not(target_os = "linux")) {
+        // On Linux and macOS only the user restarts: the update dialog or the title bar button.
+        if idle && cfg!(windows) {
             self.restart_into_update(cx);
         }
     }
@@ -1065,7 +1068,8 @@ impl AppShell {
     }
 
     pub(crate) fn restart_into_update(&mut self, cx: &mut Context<Self>) {
-        if self.update == UpdateStatus::Installing {
+        if self.update == UpdateStatus::Installing || crate::loaded_orgs::call_holder(cx).is_some()
+        {
             return;
         }
         let Some(paths) = updater::current_paths() else {

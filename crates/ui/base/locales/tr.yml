@@ -726,6 +726,7 @@ install:
   hide: Gizle
   update_ready_title: Güncelleme hazır
   update_ready_body: "%{version} indirildi. Güncellemeyi tamamlamak için Rusty Teams'i yeniden başlatın."
+  update_ready_body_macos: "%{version} indirildi. Güncellemeyi tamamlamak için Rusty Teams'i yeniden başlatın. Güncellemeden sonra macOS mikrofon, kamera ve ekran izinlerini yeniden isteyecektir."
   later: Sonra
   restart_now: Şimdi yeniden başlat
   open_release: Sürümü aç

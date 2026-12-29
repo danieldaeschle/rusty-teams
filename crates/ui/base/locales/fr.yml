@@ -726,6 +726,7 @@ install:
   hide: Masquer
   update_ready_title: Mise à jour prête
   update_ready_body: "%{version} est téléchargé. Redémarrez Rusty Teams pour terminer la mise à jour."
+  update_ready_body_macos: "%{version} est téléchargé. Redémarrez Rusty Teams pour terminer la mise à jour. macOS demandera de nouveau les autorisations pour le microphone, la caméra et l'écran après la mise à jour."
   later: Plus tard
   restart_now: Redémarrer maintenant
   open_release: Ouvrir la version

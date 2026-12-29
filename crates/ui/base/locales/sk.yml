@@ -726,6 +726,7 @@ install:
   hide: Skryť
   update_ready_title: Aktualizácia je pripravená
   update_ready_body: "Verzia %{version} je stiahnutá. Reštartujte Rusty Teams a dokončite aktualizáciu."
+  update_ready_body_macos: "Verzia %{version} je stiahnutá. Reštartujte Rusty Teams a dokončite aktualizáciu. Systém macOS po aktualizácii znova požiada o povolenia pre mikrofón, kameru a obrazovku."
   later: Neskôr
   restart_now: Reštartovať teraz
   open_release: Otvoriť vydanie

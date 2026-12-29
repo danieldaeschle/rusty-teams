@@ -726,6 +726,7 @@ install:
   hide: "숨기기"
   update_ready_title: "업데이트 준비 완료"
   update_ready_body: "%{version} 다운로드가 완료되었습니다. 업데이트를 마치려면 Rusty Teams를 다시 시작하세요."
+  update_ready_body_macos: "%{version} 다운로드가 완료되었습니다. 업데이트를 마치려면 Rusty Teams를 다시 시작하세요. 업데이트 후 macOS에서 마이크, 카메라 및 화면 권한을 다시 요청합니다."
   later: "나중에"
   restart_now: "지금 다시 시작"
   open_release: "릴리스 페이지 열기"

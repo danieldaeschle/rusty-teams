@@ -31,6 +31,7 @@ fn asset_suffix_for(os: &str, arch: &str) -> &'static str {
         ("windows", _) => "-windows-amd64.exe",
         ("linux", "aarch64") => "-linux-arm64",
         ("linux", _) => "-linux-amd64",
+        ("macos", "aarch64") => "-macos-arm64.zip",
         _ => "-unsupported",
     }
 }
@@ -47,11 +48,15 @@ const ASSET_SUFFIX: &str = "-linux-arm64";
 const ASSET_SUFFIX: &str = "-linux-amd64";
 #[cfg(target_os = "linux")]
 const EXECUTABLE_MAGIC: &[u8] = b"\x7fELF";
-/// macOS and any other target still compile. The suffix matches no release asset,
-/// so the feed stays idle. macOS updates by replacing the `.app`, not a Mach-O in place.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const ASSET_SUFFIX: &str = "-macos-arm64.zip";
+#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
 const ASSET_SUFFIX: &str = "-unsupported";
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+const EXECUTABLE_MAGIC: &[u8] = b"PK\x03\x04";
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+const ASSET_SUFFIX: &str = "-unsupported";
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 const EXECUTABLE_MAGIC: &[u8] = b"\0unsupported";
 const PARTIAL_SUFFIX: &str = ".partial";
 const DOWNLOAD_CHUNK: usize = 64 * 1024;
@@ -1047,6 +1052,7 @@ mod tests {
             ("windows", "x86_64", "rusty-teams-0.5.0-windows-amd64.exe"),
             ("linux", "aarch64", "rusty-teams-0.5.0-linux-arm64"),
             ("linux", "x86_64", "rusty-teams-0.5.0-linux-amd64"),
+            ("macos", "aarch64", "rusty-teams-0.5.0-macos-arm64.zip"),
         ] {
             assert!(asset.ends_with(asset_suffix_for(os, arch)), "{asset}");
         }
@@ -1058,6 +1064,8 @@ mod tests {
             "windows"
         } else if cfg!(target_os = "linux") {
             "linux"
+        } else if cfg!(target_os = "macos") {
+            "macos"
         } else {
             "other"
         };
