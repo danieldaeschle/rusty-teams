@@ -4,11 +4,13 @@ use std::collections::HashMap;
 
 use app_base::ui_locale::tr;
 use chatsvc::CalendarEvent;
+use chrono::Local;
 use gpui_kit::Context;
 use graph::MailboxWorkingHours;
 
 use crate::CalendarState;
 use crate::call::calendar_prefs::{CalendarPrefs, WorkHours, save_calendar_prefs};
+use crate::call::week_grid::CalendarSpan;
 
 /// The color preset of the event's first category that has one, as Outlook and Teams paint it.
 pub fn category_preset(event: &CalendarEvent, presets: &HashMap<String, u8>) -> Option<u8> {
@@ -122,10 +124,18 @@ impl CalendarState {
         cx.notify();
     }
 
-    /// Week start or work days may have moved: show the range that holds the same date.
+    /// Week start or work days may have moved: keep today, or most of the shown days.
     pub(crate) fn reanchor_calendar(&mut self, cx: &mut Context<Self>) {
-        if let Some(anchor) = self.calendar_week.start {
-            self.calendar_week.start = Some(self.calendar_span_start(anchor));
+        if let Some(start) = self.calendar_week.start {
+            let span = self.calendar_week.span;
+            let layout = self.calendar_layout();
+            let today = Local::now().date_naive();
+            let shows_today = span != CalendarSpan::Month && self.calendar_shows_today();
+            self.calendar_week.start = Some(if shows_today {
+                span.start_for(today, &layout)
+            } else {
+                span.realigned(start, &layout)
+            });
             self.request_calendar_scroll_to_now(cx);
             self.load_calendar_week(cx);
         }
@@ -251,7 +261,7 @@ fn work_hours_from(mailbox: &MailboxWorkingHours) -> WorkHours {
 mod tests {
     use std::sync::Arc;
 
-    use chrono::Weekday;
+    use chrono::{Local, Weekday};
     use gpui_kit::TestAppContext;
     use store::Store;
 
@@ -289,6 +299,26 @@ mod tests {
                 state.set_regional_prefs(prefs, cx);
             });
             assert_eq!(app.read(cx).calendar_layout().first_day, Weekday::Sat);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn today_stays_in_view_when_the_week_starts_on_another_day(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (_app_state, app) = calendar_with(store, Mode::default(), cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                for span in [CalendarSpan::Day, CalendarSpan::Week] {
+                    state.set_calendar_span(span, cx);
+                    state.show_calendar_date(Local::now().date_naive(), cx);
+                    for locale in ["en-US", "en-CH", "en-US"] {
+                        let locale = Some(locale.to_owned());
+                        state.update_calendar_prefs(|prefs| prefs.mailbox_locale = locale, cx);
+                        assert!(state.calendar_shows_today(), "{span:?}");
+                    }
+                }
+            })
         });
     }
 

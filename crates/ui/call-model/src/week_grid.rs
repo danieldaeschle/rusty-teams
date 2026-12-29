@@ -115,6 +115,17 @@ impl CalendarSpan {
         }
     }
 
+    /// Start of the range that keeps most days of the one from `start`, once `layout` has changed.
+    pub fn realigned(self, start: NaiveDate, layout: &WeekLayout) -> NaiveDate {
+        match self {
+            CalendarSpan::Day => start,
+            CalendarSpan::WorkWeek | CalendarSpan::Week => {
+                week_start(start + Duration::days(3), layout.first_day)
+            }
+            CalendarSpan::Month => month_grid_start(month_shown(start), layout.first_day),
+        }
+    }
+
     pub fn shifted(self, start: NaiveDate, steps: i32, layout: &WeekLayout) -> NaiveDate {
         match self {
             CalendarSpan::Day => start + Duration::days(i64::from(steps)),
@@ -739,6 +750,38 @@ mod tests {
         WeekLayout {
             first_day: Weekday::Sun,
             ..WeekLayout::default()
+        }
+    }
+
+    #[test]
+    fn a_new_first_day_of_week_keeps_the_shown_range() {
+        let starting = |first_day| WeekLayout {
+            first_day,
+            weekend: WeekendWorkWeek::ThisWeek,
+            ..WeekLayout::default()
+        };
+        let layouts = [Weekday::Mon, Weekday::Sat, Weekday::Sun].map(starting);
+        let days = run(nov(1), 60);
+        for before in &layouts {
+            for after in &layouts {
+                for day in &days {
+                    assert_range_stays(*day, before, after);
+                }
+            }
+        }
+    }
+
+    fn assert_range_stays(day: NaiveDate, before: &WeekLayout, after: &WeekLayout) {
+        let month = CalendarSpan::Month.start_for(day, before);
+        assert_eq!(
+            CalendarSpan::Month.realigned(month, after),
+            CalendarSpan::Month.start_for(day, after)
+        );
+        for span in [CalendarSpan::Week, CalendarSpan::WorkWeek] {
+            let start = span.start_for(day, before);
+            let moved = span.realigned(start, after);
+            assert_eq!(moved.weekday(), after.first_day);
+            assert!((moved - start).num_days().abs() <= 3, "{span:?} {day}");
         }
     }
 
