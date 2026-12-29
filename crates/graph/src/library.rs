@@ -577,6 +577,65 @@ impl Graph {
             .await?;
         Ok(())
     }
+
+    /// The address of a link that lets `scope` in. The same settings give the same link again.
+    /// <https://learn.microsoft.com/graph/api/driveitem-createlink>
+    pub async fn create_library_sharing_link(
+        &self,
+        entry: &DriveEntry,
+        link_type: ShareLinkType,
+        scope: ShareLinkScope,
+    ) -> Result<String> {
+        if entry.drive_id.is_empty() || entry.id.is_empty() {
+            return Err(Error::LibraryItemChanged);
+        }
+        let url = urls::drive_item_create_link(&entry.drive_id, &entry.id);
+        let body = json!({"type": link_type.as_str(), "scope": scope.as_str()});
+        let answer = self
+            .session()
+            .send(
+                Request::with_body(Method::Post, url, body),
+                &Scope::graph(FILES_SCOPE),
+            )
+            .await
+            .map_err(crate::files::share_error)?;
+        answer
+            .body
+            .pointer("/link/webUrl")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| Error::Upload("sharing answered without a link".into()))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareLinkType {
+    View,
+    Edit,
+}
+
+impl ShareLinkType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShareLinkType::View => "view",
+            ShareLinkType::Edit => "edit",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareLinkScope {
+    Organization,
+    Anonymous,
+}
+
+impl ShareLinkScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShareLinkScope::Organization => "organization",
+            ShareLinkScope::Anonymous => "anonymous",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1631,5 +1690,43 @@ mod tests {
         })
         .await
         .expect("scripted versions did not finish");
+    }
+
+    #[tokio::test]
+    async fn a_sharing_link_asks_for_the_chosen_settings_only() {
+        let (_, entry) = listed_item();
+        let (graph, mut tab) = test_graph().await;
+        let address = "https://contoso.sharepoint.com/:w:/s/eng/new";
+        let serve = async {
+            let mut create = tab.commands.recv().await.expect("expected createLink POST");
+            let expression = create.params["expression"].as_str().unwrap();
+            let offset = expression.rfind(")({").unwrap() + 2;
+            let payload: serde_json::Value =
+                serde_json::from_str(&expression[offset..expression.len() - 1]).unwrap();
+            let request = &payload["requests"][0];
+            assert_eq!(request["method"], "POST");
+            assert_eq!(
+                request["url"],
+                urls::drive_item_create_link("drive", "item")
+            );
+            let sent: serde_json::Value =
+                serde_json::from_str(request["body"].as_str().unwrap()).unwrap();
+            assert_eq!(sent, json!({"type": "view", "scope": "organization"}));
+            assert!(create.begin_dispatch());
+            create.respond(Ok(json!({"result": {"value": {"results": [{
+                "status": 200,
+                "body": {"link": {"type": "view", "webUrl": address}}
+            }]}}})));
+        };
+        let work = graph.create_library_sharing_link(
+            &entry,
+            ShareLinkType::View,
+            ShareLinkScope::Organization,
+        );
+        let both = async { tokio::join!(work, serve) };
+        let (created, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), both)
+            .await
+            .expect("scripted createLink did not finish");
+        assert_eq!(created.unwrap(), address);
     }
 }

@@ -26,8 +26,8 @@ use chrono::{DateTime, Utc};
 use graph::{
     Channel, Chat, CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FolderDownloadOperation,
     Graph, IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
-    OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
-    UploadDestination, UploadedFile, User,
+    OutgoingMention, Photo, Presence, QuickSite, Recipient, ShareLinkScope, ShareLinkType,
+    SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
@@ -397,6 +397,15 @@ pub trait Remote {
         _version_id: &str,
     ) -> Result<()> {
         Err(Error::Unsupported("restoring an item version"))
+    }
+
+    async fn create_library_sharing_link(
+        &self,
+        _entry: &DriveEntry,
+        _link_type: ShareLinkType,
+        _scope: ShareLinkScope,
+    ) -> Result<String> {
+        Err(Error::Unsupported("creating a sharing link"))
     }
 
     async fn find_folder_item(
@@ -1633,6 +1642,15 @@ impl Remote for Graph {
         version_id: &str,
     ) -> Result<()> {
         Ok(Graph::restore_library_item_version(self, folder, entry, version_id).await?)
+    }
+
+    async fn create_library_sharing_link(
+        &self,
+        entry: &DriveEntry,
+        link_type: ShareLinkType,
+        scope: ShareLinkScope,
+    ) -> Result<String> {
+        Ok(Graph::create_library_sharing_link(self, entry, link_type, scope).await?)
     }
 
     async fn find_folder_item(

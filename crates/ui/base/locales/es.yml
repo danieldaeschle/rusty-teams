@@ -1085,6 +1085,14 @@ shared_tab:
   version_restore_title: "¿Restaurar la versión %{id} de \"%{name}\"?"
   version_restore_body: "Esto crea una nueva versión actual con el contenido de la versión seleccionada."
   version_restored: "Versión %{id} restaurada."
+  share: "Compartir"
+  share_title: "Compartir: %{name}"
+  share_role_view: "Puede ver"
+  share_role_edit: "Puede editar"
+  share_scope_org: "Personas de tu organización"
+  share_scope_anyone: "Cualquier persona con el vínculo"
+  share_create_link: "Crear y copiar vínculo"
+  share_link_created: "Vínculo de uso compartido creado y copiado."
 attachments:
   files_external: No se pueden enviar archivos en chats con personas de fuera de tu organización.
 proposal:
