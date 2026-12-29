@@ -1067,6 +1067,7 @@ shared_tab:
   color_light_blue: "Lichtblauw"
   color_light_purple: "Lichtpaars"
   color_light_pink: "Lichtroze"
+  folder_archive_stopping: "Stoppen… wachten op het bestandssysteem"
   folder_archive_download: "Map downloaden (ZIP)"
   folder_archive_destination: "Kies een map voor de ZIP (%{count} bestanden, %{size})"
   folder_archive_busy: "Er wordt al een andere map gedownload."

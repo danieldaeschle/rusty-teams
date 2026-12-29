@@ -3271,6 +3271,7 @@ shared_tab:
   color_light_blue: "Light blue"
   color_light_purple: "Light purple"
   color_light_pink: "Light pink"
+  folder_archive_stopping: "Stopping… waiting for the filesystem"
   folder_archive_download: "Download folder (ZIP)"
   folder_archive_destination: "Choose a folder for the ZIP (%{count} files, %{size})"
   folder_archive_busy: "Another folder is being downloaded."

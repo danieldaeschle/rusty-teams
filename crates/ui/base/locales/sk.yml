@@ -3271,6 +3271,7 @@ shared_tab:
   color_light_blue: "Svetlomodrá"
   color_light_purple: "Svetlofialová"
   color_light_pink: "Svetloružová"
+  folder_archive_stopping: "Zastavovanie… čakanie na súborový systém"
   folder_archive_download: "Stiahnuť priečinok (ZIP)"
   folder_archive_destination: "Vyberte priečinok pre ZIP (%{count} súborov, %{size})"
   folder_archive_busy: "Sťahuje sa iný priečinok."

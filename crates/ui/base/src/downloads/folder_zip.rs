@@ -296,7 +296,7 @@ pub fn write_folder_zip<R: Read>(
                     "folder archive context changed",
                 ));
             }
-            Ok(())
+            check_cancel(cancelled)
         },
     )
 }

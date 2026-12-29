@@ -1078,6 +1078,7 @@ shared_tab:
   color_light_blue: "Azul claro"
   color_light_purple: "Morado claro"
   color_light_pink: "Rosa claro"
+  folder_archive_stopping: "Deteniendo… esperando al sistema de archivos"
   folder_archive_download: "Descargar carpeta (ZIP)"
   folder_archive_destination: "Elegir carpeta para el ZIP (%{count} archivos, %{size})"
   folder_archive_busy: "Ya se está descargando otra carpeta."

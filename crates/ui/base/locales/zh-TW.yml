@@ -3271,6 +3271,7 @@ shared_tab:
   color_light_blue: "淺藍色"
   color_light_purple: "淺紫色"
   color_light_pink: "淺粉紅色"
+  folder_archive_stopping: "正在停止… 等待檔案系統回應"
   folder_archive_download: "下載資料夾 (ZIP)"
   folder_archive_destination: "選擇 ZIP 儲存資料夾（%{count} 個檔案，%{size}）"
   folder_archive_busy: "正在下載另一個資料夾。"

@@ -3271,6 +3271,7 @@ shared_tab:
   color_light_blue: "Xanh dương nhạt"
   color_light_purple: "Tím nhạt"
   color_light_pink: "Hồng nhạt"
+  folder_archive_stopping: "Đang dừng… chờ hệ thống tệp"
   folder_archive_download: "Tải xuống thư mục (ZIP)"
   folder_archive_destination: "Chọn thư mục cho ZIP (%{count} tệp, %{size})"
   folder_archive_busy: "Đang tải xuống một thư mục khác."

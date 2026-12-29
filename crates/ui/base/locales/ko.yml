@@ -3271,6 +3271,7 @@ shared_tab:
   color_light_blue: "연한 파란색"
   color_light_purple: "연한 보라색"
   color_light_pink: "연한 분홍색"
+  folder_archive_stopping: "중지 중… 파일 시스템 응답 대기 중"
   folder_archive_download: "폴더 다운로드 (ZIP)"
   folder_archive_destination: "ZIP 저장 폴더 선택 (%{count}개 파일, %{size})"
   folder_archive_busy: "다른 폴더를 다운로드하는 중입니다."
