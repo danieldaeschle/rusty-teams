@@ -146,11 +146,7 @@ mod tests {
         );
         assert_eq!(
             labels(false, true),
-            [
-                "Start recording",
-                "Record audio only",
-                "Stop transcription"
-            ]
+            ["Start recording", "Record audio only", "Stop transcription"]
         );
     }
 
