@@ -134,13 +134,13 @@ mod tests {
     struct RegionTransport {
         home_fragment: &'static str,
         status_on_miss: u16,
-        seen: Mutex<Vec<String>>,
+        seen: Mutex<Vec<Request>>,
     }
 
     impl MessageTransport for RegionTransport {
         async fn send(&self, request: Request) -> Result<ApiResponse> {
-            self.seen.lock().unwrap().push(request.url.clone());
             let matched = request.url.contains(self.home_fragment);
+            self.seen.lock().unwrap().push(request);
             Ok(ApiResponse {
                 status: if matched { 200 } else { self.status_on_miss },
                 retry_after: None,
@@ -157,29 +157,79 @@ mod tests {
             status_on_miss: 404,
             seen: Mutex::new(Vec::new()),
         };
-        let request = Request::get("https://teams.live.com/ups/global/v1/me/forceavailability/");
+        let body = json!({ "availability": "Busy" });
+        let request = Request::with_body(
+            session::Method::Put,
+            "https://teams.live.com/ups/global/v1/me/forceavailability/",
+            body.clone(),
+        );
 
         let first = send_with_region_fallback(&transport, request.clone(), &answering_base)
             .await
             .unwrap();
         assert_eq!(first.status, 200);
+        let seen = transport.seen.lock().unwrap().clone();
+        let urls: Vec<&str> = seen.iter().map(|entry| entry.url.as_str()).collect();
         assert_eq!(
-            *transport.seen.lock().unwrap(),
+            urls,
             vec![
                 "https://teams.live.com/ups/global/v1/me/forceavailability/",
                 "https://teams.live.com/ups/noam/v1/me/forceavailability/",
                 "https://teams.live.com/ups/emea/v1/me/forceavailability/",
             ]
         );
+        for sent in &seen {
+            assert_eq!(sent.method, session::Method::Put);
+            assert_eq!(sent.body.as_ref(), Some(&body));
+        }
 
         transport.seen.lock().unwrap().clear();
         let second = send_with_region_fallback(&transport, request, &answering_base)
             .await
             .unwrap();
         assert_eq!(second.status, 200);
+        let urls: Vec<String> = transport
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.url.clone())
+            .collect();
         assert_eq!(
-            *transport.seen.lock().unwrap(),
+            urls,
             vec!["https://teams.live.com/ups/emea/v1/me/forceavailability/"]
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_also_falls_back_when_shared_cache_points_to_another_region() {
+        let answering_base = AtomicUsize::new(1); // points at noam
+        let transport = RegionTransport {
+            home_fragment: "/ups/emea/v1/",
+            status_on_miss: 404,
+            seen: Mutex::new(Vec::new()),
+        };
+        let request = Request {
+            method: session::Method::Delete,
+            ..Request::get("https://teams.live.com/ups/global/v1/me/endpoints/ep-1")
+        };
+        let answer = send_with_region_fallback(&transport, request, &answering_base)
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 200);
+        let urls: Vec<String> = transport
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.url.clone())
+            .collect();
+        assert_eq!(
+            urls,
+            vec![
+                "https://teams.live.com/ups/noam/v1/me/endpoints/ep-1",
+                "https://teams.live.com/ups/emea/v1/me/endpoints/ep-1",
+            ]
         );
     }
 
@@ -191,14 +241,25 @@ mod tests {
             status_on_miss: 401,
             seen: Mutex::new(Vec::new()),
         };
-        let request = Request::get("https://teams.live.com/ups/global/v1/me/forceavailability/");
+        let request = Request::with_body(
+            session::Method::Put,
+            "https://teams.live.com/ups/global/v1/me/forceavailability/",
+            json!({ "availability": "Busy" }),
+        );
 
         let answer = send_with_region_fallback(&transport, request, &answering_base)
             .await
             .unwrap();
         assert_eq!(answer.status, 401);
+        let urls: Vec<String> = transport
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.url.clone())
+            .collect();
         assert_eq!(
-            *transport.seen.lock().unwrap(),
+            urls,
             vec!["https://teams.live.com/ups/global/v1/me/forceavailability/"]
         );
     }
