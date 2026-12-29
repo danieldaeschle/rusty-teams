@@ -1848,7 +1848,7 @@ sidebar:
   view_all: "All"
   view_unread_only: "Unread only"
   see_read: "See read"
-  delete_section: Delete section
+  delete_section: Remove section
   delete_section_title: "Delete section \"%{name}\"?"
   delete_section_detail: Chats in it move back to Chats.
   new_channel: New channel

@@ -786,6 +786,7 @@ mod tests {
         let _guard = locale_test_lock();
         apply_locale("en");
         assert_eq!(tr("common.cancel"), "Cancel");
+        assert_eq!(tr("sidebar.delete_section"), "Remove section");
         apply_locale("de");
         assert_eq!(tr("common.cancel"), "Abbrechen");
     }
