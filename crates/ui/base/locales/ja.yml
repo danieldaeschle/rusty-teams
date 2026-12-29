@@ -329,6 +329,8 @@ settings:
     urgent_sound: 緊急時のサウンド
     chat_messages: チャット メッセージの通知
     meeting_chats: 会議チャットの通知
+    event_invites: "新しい招待、更新、キャンセルが自分に送信されました"
+    event_forwards: "ユーザーが、私の開催した会議を転送する場合"
     likes_reactions: "いいね! とリアクション"
     teams_channels: チームとチャネル
     show_preview: メッセージのプレビューを表示
@@ -2346,6 +2348,9 @@ state:
       reply_with_quote: "引用して返信しました"
     recap_ready: "会議の要約の準備ができました"
     recap_ready_subject: "要約が準備できました: %{subject}"
+    event_created: "%{name}さんがイベントを作成しました"
+    event_updated: "%{name}さんがイベントを更新しました"
+    event_cancelled: "%{name}さんがイベントを取り消しました"
   absence:
     out_of_office: "%{name} は外出中のため、返信できない可能性があります"
   action_failed: "「%{label}」に失敗しました: %{reason}"

@@ -266,6 +266,8 @@ settings:
     urgent_sound: Sonido urgente
     chat_messages: Notificaciones de mensajes de chat
     meeting_chats: "Notificaciones de chat de la reunión"
+    event_invites: "Nuevas invitaciones, actualizaciones y cancelaciones que me envíen"
+    event_forwards: "Cuando alguien reenvíe las reuniones que he organizado"
     likes_reactions: Me gusta y reacciones
     teams_channels: Teams y canales
     show_preview: Mostrar vista previa del mensaje

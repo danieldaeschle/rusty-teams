@@ -390,6 +390,8 @@ settings:
     urgent_sound: 緊急通知音效
     chat_messages: 聊天訊息通知
     meeting_chats: 會議聊天通知
+    event_invites: "傳送給的新邀請、更新和取消"
+    event_forwards: "當人員轉寄我召集的會議時"
     likes_reactions: "讚與表情符號"
     teams_channels: "Teams 和頻道"
     show_preview: "顯示郵件預覽"
@@ -2693,6 +2695,9 @@ state:
       reply_with_quote: "已使用引文回覆"
     recap_ready: "會議回顧已就緒"
     recap_ready_subject: "重點回顧準備就緒: %{subject}"
+    event_created: "%{name} 已建立活動"
+    event_updated: "%{name} 已更新活動"
+    event_cancelled: "%{name} 已取消活動"
   absence:
     out_of_office: "%{name} 目前不在辦公室，可能無法即時回覆"
   action_failed: "%{label} 失敗：%{reason}"

@@ -255,6 +255,8 @@ settings:
     urgent_sound: Urgent geluid
     chat_messages: "Chatberichtmeldingen"
     meeting_chats: "Meldingen voor vergaderchat"
+    event_invites: "Nieuwe uitnodigingen, updates en annuleringen die naar mij zijn verzonden"
+    event_forwards: "Wanneer mensen vergaderingen doorsturen die ik heb bijgewoond"
     likes_reactions: Vind-ik-leuks en reacties
     teams_channels: Teams en kanalen
     show_preview: "Voorbeeld van bericht weergeven"

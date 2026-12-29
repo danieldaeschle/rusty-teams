@@ -390,6 +390,8 @@ settings:
     urgent_sound: Звук термінового сповіщення
     chat_messages: "Сповіщення про повідомлення чату"
     meeting_chats: "Сповіщення чатів нарад"
+    event_invites: "Надіслані мені нові запрошення, оновлення та скасування"
+    event_forwards: "Коли користувачі пересилають наради, організовані мною"
     likes_reactions: "Відмітки \"Подобається\" та реакції"
     teams_channels: "Команди та канали"
     show_preview: "Показати попередній перегляд повідомлення"
@@ -2693,6 +2695,9 @@ state:
       reply_with_quote: "Відповідь із цитатою"
     recap_ready: "Підсумок наради готовий"
     recap_ready_subject: "Зведення готове: %{subject}"
+    event_created: "Користувач %{name} створив подію"
+    event_updated: "Користувач %{name} оновив подію"
+    event_cancelled: "Користувач %{name} скасував подію"
   absence:
     out_of_office: "%{name}: поза офісом, може не відповісти"
   action_failed: "%{label}: помилка — %{reason}"

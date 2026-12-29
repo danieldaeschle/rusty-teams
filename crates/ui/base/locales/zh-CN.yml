@@ -390,6 +390,8 @@ settings:
     urgent_sound: 紧急通知声音
     chat_messages: 聊天消息通知
     meeting_chats: 会议聊天通知
+    event_invites: "已发送给我的新邀请、更新和取消"
+    event_forwards: "当人们转发我组织的会议时"
     likes_reactions: "赞和表情符号"
     teams_channels: 团队和频道
     show_preview: 显示消息预览
@@ -2693,6 +2695,9 @@ state:
       reply_with_quote: "已用引文回复"
     recap_ready: "会议概括已就绪"
     recap_ready_subject: "概括准备就绪: %{subject}"
+    event_created: "%{name} 已创建事件"
+    event_updated: "%{name} 已更新事件"
+    event_cancelled: "%{name} 已取消事件"
   absence:
     out_of_office: "%{name} 目前外出，可能无法回复"
   action_failed: "%{label}失败：%{reason}"

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use app_base::format::Zone;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::reaction_model::UNKNOWN_REACTOR;
@@ -198,9 +198,10 @@ impl Entry {
             .source_app
             .as_deref()
             .is_some_and(|label| label.trim().eq_ignore_ascii_case(CALENDAR_APP));
-        let event_subtype = CALENDAR_SUBTYPES
-            .iter()
-            .any(|subtype| self.subtype.eq_ignore_ascii_case(subtype));
+        let event_subtype = EventNews::of(&self.subtype).is_some()
+            || CALENDAR_SUBTYPES
+                .iter()
+                .any(|subtype| self.subtype.eq_ignore_ascii_case(subtype));
         if self.kind != Kind::App || !(calendar_app || event_subtype) {
             return None;
         }
@@ -217,6 +218,57 @@ impl Entry {
 const CALENDAR_APP: &str = "Calendar";
 /// Activity subtypes of calendar events (invites, changes, cancellations).
 const CALENDAR_SUBTYPES: &[&str] = &["eventCreated", "eventUpdated", "eventCancelled"];
+
+/// What a calendar entry tells: the subtypes behind the two alert settings of Teams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventNews {
+    Created,
+    Updated,
+    Cancelled,
+    /// Somebody forwarded an invitation to me.
+    Forwarded,
+    /// Somebody forwarded a meeting that I organize.
+    OwnForwarded,
+}
+
+impl EventNews {
+    pub fn of(subtype: &str) -> Option<EventNews> {
+        let event = subtype
+            .strip_prefix("event")
+            .or_else(|| subtype.strip_prefix("privateMeeting"))
+            .or_else(|| subtype.strip_prefix("channelMeeting"))
+            .or_else(|| subtype.strip_prefix("delegateMeeting"))?;
+        Some(match event {
+            "Created" => EventNews::Created,
+            "Updated" => EventNews::Updated,
+            "Canceled" | "Cancelled" => EventNews::Cancelled,
+            _ if event.starts_with("ForwardedNotification") => EventNews::OwnForwarded,
+            _ if event.starts_with("Forwarded") => EventNews::Forwarded,
+            _ => return None,
+        })
+    }
+}
+
+/// "Nov 5, 09:00 - 10:00", with the second day when the event ends on another one.
+pub fn event_line<Tz: TimeZone>(start: DateTime<Utc>, end: DateTime<Utc>, zone: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let (start, end) = (start.with_timezone(zone), end.with_timezone(zone));
+    let dated = |time: &DateTime<Tz>| {
+        format!(
+            "{}, {}",
+            app_base::format::day_month_label(time.date_naive()),
+            app_base::format::clock_label(time)
+        )
+    };
+    let end_text = if end.date_naive() == start.date_naive() {
+        app_base::format::clock_label(&end)
+    } else {
+        dated(&end)
+    };
+    format!("{} - {end_text}", dated(&start))
+}
 
 pub struct Section<'a> {
     pub bucket: Bucket,

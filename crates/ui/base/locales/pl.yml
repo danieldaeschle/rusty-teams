@@ -390,6 +390,8 @@ settings:
     urgent_sound: Dźwięk pilnego powiadomienia
     chat_messages: "Powiadomienia w wiadomościach czatu"
     meeting_chats: Powiadomienia z czatów spotkań
+    event_invites: "Nowe zaproszenia, aktualizacje i odwołania wysłane do mnie"
+    event_forwards: "Gdy inne osoby przekazują zorganizowane przeze mnie spotkania"
     likes_reactions: Polubienia i reakcje
     teams_channels: Zespoły i kanały
     show_preview: "Pokaż podgląd wiadomości"
@@ -2693,6 +2695,9 @@ state:
       reply_with_quote: "Odpowiedź z cytatem"
     recap_ready: "Podsumowanie spotkania jest gotowe"
     recap_ready_subject: "Podsumowanie gotowe: %{subject}"
+    event_created: "Użytkownik %{name} utworzył zdarzenie"
+    event_updated: "Użytkownik %{name} zaktualizował zdarzenie"
+    event_cancelled: "Użytkownik %{name} anulował zdarzenie"
   absence:
     out_of_office: "%{name} jest poza biurem i może nie odpowiedzieć"
   action_failed: "%{label} - niepowodzenie: %{reason}"

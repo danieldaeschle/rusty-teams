@@ -20,7 +20,7 @@ use super::image_memory::bounded;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::sidebar::SIDEBAR_SCROLL_DIVIDER;
 use super::widgets::{Corner, corner_badge, dot, icon, symbol};
-use crate::activity::{Entry, Filter, Kind};
+use crate::activity::{Entry, Filter, Kind, event_line};
 use crate::activity_center::ActivityCenter;
 use crate::agent_api::{
     self,
@@ -902,26 +902,6 @@ fn headline_with_index(
         }
     };
     verb
-}
-
-fn event_line<Zone: TimeZone>(start: DateTime<Utc>, end: DateTime<Utc>, zone: &Zone) -> String
-where
-    Zone::Offset: std::fmt::Display,
-{
-    let (start, end) = (start.with_timezone(zone), end.with_timezone(zone));
-    let dated = |time: &DateTime<Zone>| {
-        format!(
-            "{}, {}",
-            crate::format::day_month_label(time.date_naive()),
-            crate::format::clock_label(time)
-        )
-    };
-    let end_text = if end.date_naive() == start.date_naive() {
-        crate::format::clock_label(&end)
-    } else {
-        dated(&end)
-    };
-    format!("{} - {end_text}", dated(&start))
 }
 
 fn reply_headline(entry: &Entry, names: &str) -> String {

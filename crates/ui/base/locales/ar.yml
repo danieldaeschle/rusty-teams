@@ -390,6 +390,8 @@ settings:
     urgent_sound: صوت عاجل
     chat_messages: "إعلامات رسائل الدردشة"
     meeting_chats: "إعلامات دردشة الاجتماع"
+    event_invites: "الدعوات والتحديثات والإلغاءات الجديدة التي تم إرسالها إلي"
+    event_forwards: "عندما يعيد الأشخاص توجيه الاجتماعات التي قمت بتنظيمها"
     likes_reactions: "تسجيلات الإعجاب والتفاعلات"
     teams_channels: الفِرق والقنوات
     show_preview: "إظهار معاينات الرسالة"
@@ -2693,6 +2695,9 @@ state:
       reply_with_quote: "تم الرد باستخدام اقتباس"
     recap_ready: "ملخص الاجتماع جاهز"
     recap_ready_subject: "الملخص جاهز: %{subject}"
+    event_created: "قام %{name} بإنشاء حدث"
+    event_updated: "قام %{name} بتحديث حدث"
+    event_cancelled: "قام %{name} بإلغاء حدث"
   absence:
     out_of_office: "%{name} خارج المكتب وقد لا يرد"
   action_failed: "فشلت عملية %{label}: %{reason}"

@@ -390,6 +390,8 @@ settings:
     urgent_sound: Zvuk naliehavého upozornenia
     chat_messages: "Oznámenia o chatovej správe"
     meeting_chats: "Oznámenia chatu v schôdzi"
+    event_invites: "Boli mi odoslané nové pozvánky, aktualizácie a zrušenia"
+    event_forwards: "Keď ľudia preposielajú schôdze, ktoré som organizoval/-a"
     likes_reactions: "Označenia Páči sa mi to a reakcie"
     teams_channels: Tímy a kanály
     show_preview: Zobraziť ukážku správy
@@ -2693,6 +2695,9 @@ state:
       reply_with_quote: "Odpovedal/-a citáciou"
     recap_ready: "Súhrn schôdze je pripravený"
     recap_ready_subject: "Rekapitulácia je pripravená: %{subject}"
+    event_created: "%{name} vytvoril/-a udalosť"
+    event_updated: "%{name} aktualizoval/-a udalosť"
+    event_cancelled: "%{name} zrušil/-a udalosť"
   absence:
     out_of_office: "Používateľ %{name} je mimo kancelárie a nemusí odpovedať"
   action_failed: "%{label} zlyhalo: %{reason}"

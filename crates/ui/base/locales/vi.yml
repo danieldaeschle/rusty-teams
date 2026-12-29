@@ -392,6 +392,8 @@ settings:
     urgent_sound: "Âm thanh khẩn cấp"
     chat_messages: "Thông báo qua tin nhắn trong cuộc trò chuyện"
     meeting_chats: "Thông báo về cuộc trò chuyện trong cuộc họp"
+    event_invites: "Lời mời, cập nhật và hủy bỏ mới được gửi cho tôi"
+    event_forwards: "Khi mọi người chuyển tiếp các cuộc họp mà tôi đã tổ chức"
     likes_reactions: "Lượt thích và tương tác"
     teams_channels: "Teams và kênh"
     show_preview: "Hiển thị bản xem trước của thư"
@@ -2693,6 +2695,9 @@ state:
       reply_with_quote: "Trả lời kèm trích dẫn"
     recap_ready: "Tóm tắt cuộc họp đã sẵn sàng"
     recap_ready_subject: "Bản tóm lược đã sẵn sàng: %{subject}"
+    event_created: "%{name} đã tạo sự kiện"
+    event_updated: "%{name} đã cập nhật sự kiện"
+    event_cancelled: "%{name} đã hủy bỏ sự kiện"
   absence:
     out_of_office: "%{name} đang vắng mặt tại văn phòng và có thể không phản hồi"
   action_failed: "%{label} không thành công: %{reason}"

@@ -392,6 +392,8 @@ settings:
     urgent_sound: Звук срочных уведомлений
     chat_messages: Уведомления о сообщениях чата
     meeting_chats: Уведомления чатов собраний
+    event_invites: "Новые приглашения, обновления и отмены, отправленные мне"
+    event_forwards: "Когда люди пересылают встречи, которые я организовал"
     likes_reactions: "Отметки \"Нравится\" и реакции"
     teams_channels: Команды и каналы
     show_preview: Показывать предварительный просмотр сообщения
@@ -2693,6 +2695,9 @@ state:
       reply_with_quote: "Ответ с цитатой"
     recap_ready: "Сводка собрания готова"
     recap_ready_subject: "Сводка готова: %{subject}"
+    event_created: "%{name} создал событие"
+    event_updated: "%{name} обновил событие"
+    event_cancelled: "%{name} отменил событие"
   absence:
     out_of_office: "%{name} сейчас не на месте и может не ответить"
   action_failed: "Не удалось выполнить «%{label}»: %{reason}"

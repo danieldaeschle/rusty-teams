@@ -390,6 +390,8 @@ settings:
     urgent_sound: Suono urgente
     chat_messages: Notifiche dei messaggi di chat
     meeting_chats: "Notifiche chat delle riunioni"
+    event_invites: "Nuovi inviti, aggiornamenti e annullamenti inviati a me"
+    event_forwards: "Quando le persone inoltrano le riunioni che ho organizzato"
     likes_reactions: Mi piace e reazioni
     teams_channels: Team e canali
     show_preview: "Mostra anteprima del messaggio"
@@ -2693,6 +2695,9 @@ state:
       reply_with_quote: Ha risposto con una citazione
     recap_ready: Il riepilogo della riunione è pronto
     recap_ready_subject: "Riepilogo pronto: %{subject}"
+    event_created: "%{name} ha creato l'evento"
+    event_updated: "%{name} ha aggiornato l’evento"
+    event_cancelled: "%{name} ha annullato l'evento"
   absence:
     out_of_office: "%{name} è fuori sede e potrebbe non rispondere"
   action_failed: "Operazione non riuscita (%{label}): %{reason}"

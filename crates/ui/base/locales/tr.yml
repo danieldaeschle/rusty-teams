@@ -390,6 +390,8 @@ settings:
     urgent_sound: Acil ses
     chat_messages: Sohbet iletisi bildirimleri
     meeting_chats: "Toplantı sohbet bildirimleri"
+    event_invites: "Bana gönderilen yeni davetler, güncelleştirmeler ve iptaller"
+    event_forwards: "Kişiler düzenlediğim toplantıları ilettiğinde"
     likes_reactions: Beğeniler ve tepkiler
     teams_channels: Ekipler ve kanallar
     show_preview: İleti önizlemesini göster
@@ -2693,6 +2695,9 @@ state:
       reply_with_quote: "Bir alıntıyla yanıtlandı"
     recap_ready: Toplantı özeti hazır
     recap_ready_subject: "Özet hazır: %{subject}"
+    event_created: "%{name} etkinlik oluşturdu"
+    event_updated: "%{name} etkinliği güncelleştirdi"
+    event_cancelled: "%{name} etkinliği iptal etti"
   absence:
     out_of_office: "%{name} ofis dışında ve yanıt vermeyebilir"
   action_failed: "%{label} başarısız oldu: %{reason}"

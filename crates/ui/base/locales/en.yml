@@ -392,6 +392,8 @@ settings:
     urgent_sound: Urgent sound
     chat_messages: Chat message notifications
     meeting_chats: Meeting chat notifications
+    event_invites: "New invites, updates and cancellations sent to me"
+    event_forwards: "When people forward meetings I've organized"
     likes_reactions: Likes and reactions
     teams_channels: Teams and channels
     show_preview: Show message preview
@@ -2693,6 +2695,9 @@ state:
       reply_with_quote: "Replied with quote"
     recap_ready: "Meeting recap is ready"
     recap_ready_subject: "Recap ready: %{subject}"
+    event_created: "%{name} created event"
+    event_updated: "%{name} updated event"
+    event_cancelled: "%{name} cancelled event"
   absence:
     out_of_office: "%{name} is out of office and may not respond"
   action_failed: "%{label} failed: %{reason}"
