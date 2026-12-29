@@ -99,6 +99,41 @@ try {
     return cache.acquiring;
   };
 
+  // Where the account's own presence service is, such as https://teams.live.com/ups/global. Only on
+  // this origin: the requests to it carry the middle-tier bearer.
+  const presenceBase = (address) => {
+    try {
+      const url = new URL(address, "https://teams.live.com/");
+      const base = url.pathname.match(/^\/ups\/[a-z0-9-]+/i);
+      return url.origin === "https://teams.live.com" && base ? url.origin + base[0] : null;
+    } catch (error) {
+      return null;
+    }
+  };
+
+  const target = () => {
+    const url = args.url || "";
+    return cache.presence
+      ? url.replace(/^https:\/\/teams\.live\.com\/ups\/[a-z0-9-]+(?=\/)/i, cache.presence)
+      : url;
+  };
+
+  // With `BehaviorOverride: redirectAs404` the service names the right place of the account in the
+  // Location of a 404. Teams web goes there and stays with it.
+  const send = async (init) => {
+    let response = await fetch(target(), init);
+    for (let moves = 0; moves < 3 && response.status === 404; moves++) {
+      const moved = /^https:\/\/teams\.live\.com\/ups\//i.test(args.url || "")
+        ? presenceBase(response.headers.get("Location"))
+        : null;
+      if (!moved || moved === cache.presence) break;
+      cache.presence = moved;
+      if (response.body) await response.body.cancel();
+      response = await fetch(target(), init);
+    }
+    return response;
+  };
+
   const fetchSkype = async (identity) => {
     const now = Date.now();
     await readEntries();
@@ -137,6 +172,7 @@ try {
       return { error: { status: 0, body: "authz_no_skypetoken" } };
     }
     const amsUrl = answer.regionGtms && answer.regionGtms.ams;
+    const presence = presenceBase(answer.regionGtms && answer.regionGtms.presenceUPS);
     // Only publish into the shared cache if this identity is still active, so a late
     // overlapping acquisition from a previous account cannot clobber the active token.
     await readEntries();
@@ -145,6 +181,7 @@ try {
       cache.token = skype;
       cache.homeAccountId = identity.home;
       cache.ams = amsUrl;
+      cache.presence = presence;
       cache.expires = now + Number((answer.skypeToken && answer.skypeToken.expiresIn) || 3600) * 1000;
     }
     return { token: skype, ams: amsUrl, fresh: true };
@@ -306,7 +343,7 @@ try {
   const fetchInit = (init) => (signal ? { ...init, signal } : init);
   let built = buildInit(acquired.token);
   if (built.error) return built.error;
-  let response = await fetch(args.url, fetchInit(built.init));
+  let response = await send(fetchInit(built.init));
   if (response.status === 401 && (!acquired.fresh || args.authMode === "cookie")) {
     signal?.throwIfAborted();
     // Another request may have renewed it already.
@@ -325,7 +362,7 @@ try {
     await readEntries();
     built = buildInit(acquired.token);
     if (built.error) return built.error;
-    response = await fetch(args.url, fetchInit(built.init));
+    response = await send(fetchInit(built.init));
   }
   if (args.binary && response.ok) {
     let blob;
