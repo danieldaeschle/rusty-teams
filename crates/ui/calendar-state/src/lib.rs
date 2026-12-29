@@ -182,7 +182,10 @@ impl CalendarState {
                     self.load_mailbox_settings(cx);
                 }
             }
-            CalendarRequest::AgendaPolled => self.refresh_visible_calendar(cx),
+            CalendarRequest::AgendaPolled => {
+                self.drop_deleted_events(cx);
+                self.refresh_visible_calendar(cx);
+            }
             CalendarRequest::Refresh => self.reload_opened_range(cx),
             CalendarRequest::WeekStart => self.reanchor_calendar(cx),
             CalendarRequest::Open => self.open_calendar(cx),

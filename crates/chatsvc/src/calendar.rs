@@ -469,6 +469,10 @@ impl<T: CardTransport> Calendar<T> {
                 answer.body,
             )));
         }
+        // Without a list, the events are unknown and not gone.
+        if event_list(&answer.body).is_none() {
+            return Err(Error::UnexpectedAnswer(format!("{route}: no event list")));
+        }
         Ok(parse_calendar_events(&answer.body))
     }
 
@@ -580,10 +584,12 @@ pub fn meet_now_join_url(body: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn event_list(body: &Value) -> Option<&Vec<Value>> {
+    body.get("value").unwrap_or(body).as_array()
+}
+
 pub fn parse_calendar_events(body: &Value) -> Vec<CalendarEvent> {
-    let entries = body.get("value").unwrap_or(body);
-    let mut events: Vec<CalendarEvent> = entries
-        .as_array()
+    let mut events: Vec<CalendarEvent> = event_list(body)
         .into_iter()
         .flatten()
         .filter_map(parse_event)

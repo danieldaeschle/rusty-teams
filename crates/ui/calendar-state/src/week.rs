@@ -298,6 +298,22 @@ impl CalendarState {
         }
     }
 
+    /// A closed calendar does not reload, so what a poll found deleted goes from its copies here.
+    pub(crate) fn drop_deleted_events(&mut self, cx: &gpui_kit::App) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let deleted = &app.read(cx).grid_events.deleted;
+        let week = &mut self.calendar_week;
+        for events in [
+            &mut week.events,
+            &mut week.source_events,
+            &mut week.restored_events,
+        ] {
+            events.retain(|event| !deleted.iter().any(|gone| same_source_event(gone, event)));
+        }
+    }
+
     /// Reload the visible range after an agenda poll while the calendar is on screen.
     pub(crate) fn refresh_visible_calendar(&mut self, cx: &mut Context<Self>) {
         // After a failed load the card waits for the user's Retry, not for a background

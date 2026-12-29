@@ -2112,4 +2112,23 @@ mod tests {
         });
         assert!(grid(cx).is_empty());
     }
+
+    #[gpui_kit::test]
+    fn an_event_that_a_poll_found_deleted_does_not_come_back_with_the_closed_calendar(
+        cx: &mut TestAppContext,
+    ) {
+        let deleted = event("deleted", "account-a");
+        let (app, calendar) = in_agenda_and_grid(&[], std::slice::from_ref(&deleted), cx);
+        let load = crate::call::calendar::AgendaLoad {
+            events: Vec::new(),
+            window: deleted.start - chrono::Duration::hours(1)..deleted.end,
+            failed_sources: Vec::new(),
+        };
+        app.update(cx, |state, cx| {
+            state.apply(crate::backend::BackendEvent::Calendar(load), cx)
+        });
+        cx.run_until_parked();
+        calendar.update(cx, |state, cx| state.report_grid(cx));
+        assert!(app.read_with(cx, |state, _| state.grid_events.events.is_empty()));
+    }
 }
