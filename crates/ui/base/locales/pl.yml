@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "Usunąć historię czatu?"
   unmute: "Wyłącz wyciszenie"
 chat_pop_out:
+  close_again: "Nie wysłano jeszcze pliku, wiadomości głosowej, edycji lub odpowiedzi w tym oknie. Zamknij okno ponownie, aby odrzucić."
   new_window: "Otwórz w nowym oknie"
   new_window_thread: "Otwórz konwersację w nowym oknie"
   not_sent: "Najpierw wyślij lub usuń plik, wiadomość głosową, edycję lub odpowiedź w tym oknie."

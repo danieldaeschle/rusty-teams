@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "채팅 기록을 제거하시겠습니까?"
   unmute: "음소거 해제"
 chat_pop_out:
+  close_again: "이 창의 파일, 음성 메시지, 편집 또는 회신을 아직 보내지 않았습니다. 버리려면 창을 다시 닫으세요."
   new_window: "새 창에서 열기"
   new_window_thread: "새 창에서 대화 열기"
   not_sent: "먼저 이 창의 파일, 음성 메시지, 편집 또는 회신을 보내거나 제거하세요."

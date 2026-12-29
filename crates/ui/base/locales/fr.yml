@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "Supprimer l'historique de la conversation ?"
   unmute: "Réactiver le son"
 chat_pop_out:
+  close_again: "Le fichier, le message vocal, la modification ou la réponse dans cette fenêtre n'a pas encore été envoyé. Fermez à nouveau la fenêtre pour l'abandonner."
   new_window: "Ouvrir dans une nouvelle fenêtre"
   new_window_thread: "Ouvrir la conversation dans une nouvelle fenêtre"
   not_sent: "Envoyez ou supprimez d'abord le fichier, le message vocal, la modification ou la réponse dans cette fenêtre."

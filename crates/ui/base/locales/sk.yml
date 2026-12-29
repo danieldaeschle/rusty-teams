@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "Odstrániť históriu chatu?"
   unmute: "Zapnúť zvuk"
 chat_pop_out:
+  close_again: "Súbor, hlasová správa, úprava alebo odpoveď v tomto okne ešte nebola odoslaná. Ak to chcete zahodiť, zatvorte okno znova."
   new_window: "Otvoriť v novom okne"
   new_window_thread: "Otvoriť konverzáciu v novom okne"
   not_sent: "Najprv odošlite alebo odstráňte súbor, hlasovú správu, úpravu alebo odpoveď v tomto okne."

@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "Xóa lịch sử trò chuyện?"
   unmute: "Bật tiếng"
 chat_pop_out:
+  close_again: "Tệp, tin nhắn thoại, nội dung chỉnh sửa hoặc câu trả lời trong cửa sổ này chưa được gửi. Đóng cửa sổ lần nữa để bỏ."
   new_window: "Mở trong cửa sổ mới"
   new_window_thread: "Mở cuộc trò chuyện trong cửa sổ mới"
   not_sent: "Trước tiên, hãy gửi hoặc xóa tệp, tin nhắn thoại, nội dung chỉnh sửa hoặc câu trả lời trong cửa sổ này."
