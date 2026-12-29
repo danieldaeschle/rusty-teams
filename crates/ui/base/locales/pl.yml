@@ -2112,6 +2112,9 @@ translation:
   see_translation: Pokaż tłumaczenie
   see_original: Pokaż oryginał
 conversation:
+  external_file:
+    text: "Ten plik pochodzi ze źródła zewnętrznego:"
+    title: "Czy na pewno chcesz otworzyć?"
   request:
     title: "Użytkownik %{name} chce z Tobą czatować"
     external_title: "Użytkownik %{name} (zewnętrzny) chce z Tobą czatować!"

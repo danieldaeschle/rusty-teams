@@ -2112,6 +2112,9 @@ translation:
   see_translation: Показати переклад
   see_original: Показати оригінал
 conversation:
+  external_file:
+    text: "Цей файл походить із зовнішнього джерела:"
+    title: "Справді відкрити?"
   request:
     title: "%{name} хоче поспілкуватися з вами в чаті"
     external_title: "%{name} (зовнішній користувач) хоче поспілкуватися з вами в чаті"

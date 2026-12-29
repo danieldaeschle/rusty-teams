@@ -2112,6 +2112,9 @@ translation:
   see_translation: Zobraziť preklad
   see_original: Zobraziť originál
 conversation:
+  external_file:
+    text: "Tento súbor pochádza z externého zdroja:"
+    title: "Naozaj chcete otvoriť?"
   request:
     title: "%{name} chce s vami chatovať"
     external_title: "%{name} (Externé) s vami chce chatovať"

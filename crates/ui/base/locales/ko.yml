@@ -2112,6 +2112,9 @@ translation:
   see_translation: "번역 보기"
   see_original: "원본 보기"
 conversation:
+  external_file:
+    text: "이 파일은 외부 원본에서 제공됩니다"
+    title: "여시겠습니까?"
   request:
     title: "%{name} 님이 채팅을 원합니다"
     external_title: "%{name} 님(외부)이 회원님에게 채팅을 요청함"

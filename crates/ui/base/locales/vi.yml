@@ -2112,6 +2112,9 @@ translation:
   see_translation: "Xem bản dịch"
   see_original: "Xem bản gốc"
 conversation:
+  external_file:
+    text: "Tệp này đến từ nguồn bên ngoài:"
+    title: "Bạn có chắc chắn muốn mở không?"
   request:
     title: "%{name} muốn trò chuyện với bạn"
     external_title: "%{name} (Bên ngoài) muốn trò chuyện với bạn"

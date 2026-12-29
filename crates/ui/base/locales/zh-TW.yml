@@ -2112,6 +2112,9 @@ translation:
   see_translation: 查看翻譯
   see_original: 查看原文
 conversation:
+  external_file:
+    text: "此檔案來自外部來源:"
+    title: "確定要開啟?"
   request:
     title: "%{name} 想要與您聊天"
     external_title: "%{name} (外部) 想要與您聊天!"

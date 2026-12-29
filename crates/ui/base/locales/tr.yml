@@ -2112,6 +2112,9 @@ translation:
   see_translation: Çeviriyi gör
   see_original: Orijinali gör
 conversation:
+  external_file:
+    text: "Bu dosya bir dış kaynaktan geliyor:"
+    title: "Açmak istediğinizden emin misiniz?"
   request:
     title: "%{name} sizinle sohbet etmek istiyor"
     external_title: "%{name} (Dış) sizinle sohbet etmek istiyor!"

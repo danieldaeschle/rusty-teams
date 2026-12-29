@@ -2112,6 +2112,9 @@ translation:
   see_translation: عرض الترجمة
   see_original: عرض الأصل
 conversation:
+  external_file:
+    text: "يأتي هذا الملف من مصدر خارجي:"
+    title: "هل تريد بالتأكيد فتحه؟"
   request:
     title: "يريد %{name} الدردشة معك"
     external_title: "%{name} يريد (خارجي) الدردشة معك"

@@ -19,7 +19,7 @@ use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
 use crate::sidebar_model::ChannelKind;
 use crate::translation::TranslationLine;
 use crate::views::adaptive_card::{ensure_cards_inputs, request_card_refreshes};
-use crate::views::attachments::ImageActions;
+use crate::views::attachments::{FileActions, ImageActions};
 use crate::views::call_card::CallActions;
 use crate::views::call_notice::RecapActions;
 use crate::views::composer::Composer;
@@ -414,13 +414,17 @@ impl RenderEnv {
             .flatten()
             .map(|entity| {
                 let state = self.app.read(cx);
-                entity.read(cx).file_actions(
-                    &state.downloads,
-                    &message.key,
-                    &message.files,
-                    view.clone(),
-                    state.web_pages.clone(),
-                )
+                let sender = message.sender_id.as_deref().filter(|_| !message.own);
+                FileActions {
+                    external: sender.is_some_and(|sender| state.directory.is_external(sender)),
+                    ..entity.read(cx).file_actions(
+                        &state.downloads,
+                        &message.key,
+                        &message.files,
+                        view.clone(),
+                        state.web_pages.clone(),
+                    )
+                }
             });
         let open_image = (is_real
             && !message.deleted

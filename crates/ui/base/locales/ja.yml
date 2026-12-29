@@ -1849,6 +1849,9 @@ translation:
   see_translation: 翻訳を表示
   see_original: 原文を表示
 conversation:
+  external_file:
+    text: "このファイルは外部ソースから取得されます"
+    title: "開いてよろしいですか?"
   request:
     title: "%{name} さんがあなたとのチャットを希望しています"
     external_title: "%{name} さん (外部) があなたとのチャットを希望しています"

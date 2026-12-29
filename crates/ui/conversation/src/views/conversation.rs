@@ -713,6 +713,7 @@ impl ConversationView {
                     .unwrap_or(false)
             }),
             video,
+            external: false,
         }
     }
 
