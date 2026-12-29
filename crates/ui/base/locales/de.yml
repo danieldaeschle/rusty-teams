@@ -160,6 +160,7 @@ settings:
     third_party: "Hinweis zu Drittanbietern"
     third_party_detail: "Die Lizenzen von Code, Schriften und Bildern in dieser App"
   caption:
+    blocked_contacts: "BLOCKIERTE KONTAKTE"
     app_bar: "APP-LEISTE"
     quick_views: "SCHNELLANSICHTEN"
     system: SYSTEM
@@ -436,6 +437,11 @@ settings:
       detail: "Wochen, Monate und Datumsauswahl im Kalender beginnen an diesem Tag"
       auto: "Automatisch (%{day})"
   chats:
+    unblock: "Blockierung aufheben"
+    no_blocked: "Keine blockierten Kontakte"
+    blocked_loading: "Blockierte Kontakte werden geladen"
+    blocked_failed: "Blockierte Kontakte konnten nicht geladen werden."
+    unblock_failed: "Die Blockierung konnte nicht aufgehoben werden."
     customize_view: "Ansicht anpassen"
     viewing_chats_channels: "Anzeige von Chats und Kanälen"
     viewing_chats_channels_detail: "Wählen Sie, wie Chats, Teams und Kanäle in der Seitenleiste angezeigt werden."

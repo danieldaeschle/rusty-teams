@@ -160,6 +160,7 @@ settings:
     third_party: "Üçüncü taraf bildirimi"
     third_party_detail: "Bu uygulamadaki kod, yazı tipi ve resimlerin lisansları"
   caption:
+    blocked_contacts: "ENGELLENEN KİŞİLER"
     app_bar: "UYGULAMA ÇUBUĞU"
     quick_views: "HIZLI GÖRÜNÜMLER"
     system: SİSTEM
@@ -436,6 +437,11 @@ settings:
       detail: Takvim haftaları, aylar ve tarih seçiciler bu günle başlar
       auto: Otomatik (%{day})
   chats:
+    unblock: "Engeli kaldır"
+    no_blocked: "Engellenen kişi yok"
+    blocked_loading: "Engellenen kişiler yükleniyor"
+    blocked_failed: "Engellenen kişiler yüklenemedi."
+    unblock_failed: "Bu kişinin engeli kaldırılamadı."
     customize_view: "Görünümü özelleştir"
     viewing_chats_channels: "Sohbetleri ve kanalları görüntüleme"
     viewing_chats_channels_detail: "Sohbetlerin, ekiplerin ve kanalların kenar çubuğunda nasıl görüneceğini seçin."

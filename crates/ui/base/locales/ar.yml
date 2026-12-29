@@ -160,6 +160,7 @@ settings:
     third_party: "إشعار الجهة الخارجية"
     third_party_detail: "تراخيص الشيفرة والخطوط والصور في هذا التطبيق"
   caption:
+    blocked_contacts: "جهات الاتصال المحظورة"
     app_bar: "شريط التطبيقات"
     quick_views: "عروض سريعة"
     system: النظام
@@ -436,6 +437,11 @@ settings:
       detail: "أسابيع التقويم والأشهر ومحددات التاريخ تبدأ في هذا اليوم"
       auto: "تلقائي (%{day})"
   chats:
+    unblock: "إلغاء الحظر"
+    no_blocked: "لا توجد جهات اتصال محظورة"
+    blocked_loading: "جارٍ تحميل جهات الاتصال المحظورة"
+    blocked_failed: "تعذر تحميل جهات الاتصال المحظورة."
+    unblock_failed: "تعذر إلغاء حظر جهة الاتصال هذه."
     customize_view: "تخصيص العرض"
     viewing_chats_channels: "عرض الدردشات والقنوات"
     viewing_chats_channels_detail: "اختر كيف تظهر الدردشات والفرق والقنوات في الشريط الجانبي."

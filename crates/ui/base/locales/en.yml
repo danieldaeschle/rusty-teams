@@ -160,6 +160,7 @@ settings:
     third_party: "Third party notice"
     third_party_detail: "The licenses of the code, fonts and pictures in this app"
   caption:
+    blocked_contacts: "BLOCKED CONTACTS"
     app_bar: "APP BAR"
     quick_views: "QUICK VIEWS"
     system: SYSTEM
@@ -436,6 +437,11 @@ settings:
       detail: "Calendar weeks, months and date pickers start on this day"
       auto: "Automatic (%{day})"
   chats:
+    unblock: "Unblock"
+    no_blocked: "No blocked contacts"
+    blocked_loading: "Loading blocked contacts"
+    blocked_failed: "Couldn't load blocked contacts."
+    unblock_failed: "Couldn't unblock this contact."
     customize_view: "Customize view"
     viewing_chats_channels: "Viewing chats and channels"
     viewing_chats_channels_detail: "Choose how chats, teams, and channels appear in the sidebar."

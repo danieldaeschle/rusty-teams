@@ -160,6 +160,7 @@ settings:
     third_party: "Powiadomienia dotyczące innych firm"
     third_party_detail: "Licencje kodu, czcionek i obrazów w tej aplikacji"
   caption:
+    blocked_contacts: "ZABLOKOWANE KONTAKTY"
     app_bar: "PASEK APLIKACJI"
     quick_views: "SZYBKIE WIDOKI"
     system: SYSTEM
@@ -436,6 +437,11 @@ settings:
       detail: "Od tego dnia zaczynają się tygodnie i miesiące w kalendarzu oraz w wyborze daty"
       auto: "Automatycznie (%{day})"
   chats:
+    unblock: "Odblokuj"
+    no_blocked: "Brak zablokowanych kontaktów"
+    blocked_loading: "Ładowanie zablokowanych kontaktów"
+    blocked_failed: "Nie udało się załadować zablokowanych kontaktów."
+    unblock_failed: "Nie udało się odblokować tego kontaktu."
     customize_view: "Dostosuj widok"
     viewing_chats_channels: "Wyświetlanie czatów i kanałów"
     viewing_chats_channels_detail: "Wybierz sposób wyświetlania czatów, zespołów i kanałów na pasku bocznym."

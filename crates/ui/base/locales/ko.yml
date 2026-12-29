@@ -160,6 +160,7 @@ settings:
     third_party: "타사 고지 사항"
     third_party_detail: "이 앱에 포함된 코드, 글꼴 및 이미지의 라이선스"
   caption:
+    blocked_contacts: "차단된 연락처"
     app_bar: "앱 바"
     quick_views: "빨리 보기"
     system: "시스템"
@@ -436,6 +437,11 @@ settings:
       detail: "일정의 주·월 보기와 날짜 선택기가 이 요일부터 시작합니다"
       auto: "자동(%{day})"
   chats:
+    unblock: "차단 해제"
+    no_blocked: "차단된 연락처 없음"
+    blocked_loading: "차단된 연락처를 불러오는 중"
+    blocked_failed: "차단된 연락처를 불러올 수 없습니다."
+    unblock_failed: "이 연락처의 차단을 해제할 수 없습니다."
     customize_view: "보기 사용자 지정"
     viewing_chats_channels: "채팅 및 채널 보기"
     viewing_chats_channels_detail: "사이드바에 채팅, 팀 및 채널을 표시하는 방법을 선택합니다."

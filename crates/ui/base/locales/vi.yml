@@ -160,6 +160,7 @@ settings:
     third_party: "Thông báo về bên thứ ba"
     third_party_detail: "Giấy phép của mã, phông chữ và hình ảnh trong ứng dụng này"
   caption:
+    blocked_contacts: "LIÊN HỆ BỊ CHẶN"
     app_bar: "THANH ỨNG DỤNG"
     quick_views: "XEM NHANH"
     system: "HỆ THỐNG"
@@ -436,6 +437,11 @@ settings:
       detail: "Tuần, tháng trong lịch và bộ chọn ngày bắt đầu từ ngày này"
       auto: "Tự động (%{day})"
   chats:
+    unblock: "Bỏ chặn"
+    no_blocked: "Không có liên hệ bị chặn"
+    blocked_loading: "Đang tải liên hệ bị chặn"
+    blocked_failed: "Không thể tải liên hệ bị chặn."
+    unblock_failed: "Không thể bỏ chặn liên hệ này."
     customize_view: "Tùy chỉnh dạng xem"
     viewing_chats_channels: "Xem trò chuyện và kênh"
     viewing_chats_channels_detail: "Chọn cách hiển thị trò chuyện, nhóm và kênh trong thanh bên."

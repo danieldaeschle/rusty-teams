@@ -1,6 +1,7 @@
 mod about;
 mod account;
 mod appearance;
+mod blocked_contacts;
 mod caldav_form;
 mod calendar;
 mod calls;

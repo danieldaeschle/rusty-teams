@@ -160,6 +160,7 @@ settings:
     third_party: "Avis de tiers"
     third_party_detail: "Les licences du code, des polices et des images de cette application"
   caption:
+    blocked_contacts: "CONTACTS BLOQUÉS"
     app_bar: "BARRE D'APPLICATIONS"
     quick_views: "AFFICHAGES RAPIDES"
     system: SYSTÈME
@@ -436,6 +437,11 @@ settings:
       detail: Les semaines, les mois et les sélecteurs de date du calendrier commencent ce jour-là
       auto: "Automatique (%{day})"
   chats:
+    unblock: "Débloquer"
+    no_blocked: "Aucun contact bloqué"
+    blocked_loading: "Chargement des contacts bloqués"
+    blocked_failed: "Impossible de charger les contacts bloqués."
+    unblock_failed: "Impossible de débloquer ce contact."
     customize_view: "Personnaliser l’affichage"
     viewing_chats_channels: "Affichage des conversations et des canaux"
     viewing_chats_channels_detail: "Choisissez comment afficher les conversations, équipes et canaux dans la barre latérale."

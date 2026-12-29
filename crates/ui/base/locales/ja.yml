@@ -152,6 +152,7 @@ settings:
     third_party: "サードパーティに関する通知"
     third_party_detail: "このアプリに含まれるコード、フォント、画像のライセンス"
   caption:
+    blocked_contacts: "ブロックした連絡先"
     system: システム
     browser: ブラウザー
     compose_box: 作成ボックス
@@ -364,6 +365,11 @@ settings:
       detail: "予定表の週・月と日付の選択はこの曜日から始まります"
       auto: "自動 (%{day})"
   chats:
+    unblock: "ブロック解除"
+    no_blocked: "ブロックした連絡先はありません"
+    blocked_loading: "ブロックした連絡先を読み込んでいます"
+    blocked_failed: "ブロックした連絡先を読み込めませんでした。"
+    unblock_failed: "この連絡先のブロックを解除できませんでした。"
     customize_view: "ビューのカスタマイズ"
     viewing_chats_channels: "チャットとチャネルの表示"
     viewing_chats_channels_detail: "チャット、チーム、チャネルをサイドバーに表示する方法を選択します。"
