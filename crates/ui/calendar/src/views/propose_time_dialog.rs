@@ -204,6 +204,7 @@ pub fn open_propose_time(
             .title(tr("calendar.actions.propose_time"))
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
 }

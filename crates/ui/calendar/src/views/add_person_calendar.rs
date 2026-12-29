@@ -151,6 +151,7 @@ pub fn open_add_from_directory(
             .title(tr("calendar.view.add_from_directory"))
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
     window.defer(cx, move |window, cx| {

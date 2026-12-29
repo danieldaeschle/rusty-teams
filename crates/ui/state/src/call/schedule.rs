@@ -73,7 +73,7 @@ pub fn utc_of(zone: &impl TimeZone, date: NaiveDate, time: NaiveTime) -> Option<
         .map(|moment| moment.with_timezone(&Utc))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormValues {
     pub subject: String,
     pub date: Option<NaiveDate>,

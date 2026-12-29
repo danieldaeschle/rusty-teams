@@ -575,6 +575,7 @@ pub fn open_edit_channel_dialog(
             .title(title.clone())
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
     window.defer(cx, move |window, cx| {
