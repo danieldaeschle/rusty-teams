@@ -483,6 +483,21 @@ impl Composer {
         cx.notify();
     }
 
+    /// New chat now writes to `conversation_id`, or to a chat that does not exist yet when it is
+    /// empty. What the user wrote goes along; the unchanged draft of a chat stays there.
+    pub fn follow_recipients(&mut self, conversation_id: &str, cx: &App) {
+        let goes_along = self.has_live_content(cx) && !self.shows_unchanged_draft(cx);
+        self.carry_images_into = goes_along.then(|| conversation_id.to_owned());
+        if goes_along {
+            self.loaded_draft = None;
+        }
+    }
+
+    fn shows_unchanged_draft(&self, cx: &App) -> bool {
+        self.loaded_draft.is_some()
+            && self.loaded_draft == content_without_card(self.storable_draft(cx))
+    }
+
     pub(super) fn load_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.preserve_stored_draft = None;
         self.saved_images = None;
@@ -503,6 +518,7 @@ impl Composer {
                 self.restore(&outgoing, window, cx);
                 self.set_post_subject(outgoing.subject.as_deref().unwrap_or_default(), window, cx);
                 self.synced_draft = Some(content_without_card(Some(outgoing)));
+                self.loaded_draft = content_without_card(self.storable_draft(cx));
             }
             None => {
                 self.mention_inputs.clear();
@@ -513,6 +529,7 @@ impl Composer {
                 self.close_announcement(window, cx);
                 self.load_draft(Draft::default(), InputContent::new(""), window, cx);
                 self.synced_draft = Some(None);
+                self.loaded_draft = None;
             }
         }
         self.draft_save = None;

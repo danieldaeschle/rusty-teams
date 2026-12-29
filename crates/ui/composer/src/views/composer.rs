@@ -314,6 +314,8 @@ pub struct Composer {
     uploads: HashMap<u64, UploadHandle>,
     demo_failed: HashSet<u64>,
     carry_images_into: Option<String>,
+    /// The stored draft as this chat showed it, to tell whether the user changed it since.
+    loaded_draft: drafts::DraftContent,
     preserve_stored_draft: Option<String>,
     kept_target_draft: Option<String>,
     draft_save: Option<Task<()>>,
@@ -507,6 +509,7 @@ impl Composer {
             uploads: HashMap::new(),
             demo_failed: HashSet::new(),
             carry_images_into: None,
+            loaded_draft: None,
             preserve_stored_draft: None,
             kept_target_draft: None,
             draft_save: None,
