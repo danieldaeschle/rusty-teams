@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use chrono::{Duration, Utc};
-use teams_core::{DriveEntry, DriveItemVersion};
+use teams_core::{DriveEntry, DriveItemVersion, ShareLinkScope, ShareLinkType};
 
 const DEMO_SITE: &str = "https://demo.sharepoint.example/sites/demo";
 const AUTHORS: [&str; 4] = [
@@ -148,6 +148,16 @@ impl DemoLibrary {
             "\"demo-etag-{}\"",
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
+        if let Some(versions) = self.versions.get_mut(item_id) {
+            let replacement = DriveItemVersion {
+                id: format!("{}.0", versions.len() + 1),
+                modified_at: entry.modified_at,
+                modified_by: entry.modified_by.clone(),
+                size: Some(size),
+                download_url: None,
+            };
+            versions.insert(0, replacement);
+        }
         true
     }
 
@@ -208,6 +218,16 @@ impl DemoLibrary {
         versions.insert(0, restored);
         self.versions.insert(item_id.to_owned(), versions);
         true
+    }
+
+    pub fn create_sharing_link(
+        &self,
+        item_id: &str,
+        link_type: ShareLinkType,
+        scope: ShareLinkScope,
+    ) -> String {
+        let (kind, scope) = (link_type.as_str(), scope.as_str());
+        format!("{DEMO_SITE}/share/{item_id}/{scope}-{kind}")
     }
 
     pub fn rename_item(&mut self, parent_id: &str, item_id: &str, name: &str) -> bool {
@@ -417,6 +437,9 @@ mod tests {
         assert_eq!(after[0].id, "3.0");
         assert_eq!(after[1..], versions);
         assert_eq!(Some(file(&mut demo).size), versions[1].size);
+        assert!(demo.replace_file(&root.id, &before.id, None, 7));
+        let after = demo.item_versions(&root.id, &before.id);
+        assert_eq!((after[0].id.as_str(), after[0].size), ("4.0", Some(7)));
     }
 
     #[test]

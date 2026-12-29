@@ -101,7 +101,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: .github/scripts
+          # libwebrtc_release.py reads the pinned build.
+          sparse-checkout: |
+            .github/scripts
+            vendor/webrtc-sys-build/src
 
       - name: Tests
         run: cd .github/scripts && python3 -m unittest -v
@@ -169,7 +172,7 @@ jobs:
       cancel-in-progress: false
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' }}
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 80
     defaults:
       run:
         shell: bash

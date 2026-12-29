@@ -1298,7 +1298,14 @@ pub fn seed(store: &Store) {
                 id: format!("demo-channel-{}-{}", team_index + 1, channel_index + 1),
                 team_id: (*team_id).to_owned(),
                 name: (*name).to_owned(),
-                membership_type: (*name == DEMO_PRIVATE_CHANNEL).then(|| "private".to_owned()),
+                membership_type: Some(
+                    if *name == DEMO_PRIVATE_CHANNEL {
+                        "private"
+                    } else {
+                        "standard"
+                    }
+                    .to_owned(),
+                ),
                 last_message_at: Some(at(channel_index as i64, 12, 10)),
                 unread: (team_index == 0 && channel_index == 1)
                     || (team_index == 1 && channel_index == 0),
@@ -2928,6 +2935,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
         .map(|team_id| TeamLayoutRecord {
             copy_blocked: false,
             rights: store::TeamRights {
+                edit_channel: *team_id == "demo-team-1",
                 add_channel: true,
                 add_private_channel: true,
                 leave: true,

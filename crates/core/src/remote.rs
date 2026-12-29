@@ -17,23 +17,22 @@ use chatsvc::{
     ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability, ForwardResult,
     Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
     LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
-    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PostFollowState,
-    PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
-    SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers,
-    TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
-    WorkLocationKind,
+    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PresenceLookup,
+    PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange, SavedMessage,
+    ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers, TranslateRequest,
+    Translation, TranslationTrigger, Translator, WindowDirection, WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
     Channel, Chat, CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FolderDownloadOperation,
     Graph, IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
-    OutgoingMention, Photo, Presence, QuickSite, Recipient, SharedFile, Tag, Team,
-    UploadDestination, UploadedFile, User,
+    OutgoingMention, Photo, Presence, QuickSite, Recipient, ShareLinkScope, ShareLinkType,
+    SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
 use crate::library::FolderDownloadApiError;
-use crate::native::NativeChats;
+use crate::native::{NativeCache, NativeChats};
 use crate::profile::PersonProfile;
 
 pub const CHATSVC_CHAT_WRITES: bool = true;
@@ -155,11 +154,18 @@ pub trait Remote {
     ) -> Result<Message>;
     async fn post_chatsvc_message(
         &self,
+        client_message_id: Option<&str>,
         conversation: &ConversationRef,
         html: &str,
         display_name: &str,
         properties: &serde_json::Value,
     ) -> Result<String>;
+    /// The id of the chat message that was posted with `client_message_id`.
+    async fn find_posted(
+        &self,
+        conversation_id: &str,
+        client_message_id: &str,
+    ) -> Result<Option<String>>;
     /// Readable by the members of `conversation_id`; returns the object id and its full size url.
     async fn upload_ams_image(
         &self,
@@ -424,6 +430,15 @@ pub trait Remote {
         Err(Error::Unsupported("restoring an item version"))
     }
 
+    async fn create_library_sharing_link(
+        &self,
+        _entry: &DriveEntry,
+        _link_type: ShareLinkType,
+        _scope: ShareLinkScope,
+    ) -> Result<String> {
+        Err(Error::Unsupported("creating a sharing link"))
+    }
+
     async fn find_folder_item(
         &self,
         _folder: &DriveFolder,
@@ -632,14 +647,6 @@ pub trait Remote {
         Err(Error::Unsupported("following posts"))
     }
 
-    async fn post_follow_states(
-        &self,
-        _channel_id: &str,
-        _root_ids: &[String],
-    ) -> Result<HashMap<String, PostFollowState>> {
-        Err(Error::Unsupported("post follow states"))
-    }
-
     async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {
         Err(Error::Unsupported("call history"))
     }
@@ -767,6 +774,12 @@ pub trait Remote {
         _channel_id: &str,
     ) -> Result<chatsvc::ChannelFeed> {
         Err(Error::Unsupported("the channel feed"))
+    }
+
+    /// The follow and read state of the threads or posts of a channel that changed at or after
+    /// `since_ms` (`0`: all of them), as the Teams web client reads it.
+    async fn rc_list(&self, _channel_id: &str, _since_ms: i64) -> Result<chatsvc::RcList> {
+        Err(Error::Unsupported("the reply chain metadata list"))
     }
 
     async fn set_message_links(&self, _target: &MessageTarget, _links_json: &str) -> Result<()> {
@@ -909,11 +922,6 @@ pub trait Remote {
         Err(Error::Unsupported("tenant lookup"))
     }
 
-    /// The guest tenant this session is scoped to; `None` is the home tenant.
-    fn guest_tenant(&self) -> Option<&str> {
-        None
-    }
-
     async fn server_search_init(
         &self,
         _identity: &SearchIdentity,
@@ -984,9 +992,18 @@ pub trait Remote {
     async fn cancel_scheduled(&self, _draft_id: &str) -> Result<()> {
         Err(Error::Unsupported("schedule send"))
     }
+
+    /// The roster and profile caches of the chat service lookups, when chats come from there.
+    fn native_cache(&self) -> Option<NativeCache> {
+        None
+    }
 }
 
 impl Remote for Graph {
+    fn native_cache(&self) -> Option<NativeCache> {
+        Some(NativeCache::of(self.session()))
+    }
+
     async fn me(&self) -> Result<User> {
         Ok(Graph::me(self).await?)
     }
@@ -1162,13 +1179,25 @@ impl Remote for Graph {
 
     async fn post_chatsvc_message(
         &self,
+        client_message_id: Option<&str>,
         conversation: &ConversationRef,
         html: &str,
         display_name: &str,
         properties: &serde_json::Value,
     ) -> Result<String> {
+        let id = client_message_id.map_or_else(chatsvc::new_client_message_id, str::to_owned);
         Ok(Messages::new(self.session())
-            .post_message(conversation, html, display_name, properties)
+            .post_message_as(&id, conversation, html, display_name, properties)
+            .await?)
+    }
+
+    async fn find_posted(
+        &self,
+        conversation_id: &str,
+        client_message_id: &str,
+    ) -> Result<Option<String>> {
+        Ok(chatsvc::ChatListing::new(self.session())
+            .find_posted(conversation_id, client_message_id)
             .await?)
     }
 
@@ -1468,7 +1497,7 @@ impl Remote for Graph {
                 .await
             {
                 Ok(external) => {
-                    let found = crate::native::remember_external(self.session().tenant(), external);
+                    let found = NativeCache::of(self.session()).remember_external(external);
                     if let Some(error) = directory_error {
                         let matched: Vec<User> = found
                             .into_iter()
@@ -1693,6 +1722,15 @@ impl Remote for Graph {
         version_id: &str,
     ) -> Result<()> {
         Ok(Graph::restore_library_item_version(self, folder, entry, version_id).await?)
+    }
+
+    async fn create_library_sharing_link(
+        &self,
+        entry: &DriveEntry,
+        link_type: ShareLinkType,
+        scope: ShareLinkScope,
+    ) -> Result<String> {
+        Ok(Graph::create_library_sharing_link(self, entry, link_type, scope).await?)
     }
 
     async fn find_folder_item(
@@ -1970,16 +2008,6 @@ impl Remote for Graph {
             .await?)
     }
 
-    async fn post_follow_states(
-        &self,
-        channel_id: &str,
-        root_ids: &[String],
-    ) -> Result<HashMap<String, PostFollowState>> {
-        Ok(Messages::new(self.session())
-            .post_follow_states(channel_id, root_ids)
-            .await?)
-    }
-
     async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {
         Ok(Messages::new(self.session()).list_call_logs().await?)
     }
@@ -2145,6 +2173,12 @@ impl Remote for Graph {
             .await?)
     }
 
+    async fn rc_list(&self, channel_id: &str, since_ms: i64) -> Result<chatsvc::RcList> {
+        Ok(Messages::new(self.session())
+            .rc_list(channel_id, since_ms)
+            .await?)
+    }
+
     async fn set_message_links(&self, target: &MessageTarget, links_json: &str) -> Result<()> {
         Ok(Messages::new(self.session())
             .set_links(&conversation_ref(target), target.message_id(), links_json)
@@ -2306,10 +2340,6 @@ impl Remote for Graph {
 
     async fn search_gifs(&self, query: &str) -> Result<Vec<Gif>> {
         Ok(Gifs::new(self.session()).search(query).await?)
-    }
-
-    fn guest_tenant(&self) -> Option<&str> {
-        self.session().tenant()
     }
 
     async fn my_tenant_id(&self) -> Result<String> {

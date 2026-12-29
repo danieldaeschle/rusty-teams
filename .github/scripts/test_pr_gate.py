@@ -101,6 +101,7 @@ class SectionTests(unittest.TestCase):
         self.assertEqual(linked_issue_numbers("Closes #12, part of #3, see #99"), [3, 12, 99])
         self.assertEqual(linked_issue_numbers("<!-- Closes #123 -->"), [])
         self.assertEqual(linked_issue_numbers("Refs https://github.com/danieldaeschle/rusty-teams/issues/42"), [42])
+        self.assertEqual(linked_issue_numbers("Refs https://github.com/new-owner/rusty-teams/issues/43"), [43])
         self.assertEqual(linked_issue_numbers("it&#39;s https://example.com/page#5 a/#6"), [])
 
 

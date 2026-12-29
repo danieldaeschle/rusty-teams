@@ -142,7 +142,7 @@ settings:
     create_bundle_detail: このコンピューター上の、個人情報を除いた診断情報と最近の通話レポート
     create_bundle_button: 作成
     open_issue: GitHub Issue
-    open_issue_detail: 下書きを入力済みの状態で danieldaeschle/rusty-teams を開きます
+    open_issue_detail: "下書きを入力済みの状態で %{repository} を開きます"
     open_issue_button: 開く
     copy_summary: クライアントの概要
     copy_summary_detail: Issue で使われるものと同じ英語のブロックをコピーします
@@ -609,7 +609,7 @@ install:
   not_now: 後で
   dont_ask: "今後確認しない"
   failed: "インストールできませんでした: %{detail}"
-  removed: アプリケーション メニューから削除しました
+  removed: "アプリケーション メニューと自動起動から削除しました。サインイン情報とメッセージはこのデバイスに残ります。削除するには、アプリを終了する前にサインアウトしてください。"
   remove_failed: "削除できませんでした: %{detail}"
   menu_title: アプリケーション メニュー
   installed_detail: "%{folder} にインストール済み"
@@ -1369,7 +1369,7 @@ agents:
     allow_and_start: 許可して開始
     start: 開始
     message_placeholder: 送信するメッセージを入力
-    chat_invisible: "エージェントはまだこのチャットを参照できません。"
+    chat_invisible: "エージェントはまだここで読み書きできません。開始すると MCP サーバーがオンになり、このチャットがエージェントに公開され、許可したすべてのチャットで書き込めるようになります。"
     extra_placeholder: "例: バックエンドのみ、完了したら PR を作成"
     action_default: アクションの既定
     from_session: セッションから
@@ -2557,6 +2557,18 @@ card:
   not_supported: "このアプリではサポートされていません"
   add_app_unavailable: "アプリの追加はサポートされていません"
 channel_dialog:
+  layout: "チャネルのレイアウト"
+  posts_detail: "件名を付けて投稿し、その下で返信を読みます。"
+  threads_detail: "下部で入力し、サイドパネルで返信を開きます。"
+  layout_private: "これはプライベート チャネルです。Rusty Teams では標準チャネルのみレイアウトを変更できます。"
+  layout_read_only: "読み取り専用では変更できません。"
+  layout_offline: "レイアウトを変更するには Teams に再接続してください。"
+  layout_partial: "詳細は保存されました。レイアウトを確認できませんでした。再試行する前にチャネルを更新してください。"
+  layout_saving: "チャネルのレイアウトを保存中…"
+  layout_loading: "Teams でチャネルのレイアウトを確認しています…"
+  layout_unavailable: "チーム、標準チャネルの種類、または編集権限を確認できませんでした。Teams でチャネルを確認し、もう一度お試しください。"
+  layout_shared: "チャネルの全員のレイアウトが変わります。"
+  layout_failed: "Teams で変更を確認できませんでした。チャネルを更新してください。"
   channel_name: "チャネル名"
   choose_type: "チャネルの種類を選択"
   create_title: "「%{team}」チームにチャネルを作成"
@@ -2880,7 +2892,7 @@ shared_tab:
   modified_by: "更新者"
   name: "名前"
   new_folder: "新しいフォルダー"
-  open_sharepoint: "SharePoint で開く ↗"
+  open_sharepoint: "SharePoint で開く"
   saved: "保存しました"
   size: "サイズ"
   version_history: "バージョン履歴"
@@ -2894,6 +2906,14 @@ shared_tab:
   version_restore_title: "\"%{name}\" のバージョン %{id} を復元しますか？"
   version_restore_body: "選択したバージョンの内容で新しい現在のバージョンが作成されます。"
   version_restored: "バージョン %{id} を復元しました。"
+  share: "共有"
+  share_title: "共有: %{name}"
+  share_role_view: "表示可能"
+  share_role_edit: "編集可能"
+  share_scope_org: "組織内のユーザー"
+  share_scope_anyone: "リンクを知っているすべてのユーザー"
+  share_create_link: "リンクを作成してコピー"
+  share_link_created: "共有リンクを作成してコピーしました。"
 switcher:
   created_by: "作成者: %{author}"
   find_in_this_channel: "このチャネル内で検索"

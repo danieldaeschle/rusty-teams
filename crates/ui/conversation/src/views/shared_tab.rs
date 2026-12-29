@@ -80,6 +80,7 @@ pub enum SharedCommand {
     AccessTab(AccessTab),
     OpenAccessInSharePoint,
     AccessChange(usize, u64, PermissionChange),
+    Share(usize, u64),
     CopyLink(usize, u64),
     Rename(usize, u64),
     FolderColor(usize, u64, u8),
@@ -479,6 +480,11 @@ fn library_row_menu(
     };
     let popup = if let Some(generation) = mutation_generation {
         let popup = popup
+            .item(item(
+                tr("shared_tab.share"),
+                IconName::Share,
+                SharedCommand::Share(index, generation),
+            ))
             .item(item(
                 tr("shared_tab.copy_to"),
                 IconName::Copy,
@@ -2145,10 +2151,20 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn library_more_actions_share_is_keyboard_reachable(cx: &mut TestAppContext) {
+        keyboard_menu_command(
+            cx,
+            "down down down enter",
+            SharedCommand::Share(0, 42),
+            false,
+        );
+    }
+
+    #[gpui_kit::test]
     fn library_more_actions_rename_is_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(
             cx,
-            "down down down down down enter",
+            "down down down down down down enter",
             SharedCommand::Rename(0, 42),
             false,
         );
@@ -2158,7 +2174,7 @@ mod tests {
     fn library_more_actions_folder_color_is_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(
             cx,
-            "down down down down down down left down enter",
+            "down down down down down down down left down enter",
             SharedCommand::FolderColor(0, 42, 1),
             false,
         );
@@ -2168,7 +2184,7 @@ mod tests {
     fn library_more_actions_delete_is_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(
             cx,
-            "down down down down down down down enter",
+            "down down down down down down down down enter",
             SharedCommand::Delete(0, 42),
             false,
         );
@@ -2178,13 +2194,13 @@ mod tests {
     fn library_more_actions_copy_and_move_are_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(
             cx,
-            "down down down enter",
+            "down down down down enter",
             SharedCommand::Copy(0, 42),
             false,
         );
         keyboard_menu_command(
             cx,
-            "down down down down enter",
+            "down down down down down enter",
             SharedCommand::Move(0, 42),
             false,
         );

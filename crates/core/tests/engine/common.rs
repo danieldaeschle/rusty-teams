@@ -114,6 +114,8 @@ pub(crate) struct Fake {
     pub(crate) failing_cards: Mutex<bool>,
     pub(crate) chat_calls: Mutex<usize>,
     pub(crate) chat_messages_fail: Mutex<bool>,
+    /// Fails the next cancel of a scheduled message.
+    pub(crate) fail_cancel_scheduled: Mutex<bool>,
     /// The chat service knows no thread for the chat: its newest page answers HTTP 404
     /// `LocationLookupFailed`.
     pub(crate) chat_thread_missing: Mutex<bool>,
@@ -137,6 +139,11 @@ pub(crate) struct Fake {
     pub(crate) feed_shared_replies: Mutex<Option<Vec<String>>>,
     /// The thread state the feed names, read together with the shared replies.
     pub(crate) feed_threads: Mutex<Vec<chatsvc::ThreadState>>,
+    /// What `rc_list` answers by channel (a test sets the next answer before each read); a channel
+    /// without one is not faked and records nothing.
+    pub(crate) rc_lists: Mutex<HashMap<String, chatsvc::RcList>>,
+    /// While set, the next `rc_list` waits for it after it was recorded.
+    pub(crate) rc_list_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// Reading the replies of this root fails with this status.
     pub(crate) failing_replies: Mutex<Option<(String, u16)>>,
     pub(crate) delta_fails: Mutex<bool>,
@@ -850,8 +857,19 @@ impl Remote for Handle {
         Ok(message(9002, 502, html))
     }
 
+    async fn find_posted(
+        &self,
+        conversation_id: &str,
+        client_message_id: &str,
+    ) -> Result<Option<String>> {
+        self.record(format!("find posted {conversation_id} {client_message_id}"));
+        let known = client_message_id == "known" && !conversation_id.contains(";messageid=");
+        Ok(known.then(|| "77".to_owned()))
+    }
+
     async fn post_chatsvc_message(
         &self,
+        _client_message_id: Option<&str>,
         conversation: &chatsvc::ConversationRef,
         html: &str,
         display_name: &str,
@@ -1577,6 +1595,9 @@ impl Remote for Handle {
 
     async fn cancel_scheduled(&self, draft_id: &str) -> Result<()> {
         self.record(format!("cancel scheduled {draft_id}"));
+        if std::mem::take(&mut *self.fail_cancel_scheduled.lock().unwrap()) {
+            return Err(Error::Unsupported("scripted cancel failure"));
+        }
         Ok(())
     }
 
@@ -1638,6 +1659,21 @@ impl Remote for Handle {
                 shared_reply_ids,
                 threads: self.feed_threads.lock().unwrap().clone(),
             }),
+            None => unsupported(),
+        }
+    }
+
+    async fn rc_list(&self, channel_id: &str, since_ms: i64) -> Result<chatsvc::RcList> {
+        let list = self.rc_lists.lock().unwrap().get(channel_id).cloned();
+        match list {
+            Some(list) => {
+                self.record(format!("rc_list {channel_id} {since_ms}"));
+                let gate = self.rc_list_gate.lock().unwrap().take();
+                if let Some(gate) = gate {
+                    gate.notified().await;
+                }
+                Ok(list)
+            }
             None => unsupported(),
         }
     }

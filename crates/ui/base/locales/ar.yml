@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: تشخيصات مُنظّفة وتقارير مكالمات حديثة على هذا الحاسوب
     create_bundle_button: إنشاء
     open_issue: مشكلة على GitHub
-    open_issue_detail: يفتح danieldaeschle/rusty-teams مع مسودة جاهزة
+    open_issue_detail: "يفتح %{repository} مع مسودة جاهزة"
     open_issue_button: فتح
     copy_summary: ملخص العميل
     copy_summary_detail: انسخ نفس الكتلة الإنجليزية المستخدمة في المشكلة
@@ -699,7 +699,7 @@ install:
   not_now: ليس الآن
   dont_ask: "لا تسأل مرة أخرى"
   failed: "تعذّر التثبيت: %{detail}"
-  removed: أُزيل من قائمة التطبيقات
+  removed: "أُزيل من قائمة التطبيقات ومن التشغيل التلقائي. يبقى تسجيل دخولك ورسائلك على هذا الجهاز. لحذفها، سجّل الخروج قبل إنهاء التطبيق."
   remove_failed: "تعذّر الإزالة: %{detail}"
   menu_title: قائمة التطبيقات
   installed_detail: "مثبّت في %{folder}"
@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: السماح والبدء
     start: بدء
     message_placeholder: اكتب الرسالة المراد إرسالها
-    chat_invisible: "لا يمكن للوكلاء رؤية هذه الدردشة بعد."
+    chat_invisible: "لا يمكن للوكلاء القراءة والكتابة هنا بعد. يؤدي البدء إلى تشغيل خادم MCP وفتح هذه الدردشة للوكلاء والسماح لهم بالكتابة في كل الدردشات المسموح بها."
     extra_placeholder: "مثال: الخلفية فقط، افتح طلب سحب عند الانتهاء"
     action_default: الإجراء الافتراضي
     from_session: من الجلسة
@@ -2917,6 +2917,18 @@ team_dialog:
   limit_reached: "لم يتم إنشاء الفريق لأنك وصلت بالفعل إلى الحد المسموح به من الفرق."
   created_soon: "تم إنشاء فريق %{team}. سيظهر في القائمة قريبًا."
 channel_dialog:
+  layout: "تخطيط القناة"
+  posts_detail: "ابدأ منشورًا بموضوع واقرأ الردود تحته."
+  threads_detail: "اكتب في الأسفل وافتح الردود في لوحة جانبية."
+  layout_private: "هذه قناة خاصة. يتيح Rusty Teams تغيير تخطيط القنوات القياسية فقط."
+  layout_read_only: "لا يمكن تغيير التخطيط في وضع القراءة فقط."
+  layout_offline: "أعد الاتصال بـ Teams لتغيير التخطيط."
+  layout_partial: "تم حفظ التفاصيل. تعذر تأكيد التخطيط. حدّث القناة قبل إعادة المحاولة."
+  layout_saving: "جارٍ حفظ تخطيط القناة…"
+  layout_loading: "جارٍ التحقق من تخطيط القناة في Teams…"
+  layout_unavailable: "تعذر التحقق من الفريق أو نوع القناة القياسية أو أذونات التعديل. تحقق من القناة في Teams ثم حاول مرة أخرى."
+  layout_shared: "سيتغير التخطيط لجميع أعضاء القناة."
+  layout_failed: "تعذر على Teams تأكيد التغيير. حدّث القناة."
   channel_name: "اسم القناة"
   choose_type: "اختر نوع القناة"
   create_title: "إنشاء قناة لفريق \"%{team}\""
@@ -3263,7 +3275,7 @@ shared_tab:
   modified_by: "تم التعديل بواسطة"
   name: "الاسم"
   new_folder: "مجلد جديد"
-  open_sharepoint: "فتح في SharePoint ↗"
+  open_sharepoint: "فتح في SharePoint"
   saved: "تم الحفظ"
   size: "الحجم"
   move_to: "نقل إلى"
@@ -3290,6 +3302,14 @@ shared_tab:
   version_restore_title: "استعادة الإصدار %{id} من \"%{name}\"؟"
   version_restore_body: "يؤدي هذا إلى إنشاء إصدار حالي جديد بمحتويات الإصدار المحدد."
   version_restored: "تمت استعادة الإصدار %{id}."
+  share: "مشاركة"
+  share_title: "مشاركة: %{name}"
+  share_role_view: "يمكن العرض"
+  share_role_edit: "يمكن التعديل"
+  share_scope_org: "الأشخاص في مؤسستك"
+  share_scope_anyone: "أي شخص لديه الرابط"
+  share_create_link: "إنشاء ونسخ الرابط"
+  share_link_created: "تم إنشاء رابط المشاركة ونسخه."
 switcher:
   created_by: "تم الإنشاء بواسطة %{author}"
   find_in_this_channel: "البحث في هذه القناة"

@@ -9,13 +9,14 @@ use std::sync::{
 use std::time::Instant;
 
 use crate::office_files::OfficeFile;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use state::download_actions::{folder_archive_error_message, try_folder_archive_permit};
@@ -25,7 +26,7 @@ use teams_core::{
     AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessOverviewError,
     AccessPermission, AccessPrincipal, AccessPrincipalKind, AccessRole, DriveEntry, DriveFolder,
     DriveItemVersion, LibraryAccessOverview, PermissionChange, PermissionMutationProof,
-    PermissionMutationRefusal, PermissionMutationResult,
+    PermissionMutationRefusal, PermissionMutationResult, ShareLinkScope, ShareLinkType,
 };
 
 use super::ConversationView;
@@ -1279,6 +1280,9 @@ impl ConversationView {
             }
             SharedCommand::VersionHistory(index, generation) => {
                 self.open_version_history(index, generation, window, cx);
+            }
+            SharedCommand::Share(index, generation) => {
+                self.open_share_dialog(index, generation, window, cx);
             }
             SharedCommand::DownloadFolder(index, generation) => {
                 self.download_folder_archive(index, generation, cx);
@@ -4424,6 +4428,7 @@ fn open_version_history_dialog(
             footer = footer.child(
                 Button::new("version-history-sharepoint")
                     .ghost()
+                    .icon(IconName::ExternalLink)
                     .label(tr("shared_tab.open_sharepoint"))
                     .on_click(move |_, _, cx| {
                         if !open_view.read(cx).access_overview_active(cx) {
@@ -4516,6 +4521,290 @@ fn confirm_restore_version(
             .footer(DialogFooter::new().child(cancel).child(confirm))
             .on_ok(|_, _, _| false)
             .on_cancel(move |_, _, cx| !escape_view.read(cx).access_overview_active(cx))
+    });
+}
+
+impl ConversationView {
+    fn open_share_dialog(
+        &mut self,
+        index: usize,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entry) = self.library_entry(index, generation) else {
+            return;
+        };
+        if !self.library_mutation_allowed(cx) {
+            return;
+        }
+        let view = cx.entity();
+        let dialog = cx.new(|_| ShareLinkDialog {
+            view,
+            entry: entry.clone(),
+            link_type: ShareLinkType::View,
+            link_scope: ShareLinkScope::Organization,
+            step: ShareStep::Choosing,
+        });
+        open_share_link_dialog(dialog, entry, window, cx);
+    }
+}
+
+struct ShareLinkDialog {
+    view: Entity<ConversationView>,
+    entry: DriveEntry,
+    link_type: ShareLinkType,
+    link_scope: ShareLinkScope,
+    step: ShareStep,
+}
+
+enum ShareStep {
+    Choosing,
+    Creating,
+    /// The link of the settings that are chosen now.
+    Created(String),
+    Failed(String),
+}
+
+impl ShareLinkDialog {
+    /// A link that is there already belongs to other settings, so it goes.
+    fn choose(&mut self, change: impl FnOnce(&mut Self), cx: &mut Context<Self>) {
+        if !matches!(self.step, ShareStep::Creating) {
+            change(self);
+            self.step = ShareStep::Choosing;
+            cx.notify();
+        }
+    }
+
+    fn create_link(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.step, ShareStep::Creating) {
+            return;
+        }
+        let (link_type, link_scope) = (self.link_type, self.link_scope);
+        let view = self.view.read(cx);
+        let state = view.app.read(cx);
+        if state.mode.demo {
+            let library = &view.demo_library;
+            let url = library.create_sharing_link(&self.entry.id, link_type, link_scope);
+            self.show_created(url, cx);
+            return;
+        }
+        let Some(engine) = state.engine.clone() else {
+            self.step = ShareStep::Failed(tr("conversation.notice.not_connected"));
+            cx.notify();
+            return;
+        };
+        self.step = ShareStep::Creating;
+        cx.notify();
+        let entry = self.entry.clone();
+        let receiver = runtime::spawn(async move {
+            engine
+                .create_library_sharing_link(&entry, link_type, link_scope)
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = receiver.await;
+            this.update(cx, |dialog, cx| match outcome {
+                Ok(Ok(url)) => dialog.show_created(url, cx),
+                Ok(Err(error)) => {
+                    dialog.step = ShareStep::Failed(share_link_error(&error));
+                    cx.notify();
+                }
+                Err(_) => {
+                    dialog.step = ShareStep::Failed(tr("shared_tab.change_unconfirmed"));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_created(&mut self, url: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+        self.step = ShareStep::Created(url);
+        cx.notify();
+    }
+
+    fn option(&self, id: &'static str, label: &str, chosen: bool) -> Button {
+        Button::new(id)
+            .label(tr(label))
+            .ghost()
+            .selected(chosen)
+            .disabled(matches!(self.step, ShareStep::Creating))
+    }
+
+    fn scope_option(
+        &self,
+        id: &'static str,
+        label: &str,
+        scope: ShareLinkScope,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        self.option(id, label, self.link_scope == scope)
+            .on_click(cx.listener(move |dialog, _, _, cx| {
+                dialog.choose(|dialog| dialog.link_scope = scope, cx)
+            }))
+    }
+
+    fn type_option(
+        &self,
+        id: &'static str,
+        label: &str,
+        link_type: ShareLinkType,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        self.option(id, label, self.link_type == link_type)
+            .on_click(cx.listener(move |dialog, _, _, cx| {
+                dialog.choose(|dialog| dialog.link_type = link_type, cx)
+            }))
+    }
+}
+
+fn share_link_error(error: &teams_core::Error) -> String {
+    match error {
+        teams_core::Error::Graph(graph::Error::SharingDenied(_) | graph::Error::Upload(_)) => {
+            short_error(error)
+        }
+        other => library_mutation_error(other),
+    }
+}
+
+impl Render for ShareLinkDialog {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let creating = matches!(self.step, ShareStep::Creating);
+        let row = || h_flex().gap_1().items_center().flex_wrap();
+        let options = v_flex()
+            .gap_2()
+            .rounded_md()
+            .bg(theme::surface())
+            .p_3()
+            .child(
+                row()
+                    .child(self.scope_option(
+                        "share-scope-organization",
+                        "shared_tab.share_scope_org",
+                        ShareLinkScope::Organization,
+                        cx,
+                    ))
+                    .child(self.scope_option(
+                        "share-scope-anyone",
+                        "shared_tab.share_scope_anyone",
+                        ShareLinkScope::Anonymous,
+                        cx,
+                    )),
+            )
+            .child(
+                row()
+                    .child(self.type_option(
+                        "share-role-view",
+                        "shared_tab.share_role_view",
+                        ShareLinkType::View,
+                        cx,
+                    ))
+                    .child(self.type_option(
+                        "share-role-edit",
+                        "shared_tab.share_role_edit",
+                        ShareLinkType::Edit,
+                        cx,
+                    )),
+            )
+            .child(
+                h_flex().justify_end().child(
+                    Button::new("share-create-link")
+                        .primary()
+                        .label(tr("shared_tab.share_create_link"))
+                        .disabled(creating)
+                        .loading(creating)
+                        .on_click(cx.listener(|dialog, _, _, cx| dialog.create_link(cx))),
+                ),
+            );
+        let line = |text: String, color: Hsla| {
+            div()
+                .text_size(theme::text_small())
+                .text_color(color)
+                .child(text)
+        };
+        let result = match &self.step {
+            ShareStep::Choosing | ShareStep::Creating => None,
+            ShareStep::Failed(reason) => Some(line(reason.clone(), theme::red_soft())),
+            ShareStep::Created(url) => {
+                let copied = url.clone();
+                Some(
+                    v_flex()
+                        .gap_1()
+                        .child(line(
+                            tr("shared_tab.share_link_created"),
+                            theme::text_muted(),
+                        ))
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .rounded_md()
+                                .bg(theme::surface())
+                                .p_2()
+                                .child(
+                                    line(url.clone(), theme::text_muted())
+                                        .min_w_0()
+                                        .flex_1()
+                                        .truncate(),
+                                )
+                                .child(
+                                    Button::new("share-copy-created-link")
+                                        .ghost()
+                                        .label(tr("common.copy_link"))
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                copied.clone(),
+                                            ));
+                                        }),
+                                ),
+                        ),
+                )
+            }
+        };
+        v_flex().gap_3().child(options).children(result)
+    }
+}
+
+fn open_share_link_dialog(
+    dialog_entity: Entity<ShareLinkDialog>,
+    entry: DriveEntry,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title = tr_with("shared_tab.share_title", &[("name", &entry.name)]);
+    let web_url = entry.web_url.clone();
+    window.open_dialog(cx, move |dialog, _, _| {
+        let mut footer = DialogFooter::new();
+        if !web_url.is_empty() {
+            let sharepoint_url = web_url.clone();
+            footer = footer.child(
+                Button::new("share-open-sharepoint")
+                    .ghost()
+                    .icon(IconName::ExternalLink)
+                    .label(tr("shared_tab.open_sharepoint"))
+                    .on_click(move |_, _, cx| {
+                        app_base::open_link::open_url(cx, &sharepoint_url);
+                    }),
+            );
+        }
+        footer = footer.child(
+            Button::new("share-dialog-close")
+                .label(tr("common.close"))
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+        );
+
+        dialog
+            .title(title.clone())
+            .width(px(500.))
+            .child(dialog_entity.clone())
+            .footer(footer)
+            .on_ok(|_, window, cx| {
+                window.close_dialog(cx);
+                true
+            })
     });
 }
 

@@ -150,7 +150,7 @@ settings:
     create_bundle_detail: Bu bilgisayardaki temizlenmiş tanılama verileri ve son arama raporları
     create_bundle_button: Oluştur
     open_issue: GitHub issue
-    open_issue_detail: danieldaeschle/rusty-teams'i önceden doldurulmuş bir taslakla açar
+    open_issue_detail: "%{repository}'i önceden doldurulmuş bir taslakla açar"
     open_issue_button: Aç
     copy_summary: İstemci özeti
     copy_summary_detail: Issue'da kullanılan İngilizce bloğun aynısını kopyalayın
@@ -699,7 +699,7 @@ install:
   not_now: Şimdi değil
   dont_ask: Bir daha sorma
   failed: "Yüklenemedi: %{detail}"
-  removed: Uygulama menüsünden kaldırıldı
+  removed: "Uygulama menüsünden ve otomatik başlatmadan kaldırıldı. Oturumunuz ve iletileriniz bu cihazda kalır. Silmek için uygulamadan çıkmadan önce oturumu kapatın."
   remove_failed: "Kaldırılamadı: %{detail}"
   menu_title: Uygulama menüsü
   installed_detail: "%{folder} konumuna yüklendi"
@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: İzin ver ve başlat
     start: Başlat
     message_placeholder: Gönderilecek iletiyi yazın
-    chat_invisible: Agent'lar bu sohbeti henüz göremiyor.
+    chat_invisible: "Agent'lar burada henüz okuyup yazamıyor. Başlatmak MCP sunucusunu açar, bu sohbeti agent'lara açar ve izin verdiğiniz tüm sohbetlerde yazmalarına izin verir."
     extra_placeholder: ör. yalnızca backend, bitince bir PR aç
     action_default: eylem varsayılanı
     from_session: oturumdan
@@ -2917,6 +2917,18 @@ team_dialog:
   limit_reached: "İzin verilen ekip sayısına zaten ulaştığınız için ekip oluşturulmadı."
   created_soon: "%{team} ekibi oluşturuldu. Kısa süre içinde listede görünecek."
 channel_dialog:
+  layout: "Kanal düzeni"
+  posts_detail: "Konu başlığıyla gönderi yazın. Yanıtlar altında görünür."
+  threads_detail: "Altta yazın ve yanıtları yan panelde açın."
+  layout_private: "Bu kanal özel. Rusty Teams yalnızca standart kanalların düzenini değiştirebilir."
+  layout_read_only: "Salt okunur modda düzen değiştirilemez."
+  layout_offline: "Düzeni değiştirmek için Teams’e yeniden bağlanın."
+  layout_partial: "Ayrıntılar kaydedildi. Düzen doğrulanamadı. Tekrar denemeden önce kanalı yenileyin."
+  layout_saving: "Kanal düzeni kaydediliyor…"
+  layout_loading: "Kanal düzeni Teams üzerinden kontrol ediliyor…"
+  layout_unavailable: "Ekip, standart kanal türü veya düzenleme izinleri doğrulanamadı. Kanalı Teams üzerinden kontrol edip tekrar deneyin."
+  layout_shared: "Düzen kanaldaki herkes için değişir."
+  layout_failed: "Teams değişikliği doğrulayamadı. Kanalı yenileyin."
   channel_name: Kanal adı
   choose_type: Bir kanal türü seçin
   create_title: "\"%{team}\" ekibi için kanal oluşturun"
@@ -3263,7 +3275,7 @@ shared_tab:
   modified_by: Değiştiren
   name: Ad
   new_folder: Yeni klasör
-  open_sharepoint: SharePoint'te aç ↗
+  open_sharepoint: SharePoint'te aç
   saved: Kaydedildi
   size: Boyut
   move_to: "Taşı"
@@ -3290,6 +3302,14 @@ shared_tab:
   version_restore_title: "\"%{name}\" dosyasının %{id} sürümü geri yüklensin mi?"
   version_restore_body: "Bu işlem, seçilen sürümün içeriğiyle yeni bir geçerli sürüm oluşturur."
   version_restored: "%{id} sürümü geri yüklendi."
+  share: "Paylaş"
+  share_title: "Paylaş: %{name}"
+  share_role_view: "Görüntüleyebilir"
+  share_role_edit: "Düzenleyebilir"
+  share_scope_org: "Kuruluşunuzdaki kişiler"
+  share_scope_anyone: "Bağlantıya sahip herkes"
+  share_create_link: "Bağlantı oluştur ve kopyala"
+  share_link_created: "Paylaşım bağlantısı oluşturuldu ve kopyalandı."
 switcher:
   created_by: "Oluşturan %{author}"
   find_in_this_channel: "Bu kanalda bulun"

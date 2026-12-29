@@ -75,7 +75,9 @@ impl DocumentPage {
             });
             return;
         }
-        let Some((native, mut new_windows)) = Native::open(&document.page_url, window) else {
+        let profile = self.app.read(cx).web_pages.clone();
+        let opened = profile.and_then(|profile| Native::open(&profile, &document.page_url, window));
+        let Some((native, mut new_windows)) = opened else {
             let app = self.app.clone();
             cx.defer(move |cx| give_to_browser(&app, &document, cx));
             return;

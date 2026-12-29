@@ -317,7 +317,8 @@ impl ConversationView {
         let start = self
             .app
             .update(cx, |state, _| std::mem::take(&mut state.new_chat_start));
-        if !start.people.is_empty() || start.text.is_some() {
+        let plain = start.people.is_empty() && start.text.is_none();
+        if !plain {
             self.drop_link_text(window, cx);
         }
         if !start.people.is_empty() {
@@ -352,6 +353,9 @@ impl ConversationView {
             cx.notify();
             return;
         }
+        if plain {
+            self.show_unsent_new_chat(window, cx);
+        }
         self.draft
             .update(cx, |draft, cx| draft.focus_query(window, cx));
         cx.notify();
@@ -368,6 +372,7 @@ impl ConversationView {
         });
     }
     pub(super) fn leave_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_unsent_new_chat(cx);
         self.draft_active = false;
         self.draft_created = None;
         self.draft_error = None;

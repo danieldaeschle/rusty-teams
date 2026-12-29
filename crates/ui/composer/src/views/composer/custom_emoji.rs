@@ -60,16 +60,7 @@ impl Composer {
         let Some((range, code)) = emoji::closing_code(self.draft.text(), trailing.start) else {
             return false;
         };
-        let Some(key) = self
-            .app
-            .read(cx)
-            .custom_emoji
-            .iter()
-            .find(|key| {
-                chatsvc::custom_emoji(key)
-                    .is_some_and(|emoji| emoji.name.eq_ignore_ascii_case(code))
-            })
-            .cloned()
+        let Some(key) = emoji::custom_key(code, &self.app.read(cx).custom_emoji).map(str::to_owned)
         else {
             self.pending_shortcode = self.app.read(cx).custom_emoji_loading().then_some(trailing);
             return false;

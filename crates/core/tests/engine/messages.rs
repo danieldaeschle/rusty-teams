@@ -440,6 +440,7 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
         importance: None,
         links_json: None,
         share_in_main: false,
+        client_message_id: None,
     };
 
     let sent = engine
@@ -2467,9 +2468,11 @@ async fn pictures_of_a_scheduled_message_are_uploaded_and_survive_an_edit_and_se
     );
     assert_eq!(updated.html.matches("<img").count(), 1);
 
+    *fake.fail_cancel_scheduled.lock().unwrap() = true;
+    engine.send_scheduled_as_stored(&draft).await.unwrap_err();
     engine.send_scheduled_as_stored(&draft).await.unwrap();
     let posts = fake.chatsvc_posts.lock().unwrap();
-    assert_eq!(posts.len(), 1);
+    assert_eq!(posts.len(), 1, "the second try only cancels");
     assert_eq!((posts[0].0.as_str(), &posts[0].1), (CHAT, &draft.html));
 }
 
@@ -2541,7 +2544,16 @@ async fn post_follow_writes_as_the_signed_in_user() {
         &format!("follow {ME} {CHANNEL} 3 false")
     );
     engine.set_post_followed(CHANNEL, "4", true).await.unwrap();
-    assert_eq!(stored("4"), None, "the feed never told of it");
+    assert_eq!(
+        stored("4"),
+        Some(store::ThreadStateRecord {
+            root_id: "4".into(),
+            follow: Some(1),
+            seen_reply_id: None,
+            unread_after: None,
+        }),
+        "a thread the lists never told of keeps the change made here"
+    );
 }
 #[tokio::test]
 async fn pinning_announces_in_chats() {
