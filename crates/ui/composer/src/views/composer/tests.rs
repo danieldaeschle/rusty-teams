@@ -5660,6 +5660,24 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn enter_in_a_channel_post_starts_a_new_line(cx: &mut TestAppContext) {
+        use gpui_kit::component::input::InputState;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            let subject = cx.new(|cx| InputState::new(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.set_post_layout(Some(subject), cx)
+            });
+        });
+        typist.type_text("Dear all,");
+        typist.press("enter");
+        typist.type_text("hello");
+        assert_eq!(typist.value(), "Dear all,\nhello");
+    }
+
+    #[gpui_kit::test]
     fn editing_a_post_shows_and_saves_its_subject(cx: &mut TestAppContext) {
         use gpui_kit::component::input::InputState;
 

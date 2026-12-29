@@ -888,7 +888,8 @@ impl Render for Composer {
                 } else if enter_starts_line(
                     enter_behavior(
                         this.app.read(cx).account_chat_settings().enter_key,
-                        this.format_bar_open() && !this.app.read(cx).markdown_mode,
+                        (this.format_bar_open() || this.post_layout())
+                            && !this.app.read(cx).markdown_mode,
                     ),
                     action.shift,
                     action.secondary,
