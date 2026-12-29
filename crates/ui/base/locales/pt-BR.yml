@@ -3048,6 +3048,7 @@ members:
   remove_from_chat: "Remover do chat"
   remove_title: "Remover %{name} da conversa?"
   view_and_add: "Exibir e adicionar participantes"
+  view_in_call: "Ver participantes"
 message_menu:
   edit_reminder: "Editar lembrete"
   remind_me: "Lembrar-me"

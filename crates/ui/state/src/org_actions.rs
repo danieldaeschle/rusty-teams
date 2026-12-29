@@ -253,6 +253,8 @@ impl AppState {
             // a Graph preflight can finish before another view observes us.
             self.cancel_org_foreground_operations();
         }
+        // A header lets go of its call when it is hidden, and follows it again when it shows.
+        cx.emit(AppEvent::LiveMeeting);
     }
 
     fn save_orgs(&self, orgs: &Orgs) -> bool {

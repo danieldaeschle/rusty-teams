@@ -33,7 +33,7 @@ pub(crate) use app_cards::views::dialog_overlay;
 pub(crate) use app_composer::views::composer;
 #[cfg(test)]
 pub(crate) use app_conversation::views::{
-    call_controls, call_notice, find_panel, group_name, group_picture, jump_highlight,
+    call_controls, call_notice, call_people, find_panel, group_name, group_picture, jump_highlight,
     message_actions, message_context_menu, message_row, pin_banner, post_card, proposal_card,
     recap_tab, thread_post,
 };

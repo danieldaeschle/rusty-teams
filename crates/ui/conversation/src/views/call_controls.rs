@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use teams_core::ChatSettingChange;
 
-use super::avatar::person_avatar;
+use super::call_people::call_people_button;
 use super::shortcuts::{StartAudioCall, StartVideoCall};
 use super::widgets::{icon, menu_icon};
 use crate::app_state::{AppState, Selection};
@@ -22,8 +22,7 @@ const BUTTON_SIZE: f32 = 32.;
 const GLYPH_SIZE: f32 = 16.;
 const JOIN_HEIGHT: f32 = 32.;
 const OUTLINE: f32 = 1.5;
-const JOIN_AVATAR: f32 = 20.;
-const JOIN_AVATARS: usize = 2;
+const JOIN_RADIUS: f32 = 6.;
 const CHEVRON_WIDTH: f32 = 24.;
 const CHEVRON_GLYPH: f32 = 12.;
 pub const HEADER_CALL_TAG: &str = "header-call";
@@ -111,59 +110,73 @@ fn join_button(app: &Entity<AppState>, conversation_id: &str, running: bool) -> 
         .into_any_element()
 }
 
-/// Takes the place of "Meet now" while a call runs in a group chat.
+/// Takes the place of "Meet now" while a call runs in a group chat: who is in it, and Join.
 fn join_group_call_button(
     app: &Entity<AppState>,
     state: &AppState,
     conversation_id: &str,
     compact: bool,
 ) -> AnyElement {
+    let height = JOIN_HEIGHT - 2. * OUTLINE;
+    let people = state
+        .running_call_attendance(conversation_id)
+        .filter(|attendance| !attendance.people.is_empty())
+        .map(|attendance| {
+            call_people_button(
+                app,
+                &state.directory,
+                conversation_id,
+                &attendance,
+                height,
+                compact,
+            )
+        });
+    let alone = people.is_none();
     let app = app.clone();
     let conversation_id = conversation_id.to_owned();
-    let people = state
-        .running_meeting(&conversation_id)
-        .filter(|_| !compact)
-        .map_or(&[][..], |call| &call.attendance.people);
-    div()
+    let join = h_flex()
         .id(HEADER_JOIN_CALL_TAG)
         .role(Role::Button)
         .aria_label(tr("common.join"))
         .tab_index(0)
         .debug_selector(|| HEADER_JOIN_CALL_TAG.into())
-        .flex_none()
-        .h(px(JOIN_HEIGHT))
-        .p(px(OUTLINE))
-        .rounded(px(6.))
-        .bg(theme::running_call_outline())
+        .h_full()
+        .px(px(10.))
+        .gap(px(6.))
+        .items_center()
+        .rounded(px(JOIN_RADIUS - OUTLINE))
         .cursor_pointer()
-        .hover(|button| button.opacity(0.85))
-        .child(
-            h_flex()
-                .h_full()
-                .px(px(10.))
-                .gap(px(6.))
-                .items_center()
-                .rounded(px(6. - OUTLINE))
-                .bg(theme::surface())
-                .text_color(theme::text())
-                .text_size(theme::text_label())
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(icon(IconName::AudioLines, GLYPH_SIZE, theme::accent()))
-                .children(people.iter().take(JOIN_AVATARS).map(|person| {
-                    person_avatar(
-                        &state.directory,
-                        person.user_id.as_deref(),
-                        &person.name,
-                        JOIN_AVATAR,
-                    )
-                }))
-                .child(tr("common.join")),
-        )
+        .hover(|button| button.bg(theme::row_hover()))
+        .when(alone, |button| {
+            button.child(icon(IconName::AudioLines, GLYPH_SIZE, theme::accent()))
+        })
+        .child(tr("common.join"))
         .on_click(move |_, _, cx| {
             app.update(cx, |state, cx| {
                 state.join_chat_meeting(&conversation_id, cx)
             });
-        })
+        });
+    div()
+        .flex_none()
+        .h(px(JOIN_HEIGHT))
+        .p(px(OUTLINE))
+        .rounded(px(JOIN_RADIUS))
+        .bg(theme::running_call_outline())
+        .child(
+            h_flex()
+                .h_full()
+                .items_center()
+                .rounded(px(JOIN_RADIUS - OUTLINE))
+                .bg(theme::surface())
+                .text_color(theme::text())
+                .text_size(theme::text_label())
+                .font_weight(FontWeight::SEMIBOLD)
+                .when_some(people, |pill, people| {
+                    pill.child(people)
+                        .child(div().h(px(GLYPH_SIZE)).w(px(1.)).bg(theme::border()))
+                })
+                .child(join),
+        )
         .into_any_element()
 }
 

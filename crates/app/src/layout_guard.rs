@@ -6627,6 +6627,93 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn the_people_in_a_running_group_call_are_listed_without_joining(cx: &mut TestAppContext) {
+        use crate::views::call_controls::HEADER_JOIN_CALL_TAG;
+        use crate::views::call_people::{
+            CALL_PEOPLE_LIST, CALL_PEOPLE_POPUP, HEADER_CALL_PEOPLE_TAG,
+        };
+        const CHAT: &str = "demo-chat-muted-lunch";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat(CHAT.to_owned()), cx)
+            })
+        });
+        let mut widths = Vec::new();
+        for width in [1280., 760.] {
+            visual.simulate_resize(size(px(width), px(800.)));
+            collect(&mut visual, Some(HEADER_CALL_PEOPLE_TAG));
+            let people = visual.debug_bounds(HEADER_CALL_PEOPLE_TAG).unwrap();
+            widths.push(people.size.width);
+            let join = visual.debug_bounds(HEADER_JOIN_CALL_TAG).unwrap();
+            assert!(people.right() <= join.left(), "at {width}");
+            visual.simulate_click(people.center(), Default::default());
+            collect(&mut visual, Some(CALL_PEOPLE_LIST));
+            let popup = visual.debug_bounds(CALL_PEOPLE_POPUP).unwrap();
+            assert!(popup.left() >= px(0.) && popup.right() <= px(width));
+            assert!(popup.top() >= people.bottom(), "at {width}");
+            let list = visual.debug_bounds(CALL_PEOPLE_LIST).unwrap();
+            visual.simulate_event(ScrollWheelEvent {
+                position: list.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-2_000.))),
+                ..Default::default()
+            });
+            collect(&mut visual, None);
+            let last = visual.debug_bounds("call-people-popup/row-10").unwrap();
+            assert!(last.bottom() <= list.bottom() + px(0.5), "at {width}");
+            visual
+                .update(|_, cx| assert!(app.read(cx).prejoin.is_none(), "looking is not joining"));
+            visual.simulate_keystrokes("escape");
+            visual.run_until_parked();
+            assert!(visual.debug_bounds(CALL_PEOPLE_POPUP).is_none());
+        }
+        assert!(widths[1] < widths[0], "a narrow header shows no faces");
+        let join = visual.debug_bounds(HEADER_JOIN_CALL_TAG).unwrap();
+        visual.simulate_click(join.center(), Default::default());
+        visual.update(|_, cx| assert!(app.read(cx).prejoin.is_some(), "Join joins"));
+    }
+
+    #[gpui_kit::test]
+    fn the_chat_header_unfolds_again_when_people_leave_its_call(cx: &mut TestAppContext) {
+        use crate::views::conversation::chat_header_actions::{
+            CHAT_HEADER_FIND_TAG, CHAT_HEADER_MORE_TAG,
+        };
+        const CHAT: &str = "demo-chat-muted-lunch";
+        const STEP: f32 = 20.;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let call = visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat(CHAT.to_owned()), cx);
+                state.live_meetings[CHAT].clone()
+            })
+        });
+        let mut shows_every_button = |people: usize, width: f32| {
+            let mut call = call.clone();
+            call.attendance.people.truncate(people);
+            call.attendance.count = people;
+            visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    state.apply_live_meeting(CHAT.to_owned(), Some(call), cx)
+                })
+            });
+            visual.simulate_resize(size(px(width), px(800.)));
+            collect(&mut visual, Some(CHAT_HEADER_MORE_TAG));
+            let more = visual.debug_bounds(CHAT_HEADER_MORE_TAG).expect("More");
+            let main = visual.debug_bounds("shell/islands/main").expect("main");
+            assert!(more.right() <= main.right(), "{people} at {width} px");
+            visual.debug_bounds(CHAT_HEADER_FIND_TAG).is_some()
+        };
+        let mut fits = 1600.;
+        while shows_every_button(1, fits - STEP) {
+            fits -= STEP;
+        }
+        assert!(!shows_every_button(3, fits), "three faces need more room");
+        assert!(shows_every_button(1, fits), "one face leaves it again");
+    }
+
+    #[gpui_kit::test]
     fn a_running_group_call_puts_join_in_place_of_meet_now(cx: &mut TestAppContext) {
         use crate::views::call_controls::{HEADER_CALL_TAG, HEADER_JOIN_CALL_TAG};
         const CHAT: &str = "demo-chat-muted-lunch";

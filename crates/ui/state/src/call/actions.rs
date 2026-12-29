@@ -38,6 +38,7 @@ use super::target::{
     CallPlan, has_group_room, is_echo_chat, is_organizer, organized_by, plan_for_chat,
 };
 use crate::app_state::{AppEvent, AppState, CaptionLine, Selection, chat_title, selection_for};
+use crate::demo::{JONAS_ID, LEA_ID, MARA_ID, PRIYA_ID, TOBIAS_ID};
 use crate::notice::NoticeAction;
 use app_call_model::speaker_level::SpeakerLevel;
 
@@ -51,6 +52,8 @@ const GROUP_CHAT_KIND: &str = "group";
 const DEMO_LOBBY_MEETING: &str = "demo-chat-meeting-retro";
 const DEMO_GROUP_CALL: &str = "demo-chat-muted-lunch";
 const DEMO_CROWD: usize = 11;
+/// The ids of the first demo guests, for their pictures and presence.
+const DEMO_CALL_PEOPLE: [&str; 5] = [MARA_ID, JONAS_ID, PRIYA_ID, LEA_ID, TOBIAS_ID];
 const DEMO_SMALL_MEETING: usize = 4;
 const DEMO_LIVE_MINUTES: i64 = 60;
 const ORGID_PREFIX: &str = "8:orgid:";
@@ -2731,13 +2734,18 @@ impl AppState {
                         } else {
                             DEMO_CROWD
                         },
-                        people: demo_guests(2)
-                            .into_iter()
-                            .map(|(_, name)| calling::meeting::LiveAttendee {
-                                user_id: None,
-                                name,
-                            })
-                            .collect(),
+                        people: demo_guests(if conversation_id == DEMO_GROUP_CALL {
+                            DEMO_CROWD
+                        } else {
+                            2
+                        })
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (_, name))| calling::meeting::LiveAttendee {
+                            user_id: DEMO_CALL_PEOPLE.get(index).map(|id| (*id).to_owned()),
+                            name,
+                        })
+                        .collect(),
                         ..Default::default()
                     },
                     thread_id: conversation_id.to_owned(),
@@ -2866,9 +2874,7 @@ impl AppState {
                         .and_then(|old| old.started_at)
                         .or_else(|| Some(now_unix()));
                 }
-                let people = meeting.attendance.people.iter();
-                let user_ids = people.filter_map(|person| person.user_id.clone()).collect();
-                self.request_avatars(user_ids, cx);
+                self.request_call_faces(&meeting.attendance, cx);
                 self.live_meetings
                     .insert(conversation_id.clone(), meeting.clone())
                     != Some(meeting)

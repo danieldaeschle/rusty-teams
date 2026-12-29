@@ -3048,6 +3048,7 @@ members:
   remove_from_chat: "從聊天中移除"
   remove_title: "要將 %{name} 從對話中移除嗎？"
   view_and_add: "檢視與新增參與者"
+  view_in_call: "檢視參與者"
 message_menu:
   read_by: "%{total} 人中有 %{count} 人已讀"
   edit_reminder: "編輯提醒"

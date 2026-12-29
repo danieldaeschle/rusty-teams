@@ -3048,6 +3048,7 @@ members:
   remove_from_chat: "Xóa khỏi cuộc trò chuyện"
   remove_title: "Xóa %{name} khỏi cuộc hội thoại?"
   view_and_add: "Xem và thêm người tham gia"
+  view_in_call: "Xem người tham gia"
 message_menu:
   edit_reminder: "Sửa lời nhắc"
   remind_me: "Nhắc tôi"

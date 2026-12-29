@@ -163,6 +163,7 @@ impl ConversationView {
     pub(super) fn note_header(&self, window: &Window, cx: &App) {
         let state = self.app.read(cx);
         self.header_in_meeting.set(self.is_in_meeting(state));
+        self.header_call_faces.set(self.call_faces(state));
         self.header_has_copilot.set(self.copilot_offered(cx));
         let title_width = self.current.as_ref().map_or(0., |current| {
             let title = channel_name(state, &current.selection).unwrap_or(&current.title);

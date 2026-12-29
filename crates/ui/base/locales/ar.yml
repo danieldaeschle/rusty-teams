@@ -3048,6 +3048,7 @@ members:
   remove_from_chat: "إزالة من المحادثة"
   remove_title: "إزالة %{name} من المحادثة؟"
   view_and_add: "عرض وإضافة المشاركين"
+  view_in_call: "عرض المشاركين"
 message_menu:
   edit_reminder: "تحرير التذكير"
   remind_me: "ذكّرني"

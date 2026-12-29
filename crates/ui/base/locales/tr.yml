@@ -3048,6 +3048,7 @@ members:
   remove_from_chat: Sohbetten çıkar
   remove_title: "%{name} konuşmadan çıkarılsın mı?"
   view_and_add: Katılımcıları görüntüle ve ekle
+  view_in_call: "Katılımcıları görüntüleme"
 message_menu:
   read_by: "%{total} kişiden %{count} kişi okudu"
   edit_reminder: "Anımsatıcıyı düzenle"

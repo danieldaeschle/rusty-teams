@@ -3048,6 +3048,7 @@ members:
   remove_from_chat: "채팅에서 제거"
   remove_title: "대화에서 %{name} 님을 제거하시겠습니까?"
   view_and_add: "참가자 보기 및 추가"
+  view_in_call: "참가자 보기"
 message_menu:
   read_by: "%{total}명 중 %{count}명 읽음"
   edit_reminder: "미리 알림 편집"
