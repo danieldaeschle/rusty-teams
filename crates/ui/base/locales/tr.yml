@@ -735,6 +735,18 @@ install:
   update_failed: "Güncelleme denetimi başarısız oldu: %{detail}"
   download_failed: "Güncelleme indirilemedi: %{detail}"
 calls:
+  confirm:
+    end_title: "Toplantı bitirilsin mi?"
+    end_detail: "Toplantıyı herkes için bitireceksiniz."
+    mute_title: "Herkesin sesi kapatılsın mı?"
+    mute_detail: "Toplantıda siz hariç herkesin sesi kapatılacak."
+    lower_title: "Tüm eller indirilsin mi?"
+    admit_title: "Lobideki herkes kabul edilsin mi?"
+    lock_title: "Toplantı kilitlensin mi?"
+    lock_detail: "Toplantı kilitliyken başka kimse katılamaz."
+    spotlight_title: "Herkes için öne çıkarılsın mı?"
+    spotlight_detail: "Bu videoyu toplantıdaki herkes için öne çıkaracaksınız."
+    role_title: "Rol değiştirilsin mi?"
   camera_blocked_by_windows: "Windows, masaüstü uygulamaları için kamerayı engelliyor. Windows Ayarları'nda Gizlilik ve güvenlik > Kamera altında izin verin."
   notice:
     card_outdated: "Bu kart güncel değil. Hiçbir şey yapılmadı."

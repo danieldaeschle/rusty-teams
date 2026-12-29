@@ -735,6 +735,18 @@ install:
   update_failed: "Update-Prüfung fehlgeschlagen: %{detail}"
   download_failed: "Update-Download fehlgeschlagen: %{detail}"
 calls:
+  confirm:
+    end_title: "Besprechung beenden?"
+    end_detail: "Sie beenden die Besprechung für alle."
+    mute_title: "Alle stummschalten?"
+    mute_detail: "Alle in der Besprechung ausser Ihnen werden stummgeschaltet."
+    lower_title: "Alle Hände senken?"
+    admit_title: "Alle Personen im Wartebereich zulassen?"
+    lock_title: "Besprechung sperren?"
+    lock_detail: "Solange die Besprechung gesperrt ist, kann niemand mehr teilnehmen."
+    spotlight_title: "Für alle hervorheben?"
+    spotlight_detail: "Sie heben dieses Video für alle in der Besprechung hervor."
+    role_title: "Rolle ändern?"
   camera_blocked_by_windows: "Windows sperrt die Kamera für Desktop-Apps. Erlauben Sie sie in den Windows-Einstellungen unter Datenschutz und Sicherheit > Kamera."
   notice:
     card_outdated: "Diese Karte ist veraltet. Es wurde nichts getan."

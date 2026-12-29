@@ -19,6 +19,7 @@ use super::call_record::{record_items, transcript_and_settings_items};
 use super::call_toolbar::{split_chevron, tool_face, tool_trigger};
 use super::call_view::{MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
 use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
+use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
@@ -181,8 +182,8 @@ pub fn lobby_banner(
                             tr("calls.organizer.admit_all"),
                             true,
                         )
-                        .on_click(move |_, _, cx| {
-                            admit_app.update(cx, |state, cx| state.admit_all_call_guests(cx))
+                        .on_click(move |_, window, cx| {
+                            confirm_meeting_action(&admit_app, MeetingAction::AdmitAll, window, cx)
                         }),
                     ),
             )
@@ -303,7 +304,11 @@ pub fn tile_menu(
                 tr("calls.organizer.spotlight_all")
             })
             .icon(IconName::Star)
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
+                if !spotlighted {
+                    let action = MeetingAction::Spotlight(spotlight_mri.clone());
+                    return confirm_meeting_action(&spotlight_app, action, window, cx);
+                }
                 spotlight_app.update(cx, |state, cx| {
                     state.toggle_call_spotlight(spotlight_mri.clone(), cx)
                 })
@@ -397,15 +402,14 @@ fn restriction_items(
                 tr("calls.organizer.make_presenter")
             })
             .icon(IconName::Users)
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 let role = if presenter {
                     MeetingRole::Attendee
                 } else {
                     MeetingRole::Presenter
                 };
-                role_app.update(cx, |state, cx| {
-                    state.set_call_role(role_mri.clone(), role, cx)
-                })
+                let action = MeetingAction::Role(role_mri.clone(), role);
+                confirm_meeting_action(&role_app, action, window, cx);
             }),
         )
 }
@@ -643,7 +647,9 @@ fn meeting_items(
         popup = popup.item(
             PopupMenuItem::new(tr("calls.people.mute_all"))
                 .icon(IconName::MicOff)
-                .on_click(move |_, _, cx| mute_app.update(cx, |state, cx| state.mute_all_call(cx))),
+                .on_click(move |_, window, cx| {
+                    confirm_meeting_action(&mute_app, MeetingAction::MuteAll, window, cx)
+                }),
         );
     }
     popup = record_items(popup, window, cx, app, model);

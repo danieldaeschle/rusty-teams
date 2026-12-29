@@ -735,6 +735,18 @@ install:
   nightly_updates_detail: "Oferecer também versões nightly e de pré-lançamento"
   nightly_updates_stay_detail: "Permanece nesta versão até sair uma versão estável mais recente"
 calls:
+  confirm:
+    end_title: "Encerrar a reunião?"
+    end_detail: "Você encerrará a reunião para todos."
+    mute_title: "Ativar mudo para todos?"
+    mute_detail: "Todos na reunião, exceto você, ficarão com o microfone desativado."
+    lower_title: "Abaixar todas as mãos?"
+    admit_title: "Admitir todos do lobby?"
+    lock_title: "Bloquear a reunião?"
+    lock_detail: "Quando a reunião está bloqueada, ninguém mais pode participar."
+    spotlight_title: "Destacar para todos?"
+    spotlight_detail: "Você destacará este vídeo para todos na reunião."
+    role_title: "Alterar função?"
   camera_blocked_by_windows: "O Windows bloqueia a câmera para aplicativos da área de trabalho. Permita o acesso nas Configurações do Windows em Privacidade e segurança > Câmera."
   notice:
     card_outdated: "Este cartão está desatualizado. Nada foi feito."

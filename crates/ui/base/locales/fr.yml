@@ -735,6 +735,18 @@ install:
   update_failed: "La recherche de mises à jour a échoué : %{detail}"
   download_failed: "Le téléchargement de la mise à jour a échoué : %{detail}"
 calls:
+  confirm:
+    end_title: "Mettre fin à la réunion ?"
+    end_detail: "Vous mettrez fin à la réunion pour tout le monde."
+    mute_title: "Désactiver tous les micros ?"
+    mute_detail: "Tous les participants de la réunion sauf vous seront mis en sourdine."
+    lower_title: "Baisser toutes les mains ?"
+    admit_title: "Admettre toutes les personnes de la salle d’attente ?"
+    lock_title: "Verrouiller la réunion ?"
+    lock_detail: "Quand la réunion est verrouillée, personne d’autre ne peut la rejoindre."
+    spotlight_title: "Mettre en avant pour tout le monde ?"
+    spotlight_detail: "Vous mettrez cette vidéo en avant pour tous les participants."
+    role_title: "Changer de rôle ?"
   camera_blocked_by_windows: "Windows bloque la caméra pour les applications de bureau. Autorisez-la dans les paramètres Windows, sous Confidentialité et sécurité > Caméra."
   notice:
     card_outdated: "Cette carte n'est plus à jour. Rien n'a été fait."

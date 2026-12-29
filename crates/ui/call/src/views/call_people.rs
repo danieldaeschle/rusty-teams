@@ -19,6 +19,7 @@ use super::call_extras::open_invite_picker;
 use super::call_organizer::{pill, tile_menu};
 use super::call_toolbar::{counted_tool_face, on_tool_click};
 use super::camera_menu::MENU_WIDTH;
+use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::meeting_options::{EditOptions, meeting_options_body};
 use super::scroll_edge::with_top_edge;
 use super::widgets::{Corner, corner_badge_at, count_badge, icon};
@@ -132,7 +133,9 @@ fn people_menu(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
         .item(
             PopupMenuItem::new(tr("calls.people.mute_all"))
                 .icon(IconName::MicOff)
-                .on_click(move |_, _, cx| mute_app.update(cx, |state, cx| state.mute_all_call(cx))),
+                .on_click(move |_, window, cx| {
+                    confirm_meeting_action(&mute_app, MeetingAction::MuteAll, window, cx)
+                }),
         )
         .item(
             PopupMenuItem::new(if capability.locked {
@@ -145,8 +148,11 @@ fn people_menu(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
             } else {
                 IconName::Lock
             })
-            .on_click(move |_, _, cx| {
-                lock_app.update(cx, |state, cx| state.set_call_lock(!capability.locked, cx))
+            .on_click(move |_, window, cx| {
+                if !capability.locked {
+                    return confirm_meeting_action(&lock_app, MeetingAction::Lock, window, cx);
+                }
+                lock_app.update(cx, |state, cx| state.set_call_lock(false, cx))
             }),
         )
         .item(
@@ -429,8 +435,8 @@ fn lobby_section(
         .label(tr("calls.people.admit_all"))
         .ghost()
         .xsmall()
-        .on_click(move |_, _, cx| {
-            admit_all_app.update(cx, |state, cx| state.admit_all_call_guests(cx))
+        .on_click(move |_, window, cx| {
+            confirm_meeting_action(&admit_all_app, MeetingAction::AdmitAll, window, cx)
         })
         .into_any_element();
     Some(
@@ -516,7 +522,9 @@ pub fn people_panel(
             .label(tr("calls.people.lower_all"))
             .ghost()
             .xsmall()
-            .on_click(move |_, _, cx| app.update(cx, |state, cx| state.lower_all_call_hands(cx)))
+            .on_click(move |_, window, cx| {
+                confirm_meeting_action(&app, MeetingAction::LowerHands, window, cx)
+            })
             .into_any_element()
     });
     let body = v_flex()

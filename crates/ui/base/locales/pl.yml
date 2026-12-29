@@ -735,6 +735,18 @@ install:
   update_failed: "Sprawdzanie aktualizacji nie powiodło się: %{detail}"
   download_failed: "Pobieranie aktualizacji nie powiodło się: %{detail}"
 calls:
+  confirm:
+    end_title: "Zakończyć spotkanie?"
+    end_detail: "Zakończysz spotkanie dla wszystkich."
+    mute_title: "Wyciszyć wszystkich?"
+    mute_detail: "Wszyscy uczestnicy spotkania oprócz Ciebie zostaną wyciszeni."
+    lower_title: "Opuścić wszystkie ręce?"
+    admit_title: "Wpuścić wszystkich z poczekalni?"
+    lock_title: "Zablokować spotkanie?"
+    lock_detail: "Gdy spotkanie jest zablokowane, nikt inny nie może dołączyć."
+    spotlight_title: "Wyróżnić dla wszystkich?"
+    spotlight_detail: "Wyróżnisz to wideo dla wszystkich uczestników spotkania."
+    role_title: "Zmienić rolę?"
   camera_blocked_by_windows: "System Windows blokuje kamerę dla aplikacji klasycznych. Zezwól na nią w Ustawieniach systemu Windows: Prywatność i zabezpieczenia > Kamera."
   notice:
     card_outdated: "Ta karta jest nieaktualna. Nic nie zrobiono."

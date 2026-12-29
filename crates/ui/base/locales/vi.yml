@@ -735,6 +735,18 @@ install:
   update_failed: "Kiểm tra bản cập nhật không thành công: %{detail}"
   download_failed: "Tải xuống bản cập nhật không thành công: %{detail}"
 calls:
+  confirm:
+    end_title: "Kết thúc cuộc họp?"
+    end_detail: "Bạn sẽ kết thúc cuộc họp cho mọi người."
+    mute_title: "Tắt tiếng mọi người?"
+    mute_detail: "Mọi người trong cuộc họp trừ bạn sẽ bị tắt tiếng."
+    lower_title: "Hạ tất cả tay xuống?"
+    admit_title: "Cho phép tất cả mọi người trong phòng chờ?"
+    lock_title: "Khóa cuộc họp?"
+    lock_detail: "Khi cuộc họp bị khóa, không ai khác có thể tham gia."
+    spotlight_title: "Làm nổi bật cho mọi người?"
+    spotlight_detail: "Bạn sẽ làm nổi bật video này cho mọi người trong cuộc họp."
+    role_title: "Thay đổi vai trò?"
   camera_blocked_by_windows: "Windows chặn camera đối với ứng dụng trên máy tính. Hãy cho phép trong Cài đặt Windows, mục Quyền riêng tư và bảo mật > Camera."
   notice:
     card_outdated: "Thẻ này đã lỗi thời. Không có gì được thực hiện."

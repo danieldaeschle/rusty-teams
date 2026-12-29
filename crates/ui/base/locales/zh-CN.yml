@@ -735,6 +735,18 @@ install:
   update_failed: "检查更新失败：%{detail}"
   download_failed: "下载更新失败：%{detail}"
 calls:
+  confirm:
+    end_title: "结束会议?"
+    end_detail: "你将为所有人结束会议。"
+    mute_title: "将所有人静音?"
+    mute_detail: "这将使会议中除你以外的所有人静音。"
+    lower_title: "放下所有手?"
+    admit_title: "允许大厅中的所有人加入?"
+    lock_title: "锁定会议?"
+    lock_detail: "会议锁定后,其他人无法加入。"
+    spotlight_title: "为所有人设为焦点?"
+    spotlight_detail: "你将为会议中的所有人突出显示此视频。"
+    role_title: "更改角色?"
   camera_blocked_by_windows: "Windows 阻止桌面应用使用摄像头。请在 Windows 设置的“隐私和安全性”>“摄像头”中允许。"
   notice:
     card_outdated: "此卡片已过期。未执行任何操作。"

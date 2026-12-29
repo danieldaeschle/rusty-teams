@@ -641,6 +641,18 @@ install:
   update_failed: "更新を確認できませんでした: %{detail}"
   download_failed: "更新をダウンロードできませんでした: %{detail}"
 calls:
+  confirm:
+    end_title: "会議を終了しますか?"
+    end_detail: "全員の会議が終了します。"
+    mute_title: "全員をミュートしますか?"
+    mute_detail: "自分以外の会議の参加者全員がミュートされます。"
+    lower_title: "全員の手を下ろしますか?"
+    admit_title: "ロビーの全員の参加を許可しますか?"
+    lock_title: "会議をロックしますか?"
+    lock_detail: "会議がロックされている間は、ほかの人は参加できません。"
+    spotlight_title: "全員にスポットライトを表示しますか?"
+    spotlight_detail: "会議の全員に対してこのビデオを強調表示します。"
+    role_title: "役割を変更しますか?"
   camera_blocked_by_windows: "Windows がデスクトップ アプリのカメラ使用をブロックしています。Windows の設定の [プライバシーとセキュリティ] > [カメラ] で許可してください。"
   notice:
     not_connected: まだ Teams に接続していません

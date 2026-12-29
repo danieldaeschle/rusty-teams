@@ -45,6 +45,7 @@ use super::call_toolbar::{
 };
 use super::call_view_menu::{menu_switch, switch_item, view_button};
 use super::camera_menu::{CameraMenu, MENU_WIDTH};
+use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::share_panel::share_panel;
 use super::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
@@ -1263,8 +1264,13 @@ fn leave_menu(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
             let popup = if can_lower_all {
                 popup.item(
                     PopupMenuItem::new(tr("calls.chrome.lower_all_hands")).on_click(
-                        move |_, _, cx| {
-                            lower_app.update(cx, |state, cx| state.lower_all_call_hands(cx))
+                        move |_, window, cx| {
+                            confirm_meeting_action(
+                                &lower_app,
+                                MeetingAction::LowerHands,
+                                window,
+                                cx,
+                            )
                         },
                     ),
                 )
@@ -1275,8 +1281,8 @@ fn leave_menu(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
                 popup.item(
                     PopupMenuItem::new(tr("calls.chrome.end_meeting_for_all"))
                         .icon(IconName::PhoneOff)
-                        .on_click(move |_, _, cx| {
-                            end_app.update(cx, |state, cx| state.end_meeting_for_all(cx))
+                        .on_click(move |_, window, cx| {
+                            confirm_meeting_action(&end_app, MeetingAction::End, window, cx)
                         }),
                 )
             } else {

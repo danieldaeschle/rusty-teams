@@ -735,6 +735,18 @@ install:
   update_failed: "Update check failed: %{detail}"
   download_failed: "Update download failed: %{detail}"
 calls:
+  confirm:
+    end_title: "End the meeting?"
+    end_detail: "You'll end the meeting for everyone."
+    mute_title: "Mute everyone?"
+    mute_detail: "This will mute everyone in the meeting but you."
+    lower_title: "Lower all hands?"
+    admit_title: "Admit everyone in the lobby?"
+    lock_title: "Lock the meeting?"
+    lock_detail: "When the meeting is locked, nobody else can join the meeting."
+    spotlight_title: "Spotlight for everyone?"
+    spotlight_detail: "You'll highlight this video for everyone in the meeting."
+    role_title: "Change role?"
   camera_blocked_by_windows: "Windows blocks the camera for desktop apps. Allow it in Windows Settings under Privacy & security > Camera."
   notice:
     card_outdated: "This card is outdated. Nothing was done."
