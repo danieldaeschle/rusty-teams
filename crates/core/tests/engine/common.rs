@@ -1491,6 +1491,16 @@ impl Remote for Handle {
         Ok(())
     }
 
+    async fn mark_activity_unread(&self, message_id: &str) -> Result<()> {
+        self.record(format!("activity unread {message_id}"));
+        Ok(())
+    }
+
+    async fn remove_activity(&self, message_id: &str) -> Result<()> {
+        self.record(format!("activity removed {message_id}"));
+        Ok(())
+    }
+
     async fn mark_all_activity_read(&self, _now_ms: i64) -> Result<()> {
         self.record("activity all read".to_owned());
         Ok(())

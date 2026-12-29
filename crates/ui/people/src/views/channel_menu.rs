@@ -133,7 +133,7 @@ fn channel_menu_icon(item: ChannelMenuItem) -> IconName {
     }
 }
 
-fn notifications_submenu(
+pub fn notifications_submenu(
     popup: PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,

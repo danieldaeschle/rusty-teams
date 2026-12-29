@@ -1,3 +1,4 @@
+mod activity_menu;
 pub mod activity_panel;
 pub mod create_channel_dialog;
 pub mod create_team_dialog;

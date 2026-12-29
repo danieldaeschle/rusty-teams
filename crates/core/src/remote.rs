@@ -742,6 +742,14 @@ pub trait Remote {
         Err(Error::Unsupported("marking activity as read"))
     }
 
+    async fn mark_activity_unread(&self, _message_id: &str) -> Result<()> {
+        Err(Error::Unsupported("marking activity as unread"))
+    }
+
+    async fn remove_activity(&self, _message_id: &str) -> Result<()> {
+        Err(Error::Unsupported("removing activity"))
+    }
+
     async fn mark_all_activity_read(&self, _now_ms: i64) -> Result<()> {
         Err(Error::Unsupported("marking all activity as read"))
     }
@@ -2175,6 +2183,16 @@ impl Remote for Graph {
         Ok(ActivityFeed::new(self.session())
             .mark_read(message_id)
             .await?)
+    }
+
+    async fn mark_activity_unread(&self, message_id: &str) -> Result<()> {
+        Ok(ActivityFeed::new(self.session())
+            .mark_unread(message_id)
+            .await?)
+    }
+
+    async fn remove_activity(&self, message_id: &str) -> Result<()> {
+        Ok(ActivityFeed::new(self.session()).remove(message_id).await?)
     }
 
     async fn mark_all_activity_read(&self, now_ms: i64) -> Result<()> {

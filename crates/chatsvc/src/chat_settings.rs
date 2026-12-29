@@ -29,6 +29,8 @@ const EVERYONE_MENTIONS_FIELD: &str = "MentionInChat_Everyone";
 const LIKES_FIELD: &str = "LikeInChat_v2";
 const CHANNEL_MENTIONS_FIELD: &str = "Mention_Channel";
 const TEAM_MENTIONS_FIELD: &str = "Mention_Team";
+const CHANNEL_LIKES_FIELD: &str = "Like";
+const SHOWN_CHANNEL_MENTIONS_FIELD: &str = "Visible_ChannelMention_v2";
 const ACCOUNT_KEYS: [&str; 4] = [
     READ_RECEIPTS_KEY,
     MESSAGE_DENSITY_KEY,
@@ -271,6 +273,10 @@ pub enum ChatSettingChange {
     ChannelMentions(ActivityAlert),
     TeamMentions(ActivityAlert),
     Likes(ActivityAlert),
+    /// "Turn off all likes and reactions" of an Activity entry: chats and channels.
+    NoLikes,
+    /// "Turn off all channel and team mentions" of an Activity entry.
+    NoTeamAndChannelMentions,
     ShowPreview(bool),
     MeetingChats(MeetingChatNotifications),
 }
@@ -470,6 +476,16 @@ fn set_alert(personal: &mut Map<String, Value>, field: &str, alert: ActivityAler
     set_field(personal, ACTIVITY_SETTINGS, field, Value::Bool(activity));
 }
 
+fn turn_off(personal: &mut Map<String, Value>, fields: &[&str]) {
+    for field in fields {
+        set_alert(personal, field, ActivityAlert::Off);
+    }
+    personal.insert(
+        SELECTED_PRESET_FIELD.to_owned(),
+        json!(NotificationPreset::Customised.property_value()),
+    );
+}
+
 fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) {
     match change {
         ChatSettingChange::UpArrow(behavior) => set_field(
@@ -502,6 +518,15 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
         }
         ChatSettingChange::TeamMentions(alert) => set_alert(personal, TEAM_MENTIONS_FIELD, alert),
         ChatSettingChange::Likes(alert) => set_alert(personal, LIKES_FIELD, alert),
+        ChatSettingChange::NoLikes => turn_off(personal, &[LIKES_FIELD, CHANNEL_LIKES_FIELD]),
+        ChatSettingChange::NoTeamAndChannelMentions => turn_off(
+            personal,
+            &[
+                TEAM_MENTIONS_FIELD,
+                SHOWN_CHANNEL_MENTIONS_FIELD,
+                CHANNEL_MENTIONS_FIELD,
+            ],
+        ),
         ChatSettingChange::ShowPreview(shown) => set_field(
             personal,
             TOAST_SETTINGS,
@@ -802,5 +827,31 @@ mod tests {
             "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/properties?name=messageDensity"
         );
         assert_eq!(requests[1].body, Some(json!({"messageDensity": "COMPACT"})));
+    }
+
+    #[test]
+    fn turning_reactions_off_from_an_activity_covers_chats_and_channels() {
+        let mut document = ChatSettingsDocument::default();
+        document.apply(ChatSettingChange::Preset(NotificationPreset::AllActivity));
+        let (_, value) = document.apply(ChatSettingChange::NoLikes);
+        let personal = parsed(value.as_str().unwrap());
+        for group in [
+            "toastSettings",
+            "emailSettings",
+            "activityGenerationSettings",
+        ] {
+            assert_eq!(
+                personal[group],
+                json!({"Like": false, "LikeInChat_v2": false})
+            );
+        }
+        assert_eq!(personal["selectedPreset"], json!(3));
+        let (_, value) = document.apply(ChatSettingChange::NoTeamAndChannelMentions);
+        let personal = parsed(value.as_str().unwrap());
+        assert_eq!(
+            personal["toastSettings"]["Visible_ChannelMention_v2"],
+            json!(false)
+        );
+        assert_eq!(personal["toastSettings"]["Mention_Team"], json!(false));
     }
 }

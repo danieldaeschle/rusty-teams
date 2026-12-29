@@ -119,6 +119,24 @@
       "path": "v1/users/ME/conversations/{conversation}/messages/{message}?behavior=softDelete",
       "body": null
     },
+    "mark an activity read": {
+      "source": "worker inner~4 `markReadStatus`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/48:notifications/messages/{message}/properties?name=isread",
+      "body": {"isread": "true"}
+    },
+    "mark an activity unread": {
+      "source": "worker inner~4 `markReadStatus`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/48:notifications/messages/{message}/properties?name=isread",
+      "body": {"isread": "false"}
+    },
+    "remove an activity": {
+      "source": "worker inner~4 `deleteMessage` with the conversation 48:notifications",
+      "method": "DELETE",
+      "path": "v1/users/ME/conversations/48:notifications/messages/{message}?behavior=softDelete",
+      "body": null
+    },
     "take a deletion back": {
       "source": "chunk 129368 `ey` with the property deletetime",
       "method": "DELETE",

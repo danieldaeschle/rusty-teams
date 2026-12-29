@@ -75,6 +75,7 @@ const CLIENT_VERSION: &str = "1415/26091712213";
 
 pub use activity_feed::{
     ACTIVITY_FEED_ID, ActivityFeed, ActivityHorizons, ActivityItem, ActivitySnapshot,
+    PendingActivityMarks,
 };
 pub use activity_mentions::{MentionActivity, MentionKind, mentions_of};
 pub use app_bar::{AppBarClient, PinnedApp};

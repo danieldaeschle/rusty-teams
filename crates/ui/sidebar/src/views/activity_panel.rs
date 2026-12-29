@@ -7,12 +7,14 @@ use std::rc::Rc;
 use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::Sidebar;
 
+use super::activity_menu::activity_menu;
 use super::avatar::person_avatar;
 use super::image_memory::bounded;
 use super::scroll_edge::{scroll_offset, with_top_edge};
@@ -338,6 +340,8 @@ impl ActivityPanel {
         panel: Entity<ActivityPanel>,
     ) -> AnyElement {
         let activity = self.activity.clone();
+        let (menu_app, menu_activity) = (self.app.clone(), self.activity.clone());
+        let menu_entry = entry.clone();
         let id = entry.id.clone();
         let actor = entry.latest_actor();
         let avatar = if is_recap(entry) {
@@ -380,6 +384,9 @@ impl ActivityPanel {
             }),
         })
         .on_click(move |_, _, cx| panel.update(cx, |this, cx| this.open(&id, cx)))
+        .context_menu(move |popup, window, cx| {
+            activity_menu(popup, &menu_app, &menu_activity, &menu_entry, window, cx)
+        })
         .into_any_element()
     }
 
