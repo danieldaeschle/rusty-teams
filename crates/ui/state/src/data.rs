@@ -72,20 +72,17 @@ impl PresenceKind {
     pub fn label(self) -> String {
         match self {
             PresenceKind::Available => app_base::ui_locale::tr("status.available"),
-            PresenceKind::AvailableOutOfOffice => join_with_suffix(
-                &app_base::ui_locale::tr("state.presence.out_of_office"),
-                &app_base::ui_locale::tr("status.available"),
-            ),
+            PresenceKind::AvailableOutOfOffice => {
+                beside_out_of_office(&app_base::ui_locale::tr("status.available"))
+            }
             PresenceKind::Busy => app_base::ui_locale::tr("status.busy"),
-            PresenceKind::BusyOutOfOffice => join_with_suffix(
-                &app_base::ui_locale::tr("state.presence.out_of_office"),
-                &app_base::ui_locale::tr("status.busy"),
-            ),
+            PresenceKind::BusyOutOfOffice => {
+                beside_out_of_office(&app_base::ui_locale::tr("status.busy"))
+            }
             PresenceKind::DoNotDisturb => app_base::ui_locale::tr("status.do_not_disturb"),
-            PresenceKind::DoNotDisturbOutOfOffice => join_with_suffix(
-                &app_base::ui_locale::tr("state.presence.out_of_office"),
-                &app_base::ui_locale::tr("status.do_not_disturb"),
-            ),
+            PresenceKind::DoNotDisturbOutOfOffice => {
+                beside_out_of_office(&app_base::ui_locale::tr("status.do_not_disturb"))
+            }
             PresenceKind::Away => app_base::ui_locale::tr("status.away"),
             PresenceKind::OutOfOffice => app_base::ui_locale::tr("state.presence.out_of_office"),
             PresenceKind::Offline => app_base::ui_locale::tr("status.offline"),
@@ -1229,25 +1226,16 @@ pub fn activity_label(activity: Activity) -> String {
     }
 }
 
-/// "Available, out of office": `label` first, then `suffix` with a lowercase first letter.
-/// `suffix` comes first in the arguments.
-fn join_with_suffix(suffix: &str, label: &str) -> String {
-    let mut characters = suffix.chars();
-    let suffix = match characters.next() {
-        Some(first) => {
-            let first: String = first.to_lowercase().collect();
-            format!("{first}{}", characters.as_str())
-        }
-        None => suffix.to_owned(),
-    };
-    format!("{label}, {suffix}")
+/// "Available, Out of office", as Teams writes it.
+fn beside_out_of_office(label: &str) -> String {
+    let out_of_office = app_base::ui_locale::tr("state.presence.out_of_office");
+    format!("{label}, {out_of_office}")
 }
 
 pub fn activity_out_of_office_label(activity: Activity) -> String {
-    let suffix = app_base::ui_locale::tr("state.presence.out_of_office");
     match activity {
-        Activity::OutOfOffice => suffix,
-        other => join_with_suffix(&suffix, &activity_label(other)),
+        Activity::OutOfOffice => activity_label(activity),
+        other => beside_out_of_office(&activity_label(other)),
     }
 }
 
@@ -1584,26 +1572,30 @@ mod tests {
     #[test]
     fn out_of_office_labels_combine_with_the_activity_when_live() {
         let cases = [
-            (PresenceKind::AvailableOutOfOffice, None, "Available, out of office"),
+            (
+                PresenceKind::AvailableOutOfOffice,
+                None,
+                "Available, Out of office",
+            ),
             (
                 PresenceKind::BusyOutOfOffice,
                 Some(Activity::InACall),
-                "In a call, out of office",
+                "In a call, Out of office",
             ),
             (
                 PresenceKind::BusyOutOfOffice,
                 Some(Activity::InAMeeting),
-                "In a meeting, out of office",
+                "In a meeting, Out of office",
             ),
             (
                 PresenceKind::DoNotDisturbOutOfOffice,
                 Some(Activity::Presenting),
-                "Presenting, out of office",
+                "Presenting, Out of office",
             ),
             (
                 PresenceKind::DoNotDisturbOutOfOffice,
                 None,
-                "Do not disturb, out of office",
+                "Do not disturb, Out of office",
             ),
             (PresenceKind::OutOfOffice, None, "Out of office"),
         ];

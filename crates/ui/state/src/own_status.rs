@@ -323,7 +323,8 @@ impl AppState {
         let previous_presence = self.own_presence_kind();
         self.own_status = with_forced(&previous_status, forced);
         if let Some(forced) = forced {
-            let kind = presence_kind_for(forced.kind).with_out_of_office(self.own_status.out_of_office);
+            let kind =
+                presence_kind_for(forced.kind).with_out_of_office(self.own_status.out_of_office);
             self.show_own_presence(kind, cx);
         }
         if personal.is_none() && engine_or_demo.is_none() {
@@ -442,8 +443,7 @@ impl AppState {
                 if state.personal_realtime_generation != generation {
                     return;
                 }
-                let availability =
-                    teams_core::Availability::from_service(&status.availability);
+                let availability = teams_core::Availability::from_service(&status.availability);
                 let activity = status
                     .activity
                     .as_deref()
@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(
             state_summary(&forced, PresenceKind::Available, &now),
             StateSummary {
-                label: "Available, out of office".to_owned(),
+                label: "Available, Out of office".to_owned(),
                 presence: PresenceKind::AvailableOutOfOffice,
                 until: None,
             }
@@ -652,7 +652,7 @@ mod tests {
         assert_eq!(
             state_summary(&automatic, PresenceKind::BusyOutOfOffice, &now),
             StateSummary {
-                label: "Busy, out of office".to_owned(),
+                label: "Busy, Out of office".to_owned(),
                 presence: PresenceKind::BusyOutOfOffice,
                 until: None,
             }

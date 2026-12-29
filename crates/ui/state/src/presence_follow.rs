@@ -90,7 +90,9 @@ pub fn status_change_text(previous: Presence, next: PresenceKind) -> Option<Stri
         return None;
     }
     match next {
-        PresenceKind::Available | PresenceKind::AvailableOutOfOffice if !previous.is_available() => {
+        PresenceKind::Available | PresenceKind::AvailableOutOfOffice
+            if !previous.is_available() =>
+        {
             Some(now_available())
         }
         PresenceKind::Offline if previous != PresenceKind::Offline => Some(now_offline()),
