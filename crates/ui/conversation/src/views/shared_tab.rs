@@ -1588,6 +1588,16 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn library_more_actions_share_is_keyboard_reachable(cx: &mut TestAppContext) {
+        keyboard_menu_command(
+            cx,
+            "down down down enter",
+            SharedCommand::ShareAccess(0, 42),
+            false,
+        );
+    }
+
+    #[gpui_kit::test]
     fn library_more_actions_rename_is_keyboard_reachable(cx: &mut TestAppContext) {
         keyboard_menu_command(
             cx,
