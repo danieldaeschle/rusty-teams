@@ -78,6 +78,8 @@ const THREAD_PROPERTIES: [&str; 5] = [
 /// reaction in the chats where the store cannot tell.
 const REREAD_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const META_CSA_SYNC_TOKEN: &str = "personal.csa_sync_token.v2";
+const META_ACTIVITY_FEED: &str = "activity_feed";
+const ACTIVITY_SYNC_INTERVAL: Duration = Duration::from_secs(30);
 
 /// How many requests a pass has open at a time. Each lane is its own connection to the page, so
 /// the pass neither waits for calls, presence and sends nor holds them up.
@@ -182,6 +184,7 @@ struct SyncCache {
     rosters: Rosters,
     full_conversations_synced: bool,
     last_folders_sync: Option<Instant>,
+    last_activity_sync: Option<Instant>,
 }
 
 /// The signed-in display name recorded by [`remember_me`], for the outbox's personal send
@@ -618,12 +621,53 @@ async fn sync_once(
     // blank preview or a deleted latest message.
     let retitled = fetched > 0 && enrich_titles_from_messages(store, &my_user_id);
     let previews_changed = backfill_missing_previews(store, &to_read);
+    let activity_changed = sync_personal_activity(&lanes[0], store, cache).await;
     // Unread counts are counted from the stored messages, so new or changed ones (an edit, a
     // deletion) reload the chat list too.
     if retitled || previews_changed || changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
+    if activity_changed {
+        let _ = events.send(BackendEvent::Core(CoreEvent::ActivityChanged));
+    }
     Ok(())
+}
+
+/// Fetches the consumer `48:notifications` feed on `teams.live.com` and persists it to
+/// `activity_feed` meta so the Activity sidebar populates for personal accounts too.
+async fn sync_personal_activity(
+    transport: &PersonalCookieTransport,
+    store: &Store,
+    cache: &mut SyncCache,
+) -> bool {
+    let should_sync = cache
+        .last_activity_sync
+        .is_none_or(|at| at.elapsed() >= ACTIVITY_SYNC_INTERVAL);
+    if !should_sync {
+        return false;
+    }
+    cache.last_activity_sync = Some(Instant::now());
+    let feed =
+        chatsvc::ActivityFeed::with_conversation_url(transport, chatsvc::personal::activity_feed_url());
+    let snapshot = match feed.snapshot().await {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            log::debug!("personal activity feed sync failed: {error}");
+            return false;
+        }
+    };
+    let previous = store
+        .meta(META_ACTIVITY_FEED)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<chatsvc::ActivitySnapshot>(&text).ok());
+    if previous.as_ref() == Some(&snapshot) {
+        return false;
+    }
+    let Ok(serialized) = serde_json::to_string(&snapshot) else {
+        return false;
+    };
+    store.set_meta(META_ACTIVITY_FEED, &serialized).is_ok()
 }
 
 async fn fetch_all_conversations(

@@ -100,12 +100,20 @@ impl ActivityFeed<SessionMessageTransport> {
 
 impl<T: MessageTransport> ActivityFeed<T> {
     pub fn with_transport(transport: T, region: &str) -> Self {
-        ActivityFeed {
+        Self::with_conversation_url(
             transport,
-            conversation_url: format!(
+            format!(
                 "https://teams.cloud.microsoft/api/chatsvc/{region}/v1/users/ME/conversations/{}",
                 encode(ACTIVITY_FEED_ID)
             ),
+        )
+    }
+
+    /// Targets an explicit `48:notifications` conversation URL (for example consumer `teams.live.com`).
+    pub fn with_conversation_url(transport: T, conversation_url: String) -> Self {
+        ActivityFeed {
+            transport,
+            conversation_url,
         }
     }
 
@@ -137,7 +145,8 @@ impl<T: MessageTransport> ActivityFeed<T> {
                 .pointer("/_metadata/backwardLink")
                 .and_then(Value::as_str)
                 .filter(|link| !link.is_empty() && *link != url)
-                .map(str::to_owned);
+                .and_then(|link| backward_page_url(&self.conversation_url, link))
+                .filter(|next| *next != url);
         }
         items.sort_by_key(|item| std::cmp::Reverse(item.timestamp_ms));
         Ok(ActivitySnapshot { items, horizons })
@@ -324,6 +333,19 @@ fn timestamp_ms(value: &Value) -> Option<i64> {
                 .map(|time| time.timestamp_millis())
         }),
         _ => None,
+    }
+}
+
+/// Keeps pagination on `conversation_url` when a server echoes a different host in `backwardLink`.
+fn backward_page_url(conversation_url: &str, backward_link: &str) -> Option<String> {
+    let parsed = url::Url::parse(backward_link).ok()?;
+    let base = url::Url::parse(conversation_url).ok()?;
+    if parsed.host_str() == base.host_str() {
+        return Some(backward_link.to_owned());
+    }
+    match parsed.query().filter(|query| !query.is_empty()) {
+        Some(query) => Some(format!("{conversation_url}/messages?{query}")),
+        None => Some(backward_link.to_owned()),
     }
 }
 
