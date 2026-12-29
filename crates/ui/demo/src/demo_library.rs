@@ -148,6 +148,16 @@ impl DemoLibrary {
             "\"demo-etag-{}\"",
             Utc::now().timestamp_nanos_opt().unwrap_or(0)
         ));
+        if let Some(versions) = self.versions.get_mut(item_id) {
+            let replacement = DriveItemVersion {
+                id: format!("{}.0", versions.len() + 1),
+                modified_at: entry.modified_at,
+                modified_by: entry.modified_by.clone(),
+                size: Some(size),
+                download_url: None,
+            };
+            versions.insert(0, replacement);
+        }
         true
     }
 
@@ -417,6 +427,9 @@ mod tests {
         assert_eq!(after[0].id, "3.0");
         assert_eq!(after[1..], versions);
         assert_eq!(Some(file(&mut demo).size), versions[1].size);
+        assert!(demo.replace_file(&root.id, &before.id, None, 7));
+        let after = demo.item_versions(&root.id, &before.id);
+        assert_eq!((after[0].id.as_str(), after[0].size), ("4.0", Some(7)));
     }
 
     #[test]

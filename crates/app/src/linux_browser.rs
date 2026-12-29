@@ -572,7 +572,7 @@ impl BrowserHost {
                 return Arc::new(browser::PipeTransport::without_browser());
             }
         };
-        let endpoint = &endpoint(browser.config().port);
+        let endpoint = &endpoint(browser.config().port());
         let expected_personal_account = if personal {
             AccountContext::path(&self.0.account)
                 .map(|path| AccountContext::load(&path).personal_account)
@@ -716,7 +716,7 @@ impl BrowserHost {
                     browser::BrowserEvent::Started | browser::BrowserEvent::Restarted => {
                         if supervisor_browser.port_taken().await {
                             let error =
-                                browser::BrowserError::PortTaken(supervisor_browser.config().port);
+                                browser::BrowserError::PortTaken(supervisor_browser.config().port());
                             log::warn!("{error}: not using it");
                             host.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
                             continue;
@@ -1564,7 +1564,7 @@ impl LinuxTransport {
         if !self.browser.port_taken().await {
             return Ok(());
         }
-        let port = self.browser.config().port;
+        let port = self.browser.config().port();
         Err(session::Error::NoBrowser {
             endpoint: format!("127.0.0.1:{port}"),
             reason: browser::BrowserError::PortTaken(port).to_string(),
@@ -1579,7 +1579,7 @@ impl LinuxTransport {
             .wake_from_sleep(parked)
             .await
             .map_err(|error| session::Error::NoBrowser {
-                endpoint: format!("127.0.0.1:{}", self.browser.config().port),
+                endpoint: format!("127.0.0.1:{}", self.browser.config().port()),
                 reason: error.to_string(),
             })
     }
@@ -1612,7 +1612,7 @@ impl session::Transport for LinuxTransport {
                     return Ok(());
                 }
                 return Err(session::Error::NoBrowser {
-                    endpoint: format!("127.0.0.1:{}", self.browser.config().port),
+                    endpoint: format!("127.0.0.1:{}", self.browser.config().port()),
                     reason: "the sleeping browser profile is missing".into(),
                 });
             }

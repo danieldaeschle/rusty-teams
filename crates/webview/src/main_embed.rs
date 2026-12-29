@@ -1,7 +1,7 @@
-use std::cell::{OnceCell, RefCell};
-use std::path::PathBuf;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::sync::{Once, OnceLock};
+use std::sync::Once;
 
 use session::trusted_url::{MICROSOFT_HOSTS, is_trusted_https_url};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -33,30 +33,25 @@ const CONTAINER_CLASS: PCWSTR = w!("RustyTeamsEmbedContainer");
 const OWNER_SUBCLASS_ID: usize = 0x5254_4542;
 static REGISTER_CONTAINER_CLASS: Once = Once::new();
 
-static SHARED_FOLDER: OnceLock<PathBuf> = OnceLock::new();
-static SHARED_OS_SSO: OnceLock<bool> = OnceLock::new();
-
 thread_local! {
     static OPEN_EMBEDS: RefCell<Vec<Weak<RefCell<EmbedState>>>> = const { RefCell::new(Vec::new()) };
-    static SHARED_HOST: OnceCell<EmbedHost> = const { OnceCell::new() };
+    static HOSTS: RefCell<Vec<EmbedHost>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The profile the main window's embeds use: the Teams sign-in host's folder and options.
-pub fn configure_shared_host(user_data_folder: PathBuf, os_sso: bool) {
-    let _ = SHARED_FOLDER.set(user_data_folder);
-    let _ = SHARED_OS_SSO.set(os_sso);
-}
-
-/// One host per UI thread for every embed in the main window (inline video, app dialogs).
-pub fn shared_host() -> Option<EmbedHost> {
-    let folder = SHARED_FOLDER.get()?;
-    // Same options as the sign-in host: WebView2 refuses a second environment with other
-    // options on the same user data folder.
-    let os_sso = SHARED_OS_SSO.get().copied().unwrap_or(true);
-    Some(SHARED_HOST.with(|host| {
-        host.get_or_init(|| EmbedHost::new(folder.clone(), os_sso))
-            .clone()
-    }))
+/// The host of every page in the main window that signs in with this profile. Folder and option are
+/// those of the account's sign-in host: WebView2 allows one environment per folder.
+pub fn embed_host(user_data_folder: &Path, os_sso: bool) -> EmbedHost {
+    HOSTS.with_borrow_mut(|hosts| {
+        let known = hosts
+            .iter()
+            .find(|host| host.inner.user_data_folder == user_data_folder);
+        if let Some(host) = known {
+            return host.clone();
+        }
+        let host = EmbedHost::new(user_data_folder.to_owned(), os_sso);
+        hosts.push(host.clone());
+        host
+    })
 }
 
 enum Environment {
