@@ -956,6 +956,56 @@ fn a_chat_goes_back_to_the_main_window_without_losing_a_file(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_chat_window_with_a_file_closes_only_when_asked_again(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    for with_file in [false, true] {
+        let (popped, conversation) = pop_out_chat(&running.home, OPEN_CHAT, cx);
+        popped
+            .update(cx, |_, window, cx| {
+                let composer = conversation.read(cx).composer().clone();
+                composer.update(cx, |composer, cx| {
+                    composer.focus(window, cx);
+                    if with_file {
+                        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into();
+                        composer.add_paths(vec![file], window, cx);
+                    }
+                });
+            })
+            .unwrap();
+        let mut window = VisualTestContext::from_window(popped, cx);
+        window.simulate_input("plan");
+        if with_file {
+            assert!(!window.simulate_close());
+            window.run_until_parked();
+            assert!(conversation.read_with(&window, |view, _| view.says_not_sent()));
+            // Without the file nothing is left to discard: a new one is asked about again.
+            let composer = conversation.read_with(&window, |view, _| view.composer().clone());
+            composer.update_in(&mut window, |composer, window, cx| {
+                let mut without_file = composer.unsent(cx).unwrap();
+                without_file.files.clear();
+                composer.restore(&without_file, window, cx);
+            });
+            window.run_until_parked();
+            assert!(!conversation.read_with(&window, |view, _| view.says_not_sent()));
+            composer.update_in(&mut window, |composer, window, cx| {
+                let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into();
+                composer.add_paths(vec![file], window, cx);
+            });
+            window.run_until_parked();
+            assert!(!window.simulate_close());
+        }
+        assert!(window.simulate_close());
+        let store = running.home.read_with(cx, |state, _| state.store.clone());
+        assert_eq!(store.draft(OPEN_CHAT).unwrap().unwrap().preview, "plan");
+        store.delete_draft(OPEN_CHAT).unwrap();
+        popped
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
 fn a_link_clicked_in_a_chat_window_brings_the_main_window_to_the_front(cx: &mut TestAppContext) {
     let running = running_app(cx);
     sync_new_chat(&running.home, cx);

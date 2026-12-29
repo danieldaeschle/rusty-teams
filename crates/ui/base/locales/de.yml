@@ -2973,6 +2973,7 @@ chat_menu:
   remove_history_title: "Chatverlauf entfernen?"
   unmute: "Stummschaltung aufheben"
 chat_pop_out:
+  close_again: "Die Datei, Sprachnachricht, Bearbeitung oder Antwort in diesem Fenster ist noch nicht gesendet. Schliessen Sie es noch einmal, um sie zu verwerfen."
   new_window: "In neuem Fenster öffnen"
   new_window_thread: "Unterhaltung in neuem Fenster öffnen"
   not_sent: "Senden oder entfernen Sie zuerst die Datei, Sprachnachricht, Bearbeitung oder Antwort in diesem Fenster."

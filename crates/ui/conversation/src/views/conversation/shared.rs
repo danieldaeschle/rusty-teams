@@ -4910,9 +4910,7 @@ fn open_share_link_dialog(
             .overlay_closable(!creating)
             .child(dialog_entity.clone())
             .footer(footer)
-            .on_ok(move |_, window, cx| {
-                owner.update(cx, |dialog, cx| dialog.can_close(window, cx))
-            })
+            .on_ok(move |_, window, cx| owner.update(cx, |dialog, cx| dialog.can_close(window, cx)))
             .on_cancel(move |_, window, cx| {
                 cancel_owner.update(cx, |dialog, cx| dialog.can_close(window, cx))
             })

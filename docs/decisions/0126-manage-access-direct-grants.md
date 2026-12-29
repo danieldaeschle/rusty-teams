@@ -4,7 +4,7 @@ date: 2026-12-28
 superseded-by:
 ---
 
-# ADR 0124: Manage access changes only verified direct grants
+# ADR 0126: Manage access changes only verified direct grants
 
 ## Context
 
