@@ -392,6 +392,23 @@ impl FolderSource for FakeFolders {
         })
     }
 
+    fn set_channel_layout<'a>(
+        &'a self,
+        channel: chatsvc::ExistingChannel<'a>,
+        threaded: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(format!(
+                "layout {} {} {threaded}",
+                channel.team_thread_id, channel.channel_id
+            ));
+            if self.layout.is_empty() {
+                return Err(Error::Unsupported("unconfirmed"));
+            }
+            Ok(())
+        })
+    }
+
     fn update_channel<'a>(
         &'a self,
         channel: chatsvc::ExistingChannel<'a>,
@@ -404,7 +421,7 @@ impl FolderSource for FakeFolders {
                 channel.team_thread_id,
                 channel.channel_id,
                 channel.substrate_group_id,
-                edit.name,
+                edit.name.unwrap_or_default(),
                 edit.description
             ));
             Ok(())
@@ -1278,4 +1295,100 @@ async fn folders_without_a_source_are_unsupported() {
         engine.move_to_folder("a", "b", None).await,
         Err(Error::Unsupported(_))
     ));
+}
+
+#[tokio::test]
+async fn channel_layout_refresh_repairs_missing_metadata_without_writing() {
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    let mut layout = alpha_layout(false);
+    layout[0].rights.edit_channel = true;
+    Arc::get_mut(&mut source).unwrap().layout = layout.clone();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    store_alpha_team(&engine);
+    let store = engine.store();
+    let mut channel = store.channel(SECRET).unwrap().unwrap();
+    channel.membership_type = Some("standard".into());
+    store.upsert_channels(&[channel]).unwrap();
+    layout[0].channels[0].general = false;
+    store.replace_team_layout(&layout).unwrap();
+    assert_eq!(store.editable_channel_layout(SECRET).unwrap(), None);
+    engine.refresh_channel_layout(SECRET).await.unwrap();
+    assert_eq!(
+        store.editable_channel_layout(SECRET).unwrap(),
+        Some((GENERAL.to_owned(), false))
+    );
+    assert!(
+        !source
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| call.starts_with("layout "))
+    );
+}
+
+#[tokio::test]
+async fn channel_layout_requires_rights_and_confirmation() {
+    for confirmed in [false, true] {
+        let fake = Arc::new(Fake::default());
+        let mut source = FakeFolders::new();
+        let mut layout = alpha_layout(false);
+        if confirmed {
+            Arc::get_mut(&mut source).unwrap().layout = layout.clone();
+        }
+        let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+        store_alpha_team(&engine);
+        let store = engine.store();
+        store.replace_team_layout(&layout).unwrap();
+        assert!(engine.set_channel_layout(SECRET, true).await.is_err());
+        layout[0].rights.edit_channel = true;
+        store.replace_team_layout(&layout).unwrap();
+        assert!(engine.set_channel_layout(GENERAL, true).await.is_err());
+        let mut channel = store.channel(SECRET).unwrap().unwrap();
+        for kind in [
+            None,
+            Some("private"),
+            Some("shared"),
+            Some("other"),
+            Some("standard"),
+        ] {
+            channel.membership_type = kind.map(str::to_owned);
+            store.upsert_channels(&[channel.clone()]).unwrap();
+            if kind != Some("standard") {
+                assert!(engine.set_channel_layout(SECRET, true).await.is_err());
+            }
+        }
+        assert!(source.calls.lock().unwrap().is_empty());
+        let mut events = engine.subscribe();
+        assert_eq!(
+            engine.set_channel_layout(SECRET, true).await.is_ok(),
+            confirmed
+        );
+        if confirmed {
+            assert_eq!(
+                events.try_recv().unwrap(),
+                CoreEvent::ChannelLayoutChanged {
+                    channel_id: SECRET.to_owned()
+                }
+            );
+        }
+        assert!(events.try_recv().is_err());
+        assert!(
+            !store
+                .save_confirmed_channel_layout("other", SECRET, !confirmed)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .save_confirmed_channel_layout(GENERAL, "missing", true)
+                .unwrap()
+        );
+        assert_eq!(store.channel_threaded(SECRET).unwrap(), confirmed);
+        assert_eq!(store.channel(SECRET).unwrap().unwrap().name, channel.name);
+        assert_eq!(
+            *source.calls.lock().unwrap(),
+            [format!("layout {GENERAL} {SECRET} true")]
+        );
+    }
 }

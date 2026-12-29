@@ -1728,9 +1728,6 @@ impl ConversationView {
     }
 
     fn set_hover(&mut self, slot: HoverSlot, key: &str, hovered: bool, cx: &mut Context<Self>) {
-        if hovered && matches!(slot, HoverSlot::Row) {
-            self.request_post_follow(key, cx);
-        }
         let pointer = self.pointer_on.slot(slot);
         if !hovered {
             if pointer.as_deref() == Some(key) {
