@@ -142,7 +142,7 @@ settings:
     create_bundle_detail: このコンピューター上の、個人情報を除いた診断情報と最近の通話レポート
     create_bundle_button: 作成
     open_issue: GitHub Issue
-    open_issue_detail: 下書きを入力済みの状態で danieldaeschle/rusty-teams を開きます
+    open_issue_detail: "下書きを入力済みの状態で %{repository} を開きます"
     open_issue_button: 開く
     copy_summary: クライアントの概要
     copy_summary_detail: Issue で使われるものと同じ英語のブロックをコピーします
@@ -2609,6 +2609,7 @@ chat_menu:
   remove_history_title: "チャット履歴を削除しますか?"
   unmute: "ミュート解除"
 chat_pop_out:
+  close_again: "このウィンドウのファイル、音声メッセージ、編集、または返信はまだ送信されていません。破棄するには、もう一度閉じてください。"
   new_window: "新しいウィンドウで開く"
   new_window_thread: "会話を新しいウィンドウで開く"
   not_sent: "先に、このウィンドウのファイル、音声メッセージ、編集、または返信を送信するか削除してください。"
@@ -2856,7 +2857,7 @@ shared_tab:
   modified_by: "更新者"
   name: "名前"
   new_folder: "新しいフォルダー"
-  open_sharepoint: "SharePoint で開く ↗"
+  open_sharepoint: "SharePoint で開く"
   saved: "保存しました"
   size: "サイズ"
   version_history: "バージョン履歴"

@@ -939,7 +939,7 @@ impl ConversationView {
         let post = !in_chat && self.in_feed() && record.reply_to_id.is_none();
         Some(Outgoing {
             banner: None,
-            draft: teams_core::Draft::from_markdown(text),
+            draft: crate::emoji::draft_from_markdown(text, &self.app.read(cx).custom_emoji),
             subject: None,
             mentions: mentions
                 .iter()

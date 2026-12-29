@@ -48,9 +48,9 @@ use crate::call::can_forward;
 use crate::call::schedule::{DEFAULT_LENGTH_MINUTES, utc_of};
 use crate::call::slot_select::{FormTimes, SlotSelection, drop_slot, minute_at, resized_duration};
 use crate::call::week_grid::{
-    CalendarSpan, EventLook, WeekBlock, WeekDay, WeekLayout, all_day_bars, all_day_lanes,
-    calendar_index, event_look, hour_label, hours_in_zone, month_shown, secondary_hour_label,
-    week_days,
+    CalendarSpan, EventLook, WeekBlock, WeekDay, WeekLayout, all_day_bars, all_day_dates,
+    all_day_lanes, calendar_index, event_look, free_all_day_lane, hour_label, hours_in_zone,
+    month_shown, secondary_hour_label, week_days,
 };
 use crate::event_change::can_move_series;
 use crate::event_change::{can_change_own_copy, toggled_category};
@@ -190,6 +190,32 @@ impl EventDrag {
     }
 }
 
+/// A held left press on an all-day bar or a timed bar in the all-day row; past `DRAG_THRESHOLD`
+/// it moves the meeting to the day under the pointer, keeping the days it covers.
+#[derive(Debug, Clone)]
+struct AllDayDrag {
+    event: CalendarEvent,
+    color: Hsla,
+    pressed: Point<Pixels>,
+    /// The day under the pointer when the press started, to move the bar by whole days.
+    anchor: NaiveDate,
+    moved: bool,
+    /// Day the event's first day lands on; `None` outside the user's own day columns.
+    target: Option<NaiveDate>,
+    /// The event's first day and how many days it covers.
+    first: NaiveDate,
+    days: i64,
+}
+
+impl AllDayDrag {
+    /// The new first day and the day after the last one; `None` when it stayed where it was or was
+    /// dropped outside the columns.
+    fn new_dates(&self) -> Option<(NaiveDate, NaiveDate)> {
+        let target = self.target?;
+        (target != self.first).then(|| (target, target + chrono::Duration::days(self.days)))
+    }
+}
+
 /// `end` moved by this many minutes on the clock. Its seconds stay.
 fn resized_end<Zone: TimeZone>(
     zone: &Zone,
@@ -263,6 +289,8 @@ pub struct CalendarView {
     /// Focus for the calendar view so calendar shortcuts apply while it is active.
     focus_handle: FocusHandle,
     event_drag: Option<EventDrag>,
+    /// A held left press on a bar of the all-day row.
+    all_day_drag: Option<AllDayDrag>,
     /// The release that ends a drag must not also open the meeting.
     dragged: bool,
     /// Where the last frame put the user's own day columns.
@@ -319,6 +347,7 @@ impl CalendarView {
             slot_drag: None,
             focus_handle: cx.focus_handle(),
             event_drag: None,
+            all_day_drag: None,
             dragged: false,
             day_columns: Rc::default(),
             grid_focus: cx.focus_handle(),
@@ -491,7 +520,7 @@ impl CalendarView {
         if scrolls_time(delta) {
             self.follow_now.note_manual_scroll();
         }
-        if self.slot_drag.is_some() || self.event_drag.is_some() {
+        if self.slot_drag.is_some() || self.event_drag.is_some() || self.all_day_drag.is_some() {
             // A wheel turn moves the grid under a still pointer; follow it once the
             // new offset is in.
             cx.on_next_frame(window, |view, window, cx| {
@@ -638,12 +667,15 @@ impl CalendarView {
     fn drag_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         self.drag_slot_to(position, cx);
         self.drag_event_to(position, cx);
+        self.drag_all_day_to(position, cx);
     }
 
     fn end_drag(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.end_slot_drag(cx);
         // Where the button was let go decides, not the last move.
         self.drag_event_to(position, cx);
+        self.drag_all_day_to(position, cx);
+        self.end_all_day_drag(window, cx);
         let Some(drag) = self.event_drag.take() else {
             return;
         };
@@ -671,6 +703,103 @@ impl CalendarView {
         self.dragged = drag.moved;
         cx.notify();
         true
+    }
+
+    fn cancel_all_day_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(drag) = self.all_day_drag.take() else {
+            return false;
+        };
+        self.dragged = drag.moved;
+        cx.notify();
+        true
+    }
+
+    /// The day column under a window position in the all-day row, from the columns the grid drew.
+    fn all_day_day_at(&self, position: Point<Pixels>) -> Option<NaiveDate> {
+        let panels = self.panel_scroll.bounds();
+        let visible =
+            panels.contains(&position) && position.x >= panels.left() + px(self.gutter.get());
+        if !visible {
+            return None;
+        }
+        self.day_columns
+            .borrow()
+            .iter()
+            .find(|(_, column)| position.x >= column.left() && position.x < column.right())
+            .map(|(date, _)| *date)
+    }
+
+    fn press_all_day_event(
+        &mut self,
+        event: CalendarEvent,
+        color: Hsla,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_slot_selection(cx);
+        let (first, end) = all_day_dates(&event, Local);
+        let days = (end - first).num_days().max(1);
+        let anchor = self.all_day_day_at(position).unwrap_or(first);
+        self.all_day_drag = Some(AllDayDrag {
+            event,
+            color,
+            pressed: position,
+            anchor,
+            moved: false,
+            target: Some(first),
+            first,
+            days,
+        });
+        cx.notify();
+    }
+
+    fn drag_all_day_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let day = self.all_day_day_at(position);
+        let Some(drag) = &mut self.all_day_drag else {
+            return;
+        };
+        let away = position - drag.pressed;
+        drag.moved |= f32::from(away.x).abs().max(f32::from(away.y).abs()) > DRAG_THRESHOLD;
+        if !drag.moved {
+            return;
+        }
+        drag.target =
+            day.map(|day| drag.first + chrono::Duration::days((day - drag.anchor).num_days()));
+        cx.notify();
+    }
+
+    fn end_all_day_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.all_day_drag.take() else {
+            return;
+        };
+        cx.notify();
+        if !drag.moved {
+            return;
+        }
+        self.dragged = true;
+        let Some((first, end_exclusive)) = drag.new_dates() else {
+            return;
+        };
+        let (start, end) = if drag.event.all_day {
+            (
+                first.and_time(NaiveTime::MIN).and_utc(),
+                end_exclusive.and_time(NaiveTime::MIN).and_utc(),
+            )
+        } else {
+            let origin = drag.event.start.with_timezone(&Local);
+            let date = origin.date_naive() + (first - drag.first);
+            let Some(start) = utc_of(&Local, date, origin.time()) else {
+                return;
+            };
+            (start, start + (drag.event.end - drag.event.start))
+        };
+        if is_occurrence(&drag.event) || invites_others(&drag.event) {
+            ask_what_to_move(self.calendar.clone(), drag.event, start, end, window, cx);
+        } else {
+            self.calendar.update(cx, |state, cx| {
+                state.move_calendar_event(&drag.event, start, end, false, cx)
+            });
+        }
     }
 
     /// Right press on an empty slot: keep the picked block when the press is inside
@@ -1226,16 +1355,40 @@ impl CalendarView {
         -f32::from(scroll_offset(&self.panel_scroll).x)
     }
 
-    fn all_day_row(&self, panels: &[Panel], send_response: bool, gutter: f32) -> Div {
+    fn all_day_row(
+        &self,
+        panels: &[Panel],
+        send_response: bool,
+        gutter: f32,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         // Each all-day event, and each timed one of a day or longer, is one bar over the days it
         // covers. As in Teams, the bar shows no start time here; the month view's bar does.
         let bars: Vec<_> = panels
             .iter()
             .map(|panel| all_day_bars(&panel.days))
             .collect();
+        let dragging = self.all_day_drag.as_ref().filter(|drag| drag.moved);
+        // First and last column and the line of the dragged bar.
+        let dropped: Vec<Option<(usize, usize, usize)>> = panels
+            .iter()
+            .zip(&bars)
+            .map(|(panel, bars)| {
+                let drag = dragging.filter(|_| panel.person.is_none())?;
+                let first = drag.target?;
+                let end = first + chrono::Duration::days(drag.days);
+                let covered = |day: &WeekDay| day.date >= first && day.date < end;
+                let first = panel.days.iter().position(covered)?;
+                let last = panel.days.iter().rposition(covered)?;
+                let moving = panel.events.iter().position(|event| *event == drag.event);
+                let moving = moving.unwrap_or(usize::MAX);
+                Some((first, last, free_all_day_lane(bars, first, last, moving)))
+            })
+            .collect();
         let lanes = bars
             .iter()
             .map(|bars| all_day_lanes(bars))
+            .chain(dropped.iter().flatten().map(|(_, _, lane)| lane + 1))
             .max()
             .unwrap_or(0)
             // An empty row stays, to double-click in.
@@ -1243,7 +1396,9 @@ impl CalendarView {
         let chip_height = ALL_DAY_HEIGHT - 2. * BLOCK_GAP;
         let pitch = chip_height + BLOCK_GAP;
         let height = BLOCK_GAP + lanes as f32 * pitch;
+        let row_view = cx.entity().downgrade();
         h_flex()
+            .id("calendar-all-day-row")
             .relative()
             .flex_none()
             .border_b_1()
@@ -1263,6 +1418,41 @@ impl CalendarView {
                         } = panel;
                         let columns = days.len() as f32;
                         let own = panel.person.is_none();
+                        let preview = dragging
+                            .zip(dropped[index])
+                            .map(|(drag, (first_col, last_col, lane))| {
+                                let span = (last_col - first_col + 1) as f32;
+                                let look = event_look(&drag.event);
+                                    div()
+                                        .absolute()
+                                        .top(px(BLOCK_GAP + lane as f32 * pitch))
+                                        .left(relative(first_col as f32 / columns))
+                                        .w(relative(span / columns))
+                                        .pl(px(BLOCK_GAP))
+                                        .pr(px(FREE_STRIP))
+                                        .child(
+                                            div()
+                                                .h(px(chip_height))
+                                                .flex()
+                                                .items_center()
+                                                .overflow_hidden()
+                                                .rounded(px(6.))
+                                                .bg(event_fill(look, drag.color))
+                                                .opacity(0.85)
+                                                .when(look == EventLook::OutOfOffice, |chip| {
+                                                    chip.child(hatched_bar(theme::out_of_office()))
+                                                })
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .px(px(6.))
+                                                        .text_size(theme::text_small())
+                                                        .truncate()
+                                                        .child(event_title(&drag.event)),
+                                                ),
+                                        )
+                            });
                         panel_box(index).child(
                             div()
                                 .relative()
@@ -1303,11 +1493,20 @@ impl CalendarView {
                                 .children(bars.iter().filter_map(|bar| {
                                     let event = events.get(bar.event_index)?.clone();
                                     let color = *colors.get(bar.event_index)?;
+                                    if own
+                                        && dragging.is_some_and(|drag| drag.event == event)
+                                    {
+                                        return None;
+                                    }
                                     let look = event_look(&event);
                                     let subject_tag = format!("calendar-event/{}", event.subject);
-                                    let tooltip =
-                                        self.event_drag.is_none().then(|| event_tooltip(&event));
+                                    let tooltip = (self.event_drag.is_none()
+                                        && self.all_day_drag.is_none())
+                                    .then(|| event_tooltip(&event));
                                     let open_state = self.calendar.clone();
+                                    let click_view = row_view.clone();
+                                    let press_view = row_view.clone();
+                                    let press_event = event.clone();
                                     let (menu_state, menu_event) =
                                         (self.calendar.clone(), event.clone());
                                     // Day-qualified id: a multi-day event has one bar per week.
@@ -1355,7 +1554,42 @@ impl CalendarView {
                                                     .when_some(tooltip, |chip, tooltip| {
                                                         chip.tooltip(tooltip)
                                                     })
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        move |press: &MouseDownEvent,
+                                                              window,
+                                                              cx| {
+                                                            press_view
+                                                                .update(cx, |view, cx| {
+                                                                    view.dragged = false;
+                                                                    if own
+                                                                        && view
+                                                                            .calendar
+                                                                            .read(cx)
+                                                                            .can_move_event(&press_event)
+                                                                    {
+                                                                        window.focus(
+                                                                            &view.grid_focus,
+                                                                            cx,
+                                                                        );
+                                                                        view.press_all_day_event(
+                                                                            press_event.clone(),
+                                                                            color,
+                                                                            press.position,
+                                                                            cx,
+                                                                        );
+                                                                    }
+                                                                })
+                                                                .ok();
+                                                        },
+                                                    )
                                                     .on_click(move |_, window, cx| {
+                                                        if click_view
+                                                            .read_with(cx, |view, _| view.dragged)
+                                                            .unwrap_or(false)
+                                                        {
+                                                            return;
+                                                        }
                                                         open_calendar_event(
                                                             open_state.clone(),
                                                             event.clone(),
@@ -1375,11 +1609,26 @@ impl CalendarView {
                                                     }),
                                             ),
                                     )
-                                })),
+                                }))
+                                .children(preview),
                         )
                     }),
             )
             .child(self.pinned_gutter(gutter))
+            .on_mouse_up(MouseButton::Left, {
+                let view = row_view.clone();
+                move |event: &MouseUpEvent, window, cx| {
+                    view.update(cx, |view, cx| view.end_drag(event.position, window, cx))
+                        .ok();
+                }
+            })
+            .on_mouse_up_out(MouseButton::Left, {
+                let view = row_view;
+                move |event: &MouseUpEvent, window, cx| {
+                    view.update(cx, |view, cx| view.end_drag(event.position, window, cx))
+                        .ok();
+                }
+            })
     }
 
     fn event_block(
@@ -1576,7 +1825,8 @@ impl CalendarView {
             .any(|panel| panel.days.iter().any(|day| day.date == today));
         let minute_y = |minute: i64| minute as f32 / 60. * row;
         let selection = self.slot_selection;
-        let dragging = self.slot_drag.is_some() || self.event_drag.is_some();
+        let dragging =
+            self.slot_drag.is_some() || self.event_drag.is_some() || self.all_day_drag.is_some();
         let drag = self.event_drag.as_ref().filter(|drag| drag.moved);
         div()
             .id("calendar-grid")
@@ -1590,7 +1840,7 @@ impl CalendarView {
                 if event.keystroke.key != "escape" {
                     return;
                 }
-                if view.cancel_event_drag(cx) {
+                if view.cancel_event_drag(cx) || view.cancel_all_day_drag(cx) {
                     cx.stop_propagation();
                 } else if view.slot_selection.is_some() {
                     view.clear_slot_selection(cx);
@@ -1828,7 +2078,18 @@ fn record_column(
     .size_full()
 }
 
-fn moved_to(start: DateTime<Utc>, end: DateTime<Utc>) -> String {
+fn moved_to(event: &CalendarEvent, start: DateTime<Utc>, end: DateTime<Utc>) -> String {
+    if event.all_day {
+        let day_label = format::weekday_date_year_label;
+        let first = start.date_naive();
+        let last = (end.date_naive() - chrono::Duration::days(1)).max(first);
+        let all_day = tr("calendar.peek.all_day");
+        return if last > first {
+            format!("{all_day} · {} - {}", day_label(first), day_label(last))
+        } else {
+            format!("{all_day} · {}", day_label(first))
+        };
+    }
     let local = |moment: DateTime<Utc>| moment.with_timezone(&Local);
     let (from, to) = (local(start), local(end));
     format!(
@@ -1884,7 +2145,7 @@ fn ask_what_to_move(
         let occurrence = choice("calendar-move-occurrence", label, false).primary();
         alert
             .title(event_title(&event))
-            .description(moved_to(start, end))
+            .description(moved_to(&event, start, end))
             .footer(
                 DialogFooter::new()
                     .child(cancel)
@@ -2940,7 +3201,7 @@ impl Render for CalendarView {
                                         .child(self.panel_titles(&panels, compact, gutter))
                                 })
                                 .child(self.day_headers(&panels, today, gutter, zone_labels))
-                                .child(self.all_day_row(&panels, send_response, gutter))
+                                .child(self.all_day_row(&panels, send_response, gutter, cx))
                                 .child(self.grid(
                                     &panels,
                                     &layout,
@@ -2980,7 +3241,7 @@ mod tests {
     use super::{
         CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG, CalendarFilter,
         CalendarView, FILTER_LABEL_WIDTH, FREE_STRIP, GUTTER_WIDTH, PANEL_DAY_WIDTH, SlotSelection,
-        header_labels, menu_sections, shortened_form, source_label,
+        all_day_dates, header_labels, menu_sections, shortened_form, source_label,
     };
     use crate::app_state::{AppState, Mode};
     use crate::call::week_grid::CalendarSpan;
@@ -3301,6 +3562,64 @@ mod tests {
                 asks
             );
         }
+    }
+
+    #[gpui_kit::test]
+    fn dragging_my_all_day_event_moves_it_to_another_day(cx: &mut TestAppContext) {
+        let (window, view) = open_calendar(cx);
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        calendar.update(cx, |state, cx| state.open_calendar(cx));
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let find = |cx: &mut VisualTestContext| {
+            calendar.read_with(cx, |state, _| {
+                state
+                    .calendar_week
+                    .events
+                    .iter()
+                    .find(|event| {
+                        state.can_move_event(event) && event.subject == "Lena Brandt away"
+                    })
+                    .cloned()
+                    .unwrap()
+            })
+        };
+        let before = find(&mut visual);
+        let (from, from_end) = all_day_dates(&before, Local);
+        let (grab, to, target, shift) = view.read_with(&visual, |view, _| {
+            let columns = view.day_columns.borrow();
+            let current = columns.iter().position(|(date, _)| *date == from).unwrap();
+            let target = if current + 1 < columns.len() {
+                current + 1
+            } else {
+                current - 1
+            };
+            let y = view.panel_scroll.bounds().top()
+                + px(super::DAY_HEADER_HEIGHT + super::ALL_DAY_HEIGHT / 2.);
+            (
+                point(columns[current].1.center().x, y),
+                point(columns[target].1.center().x, y),
+                columns[target].0,
+                (columns[target].0 - columns[current].0).num_days(),
+            )
+        });
+        visual.simulate_mouse_down(grab, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        view.read_with(&visual, |view, _| {
+            let drag = view.all_day_drag.as_ref().unwrap();
+            assert!(drag.moved);
+            assert_eq!(drag.target, Some(target));
+        });
+        visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let after = find(&mut visual);
+        let (moved_to, moved_end) = all_day_dates(&after, Local);
+        assert_eq!(moved_to, from + chrono::Duration::days(shift));
+        assert_eq!(moved_end, from_end + chrono::Duration::days(shift));
+        assert!(after.all_day);
+        assert!(view.read_with(&visual, |view, _| view.all_day_drag.is_none()));
     }
 
     #[gpui_kit::test]

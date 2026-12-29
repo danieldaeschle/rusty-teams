@@ -207,7 +207,8 @@ pub struct SearchMessagesParams {
 pub struct WriteMessageParams {
     /// Raw conversation id as returned by list_chats or list_channels.
     pub conversation_id: String,
-    /// Markdown message. Optional when files are attached or messages is used.
+    /// Markdown message. Optional when files are attached or messages is used. Colon codes such as
+    /// :smile: and the names of the organization's own emoji become emoji, except in code.
     #[serde(default)]
     pub text: String,
     /// Up to 3 messages to send one after another with a natural typing pause between them, shown together in one review card. Cannot be combined with text, subject, images, files, or send_at.

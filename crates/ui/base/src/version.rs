@@ -1,5 +1,7 @@
 use std::sync::OnceLock;
 
+use crate::repository::repository_url;
+
 static BUILD_VERSION: OnceLock<&'static str> = OnceLock::new();
 
 pub fn set_build_version(version: &'static str) {
@@ -31,7 +33,7 @@ pub fn running_release() -> &'static str {
 pub fn third_party_notice_url() -> String {
     let tag = running_release();
     let version = tag.trim_start_matches('v');
-    format!(
-        "https://github.com/danieldaeschle/rusty-teams/releases/download/{tag}/rusty-teams-{version}-THIRD_PARTY_LICENSES.txt"
-    )
+    repository_url(&format!(
+        "releases/download/{tag}/rusty-teams-{version}-THIRD_PARTY_LICENSES.txt"
+    ))
 }

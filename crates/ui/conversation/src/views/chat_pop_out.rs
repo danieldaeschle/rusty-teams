@@ -48,15 +48,25 @@ impl ChatPopOutView {
     ) -> Self {
         let handle = window.window_handle();
         let closing = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
-            closing
-                .update(cx, |view, cx| {
-                    view.conversation
-                        .update(cx, |conversation, cx| conversation.save_typed_drafts(cx))
-                })
-                .ok();
-            forget(handle, cx);
-            true
+        window.on_window_should_close(cx, move |window, cx| {
+            let closes = closing.update(cx, |view, cx| {
+                let closes = view
+                    .conversation
+                    .update(cx, |conversation, cx| conversation.may_close(cx));
+                if !closes {
+                    // It covers the bar that says why the window stays.
+                    view.image_viewer
+                        .update(cx, |viewer, cx| viewer.close_open(window, cx));
+                }
+                closes
+            });
+            if closes.unwrap_or(true) {
+                forget(handle, cx);
+                return true;
+            }
+            // Closed from the taskbar it can be behind others or minimized.
+            window.activate_window();
+            false
         });
         let selection = selection_of(&app, &target.conversation_id, cx);
         let thread_root = target.thread_root;

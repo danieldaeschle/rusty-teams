@@ -96,7 +96,7 @@ settings:
     create_bundle_detail: Diagnósticos depurados e informes de llamadas recientes en este equipo
     create_bundle_button: Crear
     open_issue: Incidencia de GitHub
-    open_issue_detail: Abre danieldaeschle/rusty-teams con un borrador rellenado
+    open_issue_detail: "Abre %{repository} con un borrador rellenado"
     open_issue_button: Abrir
     copy_summary: Resumen del cliente
     copy_summary_detail: Copia el mismo bloque en inglés que se usa en la incidencia
@@ -1100,6 +1100,7 @@ proposal:
   composer_busy: Termina o borra el borrador actual antes de editar este.
   needs_review: "ahora necesita tu revisión"
 chat_pop_out:
+  close_again: "El archivo, el mensaje de voz, la edición o la respuesta de esta ventana aún no se ha enviado. Ciérrala de nuevo para descartarlo."
   new_window: "Abrir en una ventana nueva"
   new_window_thread: "Abrir la conversación en una ventana nueva"
   not_sent: "Primero envía o quita el archivo, el mensaje de voz, la edición o la respuesta de esta ventana."

@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
+use crate::chat_history::cleared_until;
 use crate::error::Result;
 use crate::models::SyncState;
 use crate::store::Store;
@@ -62,6 +63,12 @@ pub(crate) fn write_sync_state(
     conversation_id: &str,
     state: &SyncState,
 ) -> Result<()> {
+    // Everything older than a removed chat history is removed too: there is nothing to load.
+    let cleared = cleared_until(connection, conversation_id)?;
+    let ends = optional_to_millis(state.oldest_loaded)
+        .zip(cleared)
+        .is_some_and(|(oldest, until)| oldest <= until);
+    let has_more = state.has_more && !ends;
     connection.execute(
             "INSERT INTO sync_state (conversation_id, newest_seen, oldest_loaded, has_more, older_cursor, delta_link)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -73,8 +80,8 @@ pub(crate) fn write_sync_state(
                 conversation_id,
                 optional_to_millis(state.newest_seen),
                 optional_to_millis(state.oldest_loaded),
-                state.has_more,
-                state.older_cursor,
+                has_more,
+                state.older_cursor.as_ref().filter(|_| !ends),
                 state.delta_link,
             ],
         )?;

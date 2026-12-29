@@ -661,16 +661,14 @@ impl ConversationView {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn says_not_sent(&self) -> bool {
-        self.return_refused.get()
+        self.stays_for.get().is_some()
     }
 
-    /// Why the window did not go back, until nothing holds it any more.
+    /// Why the window stayed, until nothing holds it any more.
     pub(super) fn not_sent_bar(&self, cx: &App) -> Option<Div> {
-        if !self.return_refused.get() {
-            return None;
-        }
+        let leaving = self.stays_for.get()?;
         if !self.holds_unstored(cx) {
-            self.return_refused.set(false);
+            self.stays_for.set(None);
             return None;
         }
         let bar = div()
@@ -679,7 +677,10 @@ impl ConversationView {
             .text_xs()
             .bg(theme::amber().opacity(0.15))
             .text_color(theme::amber());
-        Some(bar.child(tr("chat_pop_out.not_sent")))
+        Some(bar.child(tr(match leaving {
+            Leaving::Return => "chat_pop_out.not_sent",
+            Leaving::Close => "chat_pop_out.close_again",
+        })))
     }
 
     /// Back to the main window from a window of its own. It would take a file, an edit or a reply
@@ -690,12 +691,24 @@ impl ConversationView {
         };
         let (selection, thread_root) = (current.selection.clone(), self.pinned_thread.clone());
         if !self.save_all_typed(cx) {
-            self.return_refused.set(true);
+            self.stays_for.set(Some(Leaving::Return));
             cx.notify();
             return;
         }
         let app = self.app.clone();
         chat_pop_out::return_to_main_window(&app, selection, thread_root, window, cx);
+    }
+
+    /// Whether the window may close. What is typed is saved as a draft. With something no draft
+    /// holds it says so and stays the first time; closing it again throws that away.
+    pub(in crate::views) fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.save_typed_drafts(cx);
+        if !self.holds_unstored(cx) || self.stays_for.get() == Some(Leaving::Close) {
+            return true;
+        }
+        self.stays_for.set(Some(Leaving::Close));
+        cx.notify();
+        false
     }
 }
 

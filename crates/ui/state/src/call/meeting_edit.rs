@@ -1,8 +1,8 @@
 use chatsvc::{
-    CalendarEvent, CalendarSource, EventAttendee, EventOptions, Repeat, ResponseType,
+    CalendarEvent, CalendarSource, EventAttendee, EventOptions, Repeat, ResponseType, all_day_date,
     apply_event_details, apply_event_schedule, split_event_body,
 };
-use chrono::{DateTime, Local, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
 use gpui_kit::Context;
 use tokio::sync::oneshot;
 
@@ -31,12 +31,23 @@ impl MeetingEdit {
         let date = values
             .date
             .unwrap_or_else(|| self.original_start.date_naive());
+        let end_date = values.end_date.unwrap_or(date);
+        let (local_start, local_end) = if values.options.all_day {
+            // The form's end date is the last day of an all-day event, while the event ends at
+            // the midnight after it.
+            (
+                date.and_time(NaiveTime::MIN),
+                end_date.and_time(NaiveTime::MIN) + Duration::days(1),
+            )
+        } else {
+            (date.and_time(values.start), end_date.and_time(values.end))
+        };
         MeetingDraft {
             subject: values.subject.clone(),
             start: self.original_start,
             end: self.original_end,
-            local_start: date.and_time(values.start),
-            local_end: values.end_date.unwrap_or(date).and_time(values.end),
+            local_start,
+            local_end,
             time_zone_name,
             day_shift: 0,
             repeat: values.repeat,
@@ -59,6 +70,16 @@ impl MeetingEdit {
         zone: &impl TimeZone,
         time_zone_name: Option<String>,
     ) -> MeetingDraft {
+        if self.original.options.all_day {
+            // All-day times are dates: the caller passes the new midnights as UTC dates.
+            return MeetingDraft {
+                start,
+                end,
+                local_start: start.date_naive().and_time(NaiveTime::MIN),
+                local_end: end.date_naive().and_time(NaiveTime::MIN),
+                ..self.original_draft(time_zone_name)
+            };
+        }
         let local = |moment: DateTime<Utc>| {
             in_mailbox_zone(time_zone_name.as_deref(), moment)
                 .unwrap_or_else(|| moment.with_timezone(zone).naive_local())
@@ -103,9 +124,8 @@ impl MeetingEdit {
     }
 }
 
-/// An edit keeps the kind of meeting, and the form of one has times, so all-day events stay
-/// read-only here. So does a meeting that also sits in a Google or CalDAV calendar: the edit would
-/// move only the Outlook copy, and the calendar would show the meeting twice.
+/// A meeting that also sits in a Google or CalDAV calendar stays read-only: the edit would move
+/// only the Outlook copy, and the calendar would show the meeting twice.
 pub fn can_edit(event: &CalendarEvent) -> bool {
     event.source == CalendarSource::Outlook
         && !event
@@ -114,13 +134,33 @@ pub fn can_edit(event: &CalendarEvent) -> bool {
             .any(|source| matches!(source, CalendarSource::Google | CalendarSource::CalDav))
         && event.response == ResponseType::Organizer
         && !event.cancelled
-        && !event.all_day
+}
+
+/// The first and last days an all-day event covers, both included.
+fn all_day_range(event: &CalendarEvent, zone: &impl TimeZone) -> (NaiveDate, NaiveDate) {
+    let first = all_day_date(event, event.start, zone);
+    let mut end = all_day_date(event, event.end, zone);
+    if end <= first {
+        end = first + Duration::days(1);
+    }
+    (first, end - Duration::days(1))
 }
 
 /// `event` must carry the full details (body and attendees), see [`AppState::load_meeting_for_edit`].
 pub fn edit_for(event: &CalendarEvent, zone: &impl TimeZone) -> MeetingEdit {
-    let start = event.start.with_timezone(zone).naive_local();
-    let end = event.end.with_timezone(zone).naive_local();
+    let (date, end_date, start, end) = if event.all_day {
+        let (first, last) = all_day_range(event, zone);
+        (Some(first), Some(last), NaiveTime::MIN, NaiveTime::MIN)
+    } else {
+        let start = event.start.with_timezone(zone).naive_local();
+        let end = event.end.with_timezone(zone).naive_local();
+        (
+            Some(start.date()),
+            Some(end.date()),
+            start.time(),
+            end.time(),
+        )
+    };
     let details = event
         .body_html
         .as_deref()
@@ -152,10 +192,10 @@ pub fn edit_for(event: &CalendarEvent, zone: &impl TimeZone) -> MeetingEdit {
         lookup_uid: event.ical_uid.clone().filter(|_| !event.series),
         original: FormValues {
             subject: event.subject.clone(),
-            date: Some(start.date()),
-            start: start.time(),
-            end_date: Some(end.date()),
-            end: end.time(),
+            date,
+            start,
+            end_date,
+            end,
             repeat: Repeat::Never,
             details,
             show_as: event.show_as,
@@ -165,7 +205,7 @@ pub fn edit_for(event: &CalendarEvent, zone: &impl TimeZone) -> MeetingEdit {
             rooms: Vec::new(),
             location: event.location.clone(),
             options: EventOptions {
-                all_day: false,
+                all_day: event.all_day,
                 teams_meeting: event.online,
                 reminder: event.reminder,
                 categories: event.categories.clone(),
@@ -368,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_organizer_edits_outlook_meetings_with_times() {
+    fn only_the_organizer_edits_outlook_meetings() {
         assert!(can_edit(&own_meeting()));
         let invited = CalendarEvent {
             response: ResponseType::Accepted,
@@ -389,7 +429,7 @@ mod tests {
             all_day: true,
             ..own_meeting()
         };
-        assert!(!can_edit(&all_day));
+        assert!(can_edit(&all_day));
         let overnight = CalendarEvent {
             end: Utc.with_ymd_and_hms(2026, 12, 15, 9, 0, 0).unwrap(),
             ..own_meeting()
@@ -443,6 +483,52 @@ mod tests {
         assert_eq!(draft.people, edit.original.people);
         assert_eq!(draft.optional_people, edit.original.optional_people);
         assert_eq!(draft.optional_people.len(), 1);
+    }
+
+    #[test]
+    fn an_all_day_meeting_opens_with_its_days_and_keeps_its_midnights() {
+        let zone = plus_one();
+        // Midnight in UTC+1: Monday 14 and Tuesday 15 December, ending Wednesday at midnight.
+        let start = Utc.with_ymd_and_hms(2026, 12, 13, 23, 0, 0).unwrap();
+        let end = Utc.with_ymd_and_hms(2026, 12, 15, 23, 0, 0).unwrap();
+        let event = CalendarEvent {
+            all_day: true,
+            start,
+            end,
+            ..own_meeting()
+        };
+        let edit = edit_for(&event, &zone);
+        assert!(edit.original.options.all_day);
+        assert_eq!(edit.original.date, NaiveDate::from_ymd_opt(2026, 12, 14));
+        assert_eq!(
+            edit.original.end_date,
+            NaiveDate::from_ymd_opt(2026, 12, 15)
+        );
+        let draft = edit
+            .draft_from_form(edit.original.clone(), &zone, None)
+            .unwrap();
+        assert_eq!((draft.start, draft.end), (start, end));
+        assert_eq!(draft.local_start.to_string(), "2026-12-14 00:00:00");
+        assert_eq!(draft.local_end.to_string(), "2026-12-16 00:00:00");
+
+        // Another last day keeps the start instant and moves the end to the next midnight.
+        let mut values = edit.original.clone();
+        values.end_date = NaiveDate::from_ymd_opt(2026, 12, 16);
+        let longer = edit.draft_from_form(values, &zone, None).unwrap();
+        assert_eq!(longer.start, start);
+        assert_eq!(
+            longer.end,
+            Utc.with_ymd_and_hms(2026, 12, 17, 0, 0, 0).unwrap()
+        );
+        assert_eq!(longer.local_end.to_string(), "2026-12-17 00:00:00");
+
+        // Dragged a day later: the caller passes date midnights as UTC dates.
+        let moved_start = Utc.with_ymd_and_hms(2026, 12, 15, 0, 0, 0).unwrap();
+        let moved_end = Utc.with_ymd_and_hms(2026, 12, 17, 0, 0, 0).unwrap();
+        let moved = edit.moved_draft(moved_start, moved_end, &zone, None);
+        assert_eq!(moved.local_start.to_string(), "2026-12-15 00:00:00");
+        assert_eq!(moved.local_end.to_string(), "2026-12-17 00:00:00");
+        assert_eq!((moved.start, moved.end), (moved_start, moved_end));
     }
 
     #[test]
