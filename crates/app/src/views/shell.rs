@@ -532,7 +532,7 @@ impl AppShell {
         let activity_panel = cx.new(|cx| ActivityPanel::new(state.clone(), activity.clone(), cx));
         let quick_pane = cx.new(|cx| QuickViewPane::new(state.clone(), activity.clone(), cx));
         let document_page = cx.new(|cx| DocumentPage::new(state.clone(), cx));
-        if app_viewers::web_embed::available() || state.read(cx).mode.demo {
+        if state.read(cx).web_pages.is_some() || state.read(cx).mode.demo {
             state.update(cx, |state, _| state.shows_documents = true);
             cx.set_global(DocumentOpener(documents::open_link_in_app));
         }

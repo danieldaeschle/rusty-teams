@@ -41,6 +41,7 @@ impl ConversationView {
             || self.has_unsent_reply(cx)
             || self.send_in_flight()
             || self.has_draft_pending()
+            || self.unsent_new_chat.is_some()
     }
 
     /// Saves what is typed here and in the thread beside it. False when that fails, or when a

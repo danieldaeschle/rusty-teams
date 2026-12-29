@@ -112,6 +112,7 @@ fn guest_setup(mode: Mode) -> GuestSetup {
         browser: None,
         #[cfg(windows)]
         task_dialog_host: None,
+        web_pages: None,
     }
 }
 

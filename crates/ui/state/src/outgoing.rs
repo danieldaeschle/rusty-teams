@@ -175,6 +175,7 @@ impl Outgoing {
             new_file_count: 0,
             links_json: self.link_preview.as_ref().map(LinkPreview::links_json),
             share_in_main: self.share_in_main,
+            client_message_id: None,
         }
     }
 }

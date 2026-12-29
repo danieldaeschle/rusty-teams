@@ -699,7 +699,7 @@ install:
   not_now: 稍後再說
   dont_ask: "不要再詢問"
   failed: "無法安裝：%{detail}"
-  removed: 已從應用程式選單移除
+  removed: "已從應用程式選單和自動啟動移除。登入資訊和訊息會保留在此裝置上，直到你登出。"
   remove_failed: "無法移除：%{detail}"
   menu_title: 應用程式選單
   installed_detail: "已安裝於 %{folder}"
@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: 允許並開始
     start: 開始
     message_placeholder: 輸入要傳送的訊息
-    chat_invisible: "代理程式目前還看不到這個聊天。"
+    chat_invisible: "代理程式目前還無法在此讀取和寫入。啟動後會開啟 MCP 伺服器，向代理程式開放這個聊天，並允許其在所有已允許的聊天中寫入。"
     extra_placeholder: "例如：只改後端、完成後建立 PR"
     action_default: 動作預設值
     from_session: 來自工作階段

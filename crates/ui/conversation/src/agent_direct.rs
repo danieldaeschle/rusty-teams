@@ -667,9 +667,11 @@ fn send_batch(
             let send_engine = engine.clone();
             let send_conv = conversation_id.clone();
             let send_root = thread_root_id.clone();
+            let send_id = msg_delivery.id.clone();
             let result = runtime::spawn(async move {
                 deliver(
                     &send_engine,
+                    &send_id,
                     &send_conv,
                     target,
                     send_root.as_deref(),
@@ -745,9 +747,11 @@ fn deliver_queued(state: &Entity<AppState>, engine: Arc<Engine>, delivery: Deliv
     });
     let receiver = runtime::spawn({
         let conversation_id = conversation_id.clone();
+        let outbox_id = outbox_id.clone();
         async move {
             deliver(
                 &engine,
+                &outbox_id,
                 &conversation_id,
                 target,
                 thread_root_id.as_deref(),

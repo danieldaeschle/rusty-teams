@@ -154,10 +154,7 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                 if summary.is_some() {
                     state.stop_call_share(cx);
                 }
-                summary.map(|summary| CallSummary {
-                    sharing: false,
-                    ..summary
-                })
+                summary
             }
             AppRequest::Leave => {
                 let summary = state.call_summary();

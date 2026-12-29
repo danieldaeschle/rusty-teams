@@ -12,6 +12,7 @@ use teams_core::{FileCard, FileKind, ImageRef, external_image_url};
 
 use super::image_menu::{ImageShare, with_image_menu};
 use super::widgets::{icon, menu_icon, symbol};
+use crate::app_state::WebViewProfile;
 use crate::data::Directory;
 use crate::documents::open_file;
 use crate::downloads::{self, DownloadState};
@@ -62,6 +63,8 @@ pub struct FileActions {
     pub states: Vec<Option<DownloadState>>,
     pub activate: FileActivate,
     pub preview: FilePreview,
+    /// The account's profile for the video player, Windows only.
+    pub video: Option<WebViewProfile>,
 }
 
 pub fn fit_image(size: Option<(u32, u32)>) -> (f32, f32) {
@@ -272,7 +275,12 @@ fn save_button(
     }
 }
 
-fn file_preview(card: &FileCard, id: &str, directory: &Directory) -> Option<Stateful<Div>> {
+fn file_preview(
+    card: &FileCard,
+    id: &str,
+    directory: &Directory,
+    video: Option<WebViewProfile>,
+) -> Option<Stateful<Div>> {
     let image = card.preview().and_then(|preview| {
         directory
             .image(&preview.url)
@@ -310,7 +318,9 @@ fn file_preview(card: &FileCard, id: &str, directory: &Directory) -> Option<Stat
         frame
             .child(inline_video::slot(player_key))
             .on_click(move |_, window, cx| {
-                if inline_video::play(play_key.clone(), &content_url, window, cx) {
+                if let Some(profile) = &video
+                    && inline_video::play(profile, play_key.clone(), &content_url, window, cx)
+                {
                     cx.stop_propagation();
                 }
             })
@@ -379,7 +389,8 @@ fn file_view(
     let download = actions
         .filter(|_| card.kind != FileKind::Loop)
         .map(|actions| actions.activate.clone());
-    let preview = file_preview(card, &id, directory);
+    let video = actions.and_then(|actions| actions.video.clone());
+    let preview = file_preview(card, &id, directory, video);
     let loop_body = directory
         .loops
         .get(&card.open_url)

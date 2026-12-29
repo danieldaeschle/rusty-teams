@@ -699,7 +699,7 @@ install:
   not_now: Not now
   dont_ask: "Don't ask again"
   failed: "Could not install: %{detail}"
-  removed: Removed from the application menu
+  removed: "Removed from the application menu and from autostart. Your sign-in and messages stay on this device until you sign out."
   remove_failed: "Could not remove: %{detail}"
   menu_title: Application menu
   installed_detail: "Installed in %{folder}"
@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: Allow and start
     start: Start
     message_placeholder: Type the message to send
-    chat_invisible: "Agents can't see this chat yet."
+    chat_invisible: "Agents can't read and write here yet. Starting turns on the MCP server, opens this chat for agents and lets them write in every chat you allowed."
     extra_placeholder: "e.g. only the backend, open a PR when done"
     action_default: action default
     from_session: from session

@@ -397,7 +397,7 @@ install:
   not_now: Niet nu
   dont_ask: Niet opnieuw vragen
   failed: "Installeren is mislukt: %{detail}"
-  removed: Verwijderd uit het toepassingsmenu
+  removed: "Verwijderd uit het toepassingsmenu en uit automatisch starten. Je aanmelding en berichten blijven op dit apparaat tot je je afmeldt."
   remove_failed: "Verwijderen is mislukt: %{detail}"
   menu_title: Toepassingsmenu
   installed_detail: "Geïnstalleerd in %{folder}"
@@ -801,7 +801,7 @@ agents:
     allow_and_start: Toestaan en starten
     start: Starten
     message_placeholder: Typ het bericht dat je wilt verzenden
-    chat_invisible: Agents kunnen deze chat nog niet zien.
+    chat_invisible: "Agents kunnen hier nog niet lezen en schrijven. Starten zet de MCP-server aan, opent deze chat voor agents en laat ze schrijven in alle toegestane chats."
     extra_placeholder: "bijv. alleen de backend, open een PR als het klaar is"
     action_default: standaard van de actie
     from_session: uit de sessie

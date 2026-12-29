@@ -1046,10 +1046,29 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
+    /// The id of the chat message posted with `client_message_id`, also in a thread of the chat.
+    pub async fn find_posted(
+        &self,
+        chat_id: &str,
+        thread_root_id: Option<&str>,
+        client_message_id: &str,
+    ) -> Result<Option<String>> {
+        let found = (self.remote.find_posted(chat_id, client_message_id)).await?;
+        match thread_root_id {
+            Some(root_id) if found.is_none() => {
+                let thread = ConversationRef::channel_reply(chat_id, root_id).conversation_id();
+                self.remote.find_posted(&thread, client_message_id).await
+            }
+            _ => Ok(found),
+        }
+    }
+
     pub async fn remove_chat_member(&self, chat_id: &str, user_id: &str) -> Result<()> {
         self.remote.remove_chat_member(chat_id, user_id).await?;
         self.receipts.member_changes.note(chat_id);
-        crate::native::forget_roster_member(&self.store, chat_id, user_id);
+        if let Some(native) = self.remote.native_cache() {
+            native.forget_roster_member(&self.store, chat_id, user_id);
+        }
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.members
                 .retain(|member| member.user_id.as_deref() != Some(user_id));
@@ -1067,7 +1086,9 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.remove_chat_agent(chat_id, bot_id).await?;
         self.receipts.member_changes.note(chat_id);
         self.forget_chat_app(chat_id, bot_id);
-        crate::native::forget_roster_member(&self.store, chat_id, bot_id);
+        if let Some(native) = self.remote.native_cache() {
+            native.forget_roster_member(&self.store, chat_id, bot_id);
+        }
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.bots
                 .retain(|bot| bot.user_id.as_deref() != Some(bot_id));

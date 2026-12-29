@@ -1,20 +1,12 @@
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
 
 use gpui_kit::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use webview::{EmbedBounds, EmbedEvent, EmbedSpec, MainEmbed, shared_host};
+use webview::{EmbedBounds, EmbedEvent, EmbedSpec, MainEmbed, embed_host};
 
+use crate::app_state::WebViewProfile;
 use crate::theme;
 use app_desktop::notify::platform;
-
-pub fn configure(user_data_folder: PathBuf, os_sso: bool) {
-    webview::configure_shared_host(user_data_folder, os_sso);
-}
-
-pub fn available() -> bool {
-    shared_host().is_some()
-}
 
 fn physical(bounds: Bounds<Pixels>, scale: f32) -> EmbedBounds {
     EmbedBounds::from_logical(
@@ -33,9 +25,14 @@ pub struct Native {
 }
 
 impl Native {
-    pub fn open(url: &str, window: &Window) -> Option<(Native, UnboundedReceiver<String>)> {
+    pub fn open(
+        profile: &WebViewProfile,
+        url: &str,
+        window: &Window,
+    ) -> Option<(Native, UnboundedReceiver<String>)> {
         let parent = platform::native_handle(window)?;
-        let (embed, mut events) = shared_host()?.open(EmbedSpec {
+        let host = embed_host(&profile.user_data_folder, profile.os_sso);
+        let (embed, mut events) = host.open(EmbedSpec {
             parent,
             url: url.to_owned(),
             background: theme::background_hex(),

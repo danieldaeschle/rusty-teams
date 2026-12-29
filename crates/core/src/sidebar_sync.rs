@@ -72,7 +72,10 @@ impl<R: Remote> SyncEngine<R> {
 
     async fn refresh_sidebar_with(&self, force: bool, scope: StateScope) -> Result<SidebarSummary> {
         // Before anything can fail: the save below must never write a cache that was not loaded.
-        crate::native::load_caches(&self.store);
+        let native = self.remote.native_cache();
+        if let Some(native) = &native {
+            native.load(&self.store);
+        }
         let steps = SidebarSteps::default();
         // The teams go first: when they are not due they end at once, before the chats can.
         let (teams, chats) = tokio::join!(
@@ -98,7 +101,9 @@ impl<R: Remote> SyncEngine<R> {
             }
         );
         // Also on error: a sync that fails halfway keeps the members and profiles it learned.
-        crate::native::save_caches(&self.store);
+        if let Some(native) = &native {
+            native.save(&self.store);
+        }
         if chats.is_ok() {
             if scope == StateScope::All && teams.refreshed {
                 self.mark_new_channels().await;
@@ -207,7 +212,9 @@ impl<R: Remote> SyncEngine<R> {
             }
             page = self.remote.chats_at(&link).await?;
         }
-        crate::native::refresh_saved_profiles(self.remote.guest_tenant());
+        if let Some(native) = self.remote.native_cache() {
+            native.refresh_saved_profiles();
+        }
         kept_ids.extend(
             self.refresh_notes_chat(
                 states.as_ref().map(|_| self.known_chat_states()).as_deref(),
@@ -791,12 +798,12 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     async fn store_external_people(&self) -> Result<()> {
+        let Some(native) = self.remote.native_cache() else {
+            return Ok(());
+        };
         let home_tenant = self.my_tenant_id().await.ok();
         self.store
-            .upsert_external_people(&crate::native::external_people(
-                self.remote.guest_tenant(),
-                home_tenant.as_deref(),
-            ))?;
+            .upsert_external_people(&native.external_people(home_tenant.as_deref()))?;
         Ok(())
     }
 
