@@ -3048,6 +3048,7 @@ members:
   remove_from_chat: "Αφαίρεση από συνομιλία"
   remove_title: "Αφαίρεση %{name} από τη συνομιλία;"
   view_and_add: "Προβολή και προσθήκη συμμετεχόντων"
+  view_in_call: "Προβολή συμμετεχόντων"
 message_menu:
   read_by: "Διαβάστηκε από %{count} από %{total}"
   edit_reminder: "Επεξεργασία υπενθύμισης"
