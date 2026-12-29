@@ -21,6 +21,8 @@ pub struct CallRow {
     pub title: String,
     pub subline: String,
     pub time_label: String,
+    /// The full date and the time, for the details.
+    pub when_label: String,
     pub missed: bool,
     pub meeting: bool,
     pub user_id: Option<String>,
@@ -123,6 +125,14 @@ pub fn call_rows<'a>(
                 title,
                 subline: subline(entry),
                 time_label: format::list_time_label(entry.started_at, today, offset),
+                when_label: {
+                    let started = offset.at(entry.started_at);
+                    format!(
+                        "{}, {}",
+                        format::weekday_long_date_label(started.date_naive()),
+                        format::clock_label(&started)
+                    )
+                },
                 missed: entry.missed(),
                 meeting: entry.is_meeting,
                 user_id,
@@ -313,14 +323,6 @@ impl AppState {
         match self.chat_of_call_row(row) {
             Some(chat_id) => self.show_conversation(Selection::Chat(chat_id), cx),
             None => self.raise_notice(notice.to_owned(), None, cx),
-        }
-    }
-
-    pub fn activate_call_row(&mut self, row: &CallRow, cx: &mut Context<Self>) {
-        if row.meeting {
-            self.open_chat_of_call_row(row, cx);
-        } else {
-            self.call_back_from_history(row, cx);
         }
     }
 

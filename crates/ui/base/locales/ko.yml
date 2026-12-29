@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "시스템에서 캡처를 중지함"
     stop_reason_no_picture: "시스템에서 화면을 받지 못함"
   page:
+    details: "통화 세부 정보"
     title: "통화"
     history: "기록"
     speed_dial: "단축번호"

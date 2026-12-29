@@ -739,6 +739,7 @@ calls:
     stop_reason_system: "システムがキャプチャを停止しました"
     stop_reason_no_picture: "システムから画像が届きませんでした"
   page:
+    details: "通話の詳細"
     title: 通話
     history: 履歴
     speed_dial: 短縮ダイヤル

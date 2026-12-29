@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "система зупинила захоплення"
     stop_reason_no_picture: "система не надала зображення"
   page:
+    details: "Відомості про виклик"
     title: Виклики
     history: Історія
     speed_dial: Швидкий набір

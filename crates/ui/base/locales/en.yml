@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "the system stopped the capture"
     stop_reason_no_picture: "the system delivered no picture"
   page:
+    details: "Call details"
     title: Calls
     history: History
     speed_dial: Speed dial

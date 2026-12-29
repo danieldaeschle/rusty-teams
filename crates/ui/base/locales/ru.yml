@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "система остановила захват"
     stop_reason_no_picture: "система не передала изображение"
   page:
+    details: "Сведения о звонке"
     title: Звонки
     history: История
     speed_dial: Быстрый набор

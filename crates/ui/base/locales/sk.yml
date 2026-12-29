@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "systém zastavil zachytávanie"
     stop_reason_no_picture: "systém nedodal žiadny obraz"
   page:
+    details: "Podrobnosti o hovore"
     title: Hovory
     history: História
     speed_dial: Rýchla voľba

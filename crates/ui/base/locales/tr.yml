@@ -840,6 +840,7 @@ calls:
     stop_reason_system: sistem yakalamayı durdurdu
     stop_reason_no_picture: "sistem görüntü sağlamadı"
   page:
+    details: "Arama ayrıntıları"
     title: Aramalar
     history: Geçmiş
     speed_dial: Hızlı arama

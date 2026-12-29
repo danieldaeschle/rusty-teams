@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "o sistema interrompeu a captura"
     stop_reason_no_picture: "o sistema não forneceu nenhuma imagem"
   page:
+    details: "Detalhes da chamada"
     title: Chamadas
     history: Histórico
     speed_dial: Discagem rápida

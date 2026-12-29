@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "أوقف النظام الالتقاط"
     stop_reason_no_picture: "لم يقدّم النظام أي صورة"
   page:
+    details: "تفاصيل المكالمة"
     title: المكالمات
     history: السجل
     speed_dial: الاتصال السريع

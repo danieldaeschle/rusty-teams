@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "das System hat die Aufnahme beendet"
     stop_reason_no_picture: "das System hat kein Bild geliefert"
   page:
+    details: "Anrufdetails"
     title: Anrufe
     history: Verlauf
     speed_dial: Kurzwahl

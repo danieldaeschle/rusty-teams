@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "το σύστημα διέκοψε την καταγραφή"
     stop_reason_no_picture: "το σύστημα δεν παρείχε εικόνα"
   page:
+    details: "Λεπτομέρειες κλήσης"
     title: Κλήσεις
     history: Ιστορικό
     speed_dial: Ταχεία κλήση

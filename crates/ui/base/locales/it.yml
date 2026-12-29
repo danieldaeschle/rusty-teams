@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "il sistema ha interrotto l'acquisizione"
     stop_reason_no_picture: "il sistema non ha fornito alcuna immagine"
   page:
+    details: "Dettagli chiamata"
     title: Chiamate
     history: Cronologia
     speed_dial: Composizione rapida

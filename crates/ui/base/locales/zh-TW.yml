@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "系統已停止擷取"
     stop_reason_no_picture: "系統未提供畫面"
   page:
+    details: "通話詳細資料"
     title: 通話
     history: 通話紀錄
     speed_dial: 快速撥號

@@ -534,12 +534,13 @@ fn ask_for(way: &str, id: &str, app: &Entity<AppState>, cx: &mut TestAppContext)
                 title: String::new(),
                 subline: String::new(),
                 time_label: String::new(),
+                when_label: String::new(),
                 missed: false,
                 meeting: true,
                 user_id: None,
                 thread_id: Some(id.to_owned()),
             };
-            state.activate_call_row(&row, cx)
+            state.open_chat_of_call_row(&row, cx)
         }),
         "meeting chat" => app.update(cx, |state, cx| state.open_meeting_chat(Some(id), cx)),
         "link" => open_link(&format!("msteams:/l/chat/{encoded}/conversations"), cx),

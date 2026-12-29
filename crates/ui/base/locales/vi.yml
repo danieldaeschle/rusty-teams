@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "hệ thống đã dừng việc ghi hình"
     stop_reason_no_picture: "hệ thống không cung cấp hình ảnh nào"
   page:
+    details: "Chi tiết cuộc gọi"
     title: "Cuộc gọi"
     history: "Lịch sử"
     speed_dial: "Quay số nhanh"

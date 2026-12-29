@@ -840,6 +840,7 @@ calls:
     stop_reason_system: "system zatrzymał przechwytywanie"
     stop_reason_no_picture: "system nie dostarczył obrazu"
   page:
+    details: "Szczegóły połączenia"
     title: Połączenia
     history: Historia
     speed_dial: Szybkie wybieranie
