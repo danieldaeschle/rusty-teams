@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use chatsvc::{CalendarEvent, ResponseType, ShowAs};
 
 pub use crate::calendar_prefs::WeekendWorkWeek;
@@ -115,23 +117,30 @@ impl CalendarSpan {
         }
     }
 
-    /// Start of the range that keeps most of the `shown` dates, once `layout` has changed.
+    /// Start of the range that keeps today, or most of the `shown` dates, once `layout` has changed.
     pub fn realigned(
         self,
         start: NaiveDate,
         shown: &[NaiveDate],
+        today: NaiveDate,
         layout: &WeekLayout,
     ) -> NaiveDate {
         match self {
             CalendarSpan::Day => start,
             CalendarSpan::WorkWeek | CalendarSpan::Week => {
-                let week = week_start(start, layout.first_day);
-                let kept_days = |week: &NaiveDate| {
-                    let dates = visible_dates(self, *week, layout);
-                    dates.iter().filter(|date| shown.contains(date)).count()
+                let drawn_from = |start| visible_dates(self, start, layout);
+                if shown.contains(&today) && drawn_from(start).contains(&today) {
+                    return self.start_for(today, layout);
+                }
+                let kept_dates = |week: &NaiveDate| {
+                    let dates = drawn_from(*week);
+                    let shown_dates = dates.iter().filter(|date| shown.contains(date)).count();
+                    let days_apart = (*week - start).num_days().abs();
+                    (shown_dates, Reverse(days_apart))
                 };
+                let week = week_start(start, layout.first_day);
                 let weeks = [week, week + Duration::weeks(1)];
-                weeks.into_iter().max_by_key(kept_days).unwrap_or(week)
+                weeks.into_iter().max_by_key(kept_dates).unwrap_or(week)
             }
             CalendarSpan::Month => month_grid_start(month_shown(start), layout.first_day),
         }
@@ -753,6 +762,9 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 11, day).unwrap()
     }
 
+    /// A today that no test shows.
+    const LONG_AGO: NaiveDate = NaiveDate::MIN;
+
     fn layout() -> WeekLayout {
         WeekLayout::default()
     }
@@ -818,23 +830,58 @@ mod tests {
             let dates = visible_dates(span, start, after);
             dates.iter().filter(|date| shown.contains(date)).count()
         };
-        let moved = span.realigned(start, &shown, after);
+        let moved = span.realigned(start, &shown, LONG_AGO, after);
         let most = (-1..=2)
             .map(|weeks| kept_from(week_start(start, after.first_day) + Duration::weeks(weeks)))
             .max();
         assert_eq!(Some(kept_from(moved)), most, "{shown:?} moved to {moved}");
     }
 
+    #[test]
+    fn a_new_work_week_moves_only_to_keep_a_shown_day() {
+        use Weekday::{Fri, Mon, Sat, Sun, Thu, Tue, Wed};
+        let week = |first_day, work_days: &[Weekday]| WeekLayout {
+            first_day,
+            work_days: work_days.to_vec(),
+            ..WeekLayout::default()
+        };
+        let office = [Mon, Tue, Wed, Thu, Fri];
+        let with_sunday = [Mon, Tue, Wed, Thu, Fri, Sun];
+        for (before, after, today, expected) in [
+            // No shown day is left, so the week stays.
+            (
+                week(Mon, &[Wed]),
+                week(Mon, &[Mon, Tue, Thu, Fri]),
+                LONG_AGO,
+                nov(9),
+            ),
+            // Today was not on the screen, so it does not count.
+            (week(Mon, &office), week(Sat, &with_sunday), nov(15), nov(7)),
+            // Today was on the screen, and alone it counts more than the other days.
+            (
+                week(Mon, &[Fri, Sat, Sun]),
+                week(Sat, &[Fri, Sat, Sun]),
+                nov(13),
+                nov(7),
+            ),
+        ] {
+            let span = CalendarSpan::WorkWeek;
+            let shown = visible_dates(span, nov(9), &before);
+            let moved = span.realigned(nov(9), &shown, today, &after);
+            assert_eq!(moved, expected, "{before:?} to {after:?}");
+        }
+    }
+
     fn assert_range_stays(day: NaiveDate, before: &WeekLayout, after: &WeekLayout) {
         let month = CalendarSpan::Month.start_for(day, before);
         assert_eq!(
-            CalendarSpan::Month.realigned(month, &[], after),
+            CalendarSpan::Month.realigned(month, &[], day, after),
             CalendarSpan::Month.start_for(day, after)
         );
         for span in [CalendarSpan::Week, CalendarSpan::WorkWeek] {
             let start = span.start_for(day, before);
             let shown = visible_dates(span, start, before);
-            let moved = span.realigned(start, &shown, after);
+            let moved = span.realigned(start, &shown, LONG_AGO, after);
             assert_eq!(moved.weekday(), after.first_day);
             assert!((moved - start).num_days().abs() <= 3, "{span:?} {day}");
         }

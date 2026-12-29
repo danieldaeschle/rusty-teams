@@ -10,7 +10,6 @@ use graph::MailboxWorkingHours;
 
 use crate::CalendarState;
 use crate::call::calendar_prefs::{CalendarPrefs, WorkHours, save_calendar_prefs};
-use crate::call::week_grid::CalendarSpan;
 
 /// The color preset of the event's first category that has one, as Outlook and Teams paint it.
 pub fn category_preset(event: &CalendarEvent, presets: &HashMap<String, u8>) -> Option<u8> {
@@ -131,12 +130,7 @@ impl CalendarState {
             let span = self.calendar_week.span;
             let layout = self.calendar_layout();
             let today = Local::now().date_naive();
-            let shows_today = span != CalendarSpan::Month && self.calendar_shows_today();
-            self.calendar_week.start = Some(if shows_today {
-                span.start_for(today, &layout)
-            } else {
-                span.realigned(start, shown, &layout)
-            });
+            self.calendar_week.start = Some(span.realigned(start, shown, today, &layout));
             self.request_calendar_scroll_to_now(cx);
             self.load_calendar_week(cx);
         }
