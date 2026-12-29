@@ -140,8 +140,46 @@ pub async fn download_avatar(session: &Session, user_id: &str) -> Result<LinkIma
     }
 }
 
+/// Fetches a personal user's display name from the middle-tier user profile endpoint.
+/// For bare user ids (without an MRI prefix), tries `8:live:{id}` first and falls back to
+/// legacy Skype `8:{id}`. Returns `Ok(None)` only when no profile or display name exists;
+/// transient errors propagate so callers can retry later.
+pub async fn fetch_display_name(session: &Session, user_id: &str) -> Result<Option<String>> {
+    let primary = mri_for_user_id(user_id);
+    let legacy = (!user_id.contains(':'))
+        .then(|| format!("8:{user_id}"))
+        .filter(|legacy| *legacy != primary);
+    let mut profile_error = None;
+    for mri in std::iter::once(primary).chain(legacy) {
+        match profile_body(session, &mri).await {
+            Ok(Some(body)) => {
+                if let Some(name) = display_name_of(&body)
+                    .filter(|name| !name.eq_ignore_ascii_case("Unknown User") && name != "?")
+                {
+                    return Ok(Some(name));
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                profile_error.get_or_insert(error);
+            }
+        }
+    }
+    match profile_error {
+        Some(error) => Err(error),
+        None => Ok(None),
+    }
+}
+
 /// The picture address in the person's profile. `None` without a profile or picture.
 async fn profile_image_uri(session: &Session, mri: &str) -> Result<Option<String>> {
+    Ok(profile_body(session, mri)
+        .await?
+        .as_ref()
+        .and_then(image_uri_of))
+}
+
+async fn profile_body(session: &Session, mri: &str) -> Result<Option<Value>> {
     let args = json!({
         "url": format!("{}/", user_url(mri)),
         "method": "GET",
@@ -155,7 +193,7 @@ async fn profile_image_uri(session: &Session, mri: &str) -> Result<Option<String
         return Ok(None);
     }
     ensure_success(&answer)?;
-    Ok(image_uri_of(&answer.body))
+    Ok(Some(answer.body))
 }
 
 fn image_uri_of(body: &Value) -> Option<String> {
@@ -163,6 +201,22 @@ fn image_uri_of(body: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|uri| !uri.is_empty())
         .map(str::to_owned)
+}
+
+fn display_name_of(body: &Value) -> Option<String> {
+    [
+        "/value/displayName",
+        "/value/profile/displayName",
+        "/displayName",
+    ]
+    .iter()
+    .find_map(|pointer| {
+        body.pointer(pointer)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    })
 }
 
 async fn download_avatar_mri(
@@ -330,6 +384,28 @@ fn uploaded(kind: UploadKind, body: &Value) -> Result<AmsImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_name_of_checks_pointers_and_trims() {
+        assert_eq!(
+            display_name_of(&json!({ "value": { "displayName": "  Peer One  " } })).as_deref(),
+            Some("Peer One")
+        );
+        assert_eq!(
+            display_name_of(&json!({ "value": { "profile": { "displayName": "Peer Two" } } }))
+                .as_deref(),
+            Some("Peer Two")
+        );
+        assert_eq!(
+            display_name_of(&json!({ "displayName": "Peer Three" })).as_deref(),
+            Some("Peer Three")
+        );
+        assert_eq!(
+            display_name_of(&json!({ "value": { "displayName": "   " } })),
+            None
+        );
+        assert_eq!(display_name_of(&json!({})), None);
+    }
 
     #[test]
     fn the_profile_names_the_picture_to_load() {
