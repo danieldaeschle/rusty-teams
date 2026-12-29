@@ -1500,6 +1500,10 @@ calendar:
     span_work_week: 工作週
     span_week: 週
     span_month: 月
+    span_agenda: "議程"
+    agenda_empty_today: "您今天沒有任何會議。"
+    agenda_empty_day: "您 %{date} 沒有任何會議。"
+    schedule_meeting: "排程會議"
     previous_day: 前往上一天
     previous_week: 前往上一週
     previous_month: 前往上個月

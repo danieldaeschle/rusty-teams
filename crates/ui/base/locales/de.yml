@@ -1500,6 +1500,10 @@ calendar:
     span_work_week: Arbeitswoche
     span_week: Woche
     span_month: Monat
+    span_agenda: "Agenda"
+    agenda_empty_today: "Sie haben heute keine Besprechungen."
+    agenda_empty_day: "Sie haben am %{date} keine Besprechungen."
+    schedule_meeting: "Besprechung planen"
     previous_day: Zum vorherigen Tag
     previous_week: Zur vorherigen Woche
     previous_month: Zum vorherigen Monat

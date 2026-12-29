@@ -187,7 +187,7 @@ fn mini_month(calendar_state: &Entity<CalendarState>, state: &CalendarState) -> 
             mini_month_grid(
                 "calendar-mini",
                 month,
-                &state.calendar_dates(),
+                &state.calendar_marked_dates(),
                 state.calendar_layout().first_day,
                 Local::now().date_naive(),
                 cell_size,

@@ -1500,6 +1500,10 @@ calendar:
     span_work_week: أسبوع العمل
     span_week: أسبوع
     span_month: "الشهر"
+    span_agenda: "جدول أعمال"
+    agenda_empty_today: "‏‏ليس لديك أية اجتماعات اليوم."
+    agenda_empty_day: "ليس لديك أية اجتماعات في %{date}."
+    schedule_meeting: "جدولة اجتماع"
     previous_day: الانتقال إلى اليوم السابق
     previous_week: الانتقال إلى الأسبوع السابق
     previous_month: الانتقال إلى الشهر السابق

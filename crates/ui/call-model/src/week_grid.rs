@@ -75,6 +75,9 @@ impl WeekLayout {
     }
 }
 
+/// The days the agenda loads at a time.
+pub const AGENDA_DAYS: i64 = 28;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CalendarSpan {
@@ -83,14 +86,17 @@ pub enum CalendarSpan {
     WorkWeek,
     Week,
     Month,
+    /// The events from a day on as one list.
+    Agenda,
 }
 
 impl CalendarSpan {
-    pub const ALL: [CalendarSpan; 4] = [
+    pub const ALL: [CalendarSpan; 5] = [
         CalendarSpan::Day,
         CalendarSpan::WorkWeek,
         CalendarSpan::Week,
         CalendarSpan::Month,
+        CalendarSpan::Agenda,
     ];
 
     /// Locale key of the span's name (`calendar.view.span_*`).
@@ -100,6 +106,7 @@ impl CalendarSpan {
             CalendarSpan::WorkWeek => "calendar.view.span_work_week",
             CalendarSpan::Week => "calendar.view.span_week",
             CalendarSpan::Month => "calendar.view.span_month",
+            CalendarSpan::Agenda => "calendar.view.span_agenda",
         }
     }
 
@@ -110,7 +117,7 @@ impl CalendarSpan {
     /// First date of the range that contains `date`.
     pub fn start_for(self, date: NaiveDate, layout: &WeekLayout) -> NaiveDate {
         match self {
-            CalendarSpan::Day => date,
+            CalendarSpan::Day | CalendarSpan::Agenda => date,
             CalendarSpan::WorkWeek => work_week_for(date, layout),
             CalendarSpan::Week => week_start(date, layout.first_day),
             CalendarSpan::Month => month_grid_start(date, layout.first_day),
@@ -126,7 +133,7 @@ impl CalendarSpan {
         layout: &WeekLayout,
     ) -> NaiveDate {
         match self {
-            CalendarSpan::Day => start,
+            CalendarSpan::Day | CalendarSpan::Agenda => start,
             CalendarSpan::WorkWeek | CalendarSpan::Week => {
                 let drawn_from = |start| visible_dates(self, start, layout);
                 if shown.contains(&today) && drawn_from(start).contains(&today) {
@@ -149,7 +156,7 @@ impl CalendarSpan {
     pub fn shifted(self, start: NaiveDate, steps: i32, layout: &WeekLayout) -> NaiveDate {
         match self {
             CalendarSpan::Day => start + Duration::days(i64::from(steps)),
-            CalendarSpan::WorkWeek | CalendarSpan::Week => {
+            CalendarSpan::WorkWeek | CalendarSpan::Week | CalendarSpan::Agenda => {
                 start + Duration::weeks(i64::from(steps))
             }
             CalendarSpan::Month => {
@@ -167,6 +174,7 @@ impl CalendarSpan {
     pub fn title(self, start: NaiveDate, layout: &WeekLayout) -> String {
         match self {
             CalendarSpan::Month => app_base::format::month_year_label(month_shown(start)),
+            CalendarSpan::Agenda => app_base::format::month_year_label(start),
             _ => {
                 let dates = visible_dates(self, start, layout);
                 let first = dates.first().copied().unwrap_or(start);
@@ -184,6 +192,7 @@ pub fn visible_dates(span: CalendarSpan, start: NaiveDate, layout: &WeekLayout) 
         CalendarSpan::Day => vec![start],
         CalendarSpan::Week => run(7),
         CalendarSpan::Month => run(MONTH_GRID_DAYS),
+        CalendarSpan::Agenda => run(AGENDA_DAYS),
         CalendarSpan::WorkWeek => {
             let work_days = layout.effective_work_days();
             (0..7)

@@ -1500,6 +1500,10 @@ calendar:
     span_work_week: Робочий тиждень
     span_week: Тиждень
     span_month: Місяць
+    span_agenda: "Порядок денний"
+    agenda_empty_today: "Сьогодні у вас немає нарад."
+    agenda_empty_day: "У вас немає нарад %{date}."
+    schedule_meeting: "Запланувати нараду"
     previous_day: Перейти до попереднього дня
     previous_week: Перейти до попереднього тижня
     previous_month: Перейти до попереднього місяця

@@ -1500,6 +1500,10 @@ calendar:
     span_work_week: Pracovný týždeň
     span_week: Týždeň
     span_month: Mesiac
+    span_agenda: "Agenda"
+    agenda_empty_today: "Dnes nemáte žiadne schôdze."
+    agenda_empty_day: "%{date} nemáte žiadne schôdze."
+    schedule_meeting: "Naplánovať schôdzu"
     previous_day: Prejsť na predchádzajúci deň
     previous_week: Prejsť na predchádzajúci týždeň
     previous_month: Prejsť na predchádzajúci mesiac

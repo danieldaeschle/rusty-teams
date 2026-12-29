@@ -1500,6 +1500,10 @@ calendar:
     span_work_week: Εργάσιμη εβδομάδα
     span_week: Εβδομάδα
     span_month: Μήνας
+    span_agenda: "Ατζέντα"
+    agenda_empty_today: "Δεν έχετε συσκέψεις σήμερα."
+    agenda_empty_day: "Δεν έχετε συσκέψεις στις %{date}."
+    schedule_meeting: "Προγραμματισμός σύσκεψης"
     previous_day: Μετάβαση στην προηγούμενη ημέρα
     previous_week: Μετάβαση στην προηγούμενη εβδομάδα
     previous_month: Μετάβαση στον προηγούμενο μήνα

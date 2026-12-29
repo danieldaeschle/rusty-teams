@@ -1,4 +1,5 @@
 pub mod add_person_calendar;
+pub mod calendar_agenda;
 pub mod calendar_date_picker;
 pub mod calendar_event_dialog;
 pub mod calendar_filter;

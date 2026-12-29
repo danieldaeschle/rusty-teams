@@ -701,6 +701,10 @@ calendar:
     span_work_week: Werkweek
     span_week: Week
     span_month: Maand
+    span_agenda: "Agenda"
+    agenda_empty_today: "U hebt geen vergaderingen vandaag."
+    agenda_empty_day: "U hebt geen vergaderingen op %{date}."
+    schedule_meeting: "Een vergadering plannen"
     previous_day: Naar de vorige dag
     previous_week: Naar de vorige week
     previous_month: Naar de vorige maand
