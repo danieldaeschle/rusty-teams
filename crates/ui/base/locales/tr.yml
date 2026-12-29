@@ -699,7 +699,7 @@ install:
   not_now: Şimdi değil
   dont_ask: Bir daha sorma
   failed: "Yüklenemedi: %{detail}"
-  removed: Uygulama menüsünden kaldırıldı
+  removed: "Uygulama menüsünden ve otomatik başlatmadan kaldırıldı. Oturumunuz ve iletileriniz bu cihazda kalır. Silmek için uygulamadan çıkmadan önce oturumu kapatın."
   remove_failed: "Kaldırılamadı: %{detail}"
   menu_title: Uygulama menüsü
   installed_detail: "%{folder} konumuna yüklendi"
@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: İzin ver ve başlat
     start: Başlat
     message_placeholder: Gönderilecek iletiyi yazın
-    chat_invisible: Agent'lar bu sohbeti henüz göremiyor.
+    chat_invisible: "Agent'lar burada henüz okuyup yazamıyor. Başlatmak MCP sunucusunu açar, bu sohbeti agent'lara açar ve izin verdiğiniz tüm sohbetlerde yazmalarına izin verir."
     extra_placeholder: ör. yalnızca backend, bitince bir PR aç
     action_default: eylem varsayılanı
     from_session: oturumdan

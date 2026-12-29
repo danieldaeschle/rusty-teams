@@ -699,7 +699,7 @@ install:
   not_now: Teraz nie
   dont_ask: "Znova sa nepýtať"
   failed: "Inštalácia zlyhala: %{detail}"
-  removed: Odstránené z ponuky aplikácií
+  removed: "Odstránené z ponuky aplikácií a z automatického spúšťania. Prihlásenie a správy zostávajú v tomto zariadení. Ak ich chcete odstrániť, odhláste sa pred ukončením aplikácie."
   remove_failed: "Odstránenie zlyhalo: %{detail}"
   menu_title: Ponuka aplikácií
   installed_detail: "Nainštalované v priečinku %{folder}"
@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: Povoliť a spustiť
     start: Spustiť
     message_placeholder: Zadajte správu na odoslanie
-    chat_invisible: "Agenti zatiaľ tento chat nevidia."
+    chat_invisible: "Agenti tu zatiaľ nemôžu čítať ani písať. Spustenie zapne server MCP, otvorí tento chat agentom a povolí im písať vo všetkých povolených chatoch."
     extra_placeholder: "napr. iba backend, po dokončení vytvoriť PR"
     action_default: predvolená akcia
     from_session: z relácie

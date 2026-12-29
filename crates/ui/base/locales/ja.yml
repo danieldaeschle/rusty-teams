@@ -609,7 +609,7 @@ install:
   not_now: 後で
   dont_ask: "今後確認しない"
   failed: "インストールできませんでした: %{detail}"
-  removed: アプリケーション メニューから削除しました
+  removed: "アプリケーション メニューと自動起動から削除しました。サインイン情報とメッセージはこのデバイスに残ります。削除するには、アプリを終了する前にサインアウトしてください。"
   remove_failed: "削除できませんでした: %{detail}"
   menu_title: アプリケーション メニュー
   installed_detail: "%{folder} にインストール済み"
@@ -1369,7 +1369,7 @@ agents:
     allow_and_start: 許可して開始
     start: 開始
     message_placeholder: 送信するメッセージを入力
-    chat_invisible: "エージェントはまだこのチャットを参照できません。"
+    chat_invisible: "エージェントはまだここで読み書きできません。開始すると MCP サーバーがオンになり、このチャットがエージェントに公開され、許可したすべてのチャットで書き込めるようになります。"
     extra_placeholder: "例: バックエンドのみ、完了したら PR を作成"
     action_default: アクションの既定
     from_session: セッションから

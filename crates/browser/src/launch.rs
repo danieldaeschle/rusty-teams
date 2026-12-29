@@ -117,7 +117,7 @@ pub fn own_port_with_fallbacks(
 }
 
 /// Below the range Linux and macOS take the ports of outgoing connections from, so the port is
-/// still free when the browser restarts hours later.
+/// still free when the browser starts.
 const PRIVATE_PORTS: std::ops::Range<u16> = 10_000..32_768;
 const PRIVATE_PORT_TRIES: usize = 32;
 
@@ -135,7 +135,7 @@ pub fn firefox_port(config: &Config) -> Option<u16> {
         .or_else(random_free_port)
 }
 
-fn random_free_port() -> Option<u16> {
+pub(crate) fn random_free_port() -> Option<u16> {
     let span = u64::from(PRIVATE_PORTS.end - PRIVATE_PORTS.start);
     (0..PRIVATE_PORT_TRIES)
         .map(|_| PRIVATE_PORTS.start + (crate::browser::random_u64() % span) as u16)
@@ -729,7 +729,7 @@ impl Launcher for SystemLauncher {
                     )
                 };
                 chrome_arguments(&ArgumentSpec {
-                    port: self.config.port,
+                    port: self.config.port(),
                     pipe,
                     profile: &self.config.profile,
                     headless: request.headless,
@@ -749,7 +749,7 @@ impl Launcher for SystemLauncher {
                     log::warn!("could not add the Teams tracking protection exception: {error}");
                 }
                 firefox_arguments(&ArgumentSpec {
-                    port: self.config.port,
+                    port: self.config.port(),
                     pipe: false,
                     profile: &self.config.profile,
                     headless: request.headless,
@@ -1183,7 +1183,7 @@ mod tests {
         let browser = crate::Browser::with_apps(config.clone(), &[]);
         browser.ensure_running().await.unwrap();
         assert!(matches!(
-            crate::bidi::Bidi::new(port).connect().await,
+            crate::bidi::Bidi::new(port.into()).connect().await,
             Err(BrowserError::SessionTaken(_))
         ));
         drop(browser);

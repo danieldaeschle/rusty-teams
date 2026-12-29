@@ -24,9 +24,9 @@ while [ "$#" -gt 1 ]; do
 done
 case "$1" in
   */releases/latest)
-    printf '"browser_download_url": "https://fixture.invalid/v1/%s"\n' \
+    printf '"browser_download_url": "https://fixture.invalid/v0.12.0/%s"\n' \
       rusty-teams-test-linux-amd64.tar.gz rusty-teams-test-linux-arm64.tar.gz SHA256SUMS ;;
-  https://fixture.invalid/v1/*) cp "$RELEASE/${1##*/}" "$output" ;;
+  https://fixture.invalid/v0.12.0/*) cp "$RELEASE/${1##*/}" "$output" ;;
   *) exit 1 ;;
 esac
 CURL

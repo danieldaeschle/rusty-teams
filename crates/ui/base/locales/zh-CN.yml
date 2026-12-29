@@ -699,7 +699,7 @@ install:
   not_now: 以后再说
   dont_ask: "不再询问"
   failed: "无法安装：%{detail}"
-  removed: 已从应用程序菜单中移除
+  removed: "已从应用程序菜单和自动启动中移除。登录信息和消息会保留在此设备上。若要删除，请在退出应用前注销。"
   remove_failed: "无法移除：%{detail}"
   menu_title: 应用程序菜单
   installed_detail: "已安装到 %{folder}"
@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: 允许并启动
     start: 启动
     message_placeholder: 键入要发送的消息
-    chat_invisible: "继续将启用 MCP，允许智能体访问此对话，并为所有已授权的对话开启写入权限。"
+    chat_invisible: "智能体目前还不能在此读取和写入。启动后将开启 MCP 服务器，向智能体开放此对话，并允许其在所有已授权的对话中写入。"
     extra_placeholder: "例如：只改后端，完成后创建 PR"
     action_default: 操作默认目录
     from_session: 来自会话

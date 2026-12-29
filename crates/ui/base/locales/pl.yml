@@ -699,7 +699,7 @@ install:
   not_now: Nie teraz
   dont_ask: "Nie pytaj więcej"
   failed: "Nie udało się zainstalować: %{detail}"
-  removed: Usunięto z menu aplikacji
+  removed: "Usunięto z menu aplikacji i z autostartu. Logowanie i wiadomości pozostają na tym urządzeniu. Aby je usunąć, wyloguj się przed zamknięciem aplikacji."
   remove_failed: "Nie udało się usunąć: %{detail}"
   menu_title: Menu aplikacji
   installed_detail: "Zainstalowano w %{folder}"
@@ -1567,7 +1567,7 @@ agents:
     allow_and_start: Zezwól i uruchom
     start: Uruchom
     message_placeholder: Wpisz wiadomość do wysłania
-    chat_invisible: "Agenci nie widzą jeszcze tego czatu."
+    chat_invisible: "Agenci nie mogą jeszcze tu czytać ani pisać. Uruchomienie włącza serwer MCP, otwiera ten czat dla agentów i pozwala im pisać we wszystkich dozwolonych czatach."
     extra_placeholder: "np. tylko backend, po zakończeniu otwórz PR"
     action_default: domyślne dla akcji
     from_session: z sesji
