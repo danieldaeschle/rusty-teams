@@ -77,7 +77,20 @@ async fn send_with_region_fallback<T: MessageTransport>(
             url: format!("{}{suffix}", PERSONAL_PRESENCE_BASES[index]),
             ..request.clone()
         };
-        let answer = inner.send(candidate).await?;
+        let answer = match inner.send(candidate).await {
+            Ok(answer) => answer,
+            Err(error) => {
+                // Match the 5xx/status-0 rule: preserve an earlier 404 on non-DELETE requests so
+                // report_with_recovery can still recreate the missing endpoint; propagate Err for
+                // DELETE so retirement keeps retrying.
+                if request.method != session::Method::Delete
+                    && let Some(first_404) = last_miss
+                {
+                    return Ok(first_404);
+                }
+                return Err(error);
+            }
+        };
         if answer.is_success() {
             answering_base.store(index, Ordering::Relaxed);
             return Ok(answer);
@@ -325,5 +338,36 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(answer.status, 503);
+    }
+
+    #[tokio::test]
+    async fn later_probe_transport_error_preserves_original_404() {
+        struct ErrorAfter404(Mutex<usize>);
+        impl MessageTransport for ErrorAfter404 {
+            async fn send(&self, _request: Request) -> Result<ApiResponse> {
+                let mut count = self.0.lock().unwrap();
+                *count += 1;
+                if *count == 1 {
+                    Ok(ApiResponse {
+                        status: 404,
+                        retry_after: None,
+                        body: json!(null),
+                    })
+                } else {
+                    Err(crate::error::Error::UnexpectedAnswer("simulated transport error".into()))
+                }
+            }
+        }
+        let answering_base = AtomicUsize::new(0);
+        let request = Request::with_body(
+            session::Method::Put,
+            "https://teams.live.com/ups/global/v1/me/forceavailability/",
+            json!({ "availability": "Busy" }),
+        );
+        let answer =
+            send_with_region_fallback(&ErrorAfter404(Mutex::new(0)), request, &answering_base)
+                .await
+                .unwrap();
+        assert_eq!(answer.status, 404);
     }
 }
