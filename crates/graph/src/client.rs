@@ -80,6 +80,16 @@ impl Graph {
         .await
     }
 
+    pub async fn team_visibility(&self, team_id: &str) -> Result<Option<String>> {
+        let body = self
+            .get(
+                &urls::team_visibility(team_id),
+                &Scope::graph("Team.ReadBasic.All"),
+            )
+            .await?;
+        Ok(body["visibility"].as_str().map(str::to_owned))
+    }
+
     pub async fn team_tags(&self, team_id: &str) -> Result<Vec<Tag>> {
         self.get_all(&urls::team_tags(team_id), Scope::graph("TeamworkTag.Read"))
             .await

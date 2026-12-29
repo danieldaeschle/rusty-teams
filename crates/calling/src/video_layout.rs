@@ -181,11 +181,7 @@ pub fn offer_plan() -> OfferPlan {
 }
 
 pub fn one_to_one_plan() -> OfferPlan {
-    OfferPlan {
-        screen_share_mids: vec![ONE_TO_ONE_SHARE_MID.to_owned()],
-        gallery_mids: Vec::new(),
-        fold_groups: Vec::new(),
-    }
+    OfferPlan::default()
 }
 
 /// Offered after the audio line: camera, `RECEIVE_SLOTS` receive-only slots, screen share (mids 1, 2-10, 11).
@@ -278,6 +274,20 @@ pub fn add_video_lines(
     })
 }
 
+/// Restricts an adopted direct share transceiver to H.264 + RTX, matching `add_share_line`.
+pub fn prefer_h264_share_codecs(
+    transceiver: &RtpTransceiver,
+    factory: &PeerConnectionFactory,
+) -> Result<()> {
+    let codecs = h264_only(factory.get_rtp_sender_capabilities(MediaType::Video).codecs);
+    if codecs.is_empty() {
+        return Ok(());
+    }
+    transceiver
+        .set_codec_preferences(codecs)
+        .map_err(|error| Error::Webrtc(error.to_string()))
+}
+
 /// A sharing line added to a running direct call, the way Teams adds it before its share offer.
 pub fn add_share_line(
     peer: &PeerConnection,
@@ -293,6 +303,9 @@ pub fn add_share_line(
     )
 }
 
+/// Teams desktop offers only audio and main-video on initial 1:1 invites and adds
+/// `applicationsharing-video` on demand; pre-creating it inactive causes Teams
+/// desktop to answer with a low `max-mbps`/`max-fps` cap that breaks later shares.
 pub fn add_one_to_one_lines(
     peer: &PeerConnection,
     factory: &PeerConnectionFactory,
@@ -302,19 +315,12 @@ pub fn add_one_to_one_lines(
         peer,
         RtpTransceiverDirection::SendRecv,
         Some(CAMERA_STREAM),
-        sending.clone(),
-        Vec::new(),
-    )?;
-    let share = add_line(
-        peer,
-        RtpTransceiverDirection::SendRecv,
-        Some(SCREEN_STREAM),
         sending,
         Vec::new(),
     )?;
     Ok(VideoLines {
         camera,
-        share: Some(share),
+        share: None,
     })
 }
 

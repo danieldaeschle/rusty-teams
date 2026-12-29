@@ -939,7 +939,7 @@ fn old_schema_is_upgraded_in_place() {
     let path = directory.path().join("cache.sqlite3");
     drop(Store::open(&path).unwrap());
     let connection = rusqlite_open(&path);
-    connection.execute_batch("ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN threaded; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; DROP TABLE messages; DROP TABLE sync_state; DROP TABLE chats; DROP TABLE chat_members; DROP TABLE channels; DROP TABLE teams; DROP TABLE meta; DROP TABLE avatars; DROP TABLE folder_items; DROP TABLE folders; DROP TABLE pinned_channels; DROP TABLE images; DROP TABLE search_keys; DROP TABLE message_search; DROP TABLE title_search; DROP TABLE team_layout; DROP TABLE channel_layout; DROP TABLE channel_tabs; DROP TABLE presence; DROP TABLE activity; DROP TABLE outbox; DROP TABLE drafts; DROP TABLE draft_sync; DROP TABLE attachment_images; DROP TABLE agent_reaction_proposals; DROP TABLE agent_proposals; DROP TABLE channel_shares; ALTER TABLE chats DROP COLUMN request; ALTER TABLE chats DROP COLUMN writing; DROP TABLE guests; ALTER TABLE discarded_uploads DROP COLUMN agent_outbox_id; PRAGMA user_version = 0").unwrap();
+    connection.execute_batch("ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE channel_layout DROP COLUMN threaded; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; DROP TABLE messages; DROP TABLE sync_state; DROP TABLE chats; DROP TABLE chat_members; DROP TABLE channels; DROP TABLE teams; DROP TABLE meta; DROP TABLE avatars; DROP TABLE folder_items; DROP TABLE folders; DROP TABLE pinned_channels; DROP TABLE images; DROP TABLE search_keys; DROP TABLE message_search; DROP TABLE title_search; DROP TABLE team_layout; DROP TABLE channel_layout; DROP TABLE channel_tabs; DROP TABLE presence; DROP TABLE activity; DROP TABLE outbox; DROP TABLE drafts; DROP TABLE draft_sync; DROP TABLE attachment_images; DROP TABLE agent_reaction_proposals; DROP TABLE agent_proposals; DROP TABLE channel_shares; DROP TABLE guests; ALTER TABLE discarded_uploads DROP COLUMN agent_outbox_id; PRAGMA user_version = 0").unwrap();
     drop(connection);
     let store = Store::open(&path).unwrap();
     assert_eq!(store.schema_version().unwrap(), store::latest_version());
@@ -1754,6 +1754,67 @@ fn a_language_named_by_one_letter_finds_only_its_messages() {
 
 fn ids_of(hits: &[store::SearchHit]) -> Vec<&str> {
     hits.iter().map(|hit| hit.message_id.as_str()).collect()
+}
+
+#[test]
+fn system_messages_are_the_lines_about_people_and_not_calls() {
+    let store = search_store();
+    let event = |id: &str, minute, json: &str| MessageRecord {
+        call_event_json: Some(json.to_owned()),
+        ..message("c1", id, minute)
+    };
+    store
+        .upsert_messages(&[
+            message("c1", "text", 1),
+            event("renamed", 2, r#"{"roster":{"change":"renamed"}}"#),
+            event("call", 3, r#"{"phase":"started"}"#),
+            event("added", 4, r#"{"roster":{"change":"added"}}"#),
+        ])
+        .unwrap();
+    let ids = |limit| {
+        let found = store.system_messages("c1", limit).unwrap();
+        let ids = found.into_iter().map(|message| message.message_id);
+        ids.collect::<Vec<_>>()
+    };
+    assert_eq!(ids(10), ["added", "renamed"]);
+    assert_eq!(ids(1), ["added"]);
+}
+
+#[test]
+fn a_blocked_message_is_found_only_by_its_sender() {
+    let store = search_store();
+    store.set_meta("me_user_id", "user-me").unwrap();
+    let mark = |blocked: bool| {
+        let content = format!("{{\"rule\":\"organization\",\"blocked\":{blocked}}}");
+        serde_json::json!([{
+            "content_type": "application/vnd.rusty-teams.policy-mark",
+            "content": content,
+        }])
+        .to_string()
+    };
+    let marked = |id: &str, sender: &str, blocked| MessageRecord {
+        sender_id: Some(sender.to_owned()),
+        attachments_json: mark(blocked),
+        ..html_message("c1", id, 1, "Carl Example", "secret budget")
+    };
+    store
+        .upsert_messages(&[
+            marked("theirs", "user-carl", true),
+            marked("flagged", "user-carl", false),
+            marked("mine", "user-me", true),
+        ])
+        .unwrap();
+    let sorted = |hits: Vec<store::SearchHit>| {
+        let mut ids: Vec<String> = hits.into_iter().map(|hit| hit.message_id).collect();
+        ids.sort();
+        ids
+    };
+    let best = store.best_messages("budget", 10).unwrap();
+    assert_eq!(sorted(best), ["flagged", "mine"]);
+    let newest = store.search_messages("budget", None, 10).unwrap();
+    assert_eq!(sorted(newest), ["flagged", "mine"]);
+    let from = store.messages_from("user-carl", None, 10).unwrap();
+    assert_eq!(sorted(from), ["flagged"]);
 }
 
 #[test]

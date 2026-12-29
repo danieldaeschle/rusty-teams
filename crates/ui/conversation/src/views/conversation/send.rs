@@ -563,6 +563,44 @@ impl ConversationView {
         })
         .detach();
     }
+    /// For a message that was prepared in a chat the user has left since then.
+    pub(super) fn send_to_other_chat(
+        &mut self,
+        conversation_id: String,
+        outgoing: Outgoing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.app.read(cx);
+        let Some(engine) = state.engine.clone() else {
+            return;
+        };
+        let (id, target) = (new_outbox_id(), OutboxTarget::Flat);
+        let record = outbox_record(&id, &conversation_id, target, None, &outgoing, Utc::now());
+        if let Some(record) = record {
+            state.store.put_outbox(&record).ok();
+        }
+        self.app
+            .update(cx, |state, _| state.begin_outbox_compose(id.clone()));
+        let (app, conversation, outbox_id) =
+            (self.app.clone(), conversation_id.clone(), id.clone());
+        let receiver = runtime::spawn(async move {
+            deliver(
+                &engine,
+                &outbox_id,
+                &conversation_id,
+                target,
+                None,
+                &outgoing,
+            )
+            .await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = receiver.await;
+            settle_send(&this, &app, &id, conversation, result, cx);
+        })
+        .detach();
+    }
     pub(super) fn restore_unsent(
         &mut self,
         message: &str,

@@ -5,8 +5,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::shortcuts::{keys_for_label, number_tabs};
+use super::sidebar::spoken::{counted, joined, unread_words};
 use super::sidebar::{SidebarTab, SidebarView};
-use super::widgets::{RAIL_BADGE, badge_pill, filled_icon, icon};
+use super::widgets::{RAIL_BADGE, Unread, badge_pill, filled_icon, icon};
 use crate::activity_center::ActivityCenter;
 use crate::agents::{AgentRuns, runs_handle};
 use crate::app_state::{AppEvent, AppState};
@@ -203,6 +204,18 @@ fn tooltip_text(item: &RailItem) -> SharedString {
     }
 }
 
+fn spoken_label(item: &RailItem) -> String {
+    let badge = match (item.badge, item.tab) {
+        (RailBadge::None, _) => String::new(),
+        (RailBadge::Dot, _) => unread_words(Unread::Dot),
+        (RailBadge::Count(running), SidebarTab::Agents) => {
+            counted(&tr("agents.panel.running"), running)
+        }
+        (RailBadge::Count(count), _) => unread_words(Unread::Count(count)),
+    };
+    joined([item.label.clone(), badge])
+}
+
 pub struct RailView {
     state: Entity<AppState>,
     activity: Entity<ActivityCenter>,
@@ -236,8 +249,9 @@ fn item_element(item: &RailItem, active: bool, names: bool) -> Stateful<Div> {
         .justify_center()
         .rounded(px(ITEM_RADIUS))
         .cursor_pointer()
-        .role(Role::Button)
-        .aria_label(item.label.clone())
+        // Windows reports the selection of a tab, not that of a button.
+        .role(Role::Tab)
+        .aria_label(spoken_label(item))
         .aria_selected(active)
         .hover(|button| button.bg(theme::row_hover()))
         .child(if active {
@@ -339,6 +353,8 @@ impl RailView {
         let rail = cx.weak_entity();
         let shown = shown.to_vec();
         let entry = item_element(item, active, !self.menu_open)
+            // Counted from 0: the platform adapters add 1.
+            .aria_position_in_set(index)
             .on_click(move |_, _, cx| {
                 sidebar.update(cx, |sidebar, cx| sidebar.open_tab(tab, cx));
             })
@@ -486,6 +502,8 @@ impl Render for RailView {
             .collect();
         v_flex()
             .id("rail")
+            .role(Role::TabList)
+            .aria_size_of_set(entries.len())
             .debug_selector(|| "shell/islands/rail".into())
             // The others make room while the entry is on its way.
             .on_drag_move(
@@ -510,7 +528,8 @@ mod tests {
     use app_base::ui_locale::apply_locale;
 
     use super::{
-        RailBadge, count_badge_for, moved, order_from, order_text, rail_items, tooltip_text,
+        RailBadge, count_badge_for, moved, order_from, order_text, rail_items, spoken_label,
+        tooltip_text,
     };
     use crate::i18n::tr;
     use crate::views::sidebar::SidebarTab;
@@ -624,6 +643,30 @@ mod tests {
         let quiet = rail_items(0, 0, false, true, true, true, None);
         assert!(quiet.iter().all(|item| item.badge == RailBadge::None));
         assert_eq!(count_badge_for(usize::MAX), RailBadge::Count(u32::MAX));
+    }
+
+    #[test]
+    fn an_entry_says_what_its_badge_shows() {
+        let _guard = crate::i18n::locale_test_lock();
+        apply_locale("en");
+        let labels = |items: Vec<super::RailItem>| -> Vec<String> {
+            items.iter().map(spoken_label).collect()
+        };
+        assert_eq!(
+            labels(rail_items(3, 120, true, true, true, true, Some(2))),
+            [
+                "Activity, Unread: 3",
+                "Chat, Unread: 120",
+                "Teams, Unread",
+                "Calendar",
+                "Calls",
+                "Agents, Running: 2",
+            ]
+        );
+        assert_eq!(
+            labels(rail_items(0, 0, true, false, false, false, Some(0))),
+            ["Activity", "Chat, Unread", "Agents"]
+        );
     }
 
     #[test]

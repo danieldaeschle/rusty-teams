@@ -157,6 +157,10 @@ impl PeopleIndex {
         hits.into_iter().take(limit).map(Hit::into_result).collect()
     }
 
+    pub fn members(&self) -> impl Iterator<Item = &Member> {
+        self.chats.values().flat_map(|chat| &chat.members)
+    }
+
     /// The latest 1:1 chat with this person, by conversation id.
     pub fn one_on_one_with(&self, user_id: &str) -> Option<&str> {
         self.one_on_ones

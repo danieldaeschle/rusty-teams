@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -34,7 +37,13 @@ pub(super) const EDGE_PADDING: f32 = 12.;
 const ACTION_RADIUS: f32 = 6.;
 const REMOVE_BUTTON: f32 = 24.;
 
-pub fn members_popover(app: &Entity<AppState>, chat_id: &str, trigger: Div) -> AnyElement {
+pub fn members_popover(
+    app: &Entity<AppState>,
+    chat_id: &str,
+    trigger: Div,
+    open: &Rc<Cell<bool>>,
+) -> AnyElement {
+    let is_open = open.clone();
     let app = app.clone();
     let chat_id = chat_id.to_owned();
     Popover::new("chat-members")
@@ -48,6 +57,8 @@ pub fn members_popover(app: &Entity<AppState>, chat_id: &str, trigger: Div) -> A
                 .tooltip(tr("members.view_and_add"))
                 .child(trigger),
         )
+        .open(open.get())
+        .on_open_change(move |open, _, _| is_open.set(*open))
         .content(move |_, _, cx| members_panel(&app, &chat_id, cx))
         .into_any_element()
 }

@@ -1190,6 +1190,7 @@ mod tests {
                 name: "shot.png".to_owned(),
                 image: Arc::new(Image::from_bytes(ImageFormat::Png, bytes)),
                 dimensions: None,
+                alt: None,
             })
         };
         Outgoing {

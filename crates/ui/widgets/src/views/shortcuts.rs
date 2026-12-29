@@ -11,10 +11,11 @@ use crate::keyboard_layout::{self, LayoutBinding};
 use super::custom_keys::custom_keys;
 
 use super::actions::{
-    COMPOSER_KEY_CONTEXT as COMPOSER_CONTEXT, EditLastMessage, EditLink, InsertTableLine, NewChat,
-    OpenSearch, OpenSwitcher, PastePlainText, RemoveTableLine, ReplyToHovered, ScheduleSend,
-    SetHeading1, SetHeading2, SetHeading3, SetParagraph, ToggleBold, ToggleCallMute, ToggleCode,
-    ToggleCodeBlock, ToggleFormatBar, ToggleItalic, ToggleQuote, ToggleStrike, ToggleSubscript,
+    AttachFile, COMPOSER_KEY_CONTEXT as COMPOSER_CONTEXT, EditLastMessage, EditLink,
+    InsertTableLine, NewChat, OpenSearch, OpenSwitcher, PastePlainText, RemoveTableLine,
+    ReplyToHovered, ScheduleSend, SetHeading1, SetHeading2, SetHeading3, SetParagraph, ToggleBold,
+    ToggleBulletedList, ToggleCallMute, ToggleCode, ToggleCodeBlock, ToggleFormatBar,
+    ToggleImportant, ToggleItalic, ToggleNumberedList, ToggleQuote, ToggleStrike, ToggleSubscript,
     ToggleSuperscript, ToggleUnderline,
 };
 
@@ -66,6 +67,7 @@ actions!(
         FilterNonMeetingChats,
         FilterMeetingChats,
         FilterMutedChats,
+        FilterChannels,
         ClearChatFilters,
         MarkAllRead,
         CollapseAllSections,
@@ -110,6 +112,9 @@ actions!(
         PanShareLeft,
         PanShareRight,
         ShowShortcuts,
+        ShowCommands,
+        OpenHelp,
+        ToggleDetails,
         OpenSettings,
         ZoomIn,
         ZoomOut,
@@ -128,6 +133,11 @@ actions!(
         CalendarNewEvent
     ]
 );
+
+/// A tab beside the name of the open chat or channel, counted from 0.
+#[derive(Action, Clone, PartialEq, Eq)]
+#[action(namespace = teams, no_json)]
+pub struct OpenHeaderTab(pub usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
@@ -198,7 +208,10 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(General, GlobalOverTextFields, "Go to search", "ctrl-e", Some("cmd-e"), OpenSearch),
     shortcut!(General, Global, "New chat", "ctrl-n", Some("cmd-n"), NewChat),
     shortcut!(General, OutsideTextFields, "Pop out selected chat", "ctrl-enter", Some("cmd-enter"), PopOutSelectedChat),
+    shortcut!(General, GlobalOverTextFields, "Open conversation in new window", "ctrl-o", Some("cmd-o"), PopOutSelectedChat),
+    shortcut!(General, GlobalOverTextFields, "Show commands", "ctrl-/", Some("cmd-/"), ShowCommands),
     shortcut!(General, GlobalOverTextFields, "Keyboard shortcuts", "ctrl-.", Some("cmd-."), ShowShortcuts),
+    shortcut!(General, GlobalOverTextFields, "Open Help", "f1", None, OpenHelp),
     shortcut!(General, GlobalOverTextFields, "Settings", "ctrl-,", Some("cmd-,"), OpenSettings),
     shortcut!(General, OutsideComposer, "Zoom in", "ctrl-=", Some("cmd-="), ZoomIn),
     shortcut!(General, GlobalOverTextFields, "Zoom out", "ctrl--", Some("cmd--"), ZoomOut),
@@ -223,6 +236,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, GlobalOverTextFields, "Go to next unread conversation", "ctrl-alt-down", None, NextUnreadConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Go to a specific chat or channel", "ctrl-g", Some("cmd-g"), OpenSwitcher),
     shortcut!(Navigation, Global, "Go to compose box", "ctrl-r", Some("cmd-r"), GoToComposeBox),
+    shortcut!(Navigation, OutsideMacTextFields, "Toggle details pane", "alt-p", None, ToggleDetails),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 1st tab on chat header", "alt-1", None, OpenHeaderTab(0)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 2nd tab on chat header", "alt-2", None, OpenHeaderTab(1)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 3rd tab on chat header", "alt-3", None, OpenHeaderTab(2)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 4th tab on chat header", "alt-4", None, OpenHeaderTab(3)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 5th tab on chat header", "alt-5", None, OpenHeaderTab(4)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 6th tab on chat header", "alt-6", None, OpenHeaderTab(5)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 7th tab on chat header", "alt-7", None, OpenHeaderTab(6)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 8th tab on chat header", "alt-8", None, OpenHeaderTab(7)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 9th tab on chat header", "alt-9", None, OpenHeaderTab(8)),
     shortcut!(Navigation, GlobalOverTextFields, "Open filter", "ctrl-shift-f", Some("cmd-shift-f"), OpenChatFilter),
     shortcut!(Navigation, OutsideTextFields, "Scroll messages up one page", "pageup", None, ScrollMessagesPageUp),
     shortcut!(Navigation, OutsideTextFields, "Scroll messages down one page", "pagedown", None, ScrollMessagesPageDown),
@@ -232,6 +255,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by chats only", "ctrl-alt-c", None, FilterNonMeetingChats),
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by meeting chats only", "ctrl-alt-b", None, FilterMeetingChats),
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by muted chats only", "ctrl-alt-q", None, FilterMutedChats),
+    shortcut!(Navigation, OutsideTextFields, "Show channels only", "ctrl-alt-a", None, FilterChannels),
     shortcut!(Navigation, OutsideTextFields, "Remove all filters in the chat list", "ctrl-alt-z", None, ClearChatFilters),
     shortcut!(Navigation, Global, MARK_ALL_READ_LABEL, "shift-escape", None, MarkAllRead),
     shortcut!(Navigation, OutsideMacTextFields, COLLAPSE_ALL_LABEL, "alt-q", None, CollapseAllSections),
@@ -264,10 +288,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Composer, Composer, "Insert link", "ctrl-k", Some("cmd-k"), EditLink),
     shortcut!(Composer, Composer, "Paste as plain text", "ctrl-shift-v", Some("cmd-shift-v"), PastePlainText),
     shortcut!(Composer, Composer, "Schedule send", "ctrl-shift-enter", None, ScheduleSend),
+    shortcut!(Composer, Composer, "Mark as important", "ctrl-shift-i", Some("cmd-shift-i"), ToggleImportant),
+    shortcut!(Composer, Composer, "Attach file", "alt-shift-o", None, AttachFile),
     shortcut!(Composer, Composer, "Insert column or row", "ctrl-alt-=", None, InsertTableLine),
     shortcut!(Composer, Composer, "Delete column, row, or table", "ctrl-alt--", None, RemoveTableLine),
     shortcut!(Composer, Composer, "Code block", "ctrl-shift-b", None, ToggleCodeBlock),
     shortcut!(Composer, Composer, "Quote", "ctrl-alt-4", None, ToggleQuote),
+    shortcut!(Composer, Composer, "Numbered list", "ctrl-shift-7", Some("cmd-shift-7"), ToggleNumberedList),
+    shortcut!(Composer, Composer, "Bulleted list", "ctrl-shift-8", Some("cmd-shift-8"), ToggleBulletedList),
     shortcut!(Composer, Composer, "Heading 1", "ctrl-alt-1", None, SetHeading1),
     shortcut!(Composer, Composer, "Heading 2", "ctrl-alt-2", None, SetHeading2),
     shortcut!(Composer, Composer, "Heading 3", "ctrl-alt-3", None, SetHeading3),

@@ -558,6 +558,10 @@ calls:
     music_mode: Modo música
     push_to_talk: "Micrófono activo: suelta %{keys} para silenciar"
     hand_raised: Mano levantada
+    hand_goes_down: "La mano se bajará en unos segundos"
+    you_spoke: "Hemos notado que ha hablado."
+    keep_hand: "Mantenerla levantada"
+    five_minutes_left: "Quedan 5 minutos en la reunión."
     hand_position: "Mano %{position}"
     reconnecting: Reconectando...
     microphone: Micrófono
@@ -913,6 +917,10 @@ sidebar:
   not_sent: No enviado
   see_more: "Ver más (%{count})"
   see_less: Ver menos
+  row_unread: "No leído"
+  row_muted: "Silenciado"
+  expanded: "Expandido"
+  collapsed: "Contraído"
   new_section: Nueva sección
   rename_section: Cambiar el nombre de la sección
   move_up: Subir
@@ -1081,6 +1089,11 @@ shared_tab:
   color_light_pink: "Rosa claro"
   folder_archive_stopping: "Deteniendo… esperando al sistema de archivos"
   folder_archive_download: "Descargar carpeta (ZIP)"
+  selected_archive_download: "Descargar como ZIP"
+  selected_archive_hint: "Crear un único archivo con las carpetas y archivos seleccionados."
+  selected_archive_unavailable: "Selecciona de 2 a 50 elementos directos, incluida una carpeta. Para una sola carpeta, usa su menú."
+  selected_archive_preparing: "Comprobando los elementos seleccionados…"
+  selected_archive_select_all_files: "Seleccionar todos los archivos"
   folder_archive_destination: "Elegir carpeta para el ZIP (%{count} archivos, %{size})"
   folder_archive_busy: "Ya se está descargando otra carpeta."
   folder_archive_unsupported: "Esta carpeta no se puede descargar aquí. Ábrala en SharePoint para descargarla."
@@ -1171,6 +1184,15 @@ channel_dialog:
   layout_unavailable: "No se pudo verificar el equipo, el tipo de canal estándar o los permisos de edición. Revisa el canal en Teams y vuelve a intentarlo."
   layout_shared: "El diseño cambiará para todos los miembros del canal."
   layout_failed: "Teams no pudo confirmar el cambio. Actualiza el canal."
+team_dialog:
+  name: "Nombre del equipo"
+  description: "Descripción"
+  archive_title: "¿Desea archivar el equipo %{team}?"
+  archive_text: "La actividad del equipo se detendrá, pero podrá quitar miembros y actualizar roles."
+  archive: "Archivar"
+  archive_check: "Hacer que el sitio de SharePoint sea de solo lectura para los miembros del equipo"
+  delete_title: "Eliminar el equipo \"%{team}\""
+  delete_check: "Soy consciente de que todo se eliminará"
 team_page:
   tags: "Etiquetas"
   create_tag: "Crear etiqueta"
@@ -1189,6 +1211,23 @@ team_page:
   tag_people: "%{count} personas"
   delete_tag_title: "¿Eliminar la etiqueta %{tag}?"
   delete_tag_text: "Nadie podrá volver a mencionarla con @. Las personas siguen en el equipo."
+  pending_requests: "Solicitudes pendientes"
+  no_requests: "No tiene ninguna solicitud de unión."
+  requests_failed: "Se produjo un error y no pudimos cargar las solicitudes de unión."
+  requested_by: "Solicitado por"
+  accept: "Aceptar"
+  deny: "Denegar"
+  accept_all: "Aceptar todas"
+  deny_all: "Denegar todas"
+  deny_all_title: "Denegar todas las solicitudes para unirse"
+  deny_all_text: "¿Está seguro de que desea denegar todas las solicitudes para unirse de %{team}?"
+  request_accepted: "Ha aceptado la solicitud."
+  request_denied: "Ha denegado la solicitud."
+  request_team_full: "Este equipo está lleno. Tendrá que quitar algunas personas antes de poder aprobar más solicitudes de unión."
+  request_not_allowed: "No se puede agregar el usuario debido a la configuración del administrador de TI"
+  request_member: "%{name} ya es miembro."
+  request_gone: "%{name} ya no tiene solicitudes pendientes."
+  request_failed: "Se produjo un error al actualizar el estado de las solicitudes de unión. Actualice para ver las actualizaciones más recientes."
 state:
   tags:
     name_taken: "El equipo ya tiene una etiqueta con este nombre."

@@ -398,7 +398,7 @@ pub(crate) fn leave_description(member_count: usize) -> String {
     }
 }
 
-fn confirm_remove_history(
+pub fn confirm_remove_history(
     state: &Entity<AppState>,
     chat_id: &str,
     window: &mut Window,

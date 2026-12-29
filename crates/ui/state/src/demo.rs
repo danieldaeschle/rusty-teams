@@ -17,15 +17,15 @@ use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
     BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, CallEvent, CallPhase, CallType,
     CardActionOutcome, ChatApp, Citation, FolderSort, Gif, Language, LanguageSettings, LinkPreview,
-    MentionCandidate, NOTES_CHAT_ID, PersonCandidate, PersonSource, PinnedMessage, SavedMessage,
-    SuggestedReply, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
-    TranslationStatus,
+    MentionCandidate, NOTES_CHAT_ID, POLICY_MARK_TYPE, PersonCandidate, PersonSource,
+    PinnedMessage, PolicyMark, PolicyRule, SavedMessage, SuggestedReply, TaskDialog,
+    TaskDialogKind, Translation, TranslationBehavior, TranslationStatus,
 };
 
 use crate::app_state::{AppState, Selection};
 use crate::card_actions::{CardAnswer, CardTask};
 use crate::data::{AvatarState, FolderInfo, FolderKind, Person, PresenceKind};
-use crate::message_actions::ForwardSource;
+use crate::message_actions::{ForwardSource, SharedRecap};
 use crate::{demo_clip, demo_gifs};
 
 static SEARCHABLE_GIFS: OnceLock<Vec<Gif>> = OnceLock::new();
@@ -1190,6 +1190,18 @@ pub fn activity_snapshot() -> ActivitySnapshot {
                 true,
             )
         },
+        item(
+            "demo-activity-9",
+            "dLP",
+            "notifySender",
+            RELEASE_CHAT,
+            "chat",
+            "",
+            ("", ""),
+            "The account number of the supplier",
+            at(1, 15, 20),
+            true,
+        ),
         // A Calendar app item for "Design review" in the demo calendar: clicking it opens the
         // event in the app calendar.
         ActivityItem {
@@ -1741,6 +1753,21 @@ pub fn forwarded_message(
     send_in_chat(chat, preview, &format!("{comment_html}{quotes}"), now)
 }
 
+pub fn shared_recap_message(
+    chat: &ChatRecord,
+    recap: &SharedRecap,
+    comment: &str,
+    now: DateTime<Utc>,
+) -> (ChatRecord, MessageRecord) {
+    let title = teams_core::escape_html(&recap.title);
+    let body = format!(
+        "<p>{}</p><p><a href=\"{}\">{title}</a></p>",
+        teams_core::escape_html(comment),
+        teams_core::escape_html(&recap.url),
+    );
+    send_in_chat(chat, &recap.title, &body, now)
+}
+
 /// A 38 line config with one very long line, to try a code block that scrolls both ways.
 fn tall_code() -> String {
     let mut lines = vec!["# release freeze settings".to_owned()];
@@ -2056,6 +2083,9 @@ fn bot_messages() -> Vec<MessageRecord> {
         &full_width_card(),
     ));
     messages.push(bot_answer());
+    if std::env::var_os("TEAMS_DEMO_POLICY_MARKS").is_some() {
+        messages.extend(marked_messages());
+    }
     messages
 }
 
@@ -2132,6 +2162,50 @@ fn connector_card() -> serde_json::Value {
             "targets": [{"os": "default", "uri": "https://example.com/ci/128"}]
         }]
     })
+}
+
+/// Messages that a rule of the organization blocked or warns about, for a look at them.
+fn marked_messages() -> Vec<MessageRecord> {
+    let all = [
+        (PolicyRule::Organization, true),
+        (PolicyRule::FileType, true),
+        (PolicyRule::HarmfulLink, false),
+        (PolicyRule::Phishing, false),
+    ];
+    let senders = [(PRIYA_ID, "Priya Nair"), (DEMO_USER_ID, DEMO_USER_NAME)];
+    let mut minute = 30;
+    let mut messages = Vec::new();
+    for sender in senders {
+        for (rule, blocked) in all {
+            let mark = PolicyMark {
+                rule,
+                blocked,
+                reported: false,
+            };
+            let attachments = serde_json::json!([{
+                "content_type": POLICY_MARK_TYPE,
+                "name": null,
+                "url": null,
+                "text": null,
+                "content": serde_json::to_string(&mark).unwrap(),
+            }]);
+            messages.push(with_attachments(
+                message(
+                    BOT_CHAT,
+                    &format!("marked-{minute}"),
+                    None,
+                    sender,
+                    at(0, 16, minute),
+                    "<p>Please look at the list before Friday.</p>",
+                    "[]",
+                    false,
+                ),
+                &attachments.to_string(),
+            ));
+            minute += 1;
+        }
+    }
+    messages
 }
 
 /// An answer with the label, the sensitivity and the sources that Teams shows for AI.
@@ -3020,6 +3094,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
         .map(|team_id| TeamLayoutRecord {
             copy_blocked: false,
             rights: store::TeamRights {
+                owner: *team_id == "demo-team-1",
                 edit_channel: *team_id == "demo-team-1",
                 add_channel: true,
                 add_private_channel: true,
@@ -3839,6 +3914,40 @@ pub fn tag_people(tag_id: &str) -> Vec<String> {
         .skip(skipped)
         .take(count)
         .collect()
+}
+
+pub fn join_candidates() -> Vec<teams_core::JoinCandidate> {
+    [
+        (
+            "Nora Feldmann",
+            "Data Analyst",
+            "Hamburg",
+            Some(DEMO_USER_NAME),
+        ),
+        ("Paul Winter", "Field Engineer", "Leipzig", None),
+        ("Lea Brandt", "UX Researcher", "Vienna", None),
+    ]
+    .into_iter()
+    .map(
+        |(name, job_title, location, sponsor)| teams_core::JoinCandidate {
+            user_mri: format!("8:orgid:demo-{name}"),
+            user_id: format!("demo-{name}"),
+            name: name.into(),
+            job_title: Some(job_title.into()),
+            location: Some(location.into()),
+            sponsors: sponsor.map(Into::into).into_iter().collect(),
+        },
+    )
+    .collect()
+}
+
+pub fn channel_description(channel_id: &str) -> String {
+    match channel_id {
+        "demo-channel-1-1" => {
+            "News for everyone who works on the product: releases, plans and dates.".to_owned()
+        }
+        _ => String::new(),
+    }
 }
 
 pub fn team_members() -> Vec<crate::manage_team::TeamMember> {

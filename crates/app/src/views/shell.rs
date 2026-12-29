@@ -167,12 +167,10 @@ fn open_link(url: &str, cx: &mut App) {
     }
     if let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() {
         let text = opening_link_text(url);
-        let browser = crate::external_browser::load(&handle.0.read(cx).store);
-        handle
-            .0
-            .clone()
-            .update(cx, |state, cx| state.raise_notice(text, None, cx));
-        crate::external_browser::open_url_for_browser(cx, &browser, url);
+        handle.0.clone().update(cx, |state, cx| {
+            state.raise_notice(text, None, cx);
+            state.open_checked_link(url, cx);
+        });
         return;
     }
     app_base::open_link::open_url(cx, url);
@@ -1964,18 +1962,14 @@ impl AppShell {
             |this, _, event: &ForwardDialogEvent, window, cx| {
                 this.forward_dialog = None;
                 this.restore_focus(window, cx);
-                if let ForwardDialogEvent::Sent { target, title } = event {
+                if let ForwardDialogEvent::Sent { target, notice } = event {
                     let target = target.clone();
                     let open = NoticeAction::new(&tr("common.open"), move |state, cx| {
                         state.show_conversation(target.clone(), cx)
                     });
                     this.state.update(cx, |state, cx| {
                         state.cancel_forward_selection(cx);
-                        state.raise_notice(
-                            tr_with("forward.sent_to", &[("title", title)]),
-                            Some(open),
-                            cx,
-                        )
+                        state.raise_notice(notice.clone(), Some(open), cx)
                     });
                 }
                 cx.notify();

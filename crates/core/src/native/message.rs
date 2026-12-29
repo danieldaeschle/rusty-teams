@@ -11,6 +11,7 @@ use regex::{Captures, Regex};
 use super::markup::{QuotedMessage, graph_body};
 use crate::bot_notes::BotNotes;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
+use crate::policy_mark::PolicyMark;
 use crate::teams_quote::SHARED_CONTACT;
 use chatsvc::graph_events::{event_detail, is_event, user_id};
 
@@ -99,6 +100,7 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
     );
     let notes = BotNotes::of_native(native);
     attachments.extend(notes.as_ref().map(BotNotes::attachment));
+    attachments.extend(PolicyMark::of_native(native).map(|mark| mark.attachment()));
     let mut html = if message_type == "RichText/Media_Card" {
         String::new()
     } else {

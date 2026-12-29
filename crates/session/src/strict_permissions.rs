@@ -287,7 +287,7 @@ fn project_permission(raw: &Value, drive: &str) -> Result<AccessPermission> {
 
 // Decode only fixed path/query names, reject malformed escaping before using
 // the untouched server continuation. Never follow a different collection.
-fn decode(raw: &str) -> Option<String> {
+pub(crate) fn decode(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -388,7 +388,7 @@ fn check(
     Ok(())
 }
 
-async fn get_json(
+pub(crate) async fn get_json(
     client: &reqwest::Client,
     session: &Session,
     key: (u64, u64),

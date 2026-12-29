@@ -15,6 +15,7 @@ use crate::call_event::CallEvent;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
 use crate::links::EMPTY_LINKS;
 use crate::markdown::plain_text_to_html;
+use crate::policy_mark::POLICY_MARK_TYPE;
 use crate::preview::OwnedPreview;
 use crate::roster_event::RosterEvent;
 use crate::stored::{AttachmentInfo, MentionInfo, QuoteInfo, ReactionInfo};
@@ -192,7 +193,7 @@ pub fn message_record(conversation_id: &str, message: &Message) -> Option<Messag
         .event_detail
         .as_ref()
         .and_then(|detail| RosterEvent::from_graph(detail, message.created_date_time))
-        .filter(|event| is_system && !event.member_ids.is_empty());
+        .filter(|event| is_system && event.has_a_line_in(conversation_id));
     if is_system && call_event.is_none() && roster_event.is_none() {
         return None;
     }
@@ -330,6 +331,7 @@ pub(crate) fn attachment_info(attachment: &Attachment) -> AttachmentInfo {
                             | FORWARDED_CONTENT_TYPE
                             | ANNOUNCEMENT_BANNER_TYPE
                             | BOT_NOTES_TYPE
+                            | POLICY_MARK_TYPE
                     )
                 )
         }),
@@ -806,6 +808,25 @@ mod tests {
         let event = crate::roster_event::roster_event(&record).unwrap();
         assert_eq!(event.member_ids, ["user-ann"]);
         assert!(crate::call_event(&record).is_none());
+    }
+
+    #[test]
+    fn a_change_without_members_has_a_line_in_a_chat_but_not_in_a_channel() {
+        let message: Message = serde_json::from_value(json!({
+            "id": "1",
+            "messageType": "systemEventMessage",
+            "createdDateTime": "2026-11-02T14:41:00Z",
+            "eventDetail": {
+                "@odata.type": "#microsoft.graph.chatRenamedEventMessageDetail",
+                "chatDisplayName": "Daily",
+                "initiator": {"user": {"id": "user-ann", "displayName": "Ann"}},
+            },
+        }))
+        .unwrap();
+        let record = message_record("19:a@thread.v2", &message).unwrap();
+        let event = crate::roster_event::roster_event(&record).unwrap();
+        assert_eq!(event.topic.as_deref(), Some("Daily"));
+        assert!(message_record("19:a@thread.tacv2", &message).is_none());
     }
 
     #[test]

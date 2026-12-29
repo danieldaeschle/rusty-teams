@@ -17,6 +17,8 @@ pub struct InlineImage {
     pub name: String,
     pub image: Arc<Image>,
     pub dimensions: Option<(u32, u32)>,
+    /// What the picture shows, for people who cannot see it.
+    pub alt: Option<String>,
 }
 
 /// One object in the text: uploaded bytes or a GIF or sticker the message links to.
@@ -132,10 +134,12 @@ impl Outgoing {
                 continue;
             }
             match objects.next() {
-                Some(OutgoingImage::Inline(_)) => {
+                Some(OutgoingImage::Inline(inline)) => {
                     uploaded += 1;
+                    let alt = inline.alt.as_deref().map(teams_core::escape_html);
+                    let alt = alt.map(|alt| format!("alt=\"{alt}\" ")).unwrap_or_default();
                     html.push_str(&format!(
-                        "<img src=\"../hostedContents/{uploaded}/$value\">"
+                        "<img {alt}src=\"../hostedContents/{uploaded}/$value\">"
                     ));
                 }
                 Some(OutgoingImage::Remote(remote)) => html.push_str(&remote.html()),

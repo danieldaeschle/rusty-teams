@@ -307,6 +307,13 @@ pub fn joined_teams() -> String {
     format!("{GRAPH}/v1.0/me/joinedTeams?$select=id,displayName")
 }
 
+pub fn team_visibility(team_id: &str) -> String {
+    format!(
+        "{GRAPH}/v1.0/teams/{}?$select=id,visibility",
+        segment(team_id)
+    )
+}
+
 pub fn team_tags(team_id: &str) -> String {
     // List teamworkTags supports $filter and $top, but not $select.
     format!("{GRAPH}/v1.0/teams/{}/tags", segment(team_id))

@@ -1,3 +1,4 @@
+mod activity_menu;
 pub mod activity_panel;
 pub mod create_channel_dialog;
 pub mod create_team_dialog;
@@ -10,6 +11,7 @@ mod section_icon;
 pub mod sidebar;
 pub mod status_menu;
 pub mod status_message_dialog;
+mod team_dialogs;
 pub mod window_zoom;
 
 pub(crate) use app_people::views::{

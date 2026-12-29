@@ -73,6 +73,7 @@ pub const BUBBLE_TAGS: [&str; 12] = [
     "message-bubble/11",
 ];
 pub const BOT_NOTES_TAG: &str = "message-bot-notes";
+pub const POLICY_LINE_TAG: &str = "message-policy-line";
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
 pub const SUBJECT_TAG: &str = "message-subject";
 /// Teams draws the title of a post in a bubble larger than its text.
@@ -510,6 +511,10 @@ fn bubble(
     let reminder = extras.reminder.as_ref();
     let mut content = v_flex().gap(px(6.));
     content = content.children(
+        row.policy_mark
+            .map(|mark| policy_line(&row.key, mark, row.own)),
+    );
+    content = content.children(
         row.bot_notes
             .as_ref()
             .and_then(|notes| bot_notes_line(&row.key, notes)),
@@ -760,6 +765,92 @@ pub(super) fn bot_notes_line(key: &str, notes: &teams_core::BotNotes) -> Option<
                 )
             })),
     )
+}
+
+/// Above the text, or in place of it: which rule stopped the message or warns about it.
+pub(super) fn policy_line(key: &str, mark: teams_core::PolicyMark, own: bool) -> Div {
+    let (text, link_text, link) = policy_texts(mark, own);
+    let symbol = if mark.blocked {
+        IconName::Ban
+    } else {
+        IconName::TriangleAlert
+    };
+    let color = if own || mark.rule != teams_core::PolicyRule::Organization {
+        theme::red_soft()
+    } else {
+        theme::text_muted()
+    };
+    h_flex()
+        .debug_selector(|| POLICY_LINE_TAG.into())
+        .items_start()
+        .gap(px(6.))
+        .text_size(theme::text_label())
+        .text_color(color)
+        .child(
+            div()
+                .flex_none()
+                .pt(px(3.))
+                .child(self::icon(symbol, 14., color)),
+        )
+        .child(
+            h_flex()
+                .min_w_0()
+                .flex_wrap()
+                .gap_x(px(6.))
+                .child(tr(text))
+                .children(link_text.map(|link_text| {
+                    div()
+                        .id(ElementId::Name(format!("{key}-policy").into()))
+                        .cursor_pointer()
+                        .text_color(theme::accent_text())
+                        .hover(|link| link.underline())
+                        .child(tr(link_text))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            app_ui_kit::render::hooks::open_link(link, cx);
+                        })
+                })),
+        )
+}
+
+/// The text, and the words and address of its link.
+fn policy_texts(
+    mark: teams_core::PolicyMark,
+    own: bool,
+) -> (&'static str, Option<&'static str>, &'static str) {
+    use teams_core::PolicyRule;
+    const LEARN_MORE: Option<&str> = Some("message_row.policy.learn_more");
+    const FILES_AND_LINKS: &str = "https://go.microsoft.com/fwlink/?linkid=2293545";
+    const DLP: &str = "https://go.microsoft.com/fwlink/?LinkId=2132837";
+    match mark.rule {
+        PolicyRule::HarmfulContent => (
+            "message_row.policy.harmful_content",
+            LEARN_MORE,
+            "https://aka.ms/AAinvpp",
+        ),
+        PolicyRule::FileType => ("message_row.policy.file_type", LEARN_MORE, FILES_AND_LINKS),
+        PolicyRule::HarmfulLink => (
+            "message_row.policy.harmful_link",
+            LEARN_MORE,
+            FILES_AND_LINKS,
+        ),
+        PolicyRule::Phishing => (
+            "message_row.policy.phishing",
+            Some("message_row.policy.phishing_help"),
+            "https://support.microsoft.com/en-us/teams/chat/phishing-content-detection-microsoft-teams",
+        ),
+        PolicyRule::Organization if !own => (
+            "message_row.policy.blocked",
+            Some("message_row.policy.what_is_this"),
+            DLP,
+        ),
+        PolicyRule::Organization => match (mark.blocked, mark.reported) {
+            (true, false) => ("message_row.policy.own_blocked", LEARN_MORE, DLP),
+            (true, true) => ("message_row.policy.own_blocked_reported", None, DLP),
+            (false, false) => ("message_row.policy.own_flagged", LEARN_MORE, DLP),
+            (false, true) => ("message_row.policy.own_flagged_reported", None, DLP),
+        },
+    }
 }
 
 /// Teams: bold "Important!" / "Urgent!" in capitals above the message text.
@@ -1522,6 +1613,7 @@ mod density_tests {
             receipt_label: None,
             forwarded: false,
             bot_notes: None,
+            policy_mark: None,
             translation: None,
             call: None,
         };

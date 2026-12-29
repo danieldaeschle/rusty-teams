@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 use super::calendar_date_picker::date_picker_button;
 use super::calendar_event_dialog::actions::{
-    SWATCH_SIZE, category_choices, confirm_delete, duplicate_copy,
+    SWATCH_SIZE, cancels_meeting, category_choices, confirm_delete, duplicate_copy,
 };
 use super::calendar_event_dialog::{event_tooltip, known_details, open_calendar_event};
 use super::calendar_filter::{self, CalendarFilter};
@@ -54,7 +54,7 @@ use crate::call::week_grid::{
 };
 use crate::event_change::can_move_series;
 use crate::event_change::{can_change_own_copy, toggled_category};
-use crate::i18n::{tr, tr_with};
+use crate::i18n::tr;
 use crate::people_calendars::PeopleCalendars;
 use crate::theme;
 use crate::views::widgets::icon;
@@ -2619,28 +2619,15 @@ fn forward_entry(
 }
 
 fn delete_item(state: &Entity<CalendarState>, event: &CalendarEvent) -> PopupMenuItem {
-    let (state, key) = (state.clone(), event.object_id.clone());
     let label = tr(if cancels_meeting(event) {
         "calendar.actions.cancel_meeting"
     } else {
         "common.delete"
     });
-    let subject = if event.subject.trim().is_empty() {
-        tr("calendar.peek.no_title")
-    } else {
-        event.subject.clone()
-    };
-    let title = tr_with("calendar.actions.delete_title", &[("title", &subject)]);
+    let (state, event) = (state.clone(), event.clone());
     PopupMenuItem::new(label)
         .icon(IconName::Trash)
-        .on_click(move |_, window, cx| {
-            confirm_delete(state.clone(), key.clone(), title.clone(), window, cx);
-        })
-}
-
-/// Teams deletes an appointment and cancels a meeting.
-fn cancels_meeting(event: &CalendarEvent) -> bool {
-    event.response == ResponseType::Organizer && !event.cancelled && event.is_meeting()
+        .on_click(move |_, window, cx| confirm_delete(state.clone(), &event, window, cx))
 }
 
 /// A menu item that changes the user's own copy of the event.
@@ -3284,7 +3271,7 @@ mod tests {
     use super::{
         CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG, CalendarFilter,
         CalendarView, FILTER_LABEL_WIDTH, FREE_STRIP, GUTTER_WIDTH, PANEL_DAY_WIDTH, SlotSelection,
-        all_day_dates, header_labels, menu_sections, shortened_form, source_label,
+        all_day_dates, confirm_delete, header_labels, menu_sections, shortened_form, source_label,
     };
     use crate::app_state::{AppState, Mode};
     use crate::call::week_grid::CalendarSpan;
@@ -3294,6 +3281,7 @@ mod tests {
     use chatsvc::{CalendarEvent, CalendarSource};
     use chrono::{Local, TimeZone as _};
     use gpui_kit::component::WindowExt as _;
+    use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
         AnyWindowHandle, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext,
         VisualTestContext, WindowOptions, point, px, size,
@@ -3521,6 +3509,32 @@ mod tests {
                 visual.update(|window, cx| window.has_active_dialog(cx)),
                 asks
             );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_meeting_of_a_series_can_be_cancelled_alone_or_with_the_series(cx: &mut TestAppContext) {
+        use super::super::calendar_event_dialog::actions::DELETE_SERIES_ID;
+        let (window, view) = open_calendar(cx);
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        calendar.update(cx, |state, cx| state.open_calendar(cx));
+        cx.run_until_parked();
+        let mut meeting = calendar.read_with(cx, |state, _| {
+            let mut events = state.calendar_week.events.iter();
+            events
+                .find(|event| event.subject == "Release review")
+                .cloned()
+                .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(window, cx);
+        for series in [false, true] {
+            meeting.series_master_id = series.then(|| "master".to_owned());
+            visual.update(|window, cx| confirm_delete(calendar.clone(), &meeting, window, cx));
+            visual.run_until_parked();
+            visual.update(|window, cx| window.render_frame(cx));
+            assert_eq!(visual.debug_bounds(DELETE_SERIES_ID).is_some(), series);
+            visual.update(|window, cx| window.close_all_dialogs(cx));
+            visual.run_until_parked();
         }
     }
 

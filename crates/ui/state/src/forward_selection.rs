@@ -120,7 +120,7 @@ pub fn block_reason(
         Delivery::Scheduled(_) => return Some(scheduled_reason()),
         Delivery::Delivered => {}
     }
-    if row.deleted || row.call.is_some() {
+    if row.deleted || row.call.is_some() || row.hides_content() {
         return Some(default_reason());
     }
     if !row.images.is_empty() && selected_image_count + row.images.len() > FORWARD_IMAGE_LIMIT {
@@ -318,6 +318,19 @@ mod tests {
         deleted.deleted = true;
         assert_eq!(
             block_reason(&deleted, &selection, 0),
+            Some(default_reason())
+        );
+        let mut blocked = row("e");
+        blocked.policy_mark = Some(teams_core::PolicyMark {
+            rule: teams_core::PolicyRule::Organization,
+            blocked: true,
+            reported: false,
+        });
+        blocked.own = true;
+        assert_eq!(block_reason(&blocked, &selection, 0), None);
+        blocked.own = false;
+        assert_eq!(
+            block_reason(&blocked, &selection, 0),
             Some(default_reason())
         );
     }
