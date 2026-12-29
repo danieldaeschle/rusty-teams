@@ -217,6 +217,7 @@ impl SidebarView {
             .role(Role::Button)
             .aria_label(pill.label())
             .aria_toggled(Toggled::from(selected))
+            .aria_disabled(disabled)
             .h(px(PILL_HEIGHT))
             .px(px(12.))
             .flex()

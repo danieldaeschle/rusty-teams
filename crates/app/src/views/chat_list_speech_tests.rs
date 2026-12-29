@@ -9,6 +9,7 @@ use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::{collect, mount};
 
 const CUSTOMERS: &str = "demo-folder-customers";
+const HIDDEN_TEAMS: &str = "Hidden teams";
 const HIDDEN_TEAM: &str = "Archive 2025";
 const HIDDEN_TEAM_CHANNEL: &str = "demo-channel-4-1";
 const MENTIONED_CHANNEL: &str = "demo-channel-4-2";
@@ -147,6 +148,63 @@ fn a_press_of_the_screen_reader_opens_a_chat_and_folds_a_section(cx: &mut TestAp
         press(&mut visual, "Customers", action);
         assert_eq!(folded(&visual), expected, "{action:?}");
     }
+}
+
+#[gpui_kit::test]
+fn a_second_request_before_the_next_frame_does_not_undo_the_first(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+    for (action, folded) in [
+        (AccessibleAction::Collapse, true),
+        (AccessibleAction::Expand, false),
+    ] {
+        visual.update(|window, cx| {
+            window.request_a11y_action_for_test("Customers", action, cx);
+            window.request_a11y_action_for_test("Customers", action, cx);
+        });
+        collect(&mut visual, None);
+        app.read_with(&visual, |state, _| {
+            assert_eq!(state.collapsed.contains(CUSTOMERS), folded, "{action:?}")
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn a_row_that_is_held_open_does_not_offer_to_close(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+    let closes = |visual: &mut VisualTestContext, label: &str| {
+        let row = node(visual, "TreeItem", label);
+        assert_eq!(row["expanded"], true, "{row}");
+        assert!(!offers(&row, "Expand"), "{row}");
+        offers(&row, "Collapse")
+    };
+    assert!(closes(&mut visual, "Platform"));
+
+    press(&mut visual, "Unread", AccessibleAction::Click);
+    assert!(!closes(&mut visual, "Platform"));
+    press(&mut visual, "Unread", AccessibleAction::Click);
+
+    press(&mut visual, HIDDEN_TEAMS, AccessibleAction::Expand);
+    assert!(closes(&mut visual, HIDDEN_TEAMS));
+    change(&mut visual, &app, |state, cx| {
+        state.select(Selection::Channel(HIDDEN_TEAM_CHANNEL.into()), cx)
+    });
+    assert!(!closes(&mut visual, HIDDEN_TEAMS));
+}
+
+#[gpui_kit::test]
+fn a_filter_that_does_not_fit_the_others_is_reported_as_disabled(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = combined_list(cx);
+    let meetings = node(&mut visual, "Button", "Meeting chats");
+    assert_eq!(meetings["disabled"], Value::Null);
+    assert!(offers(&meetings, "Click"), "{meetings}");
+
+    press(&mut visual, "Chats", AccessibleAction::Click);
+    let meetings = node(&mut visual, "Button", "Meeting chats");
+    assert_eq!(meetings["disabled"], true);
+    assert!(!offers(&meetings, "Click"), "{meetings}");
 }
 
 /// The button that shows on a chat row under the mouse.

@@ -1,5 +1,6 @@
 //! What a screen reader hears about the rows of the chat list and the app bar.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::*;
@@ -22,6 +23,37 @@ const LAST_LINE_LIMIT: usize = 120;
 /// Only the Windows accessibility adapter passes on whether an element is expanded.
 const EXPANDED_IS_REPORTED: bool = cfg!(target_os = "windows");
 
+/// Whether the rows below a row are shown.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Fold {
+    Open,
+    Closed,
+    /// A filter or the open channel shows them, so the row can't close.
+    HeldOpen,
+}
+
+impl Fold {
+    pub fn new(open: bool, held_open: bool) -> Self {
+        match (open, held_open) {
+            (_, true) => Self::HeldOpen,
+            (true, false) => Self::Open,
+            (false, false) => Self::Closed,
+        }
+    }
+
+    pub fn is_open(self) -> bool {
+        self != Self::Closed
+    }
+
+    fn change(self) -> Option<AccessibleAction> {
+        match self {
+            Self::Open => Some(AccessibleAction::Collapse),
+            Self::Closed => Some(AccessibleAction::Expand),
+            Self::HeldOpen => None,
+        }
+    }
+}
+
 pub(super) trait SpokenRow: StatefulInteractiveElement + Sized {
     fn tree_row(self, level: usize, label: String) -> Self {
         self.role(Role::TreeItem)
@@ -43,21 +75,24 @@ pub(super) trait SpokenRow: StatefulInteractiveElement + Sized {
     /// Like `on_press`, for a row that opens and closes the rows below it.
     fn on_toggle(
         self,
-        open: bool,
+        fold: Fold,
         act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         let act = Rc::new(act);
         let toggled = act.clone();
-        let change = if open {
-            AccessibleAction::Collapse
-        } else {
-            AccessibleAction::Expand
+        let row = self
+            .aria_expanded(fold.is_open())
+            .on_press(move |event, window, cx| act(event, window, cx));
+        let Some(change) = fold.change() else {
+            return row;
         };
-        self.aria_expanded(open)
-            .on_press(move |event, window, cx| act(event, window, cx))
-            .on_a11y_action(change, move |_, window, cx| {
+        // A second request before the next frame asks for the same state again.
+        let changed = Cell::new(false);
+        row.on_a11y_action(change, move |_, window, cx| {
+            if !changed.replace(true) {
                 toggled(&ClickEvent::default(), window, cx)
-            })
+            }
+        })
     }
 }
 
