@@ -5,7 +5,7 @@ use std::ops::Range;
 use app_base::format::date_label;
 use app_base::ui_locale::tr;
 use chrono::{DateTime, Datelike as _, Days, Duration, Local, NaiveDate, NaiveTime, TimeZone, Utc};
-use teams_core::substrate_search::MessageFilter;
+use teams_core::substrate_search::{FileFilter, FileKind, MessageFilter};
 
 const ORG_PREFIX: &str = "8:orgid:";
 const MINUTES_PER_DAY: i64 = 24 * 60;
@@ -73,6 +73,15 @@ impl DateRange {
         start_of(&Local, first)..start_of(&Local, last + Days::new(1))
     }
 
+    /// The same for the files Teams finds.
+    pub fn file_filter(self, today: NaiveDate) -> FileFilter {
+        let times = self.times(today);
+        FileFilter::Modified {
+            from: times.start,
+            before: times.end,
+        }
+    }
+
     /// The same for Teams.
     pub fn server_filter(self, today: NaiveDate) -> MessageFilter {
         let times = self.times(today);
@@ -80,6 +89,19 @@ impl DateRange {
             from: times.start,
             before: times.end,
         }
+    }
+}
+
+pub fn file_kind_name(kind: FileKind) -> String {
+    match kind {
+        FileKind::Word => "Word".to_owned(),
+        FileKind::Excel => "Excel".to_owned(),
+        FileKind::PowerPoint => "PowerPoint".to_owned(),
+        FileKind::Pdf => "PDF".to_owned(),
+        FileKind::OneNote => "OneNote".to_owned(),
+        FileKind::Images => tr("search_page.images"),
+        FileKind::Text => tr("search_page.text_file"),
+        FileKind::Loop => "Loop".to_owned(),
     }
 }
 

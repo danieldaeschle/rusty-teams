@@ -2934,7 +2934,10 @@ state:
   find:
     find_in_chat: Sohbette bul
     find_in_channel: Kanalda bul
-    empty_hint: "Bu sohbette paylaşılan iletileri ve bağlantıları bul."
+    empty_hint: "Bu sohbette paylaşılan iletileri, dosyaları ve URL’leri bulun."
+    empty_hint_channel: "Bu kanalda paylaşılan iletileri, dosyaları ve URL’leri bulun."
+    empty_hint_post: "Bu gönderide paylaşılan iletileri, dosyaları ve URL’leri bulun."
+    empty_hint_thread: "Bu yazışmada paylaşılan iletileri, dosyaları ve URL’leri bulun."
     no_results_chat: "Bu sohbette sonuç bulamadık"
     no_results_channel: "Bu kanalda sonuç bulamadık"
     find_in_post: "Bu gönderide bulun"

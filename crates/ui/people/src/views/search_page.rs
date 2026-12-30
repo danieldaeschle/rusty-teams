@@ -38,7 +38,7 @@ use crate::theme;
 use app_ui_kit::channel_tabs::tab_label;
 use app_ui_kit::date_filter::DateFilter;
 use app_ui_kit::scroll_edge::with_top_edge;
-use app_ui_kit::search_filters::{DateRange, Sender, bare_user_id};
+use app_ui_kit::search_filters::{DateRange, Sender, bare_user_id, file_kind_name};
 use state::search_page::{SearchPage, SearchTab};
 
 pub const SEARCH_PAGE_TAG: &str = "shell/islands/main/search-page";
@@ -102,19 +102,6 @@ fn scope_of(tab: SearchTab) -> QueryScope {
         SearchTab::GroupChats => QueryScope::Chats,
         SearchTab::Meetings => QueryScope::Meetings,
         SearchTab::Images => QueryScope::Images,
-    }
-}
-
-fn file_kind_name(kind: FileKind) -> String {
-    match kind {
-        FileKind::Word => "Word".to_owned(),
-        FileKind::Excel => "Excel".to_owned(),
-        FileKind::PowerPoint => "PowerPoint".to_owned(),
-        FileKind::Pdf => "PDF".to_owned(),
-        FileKind::OneNote => "OneNote".to_owned(),
-        FileKind::Images => tr("search_page.images"),
-        FileKind::Text => tr("search_page.text_file"),
-        FileKind::Loop => "Loop".to_owned(),
     }
 }
 

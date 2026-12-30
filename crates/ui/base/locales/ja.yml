@@ -2574,7 +2574,10 @@ state:
   find:
     find_in_chat: "チャット内を検索"
     find_in_channel: "チャネル内を検索"
-    empty_hint: "このチャットで共有されたメッセージとリンクを検索します。"
+    empty_hint: "このチャットで共有されているメッセージ、ファイル、URL を検索します。"
+    empty_hint_channel: "このチャネルで共有されているメッセージ、ファイル、URL を検索します。"
+    empty_hint_post: "この投稿で共有されているメッセージ、ファイル、URL を検索します。"
+    empty_hint_thread: "このスレッドで共有されているメッセージ、ファイル、URL を検索します。"
     no_results_chat: "このチャットでは結果が見つかりませんでした"
     no_results_channel: "このチャネルでは結果が見つかりませんでした"
     find_in_post: "この投稿内で検索"

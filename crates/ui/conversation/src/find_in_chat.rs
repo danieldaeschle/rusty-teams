@@ -17,9 +17,6 @@ pub fn find_in_chat() -> String {
 pub fn find_in_channel() -> String {
     app_base::ui_locale::tr("state.find.find_in_channel")
 }
-pub fn empty_hint() -> String {
-    app_base::ui_locale::tr("state.find.empty_hint")
-}
 pub fn no_results_chat() -> String {
     app_base::ui_locale::tr("state.find.no_results_chat")
 }

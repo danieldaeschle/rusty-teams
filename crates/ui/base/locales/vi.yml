@@ -2934,7 +2934,10 @@ state:
   find:
     find_in_chat: "Tìm trong cuộc trò chuyện"
     find_in_channel: "Tìm trong kênh"
-    empty_hint: "Tìm tin nhắn và liên kết được chia sẻ trong cuộc trò chuyện này."
+    empty_hint: "Tìm tin nhắn, tệp và URL được chia sẻ trong Cuộc trò chuyện này."
+    empty_hint_channel: "Tìm tin nhắn, tệp và URL được chia sẻ trong Kênh này."
+    empty_hint_post: "Tìm tin nhắn, tệp và URL được chia sẻ trong Bài đăng này."
+    empty_hint_thread: "Tìm các tin nhắn, tệp và URL được chia sẻ trong chủ đề này."
     no_results_chat: "Chúng tôi không thể tìm thấy bất kỳ kết quả nào trong cuộc trò chuyện này"
     no_results_channel: "Chúng tôi không thể tìm thấy bất kỳ kết quả nào trong kênh này"
     find_in_post: "Tìm trong bài viết này"
