@@ -1219,6 +1219,13 @@ calls:
     recording_access: "レコーディングまたはトランスクリプトにアクセスできるユーザー"
     saving: "保存しています..."
     title: "会議のオプション"
+  interpretation:
+    title: "言語通訳"
+    available: "利用可能なライブ通訳"
+    choose_detail: "会議を聞く言語を選択してください。"
+    choose: "通訳言語の選択"
+    listen_in: "会議を聞く言語"
+    original: "オリジナル音声"
   organizer:
     admit_all: "全員の参加を許可"
     allow_camera: "カメラを許可"

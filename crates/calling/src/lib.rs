@@ -60,6 +60,7 @@ pub use loopback_windows::start_process_capture;
 pub use mic_windows::probe_effects;
 pub mod gain_stage;
 mod incoming_noise;
+pub mod interpretation;
 pub mod meeting;
 pub mod meeting_options;
 pub mod meeting_timer;
@@ -138,6 +139,7 @@ pub use error::{Error, Result};
 pub use health::{CallHealth, HealthSample, Limitation, NetworkLevel, TransportDetails};
 pub use hold::HoldState;
 pub use incoming_noise::set_incoming_noise_suppression;
+pub use interpretation::{Interpretation, LanguageGroup};
 pub use level::SpeakingDetector;
 pub use meeting_options::{LabelChoice, LabelPick, MeetingOptions, OptionPicks, OptionWrite};
 pub use meeting_timer::{
