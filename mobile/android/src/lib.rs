@@ -101,6 +101,12 @@ impl AssetSource for EmbeddedAssets {
             "icons/back.svg" => Some(include_bytes!(
                 "../../../crates/app/assets/symbols/arrow_back.svg"
             )),
+            "icons/call.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/call.svg"
+            )),
+            "icons/videocam.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/videocam.svg"
+            )),
             "icons/logo.png" => Some(include_bytes!(
                 "../../../crates/app/assets/icon/teams-fast-256.png"
             )),
@@ -117,6 +123,8 @@ impl AssetSource for EmbeddedAssets {
             "icons/activity_fill.svg".into(),
             "icons/settings.svg".into(),
             "icons/back.svg".into(),
+            "icons/call.svg".into(),
+            "icons/videocam.svg".into(),
             "icons/logo.png".into(),
         ])
     }
@@ -172,6 +180,7 @@ struct MobileShell {
     activities: Vec<DemoActivity>,
     draft: String,
     keyboard_open: bool,
+    call_notice: Option<&'static str>,
     core_status: &'static str,
 }
 
@@ -187,6 +196,7 @@ impl MobileShell {
             open_chat: None,
             draft: String::new(),
             keyboard_open: false,
+            call_notice: None,
             core_status: "session · chatsvc · store · teams-core linked",
             chats: vec![
                 DemoChat {
@@ -277,12 +287,23 @@ impl MobileShell {
             chat.unread = false;
         }
         self.open_chat = Some(index);
+        self.call_notice = None;
         cx.notify();
     }
 
     fn close_chat(&mut self, cx: &mut Context<Self>) {
         self.open_chat = None;
+        self.call_notice = None;
         self.close_keyboard();
+        cx.notify();
+    }
+
+    fn show_call_notice(&mut self, video: bool, cx: &mut Context<Self>) {
+        self.call_notice = Some(if video {
+            "Video calling isn't wired on Android yet"
+        } else {
+            "Audio calling isn't wired on Android yet"
+        });
         cx.notify();
     }
 
@@ -391,6 +412,7 @@ impl Render for MobileShell {
             if BACK_REQUESTED.swap(false, Ordering::SeqCst) {
                 if self.open_chat.is_some() {
                     self.open_chat = None;
+                    self.call_notice = None;
                     self.close_keyboard();
                 } else if self.active_tab != MobileTab::Chats {
                     self.active_tab = MobileTab::Chats;
@@ -487,7 +509,53 @@ impl Render for MobileShell {
                             .text_color(rgb(0xF58A4B))
                             .child("Rusty Teams Mobile · Demo"),
                     ),
-            );
+            )
+            .when(self.open_chat.is_some(), |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .id("video-call-button")
+                                .size(px(36.))
+                                .rounded(px(18.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.show_call_notice(true, cx);
+                                }))
+                                .child(
+                                    svg()
+                                        .path("icons/videocam.svg")
+                                        .size(px(21.))
+                                        .text_color(rgb(0xF2F2F5)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("audio-call-button")
+                                .size(px(36.))
+                                .rounded(px(18.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.show_call_notice(false, cx);
+                                }))
+                                .child(
+                                    svg()
+                                        .path("icons/call.svg")
+                                        .size(px(20.))
+                                        .text_color(rgb(0xF2F2F5)),
+                                ),
+                        ),
+                )
+            });
 
         let body = if let Some(chat_index) = self.open_chat {
             let messages = self.chats[chat_index].messages.clone();
@@ -513,6 +581,26 @@ impl Render for MobileShell {
                 .flex()
                 .flex_col()
                 .justify_between()
+                .when_some(self.call_notice, |col, notice| {
+                    col.child(
+                        div()
+                            .id("call-notice")
+                            .w_full()
+                            .px(px(horizontal_pad))
+                            .py(px(8.))
+                            .bg(rgb(0x3A261A))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.call_notice = None;
+                                cx.notify();
+                            }))
+                            .child(div().text_size(px(12.)).text_color(rgb(0xF5C29B)).child(notice))
+                            .child(div().text_size(px(11.)).text_color(rgb(0xB4B4BE)).child("Dismiss")),
+                    )
+                })
                 .child(
                     div()
                         .flex_1()
