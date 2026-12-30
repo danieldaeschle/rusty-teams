@@ -11,6 +11,8 @@ use session::{
 struct MailboxTab {
     list: (u16, Value),
     calendar_view: Option<(u16, Value)>,
+    /// The mailbox settings Teams web reads first; none answers 200.
+    settings: Option<(u16, Value)>,
     checks: Arc<Mutex<Vec<String>>>,
 }
 
@@ -24,6 +26,8 @@ impl MailboxTab {
             self.list.clone()
         } else if url.contains("action=GetUserConfiguration&") {
             (self.list.0, json!({}))
+        } else if url.ends_with("/beta/users/mailboxSettings") {
+            self.settings.clone().unwrap_or((200, json!({})))
         } else {
             self.checks.lock().unwrap().push(url.to_owned());
             let Some(answer) = self.calendar_view.clone() else {
@@ -97,6 +101,23 @@ async fn an_on_premises_mailbox_has_no_peoples_calendars_and_no_error() {
     let people = people.unwrap();
     assert!(people.on_premises);
     assert!(people.groups.is_empty() && people.people.is_empty());
+}
+
+#[tokio::test]
+async fn a_mailbox_without_settings_has_no_peoples_calendars_and_no_error() {
+    // The calendar view of such a mailbox answers 500, not the 401 refusal.
+    let mailbox = MailboxTab {
+        list: (500, Value::Null),
+        settings: Some((204, Value::Null)),
+        calendar_view: Some((500, json!({"errorCode": "HttpRequestFailed"}))),
+        ..MailboxTab::default()
+    };
+
+    let people = read(&mailbox).await.unwrap();
+
+    assert!(people.on_premises);
+    assert!(people.groups.is_empty() && people.people.is_empty());
+    assert_eq!(*mailbox.checks.lock().unwrap(), Vec::<String>::new());
 }
 
 #[tokio::test(start_paused = true)]
