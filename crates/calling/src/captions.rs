@@ -31,7 +31,10 @@ pub struct CaptionEntry {
     pub id_source: CaptionIdSource,
     pub user_id: String,
     pub display_name: String,
+    /// The words as Teams filtered them, with asterisks in place of the profane ones.
     pub text: String,
+    /// The words as they were said, when they differ from `text`.
+    pub raw_text: Option<String>,
     /// Missing finality does not establish that this is a partial result.
     pub is_final: Option<bool>,
 }
@@ -68,6 +71,11 @@ fn entry_from(item: &Value) -> Option<CaptionEntry> {
     if text.is_empty() {
         return None;
     }
+    let raw_text = item["rawText"]
+        .as_str()
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty() && *raw != text)
+        .map(str::to_owned);
     let user_id = item["userId"].as_str().unwrap_or_default().to_owned();
     let identifier = |value: &Value| match value {
         Value::String(id) if !id.trim().is_empty() => Some(id.clone()),
@@ -87,6 +95,7 @@ fn entry_from(item: &Value) -> Option<CaptionEntry> {
         user_id,
         display_name: item["displayName"].as_str().unwrap_or_default().to_owned(),
         text: text.to_owned(),
+        raw_text,
         is_final: item["isFinal"].as_bool(),
     })
 }
@@ -500,12 +509,25 @@ mod tests {
                 user_id: "8:orgid:ana".into(),
                 display_name: "Ana".into(),
                 text: "Hello there".into(),
+                raw_text: None,
                 is_final: Some(false)
             }
         );
         assert_eq!(entries[1].id, "u3");
         assert_eq!(entries[1].is_final, Some(true));
         assert_eq!(entries[1].display_name, "");
+    }
+
+    #[test]
+    fn the_unfiltered_words_are_kept_only_when_they_differ() {
+        let message = json!({"recognitionResults": [
+            {"id": "a", "text": "That is **** good", "rawText": "That is darn good"},
+            {"id": "b", "text": "Hello", "rawText": " Hello "},
+        ]});
+        let entries = parse_caption_message(message.to_string().as_bytes());
+        assert_eq!(entries[0].text, "That is **** good");
+        assert_eq!(entries[0].raw_text.as_deref(), Some("That is darn good"));
+        assert_eq!(entries[1].raw_text, None);
     }
 
     #[test]

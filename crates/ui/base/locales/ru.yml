@@ -1519,6 +1519,8 @@ calls:
   record:
     background_color: "Цвет фона"
     captions_settings: "Параметры субтитров"
+    filter_profanity: "Фильтровать ненормативную лексику"
+    height: "Высота"
     label: "Запись и транскрибирование"
     position: "Положение"
     show_transcript: "Показать расшифровку"

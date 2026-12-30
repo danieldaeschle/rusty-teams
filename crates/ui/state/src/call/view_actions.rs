@@ -5,7 +5,7 @@ use gpui_kit::*;
 
 use super::actions::CallChatTarget;
 use super::bubbles::{BUBBLE_SHOWN, ChatBubble, push_bubble};
-use super::caption_style::{CaptionColor, CaptionPosition, CaptionSize};
+use super::caption_style::{CaptionColor, CaptionHeight, CaptionPosition, CaptionSize};
 use super::fullscreen::{FullscreenState, HINT_SHOWN};
 use super::side_panel::SIDE_PANEL_WIDTH;
 use super::view_settings::{CallLayout, ViewSettings};
@@ -99,6 +99,10 @@ impl AppState {
 
     pub fn set_call_caption_position(&mut self, position: CaptionPosition, cx: &mut Context<Self>) {
         self.change_call_view(|view| view.caption_position = position, cx);
+    }
+
+    pub fn set_call_caption_height(&mut self, height: CaptionHeight, cx: &mut Context<Self>) {
+        self.change_call_view(|view| view.caption_height = height, cx);
     }
 
     pub fn set_call_caption_text_color(&mut self, color: CaptionColor, cx: &mut Context<Self>) {

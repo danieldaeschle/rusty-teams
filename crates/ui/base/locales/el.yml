@@ -1519,6 +1519,8 @@ calls:
   record:
     background_color: "Χρώμα φόντου"
     captions_settings: "Ρυθμίσεις υποτίτλων"
+    filter_profanity: "Φιλτράρισμα βέβηλων λέξεων"
+    height: "Ύψος"
     label: "Εγγραφή και απομαγνητοφώνηση"
     position: "Θέση"
     show_transcript: "Εμφάνιση απομαγνητοφώνησης"

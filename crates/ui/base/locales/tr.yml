@@ -1519,6 +1519,8 @@ calls:
   record:
     background_color: "Arka plan rengi"
     captions_settings: Altyazı ayarları
+    filter_profanity: "Küfür içeren sözcükleri filtrele"
+    height: "Yükseklik"
     label: "Kaydet ve döküm oluştur"
     position: Konum
     show_transcript: Dökümü göster

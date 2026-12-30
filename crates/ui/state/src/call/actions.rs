@@ -3227,9 +3227,12 @@ fn call_tick_snapshot(call: &ActiveCall, now: Instant, now_ms: i64) -> CallTickS
     let has_recent_reactions = call.model.reactions.iter().any(|chip| {
         now.saturating_duration_since(chip.since) <= super::model::REACTION_SHOWN + TIMER_REFRESH
     });
-    let has_recent_captions = call.model.caption_lines.iter().any(|line| {
-        now.saturating_duration_since(line.at) <= super::model::CAPTION_SHOWN + TIMER_REFRESH
-    });
+    let caption_shown = call.model.view.caption_height.shown();
+    let has_recent_captions = call
+        .model
+        .caption_lines
+        .iter()
+        .any(|line| now.saturating_duration_since(line.at) <= caption_shown + TIMER_REFRESH);
     let has_recent_bubbles = call.bubbles.iter().any(|bubble| {
         now.saturating_duration_since(bubble.at) <= super::bubbles::BUBBLE_SHOWN + TIMER_REFRESH
     });

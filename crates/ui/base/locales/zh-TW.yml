@@ -1519,6 +1519,8 @@ calls:
   record:
     background_color: "背景色彩"
     captions_settings: "字幕設定"
+    filter_profanity: "篩選不文明字詞"
+    height: "高度"
     label: "錄製及轉錄"
     position: "位置"
     show_transcript: "顯示逐字稿"

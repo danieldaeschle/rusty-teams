@@ -1519,6 +1519,8 @@ calls:
   record:
     background_color: "لون الخلفية"
     captions_settings: "إعدادات التسميات التوضيحية"
+    filter_profanity: "تصفية الكلمات البذيئة"
+    height: "الارتفاع"
     label: "تسجيل ونسخ إلى نص"
     position: "الموضع"
     show_transcript: "إظهار النص"

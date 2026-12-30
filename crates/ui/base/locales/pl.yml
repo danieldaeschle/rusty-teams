@@ -1519,6 +1519,8 @@ calls:
   record:
     background_color: "Kolor tła"
     captions_settings: "Ustawienia napisów"
+    filter_profanity: "Filtruj wulgarne wyrazy"
+    height: "Wysokość"
     label: "Nagrywaj i transkrybuj"
     position: "Położenie"
     show_transcript: "Pokaż transkrypcję"

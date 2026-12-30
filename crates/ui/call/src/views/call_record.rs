@@ -14,8 +14,8 @@ use super::spoken_language::{language_section, language_select, on_language};
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{
-    CallModel, CaptionAttribution, CaptionColor, CaptionPosition, CaptionSize, RecordBlock,
-    RecordFeature, record_actions,
+    CallModel, CaptionAttribution, CaptionColor, CaptionHeight, CaptionPosition, CaptionSize,
+    RecordBlock, RecordFeature, record_actions,
 };
 use crate::i18n::tr;
 use crate::theme;
@@ -228,6 +228,56 @@ fn attribution_state(text: String) -> Stateful<Div> {
         .text_color(theme::text_muted())
 }
 
+fn switch_row(
+    id: &'static str,
+    title: String,
+    detail: Option<String>,
+    on: bool,
+    interactive: bool,
+    toggle: impl Fn(&mut App) + 'static,
+) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .role(Role::Switch)
+        .aria_label(title.clone())
+        .when_some(detail.clone(), |row, detail| row.aria_description(detail))
+        .aria_toggled(Toggled::from(on))
+        .aria_disabled(!interactive)
+        .w_full()
+        .px(px(12.))
+        .py(px(10.))
+        .gap(px(12.))
+        .items_center()
+        .rounded(px(8.))
+        .bg(theme::surface_raised())
+        .when(interactive, |row| {
+            row.cursor_pointer()
+                .hover(|row| row.bg(theme::row_hover()))
+                .on_press(move |_, _, cx| toggle(cx))
+        })
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(theme::text_label())
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::text())
+                        .child(title),
+                )
+                .children(detail.map(|detail| {
+                    div()
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_muted())
+                        .child(detail)
+                })),
+        )
+        .child(switch(on).when(!interactive, |toggle| toggle.opacity(0.5)))
+}
+
 fn attribution_section(
     app: &Entity<AppState>,
     attribution: CaptionAttribution,
@@ -242,51 +292,20 @@ fn attribution_section(
         } => {
             let detail = tr("settings.calls.identify_me_in_captions_detail");
             let interactive = !saving && !read_only;
-            let row = h_flex()
-                .id("captions-settings-attribution")
-                .role(Role::Switch)
-                .aria_label(title.clone())
-                .aria_description(detail.clone())
-                .aria_toggled(Toggled::from(identify_me))
-                .aria_disabled(!interactive)
-                .w_full()
-                .px(px(12.))
-                .py(px(10.))
-                .gap(px(12.))
-                .items_center()
-                .rounded(px(8.))
-                .bg(theme::surface_raised())
-                .when(interactive, |row| {
-                    let app = app.clone();
-                    row.cursor_pointer()
-                        .hover(|row| row.bg(theme::row_hover()))
-                        .on_press(move |_, _, cx| {
-                            app.update(cx, |state, cx| {
-                                state.set_caption_attribution(!identify_me, cx)
-                            })
-                        })
-                })
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_size(theme::text_label())
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme::text())
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .text_size(theme::text_small())
-                                .text_color(theme::text_muted())
-                                .child(detail),
-                        ),
-                )
-                .child(switch(identify_me).when(!interactive, |toggle| toggle.opacity(0.5)));
-            row.into_any_element()
+            let app = app.clone();
+            switch_row(
+                "captions-settings-attribution",
+                title,
+                Some(detail),
+                identify_me,
+                interactive,
+                move |cx| {
+                    app.update(cx, |state, cx| {
+                        state.set_caption_attribution(!identify_me, cx)
+                    })
+                },
+            )
+            .into_any_element()
         }
         CaptionAttribution::Loading => v_flex()
             .w_full()
@@ -390,6 +409,21 @@ pub fn open_captions_settings(app: &Entity<AppState>, window: &mut Window, cx: &
                 )
             })
             .collect();
+        let height = state.call_view.caption_height;
+        let filter_profanity = state.filters_profanity();
+        let filter_app = app.clone();
+        let heights = CaptionHeight::ALL
+            .into_iter()
+            .map(|choice| {
+                let app = app.clone();
+                choice_chip(
+                    format!("captions-height-{}", choice.meta()),
+                    choice.label(),
+                    height == choice,
+                    move |cx| app.update(cx, |state, cx| state.set_call_caption_height(choice, cx)),
+                )
+            })
+            .collect();
         let positions = CaptionPosition::ALL
             .iter()
             .map(|choice| {
@@ -426,9 +460,22 @@ pub fn open_captions_settings(app: &Entity<AppState>, window: &mut Window, cx: &
                     .gap(px(SECTION_GAP))
                     .child(language_section(&languages))
                     .child(section(tr("calls.record.size"), sizes))
+                    .child(section(tr("calls.record.height"), heights))
                     .child(section(tr("calls.record.position"), positions))
                     .child(section(tr("composer.format.font_color"), text_colors))
                     .child(section(tr("calls.record.background_color"), backgrounds))
+                    .child(switch_row(
+                        "captions-settings-filter-profanity",
+                        tr("calls.record.filter_profanity"),
+                        None,
+                        filter_profanity,
+                        !read_only,
+                        move |cx| {
+                            filter_app.update(cx, |state, cx| {
+                                state.save_profanity_filter(!filter_profanity, cx)
+                            })
+                        },
+                    ))
                     .when(show_attribution, |column| {
                         column.child(attribution_section(&app, attribution, read_only, connected))
                     }),

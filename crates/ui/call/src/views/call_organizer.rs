@@ -25,7 +25,7 @@ use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::interpretation::open_interpretation_dialog;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
-use crate::call::{CAPTION_SHOWN, CallModel, CaptionPosition, Focus, contain_size};
+use crate::call::{CallModel, CaptionPosition, Focus, contain_size};
 use crate::data::Directory;
 use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
@@ -846,12 +846,16 @@ fn camera_menu(
     )
 }
 
-pub fn captions_overlay(model: &CallModel, now: Instant) -> Option<AnyElement> {
+pub fn captions_overlay(
+    model: &CallModel,
+    filter_profanity: bool,
+    now: Instant,
+) -> Option<AnyElement> {
     let lines = model.visible_captions(now);
     if lines.is_empty() {
         return None;
     }
-    let shown = CAPTION_SHOWN.as_secs_f32();
+    let height = model.view.caption_height;
     let colors = model.view.caption_colors;
     let (text, background) = (colors.text(), colors.background());
     Some(
@@ -860,17 +864,24 @@ pub fn captions_overlay(model: &CallModel, now: Instant) -> Option<AnyElement> {
             .absolute()
             .left_0()
             .right_0()
-            .map(|overlay| match model.view.caption_position {
-                CaptionPosition::Bottom => overlay.bottom(px(CAPTION_BOTTOM)),
-                CaptionPosition::Top => overlay.top(px(CAPTION_TOP)),
-            })
+            .top(px(CAPTION_TOP))
+            .bottom(px(CAPTION_BOTTOM))
             .flex()
+            .map(|overlay| match model.view.caption_position {
+                CaptionPosition::Bottom => overlay.items_end(),
+                CaptionPosition::Top => overlay.items_start(),
+            })
             .justify_center()
             .px(px(24.))
             .child(
                 v_flex()
                     .w(px(CAPTION_WIDTH))
                     .max_w_full()
+                    // On a small stage the oldest lines are cut off, not the newest.
+                    .max_h_full()
+                    .overflow_hidden()
+                    .justify_end()
+                    .debug_selector(|| "call-captions-box".into())
                     .gap(px(4.))
                     .px(px(16.))
                     .py(px(8.))
@@ -880,10 +891,14 @@ pub fn captions_overlay(model: &CallModel, now: Instant) -> Option<AnyElement> {
                     .text_size(px(model.view.caption_size.text_size()))
                     .children(lines.into_iter().map(|line| {
                         let age = now.saturating_duration_since(line.at).as_secs_f32();
+                        let shown = line.shown(height).as_secs_f32();
                         let fade = ((shown - age) / CAPTION_FADE_SECONDS).clamp(0., 1.);
+                        let words = line.words(filter_profanity).to_owned();
                         h_flex()
                             .id(("caption", line.row))
-                            .text_reading(joined([line.speaker.clone(), line.text.clone()]))
+                            .debug_selector(|| format!("call-caption-{}", line.row))
+                            .flex_none()
+                            .text_reading(joined([line.speaker.clone(), words.clone()]))
                             .opacity(fade)
                             .gap(px(8.))
                             .items_start()
@@ -893,7 +908,7 @@ pub fn captions_overlay(model: &CallModel, now: Instant) -> Option<AnyElement> {
                                     .font_weight(FontWeight::BOLD)
                                     .child(format!("{}:", line.speaker)),
                             )
-                            .child(div().flex_1().min_w_0().child(line.text.clone()))
+                            .child(div().flex_1().min_w_0().child(words))
                     })),
             )
             .into_any_element(),

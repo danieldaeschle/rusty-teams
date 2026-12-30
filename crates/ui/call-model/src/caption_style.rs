@@ -1,3 +1,7 @@
+use std::time::Duration;
+
+use crate::model::CAPTION_SHOWN;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CaptionSize {
     Small,
@@ -70,6 +74,64 @@ impl CaptionPosition {
         match value {
             "top" => CaptionPosition::Top,
             _ => CaptionPosition::Bottom,
+        }
+    }
+}
+
+/// How much room the captions take. Medium is the default of Teams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CaptionHeight {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl CaptionHeight {
+    pub const ALL: [CaptionHeight; 3] = [
+        CaptionHeight::Small,
+        CaptionHeight::Medium,
+        CaptionHeight::Large,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CaptionHeight::Small => crate::i18n::tr_static("calls.model.size_small"),
+            CaptionHeight::Medium => crate::i18n::tr_static("calls.model.size_medium"),
+            CaptionHeight::Large => crate::i18n::tr_static("calls.model.size_large"),
+        }
+    }
+
+    /// How many captions stand below each other at most.
+    pub fn captions(self) -> usize {
+        match self {
+            CaptionHeight::Small => 1,
+            CaptionHeight::Medium => 2,
+            CaptionHeight::Large => 5,
+        }
+    }
+
+    /// How long a caption stays. A large area needs more time, or it never fills.
+    pub fn shown(self) -> Duration {
+        match self {
+            CaptionHeight::Small | CaptionHeight::Medium => CAPTION_SHOWN,
+            CaptionHeight::Large => CAPTION_SHOWN * 4,
+        }
+    }
+
+    pub fn meta(self) -> &'static str {
+        match self {
+            CaptionHeight::Small => "small",
+            CaptionHeight::Medium => "medium",
+            CaptionHeight::Large => "large",
+        }
+    }
+
+    pub fn from_meta(value: &str) -> CaptionHeight {
+        match value {
+            "small" => CaptionHeight::Small,
+            "large" => CaptionHeight::Large,
+            _ => CaptionHeight::Medium,
         }
     }
 }

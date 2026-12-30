@@ -1519,6 +1519,8 @@ calls:
   record:
     background_color: "Background colour"
     captions_settings: "Captions settings"
+    filter_profanity: "Filter profane words"
+    height: "Height"
     label: "Record and transcribe"
     position: "Position"
     show_transcript: "Show transcript"

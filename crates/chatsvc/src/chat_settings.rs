@@ -13,6 +13,7 @@ const PLACES_KEY: &str = "placesSettings";
 const UPDATE_LOCATION_FIELD: &str = "autoUpdateLocationPreference";
 const SIGN_LANGUAGE_FIELD: &str = "accessibilityModeEnabledV2";
 const SIGN_INTERPRETERS_FIELD: &str = "selectedDHHInterpreters";
+const PROFANITY_FILTER_FIELD: &str = "profanityFilterEnabled";
 const MESSAGE_DENSITY_KEY: &str = "messageDensity";
 const COMPOSE_SETTINGS_KEY: &str = "composeUserSettings";
 const PERSONAL_SETTINGS_KEY: &str = "userPersonalSettings";
@@ -314,6 +315,7 @@ pub struct SignLanguageSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatSettingChange {
+    ProfanityFilter(bool),
     SignLanguageMode(bool),
     SignInterpreter {
         mri: String,
@@ -455,6 +457,15 @@ impl ChatSettingsDocument {
         }
     }
 
+    /// Whether live captions hide profane words. Teams reads the default from its configuration,
+    /// so without a choice the words stay hidden.
+    pub fn filters_profanity(&self) -> bool {
+        self.json_property(CALL_ACCESSIBILITY_KEY)
+            .get(PROFANITY_FILTER_FIELD)
+            .and_then(flag)
+            .unwrap_or(true)
+    }
+
     fn with_accessibility(&self, field: &str, value: Value) -> (&'static str, Value) {
         let mut accessibility = self.json_property(CALL_ACCESSIBILITY_KEY);
         accessibility.insert(field.to_owned(), value);
@@ -467,6 +478,9 @@ impl ChatSettingsDocument {
     /// Applies the change and returns the property write Teams makes for it: name and value.
     pub fn apply(&mut self, change: ChatSettingChange) -> (&'static str, Value) {
         let (name, value) = match change {
+            ChatSettingChange::ProfanityFilter(enabled) => {
+                self.with_accessibility(PROFANITY_FILTER_FIELD, json!(enabled))
+            }
             ChatSettingChange::SignLanguageMode(enabled) => {
                 self.with_accessibility(SIGN_LANGUAGE_FIELD, json!(enabled))
             }
@@ -715,7 +729,8 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
             MEETING_CHAT_FIELD,
             json!(choice.property_value()),
         ),
-        ChatSettingChange::SignLanguageMode(_)
+        ChatSettingChange::ProfanityFilter(_)
+        | ChatSettingChange::SignLanguageMode(_)
         | ChatSettingChange::SignInterpreter { .. }
         | ChatSettingChange::ReadReceipts(_)
         | ChatSettingChange::InAttendanceReports(_)
@@ -910,6 +925,17 @@ mod tests {
                 interpreters: vec!["8:orgid:b".into()],
             }
         );
+    }
+
+    #[test]
+    fn profane_words_are_hidden_until_the_account_says_otherwise() {
+        let filters = |settings: &str| {
+            ChatSettingsDocument::from_properties(&json!({"callAccessibilitySettings": settings}))
+                .filters_profanity()
+        };
+        assert!(filters("{}"));
+        assert!(filters("{\"profanityFilterEnabled\":true}"));
+        assert!(!filters("{\"profanityFilterEnabled\":false}"));
     }
 
     #[test]

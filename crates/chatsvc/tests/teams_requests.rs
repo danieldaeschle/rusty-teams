@@ -21,8 +21,9 @@ use chatsvc::sound_settings::{PersonalSoundSettings, SoundSettings};
 use chatsvc::sounds::AlertSound;
 use chatsvc::workplace::{CheckIn, WifiNetwork, WorkplaceService};
 use chatsvc::{
-    ActivityFeed, ChatRequests, Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result,
-    ScheduledDrafts, TeamAdmin, TeamPrivacy, ThreadMembers,
+    ActivityFeed, ChatRequests, ChatSettingChange, ChatSettingsClient, Conversations,
+    CreateTeamOutcome, HistoryShare, NewTeam, Result, ScheduledDrafts, TeamAdmin, TeamPrivacy,
+    ThreadMembers, UserSettings,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -232,6 +233,28 @@ async fn messages_are_written_as_teams_does() {
     let request = sent!(Recorder::answering(forwarded), |messages| messages
         .forward_messages(CHAT, "19:other@thread.v2", &["42".to_owned()], ""));
     check("forward messages", &request);
+}
+
+#[tokio::test]
+async fn the_profanity_filter_is_saved_beside_the_other_accessibility_settings() {
+    let stored = json!({"startCaptionsAutomatically": true}).to_string();
+    let recorder = Recorder::answering(json!({"callAccessibilitySettings": stored}));
+    let settings =
+        ChatSettingsClient::with_settings(UserSettings::with_transport(&recorder, "emea"));
+    let saved = settings
+        .write(ChatSettingChange::ProfanityFilter(false))
+        .await
+        .unwrap();
+    assert!(!saved.filters_profanity());
+    let request = recorder.write();
+    check("show profane words in live captions", &request);
+    let body = request.body.unwrap();
+    let written: Value =
+        serde_json::from_str(body["callAccessibilitySettings"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        written,
+        json!({"startCaptionsAutomatically": true, "profanityFilterEnabled": false})
+    );
 }
 
 #[tokio::test]
