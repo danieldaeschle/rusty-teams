@@ -87,12 +87,23 @@ impl AppState {
     }
 
     /// Orgs to offer in the account menu; a single org needs no switcher, like Teams.
-    pub fn switchable_orgs(&self) -> &[Org] {
-        if self.orgs.list.len() > 1 {
-            &self.orgs.list
-        } else {
-            &[]
+    pub fn switchable_orgs(&self) -> Vec<&Org> {
+        let on = |org: &&Org| self.orgs.is_on(org);
+        let orgs: Vec<&Org> = self.orgs.list.iter().filter(on).collect();
+        if orgs.len() > 1 { orgs } else { Vec::new() }
+    }
+
+    /// Takes which orgs of the account are switched off. Only the org the account shows saves it.
+    pub fn take_orgs_off(&mut self, off: Vec<String>, save: bool, cx: &mut Context<Self>) {
+        if self.orgs.off == off {
+            return;
         }
+        self.orgs.off = off;
+        if save {
+            self.save_orgs(&self.orgs);
+        }
+        cx.emit(AppEvent::Status);
+        cx.notify();
     }
 
     /// Chats with new messages in `org`, for the account menu; zero for this state's own org.
@@ -119,7 +130,7 @@ impl AppState {
     /// Whether any org in the switcher needs the user to sign in again.
     pub fn any_org_needs_sign_in(&self) -> bool {
         self.switchable_orgs()
-            .iter()
+            .into_iter()
             .any(|org| self.org_needs_sign_in(org))
     }
 

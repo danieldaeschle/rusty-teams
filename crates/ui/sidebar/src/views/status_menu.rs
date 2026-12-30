@@ -364,7 +364,7 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
     let state = app.read(cx);
     let rows: Vec<_> = state
         .switchable_orgs()
-        .iter()
+        .into_iter()
         .map(|org| {
             let label = if org.guest && !org.member {
                 tr("status_menu.guest_org").replace("%{name}", &org.name)

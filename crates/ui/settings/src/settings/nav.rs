@@ -9,8 +9,9 @@ use crate::settings_section::SettingsSection;
 use crate::theme;
 use crate::views::widgets::icon;
 
-pub const TEAMS_GROUP: [SettingsSection; 10] = [
+pub const TEAMS_GROUP: [SettingsSection; 11] = [
     SettingsSection::General,
+    SettingsSection::Accounts,
     SettingsSection::Privacy,
     SettingsSection::Notifications,
     SettingsSection::Appearance,
@@ -85,6 +86,9 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("install.auto_updates"),
             tr("install.nightly_updates"),
         ],
+        SettingsSection::Accounts => {
+            vec![tr("status_menu.add_account"), tr("status_menu.sign_out")]
+        }
         SettingsSection::Privacy => vec![
             tr("settings.privacy.manage_vips"),
             tr("settings.chats.read_receipts"),
@@ -229,6 +233,7 @@ pub fn first_match(query: &str, agents_available: bool) -> Option<SettingsSectio
 pub fn label(section: SettingsSection) -> String {
     match section {
         SettingsSection::General => tr("settings.nav.general"),
+        SettingsSection::Accounts => tr("settings.nav.accounts"),
         SettingsSection::Privacy => tr("settings.nav.privacy"),
         SettingsSection::Notifications => tr("settings.nav.notifications"),
         SettingsSection::Appearance => tr("settings.nav.appearance"),
@@ -248,6 +253,7 @@ pub fn label(section: SettingsSection) -> String {
 fn icon_name(section: SettingsSection) -> IconName {
     match section {
         SettingsSection::General => IconName::SlidersHorizontal,
+        SettingsSection::Accounts => IconName::Building2,
         SettingsSection::Privacy => IconName::Shield,
         SettingsSection::Notifications => IconName::Bell,
         SettingsSection::Appearance => IconName::Palette,
@@ -275,6 +281,7 @@ pub fn label_selector(section: SettingsSection) -> String {
 fn element_id(section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::General => "settings-nav-general",
+        SettingsSection::Accounts => "settings-nav-accounts",
         SettingsSection::Privacy => "settings-nav-privacy",
         SettingsSection::Notifications => "settings-nav-notifications",
         SettingsSection::Appearance => "settings-nav-appearance",

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use app_base::orgs::Org;
 use gpui_kit::*;
 
 use crate::activity_center::ActivityCenter;
@@ -29,6 +30,8 @@ pub struct AppHooks {
     /// The home org of every account, in the order of the profile menu.
     pub accounts: fn(&App) -> Vec<Entity<AppState>>,
     pub show_account: fn(&Entity<AppState>, &mut App),
+    /// Switches a guest org of this account's home org on or off.
+    pub set_org_on: fn(&Entity<AppState>, &Org, bool, &mut App),
     /// False when the app runs on one account alone.
     pub can_add_account: fn(&App) -> bool,
     pub add_account: fn(&mut App),
@@ -83,6 +86,12 @@ pub fn accounts(cx: &App) -> Vec<Entity<AppState>> {
 pub fn show_account(home: &Entity<AppState>, cx: &mut App) {
     if let Some(hooks) = cx.try_global::<AppHooks>().copied() {
         (hooks.show_account)(home, cx);
+    }
+}
+
+pub fn set_org_on(home: &Entity<AppState>, org: &Org, on: bool, cx: &mut App) {
+    if let Some(hooks) = cx.try_global::<AppHooks>().copied() {
+        (hooks.set_org_on)(home, org, on, cx);
     }
 }
 

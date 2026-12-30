@@ -85,9 +85,13 @@ settings:
     browser: "Browser"
   search:
     no_results: Keine Einstellungen gefunden
+  accounts:
+    org_in_use: "Sie verwenden diese Organisation gerade. Wechseln Sie zu einer anderen, um sie auszuschalten."
+    org_detail: "Diese Organisation in Ihrer Organisationsliste anzeigen und Benachrichtigungen empfangen"
   nav:
     files: "Dateien und Links"
     general: Allgemein
+    accounts: "Konten und Organisationen"
     privacy: "Datenschutz"
     notifications: "Benachrichtigungen und Aktivitäten"
     appearance: Darstellung und Barrierefreiheit

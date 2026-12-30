@@ -85,9 +85,13 @@ settings:
     browser: "Browser"
   search:
     no_results: No settings found
+  accounts:
+    org_in_use: "You're using this org right now. Switch to another one to turn it off."
+    org_detail: "Show this org in your org list and receive notifications"
   nav:
     files: "Files and links"
     general: General
+    accounts: "Accounts and orgs"
     privacy: "Privacy"
     notifications: Notifications and activity
     appearance: Appearance and accessibility

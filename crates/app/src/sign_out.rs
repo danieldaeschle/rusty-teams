@@ -141,6 +141,10 @@ fn confirm_with(
         let other_account = tr_with("sign_out.other_account", &accounts);
         description = format!("{other_account}\n\n{description}");
     }
+    let email = &state.read(cx).own_email;
+    if crate::loaded_accounts::homes(cx).len() > 1 && !email.is_empty() {
+        description = format!("{email}\n\n{description}");
+    }
     if crate::loaded_accounts::any_in_call(cx) {
         description = format!("{description}\n\n{}", tr("sign_out.in_call"));
     }

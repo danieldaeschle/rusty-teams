@@ -85,9 +85,13 @@ settings:
     browser: "Tarayıcı"
   search:
     no_results: Ayar bulunamadı
+  accounts:
+    org_in_use: "Şu anda bu kuruluşu kullanıyorsunuz. Kapatmak için başka bir kuruluşa geçin."
+    org_detail: "Bu kuruluşu kuruluş listenizde gösterin ve bildirimleri alın"
   nav:
     files: "Dosyalar ve bağlantılar"
     general: Genel
+    accounts: "Hesaplar ve kuruluşlar"
     privacy: "Gizlilik"
     notifications: Bildirimler ve etkinlik
     appearance: Görünüm ve erişilebilirlik

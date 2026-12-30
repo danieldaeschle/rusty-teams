@@ -4082,6 +4082,9 @@ impl AppState {
                 }
             }
             BackendEvent::OrgMessage(message) => {
+                if !self.orgs.is_on(&message.org) {
+                    return;
+                }
                 self.org_unread
                     .entry(message.org.id.clone())
                     .or_default()
@@ -4771,6 +4774,7 @@ impl AppState {
                 Orgs {
                     active: Some(org.id.clone()),
                     list: vec![org],
+                    ..Default::default()
                 }
             }
             _ => Orgs::default(),

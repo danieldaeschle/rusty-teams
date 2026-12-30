@@ -77,9 +77,13 @@ settings:
     browser: "ブラウザー"
   search:
     no_results: 設定が見つかりません
+  accounts:
+    org_in_use: "現在この組織を使用しています。オフにするには、別の組織に切り替えてください。"
+    org_detail: "この組織を組織リストに表示し、通知を受け取る"
   nav:
     files: "ファイルとリンク"
     general: 全般
+    accounts: "アカウントと組織"
     privacy: "プライバシー"
     notifications: 通知とアクティビティ
     appearance: "表示とアクセシビリティ"

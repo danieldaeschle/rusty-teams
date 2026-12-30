@@ -129,6 +129,7 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
         loaded_orgs: crate::loaded_accounts::states,
         accounts: crate::loaded_accounts::homes,
         show_account: crate::loaded_accounts::show_account,
+        set_org_on: crate::loaded_accounts::set_org_on,
         can_add_account: crate::loaded_accounts::can_add_account,
         add_account: crate::loaded_accounts::add_account,
         activity_for,

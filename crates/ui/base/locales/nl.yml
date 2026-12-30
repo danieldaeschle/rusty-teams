@@ -41,9 +41,13 @@ settings:
     browser: "Browser"
   search:
     no_results: Geen instellingen gevonden
+  accounts:
+    org_in_use: "U gebruikt deze organisatie nu. Schakel over naar een andere om deze uit te zetten."
+    org_detail: "Deze organisatie weergeven in uw lijst met organisaties en meldingen ontvangen"
   nav:
     files: "Bestanden en koppelingen"
     general: Algemeen
+    accounts: "Accounts en organisaties"
     privacy: "Privacy"
     notifications: "Meldingen en activiteiten"
     appearance: "Vormgeving en toegankelijkheid"

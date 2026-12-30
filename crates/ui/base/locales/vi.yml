@@ -85,9 +85,13 @@ settings:
     browser: "Trình duyệt"
   search:
     no_results: "Không tìm thấy cài đặt nào"
+  accounts:
+    org_in_use: "Bạn đang dùng tổ chức này. Hãy chuyển sang tổ chức khác để tắt."
+    org_detail: "Hiển thị tổ chức này trong danh sách tổ chức của bạn và nhận thông báo"
   nav:
     files: "Tệp và liên kết"
     general: "Chung"
+    accounts: "Tài khoản và tổ chức"
     privacy: "Quyền riêng tư"
     notifications: "Thông báo và hoạt động"
     appearance: "Giao diện và trợ năng"

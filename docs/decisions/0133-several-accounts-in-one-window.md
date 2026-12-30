@@ -19,6 +19,7 @@ ADR 0030 runs every account as a process of its own. Teams for desktop shows sev
 - The theme, devices, shortcuts, notification switches and the other settings of the app live in the first account's cache, as they do for guest orgs. Agents and MCP work with the first account only.
 - Rings, meeting reminders, messages, the badge and mention sounds come from every account. Mutes, sounds, presence and a notification's quiet rules are the ones of the account it is for. The tray and the taskbar menu show the meetings of the account in the window.
 - Signing out signs out the account in the window and restarts the app. The account then leaves the list, unless it is the only one or its files could not be removed. When it was the first one, the next account takes over the app's settings, but not what agents were allowed to do.
+- Settings > Accounts and orgs lists every account with "Sign out", and each guest org with Teams' switch "Show this org in your org list and receive notifications". An org switched off is not in the profile menu and tells nothing; if it was loaded, its sync stops. The org in the window and one in a call cannot be switched off. The choice is in the account's `orgs.json`.
 - A list that cannot be read is set aside as `accounts.json.unreadable` and made again from the folders that hold a cache.
 
 ## Consequences

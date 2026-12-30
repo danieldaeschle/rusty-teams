@@ -28,7 +28,7 @@ Options were: swap the store and engine under the one `AppState`, or give every 
 
 - Switching takes no restart, and switching back finds the org's chat, scroll position and drafts. The cost is one engine, realtime socket and presence link per org that was shown in this run, instead of one socket per org.
 - Settings that a guest org's cache held before are no longer read; switching to that org shows the home org's settings.
-- The per-org notification toggle of Teams ("Accounts and orgs") is not built; every org notifies.
+- Every org notifies until it is switched off in Settings > Accounts and orgs (ADR 0133).
 - The refused-org flow ran in unit tests only, not against a real guest tenant. Its shared headless tab now also carries the home org's session while the guest org's sign-in is on screen.
 - MCP agents, agent runs and the macOS menu stay with the home org: they read and act on its chats, also while a guest org is shown.
 - A guest org still has no calendar and no Outlook (ADR 0017).

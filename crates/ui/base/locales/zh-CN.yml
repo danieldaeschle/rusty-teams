@@ -85,9 +85,13 @@ settings:
     browser: "浏览器"
   search:
     no_results: 未找到相关设置
+  accounts:
+    org_in_use: "你正在使用此组织。若要将其关闭，请切换到其他组织。"
+    org_detail: "在组织列表中显示此组织并接收通知"
   nav:
     files: "文件和链接"
     general: 常规
+    accounts: "帐户和组织"
     privacy: "隐私"
     notifications: 通知和活动
     appearance: 外观和辅助功能

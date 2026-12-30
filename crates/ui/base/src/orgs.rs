@@ -33,6 +33,10 @@ pub struct Orgs {
     /// Tenant id of the org the window shows; `None` is the home tenant.
     pub active: Option<String>,
     pub list: Vec<Org>,
+    /// Tenant ids of the guest orgs switched off in the settings: not in the profile menu, no
+    /// notifications.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<String>,
 }
 
 impl Orgs {
@@ -73,6 +77,17 @@ impl Orgs {
         match self.active_guest() {
             Some(active) => active.id == org.id,
             None => !org.guest,
+        }
+    }
+
+    pub fn is_on(&self, org: &Org) -> bool {
+        !org.guest || self.is_active(org) || !self.off.contains(&org.id)
+    }
+
+    pub fn set_on(&mut self, org_id: &str, on: bool) {
+        self.off.retain(|off| off != org_id);
+        if !on {
+            self.off.push(org_id.to_owned());
         }
     }
 
@@ -122,6 +137,7 @@ mod tests {
         let mut orgs = Orgs {
             active: None,
             list: vec![org("aaaa-01", false), org("bbbb-02", true)],
+            ..Orgs::default()
         };
         assert_eq!(orgs.database_file(), "cache.sqlite3");
         assert!(orgs.is_active(&orgs.list[0].clone()));
@@ -133,10 +149,35 @@ mod tests {
     }
 
     #[test]
+    fn a_guest_org_can_be_switched_off_but_the_shown_and_the_home_org_stay() {
+        let mut orgs = Orgs {
+            active: None,
+            list: vec![org("aaaa-01", false), org("bbbb-02", true)],
+            off: Vec::new(),
+        };
+        let (home, guest) = (orgs.list[0].clone(), orgs.list[1].clone());
+        orgs.set_on(&guest.id, false);
+        orgs.set_on(&home.id, false);
+        assert!(!orgs.is_on(&guest) && orgs.is_on(&home));
+        orgs.activate(&guest);
+        assert!(orgs.is_on(&guest));
+        orgs.activate(&home);
+        orgs.set_on(&guest.id, true);
+        assert!(orgs.is_on(&guest));
+    }
+
+    #[test]
+    fn a_file_of_an_earlier_version_has_every_org_on() {
+        let orgs: Orgs = serde_json::from_str(r#"{"active":null,"list":[]}"#).unwrap();
+        assert!(orgs.off.is_empty());
+    }
+
+    #[test]
     fn an_unknown_or_unsafe_active_org_is_the_home_tenant() {
         let mut orgs = Orgs {
             active: Some("../evil".into()),
             list: vec![org("../evil", true)],
+            ..Orgs::default()
         };
         assert_eq!(orgs.database_file(), "cache.sqlite3");
         orgs.active = Some("bbbb-02".into());
@@ -149,6 +190,7 @@ mod tests {
         let mut orgs = Orgs {
             active: None,
             list: vec![org("bbbb-02", true), org("aaaa-01", false)],
+            ..Orgs::default()
         };
         assert_eq!(orgs.current(), Some(&org("aaaa-01", false)));
         orgs.activate(&org("bbbb-02", true));

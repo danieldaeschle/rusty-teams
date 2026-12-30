@@ -85,9 +85,13 @@ settings:
     browser: "Przeglądarka"
   search:
     no_results: Nie znaleziono ustawień
+  accounts:
+    org_in_use: "Używasz teraz tej organizacji. Przełącz się na inną, aby ją wyłączyć."
+    org_detail: "Pokaż tę organizację na liście organizacji i otrzymuj powiadomienia"
   nav:
     files: "Pliki i linki"
     general: Ogólne
+    accounts: "Konta i organizacje"
     privacy: "Prywatność"
     notifications: Powiadomienia i aktywność
     appearance: "Wygląd i dostępność"

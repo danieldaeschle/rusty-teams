@@ -85,9 +85,13 @@ settings:
     browser: "브라우저"
   search:
     no_results: "설정을 찾을 수 없습니다"
+  accounts:
+    org_in_use: "현재 이 조직을 사용 중입니다. 끄려면 다른 조직으로 전환하세요."
+    org_detail: "조직 목록에 이 조직을 표시하고 알림을 받습니다"
   nav:
     files: "파일 및 링크"
     general: "일반"
+    accounts: "계정 및 조직"
     privacy: "개인정보처리방침"
     notifications: "알림 및 활동"
     appearance: "모양 및 접근성"

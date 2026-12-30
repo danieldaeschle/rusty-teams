@@ -101,6 +101,18 @@ pub fn show_account(home: &Entity<AppState>, cx: &mut App) {
     }
 }
 
+pub fn set_org_on(home: &Entity<AppState>, org: &app_base::orgs::Org, on: bool, cx: &mut App) {
+    let orgs = handle(cx).and_then(|accounts| {
+        let mut accounts = accounts.read(cx).accounts.iter();
+        accounts
+            .find(|account| account.orgs.read(cx).home() == home)
+            .map(|account| account.orgs.clone())
+    });
+    if let Some(orgs) = orgs {
+        orgs.update(cx, |orgs, cx| orgs.set_org_on(org, on, cx));
+    }
+}
+
 pub fn can_add_account(cx: &App) -> bool {
     handle(cx).is_some_and(|accounts| accounts.read(cx).opener.is_some())
 }

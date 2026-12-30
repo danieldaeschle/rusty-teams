@@ -15,7 +15,7 @@ use super::mcp::McpView;
 use super::nav::{NavLayout, NavSearch, first_match, label, matches, render_nav};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::sign_in_browser_form::SignInBrowserForm;
-use super::{about, appearance, calendar, calls, chats, files, general, notifications};
+use super::{about, accounts, appearance, calendar, calls, chats, files, general, notifications};
 use crate::active_locale::localized_input;
 use crate::agents::AgentsSettings;
 use crate::app_state::AppState;
@@ -330,6 +330,7 @@ impl SettingsDialog {
                 .privacy
                 .clone()
                 .map_or_else(|| div().into_any_element(), |view| view.into_any_element()),
+            SettingsSection::Accounts => accounts::render(&self.app, cx).into_any_element(),
             SettingsSection::Files => files::render(&self.app, cx).into_any_element(),
             SettingsSection::Calls => calls::render(&self.center, &self.app, cx).into_any_element(),
             SettingsSection::Calendar => {

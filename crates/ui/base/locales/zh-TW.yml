@@ -85,9 +85,13 @@ settings:
     browser: "瀏覽器"
   search:
     no_results: 找不到設定
+  accounts:
+    org_in_use: "您正在使用此組織。若要將其關閉，請切換到其他組織。"
+    org_detail: "在您的組織清單中顯示此組織並接收通知"
   nav:
     files: "檔案與連結"
     general: 一般
+    accounts: "帳戶與組織"
     privacy: "隱私權"
     notifications: "通知與活動"
     appearance: 外觀和協助工具

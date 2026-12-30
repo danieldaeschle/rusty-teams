@@ -85,9 +85,13 @@ settings:
     browser: "Navigateur"
   search:
     no_results: Aucun paramètre trouvé
+  accounts:
+    org_in_use: "Vous utilisez cette organisation en ce moment. Passez à une autre pour la désactiver."
+    org_detail: "Affichez cette organisation dans votre liste d’organisations et recevez des notifications"
   nav:
     files: "Fichiers et liens"
     general: Général
+    accounts: "Comptes et organisations"
     privacy: "Confidentialité"
     notifications: Notifications et activité
     appearance: Apparence et accessibilité

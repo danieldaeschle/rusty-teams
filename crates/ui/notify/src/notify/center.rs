@@ -4893,6 +4893,7 @@ mod tests {
             loaded_orgs: |_| Vec::new(),
             accounts: |_| Vec::new(),
             show_account: |_, _| {},
+            set_org_on: |_, _, _, _| {},
             can_add_account: |_| false,
             add_account: |_| {},
             activity_for: |_, _| None,

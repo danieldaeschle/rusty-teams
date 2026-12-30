@@ -85,9 +85,13 @@ settings:
     browser: "Prehliadač"
   search:
     no_results: Nenašli sa žiadne nastavenia
+  accounts:
+    org_in_use: "Túto organizáciu práve používate. Ak ju chcete vypnúť, prepnite na inú."
+    org_detail: "Zobraziť túto organizáciu v zozname organizácie a prijímať oznámenia"
   nav:
     files: "Súbory a odkazy"
     general: Všeobecné
+    accounts: "Kontá a organizácie"
     privacy: "Ochrana osobných údajov"
     notifications: "Oznámenia a aktivita"
     appearance: Vzhľad a prístupnosť

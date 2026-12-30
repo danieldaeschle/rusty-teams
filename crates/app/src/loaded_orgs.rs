@@ -120,6 +120,8 @@ pub struct LoadedOrgs {
     on_screen: bool,
     /// Guest orgs that removed the account while they held a call: they close when it ends.
     gone_after_call: HashSet<String>,
+    /// Guest orgs that ran when they were switched off.
+    stopped: HashSet<String>,
     _subscription: Subscription,
 }
 
@@ -164,6 +166,7 @@ impl LoadedOrgs {
             shown: home.clone(),
             on_screen,
             gone_after_call: HashSet::new(),
+            stopped: HashSet::new(),
             _subscription: cx.subscribe(&home, LoadedOrgs::on_state_event),
         }
     }
@@ -239,6 +242,10 @@ impl LoadedOrgs {
         restarted: bool,
         cx: &mut Context<Self>,
     ) {
+        // An older notification can still lead to an org that is switched off.
+        if !self.home.read(cx).orgs.is_on(org) {
+            self.set_org_on(org, true, cx);
+        }
         let mut orgs = self.home.read(cx).orgs.clone();
         orgs.activate(org);
         // An org that is not a guest tenant (any more) is the home org: never its cache twice.
@@ -428,6 +435,40 @@ impl LoadedOrgs {
         self.home
             .update(cx, |state, cx| state.drop_gone_org(tenant_id, cx));
         self.share_account_orgs(cx);
+    }
+
+    /// The switch of a guest org in the settings. Switched off, a loaded org stops; the one in
+    /// the window and one in a call stay on.
+    pub fn set_org_on(&mut self, org: &Org, on: bool, cx: &mut Context<Self>) {
+        let shown =
+            self.on_screen && (self.shown.read(cx).org()).is_some_and(|shown| shown.id == org.id);
+        if !on && (!org.guest || shown || self.guest_busy(&org.id, cx)) {
+            return;
+        }
+        let mut orgs = self.home.read(cx).orgs.clone();
+        orgs.set_on(&org.id, on);
+        if on {
+            // The watch of an org that was opened once does not start again; its sync does.
+            if self.stopped.remove(&org.id)
+                && let Err(error) = self.open_guest(org, false, cx)
+            {
+                self.shown.update(cx, |state, cx| {
+                    state.announce_unopened_org(org, &error, cx);
+                });
+            }
+        } else if self.close_guest(&org.id, cx) {
+            self.stopped.insert(org.id.clone());
+        }
+        for state in self.states() {
+            let save = state == self.shown;
+            state.update(cx, |state, cx| {
+                if !on {
+                    state.org_unread.remove(&org.id);
+                }
+                state.take_orgs_off(orgs.off.clone(), save, cx);
+            });
+        }
+        cx.notify();
     }
 
     /// Stops a loaded guest org and shows the home org if it was shown. False when not loaded.
@@ -681,6 +722,87 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_guest_org_switched_off_stops_and_tells_nothing_until_it_is_on_again(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let guest = org("00000000-0000-4000-8000-00000000fab1", "Fabrikam", true);
+        let home = cx.update(|cx| {
+            cx.new(|_| {
+                let mut state = AppState::new(Arc::new(Store::open_in_memory().unwrap()), mode);
+                state.orgs.list = vec![org("home", "Contoso", false), guest.clone()];
+                state
+            })
+        });
+        let setup = GuestSetup {
+            account: Account::named("loaded-orgs-off-test").unwrap(),
+            mode,
+            database: None,
+            start_org: Some(guest.clone()),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            browser: None,
+            #[cfg(windows)]
+            task_dialog_host: None,
+            web_pages: None,
+            diagnostics: Default::default(),
+        };
+        let orgs = cx.update(|cx| install(home.clone(), setup, cx));
+        cx.run_until_parked();
+        let set = |on: bool, cx: &mut TestAppContext| {
+            orgs.update(cx, |orgs, cx| orgs.set_org_on(&guest, on, cx));
+            cx.run_until_parked();
+        };
+        set(false, cx);
+        cx.update(|cx| {
+            assert_eq!(orgs.read(cx).states().len(), 2, "the shown org stays on");
+            assert!(home.read(cx).orgs.off.is_empty());
+            home.update(cx, |state, cx| {
+                let home = state.orgs.list[0].clone();
+                cx.emit(AppEvent::Org(crate::org_actions::OrgRequest::Show {
+                    org: home,
+                    open: None,
+                }));
+            });
+        });
+        cx.run_until_parked();
+
+        set(false, cx);
+        cx.update(|cx| {
+            assert_eq!(orgs.read(cx).states(), vec![home.clone()]);
+            assert!(home.read(cx).switchable_orgs().is_empty());
+            assert!(home.read(cx).org_unread.is_empty());
+        });
+
+        set(true, cx);
+        cx.update(|cx| {
+            assert_eq!(orgs.read(cx).states().len(), 2);
+            assert_eq!(*orgs.read(cx).shown(), home);
+            assert_eq!(home.read(cx).switchable_orgs().len(), 2);
+        });
+
+        set(false, cx);
+        home.update(cx, |state, cx| state.switch_org(&guest, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(orgs.read(cx).shown().read(cx).org(), Some(&guest));
+            assert!(home.read(cx).orgs.off.is_empty());
+        });
+
+        // The window shows another account: this one goes back to its home org.
+        orgs.update(cx, |orgs, cx| orgs.set_on_screen(false, cx));
+        set(false, cx);
+        cx.update(|cx| {
+            assert_eq!(orgs.read(cx).states(), vec![home.clone()]);
+            assert_eq!(*orgs.read(cx).shown(), home);
+            assert!(!home.read(cx).orgs.is_on(&guest));
+        });
+    }
+
+    #[gpui_kit::test]
     fn bulk_delete_org_switch_cancels_the_old_preflight_even_when_returning(
         cx: &mut TestAppContext,
     ) {
@@ -918,6 +1040,7 @@ mod tests {
         let mut orgs = app_base::orgs::Orgs {
             active: None,
             list: vec![org("home", "Contoso", false), guest.clone()],
+            ..Default::default()
         };
         let listed = orgs.clone();
         orgs.activate(&guest);

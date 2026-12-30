@@ -85,9 +85,13 @@ settings:
     browser: "Browser"
   search:
     no_results: Nessuna impostazione trovata
+  accounts:
+    org_in_use: "Stai usando questa organizzazione. Passa a un'altra per disattivarla."
+    org_detail: "Mostra questa organizzazione nell'elenco dell'organizzazione e ricevi notifiche"
   nav:
     files: "File e collegamenti"
     general: Generale
+    accounts: "Account e organizzazioni"
     privacy: "Privacy"
     notifications: Notifiche e attività
     appearance: Aspetto e accessibilità

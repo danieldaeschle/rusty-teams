@@ -85,9 +85,13 @@ settings:
     browser: "Navegador"
   search:
     no_results: Nenhuma configuração encontrada
+  accounts:
+    org_in_use: "Você está usando esta organização agora. Mude para outra para desativá-la."
+    org_detail: "Mostrar esta organização na sua lista da organização e receber notificações"
   nav:
     files: "Arquivos e links"
     general: Geral
+    accounts: "Contas e organizações"
     privacy: "Privacidade"
     notifications: Notificações e atividade
     appearance: Aparência e acessibilidade

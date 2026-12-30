@@ -653,6 +653,7 @@ mod tests {
                     member: false,
                 },
             ],
+            ..Default::default()
         }
     }
 
