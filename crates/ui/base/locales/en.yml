@@ -2264,6 +2264,7 @@ conversation:
     taking_longer: Taking longer than usual ...
     loading_messages: Loading messages ...
     external: "External"
+    external_group_tooltip: "This group has members that are not part of your org."
     more_channel: "More channel options"
     more_chat: "More chat options"
     schedule_meeting: "Schedule meeting"

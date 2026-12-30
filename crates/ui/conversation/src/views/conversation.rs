@@ -54,6 +54,8 @@ mod appear_tracker;
 #[cfg(test)]
 mod chat_call_tests;
 #[cfg(test)]
+mod chat_header_external_tests;
+#[cfg(test)]
 mod copilot_tests;
 #[cfg(test)]
 mod covering_pane_tests;

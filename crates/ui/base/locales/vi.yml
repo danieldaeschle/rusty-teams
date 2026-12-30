@@ -2264,6 +2264,7 @@ conversation:
     taking_longer: "Đang mất nhiều thời gian hơn bình thường ..."
     loading_messages: "Đang tải các tin nhắn ..."
     external: "Bên ngoài"
+    external_group_tooltip: "Nhóm này có thành viên không thuộc tổ chức của bạn."
     more_channel: "Xem thêm tùy chọn kênh"
     more_chat: "Tùy chọn khác của cuộc trò chuyện"
     schedule_meeting: "Lên lịch cuộc họp"
