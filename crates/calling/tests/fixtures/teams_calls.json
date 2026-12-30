@@ -150,6 +150,49 @@
         ]
       }
     },
+    "join shared content": {
+      "source": "calling-shell `requestName` JOIN_CONTENT_SHARING",
+      "method": "POST",
+      "link": "contentSharingController",
+      "body": {
+        "contentSharing": {
+          "links": {
+            "sessionUpdate": "<string>",
+            "sessionEnd": "<string>",
+            "brokerPublish?": "<string>"
+          }
+        },
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          }
+        }
+      }
+    },
+    "move shared content to another address": {
+      "source": "calling-shell `requestName` UPDATE_CONTENT_SHARING_NOTIFICATION_LINKS",
+      "method": "POST",
+      "link": "notificationLinks",
+      "body": {
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          }
+        },
+        "links": {
+          "sessionUpdate": "<string>",
+          "sessionEnd": "<string>"
+        }
+      }
+    },
     "admit somebody": {
       "source": "calling-pluginless `requestName` ADMIT_PARTICIPANT",
       "method": "POST",
