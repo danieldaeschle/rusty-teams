@@ -1237,6 +1237,8 @@ calls:
     unpin: "ピン留めを外す"
     whiteboard: "ホワイトボード"
   people:
+    camera_on: "カメラ オン"
+    muted: "ミュート中"
     guest: "ゲスト"
     unverified: "未確認"
     admit_all: "全員の参加を許可"

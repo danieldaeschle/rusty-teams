@@ -156,6 +156,7 @@ pub(super) fn view_button(app: &Entity<AppState>, fullscreen: bool) -> AnyElemen
     let app = app.clone();
     tool_trigger(
         "call-view",
+        tr("calls.chrome.view"),
         tool_face(
             "call-view-face",
             IconName::LayoutGrid,

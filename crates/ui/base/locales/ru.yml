@@ -1369,6 +1369,8 @@ calls:
     saving: "Сохранение..."
     title: "Параметры собрания"
   timer:
+    minutes: "Минуты"
+    seconds: "Секунды"
     menu_item: "Таймер"
     start: "Начать"
     pause: "Приостановить"
@@ -1413,6 +1415,8 @@ calls:
     unpin: "Открепить"
     whiteboard: "Доска"
   people:
+    camera_on: "Камера включена"
+    muted: "Микрофон выключен"
     guest: "Гость"
     unverified: "Не проверено"
     admit_all: "Допустить всех"

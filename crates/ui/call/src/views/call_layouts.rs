@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use app_ui_kit::render::elements::emoji_text;
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -89,6 +90,10 @@ fn without_video_chip(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEl
         return None;
     }
     let app = app.clone();
+    let without_video = tr_with(
+        "calls.layout.without_video",
+        &[("count", &count.to_string())],
+    );
     Some(
         div()
             .absolute()
@@ -105,12 +110,11 @@ fn without_video_chip(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEl
                     .tooltip(|window, cx| {
                         Tooltip::new(tr("calls.layout.show_without_video")).build(window, cx)
                     })
+                    .button_named(without_video.clone())
+                    .aria_description(tr("calls.layout.show_without_video"))
                     .child(icon(IconName::VideoOff, 15., theme::white()))
-                    .child(tr_with(
-                        "calls.layout.without_video",
-                        &[("count", &count.to_string())],
-                    ))
-                    .on_click(move |_, _, cx| {
+                    .child(without_video)
+                    .on_press(move |_, _, cx| {
                         app.update(cx, |state, cx| state.toggle_call_hide_no_video(cx))
                     }),
             )
@@ -137,8 +141,9 @@ fn show_me_pill(app: &Entity<AppState>, model: &CallModel, bottom: f32) -> Optio
                         Tooltip::new(tr("calls.layout.show_me")).build(window, cx)
                     })
                     .child(icon(IconName::Eye, 15., theme::white()))
+                    .button_named(tr("calls.layout.show_me"))
                     .child(tr("common.you"))
-                    .on_click(move |_, _, cx| {
+                    .on_press(move |_, _, cx| {
                         app.update(cx, |state, cx| state.set_call_hide_me(false, cx))
                     }),
             )
@@ -175,6 +180,8 @@ fn chat_bubbles(
                 let id = SharedString::from(format!("call-bubble-{}", bubble.id));
                 h_flex()
                     .id(id.clone())
+                    .button_named(joined([bubble.name.clone(), bubble.text.clone()]))
+                    .aria_description(tr("calls.chrome.open_chat"))
                     .max_w(px(width))
                     .pl(px(6.))
                     .pr(px(14.))
@@ -210,7 +217,7 @@ fn chat_bubbles(
                                     .child(emoji_text(bubble.text.clone())),
                             ),
                     )
-                    .on_click(move |_, _, cx| {
+                    .on_press(move |_, _, cx| {
                         app.update(cx, |state, cx| {
                             if state.call_chat_thread().is_none() {
                                 state.toggle_call_chat(cx);
@@ -241,7 +248,7 @@ fn fullscreen_hint(call: &ActiveCall, now: Instant, bottom: f32) -> Option<AnyEl
                 .child(
                     dark_chip()
                         .h(px(32.))
-                        .child(tr("calls.layout.fullscreen_hint")),
+                        .child(read_text("hint", tr("calls.layout.fullscreen_hint"))),
                 )
                 .into_any_element()
         })
@@ -303,6 +310,7 @@ fn overflow_tile(
         .offset(px(8.))
         .trigger(
             Button::new("call-hidden")
+                .accessibility_label(counted(&tr("calls.gallery.show_more_people"), hidden.len()))
                 .ghost()
                 .p_0()
                 .w(px(size.width))
@@ -323,6 +331,7 @@ fn overflow_tile(
                     let pinned_mri = mri.clone();
                     h_flex()
                         .id(SharedString::from(format!("call-hidden-{mri}")))
+                        .button_named(joined([name.clone(), tr("calls.organizer.pin_for_me")]))
                         .flex_none()
                         .w_full()
                         .px(px(8.))
@@ -339,7 +348,7 @@ fn overflow_tile(
                             HIDDEN_AVATAR,
                         ))
                         .child(div().min_w_0().flex_1().truncate().child(name.clone()))
-                        .on_click(move |_, window, cx| {
+                        .on_press(move |_, window, cx| {
                             app_for_click
                                 .update(cx, |state, cx| state.toggle_call_pin(&pinned_mri, cx));
                             popover
@@ -395,13 +404,15 @@ fn pager_button(
         .items_center()
         .justify_center()
         .rounded_full()
+        .button_named(tooltip.clone())
+        .aria_disabled(!enabled)
         .child(icon(glyph, PAGER_ICON, color))
         .when(enabled, |button| {
             button
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::row_hover()))
                 .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     app.update(cx, |state, cx| state.turn_call_gallery_page(forward, cx));
                 })
         })
@@ -409,6 +420,7 @@ fn pager_button(
 }
 
 fn gallery_pager(app: &Entity<AppState>, page: usize, pages: usize) -> AnyElement {
+    let position = format!("{} / {}", page + 1, pages);
     h_flex()
         .debug_selector(|| GALLERY_PAGER_TAG.into())
         .h(px(PAGER_HEIGHT))
@@ -427,11 +439,13 @@ fn gallery_pager(app: &Entity<AppState>, page: usize, pages: usize) -> AnyElemen
         ))
         .child(
             div()
+                .id("call-gallery-page")
+                .text_reading(position.clone())
                 .min_w(px(40.))
                 .text_center()
                 .text_size(px(12.))
                 .text_color(theme::text_soft())
-                .child(format!("{} / {}", page + 1, pages)),
+                .child(position),
         )
         .child(pager_button(
             app,
@@ -665,7 +679,8 @@ fn content_aside_body(
                             .inset_0()
                             .occlude()
                             .cursor_pointer()
-                            .on_click(move |_, _, cx| {
+                            .button_named(tr("calls.stage.shared_content"))
+                            .on_press(move |_, _, cx| {
                                 app.update(cx, |state, cx| state.set_call_content_aside(false, cx))
                             }),
                     ),

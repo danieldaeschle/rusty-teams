@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
@@ -18,7 +19,7 @@ use super::avatar::person_avatar;
 use super::call_banner::{banner_text, call_banner};
 use super::call_extras::open_invite_picker;
 use super::call_organizer::{pill, tile_menu};
-use super::call_toolbar::{counted_tool_face, on_tool_click};
+use super::call_toolbar::{counted_tool_face, more_for, on_tool_click};
 use super::camera_menu::MENU_WIDTH;
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::label_reason_dialog::ask_label_reason;
@@ -79,15 +80,34 @@ pub fn people_button(app: &Entity<AppState>, model: &CallModel, open: bool) -> S
                 .child(count_badge(raised_hands as u32, false)),
         )
     });
-    on_tool_click(button, tr("calls.people.title").into(), move |_, _, cx| {
+    let name = joined([
+        match count {
+            0 => tr("calls.people.title"),
+            count => counted(&tr("calls.people.title"), count),
+        },
+        hands_words(raised_hands),
+    ]);
+    let button = button.aria_toggled(Toggled::from(open));
+    on_tool_click(button, name.into(), move |_, _, cx| {
         app.update(cx, |state, cx| state.toggle_call_people(cx))
     })
+}
+
+fn hands_words(raised: usize) -> String {
+    if raised == 0 {
+        return String::new();
+    }
+    tr_with(
+        "calls.people.hands_count",
+        &[("count", &raised.to_string())],
+    )
 }
 
 pub fn lock_chip(model: &CallModel) -> Option<AnyElement> {
     model.capability.locked.then(|| {
         h_flex()
             .id("call-lock-chip")
+            .text_reading(tr("calls.people.locked"))
             .h(px(24.))
             .px(px(8.))
             .gap(px(4.))
@@ -113,7 +133,7 @@ pub fn lock_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEleme
         call_banner("call-lock-banner", theme::surface_raised(), theme::text())
             .child(banner_text(tr("calls.people.locked_detail")))
             .child(
-                pill("call-lock-unlock", tr("calls.people.unlock"), false).on_click(
+                pill("call-lock-unlock", tr("calls.people.unlock"), false).on_press(
                     move |_, _, cx| app.update(cx, |state, cx| state.set_call_lock(false, cx)),
                 ),
             )
@@ -210,6 +230,10 @@ fn has_people_menu(model: &CallModel) -> bool {
 
 fn panel_header(app: &Entity<AppState>, model: &CallModel, count: usize) -> Div {
     let (invite_app, menu_app, close_app) = (app.clone(), app.clone(), app.clone());
+    let title = tr_with(
+        "calls.people.people_count",
+        &[("count", &count.to_string())],
+    );
     h_flex()
         .w_full()
         .h(px(HEADER_HEIGHT))
@@ -222,13 +246,12 @@ fn panel_header(app: &Entity<AppState>, model: &CallModel, count: usize) -> Div 
             div()
                 .flex_1()
                 .min_w_0()
+                .id("title")
+                .heading_reading(title.clone())
                 .truncate()
                 .text_size(px(15.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(tr_with(
-                    "calls.people.people_count",
-                    &[("count", &count.to_string())],
-                )),
+                .child(title),
         )
         .when(model.can_invite(), |header| {
             header.child(
@@ -266,15 +289,16 @@ fn panel_header(app: &Entity<AppState>, model: &CallModel, count: usize) -> Div 
                 .rounded(px(7.))
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::row_hover()))
+                .button_named(tr("calls.people.close_list"))
                 .tooltip(|window, cx| Tooltip::new(tr("calls.people.close_list")).build(window, cx))
                 .child(icon(IconName::Close, 14., theme::text_muted()))
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     close_app.update(cx, |state, cx| state.toggle_call_people(cx))
                 }),
         )
 }
 
-fn section_header(title: String, action: Option<AnyElement>) -> Div {
+fn section_header(id: &'static str, title: String, action: Option<AnyElement>) -> Div {
     h_flex()
         .w_full()
         .h(px(SECTION_HEIGHT))
@@ -285,7 +309,7 @@ fn section_header(title: String, action: Option<AnyElement>) -> Div {
         .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
-        .child(title)
+        .child(div().id(id).heading_reading(title.clone()).child(title))
         .children(action)
 }
 
@@ -325,6 +349,27 @@ fn camera_icon(row: &PersonRow) -> impl IntoElement {
     }
 }
 
+/// Everything a row of the list shows about a person.
+fn row_words(name: &str, subtitle: Option<&str>, row: &PersonRow) -> String {
+    let hand = row.hand.map(|position| {
+        tr_with(
+            "calls.chrome.hand_position",
+            &[("position", &position.to_string())],
+        )
+    });
+    let muted = !row.on_hold && (row.muted || row.mic_blocked);
+    let muted = muted.then(|| tr("calls.people.muted"));
+    let camera_on = !row.on_hold && row.camera_on && !row.camera_blocked;
+    let camera_on = camera_on.then(|| tr("calls.people.camera_on"));
+    joined([
+        name.to_owned(),
+        subtitle.unwrap_or_default().to_owned(),
+        hand.unwrap_or_default(),
+        muted.unwrap_or_default(),
+        camera_on.unwrap_or_default(),
+    ])
+}
+
 fn person_row(
     app: &Entity<AppState>,
     state: &AppState,
@@ -347,11 +392,13 @@ fn person_row(
         row.label.map(str::to_owned)
     };
     let (more_app, more_mri, more_name) = (app.clone(), row.mri.clone(), row.name.clone());
+    let name = state.directory.tagged_name(&row.mri, &row.name, NAME_LIMIT);
     h_flex()
         .id(SharedString::from(format!(
             "call-people-row-{section}-{}",
             row.mri
         )))
+        .group_named(row_words(&name, subtitle.as_deref(), row))
         .group(group.clone())
         .w_full()
         .h(px(ROW_HEIGHT))
@@ -375,7 +422,7 @@ fn person_row(
                         .truncate()
                         .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(state.directory.tagged_name(&row.mri, &row.name, NAME_LIMIT)),
+                        .child(name.clone()),
                 )
                 .children(subtitle.map(|text| {
                     div()
@@ -405,6 +452,7 @@ fn person_row(
                             .ghost()
                             .xsmall()
                             .size(px(MORE_SIZE))
+                            .accessibility_label(more_for(&name))
                             .tooltip(tr("calls.people.more"))
                             .dropdown_menu_with_anchor(
                                 Anchor::TopRight,
@@ -450,6 +498,7 @@ fn lobby_section(
         v_flex()
             .w_full()
             .child(section_header(
+                "lobby",
                 tr_with(
                     "calls.people.lobby_count",
                     &[("count", &sections.lobby.len().to_string())],
@@ -459,11 +508,15 @@ fn lobby_section(
             .children(sections.lobby.iter().map(|guest| {
                 let (admit_app, deny_app) = (app.clone(), app.clone());
                 let (admit_mri, deny_mri) = (guest.mri.clone(), guest.mri.clone());
+                let name = state
+                    .directory
+                    .tagged_name(&guest.mri, &guest.name, NAME_LIMIT);
                 h_flex()
                     .id(SharedString::from(format!(
                         "call-people-lobby-{}",
                         guest.mri
                     )))
+                    .group_named(name.clone())
                     .w_full()
                     .h(px(ROW_HEIGHT))
                     .flex_none()
@@ -483,11 +536,7 @@ fn lobby_section(
                             .truncate()
                             .text_size(theme::text_label())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(state.directory.tagged_name(
-                                &guest.mri,
-                                &guest.name,
-                                NAME_LIMIT,
-                            )),
+                            .child(name.clone()),
                     )
                     .child(
                         Button::new(SharedString::from(format!(
@@ -495,6 +544,7 @@ fn lobby_section(
                             guest.mri
                         )))
                         .label(tr("common.admit"))
+                        .accessibility_label(joined([tr("common.admit"), name.clone()]))
                         .xsmall()
                         .on_click(move |_, _, cx| {
                             admit_app.update(cx, |state, cx| {
@@ -508,6 +558,7 @@ fn lobby_section(
                             guest.mri
                         )))
                         .label(tr("common.deny"))
+                        .accessibility_label(joined([tr("common.deny"), name]))
                         .ghost()
                         .xsmall()
                         .on_click(move |_, _, cx| {
@@ -557,9 +608,10 @@ fn other_row(
     let name = person.name.clone();
     h_flex()
         .id(SharedString::from(format!(
-            "call-people-other-{}",
-            person.mri
+            "call-people-other-{}-{}",
+            person.mri, person.chat_id
         )))
+        .group_named(name.clone())
         .w_full()
         .h(px(ROW_HEIGHT))
         .flex_none()
@@ -579,7 +631,7 @@ fn other_row(
                 .truncate()
                 .text_size(theme::text_label())
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(name),
+                .child(name.clone()),
         )
         .child(
             Button::new(SharedString::from(format!(
@@ -587,6 +639,7 @@ fn other_row(
                 person.mri
             )))
             .label(tr("common.invite"))
+            .accessibility_label(joined([tr("common.invite"), name]))
             .xsmall()
             .on_click(move |_, window, cx| {
                 if let Some(search) = &search {
@@ -648,6 +701,7 @@ pub fn people_panel(
         )
         .when(!sections.hands.is_empty(), |list| {
             list.child(section_header(
+                "hands",
                 tr_with(
                     "calls.people.hands_count",
                     &[("count", &sections.hands.len().to_string())],
@@ -665,6 +719,7 @@ pub fn people_panel(
             v_flex()
                 .w_full()
                 .child(section_header(
+                    group.title,
                     format!("{} ({})", group.title, group.rows.len()),
                     None,
                 ))
@@ -681,7 +736,7 @@ pub fn people_panel(
             } else {
                 tr("calls.people.not_in_call")
             };
-            list.child(section_header(title, None)).children(
+            list.child(section_header("others", title, None)).children(
                 others
                     .into_iter()
                     .map(|person| other_row(app, state, person, search)),
@@ -690,6 +745,8 @@ pub fn people_panel(
         .when(nobody, |list| {
             list.child(
                 div()
+                    .id("no-results")
+                    .text_reading(tr("calls.people.no_results"))
                     .px(px(20.))
                     .py(px(12.))
                     .text_size(theme::text_label())
@@ -772,6 +829,8 @@ pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEl
             .child(
                 v_flex()
                     .id("options-card")
+                    .role(Role::Dialog)
+                    .aria_label(tr("calls.options.title"))
                     .w(px(DIALOG_WIDTH))
                     .max_w(relative(1.))
                     .max_h(relative(0.95))

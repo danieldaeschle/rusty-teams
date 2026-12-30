@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
@@ -72,6 +73,8 @@ pub fn render_call_end(app: &Entity<AppState>, state: &AppState) -> Option<AnyEl
                             .gap(px(TEXT_GAP))
                             .child(
                                 div()
+                                    .id("call-end-title")
+                                    .heading_reading(screen.heading())
                                     .text_size(theme::text_title())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text_strong())
@@ -80,6 +83,8 @@ pub fn render_call_end(app: &Entity<AppState>, state: &AppState) -> Option<AnyEl
                             )
                             .child(
                                 div()
+                                    .id("call-end-detail")
+                                    .text_reading(screen.description())
                                     .w_full()
                                     .text_size(theme::text_body())
                                     .text_color(theme::text_muted())

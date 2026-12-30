@@ -1369,6 +1369,8 @@ calls:
     saving: "Đang lưu..."
     title: "Tùy chọn cuộc họp"
   timer:
+    minutes: "Phút"
+    seconds: "Giây"
     menu_item: "Bộ hẹn giờ"
     start: "Bắt đầu"
     pause: "Tạm dừng"
@@ -1413,6 +1415,8 @@ calls:
     unpin: "Bỏ ghim"
     whiteboard: "Bảng trắng"
   people:
+    camera_on: "Camera đang bật"
+    muted: "Đã tắt tiếng"
     guest: "Khách"
     unverified: "Chưa xác minh"
     admit_all: "Cho tất cả vào"

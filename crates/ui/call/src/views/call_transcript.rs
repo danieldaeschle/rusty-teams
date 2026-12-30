@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
@@ -104,14 +105,16 @@ impl TranscriptPanel {
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
                     .child(icon(IconName::ArrowDown, 13., theme::white()))
+                    .button_named(tr("calls.transcript.jump_latest"))
                     .child(tr("calls.transcript.jump_latest"))
-                    .on_click(cx.listener(|this, _, _, cx| this.jump_to_latest(cx))),
+                    .on_press(cx.listener(|this, _, _, cx| this.jump_to_latest(cx))),
             )
     }
 }
 
 impl Render for TranscriptPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_read = window.is_a11y_active();
         self.follow
             .update(self.scroll.offset().y, self.scroll.max_offset().y);
         if self.follow.latest {
@@ -122,11 +125,17 @@ impl Render for TranscriptPanel {
         let transcript = state.call.as_ref().map(|call| &call.model.transcript);
         let empty = transcript.is_none_or(|transcript| transcript.is_empty());
         let rows: Vec<AnyElement> = transcript
-            .map(|transcript| transcript.filtered(&query))
+            .map(|transcript| transcript.filtered_rows(&query))
             .unwrap_or_default()
             .into_iter()
-            .map(|entry| {
+            .map(|(row, entry)| {
+                let time = clock_label(entry.offset);
                 v_flex()
+                    .id(("transcript", row))
+                    .when(is_read, |line| {
+                        let words = [&entry.speaker, &time, &entry.text];
+                        line.text_reading(joined(words.map(String::clone)))
+                    })
                     .gap(px(2.))
                     .child(
                         h_flex()
@@ -145,7 +154,7 @@ impl Render for TranscriptPanel {
                                     .flex_none()
                                     .text_size(theme::text_caption())
                                     .text_color(theme::text_muted())
-                                    .child(clock_label(entry.offset)),
+                                    .child(time),
                             ),
                     )
                     .child(
@@ -197,10 +206,9 @@ impl Render for TranscriptPanel {
                     .gap(px(12.))
                     .children(rows)
                     .children(hint.map(|text| {
-                        div()
+                        read_text("hint", text)
                             .text_size(theme::text_label())
                             .text_color(theme::text_muted())
-                            .child(text)
                     })),
             );
         let body = v_flex()

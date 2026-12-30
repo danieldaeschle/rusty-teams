@@ -1,6 +1,7 @@
 use crate::i18n::tr;
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, tooltip::Tooltip};
+use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
 use super::call_view::{camera_button, mute_button, round_control};
@@ -50,8 +51,9 @@ fn stop_button(app: &Entity<AppState>) -> Stateful<Div> {
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|button| button.opacity(0.85))
+        .button_named(tr("calls.chrome.stop_sharing"))
         .child(tr("calls.chrome.stop_sharing"))
-        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.stop_call_share(cx)))
+        .on_press(move |_, _, cx| app.update(cx, |state, cx| state.stop_call_share(cx)))
 }
 
 fn sound_button(app: &Entity<AppState>, sound: bool) -> Stateful<Div> {
@@ -63,10 +65,9 @@ fn sound_button(app: &Entity<AppState>, sound: bool) -> Stateful<Div> {
     };
     round_control("share-bar-sound", glyph, background, foreground)
         .size(px(BUTTON_SIZE))
-        .tooltip(|window, cx| {
-            Tooltip::new(tr("calls.chrome.include_computer_sound")).build(window, cx)
-        })
-        .on_click(move |_, _, cx| {
+        .icon_button_named(tr("calls.chrome.include_computer_sound"))
+        .aria_toggled(Toggled::from(sound))
+        .on_press(move |_, _, cx| {
             app.update(cx, |state, cx| state.set_call_share_sound(!sound, cx))
         })
 }
@@ -78,17 +79,15 @@ fn pin_button(windows: &Entity<CallWindows>, pinned: bool) -> Stateful<Div> {
     } else {
         (IconName::Pin, theme::surface(), theme::text())
     };
+    let label = if pinned {
+        tr("share_bar.unpin")
+    } else {
+        tr("share_bar.keep_visible")
+    };
     round_control("share-bar-pin", glyph, background, foreground)
         .size(px(BUTTON_SIZE))
-        .tooltip(move |window, cx| {
-            Tooltip::new(if pinned {
-                tr("share_bar.unpin")
-            } else {
-                tr("share_bar.keep_visible")
-            })
-            .build(window, cx)
-        })
-        .on_click(move |_, _, cx| windows.update(cx, |windows, cx| windows.toggle_pin(cx)))
+        .icon_button_named(label)
+        .on_press(move |_, _, cx| windows.update(cx, |windows, cx| windows.toggle_pin(cx)))
 }
 
 /// Where the window has a rounded client-side frame (Linux), the bar takes its corners: the
@@ -121,6 +120,7 @@ fn bottom_corners(radius: f32) -> Corners<Pixels> {
 fn grip(text: SharedString, draggable: bool) -> Stateful<Div> {
     let grip = h_flex()
         .id("share-bar-grip")
+        .text_reading(text.clone())
         .flex_1()
         .min_w_0()
         .h_full()
