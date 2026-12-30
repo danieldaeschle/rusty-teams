@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use calling::nearby_rooms::NearbyRoom;
 use chatsvc::PersonSchedule;
 use chrono::{DateTime, Duration, Utc};
 use futures_util::future::join_all;
@@ -126,6 +127,24 @@ pub fn filter_prejoin_rooms(
     matched.into_iter().cloned().collect()
 }
 
+/// Two rooms of the demo organization that are heard close by.
+pub fn demo_nearby_rooms() -> Vec<(NearbyRoom, MeetingRoom)> {
+    (crate::demo::meeting_rooms().into_iter())
+        .skip(1)
+        .step_by(2)
+        .take(2)
+        .map(|room| {
+            let heard = NearbyRoom {
+                user_id: format!("demo-nearby-{}", room.name.to_lowercase()),
+                code: Some(1),
+                signal: -60,
+                beside: false,
+            };
+            (heard, room)
+        })
+        .collect()
+}
+
 impl AppState {
     pub fn meeting_rooms(&self) -> oneshot::Receiver<Result<Vec<MeetingRoom>, String>> {
         let (sender, receiver) = oneshot::channel();
@@ -187,6 +206,17 @@ impl AppState {
             };
             let _ = sender.send(resolved);
         });
+        receiver
+    }
+
+    /// The room of a device that was heard close by. None for a room of another organization.
+    pub fn room_of(&self, user_id: String) -> oneshot::Receiver<Option<MeetingRoom>> {
+        let (sender, receiver) = oneshot::channel();
+        if let Some(launcher) = self.call_launcher.clone().filter(|_| !self.mode.demo) {
+            runtime::spawn(async move {
+                let _ = sender.send(launcher.room_of(&user_id).await);
+            });
+        }
         receiver
     }
 

@@ -1089,6 +1089,8 @@ calls:
     search_room: "搜尋會議室"
     rooms_failed: "無法載入會議室"
     rooms_none: "找不到會議室"
+    nearby_rooms: "附近的會議室"
+    turn_on_bluetooth: "開啟藍牙以自動偵測附近的會議室。"
     room_audio_hint: "您的裝置將以無音訊方式加入，由會議室提供麥克風與喇叭。"
   join_dialog:
     title: 使用會議識別碼加入
@@ -3390,6 +3392,20 @@ forward:
   title: "轉寄此郵件"
   to_group_chat: "會將訊息轉送到群組聊天"
   to: "收件者：%{title}"
+chat_tabs:
+  add: "新增索引標籤"
+  add_website: "新增網站"
+  invalid_link: "這不是有效的 URL。"
+  link: "新增網站連結"
+  name: "索引標籤名稱"
+  name_taken: "您已經該名稱的索引標籤。請嘗試不同的名稱。"
+  opens_in_browser: "系統會將此網站新增為索引標籤，並在瀏覽器視窗中開啟。"
+  remove: "移除"
+  remove_body: "將永久刪除 %{name} 索引標籤。"
+  remove_question: "要移除此索引標籤嗎?"
+  remove_yes: "是，移除索引標籤"
+  rename: "重新命名"
+  title: "新增網站標題 (選擇性)"
 group_name:
   button_tooltip: "命名群組聊天"
   field_label: "群組名稱"

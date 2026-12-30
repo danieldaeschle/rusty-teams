@@ -43,6 +43,8 @@ finish-args:
   - --talk-name=com.microsoft.identity.broker1
   # Idle time on GNOME, whose compositor has no ext-idle-notify-v1, for Away after five minutes.
   - --talk-name=org.gnome.Mutter.IdleMonitor
+  # Meeting rooms close by, found over Bluetooth.
+  - --system-talk-name=org.bluez
   # Downloaded files and attachments.
   - --filesystem=xdg-download
   # Snap Firefox keeps the session profile in ~/snap/<name>/common, which the snap can write

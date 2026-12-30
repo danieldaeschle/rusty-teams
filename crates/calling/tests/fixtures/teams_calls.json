@@ -516,6 +516,53 @@
         }
       }
     },
+    "invite a room close by": {
+      "source": "calling-pluginless `addRoomParticipant`, room found over Bluetooth (`proximitySource` 1), `deviceType` is the own device",
+      "method": "POST",
+      "link": "addParticipantAndModality",
+      "body": {
+        "disableUnmute": false,
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          },
+          "to": [
+            {
+              "id": "<string>",
+              "displayName": "<string>",
+              "participantId": "<string>"
+            }
+          ]
+        },
+        "participantInvitationData": {
+          "invitationData": {
+            "meetingInfo": {
+              "organizerId": "<string>",
+              "tenantId": "<string>"
+            },
+            "proximitySource": 1,
+            "deviceType": "computer",
+            "autoAcceptAuthorization": {
+              "token": "<number>"
+            }
+          }
+        },
+        "replacementDetails": null,
+        "groupContext": null,
+        "groupChat": {
+          "threadId": "<string>",
+          "messageId": "0"
+        },
+        "links": {
+          "addParticipantSuccess": "<string>",
+          "addParticipantFailure": "<string>"
+        }
+      }
+    },
     "create breakout rooms": {
       "source": "`createBreakoutRooms` of the breakout room service in 669515",
       "body": {

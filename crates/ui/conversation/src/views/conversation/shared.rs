@@ -16,6 +16,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -33,7 +34,7 @@ use teams_core::{
 use super::transfer_picker::{TransferKind, open_transfer_picker};
 use super::{ConversationView, MessageScroll};
 use crate::active_locale::localized_input;
-use crate::app_state::Selection;
+use crate::app_state::{AppState, Selection};
 use crate::backend::Engine;
 use crate::channel_files::{
     Crumb, DownloadSource, INITIAL_SHARED_CACHE_LIMIT, LibraryPath, LibrarySort,
@@ -51,15 +52,19 @@ use crate::sidebar_model::ChannelKind;
 use crate::theme;
 use crate::views::attachment_tray::{display_name, read_attachment};
 use crate::views::channel_tabs::{
-    ChannelPane, FOLDED_TABS_WIDTH, TabAction, TabBarActions, fallback_tab_link, render_tab_bar,
-    tab_action,
+    ADD_TAB_WIDTH, ChannelPane, FOLDED_TABS_WIDTH, TabAction, TabBarActions, TabChanges,
+    fallback_tab_link, render_tab_bar, tab_action,
 };
 use crate::views::chat_pop_out;
+use crate::views::chat_tab_dialog::{
+    confirm_remove_tab, open_add_tab_dialog, open_rename_tab_dialog,
+};
 use crate::views::shared_tab::{
     AccessActions, AccessOverviewView, AccessTab, LibraryView, Listing, MessageItemAction,
     MessageList, MessagesView, SharedCommand, SharedRun, SharedScope, access_unique_change_role,
     render_access_overview, render_library, render_messages,
 };
+use crate::views::widgets::menu_icon;
 
 const LIBRARY_KEY: &str = "library";
 const NEW_FOLDER_PLACEHOLDER: &str = "conversation.shared.folder_name";
@@ -1063,11 +1068,15 @@ impl ConversationView {
 
     /// What the tabs of a chat or channel may take, also keeping the title its room.
     pub(super) fn room_for_tabs(&self, window: &Window, cx: &App) -> f32 {
+        let add_width = match self.chat_with_tabs(cx) {
+            Some(_) => ADD_TAB_WIDTH,
+            None => 0.,
+        };
         self.header_fit
             .folded_tabs(if self.channel_tabs.is_empty() {
-                0.
+                add_width
             } else {
-                FOLDED_TABS_WIDTH
+                add_width + FOLDED_TABS_WIDTH
             });
         if self.tabs_below_title(window, cx) {
             self.header_width(window, cx) - 2. * super::HEADER_PADDING
@@ -1086,6 +1095,30 @@ impl ConversationView {
                 tab_view
                     .update(cx, |this, cx| this.open_channel_tab(index, cx))
                     .ok();
+            }),
+            changes: self
+                .chat_with_tabs(cx)
+                .map(|chat_id| self.tab_changes(chat_id)),
+        }
+    }
+
+    /// The open chat, when the user can change its tabs.
+    pub(super) fn chat_with_tabs(&self, cx: &App) -> Option<String> {
+        self.chat_id()
+            .filter(|chat_id| self.app.read(cx).can_change_tabs(chat_id))
+    }
+
+    fn tab_changes(&self, chat_id: String) -> TabChanges {
+        let (app, chat) = (self.app.clone(), chat_id.clone());
+        let tabs = self.channel_tabs.clone();
+        let menu_app = self.app.clone();
+        TabChanges {
+            add: Rc::new(move |window, cx| {
+                open_add_tab_dialog(app.clone(), chat.clone(), "", window, cx)
+            }),
+            menu: Rc::new(move |popup, index, _, _| match tabs.get(index) {
+                Some(tab) if !is_storyline(tab) => tab_menu(popup, &menu_app, &chat_id, tab),
+                _ => popup,
             }),
         }
     }
@@ -1121,11 +1154,13 @@ impl ConversationView {
         let Some(tab) = self.channel_tabs.get(index).cloned() else {
             return;
         };
-        if tab
-            .definition_id
-            .eq_ignore_ascii_case(state::storyline::STORYLINE_APP_ID)
-        {
+        if is_storyline(&tab) {
             self.open_storyline_in_browser(cx);
+            return;
+        }
+        if let Some(url) = &tab.open_url
+            && open_preferred_in_app(url, &tab.name, cx)
+        {
             return;
         }
         let resolved = self.tab_links.get(&tab.tab_id).map(String::as_str);
@@ -1693,6 +1728,7 @@ impl ConversationView {
                         }),
                         has_library: !self.in_chat(),
                         can_upload: self.can_upload_to_chat(cx),
+                        can_add_tab: self.chat_with_tabs(cx).is_some(),
                         uploading: self.chat_upload_running,
                         list: &self.shared.message_list,
                         cache_can_expand: current && self.shared.message_cache.expandable(),
@@ -2115,6 +2151,18 @@ impl ConversationView {
                     });
                 }
             }
+            MessageItemAction::AddTab => match item.content {
+                SharedContent::File(card) => self.app.update(cx, |state, cx| {
+                    state.add_file_tab(conversation_id, &item.message_id, &card, cx)
+                }),
+                SharedContent::Link(url) => open_add_tab_dialog(
+                    self.app.clone(),
+                    conversation_id.to_owned(),
+                    &url,
+                    window,
+                    cx,
+                ),
+            },
             MessageItemAction::Open => match item.content {
                 SharedContent::File(card) => {
                     if !open_preferred_in_app(&card.open_url, &card.name, cx)
@@ -5131,6 +5179,49 @@ impl ConversationView {
         })
         .detach();
     }
+}
+
+fn is_storyline(tab: &ChannelTabRecord) -> bool {
+    tab.definition_id
+        .eq_ignore_ascii_case(state::storyline::STORYLINE_APP_ID)
+}
+
+fn tab_menu(
+    popup: PopupMenu,
+    app: &Entity<AppState>,
+    chat_id: &str,
+    tab: &ChannelTabRecord,
+) -> PopupMenu {
+    let entry =
+        |label: &str,
+         glyph: IconName,
+         open: fn(Entity<AppState>, String, ChannelTabRecord, &mut Window, &mut App)| {
+            let (app, chat_id, tab) = (app.clone(), chat_id.to_owned(), tab.clone());
+            PopupMenuItem::new(tr(label))
+                .icon(menu_icon(glyph))
+                .on_click(move |_, window, cx| {
+                    open(app.clone(), chat_id.clone(), tab.clone(), window, cx)
+                })
+        };
+    let link = tab.open_url.clone();
+    popup
+        .item(entry(
+            "chat_tabs.rename",
+            IconName::Pencil,
+            open_rename_tab_dialog,
+        ))
+        .when_some(link, |popup, url| {
+            popup.item(
+                PopupMenuItem::new(tr("common.copy_link"))
+                    .icon(menu_icon(IconName::Link))
+                    .on_click(move |_, _, cx| app_ui_kit::render::hooks::copy_link(&url, cx)),
+            )
+        })
+        .item(entry(
+            "chat_tabs.remove",
+            IconName::Trash,
+            confirm_remove_tab,
+        ))
 }
 
 /// A file keeps its extension when it is renamed, as in Teams: without it nothing opens the file.

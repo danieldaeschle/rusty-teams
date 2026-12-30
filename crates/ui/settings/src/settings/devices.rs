@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use app_ui_kit::spoken::SpokenControl as _;
+use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use calling::camera::{CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraHotplug, list_cameras};
 use calling::devices::{DeviceLists, list_devices, shared_factory};
 use calling::green_screen::ScreenColor;
@@ -240,7 +240,9 @@ impl DevicesView {
     }
 
     fn start_preview(&mut self, cx: &Context<Self>) {
-        if !self.preview_blocked {
+        // Tests never open the real camera of the machine.
+        let testing = cfg!(any(test, feature = "test-support"));
+        if !self.preview_blocked && !testing {
             let quality = self.app.read(cx).call_video_quality;
             self.preview.start(&self.camera, quality);
         }
@@ -348,7 +350,7 @@ impl DevicesView {
             theme::text_muted(),
             on,
         )
-        .on_click(cx.listener(move |view, _, _, cx| view.set_green_screen(!on, cx)));
+        .on_press(cx.listener(move |view, _, _, cx| view.set_green_screen(!on, cx)));
         let color = (self.hovered.or(effects.screen_color))
             .map(|color| rgb(u32::from_be_bytes([0, color.0[0], color.0[1], color.0[2]])));
         let picking = self.picking;
@@ -376,6 +378,23 @@ impl DevicesView {
             .into_iter()
             .chain(color_row)
             .collect()
+    }
+
+    /// Said when it changes, except the frames per second, which change all the time.
+    fn read_preview_status(&self) -> Stateful<Div> {
+        let status = read_text("camera-preview-status", self.preview_status());
+        match self.preview_fps() {
+            Some(_) => status,
+            None => status.aria_live_polite(),
+        }
+    }
+
+    fn preview_fps(&self) -> Option<f32> {
+        let is_shown = !self.preview_blocked
+            && !self.picking
+            && self.preview.failure().is_none()
+            && !self.preview.background_failed();
+        self.preview.fps().filter(|_| is_shown)
     }
 
     fn preview_status(&self) -> String {
@@ -474,7 +493,7 @@ impl DevicesView {
                 theme::text_muted(),
                 mic.music_mode,
             )
-            .on_click(move |_, _, cx| {
+            .on_press(move |_, _, cx| {
                 music_view.update(cx, |view, cx| {
                     view.set_mic(
                         MicSettings {
@@ -489,7 +508,7 @@ impl DevicesView {
             control_row(
                 tr("status_menu.test_call"),
                 tr("settings.devices.test_call_detail"),
-                text_button("settings-test-call", tr("status_menu.test_call")).on_click(
+                text_button("settings-test-call", tr("status_menu.test_call")).on_press(
                     move |_, _, cx| call_app.update(cx, |state, cx| state.start_test_call(cx)),
                 ),
             )
@@ -515,7 +534,7 @@ impl DevicesView {
             theme::text_muted(),
             on,
         )
-        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_headset_buttons(!on, cx)))
+        .on_press(move |_, _, cx| app.update(cx, |state, cx| state.set_headset_buttons(!on, cx)))
     }
 
     fn incoming_noise_row(&self, cx: &App) -> Stateful<Div> {
@@ -528,10 +547,10 @@ impl DevicesView {
             theme::text_muted(),
             on,
         )
-        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_incoming_noise(!on, cx)))
+        .on_press(move |_, _, cx| app.update(cx, |state, cx| state.set_incoming_noise(!on, cx)))
     }
 
-    fn second_ringer_row(&self, outputs: &[DeviceEntry], cx: &App) -> Div {
+    fn second_ringer_row(&self, outputs: &[DeviceEntry], cx: &App) -> Stateful<Div> {
         let chosen = self.app.read(cx).second_ringer.clone();
         let options = ringer_options(outputs, chosen);
         let current = options
@@ -612,7 +631,7 @@ impl DevicesView {
         }
         let view = cx.entity();
         toggle_row(id, title, detail, theme::text_muted(), on)
-            .on_click(move |_, _, cx| view.update(cx, |view, cx| view.set_mic(flip(mic), cx)))
+            .on_press(move |_, _, cx| view.update(cx, |view, cx| view.set_mic(flip(mic), cx)))
     }
 
     fn camera_block(&self, cx: &mut Context<Self>) -> Div {
@@ -691,17 +710,21 @@ impl DevicesView {
                     .child(
                         v_flex()
                             .gap(px(12.))
-                            .child(device_label(tr("calls.prejoin.camera")))
-                            .child(select("camera-select", camera_label, false, camera_choices))
-                            .child(device_label(tr("calls.prejoin.background")))
-                            .child(menu_select(
-                                "background-select",
-                                background_label,
-                                SELECT_WIDTH,
-                                false,
-                                move |menu| {
-                                    background_items(menu, &background_app, &background_menu)
-                                },
+                            .child(labelled(
+                                tr("calls.prejoin.camera"),
+                                select("camera-select", camera_label, false, camera_choices),
+                            ))
+                            .child(labelled(
+                                tr("calls.prejoin.background"),
+                                menu_select(
+                                    "background-select",
+                                    background_label,
+                                    SELECT_WIDTH,
+                                    false,
+                                    move |menu| {
+                                        background_items(menu, &background_app, &background_menu)
+                                    },
+                                ),
                             )),
                     ),
             )
@@ -710,7 +733,7 @@ impl DevicesView {
                     .px(px(crate::views::settings_rows::ROW_INSET))
                     .text_size(theme::text_small())
                     .text_color(theme::text_muted())
-                    .child(self.preview_status()),
+                    .child(self.read_preview_status()),
             )
     }
 
@@ -728,7 +751,7 @@ impl DevicesView {
                     theme::text_muted(),
                     (effect.read)(&effects),
                 )
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     view.update(cx, |view, cx| {
                         let mut changed = view.app.read(cx).call_effects;
                         flip(&mut changed);
@@ -745,14 +768,15 @@ impl DevicesView {
         rows
     }
 
-    fn strength_row(&self, effects: CameraEffects, cx: &mut Context<Self>) -> Div {
+    fn strength_row(&self, effects: CameraEffects, cx: &mut Context<Self>) -> Stateful<Div> {
         let levels = SOFT_FOCUS_LEVELS.map(|(id, label_key, level)| {
             let view = cx.entity();
             text_button(id, tr(label_key))
+                .aria_toggled((effects.soft_focus_strength == level).into())
                 .when(effects.soft_focus_strength == level, |button| {
                     button.bg(theme::accent()).text_color(theme::on_accent())
                 })
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     view.update(cx, |view, cx| {
                         let changed = CameraEffects {
                             soft_focus_strength: level,
@@ -812,11 +836,17 @@ fn ringer_options(outputs: &[DeviceEntry], chosen: Option<SecondRinger>) -> Vec<
     options
 }
 
-fn device_label(text: String) -> Div {
-    div()
+fn labelled(name: String, control: impl IntoElement) -> Stateful<Div> {
+    let label = div()
         .text_size(theme::text_small())
         .text_color(theme::text_muted())
-        .child(text)
+        .child(name.clone());
+    v_flex()
+        .id(SharedString::from(name.clone()))
+        .group_named(name)
+        .gap(px(12.))
+        .child(label)
+        .child(control)
 }
 
 impl Render for DevicesView {
@@ -839,7 +869,7 @@ impl Render for DevicesView {
                     theme::text_muted(),
                     report_on,
                 )
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     report_app.update(cx, |state, cx| {
                         state.set_call_report_enabled(!report_on, cx)
                     })

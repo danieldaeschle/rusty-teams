@@ -37,7 +37,7 @@ impl Render for PrivacyView {
         let toggle =
             |id: &'static str, title: &str, detail: &str, on, change: ChatSettingChange| {
                 let app = self.app.clone();
-                toggle_row(id, tr(title), tr(detail), theme::text_muted(), on).on_click(
+                toggle_row(id, tr(title), tr(detail), theme::text_muted(), on).on_press(
                     move |_, _, cx| {
                         let change = change.clone();
                         app.update(cx, |state, cx| state.save_chat_setting(change, cx))
@@ -78,7 +78,6 @@ impl Render for PrivacyView {
                         "settings-open-location",
                         tr("settings.privacy.location_open"),
                     )
-                    .button_named(tr("settings.privacy.location_open"))
                     .on_press(|_, _, cx| app_base::open_link::open_location_settings(cx)),
                 )
             });

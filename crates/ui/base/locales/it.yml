@@ -1089,6 +1089,8 @@ calls:
     search_room: "Cerca una sala"
     rooms_failed: "Impossibile caricare le sale"
     rooms_none: "Nessuna sala trovata"
+    nearby_rooms: "Sale nelle vicinanze"
+    turn_on_bluetooth: "Attiva Bluetooth per rilevare automaticamente le sale riunioni nelle vicinanze."
     room_audio_hint: "Il tuo dispositivo entrerà senza audio così la sala gestisce microfono e altoparlanti."
   join_dialog:
     title: Partecipa con un ID riunione
@@ -3390,6 +3392,20 @@ forward:
   title: Inoltra questo messaggio
   to_group_chat: "Il messaggio verrà inoltrato a una chat di gruppo"
   to: "A: %{title}"
+chat_tabs:
+  add: "Aggiungi una scheda"
+  add_website: "Aggiungi sito Web"
+  invalid_link: "URL non valido."
+  link: "Aggiungi collegamento al sito Web"
+  name: "Nome scheda"
+  name_taken: "Esiste già una scheda con questo nome. Digitane un altro."
+  opens_in_browser: "Questo sito verrà aggiunto come scheda e aperto in una finestra del browser."
+  remove: "Rimuovi"
+  remove_body: "La scheda %{name} verrà rimossa in modo permanente."
+  remove_question: "Rimuovere la scheda?"
+  remove_yes: "Sì, rimuovi la scheda"
+  rename: "Rinomina"
+  title: "Aggiungi titolo sito web (facoltativo)"
 group_name:
   button_tooltip: "Nome chat di gruppo"
   field_label: Nome del gruppo

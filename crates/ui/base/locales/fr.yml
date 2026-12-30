@@ -1089,6 +1089,8 @@ calls:
     search_room: "Recherchez une salle"
     rooms_failed: "Impossible de charger les salles"
     rooms_none: "Aucune salle trouvée"
+    nearby_rooms: "Salles à proximité"
+    turn_on_bluetooth: "Activez le Bluetooth pour détecter automatiquement les salles à proximité."
     room_audio_hint: "Votre appareil rejoindra la réunion sans audio afin que la salle gère le micro et les haut-parleurs."
   join_dialog:
     title: Rejoindre avec un ID de réunion
@@ -3390,6 +3392,20 @@ forward:
   title: "Transférer ce message"
   to_group_chat: "Le message sera transféré à une conversation de groupe"
   to: "À : %{title}"
+chat_tabs:
+  add: "Ajouter un onglet"
+  add_website: "Ajouter un site web"
+  invalid_link: "Cette URL n’est pas valide."
+  link: "Ajouter le lien du site web"
+  name: "Nom de l’onglet"
+  name_taken: "Désolé... Un autre onglet porte déjà ce nom. Veuillez utiliser un autre nom."
+  opens_in_browser: "Ce site sera ajouté sous forme d’onglet et ouvert dans une fenêtre de navigateur."
+  remove: "Supprimer"
+  remove_body: "L’onglet %{name} sera définitivement supprimé."
+  remove_question: "Voulez-vous supprimer cet onglet ?"
+  remove_yes: "Oui, supprimer l'onglet"
+  rename: "Renommer"
+  title: "Ajouter le titre du site web (facultatif)"
 group_name:
   button_tooltip: "Intituler la conversation de groupe"
   field_label: "Nom du groupe"

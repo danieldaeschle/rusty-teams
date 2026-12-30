@@ -1458,6 +1458,7 @@ pub(super) async fn on_command(
         Some(CallCommand::Invite {
             callees,
             group_thread,
+            room_code,
         }) => {
             let only_bot = callees.iter().all(|callee| callee.mri == TOGETHER_BOT_MRI);
             let thread = group_thread.or_else(|| s.meeting_chat.clone());
@@ -1468,6 +1469,7 @@ pub(super) async fn on_command(
                     &callees,
                     thread.as_deref(),
                     s.meeting_target.as_ref(),
+                    room_code,
                     &s.links,
                 )
             })
@@ -1508,6 +1510,7 @@ pub(super) async fn on_command(
                     &[invitee],
                     thread.as_deref(),
                     s.meeting_target.as_ref(),
+                    None,
                     &s.links,
                 )
                 .await;

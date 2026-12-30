@@ -1,5 +1,6 @@
 use crate::notify::pause::WeeklyPause;
 use app_base::format::{WeekdayWidth, clock_label, weekday_name};
+use app_ui_kit::spoken::SpokenControl as _;
 use chrono::NaiveTime;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,7 +22,8 @@ use crate::presence_follow::{
 };
 use crate::theme;
 use crate::views::settings_rows::{
-    Choice, caption, control_group, control_row, select, stacked_field, text_button, toggle_row,
+    Choice, caption, control_group, control_row, listed_row, select, stacked_field, text_button,
+    toggle_row,
 };
 use app_calendar_state::CalendarState;
 
@@ -153,7 +155,7 @@ pub fn render(
             Some(
                 h_flex().justify_end().px_4().child(
                     text_button("system-notification-settings", tr("common.settings"))
-                        .on_click(|_, _, cx| app_base::open_link::open_notification_settings(cx)),
+                        .on_press(|_, _, cx| app_base::open_link::open_notification_settings(cx)),
                 ),
             )
         } else {
@@ -189,7 +191,7 @@ pub fn render(
                 "settings-test-notification",
                 tr("settings.notifications.send_test"),
             )
-            .on_click(move |_, _, cx| {
+            .on_press(move |_, _, cx| {
                 test_center.update(cx, |center, cx| center.send_test_notification(cx))
             }),
         ))
@@ -201,7 +203,7 @@ pub fn render(
                 } else {
                     "notify.badge_detail"
                 }),
-                text_button("settings-test-badge", tr("notify.badge_button")).on_click(
+                text_button("settings-test-badge", tr("notify.badge_button")).on_press(
                     move |_, _, cx| badge_center.update(cx, |center, cx| center.test_badge(cx)),
                 ),
             ))
@@ -372,7 +374,7 @@ fn weekly_pause(app: &Entity<AppState>, calendar: &Entity<CalendarState>, cx: &A
             theme::text_muted(),
             pause.enabled,
         )
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             toggle.update(cx, |state, cx| {
                 state.set_weekly_pause(
                     WeeklyPause {
@@ -404,6 +406,8 @@ fn weekly_pause(app: &Entity<AppState>, calendar: &Entity<CalendarState>, cx: &A
             .rounded(px(6.))
             .text_size(theme::text_small())
             .font_weight(FontWeight::SEMIBOLD)
+            .button_named(weekday_name(day, WeekdayWidth::Full))
+            .aria_toggled(on.into())
             .child(weekday_name(day, WeekdayWidth::Short));
         let chip = if on {
             chip.bg(theme::accent()).text_color(theme::on_accent())
@@ -413,9 +417,9 @@ fn weekly_pause(app: &Entity<AppState>, calendar: &Entity<CalendarState>, cx: &A
                 .hover(|chip| chip.bg(theme::popup_hover()))
         };
         if next == 0 {
-            return chip;
+            return chip.on_press_nothing();
         }
-        chip.cursor_pointer().on_click(move |_, _, cx| {
+        chip.cursor_pointer().on_press(move |_, _, cx| {
             app.update(cx, |state, cx| {
                 state.set_weekly_pause(
                     WeeklyPause {
@@ -475,24 +479,22 @@ fn pause_time(app: &Entity<AppState>, pause: WeeklyPause, start: bool) -> impl I
     select(id, clock_label(&current), false, choices)
 }
 
-fn followed_rows(app: &Entity<AppState>, cx: &App) -> Vec<Div> {
+fn followed_rows(app: &Entity<AppState>, cx: &App) -> Vec<Stateful<Div>> {
     app.read(cx)
         .followed_presence
         .iter()
         .enumerate()
         .map(|(index, person)| {
             let (app, user_id, name) = (app.clone(), person.user_id.clone(), person.name.clone());
-            control_row(
-                person.name.clone(),
-                "",
-                text_button(("settings-unfollow-presence", index), turn_off()).on_click(
-                    move |_, _, cx| {
-                        app.update(cx, |state, cx| {
-                            state.set_presence_followed(&user_id, &name, false, cx)
-                        })
-                    },
-                ),
-            )
+            let button = text_button(("settings-unfollow-presence", index), turn_off()).on_press(
+                move |_, _, cx| {
+                    app.update(cx, |state, cx| {
+                        state.set_presence_followed(&user_id, &name, false, cx)
+                    })
+                },
+            );
+            let row = control_row(person.name.clone(), "", button);
+            listed_row(("settings-followed-person", index), row)
         })
         .collect()
 }
@@ -506,7 +508,7 @@ fn preview_toggle(app: &Entity<AppState>, on: bool) -> Stateful<Div> {
         theme::text_muted(),
         on,
     )
-    .on_click(move |_, _, cx| {
+    .on_press(move |_, _, cx| {
         app.update(cx, |state, cx| {
             state.save_chat_setting(ChatSettingChange::ShowPreview(!on), cx)
         })
@@ -524,7 +526,7 @@ fn toggle_element(center: &Entity<NotificationCenter>, toggle: &Toggle, on: bool
         theme::text_muted(),
         on,
     )
-    .on_click(move |_, _, cx| {
+    .on_press(move |_, _, cx| {
         center.update(cx, |center, cx| {
             center.update_settings(cx, |settings| {
                 let value = field(settings);
@@ -571,7 +573,7 @@ fn sound_row(
     enabled: bool,
     field: SoundAccessor,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let choices = options
         .iter()
         .map(|sound| {
@@ -607,7 +609,7 @@ pub(super) fn preview_button(
         tr("common.preview")
     };
     let center = center.clone();
-    text_button(id, label).on_click(move |_, _, cx| {
+    text_button(id, label).on_press(move |_, _, cx| {
         center.update(cx, |center, cx| {
             if playing {
                 center.stop_preview(cx)

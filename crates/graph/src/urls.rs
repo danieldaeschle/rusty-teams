@@ -43,7 +43,7 @@ pub fn user_profile(user_id: &str) -> String {
 
 pub fn user_mail(user_id: &str) -> String {
     format!(
-        "{GRAPH}/v1.0/users/{}?$select=mail,userPrincipalName",
+        "{GRAPH}/v1.0/users/{}?$select=displayName,mail,userPrincipalName",
         segment(user_id)
     )
 }

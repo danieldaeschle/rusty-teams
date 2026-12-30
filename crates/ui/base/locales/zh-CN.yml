@@ -1089,6 +1089,8 @@ calls:
     search_room: "搜索会议室"
     rooms_failed: "无法加载会议室"
     rooms_none: "未找到会议室"
+    nearby_rooms: "附近的会议室"
+    turn_on_bluetooth: "启用蓝牙以自动检测附近的会议室。"
     room_audio_hint: "你的设备将在无音频的情况下加入，由会议室提供麦克风和扬声器。"
   join_dialog:
     title: 使用会议 ID 加入
@@ -3390,6 +3392,20 @@ forward:
   title: "转发此消息"
   to_group_chat: "消息将转发到群组聊天"
   to: "转发到：%{title}"
+chat_tabs:
+  add: "添加选项卡"
+  add_website: "添加网站"
+  invalid_link: "这不是有效的 URL。"
+  link: "添加网站链接"
+  name: "选项卡名称"
+  name_taken: "已存在使用该名称的选项卡。请尝试其他名称。"
+  opens_in_browser: "此站点将添加作为标签页并在浏览器窗口中打开。"
+  remove: "删除"
+  remove_body: "将永久删除“%{name}”选项卡。"
+  remove_question: "是否要删除该选项卡?"
+  remove_yes: "是，删除选项卡"
+  rename: "重命名"
+  title: "添加网站标题(可选)"
 group_name:
   button_tooltip: "命名多人会话"
   field_label: "群聊名称"

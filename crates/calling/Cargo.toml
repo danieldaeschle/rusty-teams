@@ -53,7 +53,9 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 libc = "0.2"
 # relax-void-encoding: the frame for Vision and its mask are CVPixelBufferRef, an opaque CF pointer.
 objc2 = { version = "0.6", features = ["relax-void-encoding"] }
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSDictionary", "NSProcessInfo", "NSString", "NSUUID", "NSValue"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSData", "NSDictionary", "NSProcessInfo", "NSString", "NSUUID", "NSValue"] }
+objc2-core-bluetooth = "0.3"
+dispatch2 = "0.3"
 objc2-core-audio = "0.3"
 objc2-core-audio-types = "0.3"
 objc2-core-foundation = "0.3"
@@ -71,6 +73,9 @@ ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "
 pollster = "0.2"
 wgpu = { version = "29.0.4", default-features = false, features = ["std", "parking_lot", "dx12", "wgsl"] }
 windows = { version = "0.62", features = [
+    "Devices_Bluetooth_Advertisement",
+    "Foundation_Collections",
+    "Storage_Streams",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

@@ -39,6 +39,7 @@ impl AppState {
                 display_name: String::new(),
             }],
             group_thread: None,
+            room_code: None,
         });
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(BOT_TIMEOUT).await;

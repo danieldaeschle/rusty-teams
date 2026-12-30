@@ -1,9 +1,11 @@
 //! A list of people kept on the account, with a search field to add somebody.
 
+use app_ui_kit::spoken::SpokenControl as _;
 use std::collections::HashMap;
 
 use chatsvc::emotions::user_id_from_mri;
 use gpui_kit::component::v_flex;
+
 use gpui_kit::*;
 use teams_core::ChatSettingChange;
 
@@ -12,7 +14,7 @@ use crate::i18n::tr;
 use crate::runtime;
 use crate::theme;
 use crate::views::new_chat::NewChatDraft;
-use crate::views::settings_rows::{control_row, stacked_field, text_button};
+use crate::views::settings_rows::{Detail, control_row, listed_row, stacked_field, text_button};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PeopleKind {
@@ -180,11 +182,11 @@ impl PeopleList {
         }
     }
 
-    fn detail(&self) -> String {
+    fn detail(&self) -> Detail {
         match self.kind {
-            _ if self.failed => tr("settings.calls.identify_me_unavailable"),
-            PeopleKind::Vips => tr("settings.privacy.manage_vips_detail"),
-            PeopleKind::SignInterpreters => tr("settings.appearance.interpreters_detail"),
+            _ if self.failed => Detail::news(tr("settings.calls.identify_me_unavailable")),
+            PeopleKind::Vips => tr("settings.privacy.manage_vips_detail").into(),
+            PeopleKind::SignInterpreters => tr("settings.appearance.interpreters_detail").into(),
         }
     }
 }
@@ -210,8 +212,8 @@ impl Render for PeopleList {
         people.sort_by_key(|(name, _)| name.to_lowercase());
         let rows = people.into_iter().enumerate().map(|(index, (name, mri))| {
             let button = text_button(("settings-remove-person", index), tr("common.remove"))
-                .on_click(cx.listener(move |list, _, _, cx| list.change(mri.clone(), false, cx)));
-            control_row(name, "", button)
+                .on_press(cx.listener(move |list, _, _, cx| list.change(mri.clone(), false, cx)));
+            listed_row(("settings-person", index), control_row(name, "", button))
         });
         v_flex()
             .w_full()

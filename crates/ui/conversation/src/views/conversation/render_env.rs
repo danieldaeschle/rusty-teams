@@ -439,6 +439,7 @@ impl RenderEnv {
                         &message.files,
                         view.clone(),
                         state.web_pages.clone(),
+                        cx,
                     )
                 }
             });

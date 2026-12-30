@@ -339,13 +339,14 @@ fn describe(command: &CallCommand) -> Option<(&'static str, String)> {
         Invite {
             callees,
             group_thread,
+            room_code,
         } => {
-            let group = if group_thread.is_some() {
-                ", into a group chat"
-            } else {
-                ""
+            let how = match (group_thread, room_code) {
+                (Some(_), _) => ", into a group chat",
+                (None, Some(_)) => ", a room close by",
+                (None, None) => "",
             };
-            ("add people", format!("{} invited{group}", callees.len()))
+            ("add people", format!("{} invited{how}", callees.len()))
         }
         Merge { callee, .. } => ("merge calls", format!("take over {}", callee.mri)),
         StartRecording { kind, language, .. } => {

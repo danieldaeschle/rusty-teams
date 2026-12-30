@@ -636,7 +636,7 @@ fn files_section(view: &RecapView) -> Option<Div> {
             )
             .children(view.files.iter().enumerate().map(|(index, item)| {
                 let label = view.file_labels.get(index).cloned().flatten();
-                item_row(index, item, label, None, &view.file_run)
+                item_row(index, item, label, None, false, &view.file_run)
             }))
     })
 }

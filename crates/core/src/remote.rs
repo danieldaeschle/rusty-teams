@@ -20,11 +20,11 @@ use chatsvc::{
     ConversationRef, ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability,
     ForwardResult, Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language,
     LanguageSettings, LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions,
-    MessageLanguage, MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins,
-    PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
-    SafeLinksClient, SafeLinksPolicy, SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote,
-    StorylinePolicy, ThreadActivity, ThreadMembers, TranslateRequest, Translation,
-    TranslationTrigger, Translator, WindowDirection, WorkLocationKind, WorkflowPlace,
+    MessageLanguage, MessageLinks, MessageReminder, MessageWindow, Messages, NewTab, PinnedMessage,
+    Pins, PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy,
+    ReminderChange, SafeLinksClient, SafeLinksPolicy, SavedMessage, ScheduledDraft,
+    ScheduledDrafts, StatusNote, StorylinePolicy, ThreadActivity, ThreadMembers, TranslateRequest,
+    Translation, TranslationTrigger, Translator, WindowDirection, WorkLocationKind, WorkflowPlace,
     WorkflowTemplates,
 };
 use chrono::{DateTime, Utc};
@@ -759,6 +759,18 @@ pub trait Remote {
         _parent_id: Option<&str>,
     ) -> Result<()> {
         Err(Error::Unsupported("pinning messages"))
+    }
+
+    async fn add_chat_tab(&self, _chat_id: &str, _tab: &NewTab) -> Result<()> {
+        Err(Error::Unsupported("tabs"))
+    }
+
+    async fn rename_chat_tab(&self, _chat_id: &str, _tab_id: &str, _name: &str) -> Result<()> {
+        Err(Error::Unsupported("tabs"))
+    }
+
+    async fn remove_chat_tab(&self, _chat_id: &str, _tab_id: &str) -> Result<()> {
+        Err(Error::Unsupported("tabs"))
     }
 
     async fn channel_pinned_posts(
@@ -2253,6 +2265,20 @@ impl Remote for Graph {
         Ok(Pins::new(self.session())
             .unpin_message(chat_id, message_id, parent_id)
             .await?)
+    }
+
+    async fn add_chat_tab(&self, chat_id: &str, tab: &NewTab) -> Result<()> {
+        Ok(Pins::new(self.session()).add_tab(chat_id, tab).await?)
+    }
+
+    async fn rename_chat_tab(&self, chat_id: &str, tab_id: &str, name: &str) -> Result<()> {
+        let pins = Pins::new(self.session());
+        Ok(pins.rename_tab(chat_id, tab_id, name).await?)
+    }
+
+    async fn remove_chat_tab(&self, chat_id: &str, tab_id: &str) -> Result<()> {
+        let pins = Pins::new(self.session());
+        Ok(pins.remove_tab(chat_id, tab_id).await?)
     }
 
     async fn channel_pinned_posts(

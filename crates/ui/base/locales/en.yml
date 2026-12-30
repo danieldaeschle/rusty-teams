@@ -1089,6 +1089,8 @@ calls:
     search_room: "Search for a room"
     rooms_failed: "Rooms could not be loaded"
     rooms_none: "No rooms found"
+    nearby_rooms: "Nearby Rooms"
+    turn_on_bluetooth: "Turn on Bluetooth to automatically detect nearby rooms."
     room_audio_hint: "Your device will join without audio so the room handles mic and speakers."
   join_dialog:
     title: Join with a meeting ID
@@ -3390,6 +3392,20 @@ forward:
   title: "Forward this message"
   to_group_chat: "Message will be forwarded to a group chat"
   to: "To: %{title}"
+chat_tabs:
+  add: "Add a tab"
+  add_website: "Add website"
+  invalid_link: "That isn't a valid URL."
+  link: "Add website link"
+  name: "Tab name"
+  name_taken: "You already have a tab with that name. Try a different one."
+  opens_in_browser: "This site will be added as a tab and open in a browser window."
+  remove: "Remove"
+  remove_body: "The %{name} tab will be permanently removed."
+  remove_question: "Want to remove this tab?"
+  remove_yes: "Yes, remove tab"
+  rename: "Rename"
+  title: "Add website title (optional)"
 group_name:
   button_tooltip: "Name group chat"
   field_label: "Group name"

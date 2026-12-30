@@ -502,6 +502,8 @@ impl Input {
             } else {
                 IconName::EyeOff
             })
+            .accessibility_label(t!("Input.ShowPassword"))
+            .toggled(!masked)
             .xsmall()
             .text()
             .tab_stop(false)

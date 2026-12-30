@@ -8,6 +8,7 @@ pub mod call_notice;
 pub mod call_people;
 pub mod chat_members;
 pub mod chat_pop_out;
+pub mod chat_tab_dialog;
 pub mod conversation;
 pub mod customize_reactions;
 pub mod find_panel;

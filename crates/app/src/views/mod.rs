@@ -11,6 +11,8 @@ mod captions_settings_tests;
 mod chat_list_menu_tests;
 #[cfg(test)]
 mod chat_list_speech_tests;
+#[cfg(test)]
+mod chat_tab_tests;
 pub mod cold_start_email;
 pub mod connection_banner;
 #[cfg(test)]
@@ -40,6 +42,8 @@ mod people_speech_tests;
 mod popup_tooltip_tests;
 #[cfg(test)]
 mod profile_hint_tests;
+#[cfg(test)]
+mod settings_speech_tests;
 pub mod shell;
 pub mod shortcuts_dialog;
 #[cfg(test)]

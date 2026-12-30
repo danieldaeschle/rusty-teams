@@ -113,6 +113,8 @@ pub enum CallCommand {
     Invite {
         callees: Vec<Callee>,
         group_thread: Option<String>,
+        /// The code of a room close by.
+        room_code: Option<u16>,
     },
     /// Takes a person out of another call and into this one.
     Merge {

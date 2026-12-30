@@ -26,6 +26,7 @@ pub mod calls_page;
 mod confirm_meeting_action;
 pub mod hand_badge;
 pub mod interpretation;
+mod prejoin_nearby;
 pub mod prejoin_view;
 pub mod share_bar;
 pub mod share_panel;

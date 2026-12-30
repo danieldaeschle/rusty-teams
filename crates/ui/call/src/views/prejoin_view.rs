@@ -26,6 +26,7 @@ use super::avatar::person_avatar;
 use super::call_extras::quality_items;
 use super::call_view::device_items;
 use super::camera_menu::{CameraMenu, background_items, demo_devices};
+use super::prejoin_nearby::{Nearby, list_heading};
 use crate::app_state::AppState;
 use crate::call::device_name::device_name;
 use crate::call::prejoin::PrejoinMic;
@@ -115,12 +116,12 @@ fn preview_source(
 }
 
 pub struct PrejoinView {
-    app: Entity<AppState>,
+    pub(super) app: Entity<AppState>,
     pending_id: u64,
     separate_window: bool,
-    demo: bool,
+    pub(super) demo: bool,
     preview: CameraPreview,
-    options: JoinOptions,
+    pub(super) options: JoinOptions,
     mic: PrejoinMic,
     cameras: Vec<DeviceEntry>,
     devices: DeviceLists,
@@ -132,7 +133,8 @@ pub struct PrejoinView {
     tick: u32,
     /// Counts device listings so only the newest one is applied.
     devices_load: u64,
-    room_search: Entity<InputState>,
+    pub(super) room_search: Entity<InputState>,
+    pub(super) nearby: Nearby,
     rooms: Option<RoomList>,
     room_statuses: RoomStatuses,
     /// Counts room listings so retries ignore stale answers.
@@ -229,6 +231,7 @@ impl PrejoinView {
             tick: 0,
             devices_load: 0,
             room_search,
+            nearby: Nearby::default(),
             rooms: None,
             room_statuses: RoomStatuses::new(),
             rooms_load: 0,
@@ -447,6 +450,7 @@ impl PrejoinView {
 
     fn set_audio(&mut self, audio: AudioChoice, window: &mut Window, cx: &mut Context<Self>) {
         self.options.audio = audio;
+        self.follow_nearby_rooms(cx);
         if audio == AudioChoice::RoomAudio {
             if self.rooms.is_none() || matches!(self.rooms, Some(RoomList::Failed)) {
                 self.load_rooms(cx);
@@ -521,7 +525,7 @@ impl PrejoinView {
         .detach();
     }
 
-    fn pick_room(&mut self, room: MeetingRoom, cx: &mut Context<Self>) {
+    pub(super) fn pick_room(&mut self, room: MeetingRoom, cx: &mut Context<Self>) {
         self.options.room = Some(room);
         cx.notify();
     }
@@ -589,7 +593,8 @@ impl PrejoinView {
             .then(|| self.preview.hand_over())
             .flatten();
         self.preview.stop(cx);
-        let options = self.options.clone();
+        let mut options = self.options.clone();
+        options.nearby_room = (options.room.as_ref()).and_then(|room| self.nearby.heard_as(room));
         self.app.update(cx, |state, cx| {
             state.set_preview_devices(
                 self.pending_id,
@@ -988,6 +993,82 @@ impl PrejoinView {
             )
     }
 
+    /// The rooms close by come first, until somebody searches.
+    fn room_list(
+        &self,
+        mut rooms: Vec<MeetingRoom>,
+        searching: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut nearby = match searching {
+            true => Vec::new(),
+            false => self.nearby.rooms(),
+        };
+        for close in &mut nearby {
+            let listed = |room: &MeetingRoom| room.address.eq_ignore_ascii_case(&close.address);
+            if let Some(at) = rooms.iter().position(listed) {
+                *close = rooms.remove(at);
+            }
+        }
+        if rooms.is_empty() && nearby.is_empty() {
+            return read_text("prejoin-rooms-note", tr("calls.prejoin.rooms_none"))
+                .py(px(8.))
+                .text_size(theme::text_small())
+                .text_color(theme::text_muted())
+                .into_any_element();
+        }
+        let close = nearby.len();
+        let mut rows: Vec<AnyElement> = (nearby.into_iter())
+            .chain(rooms.into_iter().take(ROOM_LIST_LIMIT))
+            .enumerate()
+            .map(|(index, room)| {
+                self.room_row(index, room, searching && index == 0, cx)
+                    .into_any_element()
+            })
+            .collect();
+        if close > 0 {
+            if rows.len() > close {
+                let heading = tr("calls.meeting.rooms_suggested");
+                let heading = list_heading("prejoin-rooms-suggested", heading);
+                rows.insert(close, heading.into_any_element());
+            }
+            let heading = list_heading("prejoin-rooms-nearby", tr("calls.prejoin.nearby_rooms"));
+            rows.insert(0, heading.into_any_element());
+        }
+        v_flex()
+            .id("prejoin-room-list")
+            .max_h(px(ROOM_LIST_MAX_HEIGHT))
+            .overflow_y_scroll()
+            .gap(px(2.))
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn room_row(
+        &self,
+        index: usize,
+        room: MeetingRoom,
+        marked: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let line = self.room_line(&room, cx);
+        h_flex()
+            .id(room_row_id(index, &room))
+            .button_named(self.room_words(&room))
+            .flex_none()
+            .w_full()
+            .px(px(8.))
+            .py(px(6.))
+            .gap(px(8.))
+            .items_center()
+            .rounded(px(6.))
+            .when(marked, |row| row.bg(theme::surface_raised()))
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::surface_raised()))
+            .on_press(cx.listener(move |view, _, _, cx| view.pick_room(room.clone(), cx)))
+            .child(line)
+    }
+
     fn room_picker(&self, cx: &mut Context<Self>) -> Div {
         let view = cx.entity();
         let body: AnyElement = if let Some(selected) = &self.options.room {
@@ -1050,55 +1131,17 @@ impl PrejoinView {
                 }
                 Some(RoomList::Loaded(rooms)) => {
                     let matches = filter_prejoin_rooms(rooms, &self.room_statuses, &query);
-                    let highlight_first = !query.trim().is_empty();
-                    if matches.is_empty() {
-                        read_text("prejoin-rooms-note", tr("calls.prejoin.rooms_none"))
-                            .py(px(8.))
-                            .text_size(theme::text_small())
-                            .text_color(theme::text_muted())
-                            .into_any_element()
-                    } else {
-                        v_flex()
-                            .id("prejoin-room-list")
-                            .max_h(px(ROOM_LIST_MAX_HEIGHT))
-                            .overflow_y_scroll()
-                            .gap(px(2.))
-                            .children(matches.into_iter().take(ROOM_LIST_LIMIT).enumerate().map(
-                                |(index, room)| {
-                                    let pick_view = view.clone();
-                                    let picked = room.clone();
-                                    let line = self.room_line(&room, cx);
-                                    h_flex()
-                                        .id(room_row_id(index, &room))
-                                        .button_named(self.room_words(&room))
-                                        .flex_none()
-                                        .w_full()
-                                        .px(px(8.))
-                                        .py(px(6.))
-                                        .gap(px(8.))
-                                        .items_center()
-                                        .rounded(px(6.))
-                                        .when(highlight_first && index == 0, |row| {
-                                            row.bg(theme::surface_raised())
-                                        })
-                                        .cursor_pointer()
-                                        .hover(|style| style.bg(theme::surface_raised()))
-                                        .on_press(move |_, _, cx| {
-                                            let room = picked.clone();
-                                            pick_view
-                                                .update(cx, |view, cx| view.pick_room(room, cx));
-                                        })
-                                        .child(line)
-                                },
-                            ))
-                            .into_any_element()
-                    }
+                    self.room_list(matches, !query.trim().is_empty(), cx)
                 }
             };
+            let listed = matches!(self.rooms, Some(RoomList::Loaded(_)));
+            let without_list = !listed && query.trim().is_empty() && !self.nearby.is_empty();
             v_flex()
                 .w_full()
                 .gap(px(6.))
                 .child(Input::new(&self.room_search).cleanable(true))
+                .children(self.nearby.note())
+                .children(without_list.then(|| self.room_list(Vec::new(), false, cx)))
                 .child(list_content)
                 .into_any_element()
         };

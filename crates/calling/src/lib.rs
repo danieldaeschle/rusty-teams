@@ -72,6 +72,7 @@ pub mod mic_processing;
 mod mic_warm;
 pub mod mixer;
 pub mod mute;
+pub mod nearby_rooms;
 pub mod noise_stage;
 pub mod organizer;
 pub mod outcome;
