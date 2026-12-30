@@ -5033,6 +5033,76 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_marked_chat_is_read_when_a_saved_message_opens_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let chat = "demo-chat-mara";
+        cx.update(|cx| {
+            let app = cx.new(|cx| {
+                let mut state = AppState::new(store.clone(), Mode::default());
+                state.engine = Some(crate::app_state::test_engine(store.clone()));
+                state.reload_sidebar(cx);
+                state.mark_chat_unread(chat, cx);
+                state
+            });
+            let selection = Selection::Chat(chat.into());
+            let (shared, opened) = (app.clone(), selection.clone());
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::for_saved(shared, opened, window, cx))
+                })
+                .unwrap();
+            assert!(!app.read(cx).keeps_unread(chat), "opened");
+
+            app.update(cx, |state, cx| state.mark_chat_unread(chat, cx));
+            assert!(app.read(cx).keeps_unread(chat), "marked while it is open");
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.show_saved_message(selection, "m1", "", window, cx)
+                });
+            })
+            .unwrap();
+            assert!(!app.read(cx).keeps_unread(chat), "opened again");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_ends_the_mark_as_unread_of_the_open_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let chat = "demo-chat-mara";
+        let app = cx.update(|cx| {
+            let app = cx.new(|cx| {
+                let mut state = AppState::new(store.clone(), Mode::default());
+                state.engine = Some(crate::app_state::test_engine(store.clone()));
+                state.reload_sidebar(cx);
+                state.selection = Some(Selection::Chat(chat.into()));
+                state
+            });
+            let shared = app.clone();
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(shared, window, cx))
+                })
+                .unwrap();
+            app.update(cx, |state, cx| state.mark_chat_unread(chat, cx));
+            assert!(app.read(cx).keeps_unread(chat));
+            cx.update_window(handle, |_, window, cx| {
+                let composer = view.read(cx).composer.clone();
+                composer.update(cx, |composer, cx| {
+                    composer.set_text("done", window, cx);
+                    composer.submit_current(window, cx);
+                });
+            })
+            .unwrap();
+            app
+        });
+        app.read_with(cx, |state, _| assert!(!state.keeps_unread(chat)));
+    }
+
+    #[gpui_kit::test]
     fn a_draft_changed_in_saved_shows_when_its_chat_comes_back(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());

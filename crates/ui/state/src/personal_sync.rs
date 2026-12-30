@@ -1238,7 +1238,11 @@ fn chat_record_from_conversation(
             })
             .collect()
     };
-    let graph = graph_chat(&normalized, named(members), named(bots))?;
+    let mut graph = graph_chat(&normalized, named(members), named(bots))?;
+    if let Some(viewpoint) = &mut graph.viewpoint {
+        // Reading a chat of a personal account sends no bookmark, so a mark would never go.
+        viewpoint.bookmark = None;
+    }
     let mut record = chat_record(&graph, my_user_id);
     record.read_from_server = false;
     if thread_properties.is_none() && record.picture_url.is_none() {
@@ -3388,6 +3392,32 @@ mod tests {
         newer.unread = true;
         keep_local_read(Some(&read), &mut newer);
         assert!(newer.unread, "a newer message is unread again");
+    }
+
+    #[test]
+    fn a_mark_as_unread_that_a_read_here_cannot_remove_is_left_out() {
+        let conversation = json!({
+            "id": "19:marked@thread.v2",
+            "properties": {
+                "consumptionhorizon": "1734000000000;1734000000000;1",
+                "consumptionHorizonBookmark": "1733999999999;1734000005000;1734000000000"
+            },
+            "threadProperties": {"productThreadType": "Chat", "topic": "Trip"},
+            "lastMessage": {
+                "id": "1734000000000",
+                "messagetype": "Text",
+                "content": "hello",
+                "from": "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/contacts/8:live:.cid.peer",
+                "imdisplayname": "Ada Peer",
+                "originalarrivaltime": "2024-12-12T10:40:00.000Z"
+            }
+        });
+        let hints = HashMap::new();
+        let record =
+            chat_record_from_conversation(&conversation, None, Vec::new(), &hints, "me", None)
+                .unwrap();
+        assert!(!record.marked_unread);
+        assert!(!record.unread);
     }
 
     #[test]

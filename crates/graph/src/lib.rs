@@ -36,8 +36,8 @@ pub use mailbox::{
 };
 pub use models::{
     Attachment, Body, Channel, Chat, ChatViewpoint, Identity, IncomingChannel, Member, Mention,
-    Message, OnlineMeetingInfo, Photo, Presence, Reaction, Sender, Tag, Team, UNKNOWN_USER_NAME,
-    User,
+    Message, OnlineMeetingInfo, Photo, Presence, Reaction, ReadBookmark, Sender, Tag, Team,
+    UNKNOWN_USER_NAME, User,
 };
 pub use outgoing::{
     FileReference, HostedImage, KeptAttachment, MentionTarget, MessageExtras, OutgoingMention,

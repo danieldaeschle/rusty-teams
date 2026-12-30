@@ -6,6 +6,11 @@ pub enum CoreEvent {
     ChannelLayoutChanged {
         channel_id: String,
     },
+    /// Another device marked the chat as unread, or read a marked one. The sidebar change follows.
+    ChatUnreadMarkChanged {
+        chat_id: String,
+        marked_unread: bool,
+    },
     ChatRekeyed {
         old_id: String,
         new_id: String,

@@ -173,6 +173,166 @@ async fn marking_unread_drops_the_confirmed_read() {
     assert!(stored_unread(&engine));
 }
 
+/// The server has the last message, from `sender` at minute 10, as read.
+async fn read_chat_engine(fake: &Arc<Fake>, sender: &str) -> teams_core::SyncEngine<Handle> {
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 10, 10, sender, false)];
+    let engine = engine_with(fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    assert!(!stored_unread(&engine));
+    engine
+}
+
+/// "Mark as unread" as the server lists it: the read mark stays, a bookmark says otherwise.
+fn list_marked_unread(fake: &Fake, marked_at: chrono::DateTime<chrono::Utc>) {
+    let mut chats = fake.chats.lock().unwrap();
+    let unread_from = base() + Duration::minutes(10) - Duration::milliseconds(1);
+    chats[0].viewpoint.as_mut().unwrap().bookmark = Some(graph::ReadBookmark {
+        unread_from: Some(unread_from),
+        changed_at: marked_at,
+    });
+}
+
+fn bookmarks_sent(fake: &Fake) -> Vec<String> {
+    let calls = fake.calls();
+    let bookmarks = calls.iter().filter_map(|call| {
+        let bookmark = call.strip_prefix(&format!("read bookmark {CHAT} "))?;
+        bookmark.split(';').next().map(str::to_owned)
+    });
+    bookmarks.collect()
+}
+
+#[tokio::test]
+async fn a_chat_marked_unread_stays_unread_after_the_next_listings() {
+    for sender in ["user-ada", ME] {
+        let fake = Arc::new(Fake::default());
+        let engine = read_chat_engine(&fake, sender).await;
+        engine.mark_unread(CHAT).await.unwrap();
+
+        // The first listing was under way when the mark was sent.
+        engine.refresh_sidebar().await.unwrap();
+        assert!(stored_unread(&engine), "last message from {sender}");
+
+        list_marked_unread(&fake, chrono::Utc::now());
+        for _ in 0..2 {
+            engine.refresh_sidebar().await.unwrap();
+            assert!(stored_unread(&engine), "last message from {sender}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_chat_marked_unread_on_another_device_is_unread_until_it_is_read_here() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+    let mut events = engine.subscribe();
+
+    list_marked_unread(&fake, chrono::Utc::now());
+    for _ in 0..2 {
+        engine.refresh_sidebar().await.unwrap();
+        assert!(stored_unread(&engine));
+    }
+    assert_eq!(told_marks(&mut events), [true]);
+    assert!(engine.is_marked_unread(CHAT));
+
+    engine.mark_read(CHAT).await.unwrap();
+    assert_eq!(bookmarks_sent(&fake), ["0"]);
+    assert!(!stored_unread(&engine));
+    // This listing still has the bookmark.
+    engine.refresh_sidebar().await.unwrap();
+    assert!(!stored_unread(&engine));
+    assert!(!engine.is_marked_unread(CHAT));
+
+    list_marked_unread(&fake, chrono::Utc::now());
+    engine.refresh_sidebar().await.unwrap();
+    assert!(engine.is_marked_unread(CHAT), "marked again after the read");
+}
+
+/// The changes of the chat's mark as unread that the engine told of.
+fn told_marks(events: &mut tokio::sync::broadcast::Receiver<teams_core::CoreEvent>) -> Vec<bool> {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            teams_core::CoreEvent::ChatUnreadMarkChanged { marked_unread, .. } => {
+                Some(marked_unread)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_marked_chat_that_another_device_reads_is_read_here() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+    let read = fake.chats.lock().unwrap().clone();
+    list_marked_unread(&fake, chrono::Utc::now());
+    engine.refresh_sidebar().await.unwrap();
+    let mut events = engine.subscribe();
+
+    *fake.chats.lock().unwrap() = read;
+    engine.refresh_sidebar().await.unwrap();
+    assert!(!stored_unread(&engine));
+    assert_eq!(told_marks(&mut events), [false]);
+}
+
+#[tokio::test]
+async fn a_chat_marked_unread_here_and_read_on_another_device_at_once_is_read() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+    engine.mark_unread(CHAT).await.unwrap();
+    fake.chats.lock().unwrap()[0]
+        .viewpoint
+        .as_mut()
+        .unwrap()
+        .bookmark = Some(graph::ReadBookmark {
+        unread_from: None,
+        changed_at: chrono::Utc::now() + Duration::seconds(1),
+    });
+    engine.refresh_sidebar().await.unwrap();
+    assert!(!stored_unread(&engine));
+}
+
+#[tokio::test]
+async fn a_read_that_is_answered_late_leaves_a_later_mark_as_unread() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+    let answer = Arc::new(tokio::sync::Notify::new());
+    *fake.read_horizon_gate.lock().unwrap() = Some(answer.clone());
+    let answer_late = async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        answer.notify_one();
+    };
+    let (read, marked, ()) = tokio::join!(
+        engine.mark_read(CHAT),
+        engine.mark_unread(CHAT),
+        answer_late
+    );
+    read.unwrap();
+    marked.unwrap();
+    assert_ne!(bookmarks_sent(&fake).last().unwrap(), "0", "on the server");
+    assert!(stored_unread(&engine));
+}
+
+#[tokio::test]
+async fn reading_a_chat_at_once_after_marking_it_unread_clears_the_mark_on_the_server() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+
+    engine.mark_unread(CHAT).await.unwrap();
+    engine.mark_read(CHAT).await.unwrap();
+
+    assert_eq!(bookmarks_sent(&fake).last().unwrap(), "0");
+    assert!(!stored_unread(&engine));
+}
+
+#[tokio::test]
+async fn reading_a_chat_clears_a_mark_that_no_listing_has_shown_yet() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+    list_marked_unread(&fake, chrono::Utc::now());
+    engine.mark_read(CHAT).await.unwrap();
+    assert_eq!(bookmarks_sent(&fake), ["0"]);
+}
+
 #[tokio::test]
 async fn a_failed_read_mark_leaves_the_channel_unread() {
     let fake = Arc::new(Fake::default());

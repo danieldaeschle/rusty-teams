@@ -23,7 +23,33 @@ pub const PICTURE_IN_FLIGHT: &str = "group_picture.in_flight";
 
 impl AppState {
     pub fn keeps_unread(&self, chat_id: &str) -> bool {
-        self.keep_unread.as_deref() == Some(chat_id)
+        self.keep_unread.contains(chat_id)
+    }
+
+    /// A chat marked as unread on another device while it is open here stays unread, like one
+    /// marked here. Once it is read there, new messages here may mark it read again.
+    pub(crate) fn follow_unread_mark(&mut self, chat_id: String, marked_unread: bool) {
+        if !marked_unread {
+            self.keep_unread.remove(&chat_id);
+        } else if !self.work_read_marks.is_on_its_way(&chat_id) {
+            // A read on its way removes the mark. When it is done, it looks for a newer one.
+            self.keep_unread.insert(chat_id);
+        }
+    }
+
+    /// A chat that is opened is read as usual, also when it was marked as unread before.
+    pub fn stop_keeping_unread(&mut self, chat_id: &str) {
+        self.keep_unread.remove(chat_id);
+    }
+
+    /// Writing in the chat or a click on it ends its mark as unread. A request stays unread until it
+    /// is accepted: the sender must not learn that it was read.
+    pub fn read_kept_unread(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        if self.is_chat_request(chat_id) {
+            self.stop_keeping_unread(chat_id);
+        } else if self.keeps_unread(chat_id) {
+            self.mark_chat_read(chat_id, cx);
+        }
     }
 
     pub fn mark_chat_unread(&mut self, chat_id: &str, cx: &mut Context<Self>) {
@@ -48,9 +74,7 @@ impl AppState {
         let last_read_at =
             message_created_at.unwrap_or(last_message_at) - Duration::milliseconds(1);
         let _ = self.store.mark_chat_unread(chat_id, last_read_at);
-        if self.selection == Some(Selection::Chat(chat_id.to_owned())) {
-            self.keep_unread = Some(chat_id.to_owned());
-        }
+        self.keep_unread.insert(chat_id.to_owned());
         self.reload_sidebar(cx);
         let Some(engine) = engine_or_demo else {
             return;
@@ -68,9 +92,7 @@ impl AppState {
             },
             move |state, cx| {
                 let _ = state.store.mark_chat_read(&revert_id, restored_read_at);
-                if state.keep_unread.as_deref() == Some(revert_id.as_str()) {
-                    state.keep_unread = None;
-                }
+                state.keep_unread.remove(&revert_id);
                 state.reload_sidebar(cx);
             },
             |_, _| {},
@@ -231,14 +253,15 @@ impl AppState {
         let _ = self.store.upsert_chats(std::slice::from_ref(&accepted));
         self.reload_sidebar(cx);
         let Some(engine) = engine_or_demo else {
-            return;
+            return self.read_kept_unread(chat_id, cx);
         };
         let (chat_id, person_id) = (chat_id.to_owned(), person_id.map(str::to_owned));
+        let accepted_id = chat_id.clone();
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.accept_chat"),
             async move { engine.accept_chat(&chat_id, person_id.as_deref()).await },
             move |state, cx| state.restore_chat_locally(&chat, cx),
-            |_, _| {},
+            move |state, cx| state.read_kept_unread(&accepted_id, cx),
             cx,
         );
     }
@@ -784,7 +807,6 @@ impl AppState {
             Some(next_id) => self.select(self.list_selection(next_id), cx),
             None => {
                 self.selection = None;
-                self.keep_unread = None;
                 cx.emit(crate::app_state::AppEvent::Selection);
                 cx.notify();
             }
