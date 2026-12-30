@@ -966,32 +966,6 @@ impl Render for MobileShell {
             .flex_row()
             .items_center()
             .gap(px(10.))
-            .when(
-                self.open_chat.is_none()
-                    && self.active_tab == MobileTab::Chats
-                    && self.account_label.is_some(),
-                |row| {
-                    row.child(
-                        div()
-                            .id("refresh-chats-button")
-                            .size(px(36.))
-                            .flex_none()
-                            .rounded(px(18.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.request_sync_chats(cx);
-                            }))
-                            .child(
-                                svg()
-                                    .path("icons/refresh.svg")
-                                    .size(px(20.))
-                                    .text_color(rgb(0xF2F2F5)),
-                            ),
-                    )
-                },
-            )
             .when(self.open_chat.is_some(), |row| {
                 let chat_index = self.open_chat.unwrap();
                 let chat = &self.chats[chat_index];
@@ -1148,6 +1122,7 @@ impl Render for MobileShell {
 
             div()
                 .flex_1()
+                .min_h_0()
                 .w_full()
                 .flex()
                 .flex_col()
@@ -1174,8 +1149,11 @@ impl Render for MobileShell {
                 })
                 .child(
                     div()
+                        .id("messages-scroll")
                         .flex_1()
+                        .min_h_0()
                         .w_full()
+                        .overflow_y_scroll()
                         .p(px(16.))
                         .flex()
                         .flex_col()
@@ -1258,11 +1236,15 @@ impl Render for MobileShell {
                                 .child("Send"),
                         ),
                 )
+                .into_any_element()
         } else {
             match self.active_tab {
                 MobileTab::Chats => div()
+                    .id("chats-scroll")
                     .flex_1()
+                    .min_h_0()
                     .w_full()
+                    .overflow_y_scroll()
                     .p(px(14.))
                     .flex()
                     .flex_col()
@@ -1370,8 +1352,11 @@ impl Render for MobileShell {
                             )
                     })),
                 MobileTab::Activity => div()
+                    .id("activity-scroll")
                     .flex_1()
+                    .min_h_0()
                     .w_full()
+                    .overflow_y_scroll()
                     .p(px(14.))
                     .flex()
                     .flex_col()
@@ -1434,8 +1419,11 @@ impl Render for MobileShell {
                     let account_color = if signed_in { 0x78C890 } else { 0xB8B8C2 };
 
                     div()
+                        .id("settings-scroll")
                         .flex_1()
+                        .min_h_0()
                         .w_full()
+                        .overflow_y_scroll()
                         .p(px(16.))
                         .flex()
                         .flex_col()
@@ -1564,6 +1552,7 @@ impl Render for MobileShell {
                         )
                 }
             }
+            .into_any_element()
         };
 
         let root = div()
