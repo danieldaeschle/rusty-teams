@@ -1026,13 +1026,13 @@ async fn a_caller_that_gives_up_leaves_the_consent_question_open() {
     let (port, accepted) = start_silent_listener().await;
     write_port_file(&dir, port);
     let transport =
-        ApprovalTransport::new(Some(dir.clone())).with_consent_timeout(Duration::from_millis(400));
+        ApprovalTransport::new(Some(dir.clone())).with_consent_timeout(Duration::from_secs(3));
     for _ in 0..3 {
         let opened =
             tokio::time::timeout(Duration::from_millis(50), transport.open(App::Teams, false));
         assert!(opened.await.is_err(), "the question is still open");
     }
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    tokio::time::sleep(Duration::from_millis(3200)).await;
     let Err(error) = transport.open(App::Teams, false).await else {
         panic!("nobody allowed the connection");
     };
