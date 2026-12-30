@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "Люди з моєї організації, без гостей"
       specific_people: "Певні учасники"
     loading: "Завантаження параметрів наради..."
+    no_label: "Немає"
     presenters: "Хто може вести презентацію"
     phone_bypasses_lobby: "Люди, що приєднуються, можуть не чекати у фойє"
     reactions: "Дозволити реакції"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: Відстеження
     rsvp: Відповідь на запрошення
     accepted_of: "Прийняли: %{accepted} з %{total}"
+    sensitivity: "Рівень конфіденційності"
     you_responded: Ваша відповідь — «%{reply}»
     more_people: "і ще %{count}"
     attendees: Учасники

@@ -505,6 +505,7 @@ dependencies = [
  "teams-core",
  "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

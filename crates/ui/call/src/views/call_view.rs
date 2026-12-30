@@ -1691,7 +1691,7 @@ pub fn render_call_view(
                 .truncate()
                 .text_size(theme::text_heading())
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(model.title.clone()),
+                .child(state.call_title().unwrap_or_default()),
         )
         .child(
             div()

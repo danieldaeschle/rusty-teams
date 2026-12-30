@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "Ľudia v mojej organizácii okrem hostí"
       specific_people: "Konkrétni ľudia"
     loading: "Načítavajú sa možnosti schôdze..."
+    no_label: "Žiadne"
     presenters: "Kto môže prezentovať"
     phone_bypasses_lobby: "Ľudia s telefonickým pripojením môžu obísť čakáreň"
     reactions: "Povoliť reakcie"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: Sledovanie
     rsvp: "Potvrdiť účasť"
     accepted_of: "Prijaté: %{accepted} z %{total}"
+    sensitivity: "Citlivosť"
     you_responded: Odpovedali ste "%{reply}"
     more_people: "a ešte %{count}"
     attendees: Účastníci

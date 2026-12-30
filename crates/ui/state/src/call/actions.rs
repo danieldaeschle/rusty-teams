@@ -1165,6 +1165,10 @@ impl AppState {
             .then(|| std::mem::take(&mut call.model.share_apps));
         let turned_off = [calling::Modality::Mic, calling::Modality::Camera]
             .map(|modality| (modality, call.model.turned_off_for_me(modality)));
+        let labelled = matches!(
+            &update,
+            CallUpdate::Capability(capability) if capability.sensitivity_label.is_some()
+        );
         call.model.apply(update);
         let turned: Vec<(calling::Modality, bool)> = turned_off
             .into_iter()
@@ -1174,6 +1178,9 @@ impl AppState {
             .collect();
         for (modality, off) in turned {
             self.attendee_modality_turned(modality, off, cx);
+        }
+        if labelled {
+            self.load_sensitivity_labels(cx);
         }
         let Some(call) = self.call.as_mut().filter(|call| call.id == call_id) else {
             return;

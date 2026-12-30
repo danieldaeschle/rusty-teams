@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "Persone della mia organizzazione, esclusi gli ospiti"
       specific_people: "Persone specifiche"
     loading: Caricamento delle opzioni della riunione...
+    no_label: "Nessuno"
     presenters: Chi può presentare
     phone_bypasses_lobby: "Le persone che si connettono tramite telefono possono ignorare la sala di attesa"
     reactions: Consenti reazioni
@@ -1496,6 +1497,7 @@ calendar:
     tracking: Rilevamento
     rsvp: "Conferma di partecipazione"
     accepted_of: "%{accepted} su %{total} hanno accettato"
+    sensitivity: "Riservatezza"
     you_responded: "Hai risposto \"%{reply}\""
     more_people: "e altri %{count}"
     attendees: Partecipanti

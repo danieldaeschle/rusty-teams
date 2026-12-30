@@ -78,6 +78,7 @@ const GUEST_PHASE: u32 = 37;
 const SELF_PHASE: u32 = 211;
 pub const DEMO_OWN_MRI: &str = "8:orgid:demo-me";
 pub const DEMO_RING_ID: u64 = 9001;
+pub const DEMO_SENSITIVITY_LABEL: uuid::Uuid = uuid::Uuid::from_u128(1);
 const DEMO_CALLER: (&str, &str) = ("8:orgid:demo-mara", "Mara Lindqvist");
 const DEMO_GUESTS: [&str; 12] = [
     "Mara Lindqvist",
@@ -699,6 +700,10 @@ async fn speak_until_hangup(
     let mut ticks = 0u32;
     let mut share_sound = false;
     let mut capability = MeetingCapability::default();
+    if scene == DemoScene::Recording {
+        capability.sensitivity_label = Some(DEMO_SENSITIVITY_LABEL);
+        control.send(CallUpdate::Capability(capability));
+    }
     let mut meeting_timer = calling::meeting_timer::MeetingTimerWatcher::default();
     if scene == DemoScene::Timer
         && let Some(timer) = calling::meeting_timer::apply_action(
@@ -1037,6 +1042,18 @@ pub fn demo_options() -> MeetingOptions {
         option("WhoCanAccessTranscriptAndRecording", serde_json::json!("Default")),
         option("YammerQNAEnabled", serde_json::json!(false)),
         option("AttendanceReportEnabled", serde_json::json!(true)),
+        serde_json::json!({
+            "name": "SelectedSensitivityLabel",
+            "currentValue": {"id": "", "name": "None"},
+            "values": [
+                {"id": "", "name": "None"},
+                {"id": "demo-public", "name": "Public"},
+                {"id": "demo-internal", "name": "Internal", "subLabels": [
+                    {"id": DEMO_SENSITIVITY_LABEL, "name": "Staff only"},
+                    {"id": "demo-partners", "name": "With partners"},
+                ]},
+            ],
+        }),
     ]}))
     .expect("the demo options are complete")
 }

@@ -113,6 +113,7 @@ fn parse_event(
             .and_then(Value::as_str)
             .filter(|zone| !zone.is_empty())
             .map(str::to_owned),
+        sensitivity_label: None,
         sensitivity: (entry.get("visibility").and_then(Value::as_str) == Some("private"))
             .then(|| "private".to_owned()),
         response: response_status(entry),

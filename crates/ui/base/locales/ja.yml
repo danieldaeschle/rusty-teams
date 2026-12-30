@@ -1180,6 +1180,7 @@ calls:
       people_in_my_org_no_guests: "組織内のユーザー (ゲストを除く)"
       specific_people: "特定のユーザー"
     loading: "会議のオプションを読み込んでいます..."
+    no_label: "なし"
     presenters: "発表できるユーザー"
     phone_bypasses_lobby: "ダイヤルインしているユーザーはロビーをバイパスできる"
     reactions: "リアクションを許可"
@@ -1318,6 +1319,7 @@ calendar:
     tracking: 追跡
     rsvp: 出欠確認
     accepted_of: "%{total} 人中 %{accepted} 人が承諾"
+    sensitivity: "秘密度"
     you_responded: 「%{reply}」と返信しました
     more_people: "ほか %{count} 人"
     attendees: 出席者

@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "Люди из моей организации, без гостей"
       specific_people: "Определенные пользователи"
     loading: "Загрузка параметров собрания..."
+    no_label: "Нет"
     presenters: "Кто может выступать"
     phone_bypasses_lobby: "Пользователи, подключающиеся по телефону, могут миновать \"зал ожидания\""
     reactions: "Разрешить реакции"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: Отслеживание
     rsvp: Ответ
     accepted_of: "Принято: %{accepted} из %{total}"
+    sensitivity: "Конфиденциальность"
     you_responded: Вы ответили «%{reply}»
     more_people: "и еще %{count}"
     attendees: Участники

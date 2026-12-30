@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: Kuruluşumdaki kişiler, konuklar hariç
       specific_people: "Belirli kişiler"
     loading: Toplantı seçenekleri yükleniyor...
+    no_label: "Hiçbiri"
     presenters: "Sunucu olabilecek kişiler"
     phone_bypasses_lobby: "Telefonla arayan kişiler lobide beklemez"
     reactions: Tepkilere izin ver
@@ -1496,6 +1497,7 @@ calendar:
     tracking: İzleme
     rsvp: "LCV"
     accepted_of: "%{total} kişiden %{accepted} kişi kabul etti"
+    sensitivity: "Duyarlılık düzeyi"
     you_responded: "\"%{reply}\" yanıtını verdiniz"
     more_people: "ve %{count} tane daha"
     attendees: Katılımcılar

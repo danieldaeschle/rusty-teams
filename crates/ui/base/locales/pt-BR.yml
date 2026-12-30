@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "Pessoas na minha organização, sem convidados"
       specific_people: "Pessoas específicas"
     loading: "Carregando as opções da reunião..."
+    no_label: "Nenhum"
     presenters: "Quem pode apresentar"
     phone_bypasses_lobby: "As pessoas discando podem ignorar o lobby"
     reactions: "Permitir reações"
@@ -1495,6 +1496,7 @@ calendar:
     tracking: Acompanhamento
     rsvp: RSVP
     accepted_of: "%{accepted} de %{total} aceitaram"
+    sensitivity: "Confidencialidade"
     you_responded: Você respondeu "%{reply}"
     more_people: "e %{count} mais"
     attendees: Participantes

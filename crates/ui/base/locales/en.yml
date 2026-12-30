@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "People in my org, no guests"
       specific_people: "Specific people"
     loading: "Loading the meeting options..."
+    no_label: "None"
     presenters: "Who can present"
     phone_bypasses_lobby: "People dialing in can bypass the lobby"
     reactions: "Allow reactions"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: Tracking
     rsvp: RSVP
     accepted_of: "%{accepted} of %{total} accepted"
+    sensitivity: "Sensitivity"
     you_responded: You responded "%{reply}"
     more_people: "and %{count} more"
     attendees: Attendees

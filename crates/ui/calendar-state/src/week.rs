@@ -1475,6 +1475,7 @@ fn demo_all_day(monday: NaiveDate) -> Vec<CalendarEvent> {
 
 /// One demo meeting with the roster and description a real invite has, for the details view.
 fn with_demo_details(event: &mut CalendarEvent) {
+    event.sensitivity_label = Some(crate::call::demo::DEMO_SENSITIVITY_LABEL);
     let attendee = |name: &str, response: ResponseType, required: bool| EventAttendee {
         name: name.to_owned(),
         address: None,

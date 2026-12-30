@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "Άτομα στον οργανισμό μου, χωρίς επισκέπτες"
       specific_people: "Συγκεκριμένα άτομα"
     loading: "Φόρτωση επιλογών σύσκεψης…"
+    no_label: "Καμία"
     presenters: "Ποιος μπορεί να παρουσιάσει"
     phone_bypasses_lobby: "Τα άτομα με κλήση σύνδεσης μπορούν να παρακάμπτουν τον χώρο αναμονής"
     reactions: "Να επιτρέπονται αντιδράσεις"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: Παρακολούθηση απαντήσεων
     rsvp: Απάντηση στην πρόσκληση
     accepted_of: "Αποδοχές: %{accepted} από %{total}"
+    sensitivity: "Ευαισθησία"
     you_responded: Απαντήσατε «%{reply}»
     more_people: "και %{count} ακόμη"
     attendees: Συμμετέχοντες

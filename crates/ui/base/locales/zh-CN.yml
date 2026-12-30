@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "我所在组织的人员（来宾除外）"
       specific_people: "特定人员"
     loading: "正在加载会议选项…"
+    no_label: "无"
     presenters: "谁可进行演示"
     phone_bypasses_lobby: "拨入的人可以绕过大厅"
     reactions: "允许表情回应"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: 跟踪
     rsvp: 答复
     accepted_of: "已接受 %{accepted}/%{total}"
+    sensitivity: "敏感度"
     you_responded: 你已答复“%{reply}”
     more_people: "另有 %{count} 人"
     attendees: 与会者
