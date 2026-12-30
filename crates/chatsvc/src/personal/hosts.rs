@@ -8,6 +8,10 @@ pub const PERSONAL_ORIGIN: &str = "https://teams.live.com";
 pub const CHATSVC_CONVERSATIONS: &str =
     "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations";
 
+/// Chatsvc user properties endpoint for personal accounts (`consumer` region).
+pub const CHATSVC_USER_PROPERTIES: &str =
+    "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/properties";
+
 /// Chatsvc base for personal thread rosters (`consumer` region).
 pub const CHATSVC_THREADS: &str = "https://teams.live.com/api/chatsvc/consumer/v1/threads";
 

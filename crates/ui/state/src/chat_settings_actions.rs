@@ -138,10 +138,18 @@ impl AppState {
     }
 
     pub fn refresh_chat_settings(&mut self, cx: &mut Context<Self>) {
-        let Some(engine) = self.engine.clone() else {
+        let read = if let Some(engine) = self.engine.clone() {
+            runtime::spawn(async move { engine.refresh_chat_settings().await })
+        } else if let Some(session) = self.personal_session.clone() {
+            runtime::spawn(async move {
+                chatsvc::ChatSettingsClient::for_personal(&session)
+                    .read()
+                    .await
+                    .map_err(Into::into)
+            })
+        } else {
             return;
         };
-        let read = runtime::spawn(async move { engine.refresh_chat_settings().await });
         let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let document = match read.await {
@@ -161,6 +169,38 @@ impl AppState {
     }
 
     pub fn save_chat_setting(&mut self, change: ChatSettingChange, cx: &mut Context<Self>) {
+        if self.mode.read_only {
+            self.raise_notice(app_base::ui_locale::tr("state.read_only.chat"), None, cx);
+            return;
+        }
+        if self.engine.is_none()
+            && !self.mode.demo
+            && let Some(session) = self.personal_session.clone()
+        {
+            let previous = self.chat_settings.clone();
+            let mut updated = previous.clone();
+            updated.apply(change.clone());
+            self.apply_chat_settings(updated, cx);
+            // Live Teams Free web (`teams.live.com/v2/`) keeps messageDensity client-side
+            // without sending a PUT to users/ME/properties.
+            if matches!(change, ChatSettingChange::MessageDensity(_)) {
+                return;
+            }
+            self.run_chat_action(
+                app_base::ui_locale::tr("state.label.setting"),
+                async move {
+                    chatsvc::ChatSettingsClient::for_personal(&session)
+                        .write(change)
+                        .await
+                        .map(|_| ())
+                        .map_err(Into::into)
+                },
+                move |state, cx| state.apply_chat_settings(previous, cx),
+                |_, _| {},
+                cx,
+            );
+            return;
+        }
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };

@@ -26,10 +26,10 @@ pub use chat::{
 pub(crate) use cookie_fetch::PERSONAL_COOKIE_FETCH;
 pub use cookie_fetch::PersonalCookieTransport;
 pub use hosts::{
-    CHATSVC_CONVERSATIONS, CHATSVC_THREADS, CSA_FOLDERS_URL, CSA_UPDATES, CSA_UPDATES_BASE,
-    NOTES_CONVERSATION_ID, PEOPLE_SEARCH_USERS, PERSONAL_ORIGIN, activity_feed_url,
-    conversation_properties_url, conversations_backward_url, conversations_page_url,
-    csa_updates_url, messages_url, thread_url,
+    CHATSVC_CONVERSATIONS, CHATSVC_THREADS, CHATSVC_USER_PROPERTIES, CSA_FOLDERS_URL, CSA_UPDATES,
+    CSA_UPDATES_BASE, NOTES_CONVERSATION_ID, PEOPLE_SEARCH_USERS, PERSONAL_ORIGIN,
+    activity_feed_url, conversation_properties_url, conversations_backward_url,
+    conversations_page_url, csa_updates_url, messages_url, thread_url,
 };
 pub use media::{
     download_avatar, download_file, download_image, fetch_display_name, personal_avatar_url,

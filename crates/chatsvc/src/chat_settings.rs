@@ -690,6 +690,14 @@ impl ChatSettingsClient<SessionMessageTransport> {
     }
 }
 
+impl ChatSettingsClient<crate::personal::PersonalCookieTransport> {
+    pub fn for_personal(session: &Session) -> Self {
+        ChatSettingsClient::with_settings(UserSettings::for_personal(
+            crate::personal::PersonalCookieTransport::new(session),
+        ))
+    }
+}
+
 impl<T: MessageTransport> ChatSettingsClient<T> {
     pub fn with_settings(settings: UserSettings<T>) -> Self {
         ChatSettingsClient { settings }
@@ -1038,6 +1046,42 @@ mod tests {
             "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/properties?name=messageDensity"
         );
         assert_eq!(requests[1].body, Some(json!({"messageDensity": "COMPACT"})));
+    }
+
+    #[tokio::test]
+    async fn personal_write_reads_then_puts_consumer_user_properties() {
+        let transport = Canned {
+            answers: Mutex::new(
+                vec![
+                    (200, json!({"readReceiptsEnabled": "true"})),
+                    (200, Value::Null),
+                ]
+                .into(),
+            ),
+            requests: Mutex::new(Vec::new()),
+        };
+        let client = ChatSettingsClient::with_settings(UserSettings::for_personal(&transport));
+        let document = client
+            .write(ChatSettingChange::ReadReceipts(false))
+            .await
+            .unwrap();
+        assert!(!document.settings().read_receipts);
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].method, Method::Get);
+        assert_eq!(
+            requests[0].url,
+            "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/properties"
+        );
+        assert_eq!(requests[1].method, Method::Put);
+        assert_eq!(
+            requests[1].url,
+            "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/properties?name=readReceiptsEnabled"
+        );
+        assert_eq!(
+            requests[1].body,
+            Some(json!({"readReceiptsEnabled": "false"}))
+        );
     }
 
     #[test]
