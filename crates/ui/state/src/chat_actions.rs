@@ -29,10 +29,11 @@ impl AppState {
     /// A chat marked as unread on another device while it is open here stays unread, like one
     /// marked here. Once it is read there, new messages here may mark it read again.
     pub(crate) fn follow_unread_mark(&mut self, chat_id: String, marked_unread: bool) {
-        if marked_unread {
-            self.keep_unread.insert(chat_id);
-        } else {
+        if !marked_unread {
             self.keep_unread.remove(&chat_id);
+        } else if !self.work_read_marks.is_on_its_way(&chat_id) {
+            // A read on its way removes the mark. A newer one is told again after it.
+            self.keep_unread.insert(chat_id);
         }
     }
 

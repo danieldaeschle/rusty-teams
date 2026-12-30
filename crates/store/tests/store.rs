@@ -38,7 +38,7 @@ fn a_chat_marked_as_unread_is_unread_after_any_last_event() {
         read.last_read_at = Some(at(4));
         read.last_event_system = system;
         read.unread = true;
-        read.marked_unread_at = Some(at(6));
+        read.marked_unread = true;
         store.upsert_chats(&[read]).unwrap();
         assert!(store.chat("chat").unwrap().unwrap().unread, "{system}");
         store.mark_chat_read("chat", at(5)).unwrap();

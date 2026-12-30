@@ -784,6 +784,7 @@ impl<R: Remote> SyncEngine<R> {
         if let Conversation::Channel { .. } = self.resolve(conversation_id).await? {
             return self.mark_channel_read(conversation_id).await;
         }
+        let _turn = self.turn_to_mark(conversation_id).await;
         let now = Utc::now();
         let last_message_at = self.store.newest_listed_at(conversation_id)?.unwrap_or(now);
         self.remote
@@ -872,6 +873,7 @@ impl<R: Remote> SyncEngine<R> {
         chat_id: &str,
         message_created_at: DateTime<Utc>,
     ) -> Result<()> {
+        let _turn = self.turn_to_mark(chat_id).await;
         let now = Utc::now();
         let last_read_at = message_created_at - Duration::milliseconds(1);
         let bookmark = read_horizon::bookmark_at(
@@ -889,6 +891,15 @@ impl<R: Remote> SyncEngine<R> {
         self.store.mark_chat_unread(chat_id, last_read_at)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
+    }
+
+    /// Reading a chat and marking it as unread wait for each other, so the last one stays.
+    async fn turn_to_mark(&self, chat_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let turn = {
+            let mut turns = self.mark_turns.lock().unwrap();
+            turns.entry(chat_id.to_owned()).or_default().clone()
+        };
+        turn.lock_owned().await
     }
 
     async fn set_read_bookmark(&self, chat_id: &str, bookmark: &str) -> Result<()> {

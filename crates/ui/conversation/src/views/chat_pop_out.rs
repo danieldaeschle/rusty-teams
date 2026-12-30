@@ -214,11 +214,6 @@ pub fn pop_out(app: &Entity<AppState>, target: &PopOutTarget, cx: &mut App) {
     let (app, target) = (app.clone(), target.clone());
     // open_window draws right away, and the conversation view reads the app entity while rendering.
     cx.defer(move |cx| {
-        if target.thread_root.is_none() {
-            app.update(cx, |state, _| {
-                state.stop_keeping_unread(&target.conversation_id)
-            });
-        }
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| ChatPopOutView::new(app, target, window, cx))
         });

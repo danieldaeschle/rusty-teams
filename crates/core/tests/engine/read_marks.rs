@@ -185,9 +185,10 @@ async fn read_chat_engine(fake: &Arc<Fake>, sender: &str) -> teams_core::SyncEng
 /// "Mark as unread" as the server lists it: the read mark stays, a bookmark says otherwise.
 fn list_marked_unread(fake: &Fake, marked_at: chrono::DateTime<chrono::Utc>) {
     let mut chats = fake.chats.lock().unwrap();
-    chats[0].viewpoint.as_mut().unwrap().marked_unread = Some(graph::MarkedUnread {
-        from: base() + Duration::minutes(10) - Duration::milliseconds(1),
-        at: marked_at,
+    let unread_from = base() + Duration::minutes(10) - Duration::milliseconds(1);
+    chats[0].viewpoint.as_mut().unwrap().bookmark = Some(graph::ReadBookmark {
+        unread_from: Some(unread_from),
+        changed_at: marked_at,
     });
 }
 
@@ -265,6 +266,44 @@ async fn a_marked_chat_that_another_device_reads_is_read_here() {
     engine.refresh_sidebar().await.unwrap();
     assert!(!stored_unread(&engine));
     assert_eq!(told_marks(&mut events), [false]);
+}
+
+#[tokio::test]
+async fn a_chat_marked_unread_here_and_read_on_another_device_at_once_is_read() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+    engine.mark_unread(CHAT).await.unwrap();
+    fake.chats.lock().unwrap()[0]
+        .viewpoint
+        .as_mut()
+        .unwrap()
+        .bookmark = Some(graph::ReadBookmark {
+        unread_from: None,
+        changed_at: chrono::Utc::now() + Duration::seconds(1),
+    });
+    engine.refresh_sidebar().await.unwrap();
+    assert!(!stored_unread(&engine));
+}
+
+#[tokio::test]
+async fn a_read_that_is_answered_late_leaves_a_later_mark_as_unread() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+    let answer = Arc::new(tokio::sync::Notify::new());
+    *fake.read_horizon_gate.lock().unwrap() = Some(answer.clone());
+    let answer_late = async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        answer.notify_one();
+    };
+    let (read, marked, ()) = tokio::join!(
+        engine.mark_read(CHAT),
+        engine.mark_unread(CHAT),
+        answer_late
+    );
+    read.unwrap();
+    marked.unwrap();
+    assert_ne!(bookmarks_sent(&fake).last().unwrap(), "0", "on the server");
+    assert!(stored_unread(&engine));
 }
 
 #[tokio::test]

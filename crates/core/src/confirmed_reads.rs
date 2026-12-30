@@ -102,7 +102,7 @@ impl ConfirmedReads {
     /// The mark as listed, when it was different before. The first listing of a chat changes
     /// nothing: its mark can be older than the start of the app.
     fn unread_mark_change(&mut self, record: &ChatRecord) -> Option<UnreadMark> {
-        let is_set = record.marked_unread_at.is_some();
+        let is_set = record.marked_unread;
         let known = self.marked_unread.insert(record.id.clone(), is_set);
         (known == Some(!is_set)).then(|| UnreadMark {
             chat_id: record.id.clone(),
@@ -136,14 +136,15 @@ impl ConfirmedReads {
 impl ConfirmedMark {
     /// Whether the listing shows this mark, or a later one from another device.
     fn is_superseded_by(&self, record: &ChatRecord) -> bool {
-        let marked_unread_since = record
-            .marked_unread_at
+        let changed_since = record
+            .mark_changed_at
             .is_some_and(|at| at.timestamp_millis() >= self.marked_at.timestamp_millis());
-        let shows_read_mark = match self.mark {
-            Mark::ReadUpTo(read_up_to) => record.last_read_at >= Some(read_up_to),
-            Mark::UnreadFrom(_) => false,
-        };
-        marked_unread_since || shows_read_mark
+        match self.mark {
+            Mark::ReadUpTo(read_up_to) => {
+                record.last_read_at >= Some(read_up_to) || changed_since && record.marked_unread
+            }
+            Mark::UnreadFrom(_) => changed_since,
+        }
     }
 
     fn put_over(&self, record: &mut ChatRecord) {
@@ -153,11 +154,12 @@ impl ConfirmedMark {
                 record.last_read_at = Some(read_up_to);
                 record.unread =
                     record.unread && record.last_message_at.is_some_and(|at| at > read_up_to);
-                record.marked_unread_at = None;
+                record.marked_unread = false;
             }
             Mark::UnreadFrom(unread_from) => {
                 record.last_read_at = Some(unread_from);
                 record.unread = true;
+                record.marked_unread = true;
             }
         }
     }
@@ -198,7 +200,8 @@ mod tests {
     fn listed_marked_unread(last_message: u32, marked: u32) -> ChatRecord {
         ChatRecord {
             unread: true,
-            marked_unread_at: Some(at(marked)),
+            marked_unread: true,
+            mark_changed_at: Some(at(marked)),
             ..listed(last_message, last_message - 1)
         }
     }
@@ -218,6 +221,22 @@ mod tests {
         let mut read_elsewhere = [listed(10, 10)];
         confirmed.apply(&mut read_elsewhere, now);
         assert!(!read_elsewhere[0].unread);
+    }
+
+    #[test]
+    fn a_read_on_another_device_ends_a_mark_that_no_listing_has_shown() {
+        for (read_elsewhere, unread) in [(10, true), (12, false)] {
+            let now = Instant::now();
+            let mut confirmed = ConfirmedReads::default();
+            confirmed.confirm_unread("chat-1", at(9), at(11), now);
+            let mut records = [ChatRecord {
+                mark_changed_at: Some(at(read_elsewhere)),
+                ..listed(10, 10)
+            }];
+            let told = confirmed.apply(&mut records, now);
+            assert_eq!(records[0].unread, unread, "read at minute {read_elsewhere}");
+            assert_eq!(told.len(), usize::from(!unread));
+        }
     }
 
     #[test]

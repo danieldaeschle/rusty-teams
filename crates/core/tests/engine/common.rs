@@ -211,6 +211,8 @@ pub(crate) struct Fake {
     pub(crate) chats_fail: Mutex<bool>,
     pub(crate) muted_fails: Mutex<bool>,
     pub(crate) read_horizon_fails: Mutex<bool>,
+    /// Holds back the answer to the next read mark.
+    pub(crate) read_horizon_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     pub(crate) link_pages: Mutex<Vec<chatsvc::MessageLinks>>,
     pub(crate) link_page_calls: Mutex<Vec<String>>,
     pub(crate) link_page_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
@@ -1072,6 +1074,10 @@ impl Remote for Handle {
             return Err(Error::Unsupported("forced failure"));
         }
         self.record(format!("read horizon {conversation_id} {horizon}"));
+        let gate = self.read_horizon_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
         Ok(())
     }
 

@@ -136,7 +136,7 @@ impl Store {
                     chat.threaded,
                     chat.request,
                     chat.writing.map(ChatWriting::key),
-                    chat.marked_unread_at.is_some(),
+                    chat.marked_unread,
                 ])?;
                 clear_members.execute([&chat.id])?;
                 // People and bots share the table; loading splits them again by
@@ -484,7 +484,8 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
             .get::<_, Option<String>>(16)?
             .and_then(|key| ChatWriting::from_key(&key)),
         read_from_server: false,
-        marked_unread_at: None,
+        marked_unread: false,
+        mark_changed_at: None,
         last_event_system: false,
         keeps_stored_preview: false,
         without_last_message: false,

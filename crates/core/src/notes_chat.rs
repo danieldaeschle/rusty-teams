@@ -23,11 +23,11 @@ pub(crate) fn notes_chat_record(
     stored: Option<&ChatRecord>,
 ) -> ChatRecord {
     let last_message_at = state.read.last_message_at();
-    let marked_unread = state.read.marked_unread();
+    let marked_from = state.read.marked_unread_from();
     let last_read_at = (state.read.consumed_until_ms > 0)
         .then(|| DateTime::from_timestamp_millis(state.read.consumed_until_ms))
         .flatten()
-        .map(|read| marked_unread.map_or(read, |(from, _)| read.min(from)));
+        .map(|read| marked_from.map_or(read, |from| read.min(from)));
     let mut record = ChatRecord {
         id: NOTES_CHAT_ID.to_owned(),
         kind: ONE_ON_ONE_KIND.to_owned(),
@@ -37,7 +37,8 @@ pub(crate) fn notes_chat_record(
         last_read_at,
         unread: state.read.is_unread(my_user_id),
         read_from_server: true,
-        marked_unread_at: marked_unread.map(|(_, at)| at),
+        marked_unread: marked_from.is_some(),
+        mark_changed_at: state.read.bookmark_changed_at(),
         muted: false,
         members: vec![MemberRecord {
             user_id: Some(my_user_id.to_owned()),
@@ -160,12 +161,13 @@ mod tests {
         let record = notes_chat_record(&marked, "me", "Ada", None);
         assert!(record.unread);
         assert_eq!(record.last_read_at, DateTime::from_timestamp_millis(8));
-        assert_eq!(record.marked_unread_at, DateTime::from_timestamp_millis(20));
+        assert!(record.marked_unread);
+        assert_eq!(record.mark_changed_at, DateTime::from_timestamp_millis(20));
 
         marked.read.set_bookmark("0;30;0");
         let record = notes_chat_record(&marked, "me", "Ada", None);
         assert!(!record.unread);
-        assert_eq!(record.marked_unread_at, None);
+        assert!(!record.marked_unread);
     }
 
     #[test]

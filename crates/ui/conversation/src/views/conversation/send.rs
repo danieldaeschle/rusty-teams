@@ -164,7 +164,7 @@ impl ConversationView {
             None => self.send(outgoing, window, cx),
         }
     }
-    fn read_kept_unread(&self, cx: &mut Context<Self>) {
+    pub(super) fn read_kept_unread(&self, cx: &mut Context<Self>) {
         if let Some(chat_id) = self.conversation_id() {
             self.app
                 .update(cx, |state, cx| state.read_kept_unread(&chat_id, cx));

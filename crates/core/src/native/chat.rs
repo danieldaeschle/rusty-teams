@@ -138,7 +138,9 @@ pub fn graph_chat(conversation: &Value, members: Vec<Value>, bots: Vec<Value>) -
         "viewpoint": {
             "lastMessageReadDateTime": read_time(read.consumed_until_ms),
             "isHidden": null,
-            "markedUnread": read.marked_unread().map(|(from, at)| json!({"from": from, "at": at})),
+            "bookmark": read.bookmark_changed_at().map(|changed_at| {
+                json!({"unreadFrom": read.marked_unread_from(), "changedAt": changed_at})
+            }),
         },
         "pictureUrl": group_picture(kind, thread),
         "pictureKnown": true,
@@ -457,12 +459,14 @@ mod tests {
         assert!(marked.unread);
         let millis = |time: Option<DateTime<Utc>>| time.unwrap().timestamp_millis();
         assert_eq!(millis(marked.last_read_at), 1794474789020);
-        assert_eq!(millis(marked.marked_unread_at), 1794474999000);
+        assert!(marked.marked_unread);
+        assert_eq!(millis(marked.mark_changed_at), 1794474999000);
 
         let cleared = record("0;1794474999000;0");
         assert!(!cleared.unread);
         assert_eq!(millis(cleared.last_read_at), 1794474789021);
-        assert_eq!(cleared.marked_unread_at, None);
+        assert!(!cleared.marked_unread);
+        assert_eq!(millis(cleared.mark_changed_at), 1794474999000);
     }
 
     #[test]

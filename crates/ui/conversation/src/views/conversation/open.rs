@@ -140,6 +140,7 @@ impl ConversationView {
         self.apply_rows(Vec::new(), true, cx);
         self.rebuild_in_background(cx);
         self.skeleton_if_slow(cx);
+        self.end_unread_mark(cx);
         // The badge clears on the click. A fetch that follows counts as `Incoming`, as it does in
         // `start_fetch`, so the divider goes once it has placed the scroll position.
         let trigger = if self.fetch_follows(cx) {
@@ -179,6 +180,17 @@ impl ConversationView {
             .read(cx)
             .diagnostics
             .record_if_slow("conversation open", started.elapsed());
+    }
+    /// A chat opened in a window of its own, in Saved or beside a call is read as usual, also when
+    /// it was marked as unread before. The main window does this when it selects the chat.
+    fn end_unread_mark(&self, cx: &mut Context<Self>) {
+        if !self.pinned || self.pinned_thread.is_some() {
+            return;
+        }
+        if let Some(chat_id) = self.conversation_id() {
+            self.app
+                .update(cx, |state, _| state.stop_keeping_unread(&chat_id));
+        }
     }
     /// Teams can forbid copying out of a conversation. What is known holds at once; a chat is asked
     /// about each time it opens.
@@ -531,6 +543,9 @@ impl ConversationView {
             .current
             .as_ref()
             .is_none_or(|current| current.selection != selection);
+        if !switching {
+            self.read_kept_unread(cx);
+        }
         if message_id.is_empty() {
             self.saved_jump = None;
             if switching {
