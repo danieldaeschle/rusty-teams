@@ -369,6 +369,8 @@ tray:
   up_next: "Hierna"
   now: "Nu"
   back_to_meeting: Terug naar vergadering
+  return: "Terug"
+  return_to_call: "Terug naar gesprek met %{actor}"
   open: Openen
   quit: Afsluiten
   do_not_disturb: Niet storen
@@ -553,6 +555,8 @@ calls:
     you_spoke: "We hebben vastgesteld dat u klaar bent met spreken."
     keep_hand: "Omhoog houden"
     five_minutes_left: "Nog 5 minuten resterend in uw vergadering."
+    spotlighted: "U bent gespotlight. Uw video is gemarkeerd voor iedereen in de vergadering."
+    no_longer_spotlighted: "U bent niet meer gespotlight"
     hand_position: "Hand %{position}"
     reconnecting: Opnieuw verbinden...
     microphone: Microfoon
@@ -1162,6 +1166,9 @@ shared_tab:
   share_link_created: "Deelkoppeling gemaakt en gekopieerd."
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
+conversation:
+  notice:
+    message_too_large: "Bericht is te groot voor verzending."
 chat_pop_out:
   close_again: "Het bestand, spraakbericht, de bewerking of het antwoord in dit venster is nog niet verstuurd. Sluit het venster nog een keer om dit te verwijderen."
   new_window: "Openen in nieuw venster"
@@ -1297,6 +1304,7 @@ state:
     limit_reached: "De limiet voor tags in dit team of voor personen in een tag is bereikt."
     outdated: "Iemand anders heeft deze tag gewijzigd. De tags zijn opnieuw geladen."
   channel:
+    max_pinned_messages: "Het maximum aantal %{count} vastgemaakte berichten is bereikt. Maak een bericht los om een nieuw bericht vast te maken."
     manage_tags: "Tags beheren"
 workflows_dialog:
   title: "Werkstromen"

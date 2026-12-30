@@ -20,7 +20,7 @@ pub use command::{COMMAND_ROUTE, dispatch};
 pub use hub::{
     AbsenceChange, AgentHub, AppAnswer, AppRequest, AppSession, CallNow, CallParticipantAction,
     CallParticipantRole, CaptionLine, ChangeOutcome, ChangeProposal, ChosenMeeting, DeliveryResult,
-    DraftPerson, Event, EventKind, FollowUp, ForwardedFrom, FreeWriting, FreeWritingAsk,
+    DraftPerson, Event, EventKind, EventName, FollowUp, ForwardedFrom, FreeWriting, FreeWritingAsk,
     MeetingAnswer, MeetingEdit, MeetingForward, MeetingOutcome, MeetingProposal, MeetingResponse,
     MessageAction, NO_WINDOW, NewChatDraft, NewProposal, NewReactionProposal, Outcome, Proposal,
     ProposalFile, ProposalImage, ProposalMention, ReactionOutcome, ReactionProposal,

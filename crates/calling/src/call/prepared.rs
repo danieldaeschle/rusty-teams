@@ -1,14 +1,39 @@
+use std::sync::atomic::AtomicU8;
+
 use tokio::sync::oneshot;
 
 use super::*;
 use crate::camera::CameraStart;
 use crate::control::CallHandle;
 
-/// Teams web gives up a prepared join after the same time.
-const PREPARED_LIMIT: Duration = Duration::from_secs(90);
+/// Teams drops the media side of a join when nothing connects to it: after 21 s in the preview the
+/// click failed, after 12 s it worked. Teams web can wait 90 s because its media already runs.
+const PREPARED_LIMIT: Duration = Duration::from_secs(10);
+
+const WAITING: u8 = 0;
+const TAKEN: u8 = 1;
+const GIVEN_UP: u8 = 2;
+
+/// Who got the prepared join first: the click, or the end of the wait.
+#[derive(Clone, Default)]
+struct Claim(Arc<AtomicU8>);
+
+impl Claim {
+    fn set(&self, to: u8) -> bool {
+        self.0
+            .compare_exchange(WAITING, to, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+}
+
+/// The side of a [`PreparedCall`] that the call holds.
+pub(crate) struct ClickWait {
+    receiver: oneshot::Receiver<JoinNow>,
+    claim: Claim,
+}
 
 /// What the user chose in the join preview, sent with the click on Join.
-pub(crate) struct JoinNow {
+pub(super) struct JoinNow {
     pub camera: CameraStart,
     pub choice: DeviceChoice,
 }
@@ -18,6 +43,7 @@ pub(crate) struct JoinNow {
 pub struct PreparedCall {
     handle: Option<CallHandle>,
     click: Option<oneshot::Sender<JoinNow>>,
+    claim: Claim,
 }
 
 impl std::fmt::Debug for PreparedCall {
@@ -29,11 +55,16 @@ impl std::fmt::Debug for PreparedCall {
 impl PreparedCall {
     pub fn new() -> (Self, CallControl) {
         let (handle, mut control) = crate::control::call_channel();
-        let (click, clicked) = oneshot::channel();
-        control.clicked = Some(clicked);
+        let (click, receiver) = oneshot::channel();
+        let claim = Claim::default();
+        control.clicked = Some(ClickWait {
+            receiver,
+            claim: claim.clone(),
+        });
         let prepared = PreparedCall {
             handle: Some(handle),
             click: Some(click),
+            claim,
         };
         (prepared, control)
     }
@@ -46,7 +77,7 @@ impl PreparedCall {
         choice: DeviceChoice,
     ) -> std::result::Result<(CallHandle, Click), CameraStart> {
         let sender = self.click.take().expect("only join takes it");
-        if sender.is_closed() {
+        if sender.is_closed() || !self.claim.set(TAKEN) {
             return Err(camera);
         }
         let handle = self.handle.take().expect("only join takes it");
@@ -82,15 +113,22 @@ impl Drop for PreparedCall {
 pub(super) async fn wait_for_click(
     control: &mut CallControl,
     callbacks: &mut mpsc::UnboundedReceiver<TrouterCallback>,
-    mut clicked: oneshot::Receiver<JoinNow>,
+    clicked: ClickWait,
     timeline: &Timeline,
 ) -> Result<JoinNow> {
+    let ClickWait {
+        mut receiver,
+        claim,
+    } = clicked;
     let mut waiting = Vec::new();
+    let limit = tokio::time::sleep(PREPARED_LIMIT);
+    tokio::pin!(limit);
+    let mut taken = false;
     let click = async {
         loop {
             tokio::select! {
                 biased;
-                now = &mut clicked => return now.map_err(|_| Error::Cancelled),
+                now = &mut receiver => return now.map_err(|_| Error::Cancelled),
                 Some(callback) = callbacks.recv() => {
                     let ended = callback.path.contains("/call/end/");
                     waiting.push(callback);
@@ -99,16 +137,17 @@ pub(super) async fn wait_for_click(
                         return Err(Error::Cancelled);
                     }
                 }
+                () = &mut limit, if !taken => {
+                    if claim.set(GIVEN_UP) {
+                        timeline.record("prepared join", "no click in time, taken back");
+                        return Err(Error::Cancelled);
+                    }
+                    taken = true;
+                }
             }
         }
     };
-    let now = match control.until_hangup(timeout(PREPARED_LIMIT, click)).await? {
-        Ok(now) => now?,
-        Err(_) => {
-            timeline.record("prepared join", "no click in time, taken back");
-            return Err(Error::Cancelled);
-        }
-    };
+    let now = control.until_hangup(click).await??;
     timeline.record(
         "prepared join",
         format!("clicked, {} event(s) waiting", waiting.len()),
@@ -238,7 +277,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_forgotten_preview_gives_the_join_up() {
-        let (_prepared, mut control) = PreparedCall::new();
+        let (prepared, mut control) = PreparedCall::new();
         let (_events, mut callbacks) = mpsc::unbounded_channel();
         let clicked = control.clicked.take().unwrap();
         let started = Instant::now();
@@ -246,5 +285,30 @@ mod tests {
         let waited = wait_for_click(&mut control, &mut callbacks, clicked, &timeline);
         assert!(matches!(waited.await, Err(Error::Cancelled)));
         assert_eq!(started.elapsed(), PREPARED_LIMIT);
+        assert!(
+            prepared
+                .join(CameraStart::Off, DeviceChoice::SystemDefault)
+                .is_err()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_click_on_the_way_when_the_time_is_up_still_counts() {
+        let (prepared, mut control) = PreparedCall::new();
+        let (_events, mut callbacks) = mpsc::unbounded_channel();
+        let clicked = control.clicked.take().unwrap();
+        let (_handle, click) = prepared
+            .join(CameraStart::Off, DeviceChoice::SystemDefault)
+            .expect("still waiting");
+        let timeline = Timeline::new(false);
+        let send = async {
+            tokio::time::sleep(PREPARED_LIMIT * 2).await;
+            click.send();
+        };
+        let (waited, ()) = tokio::join!(
+            wait_for_click(&mut control, &mut callbacks, clicked, &timeline),
+            send
+        );
+        assert!(waited.is_ok());
     }
 }

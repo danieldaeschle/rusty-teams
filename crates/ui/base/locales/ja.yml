@@ -578,6 +578,8 @@ tray:
   up_next: "次の予定"
   now: "現在"
   back_to_meeting: 会議に戻る
+  return: "戻る"
+  return_to_call: "%{actor} との通話に戻る"
   open: 開く
   quit: 終了
   do_not_disturb: 応答不可
@@ -880,6 +882,8 @@ calls:
     you_spoke: "あなたが話し終わったことを確認しました。"
     keep_hand: "手を上げたままにする"
     five_minutes_left: "会議の残り時間は 5 分です。"
+    spotlighted: "あなたにスポットライトが設定されました。会議中のすべてのユーザーに対して、ビデオが強調表示されます。"
+    no_longer_spotlighted: "あなたへのスポットライトの設定が解除されました"
     hand_position: "挙手 %{position}"
     reconnecting: 再接続しています...
     microphone: マイク
@@ -1233,6 +1237,8 @@ calls:
     unpin: "ピン留めを外す"
     whiteboard: "ホワイトボード"
   people:
+    camera_on: "カメラ オン"
+    muted: "ミュート中"
     guest: "ゲスト"
     unverified: "未確認"
     admit_all: "全員の参加を許可"
@@ -2006,6 +2012,7 @@ conversation:
     text: "このチャットはあなた専用の、あなたしかいないチャットです。 下書きに使用したり、ファイルを自分に送信したり、チャット機能にもっと詳しくなったりできます。"
     title: "これはあなたのスペースです"
   notice:
+    message_too_large: "メッセージが大きすぎて送信できません。"
     add_person: "先に 1 人以上追加してください"
     create_failed: "チャットを作成できませんでした。"
     delete_failed: "削除できませんでした: %{error}"
@@ -2571,6 +2578,7 @@ state:
   restore_failed: "メッセージを復元できませんでした。もう一度お試しください"
   share_outlook: "Outlook で共有"
   channel:
+    max_pinned_messages: "ピン留めされたメッセージの最大数 %{count} 件に達しました。新しいメッセージをピン留めするには、1 件のピン留めを外します。"
     notifications: "チャネルの通知"
     pin: "ピン留め"
     unpin: "ピン留めを外す"

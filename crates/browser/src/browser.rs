@@ -485,7 +485,11 @@ impl Browser {
         let _guard = self.inner.operation.lock().await;
         let headless = self.mode() == Mode::Headless;
         self.stop_locked(true).await?;
-        self.launch_locked(headless).await
+        self.launch_locked(headless).await?;
+        if headless {
+            self.dedupe_app_tabs_locked().await;
+        }
+        Ok(())
     }
 
     pub async fn tabs(&self) -> Result<Vec<Tab>, BrowserError> {
@@ -1359,7 +1363,9 @@ impl Browser {
     }
 
     async fn dedupe_app_tabs_locked(&self) {
-        let _ = self.try_dedupe_app_tabs().await;
+        if let Err(error) = self.try_dedupe_app_tabs().await {
+            log::warn!("could not close duplicate Teams tabs: {error}");
+        }
     }
 
     async fn try_dedupe_app_tabs(&self) -> Result<(), BrowserError> {

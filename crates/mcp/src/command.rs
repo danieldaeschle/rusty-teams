@@ -20,8 +20,8 @@ use store::Store;
 
 use crate::hub::{
     AbsenceChange, AgentHub, AppRequest, CallParticipantAction, CallParticipantRole, ChosenMeeting,
-    EventKind, ForwardedFrom, MeetingAnswer, MeetingEdit, MeetingForward, MeetingResponse,
-    ProposalMention, ReviewedChange, StatusChange, StatusChoice,
+    EventKind, EventName, ForwardedFrom, MeetingAnswer, MeetingEdit, MeetingForward,
+    MeetingResponse, ProposalMention, ReviewedChange, StatusChange, StatusChoice,
 };
 use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, MAX_ATTENDEES, MEETINGS_DISABLED,
@@ -3752,24 +3752,14 @@ impl Commands {
                 self.readable(&store, conversation)?;
             }
         }
-        let known = EventKind::TYPES;
-        if let Some(unknown) = asked
-            .types
-            .iter()
-            .find(|name| !known.contains(&name.as_str()))
-        {
-            return Err(Failure::argument(format!(
-                "unknown type {unknown}, there are {}",
-                known.join(", ")
-            )));
-        }
+        let types = EventName::parse_all(&asked.types).map_err(Failure::argument)?;
         let seconds = asked.timeout_seconds.unwrap_or(MAX_WAIT_SECONDS);
         let deadline = tokio::time::Instant::now()
             + std::time::Duration::from_secs(seconds.min(MAX_WAIT_SECONDS));
         let mut since = asked.since.unwrap_or_else(|| self.hub.last_seq());
         loop {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let (events, next) = self.hub.wait_events(Some(since), left).await;
+            let (events, next) = (self.hub).wait_events_of(Some(since), left, &types).await;
             since = next;
             let items: Vec<Value> = events
                 .iter()
@@ -3782,10 +3772,6 @@ impl Commands {
                 })
                 .filter_map(|event| {
                     let mut item = serde_json::to_value(event).ok()?;
-                    let name = item["type"].as_str()?;
-                    if !asked.types.is_empty() && !asked.types.iter().any(|asked| asked == name) {
-                        return None;
-                    }
                     item["time"] = json!(timestamp(event.at));
                     item.as_object_mut()?.remove("seq");
                     Some(item)

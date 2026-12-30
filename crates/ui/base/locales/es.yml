@@ -380,6 +380,8 @@ tray:
   up_next: "A continuación"
   now: "Ahora"
   back_to_meeting: Volver a la reunión
+  return: "Volver"
+  return_to_call: "Volver a la llamada con %{actor}"
   open: Abrir
   quit: Salir
   do_not_disturb: No molestar
@@ -564,6 +566,8 @@ calls:
     you_spoke: "Hemos notado que ha hablado."
     keep_hand: "Mantenerla levantada"
     five_minutes_left: "Quedan 5 minutos en la reunión."
+    spotlighted: "Está puesto en primer plano. El vídeo está resaltado para todos los miembros de la reunión."
+    no_longer_spotlighted: "Ya no está puesto en primer plano"
     hand_position: "Mano %{position}"
     reconnecting: Reconectando...
     microphone: Micrófono
@@ -1177,6 +1181,9 @@ proposal:
   return_to_posts: Vuelve a las publicaciones del canal para editar este borrador.
   composer_busy: Termina o borra el borrador actual antes de editar este.
   needs_review: "ahora necesita tu revisión"
+conversation:
+  notice:
+    message_too_large: "El mensaje es demasiado grande para enviarlo."
 chat_pop_out:
   close_again: "El archivo, el mensaje de voz, la edición o la respuesta de esta ventana aún no se ha enviado. Ciérrala de nuevo para descartarlo."
   new_window: "Abrir en una ventana nueva"
@@ -1312,6 +1319,7 @@ state:
     limit_reached: "Se ha alcanzado el límite de etiquetas del equipo o de personas en una etiqueta."
     outdated: "Otra persona ha cambiado esta etiqueta. Las etiquetas se han vuelto a cargar."
   channel:
+    max_pinned_messages: "Se alcanzó el máximo de %{count} mensajes anclados. Desancle un mensaje para anclar uno nuevo."
     manage_tags: "Administrar etiquetas"
 workflows_dialog:
   title: "Flujos de trabajo"

@@ -8,6 +8,7 @@ const END_SHOWN: chrono::Duration = chrono::Duration::seconds(20);
 /// Teams: `lowerHandUfdDelayInMs`, and 12 seconds for a notice of this kind.
 const HAND_DELAY: Duration = Duration::from_secs(3);
 const HAND_SHOWN: Duration = Duration::from_secs(12);
+const SPOTLIGHT_SHOWN: Duration = HAND_SHOWN;
 
 /// Says once that the planned end is five minutes away. Whoever joins later than that is not told.
 #[derive(Debug, Clone, Default)]
@@ -90,6 +91,29 @@ impl HandAlert {
     }
 }
 
+/// Says that everybody sees the own video big, and when that is over.
+#[derive(Debug, Clone, Default)]
+pub struct SpotlightAlert {
+    spotlit: bool,
+    shown_at: Option<Instant>,
+}
+
+impl SpotlightAlert {
+    pub fn step(&mut self, spotlit: bool, now: Instant) {
+        if spotlit != self.spotlit {
+            self.spotlit = spotlit;
+            self.shown_at = Some(now);
+        } else if (self.shown_at).is_some_and(|shown| now >= shown + SPOTLIGHT_SHOWN) {
+            self.shown_at = None;
+        }
+    }
+
+    /// While it is shown: true for the start of the spotlight, false for its end.
+    pub fn shown(&self) -> Option<bool> {
+        self.shown_at.map(|_| self.spotlit)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,6 +139,25 @@ mod tests {
         let mut unknown = EndAlert::default();
         unknown.step(None, before(300));
         assert!(!unknown.is_shown());
+    }
+
+    #[test]
+    fn the_own_spotlight_is_told_when_it_starts_and_when_it_ends() {
+        let start = Instant::now();
+        let mut alert = SpotlightAlert::default();
+        let mut shown = |spotlit, seconds| {
+            alert.step(spotlit, start + Duration::from_secs(seconds));
+            alert.shown()
+        };
+        assert_eq!(shown(false, 0), None);
+        assert_eq!(shown(true, 1), Some(true));
+        assert_eq!(shown(true, 12), Some(true));
+        assert_eq!(shown(true, 13), None);
+        assert_eq!(shown(true, 60), None);
+        assert_eq!(shown(false, 61), Some(false));
+        assert_eq!(shown(true, 62), Some(true));
+        assert_eq!(shown(false, 63), Some(false));
+        assert_eq!(shown(false, 75), None);
     }
 
     #[test]

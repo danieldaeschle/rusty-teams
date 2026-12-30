@@ -672,6 +672,8 @@ tray:
   up_next: "Nasleduje"
   now: "Teraz"
   back_to_meeting: Späť na schôdzu
+  return: "Vrátiť sa späť"
+  return_to_call: "Návrat k hovoru s %{actor}"
   open: Otvoriť
   quit: Ukončiť
   do_not_disturb: Nerušiť
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Všimli sme si, že ste hovorili."
     keep_hand: "Hlásiť sa naďalej"
     five_minutes_left: "Zostáva 5 minút schôdze."
+    spotlighted: "Ste v popredí. Vaše video je zvýraznené pre všetkých účastníkov schôdze."
+    no_longer_spotlighted: "Už nie ste v popredí"
     hand_position: "Ruka %{position}"
     reconnecting: Znova sa pripája...
     microphone: Mikrofón
@@ -1365,6 +1369,8 @@ calls:
     saving: "Ukladá sa..."
     title: "Možnosti schôdze"
   timer:
+    minutes: "Minúty"
+    seconds: "Sekundy"
     menu_item: "Časovač"
     start: "Spustiť"
     pause: "Pozastaviť"
@@ -1409,6 +1415,8 @@ calls:
     unpin: "Odopnúť"
     whiteboard: "Tabuľa"
   people:
+    camera_on: "Kamera zapnutá"
+    muted: "Stlmené"
     guest: "Hosť"
     unverified: "Neoverené"
     admit_all: "Pustiť všetkých"
@@ -2299,6 +2307,7 @@ conversation:
     new_chat: "Pustite sem a priložte do nového chatu"
     new_chat_detail: "%{files}. Obrázky sa vložia do správy. Súbory možno pridať po vytvorení chatu."
   notice:
+    message_too_large: "Správa je príliš veľká na odoslanie."
     add_person: "Najprv pridajte aspoň jednu osobu"
     create_failed: "Chat sa nepodarilo vytvoriť."
     delete_failed: "Odstránenie zlyhalo: %{error}"
@@ -2928,6 +2937,7 @@ state:
   restore_failed: "Obnovenie správy zlyhalo. Skúste to znova"
   share_outlook: "Zdieľanie s Outlookom"
   channel:
+    max_pinned_messages: "Bol dosiahnutý maximálny počet pripnutých správ: %{count}. Zrušením pripnutia správy pripnete novú."
     notifications: "Oznámenia kanála"
     pin: "Pripnúť"
     unpin: "Odopnúť"

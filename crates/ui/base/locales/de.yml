@@ -672,6 +672,8 @@ tray:
   up_next: "Als Nächstes"
   now: "Jetzt"
   back_to_meeting: Zurück zur Besprechung
+  return: "Zurück"
+  return_to_call: "Zurück zum Anruf mit %{actor}"
   open: Öffnen
   quit: Beenden
   do_not_disturb: Nicht stören
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Wir haben bemerkt, dass Sie gesprochen haben."
     keep_hand: "Hochhalten"
     five_minutes_left: "Noch 5 Minuten in Ihrer Besprechung."
+    spotlighted: "Sie sind im Spotlight. Ihr Video ist für alle Teilnehmer der Besprechung hervorgehoben."
+    no_longer_spotlighted: "Sie sind nicht mehr im Spotlight"
     hand_position: "Hand %{position}"
     reconnecting: Verbindung wird wiederhergestellt...
     microphone: Mikrofon
@@ -1365,6 +1369,8 @@ calls:
     saving: "Wird gespeichert..."
     title: "Besprechungsoptionen"
   timer:
+    minutes: "Minuten"
+    seconds: "Sekunden"
     menu_item: "Timer"
     start: "Starten"
     pause: "Anhalten"
@@ -1409,6 +1415,8 @@ calls:
     unpin: "Loslösen"
     whiteboard: "Whiteboard"
   people:
+    camera_on: "Kamera an"
+    muted: "Stummgeschaltet"
     guest: "Gast"
     unverified: "Nicht überprüft"
     admit_all: "Alle zulassen"
@@ -2299,6 +2307,7 @@ conversation:
     new_chat: "Ablegen, um Dateien an den neuen Chat anzuhängen"
     new_chat_detail: "%{files}. Bilder werden in die Nachricht eingefügt. Dateien können hinzugefügt werden, sobald der Chat besteht."
   notice:
+    message_too_large: "Die Nachricht ist zu gross zum Senden."
     add_person: "Fügen Sie zuerst mindestens eine Person hinzu"
     create_failed: "Chat konnte nicht erstellt werden."
     delete_failed: "Löschen fehlgeschlagen: %{error}"
@@ -2963,6 +2972,7 @@ state:
     post_unpinned: "Beitrag losgelöst"
     post_pin_failed: "Wir konnten den Beitrag nicht anheften."
     post_unpin_failed: "Wir konnten den Beitrag nicht lösen."
+    max_pinned_messages: "Die maximale Anzahl von %{count} angehefteten Nachrichten wurde erreicht. Lösen Sie eine angeheftete Nachricht, um eine neue anzuheften."
     title_fallback: "Kanal"
   team_admin:
     create_failed: "Der Kanal konnte nicht erstellt werden."

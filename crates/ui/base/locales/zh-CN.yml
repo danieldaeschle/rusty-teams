@@ -672,6 +672,8 @@ tray:
   up_next: "接下来"
   now: "现在"
   back_to_meeting: 返回会议
+  return: "返回"
+  return_to_call: "返回到与 %{actor} 的通话"
   open: 打开
   quit: 退出
   do_not_disturb: 请勿打扰
@@ -996,6 +998,8 @@ calls:
     you_spoke: "我们注意到你已发言。"
     keep_hand: "保持举起"
     five_minutes_left: "会议还剩 5 分钟。"
+    spotlighted: "你已被聚焦。将向会议中的每个人突出显示你的视频。"
+    no_longer_spotlighted: "你不再处于聚焦状态"
     hand_position: "举手顺序 %{position}"
     reconnecting: 正在重新连接…
     microphone: 麦克风
@@ -1365,6 +1369,8 @@ calls:
     saving: "正在保存…"
     title: "会议选项"
   timer:
+    minutes: "分钟"
+    seconds: "秒"
     menu_item: "计时器"
     start: "开始"
     pause: "暂停"
@@ -1409,6 +1415,8 @@ calls:
     unpin: "取消固定"
     whiteboard: "白板"
   people:
+    camera_on: "摄像头已打开"
+    muted: "已静音"
     guest: "来宾"
     unverified: "未验证"
     admit_all: "全部允许"
@@ -2299,6 +2307,7 @@ conversation:
     new_chat: "松开即可附加到新聊天"
     new_chat_detail: "%{files}。图片会插入消息。聊天创建后即可添加文件。"
   notice:
+    message_too_large: "邮件太大，无法发送。"
     add_person: "请先添加至少一人"
     create_failed: "无法创建聊天。"
     delete_failed: "删除失败：%{error}"
@@ -2928,6 +2937,7 @@ state:
   restore_failed: "消息恢复失败。请再试一次"
   share_outlook: "共享到 Outlook"
   channel:
+    max_pinned_messages: "已达到固定邮件的最大数目 %{count}。取消固定消息以固定新消息。"
     notifications: "频道通知"
     pin: "固定"
     unpin: "取消固定"

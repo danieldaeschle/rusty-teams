@@ -672,6 +672,8 @@ tray:
   up_next: "التالي"
   now: "الآن"
   back_to_meeting: العودة إلى الاجتماع
+  return: "رجوع"
+  return_to_call: "الرجوع إلى الاتصال مع %{actor}"
   open: فتح
   quit: إنهاء
   do_not_disturb: لا تُزعجني
@@ -996,6 +998,8 @@ calls:
     you_spoke: "لاحظنا أنك انتهيت من التحدث."
     keep_hand: "الاحتفاظ به مرفوع"
     five_minutes_left: "متبقي 5 دقائق في اجتماعك."
+    spotlighted: "يتم تسليط الضوء عليك. الفيديو الخاص بك مميز للجميع في الاجتماع."
+    no_longer_spotlighted: "لم يعد يتم تسليط الضوء عليك"
     hand_position: "اليد رقم %{position}"
     reconnecting: إعادة الاتصال...
     microphone: "الميكروفون"
@@ -1365,6 +1369,8 @@ calls:
     saving: "جارٍ الحفظ..."
     title: "خيارات الاجتماع"
   timer:
+    minutes: "الدقائق"
+    seconds: "الثواني"
     menu_item: "المؤقت"
     start: "بدء"
     pause: "إيقاف مؤقت"
@@ -1409,6 +1415,8 @@ calls:
     unpin: "إلغاء التثبيت"
     whiteboard: "لوحة بيضاء"
   people:
+    camera_on: "الكاميرا قيد التشغيل"
+    muted: "مكتوم"
     guest: "ضيف"
     unverified: "لم يتم التحقق منه"
     admit_all: "السماح للجميع"
@@ -2299,6 +2307,7 @@ conversation:
     new_chat: "أفلت لإرفاق بالمحادثة الجديدة"
     new_chat_detail: "%{files}. تذهب الصور إلى الرسالة. يمكن إضافة الملفات بمجرد إنشاء المحادثة."
   notice:
+    message_too_large: "الرسالة كبيرة جدا بحيث يتعذر إرسالها."
     add_person: "أضف شخصًا واحدًا على الأقل أولًا"
     create_failed: "تعذّر إنشاء المحادثة."
     delete_failed: "فشل الحذف: %{error}"
@@ -2963,6 +2972,7 @@ state:
     post_unpinned: "تم إلغاء تثبيت المنشور"
     post_pin_failed: "تعذر تثبيت المنشور."
     post_unpin_failed: "تعذر علينا إزالة تثبيت المنشور."
+    max_pinned_messages: "تم الوصول إلى الحد الأقصى البالغ %{count} من الرسائل المثبتة. قم بإزالة تثبيت رسالة لتثبيت واحدة جديدة."
     title_fallback: "قناة"
   team_admin:
     create_failed: "لم نتمكن من إنشاء القناة."

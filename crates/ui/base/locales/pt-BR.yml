@@ -672,6 +672,8 @@ tray:
   up_next: "A seguir"
   now: "Agora"
   back_to_meeting: Voltar à reunião
+  return: "Retornar"
+  return_to_call: "Retornar à chamada com %{actor}"
   open: Abrir
   quit: Sair
   do_not_disturb: Não incomodar
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Notamos que você falou."
     keep_hand: "Mantenha-a levantada"
     five_minutes_left: "5 minutos restantes na reunião."
+    spotlighted: "Você está destacado. Seu vídeo está destacado para todos na reunião."
+    no_longer_spotlighted: "Você não está mais destacado"
     hand_position: "Mão %{position}"
     reconnecting: Reconectando...
     microphone: Microfone
@@ -1365,6 +1369,8 @@ calls:
     saving: "Salvando..."
     title: "Opções de reunião"
   timer:
+    minutes: "Minutos"
+    seconds: "Segundos"
     menu_item: "Temporizador"
     start: "Iniciar"
     pause: "Pausar"
@@ -1409,6 +1415,8 @@ calls:
     unpin: "Desafixar"
     whiteboard: "Quadro de comunicações"
   people:
+    camera_on: "Câmera ligada"
+    muted: "Com mudo"
     guest: "Convidado"
     unverified: "Não verificado"
     admit_all: "Admitir todos"
@@ -2299,6 +2307,7 @@ conversation:
     new_chat: "Solte para anexar ao novo chat"
     new_chat_detail: "%{files}. Imagens vão na mensagem. Os arquivos podem ser adicionados quando o chat existir."
   notice:
+    message_too_large: "A mensagem é muito grande para ser enviada."
     add_person: "Adicione pelo menos uma pessoa primeiro"
     create_failed: "Não foi possível criar o chat."
     delete_failed: "Falha ao excluir: %{error}"
@@ -2928,6 +2937,7 @@ state:
   restore_failed: "Falha na restauração da mensagem. Tente novamente"
   share_outlook: "Compartilhar com o Outlook"
   channel:
+    max_pinned_messages: "O máximo de %{count} mensagens fixadas foi atingido. Desafixe uma mensagem para fixar uma nova."
     notifications: "Notificações do canal"
     pin: "Fixar"
     unpin: "Desafixar"

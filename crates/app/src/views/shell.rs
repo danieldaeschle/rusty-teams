@@ -1854,7 +1854,7 @@ impl AppShell {
             self.state
                 .update(cx, |state, cx| state.start_chat_video_call(&chat_id, cx));
         } else {
-            ring_chat(&self.state, &chat_id, window, cx);
+            ring_chat(&self.state, &chat_id, false, window, cx);
         }
     }
 

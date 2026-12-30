@@ -672,6 +672,8 @@ tray:
   up_next: "다음 일정"
   now: "지금"
   back_to_meeting: 모임으로 돌아가기
+  return: "돌아가기"
+  return_to_call: "%{actor} 님과의 통화로 돌아가기"
   open: "열기"
   quit: "끝내기"
   do_not_disturb: "방해 금지"
@@ -996,6 +998,8 @@ calls:
     you_spoke: "말씀하신 것을 확인했습니다."
     keep_hand: "계속 올리고 있기"
     five_minutes_left: "모임에 5분 남았습니다."
+    spotlighted: "귀하는 스포트라이트되었습니다. 모임의 모든 사용자를 위해 사용자의 영상이 강조 표시됩니다."
+    no_longer_spotlighted: "귀하는 더 이상 스포트라이트되지 않습니다."
     hand_position: "손을 올린 위치 %{position}"
     reconnecting: "다시 연결 중..."
     microphone: "마이크"
@@ -1365,6 +1369,8 @@ calls:
     saving: "저장 중..."
     title: "모임 옵션"
   timer:
+    minutes: "분"
+    seconds: "초"
     menu_item: "타이머"
     start: "시작"
     pause: "일시 중지"
@@ -1409,6 +1415,8 @@ calls:
     unpin: "고정 해제"
     whiteboard: "화이트보드"
   people:
+    camera_on: "카메라 켜짐"
+    muted: "음소거됨"
     guest: "게스트"
     unverified: "확인되지 않음"
     admit_all: "모두 입장 허용"
@@ -2299,6 +2307,7 @@ conversation:
     new_chat: "새 채팅에 첨부하려면 여기에 끌어서 놓으세요"
     new_chat_detail: "%{files}. 이미지는 메시지에 삽입됩니다. 파일은 채팅이 만들어진 후에 추가할 수 있습니다."
   notice:
+    message_too_large: "메시지가 너무 커서 보낼 수 없습니다."
     add_person: "먼저 한 명 이상 추가하세요"
     create_failed: "채팅을 만들지 못했습니다."
     delete_failed: "삭제하지 못했습니다: %{error}"
@@ -2928,6 +2937,7 @@ state:
   restore_failed: "메시지 복원에 실패했습니다. 다시 시도하세요."
   share_outlook: "Outlook에 공유"
   channel:
+    max_pinned_messages: "최대 %{count}개의 고정된 메시지에 도달했습니다. 새 메시지를 고정하려면 메시지 하나를 고정 해제하세요."
     notifications: "채널 알림"
     pin: "고정"
     unpin: "고정 해제"

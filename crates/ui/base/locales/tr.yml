@@ -672,6 +672,8 @@ tray:
   up_next: "Sıradaki"
   now: "Şimdi"
   back_to_meeting: Toplantıya geri dön
+  return: "Geri dön"
+  return_to_call: "%{actor} ile yapılan aramaya dön"
   open: Aç
   quit: Çık
   do_not_disturb: Rahatsız etmeyin
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Konuşmanızı tamamladığınızı fark ettik."
     keep_hand: "Kaldırılmış durumda tut"
     five_minutes_left: "Toplantınızın bitmesine 5 dakika kaldı."
+    spotlighted: "Öne çıkarılıyorsunuz. Videonuz toplantıdaki herkes için vurgulanır."
+    no_longer_spotlighted: "Artık öne çıkarılmıyorsunuz"
     hand_position: El %{position}
     reconnecting: Yeniden bağlanılıyor...
     microphone: Mikrofon
@@ -1365,6 +1369,8 @@ calls:
     saving: Kaydediliyor...
     title: Toplantı seçenekleri
   timer:
+    minutes: "Dakika"
+    seconds: "Saniye"
     menu_item: "Zamanlayıcı"
     start: "Başlat"
     pause: "Duraklat"
@@ -1409,6 +1415,8 @@ calls:
     unpin: Sabitlemeyi kaldır
     whiteboard: Beyaz tahta
   people:
+    camera_on: "Kamera açık"
+    muted: "Sesi kapalı"
     guest: "Konuk"
     unverified: "Doğrulanmamış"
     admit_all: Tümünü kabul et
@@ -2299,6 +2307,7 @@ conversation:
     new_chat: "Yeni sohbete eklemek için buraya bırakın"
     new_chat_detail: "%{files}. Resimler iletiye eklenir. Dosyaları sohbet oluşturulduktan sonra ekleyebilirsiniz."
   notice:
+    message_too_large: "İleti göndermek için çok büyük."
     add_person: Önce en az bir kişi ekleyin
     create_failed: Sohbet oluşturulamadı.
     delete_failed: "Silme başarısız oldu: %{error}"
@@ -2928,6 +2937,7 @@ state:
   restore_failed: İleti geri yüklenemedi. Lütfen yeniden deneyin
   share_outlook: Outlook'ta paylaş
   channel:
+    max_pinned_messages: "Maksimum %{count} sabitlenmiş mesaja ulaşıldı. Yeni bir ileti sabitlemek için bir iletinin sabitlemesini kaldırın."
     notifications: Kanal bildirimleri
     pin: Sabitle
     unpin: Sabitlemeyi kaldır

@@ -672,6 +672,8 @@ tray:
   up_next: "Tiếp theo"
   now: "Bây giờ"
   back_to_meeting: "Quay lại cuộc họp"
+  return: "Quay lại"
+  return_to_call: "Quay lại cuộc gọi với %{actor}"
   open: "Mở"
   quit: "Thoát"
   do_not_disturb: "Không làm phiền"
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Chúng tôi thấy bạn đã nói xong."
     keep_hand: "Giữ cho nó được nâng lên"
     five_minutes_left: "Còn 5 phút trong cuộc họp của bạn."
+    spotlighted: "Bạn đang được đánh dấu tiêu điểm. Video của bạn sẽ được tô sáng cho mọi người trong cuộc họp."
+    no_longer_spotlighted: "Bạn không còn được đánh dấu tiêu điểm nữa"
     hand_position: "Giơ tay thứ %{position}"
     reconnecting: "Đang kết nối lại..."
     microphone: "Micrô"
@@ -1365,6 +1369,8 @@ calls:
     saving: "Đang lưu..."
     title: "Tùy chọn cuộc họp"
   timer:
+    minutes: "Phút"
+    seconds: "Giây"
     menu_item: "Bộ hẹn giờ"
     start: "Bắt đầu"
     pause: "Tạm dừng"
@@ -1409,6 +1415,8 @@ calls:
     unpin: "Bỏ ghim"
     whiteboard: "Bảng trắng"
   people:
+    camera_on: "Camera đang bật"
+    muted: "Đã tắt tiếng"
     guest: "Khách"
     unverified: "Chưa xác minh"
     admit_all: "Cho tất cả vào"
@@ -2299,6 +2307,7 @@ conversation:
     new_chat: "Thả để đính kèm vào cuộc trò chuyện mới"
     new_chat_detail: "%{files}. Hình ảnh vào tin nhắn. Có thể thêm tệp khi cuộc trò chuyện đã được tạo."
   notice:
+    message_too_large: "Tin nhắn quá dài nên không thể gửi được."
     add_person: "Hãy thêm ít nhất một người trước"
     create_failed: "Không tạo được cuộc trò chuyện."
     delete_failed: "Xóa không thành công: %{error}"
@@ -2928,6 +2937,7 @@ state:
   restore_failed: "Khôi phục tin nhắn không thành công. Vui lòng thử lại"
   share_outlook: "Chia sẻ với Outlook"
   channel:
+    max_pinned_messages: "Đã đạt tối đa %{count} tin nhắn được ghim. Bỏ ghim tin nhắn để ghim tin nhắn mới."
     notifications: "Thông báo về kênh"
     pin: "Ghim"
     unpin: "Bỏ ghim"
