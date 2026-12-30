@@ -3471,6 +3471,9 @@ quick_view:
   reminder_completed: "Terminé"
   unknown_author: "Inconnu"
   unsave: "Ne plus enregistrer"
+  saved_chats: "Messages de conversation"
+  saved_channels: "Publications des canaux"
+  saved_filter_empty: "Rien d’enregistré ici"
   saved_detail_empty: "Lorsque vous sélectionnez un message de conversation enregistré, il s'affiche ici."
 reactions:
   choose_emoji: "Choisir un emoji"

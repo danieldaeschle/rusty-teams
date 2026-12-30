@@ -3471,6 +3471,9 @@ quick_view:
   reminder_completed: "Completati"
   unknown_author: Sconosciuto
   unsave: Rimuovi dai salvati
+  saved_chats: "Messaggi di chat"
+  saved_channels: "Post di canale"
+  saved_filter_empty: "Nessun elemento salvato qui"
   saved_detail_empty: "Quando selezioni un messaggio di chat salvato, verrà visualizzato qui."
 reactions:
   choose_emoji: "Scegli un'emoji"

@@ -3471,6 +3471,9 @@ quick_view:
   reminder_completed: "Dokončené"
   unknown_author: "Neznáme"
   unsave: "Odstrániť z uložených"
+  saved_chats: "Správy z chatov"
+  saved_channels: "Príspevky v kanáloch"
+  saved_filter_empty: "Nič tu nie je uložené"
   saved_detail_empty: "Keď vyberiete uloženú chatovú správu, zobrazí sa tu."
 reactions:
   choose_emoji: "Vyberte emoji"

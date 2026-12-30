@@ -205,6 +205,33 @@ pub fn saved_rows(
         .collect()
 }
 
+/// The filters above Teams' list of saved messages. One at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedFilter {
+    Chats,
+    Channels,
+}
+
+impl SavedFilter {
+    const ALL: [SavedFilter; 2] = [SavedFilter::Chats, SavedFilter::Channels];
+
+    fn label(self) -> String {
+        tr(match self {
+            SavedFilter::Chats => "quick_view.saved_chats",
+            SavedFilter::Channels => "quick_view.saved_channels",
+        })
+    }
+
+    /// The channel of a saved post can be missing in the sidebar, after leaving its team.
+    fn admits(self, conversation_id: &str, sidebar: &Sidebar) -> bool {
+        let channel = teams_core::roster_event::has_channel_id(conversation_id)
+            || (sidebar.teams.iter())
+                .flat_map(|entry| &entry.channels)
+                .any(|channel| channel.id == conversation_id);
+        channel == (self == SavedFilter::Channels)
+    }
+}
+
 /// The filters above Teams' reminder list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReminderFilter {
@@ -298,6 +325,7 @@ pub struct QuickViewPane {
     detail_conversation: Option<Entity<ConversationView>>,
     covered: bool,
     reminder_filters: Vec<ReminderFilter>,
+    saved_filter: Option<SavedFilter>,
     _observations: [Subscription; 2],
 }
 
@@ -353,6 +381,7 @@ impl QuickViewPane {
             detail_conversation: None,
             covered: false,
             reminder_filters: Vec::new(),
+            saved_filter: None,
             _observations: observations,
         }
     }
@@ -398,7 +427,13 @@ impl QuickViewPane {
                 state.directory.me.as_ref(),
                 today,
                 offset,
-            ),
+            )
+            .into_iter()
+            .filter(|row| {
+                (self.saved_filter)
+                    .is_none_or(|filter| filter.admits(&row.conversation_id, &state.sidebar))
+            })
+            .collect(),
             QuickView::Reminders => reminder_rows(
                 &state.reminders,
                 &self.reminder_filters,
@@ -507,6 +542,27 @@ impl QuickViewPane {
                     } else {
                         this.reminder_filters.push(filter);
                     }
+                    cx.notify();
+                }))
+            }))
+    }
+
+    fn saved_filter_bar(&self, cx: &Context<Self>) -> Div {
+        h_flex()
+            .flex_none()
+            .flex_wrap()
+            .px(px(HEADER_PADDING))
+            .pt(px(12.))
+            .gap(px(8.))
+            .children(SavedFilter::ALL.map(|filter| {
+                let active = self.saved_filter == Some(filter);
+                filter_chip(
+                    ElementId::Name(format!("saved-filter-{filter:?}").into()),
+                    filter.label(),
+                    active,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.saved_filter = (!active).then_some(filter);
                     cx.notify();
                 }))
             }))
@@ -857,7 +913,16 @@ impl QuickViewPane {
                     .text_center()
                     .text_size(theme::text_label())
                     .text_color(theme::text_muted())
-                    .child(view.empty_text())
+                    .child(
+                        if view == QuickView::Saved
+                            && self.saved_filter.is_some()
+                            && filters.is_some()
+                        {
+                            tr("quick_view.saved_filter_empty")
+                        } else {
+                            view.empty_text()
+                        },
+                    )
                     .into_any_element(),
             );
         }
@@ -931,6 +996,8 @@ impl Render for QuickViewPane {
                 .enumerate()
                 .map(|(index, row)| self.saved_row(row, index, cx))
                 .collect();
+            let any_saved = !self.app.read(cx).saved.items().is_empty();
+            let filters = any_saved.then(|| self.saved_filter_bar(cx));
             return h_flex()
                 .debug_selector(|| "shell/islands/main".into())
                 .flex_1()
@@ -941,7 +1008,7 @@ impl Render for QuickViewPane {
                 .bg(theme::surface())
                 .overflow_hidden()
                 .child(
-                    self.list_column(view, list, rows.len(), None, None)
+                    self.list_column(view, list, rows.len(), None, filters)
                         .w(px(SAVED_LIST_WIDTH))
                         .max_w(relative(0.55))
                         .flex_none()
@@ -984,7 +1051,7 @@ mod tests {
     use store::{ChatRecord, MemberRecord, Sidebar};
     use teams_core::SavedMessage;
 
-    use super::{ReminderFilter, draft_rows, mention_rows, reminder_rows, saved_rows};
+    use super::{ReminderFilter, SavedFilter, draft_rows, mention_rows, reminder_rows, saved_rows};
     use crate::activity::{Actor, Entry, Kind};
     use crate::data::Person;
     use crate::local_previews::LocalPreview;
@@ -1004,6 +1071,39 @@ mod tests {
             updated_at: Utc.with_ymd_and_hms(2026, 11, 8, 9, minute, 0).unwrap(),
             ..Entry::default()
         }
+    }
+
+    #[test]
+    fn a_saved_filter_keeps_chats_or_channels() {
+        let mut sidebar = Sidebar::default();
+        sidebar.teams.push(store::SidebarTeam {
+            team: store::TeamRecord {
+                id: "team".into(),
+                name: "Team".into(),
+            },
+            channels: vec![store::ChannelRecord {
+                id: "listed".into(),
+                team_id: "team".into(),
+                name: "Listed".into(),
+                membership_type: None,
+                last_message_at: None,
+                unread: false,
+            }],
+            hidden: false,
+            rights: Default::default(),
+            hidden_channel_ids: Vec::new(),
+            threaded_channel_ids: Vec::new(),
+            notifications: Default::default(),
+            mentions: Default::default(),
+            access: Default::default(),
+        });
+        let admits = |filter: SavedFilter, id| filter.admits(id, &sidebar);
+        assert!(admits(SavedFilter::Channels, "listed"));
+        assert!(admits(SavedFilter::Channels, "19:old@thread.skype"));
+        assert!(admits(SavedFilter::Chats, "19:a@thread.v2"));
+        assert!(!admits(SavedFilter::Channels, "19:a@thread.v2"));
+        assert!(admits(SavedFilter::Channels, "19:left@thread.tacv2"));
+        assert!(!admits(SavedFilter::Chats, "19:left@thread.tacv2"));
     }
 
     #[test]

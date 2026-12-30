@@ -3471,6 +3471,9 @@ quick_view:
   reminder_completed: "Tamamlandı"
   unknown_author: Bilinmiyor
   unsave: Kaydetmeyi kaldır
+  saved_chats: "Sohbet iletileri"
+  saved_channels: "Kanal gönderileri"
+  saved_filter_empty: "Burada kayıtlı bir şey yok"
   saved_detail_empty: "Seçtiğiniz kaydedilmiş sohbet iletisi burada görünür."
 reactions:
   choose_emoji: "Emoji seçin"

@@ -3471,6 +3471,9 @@ quick_view:
   reminder_completed: "Завершено"
   unknown_author: "Невідомо"
   unsave: "Прибрати зі збережених"
+  saved_chats: "Повідомлення чатів"
+  saved_channels: "Дописи в каналах"
+  saved_filter_empty: "Тут нічого не збережено"
   saved_detail_empty: "Коли ви виберете збережене повідомлення чату, воно з'явиться тут."
 reactions:
   choose_emoji: "Виберіть емодзі"

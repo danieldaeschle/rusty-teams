@@ -3471,6 +3471,9 @@ quick_view:
   reminder_completed: "已完成"
   unknown_author: "未知"
   unsave: "取消保存"
+  saved_chats: "聊天消息"
+  saved_channels: "频道帖子"
+  saved_filter_empty: "此处没有已保存的内容"
   saved_detail_empty: "选择保存的聊天消息时，它将显示在此处。"
 reactions:
   choose_emoji: "选择表情符号"

@@ -3061,6 +3061,9 @@ profile_card:
 quick_view:
   unknown_author: "不明"
   unsave: "保存を解除"
+  saved_chats: "チャット メッセージ"
+  saved_channels: "チャネルの投稿"
+  saved_filter_empty: "ここには保存されたものがありません"
 reactions:
   choose_emoji: "絵文字を選択する"
   customize_description: "下のリアクションをクリックし、絵文字を選択して置き換えます。"

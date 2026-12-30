@@ -3471,6 +3471,9 @@ quick_view:
   reminder_completed: "Ukończone"
   unknown_author: "Nieznany"
   unsave: "Usuń z zapisanych"
+  saved_chats: "Wiadomości czatu"
+  saved_channels: "Wpisy w kanałach"
+  saved_filter_empty: "Nic tu nie zapisano"
   saved_detail_empty: "Gdy wybierzesz zapisaną wiadomość czatu, pojawi się ona tutaj."
 reactions:
   choose_emoji: "Wybierz emoji"
