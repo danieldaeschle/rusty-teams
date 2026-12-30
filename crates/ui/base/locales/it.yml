@@ -3528,6 +3528,12 @@ shared_tab:
   create_hint: "Invio per creare, Esc per annullare"
   empty_library: Ancora nessun file. Carica o trascina i file qui.
   empty_messages: Ancora nessun file o link condiviso in questo canale.
+  empty_chat: "Nessun contenuto condiviso in questa chat"
+  empty_chat_hint: "Inizia a condividere file o collegamenti in questa chat e appariranno qui"
+  empty_chat_files: "Nessun file condiviso in questa chat"
+  empty_chat_files_hint: "Inizia a condividere file in questa chat e appariranno qui"
+  empty_chat_links: "Nessun collegamento condiviso in questa chat"
+  empty_chat_links_hint: "Inizia a condividere collegamenti in questa chat e appariranno qui"
   failed_retry: "Non riuscito, fai clic per riprovare"
   filter_all: Tutti
   filter_files: File
