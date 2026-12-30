@@ -1061,7 +1061,9 @@ impl Render for MobileShell {
         #[cfg(target_os = "android")]
         {
             CAN_GO_BACK.store(
-                self.open_chat.is_some() || self.active_tab != MobileTab::Chats,
+                self.open_chat.is_some()
+                    || self.requests_open
+                    || self.active_tab != MobileTab::Chats,
                 Ordering::SeqCst,
             );
             if BACK_REQUESTED.swap(false, Ordering::SeqCst) {
@@ -1069,6 +1071,8 @@ impl Render for MobileShell {
                     self.open_chat = None;
                     self.call_notice = None;
                     self.close_keyboard();
+                } else if self.requests_open {
+                    self.requests_open = false;
                 } else if self.active_tab != MobileTab::Chats {
                     self.active_tab = MobileTab::Chats;
                 }
@@ -1085,6 +1089,8 @@ impl Render for MobileShell {
 
         let header_title: String = if let Some(index) = self.open_chat {
             self.chats[index].title.clone()
+        } else if self.requests_open && self.active_tab == MobileTab::Chats {
+            "Requests".to_owned()
         } else {
             match self.active_tab {
                 MobileTab::Chats => "Chats".to_owned(),
@@ -1137,7 +1143,34 @@ impl Render for MobileShell {
                         .child(chat.initials.clone()),
                 )
             })
-            .when(self.open_chat.is_none(), |row| {
+            .when(
+                self.open_chat.is_none()
+                    && self.requests_open
+                    && self.active_tab == MobileTab::Chats,
+                |row| {
+                    row.child(
+                        div()
+                            .id("requests-back-button")
+                            .size(px(36.))
+                            .flex_none()
+                            .rounded(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.requests_open = false;
+                                cx.notify();
+                            }))
+                            .child(
+                                svg()
+                                    .path("icons/back.svg")
+                                    .size(px(22.))
+                                    .text_color(rgb(0xF2F2F5)),
+                            ),
+                    )
+                },
+            )
+            .when(self.open_chat.is_none() && !self.requests_open, |row| {
                 row.child(
                     img("icons/logo.png")
                         .size(px(34.))
@@ -1165,9 +1198,17 @@ impl Render for MobileShell {
                             .truncate()
                             .child(if let Some(idx) = self.open_chat {
                                 let c = &self.chats[idx];
-                                match (c.presence.is_empty(), c.device.is_empty()) {
-                                    (false, false) => format!("{} · {}", c.presence, c.device),
-                                    (false, true) => c.presence.clone(),
+                                let avail = c.presence.trim();
+                                let clean_avail =
+                                    if avail.is_empty() || avail == "PresenceUnknown" {
+                                        ""
+                                    } else {
+                                        avail
+                                    };
+                                match (clean_avail.is_empty(), c.device.is_empty()) {
+                                    (false, false) => format!("{clean_avail} · {}", c.device),
+                                    (false, true) => clean_avail.to_owned(),
+                                    _ if c.request => "Chat request".to_owned(),
                                     _ => self.subtitle(),
                                 }
                             } else {
@@ -1258,6 +1299,7 @@ impl Render for MobileShell {
             });
 
         let body = if let Some(chat_index) = self.open_chat {
+            let is_request_chat = self.chats[chat_index].request;
             let messages = self.chats[chat_index].messages.clone();
             let draft_full = format!("{}{}", self.draft, self.composing);
             let draft_display = if draft_full.is_empty() {
@@ -1371,54 +1413,119 @@ impl Render for MobileShell {
                                 )
                         })),
                 )
+                // Request chats show Accept / Decline instead of the message composer.
+                .when(is_request_chat, |col| {
+                    col.child(
+                        div()
+                            .w_full()
+                            .px(px(horizontal_pad))
+                            .pt(px(10.))
+                            .pb(px(composer_bottom))
+                            .bg(rgb(0x1F1F22))
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(0xB8B8C2))
+                                    .child("Accept this chat request to reply."),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_row()
+                                    .gap(px(10.))
+                                    .child(
+                                        div()
+                                            .id("open-request-accept")
+                                            .flex_1()
+                                            .py(px(11.))
+                                            .rounded(px(22.))
+                                            .bg(rgb(0xD96B2B))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(14.))
+                                            .text_color(rgb(0xFFFFFF))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.handle_request(chat_index, true, cx);
+                                            }))
+                                            .child("Accept"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("open-request-decline")
+                                            .flex_1()
+                                            .py(px(11.))
+                                            .rounded(px(22.))
+                                            .bg(rgb(0x3A2020))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(14.))
+                                            .text_color(rgb(0xF2A0A0))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.handle_request(chat_index, false, cx);
+                                                this.open_chat = None;
+                                                cx.notify();
+                                            }))
+                                            .child("Decline"),
+                                    ),
+                            ),
+                    )
+                })
                 // Full-width bottom composer bar (bottom nav bar is hidden inside a chat)
-                .child(
-                    div()
-                        .w_full()
-                        .px(px(horizontal_pad))
-                        .pt(px(8.))
-                        .pb(px(composer_bottom))
-                        .bg(rgb(0x1F1F22))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(
-                            div()
-                                .id("composer-input")
-                                .flex_1()
-                                .min_w_0()
-                                .px(px(14.))
-                                .py(px(11.))
-                                .rounded(px(22.))
-                                .bg(rgb(0x28282D))
-                                .border_1()
-                                .border_color(rgb(input_border))
-                                .text_size(px(15.))
-                                .text_color(rgb(draft_color))
-                                .on_click(cx.listener(|this, _, _, cx| this.open_keyboard(cx)))
-                                .child(draft_display),
-                        )
-                        .child(
-                            div()
-                                .id("send-button")
-                                .flex_none()
-                                .px(px(16.))
-                                .py(px(11.))
-                                .rounded(px(22.))
-                                .bg(rgb(0xD96B2B))
-                                .text_size(px(14.))
-                                .text_color(rgb(0xFFFFFF))
-                                .on_click(cx.listener(|this, _, _, cx| this.send_message(cx)))
-                                .child("Send"),
-                        ),
-                )
+                .when(!is_request_chat, |col| {
+                    col.child(
+                        div()
+                            .w_full()
+                            .px(px(horizontal_pad))
+                            .pt(px(8.))
+                            .pb(px(composer_bottom))
+                            .bg(rgb(0x1F1F22))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .id("composer-input")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .px(px(14.))
+                                    .py(px(11.))
+                                    .rounded(px(22.))
+                                    .bg(rgb(0x28282D))
+                                    .border_1()
+                                    .border_color(rgb(input_border))
+                                    .text_size(px(15.))
+                                    .text_color(rgb(draft_color))
+                                    .on_click(cx.listener(|this, _, _, cx| this.open_keyboard(cx)))
+                                    .child(draft_display),
+                            )
+                            .child(
+                                div()
+                                    .id("send-button")
+                                    .flex_none()
+                                    .px(px(16.))
+                                    .py(px(11.))
+                                    .rounded(px(22.))
+                                    .bg(rgb(0xD96B2B))
+                                    .text_size(px(14.))
+                                    .text_color(rgb(0xFFFFFF))
+                                    .on_click(cx.listener(|this, _, _, cx| this.send_message(cx)))
+                                    .child("Send"),
+                            ),
+                    )
+                })
                 .into_any_element()
         } else {
             match self.active_tab {
                 MobileTab::Chats => {
                     let signed_in = self.account_label.is_some();
-                    let pull_ready = self.pull_distance >= 52.0;
+                    let pull_ready = self.pull_distance >= 36.0;
                     let show_pull = signed_in && (self.syncing || self.pull_distance > 12.0);
                     let query = self.search_query.trim().to_lowercase();
                     let active_filter = self.chat_filter;
@@ -1649,7 +1756,7 @@ impl Render for MobileShell {
                         .on_mouse_up(
                             gpui::MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
-                                let trigger = this.pull_distance >= 52.0;
+                                let trigger = this.pull_distance >= 36.0;
                                 this.pull_start_y = None;
                                 this.pull_distance = 0.0;
                                 if trigger && !this.syncing {
@@ -1659,7 +1766,25 @@ impl Render for MobileShell {
                                 }
                             }),
                         )
-                        .when(self.search_open, |col| {
+                        .when(self.requests_open, |col| {
+                            col.children(requests.into_iter().map(|(idx, ch)| {
+                                render_row(idx, ch, cx)
+                            }))
+                            .when(request_count == 0, |c| {
+                                c.child(
+                                    div()
+                                        .w_full()
+                                        .py(px(28.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(0x9A9AA6))
+                                        .child("No pending chat requests"),
+                                )
+                            })
+                        })
+                        .when(!self.requests_open && self.search_open, |col| {
                             col.child(
                                 div()
                                     .id("search-input-box")
@@ -1676,7 +1801,7 @@ impl Render for MobileShell {
                                     .child(search_display),
                             )
                         })
-                        .when(signed_in, |col| {
+                        .when(!self.requests_open && signed_in, |col| {
                             col.child(
                                 div()
                                     .w_full()
@@ -1689,7 +1814,7 @@ impl Render for MobileShell {
                                     .child(filter_pill("Meetings", ChatFilter::Meetings, cx)),
                             )
                         })
-                        .when(signed_in && request_count > 0, |col| {
+                        .when(!self.requests_open && signed_in && request_count > 0, |col| {
                             col.child(
                                 div()
                                     .id("requests-toggle-row")
@@ -1703,18 +1828,14 @@ impl Render for MobileShell {
                                     .items_center()
                                     .justify_between()
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.requests_open = !this.requests_open;
+                                        this.requests_open = true;
                                         cx.notify();
                                     }))
                                     .child(
                                         div()
                                             .text_size(px(14.))
                                             .text_color(rgb(0xF2F2F5))
-                                            .child(if self.requests_open {
-                                                "Requests (hide)"
-                                            } else {
-                                                "Requests"
-                                            }),
+                                            .child("Requests"),
                                     )
                                     .child(
                                         div()
@@ -1727,95 +1848,6 @@ impl Render for MobileShell {
                                             .child(request_count.to_string()),
                                     ),
                             )
-                            .when(self.requests_open, |inner| {
-                                inner.children(requests.into_iter().map(|(idx, req)| {
-                                    div()
-                                        .w_full()
-                                        .p(px(12.))
-                                        .rounded(px(12.))
-                                        .bg(rgb(0x232327))
-                                        .border_1()
-                                        .border_color(rgb(0x3A261A))
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(8.))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_row()
-                                                .justify_between()
-                                                .child(
-                                                    div()
-                                                        .text_size(px(14.))
-                                                        .text_color(rgb(0xF2F2F5))
-                                                        .child(req.title.clone()),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_size(px(11.))
-                                                        .text_color(rgb(0x9A9AA6))
-                                                        .child(req.time.clone()),
-                                                ),
-                                        )
-                                        .when(!req.preview.is_empty(), |c| {
-                                            c.child(
-                                                div()
-                                                    .text_size(px(12.))
-                                                    .text_color(rgb(0xB8B8C2))
-                                                    .truncate()
-                                                    .child(req.preview.clone()),
-                                            )
-                                        })
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_row()
-                                                .gap(px(8.))
-                                                .child(
-                                                    div()
-                                                        .id(SharedString::from(format!(
-                                                            "accept-{idx}"
-                                                        )))
-                                                        .flex_1()
-                                                        .py(px(7.))
-                                                        .rounded(px(8.))
-                                                        .bg(rgb(0xD96B2B))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .text_size(px(13.))
-                                                        .text_color(rgb(0xFFFFFF))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                this.handle_request(idx, true, cx);
-                                                            },
-                                                        ))
-                                                        .child("Accept"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id(SharedString::from(format!(
-                                                            "block-{idx}"
-                                                        )))
-                                                        .flex_1()
-                                                        .py(px(7.))
-                                                        .rounded(px(8.))
-                                                        .bg(rgb(0x3A2020))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .text_size(px(13.))
-                                                        .text_color(rgb(0xF2A0A0))
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                this.handle_request(idx, false, cx);
-                                                            },
-                                                        ))
-                                                        .child("Block"),
-                                                ),
-                                        )
-                                }))
-                            })
                         })
                         .when(show_pull, |col| {
                             let label = if self.syncing {
@@ -1890,7 +1922,7 @@ impl Render for MobileShell {
                                     .child("No chats yet · Pull down to refresh"),
                             )
                         })
-                        .when(!favorites.is_empty(), |col| {
+                        .when(!self.requests_open && !favorites.is_empty(), |col| {
                             col.child(
                                 div()
                                     .px(px(4.))
@@ -1901,7 +1933,7 @@ impl Render for MobileShell {
                             )
                             .children(favorites.into_iter().map(|(idx, ch)| render_row(idx, ch, cx)))
                         })
-                        .when(!regular.is_empty(), |col| {
+                        .when(!self.requests_open && !regular.is_empty(), |col| {
                             col.child(
                                 div()
                                     .px(px(4.))
@@ -2181,7 +2213,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v9-m7-full"
+    "android-gpui-v10-m7-polish"
 }
 
 #[cfg(target_os = "android")]
@@ -2267,6 +2299,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v9-m7-full");
+        assert_eq!(experimental_milestone(), "android-gpui-v10-m7-polish");
     }
 }
