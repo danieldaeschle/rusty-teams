@@ -1682,6 +1682,10 @@ fn folded_controls(
         has_return_main(model) && toolbar_width - TITLE_RESERVE - fixed - return_room < 0.;
     let kept = if return_folded { 0. } else { return_room };
     let mut items = in_more_menu(folded_for_width(toolbar_width, fixed + kept, &present));
+    let padding = HEADER_START_PADDING + HEADER_END_PADDING + 2. * HEADER_GAP;
+    if shows_pop_out(call) && toolbar_width < fixed + padding {
+        items.push(Foldable::PopOut);
+    }
     if return_folded {
         items.push(Foldable::ReturnMain);
     }
@@ -1800,7 +1804,10 @@ pub fn render_call_view(
     let stage_and_more = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
-        .when(shows_pop_out(call), |row| row.child(pop_out_tool(app)))
+        .when(
+            shows_pop_out(call) && !folded.folds(Foldable::PopOut),
+            |row| row.child(pop_out_tool(app)),
+        )
         .when(!folded.folds(Foldable::View), |row| {
             row.child(view_button(app, fullscreen))
         })

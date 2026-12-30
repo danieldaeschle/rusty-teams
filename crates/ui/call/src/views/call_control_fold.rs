@@ -25,6 +25,7 @@ pub enum Foldable {
     RaiseHand,
     People,
     Chat,
+    PopOut,
     /// "Return to main meeting" in a breakout room whose toolbar has no
     /// room for it beside Leave.
     ReturnMain,
@@ -108,6 +109,7 @@ fn foldable_width(control: Foldable) -> f32 {
         Foldable::Reactions => tool_width(&tr("calls.chrome.reactions")),
         Foldable::People => tool_width(&tr("calls.people.title")),
         Foldable::Chat => tool_width(&tr("common.chat")),
+        Foldable::PopOut => tool_width(&tr("calls.stage.pop_out")),
         Foldable::View | Foldable::RaiseHand | Foldable::ReturnMain => TOOL_WIDTH,
     }
 }
@@ -145,6 +147,7 @@ pub fn folded_items(
             Foldable::Rooms => rooms_item(popup, app, folded.rooms_open),
             Foldable::People => people_item(popup, app, folded.people_open),
             Foldable::Chat => chat_item(popup, app, folded),
+            Foldable::PopOut => pop_out_item(popup, app),
             Foldable::ReturnMain => return_main_item(popup, app),
         };
     }
@@ -275,6 +278,15 @@ fn chat_item(popup: PopupMenu, app: &Entity<AppState>, folded: &FoldedControls) 
     )
 }
 
+fn pop_out_item(popup: PopupMenu, app: &Entity<AppState>) -> PopupMenu {
+    let app = app.clone();
+    popup.item(
+        PopupMenuItem::new(tr("calls.stage.pop_out"))
+            .icon(IconName::ExternalLink)
+            .on_click(move |_, _, cx| app.update(cx, |state, cx| state.pop_out_stage(cx))),
+    )
+}
+
 fn return_main_item(popup: PopupMenu, app: &Entity<AppState>) -> PopupMenu {
     let app = app.clone();
     popup.item(
@@ -329,6 +341,19 @@ mod tests {
             [Foldable::Reactions]
         );
         app_base::ui_locale::apply_locale("uk");
+        assert!(fixed_controls_width(false, false, false, false) > english);
+    }
+
+    #[test]
+    fn multi_word_labels_fold_the_others_earlier() {
+        let _lock = crate::i18n::locale_test_lock();
+        let english = fixed_controls_width(false, false, false, false);
+        app_base::ui_locale::apply_locale("pt-BR");
+        assert_eq!(
+            folded_for_width(width_for(3.), FIXED, &ALL),
+            [Foldable::Reactions]
+        );
+        app_base::ui_locale::apply_locale("el");
         assert!(fixed_controls_width(false, false, false, false) > english);
     }
 
