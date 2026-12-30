@@ -7454,6 +7454,7 @@ mod tests {
             SHARED_CACHE_STEP, SharedScope,
         };
         use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::test::TestWindowExt as _;
         use gpui_kit::{AppContext as _, ListOffset, VisualTestContext, WindowOptions, px};
         use std::sync::Arc;
         use store::{MessageRecord, Store};
