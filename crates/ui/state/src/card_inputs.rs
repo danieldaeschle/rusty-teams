@@ -533,6 +533,18 @@ impl AppState {
         }
     }
 
+    pub fn reset_card_inputs(
+        &mut self,
+        scope: &CardScope,
+        input_ids: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        for id in input_ids {
+            self.cards.forget_input(&scope.input_key(id));
+        }
+        self.announce_cards(scope, cx);
+    }
+
     pub fn pick_card_input(
         &mut self,
         scope: &CardScope,

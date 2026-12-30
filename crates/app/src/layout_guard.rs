@@ -10096,6 +10096,11 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
     ),
     (
         "views/adaptive_card.rs",
+        "container_border(layout.style)",
+        "border the bot asked for",
+    ),
+    (
+        "views/adaptive_card.rs",
         "theme::border()",
         "message content drawn as Teams renders it",
     ),

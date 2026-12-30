@@ -141,6 +141,13 @@ impl CardState {
         self.input_values.insert(input_key, value);
     }
 
+    /// The next frame sets the input up again, with the value the card sent.
+    pub fn forget_input(&mut self, input_key: &str) {
+        self.input_values.remove(input_key);
+        self.input_errors.remove(input_key);
+        self.input_fields.remove(input_key);
+    }
+
     pub fn input_value(&self, input_key: &str) -> &str {
         self.input_values.get(input_key).map_or("", String::as_str)
     }

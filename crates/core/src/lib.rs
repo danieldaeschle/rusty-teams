@@ -10,10 +10,12 @@ mod bot_notes;
 mod bot_partners;
 mod call_event;
 mod card_actions;
+mod card_arrangement;
 mod card_chart;
 mod card_date;
 mod card_inputs;
 mod card_layout;
+mod card_people;
 mod card_table;
 mod card_widgets;
 mod card_width;
@@ -127,6 +129,9 @@ pub use call_event::{
     sharepoint_thumbnail_url,
 };
 pub use card_actions::{CardActionOutcome, DialogIdentity, TaskDialog, TaskDialogKind};
+pub use card_arrangement::{
+    ArrangementKind, CardArrangement, FlowArrangement, GridArea, GridArrangement,
+};
 pub use card_chart::{
     AxisScale, BarDisplayMode, CardChart, ChartColor, ChartGauge, ChartKind, ChartPoint,
     ChartSeries, GaugeSegment, GaugeValueFormat, format_chart_value, label_stride, nice_scale,
@@ -141,6 +146,7 @@ pub use card_inputs::{
     parse_search_results, search_request_value,
 };
 pub use card_layout::{ContainerLayout, HorizontalAlignment};
+pub use card_people::{CardPeople, CardPerson};
 pub use card_table::{CardTable, TableCell, TableColumn, TableRow};
 pub use card_widgets::{
     BadgeAppearance, BadgeShape, BadgeSize, BadgeStyle, CardBadge, CardCarousel, CardCarouselPage,
