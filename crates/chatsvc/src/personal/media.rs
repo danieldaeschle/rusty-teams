@@ -332,14 +332,12 @@ pub fn personal_content_download_url(url: &str) -> Option<String> {
     if !is_safe_ams_segment(drive_id) {
         return None;
     }
-    let item_id = parsed
-        .fragment()
-        .and_then(|fragment| {
-            fragment.split('&').find_map(|pair| {
-                let (key, value) = pair.split_once('=')?;
-                (key == "itemid" && !value.trim().is_empty()).then_some(value.trim().to_owned())
-            })
-        })?;
+    let item_id = parsed.fragment().and_then(|fragment| {
+        fragment.split('&').find_map(|pair| {
+            let (key, value) = pair.split_once('=')?;
+            (key == "itemid" && !value.trim().is_empty()).then_some(value.trim().to_owned())
+        })
+    })?;
     if item_id.contains(['/', '\\', '?', '#']) {
         return None;
     }
