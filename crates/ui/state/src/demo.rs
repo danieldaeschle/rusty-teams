@@ -1961,7 +1961,7 @@ pub const LOOP_HTML: &str = r#"<html><body>
 <h1>Actions from the standup</h1>
 <ul><li><input type="checkbox" checked="true"><label>Ask the network team about the proxy</label></li><li><input type="checkbox"><label>Move the demo to Thursday</label></li></ul>
 <table><thead><tr><td>Task</td><td>Who</td><td>Until</td></tr></thead><tbody>
-<tr><td>Update the runbook</td><td>Priya Nair</td><td>Friday</td></tr>
+<tr><td>Update the runbook</td><td><a href="mailto:priya.nair@example.com">Priya Nair</a></td><td>Friday</td></tr>
 <tr><td>Check the alerts</td><td>Jonas Ortega</td><td>Monday</td></tr>
 </tbody></table>
 </body></html>"#;

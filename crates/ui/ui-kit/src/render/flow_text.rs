@@ -15,6 +15,7 @@ use super::rich_copy::RichText;
 use super::selectable::{
     HIT_SLOP, PILL_INSET_Y, PILL_OUTSET, Participant, Pill, TIME_ROOM, horizontal_stretches,
 };
+use super::spoken_links::{LinkControls, SpokenLink};
 
 const WRAP_TOLERANCE: f32 = 0.5;
 const TEXT_EDGE_TOLERANCE: f32 = 1.;
@@ -466,6 +467,7 @@ pub struct FlowText {
     text: SharedString,
     segments: Vec<FlowSegment>,
     links: Vec<(Range<usize>, String)>,
+    spoken_links: Vec<SpokenLink>,
     pills: Vec<Pill>,
 }
 
@@ -480,12 +482,18 @@ impl FlowText {
             text: text.into(),
             segments,
             links: Vec::new(),
+            spoken_links: Vec::new(),
             pills: Vec::new(),
         }
     }
 
     pub fn links(mut self, links: Vec<(Range<usize>, String)>) -> Self {
         self.links = links;
+        self
+    }
+
+    pub(super) fn spoken_links(mut self, links: Vec<SpokenLink>) -> Self {
+        self.spoken_links = links;
         self
     }
 
@@ -511,6 +519,7 @@ struct PaintedFragment {
 
 pub struct FlowPrepaint {
     hitbox: Hitbox,
+    link_controls: LinkControls,
     fragments: Vec<PaintedFragment>,
     lines: Vec<Line>,
     tooltip: Option<LinkTooltip>,
@@ -601,6 +610,26 @@ impl FlowText {
                 .find(|(range, _)| range.contains(&global))
                 .map(|(_, url)| url.clone())
         })
+    }
+
+    fn range_areas(fragments: &[PaintedFragment], range: &Range<usize>) -> Vec<Bounds<Pixels>> {
+        let mut areas = Vec::new();
+        for painted in fragments {
+            let offset = painted.fragment.range.start;
+            let start = range.start.max(offset);
+            let end = range.end.min(painted.fragment.range.end);
+            if start >= end {
+                continue;
+            }
+            let (top, bottom) = (painted.bounds.top(), painted.bounds.bottom());
+            let stretches = horizontal_stretches(start - offset..end - offset, &painted.layout);
+            areas.extend(
+                stretches
+                    .into_iter()
+                    .map(|(from, to)| Bounds::from_corners(point(from, top), point(to, bottom))),
+            );
+        }
+        areas
     }
 
     fn paint_pills(&self, prepaint: &[PaintedFragment], window: &mut Window) {
@@ -776,8 +805,11 @@ impl Element for FlowText {
         let has_links = !self.links.is_empty();
         let menu = LinkContextMenu::prepaint(global_id, has_links, window, cx);
         let menu_open = menu.as_ref().is_some_and(LinkContextMenu::is_open);
+        let parts_of = |range: &Range<usize>| Self::range_areas(&fragments, range);
+        let link_controls = LinkControls::prepaint(&self.spoken_links, parts_of, window, cx);
         FlowPrepaint {
             hitbox,
+            link_controls,
             fragments,
             lines: layout.lines.clone(),
             tooltip: LinkTooltip::prepaint(global_id, has_links && !menu_open, window),
@@ -879,6 +911,7 @@ impl Element for FlowText {
         };
         window.set_cursor_style(cursor, &prepaint.hitbox);
         if !self.links.is_empty() {
+            prepaint.link_controls.paint(window, cx);
             let hover_layouts = Rc::new(
                 prepaint
                     .fragments

@@ -1,7 +1,6 @@
 //! The line below the box that says which key starts a new line. Teams shows it as soon as there is
 //! text, and a click on the key opens the setting.
 
-use app_base::ui_locale::active_language;
 use app_ui_kit::spoken::SpokenControl as _;
 use app_widgets::main_window;
 use gpui_kit::component::h_flex;
@@ -22,7 +21,6 @@ pub const ENTER_HINT_KEY_TAG: &str = "composer/enter-hint/key";
 /// A reply inside a post has no such space and grows by this line.
 pub(super) const ENTER_HINT_HEIGHT: f32 = 16.;
 const KEY_PLACEHOLDER: &str = "%{key}";
-const RIGHT_TO_LEFT_LANGUAGE: &str = "ar";
 
 /// The key that starts a new line, as the shortcuts name it.
 pub(super) fn new_line_keys(behavior: EnterKeyBehavior) -> &'static str {
@@ -63,16 +61,11 @@ impl Composer {
         let (before, after) = text.split_once(KEY_PLACEHOLDER).unwrap_or(("", &text));
         // The drawn text around the key has no role, so the button says the whole sentence.
         let sentence = tr_with("composer.enter_hint", &[("key", &key)]);
-        let right_to_left = active_language() == RIGHT_TO_LEFT_LANGUAGE;
         let app = self.app.clone();
         Some(
             h_flex()
                 .debug_selector(|| ENTER_HINT_TAG.into())
                 .w_full()
-                // The interface is not mirrored: the line stays left, only its words change sides.
-                .when(right_to_left, |line| {
-                    line.flex_row_reverse().justify_start()
-                })
                 .h(px(ENTER_HINT_HEIGHT))
                 .overflow_hidden()
                 .whitespace_nowrap()

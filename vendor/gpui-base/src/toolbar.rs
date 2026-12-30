@@ -122,7 +122,7 @@ fn handle_key_down(
         return;
     }
 
-    let forward = match event.keystroke.key.as_str() {
+    let forward = match gpui::reading_key(&event.keystroke.key) {
         "left" => Some(false),
         "right" => Some(true),
         _ => None,

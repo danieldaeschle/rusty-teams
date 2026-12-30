@@ -192,6 +192,28 @@ pub(crate) struct BoxScratch {
     sums: Vec<f32>,
 }
 
+/// The mean of the `2 * radius + 1` values around each index, clamped at both ends. `prefix`
+/// holds the running sums. The windows away from the ends all have the same length: with one
+/// divisor and no bounds check per value the compiler turns that loop into SIMD.
+fn average_windows(prefix: &[f32], output: &mut [f32], radius: usize) {
+    let width = output.len();
+    let window = 2 * radius + 1;
+    let start = radius.min(width);
+    let end = width.saturating_sub(radius).max(start);
+    let count = window as f32;
+    for (slot, sums) in output[start..end]
+        .iter_mut()
+        .zip(prefix.windows(window + 1))
+    {
+        *slot = (sums[window] - sums[0]) / count;
+    }
+    for index in (0..start).chain(end..width) {
+        let low = index.saturating_sub(radius);
+        let high = (index + radius + 1).min(width);
+        output[index] = (prefix[high] - prefix[low]) / (high - low) as f32;
+    }
+}
+
 pub(crate) fn box_filter_into(
     input: &[f32],
     output: &mut [f32],
@@ -209,16 +231,12 @@ pub(crate) fn box_filter_into(
         .chunks_exact(width)
         .zip(scratch.across.chunks_exact_mut(width))
     {
-        for (index, &value) in line.iter().enumerate() {
-            scratch.prefix[index + 1] = scratch.prefix[index] + value;
+        let mut total = 0.;
+        for (slot, &value) in scratch.prefix[1..].iter_mut().zip(line) {
+            total += value;
+            *slot = total;
         }
-        for (index, slot) in across_line.iter_mut().enumerate() {
-            let (low, high) = (
-                index.saturating_sub(radius),
-                (index + radius + 1).min(width),
-            );
-            *slot = (scratch.prefix[high] - scratch.prefix[low]) / (high - low) as f32;
-        }
+        average_windows(&scratch.prefix, across_line, radius);
     }
     scratch.sums.resize(width, 0.);
     scratch.sums.fill(0.);
@@ -940,6 +958,40 @@ mod tests {
                 .zip(original)
                 .all(|(&after, before)| after <= before)
         );
+    }
+
+    #[test]
+    fn the_box_filter_equals_the_plain_mean_of_each_window() {
+        // Widths below, at and above one window, a radius above the width, and radius 0.
+        for (width, height, radius) in [
+            (3, 2, 5),
+            (3, 2, 2),
+            (5, 5, 2),
+            (6, 4, 2),
+            (23, 9, 4),
+            (7, 3, 0),
+        ] {
+            let input: Vec<f32> = (0..width * height)
+                .map(|i| ((i * 37) % 101) as f32)
+                .collect();
+            let filtered = box_filter(&input, width, height, radius);
+            for row in 0..height {
+                for column in 0..width {
+                    let rows = row.saturating_sub(radius)..(row + radius + 1).min(height);
+                    let columns = column.saturating_sub(radius)..(column + radius + 1).min(width);
+                    let count = (rows.len() * columns.len()) as f32;
+                    let sum: f32 = rows
+                        .flat_map(|y| columns.clone().map(move |x| (y, x)))
+                        .map(|(y, x)| input[y * width + x])
+                        .sum();
+                    let found = filtered[row * width + column];
+                    assert!(
+                        (found - sum / count).abs() < 1e-3,
+                        "{width}x{height} radius {radius} at {column},{row}: {found}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

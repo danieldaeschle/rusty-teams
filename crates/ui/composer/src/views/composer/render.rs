@@ -1252,7 +1252,7 @@ impl Render for Composer {
                                     .when(right_footer, |row| {
                                         row.on_children_prepainted(move |children, window, cx| {
                                             if let [_, actions, .., send] = children.as_slice() {
-                                                let reserved = send.right() - actions.left()
+                                                let reserved = send.union(actions).size.width
                                                     + px(COMPOSER_BUTTON_INSET);
                                                 if extra_input_width.replace(reserved) != reserved {
                                                     let composer = footer_composer.clone();

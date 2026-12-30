@@ -122,6 +122,17 @@ pub fn joined(parts: impl IntoIterator<Item = String>) -> String {
     parts.join(", ")
 }
 
+/// Said when it appears and when the text changes. Nothing is drawn.
+pub fn announcement(id: impl Into<ElementId>, text: String) -> impl IntoElement {
+    div()
+        .id(id)
+        .absolute()
+        .size(px(1.))
+        .role(Role::Label)
+        .aria_value(text)
+        .aria_live_polite()
+}
+
 pub fn counted(name: &str, count: impl std::fmt::Display) -> String {
     format!("{name}: {count}")
 }

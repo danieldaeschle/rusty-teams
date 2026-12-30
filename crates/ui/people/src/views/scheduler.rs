@@ -431,7 +431,7 @@ impl Scheduler {
             let below = f32::from(position.y - bounds.top());
             return Some((below / DAY_HOUR_HEIGHT * 60.).round() as i64);
         }
-        Some((f32::from(position.x - bounds.left()) / HOUR_WIDTH * 60.).round() as i64)
+        Some((f32::from(bounds.from_start(position.x)) / HOUR_WIDTH * 60.).round() as i64)
     }
 
     /// Starts of the suggested times, in minutes of the day.

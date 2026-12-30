@@ -887,6 +887,7 @@ calls:
     spotlight_failed: Diese Person konnte nicht hervorgehoben werden
     stop_spotlight_failed: Hervorhebung konnte nicht beendet werden
     meeting_timer_failed: "Besprechungs-Timer konnte nicht aktualisiert werden"
+    listen_to_failed: "Dolmetschersprache konnte nicht gewechselt werden"
     no_chat: "Noch kein Chat mit dieser Person"
     bad_meeting_id: "Geben Sie die Besprechungs-ID aus der Einladung ein."
     consult_hung_up: "%{name} hat aufgelegt"
@@ -1401,6 +1402,13 @@ calls:
     add_1_min: "+1 Min."
     add_5_min: "+5 Min."
     add_10_min: "+10 Min."
+  interpretation:
+    title: "Sprachdolmetschen"
+    available: "Liveinterpretation verfügbar"
+    choose_detail: "Wählen Sie eine Sprache aus, in der Sie die Besprechung anhören möchten."
+    choose: "Interpretationssprache auswählen"
+    listen_in: "Besprechung anhören in"
+    original: "Original-Audio"
   organizer:
     admit_all: "Alle zulassen"
     allow_camera: "Kamera zulassen"
@@ -3472,11 +3480,14 @@ profile_card:
   email: "E-Mail"
   load_failed: "Die Profildetails konnten nicht geladen werden."
   manager: "Vorgesetzte Person"
+  mobile_phone: "Mobiltelefon"
+  office: "Büro"
   one_direct_report: "1 direkt unterstellte Person"
   organization: "Organisation"
   schedule_meeting: "Besprechung planen"
   unknown_person: "Unbekannte Person"
   video_call_with: "Starten Sie einen Videoanruf mit %{name}"
+  work_phone: "Telefon (geschäftlich)"
 quick_view:
   complete: "Erledigt"
   reminder_due: "Fällig"

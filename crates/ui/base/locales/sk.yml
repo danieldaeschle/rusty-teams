@@ -887,6 +887,7 @@ calls:
     spotlight_failed: Túto osobu sa nepodarilo zvýrazniť
     stop_spotlight_failed: Zvýraznenie sa nepodarilo vypnúť
     meeting_timer_failed: "Časovač schôdze sa nepodarilo aktualizovať"
+    listen_to_failed: "Nepodarilo sa prepnúť jazyk interpretácie"
     no_chat: "S touto osobou zatiaľ nemáte chat"
     bad_meeting_id: "Zadajte ID schôdzky z pozvánky."
     consult_hung_up: "%{name} ukončil hovor"
@@ -1401,6 +1402,13 @@ calls:
     add_1_min: "+1 min"
     add_5_min: "+5 min"
     add_10_min: "+10 min"
+  interpretation:
+    title: "Tlmočenie jazyka"
+    available: "K dispozícii je živá interpretácia"
+    choose_detail: "Vyberte jazyk, v ktorom chcete schôdzku počúvať."
+    choose: "Vybrať jazyk tlmočenia"
+    listen_in: "Vypočujte si schôdzu v"
+    original: "Pôvodný zvuk"
   organizer:
     admit_all: "Pustiť všetkých"
     allow_camera: "Povoliť kameru"
@@ -3472,11 +3480,14 @@ profile_card:
   email: "E-mail"
   load_failed: "Podrobnosti profilu sa nepodarilo načítať."
   manager: "Vedúci"
+  mobile_phone: "Mobilný telefón"
+  office: "Kancelária"
   one_direct_report: "1 priamy podriadený"
   organization: "Organizácia"
   schedule_meeting: "Naplánovať schôdzu"
   unknown_person: "Neznáma osoba"
   video_call_with: "Spustiť videohovor s používateľom %{name}"
+  work_phone: "Pracovný telefón"
 quick_view:
   complete: "Dokončiť"
   reminder_due: "Splatné"

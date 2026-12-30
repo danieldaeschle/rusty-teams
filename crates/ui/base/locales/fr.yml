@@ -887,6 +887,7 @@ calls:
     spotlight_failed: Impossible de mettre cette personne en avant
     stop_spotlight_failed: "Impossible d'arrêter la mise en avant"
     meeting_timer_failed: "Impossible de mettre à jour le minuteur de réunion"
+    listen_to_failed: "Impossible de changer la langue d’interprétation"
     no_chat: "Pas encore de conversation avec cette personne"
     bad_meeting_id: "Saisissez l'ID de réunion figurant dans l'invitation."
     consult_hung_up: "%{name} a raccroché"
@@ -1401,6 +1402,13 @@ calls:
     add_1_min: "+1 min"
     add_5_min: "+5 min"
     add_10_min: "+10 min"
+  interpretation:
+    title: "Interprétation de langue"
+    available: "Interprétation en direct disponible"
+    choose_detail: "Choisissez une langue pour écouter la réunion."
+    choose: "Choisir le langage d’interprétation"
+    listen_in: "Écouter la réunion dans"
+    original: "Audio d’origine"
   organizer:
     admit_all: "Tout admettre"
     allow_camera: "Autoriser la caméra"
@@ -3472,11 +3480,14 @@ profile_card:
   email: "E-mail"
   load_failed: "Impossible de charger les informations du profil."
   manager: "Responsable"
+  mobile_phone: "Téléphone mobile"
+  office: "Bureau"
   one_direct_report: "1 subordonné direct"
   organization: "Organisation"
   schedule_meeting: "Planifier une réunion"
   unknown_person: "Personne inconnue"
   video_call_with: "Démarrer un appel vidéo avec %{name}"
+  work_phone: "Téléphone professionnel"
 quick_view:
   complete: "Terminer"
   reminder_due: "Échu"

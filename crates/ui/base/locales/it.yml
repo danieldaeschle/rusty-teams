@@ -887,6 +887,7 @@ calls:
     spotlight_failed: Impossibile mettere in evidenza questa persona
     stop_spotlight_failed: Impossibile interrompere la messa in evidenza
     meeting_timer_failed: "Impossibile aggiornare il timer della riunione"
+    listen_to_failed: "Non è stato possibile cambiare la lingua di interpretazione"
     no_chat: Ancora nessuna chat con questa persona
     bad_meeting_id: "Immetti l'ID riunione indicato nell'invito."
     consult_hung_up: "%{name} ha riagganciato"
@@ -1401,6 +1402,13 @@ calls:
     add_1_min: "+1 min"
     add_5_min: "+5 min"
     add_10_min: "+10 min"
+  interpretation:
+    title: "Interpretariato in lingua"
+    available: "Interpretazione dal vivo disponibile"
+    choose_detail: "Scegli la lingua in cui vuoi ascoltare la riunione."
+    choose: "Scegli la lingua di interpretazione"
+    listen_in: "Ascolta la riunione in"
+    original: "Audio originale"
   organizer:
     admit_all: Ammetti tutti
     allow_camera: Consenti fotocamera
@@ -3472,11 +3480,14 @@ profile_card:
   email: Email
   load_failed: Impossibile caricare i dettagli del profilo.
   manager: Responsabile
+  mobile_phone: "Telefono cellulare"
+  office: "Ufficio"
   one_direct_report: 1 collaboratore diretto
   organization: Organizzazione
   schedule_meeting: Pianifica riunione
   unknown_person: Persona sconosciuta
   video_call_with: "Avvia una videochiamata con %{name}"
+  work_phone: "Telefono ufficio"
 quick_view:
   complete: "Completa"
   reminder_due: "Scaduto"

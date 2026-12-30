@@ -2258,8 +2258,13 @@ pub(crate) mod frames {
                     collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
                     let main = visual.debug_bounds("shell/islands/main").expect("main");
                     let more = visual.debug_bounds(CHANNEL_HEADER_MORE_TAG).expect("More");
+                    let after_more = if gpui_kit::mirrored() {
+                        more.left() - main.left()
+                    } else {
+                        main.right() - more.right()
+                    };
                     assert!(
-                        (f32::from(main.right() - more.right()) - HEADER_PADDING).abs() < TOLERANCE,
+                        (f32::from(after_more) - HEADER_PADDING).abs() < TOLERANCE,
                         "{locale} {channel} {conversation:?} at {width} px: More {} in {}",
                         describe(more),
                         describe(main)

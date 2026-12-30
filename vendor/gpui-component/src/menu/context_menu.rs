@@ -192,7 +192,7 @@ impl DeferredMenu {
                         anchored()
                             .position(self.position)
                             .snap_to_window_with_margin(px(8.))
-                            .anchor(self.anchor)
+                            .anchor(self.anchor.in_reading_direction())
                             .child(self.menu_view.clone()),
                     ),
             ),

@@ -435,6 +435,9 @@ pub struct CallModel {
     pub lobby_mute: super::meeting_alerts::LobbyMute,
     pub whiteboard: Option<ContentShare>,
     pub meeting_timer: Option<MeetingTimerState>,
+    pub interpretation: calling::Interpretation,
+    /// The notice about interpreters was answered or closed.
+    pub interpretation_told: bool,
     pub breakout: Option<BreakoutState>,
     pub breakout_board: BreakoutBoard,
     pub main_meeting: Option<MeetingTarget>,
@@ -526,6 +529,8 @@ impl CallModel {
             spotlight_alert: Default::default(),
             role_alert: Default::default(),
             lobby_mute: Default::default(),
+            interpretation: Default::default(),
+            interpretation_told: false,
             whiteboard: None,
             meeting_timer: None,
             breakout: None,
@@ -762,6 +767,7 @@ impl CallModel {
             CallUpdate::MeetingTimer(timer) => {
                 self.meeting_timer = timer.is_active().then_some(timer);
             }
+            CallUpdate::Interpretation(interpretation) => self.interpretation = interpretation,
             CallUpdate::Capability(capability) => self.capability = capability,
             CallUpdate::BreakoutRooms(result) => self.breakout_board.settle(result),
             CallUpdate::OpenBreakoutRooms(threads) => self.breakout_board.set_open(threads),

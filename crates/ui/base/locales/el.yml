@@ -887,6 +887,7 @@ calls:
     spotlight_failed: Δεν ήταν δυνατή η ανάδειξη του ατόμου
     stop_spotlight_failed: Δεν ήταν δυνατή η διακοπή ανάδειξης
     meeting_timer_failed: "Δεν ήταν δυνατή η ενημέρωση του χρονομέτρου σύσκεψης"
+    listen_to_failed: "Δεν ήταν δυνατή η εναλλαγή της γλώσσας διερμηνείας"
     no_chat: "Δεν υπάρχει ακόμη συνομιλία με αυτό το άτομο"
     bad_meeting_id: "Εισαγάγετε το αναγνωριστικό σύσκεψης από την πρόσκληση."
     consult_hung_up: "Τερματισμός κλήσης από %{name}"
@@ -1401,6 +1402,13 @@ calls:
     add_1_min: "+1 λεπτό"
     add_5_min: "+5 λεπτά"
     add_10_min: "+10 λεπτά"
+  interpretation:
+    title: "Διερμηνεία γλώσσας"
+    available: "Διαθέσιμη ζωντανή διερμηνεία"
+    choose_detail: "Επιλέξτε μια γλώσσα για να ακούσετε τη σύσκεψη."
+    choose: "Επιλογή γλώσσας διερμηνείας"
+    listen_in: "Ακρόαση της σύσκεψης στο"
+    original: "Πρωτότυπος ήχος"
   organizer:
     admit_all: "Αποδοχή εισόδου όλων"
     allow_camera: "Να επιτρέπεται η κάμερα"
@@ -3472,11 +3480,14 @@ profile_card:
   email: "Email"
   load_failed: "Δεν ήταν δυνατή η φόρτωση λεπτομερειών προφίλ."
   manager: "Προϊστάμενος"
+  mobile_phone: "Κινητό τηλέφωνο"
+  office: "Γραφείο"
   one_direct_report: "1 άμεσα υφιστάμενος"
   organization: "Οργανισμός"
   schedule_meeting: "Προγραμματισμός σύσκεψης"
   unknown_person: "Άγνωστο άτομο"
   video_call_with: "Έναρξη βιντεοκλήσης με τον χρήστη %{name}"
+  work_phone: "Τηλέφωνο εργασίας"
 quick_view:
   complete: "Ολοκλήρωση"
   reminder_due: "Ληξιπρόθεσμες"
