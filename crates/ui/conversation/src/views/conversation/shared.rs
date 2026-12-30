@@ -315,7 +315,7 @@ struct MessageCache {
     dirty: bool,
     expanded_items: Option<Rc<Vec<SharedItem>>>,
     failed_limit: Option<usize>,
-    server_history_loading: bool,
+    server_history_loading: Option<Arc<()>>,
     server_history_exhausted: bool,
     server_history_failed: bool,
 }
@@ -333,7 +333,7 @@ impl Default for MessageCache {
             dirty: false,
             expanded_items: None,
             failed_limit: None,
-            server_history_loading: false,
+            server_history_loading: None,
             server_history_exhausted: false,
             server_history_failed: false,
         }
@@ -367,12 +367,12 @@ impl MessageCache {
     fn wants_server_history(&self) -> bool {
         !self.expandable()
             && !self.server_history_exhausted
-            && !self.server_history_loading
+            && self.server_history_loading.is_none()
             && self.limit < MAX_SHARED_CACHE_LIMIT
     }
 
     fn take_server_history(&mut self, loaded: Option<(usize, bool)>) {
-        self.server_history_loading = false;
+        self.server_history_loading = None;
         let Some((count, more)) = loaded else {
             self.server_history_failed = true;
             return;
@@ -1652,7 +1652,8 @@ impl ConversationView {
                             && self.shared.message_cache.failed
                             && self.shared.message_cache.pending.is_none(),
                         server_can_load_older: self.can_load_older_shared_history(cx),
-                        server_loading: current && self.shared.message_cache.server_history_loading,
+                        server_loading: current
+                            && self.shared.message_cache.server_history_loading.is_some(),
                         server_failed: current && self.shared.message_cache.server_history_failed,
                     },
                     &run,
@@ -3526,7 +3527,8 @@ impl ConversationView {
             return;
         }
 
-        self.shared.message_cache.server_history_loading = true;
+        let request = Arc::new(());
+        self.shared.message_cache.server_history_loading = Some(request.clone());
         self.shared.message_cache.server_history_failed = false;
         cx.notify();
 
@@ -3546,8 +3548,11 @@ impl ConversationView {
             this.update(cx, |this, cx| {
                 // Not the generation: the loaded messages, a new one and typing all change it.
                 let context = (conversation_id.clone(), epoch);
-                if this.shared.message_cache.context.as_ref() != Some(&context)
-                    || !this.shared.message_cache.matches_store(&store)
+                let cache = &this.shared.message_cache;
+                let asked = cache.server_history_loading.as_ref();
+                if !asked.is_some_and(|asked| Arc::ptr_eq(asked, &request))
+                    || cache.context.as_ref() != Some(&context)
+                    || !cache.matches_store(&store)
                 {
                     return;
                 }
@@ -8031,7 +8036,7 @@ mod tests {
     #[test]
     fn older_history_can_load_again_after_each_answer() {
         let mut history = super::MessageCache::default();
-        history.server_history_loading = true;
+        history.server_history_loading = Some(std::sync::Arc::new(()));
         assert!(!history.wants_server_history());
         history.take_server_history(None);
         assert!(history.server_history_failed && history.wants_server_history());
