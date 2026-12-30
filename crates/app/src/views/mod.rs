@@ -38,6 +38,8 @@ mod notifications_dialog_tests;
 mod people_speech_tests;
 #[cfg(test)]
 mod popup_tooltip_tests;
+#[cfg(test)]
+mod profile_hint_tests;
 pub mod shell;
 pub mod shortcuts_dialog;
 #[cfg(test)]

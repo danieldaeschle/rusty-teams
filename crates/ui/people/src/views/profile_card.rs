@@ -36,6 +36,7 @@ const PERSON_ROW_AVATAR: f32 = 22.;
 const STATUS_LINES: usize = 3;
 const REPORTS_MAX_HEIGHT: f32 = 168.;
 const ACTION_HEIGHT: f32 = 30.;
+const HINT_GAP: f32 = 4.;
 const SKELETON_HEIGHT: f32 = 10.;
 /// Reading order of the first contact row among the card's selectable text.
 const CONTACT_ORDER: u64 = 10;
@@ -58,6 +59,8 @@ pub struct ProfileCard {
     history: Vec<String>,
     anchor: Option<Point<Pixels>>,
     dismissed: bool,
+    /// The button of a preview under the mouse, whose name is shown.
+    hint: Option<&'static str>,
     contact_open: bool,
     organization_open: bool,
     reports_open: bool,
@@ -188,6 +191,7 @@ impl ProfileCard {
             history: Vec::new(),
             anchor,
             dismissed: false,
+            hint: None,
             contact_open: true,
             organization_open: true,
             reports_open: false,
@@ -439,10 +443,11 @@ impl ProfileCard {
                     })),
                 )
                 .child(
-                    icon_action(
+                    self.icon_action(
                         "profile-video-call",
                         IconName::Video,
                         video_call_tooltip(&name),
+                        cx,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let user_id = video_id.clone();
@@ -452,10 +457,11 @@ impl ProfileCard {
                     })),
                 )
                 .child(
-                    icon_action(
+                    self.icon_action(
                         "profile-audio-call",
                         IconName::Phone,
                         audio_call_tooltip(&name),
+                        cx,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let user_id = audio_id.clone();
@@ -465,10 +471,11 @@ impl ProfileCard {
                     })),
                 )
                 .child(
-                    icon_action(
+                    self.icon_action(
                         "profile-schedule-meeting",
                         IconName::Calendar,
                         tr("profile_card.schedule_meeting"),
+                        cx,
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         open_new_meeting_with(this.app.clone(), vec![invitee.clone()], window, cx);
@@ -476,7 +483,7 @@ impl ProfileCard {
                     })),
                 )
                 .child(
-                    icon_action(
+                    self.icon_action(
                         "profile-follow-presence",
                         if followed {
                             IconName::BellOff
@@ -488,6 +495,7 @@ impl ProfileCard {
                         } else {
                             notify_when_available()
                         },
+                        cx,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let (user_id, name) = (follow_id.clone(), follow_name.clone());
@@ -499,19 +507,25 @@ impl ProfileCard {
             })
             .when_some(mail_email, |row, address| {
                 row.child(
-                    icon_action("profile-email", IconName::Mail, tr("profile_card.email"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            app_base::open_link::open_url(cx, &mailto_url(&address));
-                            this.close(cx);
-                        })),
+                    self.icon_action(
+                        "profile-email",
+                        IconName::Mail,
+                        tr("profile_card.email"),
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        app_base::open_link::open_url(cx, &mailto_url(&address));
+                        this.close(cx);
+                    })),
                 )
             })
             .when_some(copy_email, |row, address| {
                 row.child(
-                    icon_action(
+                    self.icon_action(
                         "profile-copy-email",
                         IconName::Copy,
                         tr("profile_card.copy_email"),
+                        cx,
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.app
@@ -519,6 +533,36 @@ impl ProfileCard {
                         this.close(cx);
                     })),
                 )
+            })
+    }
+
+    fn icon_action(
+        &self,
+        id: &'static str,
+        glyph: IconName,
+        label: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let button = icon_action(id, glyph, label.clone());
+        if self.anchor.is_some() {
+            return button.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
+        }
+        // The card under the mouse is a tooltip itself, and only one is drawn at a time.
+        let card = cx.entity();
+        button
+            .relative()
+            .on_hover(move |hovered, _, cx| {
+                card.update(cx, |card, cx| {
+                    if *hovered {
+                        card.hint = Some(id);
+                    } else if card.hint == Some(id) {
+                        card.hint = None;
+                    }
+                    cx.notify();
+                })
+            })
+            .when(self.hint == Some(id), |button| {
+                button.child(action_hint(id, label))
             })
     }
 
@@ -916,7 +960,7 @@ pub fn audio_call_tooltip(name: &str) -> String {
     tr_with("profile_card.audio_call_with", &[("name", name)])
 }
 
-fn icon_action(id: &'static str, glyph: IconName, tooltip: String) -> Stateful<Div> {
+fn icon_action(id: &'static str, glyph: IconName, label: String) -> Stateful<Div> {
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -930,8 +974,27 @@ fn icon_action(id: &'static str, glyph: IconName, tooltip: String) -> Stateful<D
         .bg(theme::popup_hover())
         .hover(|button| button.opacity(0.9))
         .child(icon(glyph, 14., theme::text_soft()))
-        .button_named(tooltip.clone())
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .button_named(label)
+}
+
+fn action_hint(id: &'static str, label: String) -> Div {
+    let starts_left = matches!(id, "profile-video-call" | "profile-audio-call");
+    div()
+        .debug_selector(|| "profile-action-hint".into())
+        .absolute()
+        .bottom(px(ACTION_HEIGHT + HINT_GAP))
+        .map(|hint| match starts_left {
+            true => hint.left_0(),
+            false => hint.right_0(),
+        })
+        .px(px(8.))
+        .py(px(4.))
+        .rounded(px(6.))
+        .flyout_surface()
+        .whitespace_nowrap()
+        .text_size(theme::text_small())
+        .text_color(theme::text())
+        .child(label)
 }
 
 fn action_button(id: &'static str, label: String, glyph: IconName, filled: bool) -> Stateful<Div> {
