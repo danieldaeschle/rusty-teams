@@ -253,24 +253,23 @@ fn call_split_button(
                     let audio = menu_app.clone();
                     let video_chat = menu_chat.clone();
                     let audio_chat = menu_chat.clone();
-                    let audio_item = PopupMenuItem::new(tr("calls.chrome.audio_call"))
-                        .icon(menu_icon(IconName::Phone))
-                        .action(Box::new(StartAudioCall))
-                        .on_click(move |_, _, cx| start_call(&audio, &audio_chat, false, cx));
-                    if meet_now {
-                        popup.item(audio_item)
-                    } else {
-                        popup
-                            .item(
-                                PopupMenuItem::new(tr("calls.chrome.video_call"))
-                                    .icon(menu_icon(IconName::Video))
-                                    .action(Box::new(StartVideoCall))
-                                    .on_click(move |_, _, cx| {
-                                        start_call(&video, &video_chat, true, cx)
-                                    }),
-                            )
-                            .item(audio_item)
-                    }
+                    popup
+                        .item(
+                            PopupMenuItem::new(tr("calls.chrome.video_call"))
+                                .icon(menu_icon(IconName::Video))
+                                .action(Box::new(StartVideoCall))
+                                .on_click(move |_, _, cx| {
+                                    start_call(&video, &video_chat, true, cx)
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(tr("calls.chrome.audio_call"))
+                                .icon(menu_icon(IconName::Phone))
+                                .action(Box::new(StartAudioCall))
+                                .on_click(move |_, _, cx| {
+                                    start_call(&audio, &audio_chat, false, cx)
+                                }),
+                        )
                 }),
         )
         .into_any_element()
