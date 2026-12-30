@@ -138,14 +138,16 @@ impl AppState {
     }
 
     pub fn refresh_chat_settings(&mut self, cx: &mut Context<Self>) {
-        let (read, is_personal) = if let Some(engine) = self.engine.clone() {
+        let (read, is_personal, read_generations) = if let Some(engine) = self.engine.clone() {
             (
                 runtime::spawn(async move { engine.refresh_chat_settings().await }),
                 false,
+                std::collections::HashMap::new(),
             )
         } else if !self.mode.demo
             && let Some(session) = self.personal_session.clone()
         {
+            let read_generations = self.personal_chat_setting_generations.clone();
             (
                 runtime::spawn(async move {
                     chatsvc::ChatSettingsClient::for_personal(&session)
@@ -154,6 +156,7 @@ impl AppState {
                         .map_err(Into::into)
                 }),
                 true,
+                read_generations,
             )
         } else {
             return;
@@ -173,6 +176,24 @@ impl AppState {
             this.update(cx, |state, cx| {
                 if is_personal {
                     document.keep_message_density_from(&state.chat_settings);
+                    // Do not overwrite keys that have a pending save or a newer save generation.
+                    for (&key, &current_generation) in &state.personal_chat_setting_generations {
+                        let started_generation = read_generations.get(key).copied().unwrap_or(0);
+                        let in_flight = state
+                            .personal_chat_setting_in_flight
+                            .get(key)
+                            .copied()
+                            .unwrap_or(0);
+                        if in_flight > 0 || current_generation != started_generation {
+                            let local_value = state.chat_settings.property_value(key).cloned();
+                            document.restore_property(key, local_value);
+                        } else {
+                            state.confirmed_personal_chat_settings.insert(
+                                key,
+                                document.property_value(key).cloned(),
+                            );
+                        }
+                    }
                 }
                 state.apply_chat_settings(document, cx);
             })
@@ -192,7 +213,10 @@ impl AppState {
         {
             let mut updated = self.chat_settings.clone();
             let (property_key, _) = updated.apply(change.clone());
-            let previous_value = self.chat_settings.property_value(property_key).cloned();
+            let written_value = updated.property_value(property_key).cloned();
+            self.confirmed_personal_chat_settings
+                .entry(property_key)
+                .or_insert_with(|| self.chat_settings.property_value(property_key).cloned());
             let generation = self
                 .personal_chat_setting_generations
                 .entry(property_key)
@@ -203,11 +227,19 @@ impl AppState {
             // Live Teams Free web (`teams.live.com/v2/`) keeps messageDensity client-side
             // without sending a PUT to users/ME/properties.
             if matches!(change, ChatSettingChange::MessageDensity(_)) {
+                self.confirmed_personal_chat_settings
+                    .insert(property_key, written_value);
                 return;
             }
+            *self
+                .personal_chat_setting_in_flight
+                .entry(property_key)
+                .or_insert(0) += 1;
+            let settings_lock = self.personal_chat_settings_lock.clone();
             self.run_chat_action(
                 app_base::ui_locale::tr("state.label.setting"),
                 async move {
+                    let _guard = settings_lock.lock().await;
                     chatsvc::ChatSettingsClient::for_personal(&session)
                         .write(change)
                         .await
@@ -215,18 +247,39 @@ impl AppState {
                         .map_err(Into::into)
                 },
                 move |state, cx| {
+                    if let Some(count) = state
+                        .personal_chat_setting_in_flight
+                        .get_mut(property_key)
+                    {
+                        *count = count.saturating_sub(1);
+                    }
                     if state
                         .personal_chat_setting_generations
                         .get(property_key)
                         .copied()
                         == Some(generation)
                     {
+                        let confirmed = state
+                            .confirmed_personal_chat_settings
+                            .get(property_key)
+                            .cloned()
+                            .flatten();
                         let mut restored = state.chat_settings.clone();
-                        restored.restore_property(property_key, previous_value);
+                        restored.restore_property(property_key, confirmed);
                         state.apply_chat_settings(restored, cx);
                     }
                 },
-                |_, _| {},
+                move |state, _| {
+                    if let Some(count) = state
+                        .personal_chat_setting_in_flight
+                        .get_mut(property_key)
+                    {
+                        *count = count.saturating_sub(1);
+                    }
+                    state
+                        .confirmed_personal_chat_settings
+                        .insert(property_key, written_value);
+                },
                 cx,
             );
             return;
