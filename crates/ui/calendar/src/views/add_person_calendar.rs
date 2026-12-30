@@ -1,6 +1,7 @@
 //! "Add from directory": search people of the organisation and put their calendars on the list.
 
 use app_people::views::new_chat::NewChatDraft;
+use app_ui_kit::spoken::{read_news, read_text};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::{Disableable as _, WindowExt as _, v_flex};
@@ -97,10 +98,12 @@ impl Render for AddPersonForm {
             .debug_selector(|| "add-person-calendar".into())
             .gap(px(12.))
             .child(
-                div()
-                    .text_size(theme::text_label())
-                    .text_color(theme::text_soft())
-                    .child(tr("calendar.view.add_from_directory_hint")),
+                read_text(
+                    "add-person-hint",
+                    tr("calendar.view.add_from_directory_hint"),
+                )
+                .text_size(theme::text_label())
+                .text_color(theme::text_soft()),
             )
             .child(
                 div()
@@ -111,10 +114,9 @@ impl Render for AddPersonForm {
             )
             .when_some(self.error.clone(), |form, error| {
                 form.child(
-                    div()
+                    read_news("add-person-problem", error)
                         .text_size(theme::text_small())
-                        .text_color(theme::red_soft())
-                        .child(error),
+                        .text_color(theme::red_soft()),
                 )
             })
     }

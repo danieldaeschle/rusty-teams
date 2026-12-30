@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{read_news, read_text};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -151,10 +152,12 @@ impl CreateChannelForm {
                     })),
             )
             .child(
-                div()
-                    .text_size(theme::text_small())
-                    .text_color(theme::text_muted())
-                    .child(tr("channel_dialog.share_with_team_hint")),
+                read_text(
+                    "share-with-team-hint",
+                    tr("channel_dialog.share_with_team_hint"),
+                )
+                .text_size(theme::text_small())
+                .text_color(theme::text_muted()),
             )
     }
 }
@@ -171,10 +174,9 @@ impl Render for CreateChannelForm {
             ))
             .when_some(problem, |form, problem| {
                 form.child(
-                    div()
+                    read_news("channel-problem", problem)
                         .text_size(px(ERROR_SIZE))
-                        .text_color(theme::red_soft())
-                        .child(problem),
+                        .text_color(theme::red_soft()),
                 )
             })
             .child(labeled(

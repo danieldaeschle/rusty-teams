@@ -2,6 +2,7 @@ use gpui::{
     AnyElement, App, ClickEvent, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
     StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
 };
+use gpui_base::plain_text;
 
 use crate::{
     StyledExt as _, WindowExt as _,
@@ -179,6 +180,20 @@ impl AlertDialog {
         self
     }
 
+    /// The name a screen reader says when the dialog opens. A title that is only text is the
+    /// default.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.base = self.base.accessibility_label(label);
+        self
+    }
+
+    /// What a screen reader says after the title when the dialog opens. A description that is
+    /// only text is the default.
+    pub fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.base = self.base.accessibility_description(description);
+        self
+    }
+
     /// Set the button props of the alert dialog.
     ///
     /// Use this to configure button text, variants, and visibility in one
@@ -293,11 +308,20 @@ impl AlertDialog {
     }
 
     /// Build the styled dialog surface around the Base alert-dialog host.
-    pub(crate) fn build_surface(self, window: &mut Window, cx: &mut App) -> Dialog {
+    pub(crate) fn build_surface(mut self, window: &mut Window, cx: &mut App) -> Dialog {
         let button_props = self.base.button_props.clone();
         let has_title = self.icon.is_some() || self.title.is_some();
         let has_header = has_title || self.description.is_some();
         let has_footer = self.base.footer.is_some();
+        let base = &mut self.base;
+        base.accessibility_label = base
+            .accessibility_label
+            .take()
+            .or_else(|| self.title.as_mut().and_then(plain_text));
+        base.accessibility_description = base
+            .accessibility_description
+            .take()
+            .or_else(|| self.description.as_mut().and_then(plain_text));
 
         self.base
             .when(has_header, |this| {

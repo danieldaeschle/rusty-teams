@@ -1,8 +1,8 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
-    Pixels, RenderOnce, Role, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
-    div,
+    Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled, Window, div,
 };
 use smallvec::SmallVec;
 
@@ -250,6 +250,16 @@ impl AlertDialog {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.0 = self.0.on_close(handler);
+        self
+    }
+    /// See [`Dialog::accessibility_label`].
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.0 = self.0.accessibility_label(label);
+        self
+    }
+    /// See [`Dialog::accessibility_description`].
+    pub fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.0 = self.0.accessibility_description(description);
         self
     }
     #[doc(hidden)]

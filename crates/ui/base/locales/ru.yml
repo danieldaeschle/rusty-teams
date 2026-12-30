@@ -773,6 +773,7 @@ install:
   update_available_body: "Доступен Rusty Teams %{version}. У вас %{current}."
   update_now: Обновить
   update_downloading: "Загрузка %{version}... %{percent}%"
+  update_started: "Загрузка %{version}..."
   hide: Скрыть
   update_ready_title: Обновление готово
   update_ready_body: "Версия %{version} загружена. Перезапустите Rusty Teams, чтобы завершить обновление."

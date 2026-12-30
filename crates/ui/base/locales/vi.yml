@@ -773,6 +773,7 @@ install:
   update_available_body: "Đã có Rusty Teams %{version}. Bạn đang dùng %{current}."
   update_now: "Cập nhật"
   update_downloading: "Đang tải xuống %{version}... %{percent}%"
+  update_started: "Đang tải xuống %{version}..."
   hide: "Ẩn"
   update_ready_title: "Cập nhật đã sẵn sàng"
   update_ready_body: "Đã tải xuống %{version}. Khởi động lại Rusty Teams để hoàn tất cập nhật."

@@ -1,5 +1,6 @@
 //! Asking the owner of a recording for access to it.
 
+use app_ui_kit::spoken::read_text;
 use chatsvc::{Occurrence, Recap};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -50,10 +51,10 @@ impl ConversationView {
                     window.close_dialog(cx);
                 });
             let help = owner.as_ref().map(|owner| {
-                div()
+                let help = tr_with("recap.access_help", &[("name", owner)]);
+                read_text("recap-access-help", help)
                     .text_size(theme::text_small())
                     .text_color(theme::text_muted())
-                    .child(tr_with("recap.access_help", &[("name", owner)]))
             });
             dialog
                 .title(tr("recap.request_access"))

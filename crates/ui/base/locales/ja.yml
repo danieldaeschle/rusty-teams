@@ -675,6 +675,7 @@ install:
   update_available_body: "Rusty Teams %{version} が利用できます。現在のバージョンは %{current} です。"
   update_now: 更新
   update_downloading: "%{version} をダウンロードしています... %{percent}%"
+  update_started: "%{version} をダウンロードしています..."
   hide: 非表示
   update_ready_title: 更新の準備ができました
   update_ready_body: "%{version} をダウンロードしました。更新を完了するには Rusty Teams を再起動してください。"

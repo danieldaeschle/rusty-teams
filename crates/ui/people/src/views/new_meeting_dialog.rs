@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use app_ui_kit::spoken::read_news;
 use calling::{LabelChoice, LabelPick, OptionPicks};
 use chatsvc::ical::{TimeZoneChoice, computer_zone_label, time_zone_choices};
 use chatsvc::{CalendarEvent, EventOptions, EventReminder, Repeat, ShowAs};
@@ -614,12 +615,11 @@ impl MeetingForm {
             .children(self.error_line())
     }
 
-    fn error_line(&self) -> Option<Div> {
+    fn error_line(&self) -> Option<Stateful<Div>> {
         self.error.clone().map(|error| {
-            div()
+            read_news("meeting-problem", error)
                 .text_size(px(LABEL_SIZE))
                 .text_color(theme::red_soft())
-                .child(error)
         })
     }
 

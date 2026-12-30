@@ -98,10 +98,16 @@ impl A11yDebug {
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn node_labelled(&self, label: &str) -> Option<NodeId> {
+        self.only_node(|text| text == label)
+            .or_else(|| self.only_node(|text| text.starts_with(label)))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn only_node(&self, is_wanted: impl Fn(&str) -> bool) -> Option<NodeId> {
         let nodes = &self.last_tree_update.as_ref()?.nodes;
         let mut found = nodes
             .iter()
-            .filter(|(_, node)| node.label().is_some_and(|text| text.starts_with(label)));
+            .filter(|(_, node)| node.label().is_some_and(&is_wanted));
         let (id, _) = found.next()?;
         found.next().is_none().then_some(*id)
     }

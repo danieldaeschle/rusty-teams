@@ -1,6 +1,7 @@
 //! "Propose new time": answers a meeting as tentative or declined, with another time for the
 //! organizer to look at.
 
+use app_ui_kit::spoken::read_news;
 use chatsvc::{CalendarEvent, Reply};
 use chrono::Local;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -163,10 +164,9 @@ impl Render for ProposeForm {
             .child(Textarea::new(&self.note))
             .when_some(self.error.clone(), |form, error| {
                 form.child(
-                    div()
+                    read_news("propose-problem", error)
                         .text_size(px(LABEL_SIZE))
-                        .text_color(theme::red_soft())
-                        .child(error),
+                        .text_color(theme::red_soft()),
                 )
             })
     }

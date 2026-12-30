@@ -1,6 +1,7 @@
 //! The full view's actions for an invited person, in the order of Outlook's meeting toolbar.
 
 use app_base::print_page::PrintRow;
+use app_ui_kit::spoken::read_text;
 use chatsvc::{
     CalendarEvent, CalendarSource, EventAttendee, EventChange, EventReminder, Reply, ResponseType,
     ShowAs,
@@ -103,10 +104,11 @@ pub(crate) fn confirm_delete(
         alert
             .title(title.clone())
             .when_some(note.clone(), |alert, note| {
-                alert.child(
+                let body = tr("calendar.actions.cancel_meeting_body");
+                alert.accessibility_description(body.clone()).child(
                     v_flex()
                         .gap_3()
-                        .child(tr("calendar.actions.cancel_meeting_body"))
+                        .child(read_text("cancel-meeting-text", body))
                         .child(Textarea::new(&note)),
                 )
             })

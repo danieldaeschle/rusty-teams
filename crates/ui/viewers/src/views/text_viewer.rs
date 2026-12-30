@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use app_ui_kit::render::{CODE_ROW_HEIGHT, highlight_styles, render_code_row};
 use app_ui_kit::spinner::spinner;
+use app_ui_kit::spoken::read_heading;
 use gpui_kit::base::{AutoScroll, Scrollbar};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::Dialog;
@@ -329,14 +330,13 @@ fn show(
             .items_center()
             .child(file_badge(kind, 24.))
             .child(
-                div()
+                read_heading("text-viewer-name", name.clone())
                     .debug_selector(|| TEXT_VIEWER_NAME_TAG.into())
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_size(theme::text_body())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(name.clone()),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .children(toggle.clone())
             .child(
@@ -349,6 +349,7 @@ fn show(
         // The dialog caps its height to the window, minus its own margin.
         dialog
             .title(header)
+            .accessibility_label(name.clone())
             .close_button(false)
             .w(px(DIALOG_WIDTH))
             .h(window.viewport_size().height)

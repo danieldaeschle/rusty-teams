@@ -773,6 +773,7 @@ install:
   update_available_body: "Το Rusty Teams %{version} είναι διαθέσιμο. Έχετε την έκδοση %{current}."
   update_now: Ενημέρωση
   update_downloading: "Λήψη της έκδοσης %{version}… %{percent}%"
+  update_started: "Λήψη της έκδοσης %{version}…"
   hide: Απόκρυψη
   update_ready_title: Η ενημέρωση είναι έτοιμη
   update_ready_body: "Η έκδοση %{version} έχει ληφθεί. Επανεκκινήστε το Rusty Teams για να ολοκληρωθεί η ενημέρωση."
