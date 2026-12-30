@@ -65,6 +65,7 @@ impl Activity {
 pub struct Presence {
     pub availability: Availability,
     pub activity: Option<Activity>,
+    pub out_of_office: bool,
 }
 
 impl Presence {
@@ -94,6 +95,7 @@ impl<R: Remote> SyncEngine<R> {
                     &entry.user_id,
                     entry.availability.as_str(),
                     entry.activity.as_deref(),
+                    entry.out_of_office,
                 )
             }));
         }
@@ -109,6 +111,7 @@ impl<R: Remote> SyncEngine<R> {
                 &update.user_id,
                 update.availability.as_str(),
                 update.activity.as_deref(),
+                update.out_of_office,
             )
         }));
         if changed {
@@ -131,6 +134,7 @@ impl<R: Remote> SyncEngine<R> {
             &my_user_id,
             status.availability.as_str(),
             status.activity.as_deref(),
+            status.out_of_office || status.activity.as_deref() == Some("OutOfOffice"),
         )));
         let _ = self
             .events
@@ -234,14 +238,15 @@ impl<R: Remote> SyncEngine<R> {
 
     fn record_presences<'a>(
         &self,
-        found: impl Iterator<Item = (&'a String, &'a str, Option<&'a str>)>,
+        found: impl Iterator<Item = (&'a String, &'a str, Option<&'a str>, bool)>,
     ) -> bool {
         let mut known = locked(&self.presences);
         let mut changed = false;
-        for (user_id, availability, activity) in found {
+        for (user_id, availability, activity, out_of_office) in found {
             let presence = Presence {
                 availability: Availability::from_service(availability),
                 activity: activity.and_then(Activity::from_service),
+                out_of_office,
             };
             changed |= known.insert(user_id.clone(), presence) != Some(presence);
         }
@@ -289,6 +294,7 @@ mod tests {
         let presence = |activity| Presence {
             availability: Availability::Busy,
             activity,
+            out_of_office: false,
         };
         assert!(presence(Some(Activity::InACall)).in_call());
         assert!(presence(Some(Activity::InAConferenceCall)).in_call());

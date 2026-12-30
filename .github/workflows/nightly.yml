@@ -1,5 +1,6 @@
-# Nightly pre-release of main (.github/scripts/nightly.py): tags v<next minor>.0-nightly.<UTC yyyymmddhhmm>
-# and dispatches build.yml for that tag, which publishes it as a pre-release. Skips a day without commits
+# Nightly pre-release of the newest commit of main that passed test.yml (.github/scripts/nightly.py): tags
+# v<next minor>.0-nightly.<UTC yyyymmddhhmm>
+# and dispatches build.yml for that tag, which publishes it as a pre-release. Skips a day without a newer tested commit
 # and keeps the newest seven nightlies.
 name: Nightly
 

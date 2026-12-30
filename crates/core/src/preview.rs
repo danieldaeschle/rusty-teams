@@ -91,9 +91,15 @@ struct BodyParts {
     text: String,
     images: usize,
     gifs: usize,
-    org_emoji: Vec<PreviewEmoji>,
+    /// The org emoji and mentions, as they come.
+    marks: Vec<(Range<usize>, PreviewMark)>,
     /// A reply quote goes to other people as Teams writes it: a standard emoji keeps its `:name:`.
     quoting: bool,
+}
+
+enum PreviewMark {
+    Emoji { url: String },
+    Mention,
 }
 
 /// An org emoji in a preview: where its `:name:` stands in the text, and its picture.
@@ -107,6 +113,8 @@ pub struct PreviewEmoji {
 pub struct TextPreview {
     pub text: String,
     pub emoji: Vec<PreviewEmoji>,
+    /// Where the names of mentioned people, channels and tags stand.
+    pub mentions: Vec<Range<usize>>,
 }
 
 /// Text and highlights for a search result, falling back to `Preview` when the summary has no text.
@@ -217,30 +225,35 @@ pub fn preview_text(html: &str) -> Option<String> {
     collapse(&parts.text)
 }
 
-/// [`preview_text`] plus the pictures of its org emoji, for places that can draw them.
+/// [`preview_text`] plus the pictures of its org emoji and its mentions, for places that can draw
+/// them.
 pub fn preview_with_emoji(html: &str) -> Option<TextPreview> {
     let mut parts = BodyParts::default();
     collect(&html_to_spans(html), &mut parts);
     let edges: Vec<usize> = parts
-        .org_emoji
+        .marks
         .iter()
-        .flat_map(|emoji| [emoji.range.start, emoji.range.end])
+        .flat_map(|(range, _)| [range.start, range.end])
         .collect();
     let (text, moved) = collapse_at(&parts.text, &edges);
     if text.is_empty() {
         return None;
     }
-    let emoji = parts
-        .org_emoji
-        .into_iter()
-        .zip(moved.chunks_exact(2))
-        .map(|(emoji, edges)| PreviewEmoji {
-            range: edges[0]..edges[1],
-            url: emoji.url,
-        })
-        .filter(|emoji| emoji.range.end <= text.len())
-        .collect();
-    Some(TextPreview { text, emoji })
+    let mut preview = TextPreview {
+        text,
+        ..TextPreview::default()
+    };
+    for ((_, mark), edges) in parts.marks.into_iter().zip(moved.chunks_exact(2)) {
+        let range = edges[0]..edges[1];
+        if range.end > preview.text.len() {
+            continue;
+        }
+        match mark {
+            PreviewMark::Emoji { url } => preview.emoji.push(PreviewEmoji { range, url }),
+            PreviewMark::Mention => preview.mentions.push(range),
+        }
+    }
+    Some(preview)
 }
 
 /// The preview line Teams writes into a reply quote: the text, a camera for images, a page for a file, else nothing.
@@ -272,6 +285,9 @@ pub fn is_event_preview(text: &str) -> bool {
 
 /// The chat list line for a message, with the Teams labels for bodies without text.
 pub fn message_preview(html: &str, attachments: &[AttachmentInfo]) -> Option<String> {
+    if crate::policy_mark::is_blocked(attachments) {
+        return None;
+    }
     if html.contains("<video") {
         return Some(VIDEO_PREVIEW.to_owned());
     }
@@ -327,7 +343,12 @@ fn collect(spans: &[Span], parts: &mut BodyParts) {
                 parts.text.push_str(code);
                 parts.text.push(' ');
             }
-            Span::Mention { name, .. } => parts.text.push_str(name),
+            Span::Mention { name, .. } => {
+                let start = parts.text.len();
+                parts.text.push_str(name);
+                let range = start..parts.text.len();
+                parts.marks.push((range, PreviewMark::Mention));
+            }
             Span::CustomEmoji {
                 glyph: Some(glyph), ..
             } if !parts.quoting => parts.text.push_str(glyph),
@@ -336,10 +357,9 @@ fn collect(spans: &[Span], parts: &mut BodyParts) {
                 parts.text.push(':');
                 parts.text.push_str(name);
                 parts.text.push(':');
-                parts.org_emoji.push(PreviewEmoji {
-                    range: start..parts.text.len(),
-                    url: url.clone(),
-                });
+                let range = start..parts.text.len();
+                let url = url.clone();
+                parts.marks.push((range, PreviewMark::Emoji { url }));
             }
             Span::Quote { .. } => {}
             Span::Image { hosted_content_url } if is_giphy_url(hosted_content_url) => {
@@ -781,6 +801,17 @@ mod tests {
             .into_iter()
             .map(|emoji| (preview.text[emoji.range].to_owned(), emoji.url))
             .collect()
+    }
+
+    #[test]
+    fn a_mention_carries_its_place_and_an_email_address_does_not() {
+        let html = r#"<p>Hi  <at id="0">Jörg Example</at>,  write to max@example.com</p>"#;
+        let preview = preview_with_emoji(html).unwrap();
+        assert_eq!(preview.text, "Hi Jörg Example, write to max@example.com");
+        let marked: Vec<&str> = (preview.mentions.iter())
+            .map(|range| &preview.text[range.clone()])
+            .collect();
+        assert_eq!(marked, ["Jörg Example"]);
     }
 
     #[test]

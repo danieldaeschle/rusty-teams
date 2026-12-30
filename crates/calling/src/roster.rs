@@ -127,6 +127,10 @@ pub struct CaptionBot {
     pub active: bool,
     pub recording: bool,
     pub audio_only: bool,
+    pub spoken_language: Option<String>,
+    /// Who started the recording and the transcript.
+    pub recording_by: Option<String>,
+    pub transcript_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1236,12 +1240,29 @@ fn caption_bot(mri: &str, endpoints: &[&Value]) -> Option<CaptionBot> {
         metadata["processingModes"]["recording"]["properties"]["recordVideo"].as_str()
             == Some("False")
     });
+    let spoken_language = metadata
+        .iter()
+        .find_map(|metadata| metadata["spokenLanguage"].as_str())
+        .filter(|language| !language.is_empty())
+        .map(str::to_owned);
+    let started_by = |mode: &str| {
+        metadata
+            .iter()
+            .map(|metadata| &metadata["processingModes"][mode])
+            .filter(|mode| mode["state"].as_str() == Some("Active"))
+            .find_map(|mode| mode["userId"].as_str())
+            .filter(|user| !user.is_empty())
+            .map(str::to_owned)
+    };
     known.then(|| CaptionBot {
         mri: mri.to_owned(),
         command_url,
         active,
         recording,
         audio_only,
+        spoken_language,
+        recording_by: started_by("recording"),
+        transcript_by: started_by("realTimeTranscript"),
     })
 }
 
@@ -2387,11 +2408,15 @@ mod tests {
     #[test]
     fn an_audio_only_recording_shows_in_the_bot_properties() {
         let mut bot = recorder_bot(1, false);
-        bot["endpoints"]["ep"]["endpointMetadata"]["processingModes"]["recording"] = json!({"state": "Active", "properties": {"recordVideo": "False", "exportFormatType": "Mp4"}});
+        bot["endpoints"]["ep"]["endpointMetadata"]["processingModes"]["recording"] = json!({"state": "Active", "userId": "8:orgid:ann", "properties": {"recordVideo": "False", "exportFormatType": "Mp4"}});
+        bot["endpoints"]["ep"]["endpointMetadata"]["spokenLanguage"] = json!("pt-br");
         let mut roster = Roster::default();
         roster.apply(&delta(json!({"28:bot": bot})));
         let found = roster.caption_bot().unwrap();
         assert!(found.recording && found.audio_only);
+        assert_eq!(found.spoken_language.as_deref(), Some("pt-br"));
+        assert_eq!(found.recording_by.as_deref(), Some("8:orgid:ann"));
+        assert_eq!(found.transcript_by, None);
         roster.apply(&delta(json!({"28:bot": recorder_bot(2, false)})));
         assert!(!roster.caption_bot().unwrap().audio_only);
     }

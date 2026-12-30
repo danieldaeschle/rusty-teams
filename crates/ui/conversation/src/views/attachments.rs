@@ -1,16 +1,22 @@
 use super::file_badge::{file_badge, kind_description};
+use super::spoken::{file_label, image_label};
 use crate::i18n::tr;
-use crate::views::image_memory::{bounded, preview};
+use crate::views::image_memory::bounded;
+use std::cell::Cell;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
-use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{WindowExt as _, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{FileCard, FileKind, ImageRef, external_image_url};
 
 use super::image_menu::{ImageShare, with_image_menu};
+use super::message_picture::MessagePicture;
 use super::widgets::{icon, menu_icon, symbol};
 use crate::app_state::WebViewProfile;
 use crate::data::Directory;
@@ -37,6 +43,8 @@ const FILE_CARD_WIDTH: f32 = 300.;
 const LOOP_CARD_WIDTH: f32 = 480.;
 const LOOP_MAX_HEIGHT: f32 = 480.;
 pub const LOOP_BODY_TAG: &str = "loop-body";
+const FILE_CARD_TAG: &str = "file-card";
+const EXTERNAL_FILE_OPEN_TAG: &str = "external-file-open";
 const FILE_BADGE_SIZE: f32 = 34.;
 const SAVE_BUTTON_SIZE: f32 = 28.;
 const SAVE_BUTTON_RADIUS: f32 = 6.;
@@ -65,6 +73,55 @@ pub struct FileActions {
     pub preview: FilePreview,
     /// The account's profile for the video player, Windows only.
     pub video: Option<WebViewProfile>,
+    /// Somebody outside the organization sent the files.
+    pub external: bool,
+}
+
+/// Teams asks before it opens a file of somebody outside the organization, and names its host.
+fn ask_before_opening(
+    url: &str,
+    open: Rc<dyn Fn(&mut Window, &mut App)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let host = url::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned));
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let open = open.clone();
+        alert
+            .title(tr("conversation.external_file.title"))
+            .description(
+                v_flex()
+                    .gap(px(4.))
+                    .child(tr("conversation.external_file.text"))
+                    .children(host.clone().map(|host| {
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(host)
+                    })),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("external-file-cancel")
+                            .label(tr("common.cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("external-file-open")
+                            .debug_selector(|| EXTERNAL_FILE_OPEN_TAG.into())
+                            .label(tr("common.open"))
+                            .primary()
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                open(window, cx);
+                            }),
+                    ),
+            )
+            .on_ok(|_, _, _| false)
+    });
 }
 
 pub fn fit_image(size: Option<(u32, u32)>) -> (f32, f32) {
@@ -139,6 +196,8 @@ fn image_view(
     let clip = image.video_url().is_some();
     let frame = div()
         .id(ElementId::Name(id.into()))
+        .role(Role::Image)
+        .aria_label(image_label(image))
         .relative()
         .w(px(width))
         .h(px(height))
@@ -157,7 +216,9 @@ fn image_view(
                 .cursor_pointer()
                 .child(play_badge())
                 .when_some(open_image, |frame, actions| {
-                    frame.on_click(move |_, _, cx| (actions.open)(&image, cx))
+                    frame
+                        .role(Role::Button)
+                        .on_press(move |_, _, cx| (actions.open)(&image, cx))
                 })
                 .into_any_element();
         }
@@ -184,32 +245,28 @@ fn image_view(
     let path = entry.path.clone();
     let share = open_image.and_then(|actions| actions.share.clone());
     let (image, open_image) = (image.clone(), open_image.cloned());
-    let frame = frame
-        .cursor_pointer()
-        .when_some(sent_preview, |frame, sent| {
-            frame.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(local_image(sent, format!("{image_id}-sent").into())),
-            )
-        })
-        .child(
-            img(preview(entry.path.clone()))
-                .id(image_id)
-                .size_full()
-                .rounded(px(IMAGE_RADIUS))
-                .object_fit(ObjectFit::Cover),
+    let frame = frame.when_some(sent_preview, |frame, sent| {
+        frame.child(
+            div()
+                .absolute()
+                .inset_0()
+                .child(local_image(sent, format!("{image_id}-sent").into())),
         )
-        .when(clip, |frame| frame.child(play_badge()))
-        .on_click({
-            let path = path.clone();
-            move |_, _, cx| match &open_image {
-                Some(actions) => (actions.open)(&image, cx),
-                None => cx.open_with_system(&path),
-            }
-        });
-    with_image_menu(frame, path, share).into_any_element()
+    });
+    let open_path = path.clone();
+    MessagePicture {
+        frame,
+        id: image_id,
+        path,
+        radius: IMAGE_RADIUS,
+        badge: clip.then(play_badge),
+        open: Rc::new(move |cx| match &open_image {
+            Some(actions) => (actions.open)(&image, cx),
+            None => cx.open_with_system(&open_path),
+        }),
+        share,
+    }
+    .into_any_element()
 }
 
 pub fn file_subtitle(card: &FileCard) -> String {
@@ -243,9 +300,12 @@ fn save_button(
 ) -> Stateful<Div> {
     let look = downloads::button_look(state);
     let tooltip = look.tooltip.clone();
+    let label = look.tooltip.clone();
     let clickable = look.clickable;
     let button = div()
         .id(ElementId::Name(id.into()))
+        .button_named(label)
+        .aria_disabled(!clickable)
         .size(px(SAVE_BUTTON_SIZE))
         .flex_none()
         .flex()
@@ -258,7 +318,7 @@ fn save_button(
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::row_hover()))
         })
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             if clickable {
                 activate(index, cx);
@@ -378,6 +438,18 @@ fn file_view(
     let url = card.open_url.clone();
     let name = card.name.clone();
     let preview_file = actions.map(|actions| actions.preview.clone());
+    let external = actions.is_some_and(|actions| actions.external);
+    let open: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new({
+        let url = url.clone();
+        move |window, cx| {
+            if !preview_file
+                .as_ref()
+                .is_some_and(|preview| preview(index, window, cx))
+            {
+                open_file(&url, &name, cx)
+            }
+        }
+    });
     let state = actions
         .and_then(|actions| actions.states.get(index))
         .and_then(Option::as_ref);
@@ -429,6 +501,8 @@ fn file_view(
         .children(button);
     v_flex()
         .id(ElementId::Name(id.into()))
+        .debug_selector(|| FILE_CARD_TAG.into())
+        .button_named(file_label(card))
         .relative()
         .overflow_hidden()
         .w_full()
@@ -460,12 +534,11 @@ fn file_view(
                     .bg(theme::accent()),
             )
         })
-        .on_click(move |_, window, cx| {
-            if !preview_file
-                .as_ref()
-                .is_some_and(|preview| preview(index, window, cx))
-            {
-                open_file(&url, &name, cx)
+        .on_press(move |_, window, cx| {
+            if external {
+                ask_before_opening(&url, open.clone(), window, cx);
+            } else {
+                open(window, cx);
             }
         })
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -618,18 +691,21 @@ pub fn message_body_with_table_layouts(
     open_image: Option<&ImageActions>,
     cx: &App,
 ) -> Vec<AnyElement> {
+    // The same picture can stand in a message twice.
+    let placed = Cell::new(0);
     let placed_view = |url: &str, key: &str| -> Option<AnyElement> {
+        let nth = placed.replace(placed.get() + 1);
         match placement(url, images, local_images.len())? {
             Placement::Remote(position) => Some(image_view(
                 &images[position],
-                format!("{key}-image-{position}"),
+                format!("{key}-image-{position}-{nth}"),
                 directory,
                 open_image,
                 sent_preview(images, position, sent_previews),
             )),
             Placement::Local(position) => Some(local_image_view(
                 &local_images[position],
-                format!("{key}-local-image-{position}"),
+                format!("{key}-local-image-{position}-{nth}"),
             )),
         }
     };
@@ -898,5 +974,73 @@ mod tests {
         assert_eq!(file_subtitle(&card), "PDF document \u{b7} 2 KB");
         let unknown = FileCard { size: None, ..card };
         assert_eq!(file_subtitle(&unknown), "PDF document");
+    }
+
+    struct OneFile {
+        external: bool,
+        opened: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl gpui_kit::Render for OneFile {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            let card = FileCard {
+                name: "photo.png".into(),
+                kind: FileKind::Image,
+                content_type: None,
+                size: None,
+                open_url: "https://fabrikam.example/photo.png".into(),
+            };
+            let opened = self.opened.clone();
+            let actions = super::FileActions {
+                states: vec![None],
+                activate: std::rc::Rc::new(|_, _| {}),
+                preview: std::rc::Rc::new(move |_, _, _| {
+                    opened.set(opened.get() + 1);
+                    true
+                }),
+                video: None,
+                external: self.external,
+            };
+            super::file_view(&card, "one".into(), 0, Some(&actions), &Default::default())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_file_from_outside_opens_only_after_a_question(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        for external in [false, true] {
+            let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+            let (handle, _) = cx
+                .update(|cx| {
+                    let opened = opened.clone();
+                    gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                        cx.new(|_| OneFile { external, opened })
+                    })
+                })
+                .unwrap();
+            let mut visual = VisualTestContext::from_window(handle, cx);
+            let click = |visual: &mut VisualTestContext, tag: &'static str| {
+                visual.run_until_parked();
+                visual.update(|window, cx| window.render_frame(cx));
+                let bounds = visual.debug_bounds(tag).unwrap();
+                visual.simulate_click(bounds.center(), Default::default());
+                visual.run_until_parked();
+            };
+            click(&mut visual, super::FILE_CARD_TAG);
+            assert_eq!(opened.get(), usize::from(!external));
+            if external {
+                click(&mut visual, super::EXTERNAL_FILE_OPEN_TAG);
+                assert_eq!(opened.get(), 1);
+            }
+        }
     }
 }

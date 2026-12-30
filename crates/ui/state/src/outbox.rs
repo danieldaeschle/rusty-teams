@@ -65,6 +65,44 @@ pub enum Delivered {
     WithoutBanner,
 }
 
+/// For a message that was tried before: its request may have reached Teams although the answer did
+/// not come back. Posts of channels carry no id of ours, so they go out again.
+pub async fn deliver_again(
+    engine: &Arc<Engine>,
+    outbox_id: &str,
+    conversation_id: &str,
+    target: OutboxTarget,
+    thread_root_id: Option<&str>,
+    outgoing: &Outgoing,
+) -> teams_core::Result<Delivered> {
+    if engine.store().channel(conversation_id)?.is_none()
+        && let Some(id) = client_message_id(outbox_id)
+    {
+        let posted = engine
+            .find_posted(conversation_id, thread_root_id, &id)
+            .await;
+        match posted {
+            Ok(None) => {}
+            Ok(message_id) => {
+                let _ = engine.fetch_newer(conversation_id).await;
+                return Ok(Delivered::Complete { message_id });
+            }
+            // Nothing can be in a chat that is gone; sending finds the new one.
+            Err(error) if error.is_missing_thread() => {}
+            Err(error) => return Err(error),
+        }
+    }
+    deliver(
+        engine,
+        outbox_id,
+        conversation_id,
+        target,
+        thread_root_id,
+        outgoing,
+    )
+    .await
+}
+
 /// A post confirmed by Teams during outbox recovery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResentMessage {
@@ -482,19 +520,21 @@ fn ensure_personal_sendable(target: OutboxTarget, outgoing: &Outgoing) -> teams_
 }
 
 /// The message body with each inline image uploaded and linked the way Teams does. `uploaded`
-/// keeps what is up already, so another attempt goes on after it.
+/// keeps what is up already, so another attempt goes on after it. The second text is the
+/// message's `mentions` property.
 async fn personal_body_html<Upload>(
     outgoing: &Outgoing,
     uploaded: &mut Vec<AmsImage>,
     upload: impl Fn(HostedImage) -> Upload,
-) -> teams_core::Result<String>
+) -> teams_core::Result<(String, String)>
 where
     Upload: Future<Output = teams_core::Result<AmsImage>>,
 {
+    let (html, mentions) = teams_core::personal_mentions(&outgoing.html(), &outgoing.mentions)?;
     for image in outgoing.extras().images.into_iter().skip(uploaded.len()) {
         uploaded.push(upload(image).await?);
     }
-    Ok(teams_core::with_ams_images(&outgoing.html(), uploaded))
+    Ok((teams_core::with_ams_images(&html, uploaded), mentions))
 }
 
 async fn upload_personal_image(
@@ -549,7 +589,12 @@ fn quoted_original(
         .remove(&reply.message_id)
 }
 
-fn personal_message_properties(store: &Store, record: &OutboxRecord, outgoing: &Outgoing) -> Value {
+fn personal_message_properties(
+    store: &Store,
+    record: &OutboxRecord,
+    outgoing: &Outgoing,
+    mentions: &str,
+) -> Value {
     let quoted: Vec<Value> = outgoing
         .replies
         .iter()
@@ -572,7 +617,7 @@ fn personal_message_properties(store: &Store, record: &OutboxRecord, outgoing: &
             .link_preview
             .as_ref()
             .map_or_else(|| "[]".to_owned(), LinkPreview::links_json),
-        "mentions": "[]",
+        "mentions": mentions,
         "onbehalfof": null,
         "files": "[]",
         "qtdMsgs": Value::Array(quoted).to_string(),
@@ -597,12 +642,12 @@ async fn personal_attempt(
     if personal_already_sent(session, store, record, outgoing, claimed).await {
         return Ok(Delivered::Complete { message_id: None });
     }
-    let body = personal_body_html(outgoing, uploaded, |image| {
+    let (body, mentions) = personal_body_html(outgoing, uploaded, |image| {
         upload_personal_image(session, &record.conversation_id, image)
     })
     .await?;
     let html = with_personal_quote(store, record, outgoing, body);
-    let properties = personal_message_properties(store, record, outgoing);
+    let properties = personal_message_properties(store, record, outgoing, &mentions);
     let message_id = chatsvc::personal::post_html_message_with_properties(
         messages,
         &record.conversation_id,
@@ -616,6 +661,29 @@ async fn personal_attempt(
     Ok(Delivered::Complete {
         message_id: Some(message_id),
     })
+}
+
+/// The body and mentions the cache keeps for a posted message, as the next read brings them.
+fn stored_personal_body(
+    conversation_id: &str,
+    message_id: &str,
+    created_at: DateTime<Utc>,
+    html: String,
+    properties: &Value,
+) -> (String, String) {
+    let native = json!({
+        "id": message_id,
+        "messagetype": "RichText/Html",
+        "composetime": created_at.to_rfc3339(),
+        "content": html,
+        "properties": properties,
+    });
+    teams_core::native::graph_message(conversation_id, &native)
+        .and_then(|message| teams_core::message_record(conversation_id, &message))
+        .map_or_else(
+            || (html, "[]".to_owned()),
+            |record| (record.body_html, record.mentions_json),
+        )
 }
 
 /// Immediate personal deliver for compose (mirrors Work `deliver` + finish_send).
@@ -649,12 +717,12 @@ pub async fn deliver_personal(
         last_error: None,
         created_at: Utc::now(),
     };
-    let body = personal_body_html(outgoing, &mut Vec::new(), |image| {
+    let (body, mentions) = personal_body_html(outgoing, &mut Vec::new(), |image| {
         upload_personal_image(session, conversation_id, image)
     })
     .await?;
     let html = with_personal_quote(store, &record, outgoing, body);
-    let properties = personal_message_properties(store, &record, outgoing);
+    let properties = personal_message_properties(store, &record, outgoing, &mentions);
     let message_id = chatsvc::personal::post_html_message_with_properties(
         &messages,
         conversation_id,
@@ -670,13 +738,16 @@ pub async fn deliver_personal(
         .ok()
         .and_then(chrono::DateTime::<Utc>::from_timestamp_millis)
         .unwrap_or_else(Utc::now);
+    let (body_html, mentions_json) =
+        stored_personal_body(conversation_id, &message_id, created_at, html, &properties);
     let record = store::MessageRecord {
         conversation_id: conversation_id.to_owned(),
         message_id: message_id.clone(),
         sender_id: my_user_id,
         sender_name: Some(display_name),
         created_at,
-        body_html: html,
+        body_html,
+        mentions_json,
         links_json: outgoing
             .link_preview
             .as_ref()
@@ -1119,6 +1190,7 @@ mod tests {
                 name: "shot.png".to_owned(),
                 image: Arc::new(Image::from_bytes(ImageFormat::Png, bytes)),
                 dimensions: None,
+                alt: None,
             })
         };
         Outgoing {
@@ -1178,7 +1250,7 @@ mod tests {
         })
         .await;
         assert!(first.is_err());
-        let body = personal_body_html(&outgoing, &mut uploaded, |image| async move {
+        let (body, _) = personal_body_html(&outgoing, &mut uploaded, |image| async move {
             assert_eq!(image.bytes.as_slice(), [2], "the first image is up already");
             Ok(ams("two"))
         })
@@ -1190,6 +1262,31 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let html = with_personal_quote(&store, &sending("a", "a", 0), &outgoing, body.clone());
         assert!(html.ends_with(&body) && html.contains("earlier"));
+    }
+
+    #[tokio::test]
+    async fn a_personal_mention_is_sent_and_kept_as_one() {
+        let outgoing = Outgoing {
+            draft: Draft::plain("hi @Ada Sample"),
+            mentions: vec![teams_core::MentionInput::user("ada-live", "Ada Sample")],
+            images: Vec::new(),
+            replies: Vec::new(),
+            ..reply_with_images()
+        };
+        let (html, mentions) = personal_body_html(&outgoing, &mut Vec::new(), |_| async move {
+            Err(teams_core::Error::Unsupported("no image"))
+        })
+        .await
+        .unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let record = sending("a", "19:family@thread.v2", 0);
+        let properties = personal_message_properties(&store, &record, &outgoing, &mentions);
+        let sent = properties["mentions"].as_str().unwrap();
+        assert!(sent.contains("\"mri\":\"8:live:ada-live\""), "{sent}");
+        let (body, kept) =
+            stored_personal_body("19:family@thread.v2", "1", sent_at(1), html, &properties);
+        assert!(body.contains("<at id=\"0\">Ada Sample</at>"), "{body}");
+        assert!(kept.contains("ada-live"), "{kept}");
     }
 
     #[test]

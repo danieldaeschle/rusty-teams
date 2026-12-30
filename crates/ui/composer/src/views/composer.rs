@@ -16,11 +16,12 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{
-    CODE_HEADER_MARK, CUSTOM_EMOJI_MARK, Draft, DraftLine, Edit, EnterKeyBehavior, FormatState,
-    MarkKind, MentionCandidate, MentionInput, OBJECT_MARK, TABLE_MARK, TypingStyle,
-    UpArrowBehavior, UploadedFile, changed_span, map_offset, reverse_edits,
+    CODE_HEADER_MARK, CUSTOM_EMOJI_MARK, Draft, Edit, EnterKeyBehavior, FormatState, MarkKind,
+    MentionCandidate, MentionInput, OBJECT_MARK, TABLE_MARK, TypingStyle, UpArrowBehavior,
+    UploadedFile, changed_span, map_offset, reverse_edits,
 };
 
+mod alt_text;
 mod attach_menu;
 mod cloud_picker;
 mod code_language;
@@ -29,6 +30,7 @@ pub mod delivery;
 mod drafts;
 mod emoji_pictures;
 mod format_menus;
+pub mod link_access;
 mod menu_press;
 pub mod plus_menu;
 mod post;
@@ -56,6 +58,7 @@ mod toolbar;
 mod upload;
 pub mod voice;
 use history::step_kind;
+use mentions::Copied;
 #[cfg(any(test, feature = "test-support"))]
 pub use mentions::active_mention;
 use upload::{image_id, image_token};
@@ -154,6 +157,7 @@ pub enum ComposerEvent {
     Edited,
     ClosePost,
     RestorePost(Option<String>),
+    ShowParticipants,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -311,6 +315,8 @@ pub struct Composer {
     uploads: HashMap<u64, UploadHandle>,
     demo_failed: HashSet<u64>,
     carry_images_into: Option<String>,
+    /// The stored draft as this chat showed it, to tell whether the user changed it since.
+    loaded_draft: drafts::DraftContent,
     preserve_stored_draft: Option<String>,
     kept_target_draft: Option<String>,
     draft_save: Option<Task<()>>,
@@ -339,6 +345,9 @@ pub struct Composer {
     pending_anchors: HashMap<u64, usize>,
     link: ComposeLink,
     fun_picker: Entity<FunPicker>,
+    fun_open: Rc<Cell<bool>>,
+    /// The GIFs open with the next frame, once the popover of the picker is there.
+    gif_wanted: Rc<Cell<bool>>,
     tables: TableViews,
     table_counter: usize,
     table_picker: Option<TablePicker>,
@@ -501,6 +510,7 @@ impl Composer {
             uploads: HashMap::new(),
             demo_failed: HashSet::new(),
             carry_images_into: None,
+            loaded_draft: None,
             preserve_stored_draft: None,
             kept_target_draft: None,
             draft_save: None,
@@ -522,6 +532,8 @@ impl Composer {
             pending_anchors: HashMap::new(),
             link: ComposeLink::default(),
             fun_picker,
+            fun_open: Rc::default(),
+            gif_wanted: Rc::default(),
             tables: TableViews::default(),
             table_counter: 0,
             table_picker: None,
@@ -1146,9 +1158,9 @@ impl Composer {
         }
         let selected = &self.draft.text()[selection.clone()];
         let lines = if selected.contains(OBJECT_MARK) {
-            self.draft.slice_without_objects(selection)
+            self.draft.slice_without_objects(selection.clone())
         } else {
-            self.draft.slice(selection)
+            self.draft.slice(selection.clone())
         };
         let text = if selected.contains([TABLE_MARK, CUSTOM_EMOJI_MARK]) {
             Draft::from_lines(&lines).plain_text()
@@ -1158,13 +1170,23 @@ impl Composer {
         if text.is_empty() {
             return true;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(text, lines));
+        let mentions = self.copied_mentions(selection, cx);
+        cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
+            text,
+            Copied { lines, mentions },
+        ));
         true
     }
 
-    fn copied_lines(item: &ClipboardItem, text: &str) -> Option<Vec<DraftLine>> {
+    fn copied(item: &ClipboardItem, text: &str) -> Option<Copied> {
         item.entries().iter().find_map(|entry| match entry {
-            ClipboardEntry::String(string) if string.text() == text => string.metadata_json(),
+            ClipboardEntry::String(string) if string.text() == text => {
+                string.metadata_json().or_else(|| {
+                    let lines = string.metadata_json()?;
+                    let mentions = Vec::new();
+                    Some(Copied { lines, mentions })
+                })
+            }
             _ => None,
         })
     }
@@ -1263,6 +1285,11 @@ impl Composer {
             None => return,
         }
         cx.notify();
+    }
+
+    /// Whether a list of commands, people or emoji lies over the messages.
+    pub fn shows_list(&self) -> bool {
+        self.slash_popup.is_some() || self.emoji_popup.is_some() || self.popup.is_some()
     }
 
     fn popup_is_open(&self) -> bool {
@@ -1921,6 +1948,7 @@ impl Composer {
         self.editing = outgoing.edit.clone();
         self.edited_text = outgoing.edit.is_some().then(|| text.to_owned());
         self.link.restore(outgoing.link_preview.clone());
+        self.check_link_access(cx);
         self.importance = outgoing.importance;
         if outgoing.edit.is_none() {
             self.share_in_main = outgoing.share_in_main;
@@ -1950,7 +1978,7 @@ impl Composer {
         // Replace leftover pictures; file chips stay so a running upload is not dropped.
         // Pending reads stay too: `add_pending` uses the same Reading state for files.
         self.tray.discard_images_except(&[]);
-        let draft = Draft::from_markdown(text);
+        let draft = emoji::draft_from_markdown(text, &self.app.read(cx).custom_emoji);
         self.mention_inputs.clear();
         let content =
             self.with_mention_tokens(InputContent::new(draft.text().to_owned()), &draft, mentions);

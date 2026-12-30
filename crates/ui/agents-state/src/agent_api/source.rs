@@ -506,7 +506,8 @@ impl TeamsSource for AppSource {
 
     fn gifs(&self, query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
         Box::pin(async move {
-            let found = self.engine()?.search_gifs(&query).await;
+            let language = app_base::ui_locale::active_language();
+            let found = self.engine()?.search_gifs(&query, &language).await;
             let found = found.map_err(|error| SourceError::Failed(error.to_string()))?;
             Ok(found
                 .into_iter()
@@ -812,10 +813,11 @@ impl TeamsSource for AppSource {
         Box::pin(async move {
             let engine = self.engine()?;
             let report = chatsvc::Recap::new(engine.remote().session())
-                .attendance(meeting_chat_id)
+                .attendance(meeting_chat_id, None)
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
-            let chatsvc::Attendance::Report(people) = report else {
+            let chatsvc::Attendance::Report(chatsvc::AttendanceReport { people, .. }) = report
+            else {
                 return Ok(None);
             };
             Ok(Some(

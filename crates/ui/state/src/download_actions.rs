@@ -43,7 +43,7 @@ async fn bulk_download_permit(bulk: bool) -> Option<tokio::sync::OwnedSemaphoreP
 }
 
 // A folder archive can combine many files; one at a time across orgs. Acquire
-// before manifest preparation/picker and release on cancellation or completion.
+// before manifest preparation/picker; release only once the owning task settles.
 static FOLDER_ARCHIVE_PERMIT: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
 
 pub fn try_folder_archive_permit() -> Option<tokio::sync::OwnedSemaphorePermit> {
@@ -140,6 +140,7 @@ fn same_library_identity(left: &DownloadSource, right: &DownloadSource) -> bool 
 
 enum DownloadEvent {
     Progress(u8),
+    Stopping,
     Finished(Result<PathBuf, String>),
 }
 
@@ -280,7 +281,7 @@ impl AppState {
             let _permit = permit;
             let mut last = 0;
             let outcome = prepared
-                .save(
+                .save_with_stopping(
                     demo,
                     engine.as_ref(),
                     target,
@@ -298,6 +299,9 @@ impl AppState {
                             let _ = sender.send(DownloadEvent::Progress(percent));
                         }
                     },
+                    || {
+                        let _ = sender.send(DownloadEvent::Stopping);
+                    },
                 )
                 .await
                 .map_err(|error| folder_archive_error_message(&error));
@@ -311,6 +315,7 @@ impl AppState {
                         DownloadEvent::Progress(percent) => {
                             state.set_download_progress(&key, percent, cx)
                         }
+                        DownloadEvent::Stopping => state.notify_downloads(cx),
                         DownloadEvent::Finished(outcome) => {
                             state.finish_download(&key, outcome, cx)
                         }
@@ -332,6 +337,17 @@ impl AppState {
         self.folder_archive_cancellations
             .get(key)
             .is_some_and(|flag| !flag.0.load(Ordering::Acquire))
+            && matches!(
+                self.downloads.state(key),
+                Some(downloads::DownloadState::Saving(_))
+            )
+    }
+
+    /// The archive is still active, but cancellation or another stop has been requested.
+    pub fn folder_archive_stopping(&self, key: &DownloadKey) -> bool {
+        self.folder_archive_cancellations
+            .get(key)
+            .is_some_and(|flag| flag.0.load(Ordering::Acquire))
             && matches!(
                 self.downloads.state(key),
                 Some(downloads::DownloadState::Saving(_))
@@ -519,6 +535,8 @@ impl AppState {
                     DownloadEvent::Progress(percent) => {
                         state.set_download_progress(&key, percent, cx)
                     }
+                    // Only folder archive workers emit settlement notifications.
+                    DownloadEvent::Stopping => {}
                     DownloadEvent::Finished(outcome) => state.finish_download(&key, outcome, cx),
                 });
                 if updated.is_err() {
@@ -671,19 +689,23 @@ impl AppState {
 
     fn persist_downloads(&self) {
         if !self.downloads_history_loaded {
-            log::warn!("{DOWNLOADS_META_KEY} was not loaded; keeping the existing snapshot");
+            self.diagnostics.record_debug(format!(
+                "{DOWNLOADS_META_KEY} was not loaded; keeping the existing snapshot"
+            ));
             return;
         }
         let saved = self.downloads.saved_entries();
         let json = match serde_json::to_string(&saved) {
             Ok(json) => json,
             Err(error) => {
-                log::warn!("serializing {DOWNLOADS_META_KEY} failed: {error}");
+                self.diagnostics
+                    .record_debug(format!("serializing {DOWNLOADS_META_KEY} failed: {error}"));
                 return;
             }
         };
         if let Err(error) = self.store.set_meta(DOWNLOADS_META_KEY, &json) {
-            log::warn!("saving {DOWNLOADS_META_KEY} failed: {error}");
+            self.diagnostics
+                .record_debug(format!("saving {DOWNLOADS_META_KEY} failed: {error}"));
         }
     }
 

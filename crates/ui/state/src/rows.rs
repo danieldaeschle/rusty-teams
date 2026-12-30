@@ -8,12 +8,13 @@ use gpui_kit::Image;
 use store::{MessageImportance, MessageRecord};
 use teams_core::roster_event::{RosterEvent, roster_event};
 use teams_core::{
-    AdaptiveCard, AnnouncementBanner, CallEvent, CallPhase, Draft, FileCard, ForwardHeader,
-    ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, ReactionInfo, Span, VoiceNote,
-    adaptive_cards_from_attachments, attachments, call_event, card_texts, files,
-    files_from_attachments, forwarded_texts, forwards, images, is_forwarded, jumbo_emoji,
-    link_preview_with_attachments, linked_message_spans_with, meeting_link_in_html, message_spans,
-    quotes, reactions, readable_text, rename_quoted_senders, translated_spans, voice_notes,
+    AdaptiveCard, AnnouncementBanner, BotNotes, CallEvent, CallPhase, Draft, FileCard,
+    ForwardHeader, ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, PolicyMark,
+    ReactionInfo, Span, VoiceNote, adaptive_cards_from_attachments, attachments, call_event,
+    card_texts, files, files_from_attachments, forwarded_texts, forwards, images, is_forwarded,
+    jumbo_emoji, link_preview_with_attachments, linked_message_spans_with, meeting_link_in_html,
+    message_spans, quotes, reactions, readable_text, rename_quoted_senders, translated_spans,
+    voice_notes,
 };
 
 pub use crate::call_rows::{
@@ -28,7 +29,7 @@ use crate::notify::incoming::mentions_me;
 use crate::reaction_model::{Reactor, UNKNOWN_REACTOR};
 use crate::render::blocks::{Inline, strip_image_placeholders};
 use crate::render::{Block, layout_blocks, layout_message_blocks, mark_mentions_of_me};
-use crate::sidebar_model::ChannelKind;
+use crate::sidebar_model::{AvatarSpec, ChannelKind};
 use crate::translation::{TranslationContext, TranslationLine};
 
 const POST_VISIBLE_REPLIES: usize = 3;
@@ -226,6 +227,8 @@ pub struct MessageRow {
     pub jumbo: Option<Vec<JumboEmoji>>,
     pub edited: bool,
     pub deleted: bool,
+    /// Deleted by the retention policy of the organization.
+    pub expired: bool,
     pub reactions: Vec<ReactionChip>,
     pub images: Vec<ImageRef>,
     pub local_images: Vec<LocalImage>,
@@ -249,6 +252,9 @@ pub struct MessageRow {
     pub receipt: Receipt,
     pub receipt_label: Option<String>,
     pub forwarded: bool,
+    /// What Teams shows beside the message of a bot.
+    pub bot_notes: Option<BotNotes>,
+    pub policy_mark: Option<PolicyMark>,
     pub translation: Option<TranslationLine>,
     pub call: Option<CallCard>,
 }
@@ -272,6 +278,8 @@ pub struct StartInfo {
     pub title: String,
     pub user_id: Option<String>,
     pub avatar_name: String,
+    /// What the chat list shows for a chat with several people.
+    pub group_avatar: Option<AvatarSpec>,
     pub notes: bool,
 }
 
@@ -802,6 +810,33 @@ pub fn message_text(record: &MessageRecord) -> String {
         .join("\n")
 }
 
+impl MessageRow {
+    /// A rule of the organization blocked what somebody else wrote here.
+    pub fn hides_content(&self) -> bool {
+        !self.own && self.policy_mark.is_some_and(|mark| mark.blocked)
+    }
+}
+
+/// A message for the clipboard: plain text with the addresses of its links, and HTML.
+pub fn message_copy(record: &MessageRecord) -> (String, String) {
+    let own_spans: Vec<Span> = message_spans(record)
+        .into_iter()
+        .filter(|span| !matches!(span, Span::Quote { .. }))
+        .collect();
+    let forwarded = forwarded_texts(record);
+    let mut html = message_draft(record).to_html();
+    for text in &forwarded {
+        html.push_str(&teams_core::plain_text_to_html(text));
+    }
+    let text = strip_image_placeholders(layout_blocks(&own_spans))
+        .into_iter()
+        .filter_map(|block| block.copied_text())
+        .chain(forwarded)
+        .collect::<Vec<_>>()
+        .join("\n");
+    (text, html)
+}
+
 /// The message as the composer edits it, formatting kept.
 pub fn message_draft(record: &MessageRecord) -> Draft {
     let own_spans: Vec<Span> = message_spans(record)
@@ -871,6 +906,7 @@ pub struct RowContext {
     pub translation: TranslationContext,
     pub skin_tone: u8,
     pub meeting: MeetingInfo,
+    pub retention_until: Option<i64>,
 }
 
 fn visible_reactions(record: &MessageRecord, context: &RowContext) -> Vec<ReactionInfo> {
@@ -1005,6 +1041,7 @@ fn event_row(
         jumbo: None,
         edited: false,
         deleted: false,
+        expired: false,
         reactions: Vec::new(),
         images: Vec::new(),
         local_images: Vec::new(),
@@ -1026,6 +1063,8 @@ fn event_row(
         receipt_label: None,
         own: author.own,
         forwarded: false,
+        bot_notes: None,
+        policy_mark: None,
         translation: None,
         call: Some(card),
         time,
@@ -1133,6 +1172,7 @@ fn message_row_with(
     if let Some(event) = roster_event(record) {
         return roster_row(record, &event, context);
     }
+    let record = &*teams_core::without_blocked_content(record, context.my_user_id.as_deref());
     let local = context.offset.at(record.created_at);
     let images = images(record);
     let own = context.my_user_id.is_some() && record.sender_id == context.my_user_id;
@@ -1184,6 +1224,10 @@ fn message_row_with(
             .flatten(),
         edited: record.edited_at.is_some() && !record.deleted,
         deleted: record.deleted,
+        expired: record.deleted
+            && context
+                .retention_until
+                .is_some_and(|until| record.created_at.timestamp_millis() <= until),
         reactions: reaction_chips(&visible_reactions(record, context), context),
         images,
         local_images: Vec::new(),
@@ -1214,6 +1258,9 @@ fn message_row_with(
         receipt_label: None,
         own,
         forwarded,
+        bot_notes: BotNotes::from_attachments(&parsed_attachments).filter(|_| !record.deleted),
+        policy_mark: PolicyMark::from_attachments(&parsed_attachments)
+            .filter(|mark| !record.deleted && mark.is_shown(own)),
         translation: translation.line,
         call: None,
     }
@@ -1616,7 +1663,9 @@ pub fn thread_channel_rows(
             &timeline,
         );
         if let Some(root_id) = &record.reply_to_id {
-            post.replied_in = Some(replied_in(root_id, records, context));
+            let replied = replied_in(root_id, records, context);
+            post.root.replied_in = Some(Box::new(replied.clone()));
+            post.replied_in = Some(replied);
         }
         // After every post written before it; the "load older" row at the top has no time.
         let position = rows
@@ -2213,6 +2262,7 @@ mod tests {
             translation: TranslationContext::default(),
             skin_tone: 0,
             meeting: MeetingInfo::default(),
+            retention_until: None,
         }
     }
 
@@ -2597,6 +2647,8 @@ mod tests {
         let said = |key: &str| copy_of(&rows, key).replied_in.clone().unwrap();
         assert_eq!(said("x1").root_id, "r1");
         assert_eq!(said("x1").preview, "Postmortem");
+        let read_out = copy_of(&rows, "x1").root.replied_in.as_deref();
+        assert_eq!(read_out, Some(&said("x1")));
         let preview = said("x2").preview;
         assert!(preview.starts_with("word word"), "{preview}");
         assert!(
@@ -2635,6 +2687,42 @@ mod tests {
         assert_eq!(post_keys(&rows), ["r1", "x1"]);
         let none = thread_channel_rows(&records, &shared(&[]), &context(), false);
         assert_eq!(post_keys(&none), ["r1"]);
+    }
+
+    #[test]
+    fn a_blocked_message_shows_its_content_only_to_its_sender() {
+        let marked = |blocked: bool| {
+            let mark = teams_core::PolicyMark {
+                rule: teams_core::PolicyRule::Organization,
+                blocked,
+                reported: false,
+            };
+            let mut message = record("m1", None, 9, 1);
+            message.sender_id = Some("someone".into());
+            message.body_html = "<p>card number</p>".into();
+            message.subject = Some("Secret".into());
+            message.attachments_json = serde_json::json!([
+                {"content_type": "reference", "name": "list.xlsx", "url": "https://example.com/list.xlsx"},
+                {"content_type": teams_core::POLICY_MARK_TYPE, "content": serde_json::to_string(&mark).unwrap()},
+            ])
+            .to_string();
+            message
+        };
+        let reader = |me: &str| RowContext {
+            my_user_id: Some(me.into()),
+            ..context()
+        };
+        let received = message_row(&marked(true), &reader("me"));
+        assert!(received.policy_mark.is_some_and(|mark| mark.blocked));
+        assert!(received.blocks.is_empty(), "{:?}", received.blocks);
+        assert!(received.files.is_empty() && received.subject.is_none());
+
+        let sent = message_row(&marked(true), &reader("someone"));
+        assert!(sent.policy_mark.is_some() && sent.files.len() == 1);
+        assert!(!sent.blocks.is_empty());
+
+        let flagged = message_row(&marked(false), &reader("me"));
+        assert!(flagged.policy_mark.is_none() && !flagged.blocks.is_empty());
     }
 
     #[test]
@@ -2923,6 +3011,22 @@ mod tests {
             keys(&thread_rows(&records, "a", &context())),
             ["a", "x1", "x2"]
         );
+    }
+
+    #[test]
+    fn only_a_deleted_post_from_before_the_policy_says_so() {
+        let deleted = |id: &str, hour| MessageRecord {
+            deleted: true,
+            ..record(id, None, 8, hour)
+        };
+        let policy = RowContext {
+            retention_until: Some(record("p", None, 8, 7).created_at.timestamp_millis()),
+            ..context()
+        };
+        assert!(message_row(&deleted("old", 6), &policy).expired);
+        assert!(!message_row(&deleted("new", 8), &policy).expired);
+        assert!(!message_row(&record("kept", None, 8, 6), &policy).expired);
+        assert!(!message_row(&deleted("old", 6), &context()).expired);
     }
 
     #[test]

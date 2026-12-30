@@ -70,6 +70,23 @@ pub struct ForwardItem {
     pub text: String,
 }
 
+/// The recording of a meeting, sent as a link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedRecap {
+    pub url: String,
+    pub title: String,
+    pub date_line: String,
+    /// Only the owner of the recording can let more people see it.
+    pub can_grant: bool,
+}
+
+/// What the dialog with the "To" field sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForwardRequest {
+    Messages(ForwardSource),
+    Recap(SharedRecap),
+}
+
 impl ForwardSource {
     pub fn message_ids(&self) -> Vec<String> {
         self.messages
@@ -399,9 +416,11 @@ impl AppState {
             self.raise_notice(app_base::ui_locale::tr("state.read_only.forward"), None, cx);
             return;
         }
+        let me = self.directory.me.as_ref().map(|me| me.user_id.as_str());
         let mut records: Vec<MessageRecord> = message_ids
             .iter()
             .filter_map(|message_id| self.message_record(conversation_id, message_id))
+            .filter(|record| !teams_core::hides_content(record, me))
             .collect();
         if records.is_empty() {
             return;
@@ -413,7 +432,7 @@ impl AppState {
             return;
         }
         let now = Local::now();
-        self.forward_request = Some(ForwardSource {
+        self.forward_request = Some(ForwardRequest::Messages(ForwardSource {
             conversation_id: records[0].conversation_id.clone(),
             messages: records
                 .iter()
@@ -427,7 +446,13 @@ impl AppState {
                     text: message_text(record),
                 })
                 .collect(),
-        });
+        }));
+        cx.emit(AppEvent::Forward);
+        cx.notify();
+    }
+
+    pub fn request_recap_share(&mut self, recap: SharedRecap, cx: &mut Context<Self>) {
+        self.forward_request = Some(ForwardRequest::Recap(recap));
         cx.emit(AppEvent::Forward);
         cx.notify();
     }
@@ -467,13 +492,13 @@ impl AppState {
         take_for_window(&mut self.media_viewer_request, window)
     }
 
-    pub fn take_forward_request(&mut self) -> Option<ForwardSource> {
+    pub fn take_forward_request(&mut self) -> Option<ForwardRequest> {
         self.forward_request.take()
     }
 
     pub fn forward_locally(
         &mut self,
-        source: &ForwardSource,
+        request: &ForwardRequest,
         target: &Selection,
         comment: &str,
         cx: &mut Context<Self>,
@@ -484,8 +509,15 @@ impl AppState {
         let Some(chat) = self.sidebar.chats.iter().find(|chat| &chat.id == chat_id) else {
             return;
         };
-        let (chat, record) =
-            crate::demo::forwarded_message(chat, source, comment, chrono::Utc::now());
+        let now = chrono::Utc::now();
+        let (chat, record) = match request {
+            ForwardRequest::Messages(source) => {
+                crate::demo::forwarded_message(chat, source, comment, now)
+            }
+            ForwardRequest::Recap(recap) => {
+                crate::demo::shared_recap_message(chat, recap, comment, now)
+            }
+        };
         let _ = self.store.upsert_chats(&[chat]);
         let _ = self.store.upsert_messages(&[record]);
         self.reload_sidebar(cx);

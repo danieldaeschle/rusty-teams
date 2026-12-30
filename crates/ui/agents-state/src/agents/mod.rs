@@ -7,6 +7,7 @@ pub mod kills;
 pub mod lanes;
 pub mod mcp_bridge;
 pub mod message_context;
+pub mod provider_keys;
 pub mod runs;
 pub mod session_options;
 pub mod settings_problems;

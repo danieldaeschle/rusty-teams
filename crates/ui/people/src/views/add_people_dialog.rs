@@ -285,6 +285,7 @@ fn open_with(
             .title(tr("add_people.title"))
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
     window.defer(cx, move |window, cx| {

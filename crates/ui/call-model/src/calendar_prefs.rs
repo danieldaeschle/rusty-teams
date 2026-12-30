@@ -26,15 +26,17 @@ pub enum DefaultView {
     WorkWeek,
     Week,
     Month,
+    Agenda,
 }
 
 impl DefaultView {
-    pub const ALL: [DefaultView; 5] = [
+    pub const ALL: [DefaultView; 6] = [
         DefaultView::LastUsed,
         DefaultView::Day,
         DefaultView::WorkWeek,
         DefaultView::Week,
         DefaultView::Month,
+        DefaultView::Agenda,
     ];
 
     pub fn span(self) -> Option<CalendarSpan> {
@@ -44,6 +46,7 @@ impl DefaultView {
             DefaultView::WorkWeek => Some(CalendarSpan::WorkWeek),
             DefaultView::Week => Some(CalendarSpan::Week),
             DefaultView::Month => Some(CalendarSpan::Month),
+            DefaultView::Agenda => Some(CalendarSpan::Agenda),
         }
     }
 }

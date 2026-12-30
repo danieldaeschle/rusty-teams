@@ -76,9 +76,10 @@ impl AppState {
         let store = self.store.clone();
         let lock = self.draft_sync.clone();
         let write = !self.mode.read_only;
+        let log = self.diagnostics.clone();
         let receiver = runtime::spawn(async move {
             let _one_at_a_time = lock.lock().await;
-            sync_drafts(&*engine, &store, write).await
+            sync_drafts(&*engine, &store, write, &log).await
         });
         cx.spawn(async move |this, cx| {
             let synced = receiver.await;

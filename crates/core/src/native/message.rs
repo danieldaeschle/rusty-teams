@@ -4,14 +4,24 @@ use chrono::{DateTime, Utc};
 use graph::Message;
 use serde_json::{Value, json};
 
+use std::sync::LazyLock;
+
+use regex::{Captures, Regex};
+
 use super::markup::{QuotedMessage, graph_body};
+use crate::bot_notes::BotNotes;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
+use crate::policy_mark::PolicyMark;
 use crate::teams_quote::SHARED_CONTACT;
 use chatsvc::graph_events::{event_detail, is_event, user_id};
 
 const BOT_PREFIX: &str = "28:";
 const FORWARD_CONTEXT: &str = "originalMessageContext";
 const ANNOTATION_KEYS: [&str; 3] = ["follow", "star", "acks"];
+/// Teams marks the number of a source in the answer of a bot with this element.
+static CITATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<cite\b[^>]*itemtype="[^"]*/Citation"[^>]*>\s*(\[\d+\])\s*</cite>"#).unwrap()
+});
 const SWIFT_MARKER: &str = "<Swift b64=\"";
 
 /// A chat service message as Graph would serve it, so the record mapping stays the same for both sources.
@@ -88,11 +98,24 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
             .zip(&body.forwards)
             .map(|(context, inner)| context.attachment(inner)),
     );
+    let notes = BotNotes::of_native(native);
+    attachments.extend(notes.as_ref().map(BotNotes::attachment));
+    attachments.extend(PolicyMark::of_native(native).map(|mark| mark.attachment()));
     let mut html = if message_type == "RichText/Media_Card" {
         String::new()
     } else {
         body.html
     };
+    if let Some(notes) = &notes {
+        html = CITATION
+            .replace_all(&html, |cite: &Captures<'_>| {
+                match notes.citation_link(conversation_id, &id, &cite[1]) {
+                    Some(link) => format!("<a href=\"{link}\">{}</a>", &cite[1]),
+                    None => cite[1].to_owned(),
+                }
+            })
+            .into_owned();
+    }
     for marker in &attachments {
         let Some(attachment_id) = marker["id"].as_str() else {
             continue;

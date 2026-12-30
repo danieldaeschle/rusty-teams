@@ -48,7 +48,86 @@ pub fn render_blocks(blocks: &[Block], id: &str, own: bool, cx: &App) -> AnyElem
 /// For a small area that scrolls the blocks itself and must not hide any of them: code wraps and
 /// takes its full height, and a wide table marks that it goes on.
 pub fn render_blocks_in_full(blocks: &[Block], id: &str, cx: &App) -> AnyElement {
-    render_block_list(blocks, id, false, 0, 6., None, true, cx, &|_, _| None)
+    render_block_list(
+        blocks,
+        id,
+        false,
+        ListDepth::default(),
+        6.,
+        None,
+        true,
+        cx,
+        &|_, _| None,
+    )
+}
+
+/// How many lists a block is inside of.
+#[derive(Clone, Copy, Default)]
+struct ListDepth {
+    lists: usize,
+    ordered: usize,
+}
+
+impl ListDepth {
+    fn inside(self, ordered: bool) -> Self {
+        ListDepth {
+            lists: self.lists + 1,
+            ordered: self.ordered + usize::from(ordered),
+        }
+    }
+}
+
+/// Teams' message styles: `ol ol` counts in letters, `ol ol ol` in roman numerals.
+fn item_number(number: u32, ordered_depth: usize) -> String {
+    match ordered_depth {
+        0 => number.to_string(),
+        1 => lower_latin(number),
+        _ => lower_roman(number),
+    }
+}
+
+fn lower_latin(number: u32) -> String {
+    let mut letters = Vec::new();
+    let mut rest = number;
+    while rest > 0 {
+        rest -= 1;
+        letters.push(char::from(b'a' + (rest % 26) as u8));
+        rest /= 26;
+    }
+    if letters.is_empty() {
+        return number.to_string();
+    }
+    letters.iter().rev().collect()
+}
+
+fn lower_roman(number: u32) -> String {
+    const NUMERALS: [(u32, &str); 13] = [
+        (1000, "m"),
+        (900, "cm"),
+        (500, "d"),
+        (400, "cd"),
+        (100, "c"),
+        (90, "xc"),
+        (50, "l"),
+        (40, "xl"),
+        (10, "x"),
+        (9, "ix"),
+        (5, "v"),
+        (4, "iv"),
+        (1, "i"),
+    ];
+    if !(1..4000).contains(&number) {
+        return number.to_string();
+    }
+    let mut rest = number;
+    let mut text = String::new();
+    for (value, numeral) in NUMERALS {
+        while rest >= value {
+            text.push_str(numeral);
+            rest -= value;
+        }
+    }
+    text
 }
 
 type ImageView<'a> = dyn Fn(&str, &str) -> Option<AnyElement> + 'a;
@@ -62,7 +141,17 @@ pub fn render_blocks_with_images(
     cx: &App,
     image: &ImageView<'_>,
 ) -> AnyElement {
-    render_block_list(blocks, id, own, 0, 6., trailing_room, false, cx, image)
+    render_block_list(
+        blocks,
+        id,
+        own,
+        ListDepth::default(),
+        6.,
+        trailing_room,
+        false,
+        cx,
+        image,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -70,7 +159,7 @@ fn render_block_list(
     blocks: &[Block],
     id: &str,
     own: bool,
-    depth: usize,
+    depth: ListDepth,
     gap: f32,
     trailing_room: Option<usize>,
     in_full: bool,
@@ -102,7 +191,7 @@ fn render_block(
     block: &Block,
     id: String,
     own: bool,
-    depth: usize,
+    depth: ListDepth,
     trailing_room: Option<usize>,
     in_full: bool,
     cx: &App,
@@ -184,7 +273,7 @@ fn render_block(
                 item,
                 &format!("{id}-{index}"),
                 own,
-                depth + 1,
+                depth.inside(*ordered),
                 LIST_GAP,
                 trailing_room.filter(|_| index + 1 == items.len()),
                 in_full,
@@ -700,11 +789,12 @@ fn render_list(
     start: u32,
     items: &[Vec<Block>],
     own: bool,
-    depth: usize,
+    depth: ListDepth,
     render_item: impl Fn(usize, &[Block]) -> AnyElement,
 ) -> AnyElement {
     let last_number = start as usize + items.len().saturating_sub(1);
-    let marker_width = if ordered && last_number >= 10 {
+    let marker_width = if ordered && (last_number >= 10 || (depth.ordered > 1 && last_number >= 3))
+    {
         WIDE_MARKER_WIDTH
     } else {
         MARKER_WIDTH
@@ -718,10 +808,13 @@ fn render_list(
         .w_full()
         .gap(px(LIST_GAP))
         .children(items.iter().enumerate().map(|(index, item)| {
-            let marker = if ordered {
-                format!("{}.", start as usize + index)
+            let own_checkbox = !ordered && item.first().is_some_and(Block::starts_with_checkbox);
+            let marker = if own_checkbox {
+                String::new()
+            } else if ordered {
+                format!("{}.", item_number(start + index as u32, depth.ordered))
             } else {
-                BULLETS[depth.min(BULLETS.len() - 1)].to_owned()
+                BULLETS[depth.lists.min(BULLETS.len() - 1)].to_owned()
             };
             let rtl = item.first().is_some_and(Block::starts_rtl);
             h_flex()
@@ -731,7 +824,7 @@ fn render_list(
                 .child(
                     div()
                         .flex_none()
-                        .w(px(marker_width))
+                        .w(px(if own_checkbox { 0. } else { marker_width }))
                         .when(rtl && !ordered, |marker| marker.text_right())
                         .when(rtl && ordered, |marker| marker.pl(px(4.)))
                         .when(!rtl && ordered, |marker| marker.pr(px(4.)).text_right())
@@ -1200,6 +1293,9 @@ fn is_word_char(c: char) -> bool {
         || matches!(c, '\u{00C0}'..='\u{00FF}')
         || matches!(c, '\u{0100}'..='\u{017F}')
         || matches!(c, '\u{0180}'..='\u{024F}')
+        || matches!(c, '\u{0370}'..='\u{03FF}')
+        || matches!(c, '\u{1F00}'..='\u{1FFF}')
+        || matches!(c, '\u{00B7}')
         || matches!(c, '\u{0400}'..='\u{04FF}')
         || matches!(c, '\u{1E00}'..='\u{1EFF}')
         || matches!(c, '\u{0300}'..='\u{036F}')
@@ -1367,6 +1463,17 @@ pub fn emoji_text(text: impl Into<SharedString>) -> StyledText {
     }
     styled
         .with_highlights(splits)
+        .with_font_family_overrides(families)
+}
+
+/// [`emoji_text`] with marks of its own, such as the words found in a search result.
+pub fn emoji_text_with(
+    text: String,
+    highlights: Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>,
+) -> StyledText {
+    let (highlights, families) = code_emoji_fonts(&text, highlights);
+    StyledText::new(text)
+        .with_highlights(highlights)
         .with_font_family_overrides(families)
 }
 
@@ -1901,7 +2008,7 @@ mod tests {
         line_and_word_width, readable, shrink_factors, split_highlights,
     };
     use crate::render::TableCell;
-    use crate::render::blocks::{EMOJI_PLACEHOLDER, Inline, Segment, StyleFlags};
+    use crate::render::blocks::{EMOJI_PLACEHOLDER, Inline, InlineEmoji, Segment, StyleFlags};
 
     #[test]
     fn my_name_is_red_also_inside_a_link() {
@@ -2024,7 +2131,10 @@ mod tests {
                 ..StyleFlags::default()
             },
             link: None,
-            emoji: Some("https://example.invalid/e.png".into()),
+            emoji: Some(InlineEmoji {
+                url: "https://example.invalid/e.png".into(),
+                words: "🙂".into(),
+            }),
         });
         let glyphs = emoji_glyphs(&inline);
         let overrides = inline_font_overrides(&inline, &glyphs, "Mono".into(), "Emoji".into());
@@ -2059,7 +2169,10 @@ mod tests {
             range: start..inline.text.len(),
             style: StyleFlags::default(),
             link: None,
-            emoji: Some("https://example.invalid/e.png".into()),
+            emoji: Some(InlineEmoji {
+                url: "https://example.invalid/e.png".into(),
+                words: "🙂".into(),
+            }),
         });
         // The skin tone joins the picture's emoji to one grapheme that is longer than the picture.
         inline.text.push('\u{1F3FD}');
@@ -2158,6 +2271,7 @@ mod tests {
         assert_eq!(line_and_word_width(&tens("ab cdef?")).1, 51.);
         assert_eq!(line_and_word_width(&tens("好world")).1, 61.);
         assert_eq!(line_and_word_width(&tens("ab (cd)")).1, 41.);
+        assert_eq!(line_and_word_width(&tens("Κοινή χρήση")).1, 61.);
         assert_eq!(line_and_word_width(&[]), (0., 0.));
     }
 

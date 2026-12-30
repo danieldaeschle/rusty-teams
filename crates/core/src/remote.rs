@@ -3,6 +3,7 @@ use std::sync::atomic::AtomicBool;
 
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
+use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTags};
 use chatsvc::sound_settings::{SoundSettings, SoundSettingsClient};
 use chatsvc::substrate_search::{
     QueryRequest, QueryResults, SearchIdentity, SearchSession, SubstrateSearch, Suggestions,
@@ -13,21 +14,22 @@ use chatsvc::{
     DesktopNotifications, PinnedApp, UserSettings, parse_app_consumption_horizon,
 };
 use chatsvc::{
-    BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ConversationRef,
-    ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability, ForwardResult,
-    Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
-    LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
-    MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins, PresenceLookup,
-    PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange, SavedMessage,
-    ScheduledDraft, ScheduledDrafts, StatusNote, ThreadActivity, ThreadMembers, TranslateRequest,
-    Translation, TranslationTrigger, Translator, WindowDirection, WorkLocationKind,
+    BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ChatRequests,
+    ConversationRef, ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability,
+    ForwardResult, Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language,
+    LanguageSettings, LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions,
+    MessageLanguage, MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins,
+    PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
+    SafeLinksClient, SafeLinksPolicy, SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote,
+    ThreadActivity, ThreadMembers, TranslateRequest, Translation, TranslationTrigger, Translator,
+    WindowDirection, WorkLocationKind,
 };
 use chrono::{DateTime, Utc};
 use graph::{
     Channel, Chat, CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FolderDownloadOperation,
-    Graph, IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
-    OutgoingMention, Photo, Presence, QuickSite, Recipient, ShareLinkScope, ShareLinkType,
-    SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
+    Graph, IncomingChannel, LibraryFolderManifest, LinkAccess, Member, Message, MessageExtras,
+    MessageTarget, OutgoingMention, Photo, Presence, QuickSite, Recipient, ShareLinkScope,
+    ShareLinkType, ShareRole, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
@@ -258,6 +260,22 @@ pub trait Remote {
         Err(Error::Unsupported("team tag cards"))
     }
 
+    async fn tag_policy(&self) -> Result<TagPolicy> {
+        Err(Error::Unsupported("managing tags"))
+    }
+
+    async fn tags_to_manage(&self, _thread: &str) -> Result<TeamTags> {
+        Err(Error::Unsupported("managing tags"))
+    }
+
+    async fn tag_members(&self, _thread: &str, _tag_id: &str) -> Result<Vec<TagMember>> {
+        Err(Error::Unsupported("managing tags"))
+    }
+
+    async fn change_tag(&self, _thread: &str, _change: &TagChange) -> Result<TagOutcome> {
+        Err(Error::Unsupported("managing tags"))
+    }
+
     async fn channel_description(&self, _team_id: &str, _channel_id: &str) -> Result<String> {
         Err(Error::Unsupported("channel description"))
     }
@@ -281,6 +299,14 @@ pub trait Remote {
 
     async fn channel_member_count(&self, _team_id: &str, _channel_id: &str) -> Result<usize> {
         Err(Error::Unsupported("a channel member count"))
+    }
+
+    async fn team_visibility(&self, _team_id: &str) -> Result<Option<String>> {
+        Err(Error::Unsupported("the visibility of a team"))
+    }
+
+    async fn people_profiles(&self, _user_ids: &[String]) -> Result<Vec<chatsvc::UserProfile>> {
+        Err(Error::Unsupported("profiles of people"))
     }
 
     async fn channel_members(
@@ -345,6 +371,37 @@ pub trait Remote {
         _cancelled: &AtomicBool,
     ) -> Result<bool> {
         Err(Error::Unsupported("deleting library files"))
+    }
+
+    fn can_attempt_access_overview(&self) -> bool {
+        false
+    }
+    fn access_overview_guard(&self) -> Option<session::SessionEpochGuard> {
+        None
+    }
+
+    async fn library_access_overview(
+        &self,
+        _parent: &DriveFolder,
+        _listed: &DriveEntry,
+        _expected_key: (u64, u64),
+        _cancelled: &AtomicBool,
+    ) -> std::result::Result<session::LibraryAccessOverview, session::AccessOverviewError> {
+        Err(session::AccessOverviewError::Unsupported)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn mutate_library_permission(
+        &self,
+        _parent: &DriveFolder,
+        _listed: &DriveEntry,
+        _expected_key: (u64, u64),
+        _proof: session::PermissionMutationProof,
+        _change: session::PermissionChange,
+        _confirm_self: bool,
+        _cancelled: &AtomicBool,
+    ) -> session::PermissionMutationResult {
+        session::PermissionMutationResult::Refused(session::PermissionMutationRefusal::Unsupported)
     }
 
     fn can_attempt_folder_download(&self) -> bool {
@@ -451,8 +508,26 @@ pub trait Remote {
         &self,
         _file: &UploadedFile,
         _recipients: &[Recipient],
+        _role: ShareRole,
     ) -> Result<Option<String>> {
         Err(Error::Unsupported("sharing a file"))
+    }
+
+    async fn link_access(
+        &self,
+        _url: &str,
+        _recipients: &[Recipient],
+    ) -> Result<Option<LinkAccess>> {
+        Ok(None)
+    }
+
+    async fn grant_link(
+        &self,
+        _url: &str,
+        _recipients: &[Recipient],
+        _role: ShareRole,
+    ) -> Result<()> {
+        Err(Error::Unsupported("sharing a link"))
     }
 
     async fn recent_files(&self, _top: usize) -> Result<Vec<CloudFile>> {
@@ -685,6 +760,14 @@ pub trait Remote {
         Err(Error::Unsupported("marking activity as read"))
     }
 
+    async fn mark_activity_unread(&self, _message_id: &str) -> Result<()> {
+        Err(Error::Unsupported("marking activity as unread"))
+    }
+
+    async fn remove_activity(&self, _message_id: &str) -> Result<()> {
+        Err(Error::Unsupported("removing activity"))
+    }
+
     async fn mark_all_activity_read(&self, _now_ms: i64) -> Result<()> {
         Err(Error::Unsupported("marking all activity as read"))
     }
@@ -818,6 +901,35 @@ pub trait Remote {
         Err(Error::Unsupported("recording policy"))
     }
 
+    async fn set_priority_contact(&self, _user_id: &str, _priority: bool) -> Result<()> {
+        Err(Error::Unsupported("priority contacts"))
+    }
+
+    async fn priority_contacts(&self) -> Result<Vec<String>> {
+        Err(Error::Unsupported("priority contacts"))
+    }
+
+    async fn accept_chat_person(&self, _user_id: &str) -> Result<()> {
+        Err(Error::Unsupported("accepting a chat"))
+    }
+
+    async fn accept_group_chat(&self, _chat_id: &str, _own_user_id: &str) -> Result<()> {
+        Err(Error::Unsupported("accepting a chat"))
+    }
+
+    async fn set_person_blocked(&self, _user_id: &str, _blocked: bool) -> Result<()> {
+        Err(Error::Unsupported("blocking a person"))
+    }
+
+    /// The MRIs of the blocked people.
+    async fn blocked_people(&self) -> Result<Vec<String>> {
+        Err(Error::Unsupported("blocked contacts"))
+    }
+
+    async fn safe_links_policy(&self) -> Result<SafeLinksPolicy> {
+        Err(Error::Unsupported("safe links policy"))
+    }
+
     async fn allow_priority_messages(&self) -> Result<bool> {
         Err(Error::Unsupported("messaging policy"))
     }
@@ -882,7 +994,7 @@ pub trait Remote {
         Err(Error::Unsupported("sound settings"))
     }
 
-    async fn search_gifs(&self, _query: &str) -> Result<Vec<Gif>> {
+    async fn search_gifs(&self, _query: &str, _language: &str) -> Result<Vec<Gif>> {
         Err(Error::Unsupported("GIF search"))
     }
 
@@ -1505,6 +1617,24 @@ impl Remote for Graph {
         Ok(Pins::new(self.session()).tag_cards(thread).await?)
     }
 
+    async fn tag_policy(&self) -> Result<TagPolicy> {
+        Ok(Pins::new(self.session()).tag_policy().await?)
+    }
+
+    async fn tags_to_manage(&self, thread: &str) -> Result<TeamTags> {
+        Ok(Pins::new(self.session()).team_tags(thread).await?)
+    }
+
+    async fn tag_members(&self, thread: &str, tag_id: &str) -> Result<Vec<TagMember>> {
+        Ok(Pins::new(self.session())
+            .tag_members(thread, tag_id)
+            .await?)
+    }
+
+    async fn change_tag(&self, thread: &str, change: &TagChange) -> Result<TagOutcome> {
+        Ok(Pins::new(self.session()).change_tag(thread, change).await?)
+    }
+
     async fn channel_description(&self, team_id: &str, channel_id: &str) -> Result<String> {
         Ok(Graph::channel_description(self, team_id, channel_id).await?)
     }
@@ -1528,6 +1658,16 @@ impl Remote for Graph {
 
     async fn channel_member_count(&self, team_id: &str, channel_id: &str) -> Result<usize> {
         Ok(Graph::channel_member_count(self, team_id, channel_id).await?)
+    }
+
+    async fn team_visibility(&self, team_id: &str) -> Result<Option<String>> {
+        Ok(Graph::team_visibility(self, team_id).await?)
+    }
+
+    async fn people_profiles(&self, user_ids: &[String]) -> Result<Vec<chatsvc::UserProfile>> {
+        Ok(chatsvc::UserProfiles::new(self.session())
+            .fetch(user_ids)
+            .await?)
     }
 
     async fn channel_members(&self, team_id: &str, channel_id: &str) -> Result<Vec<graph::Member>> {
@@ -1584,6 +1724,55 @@ impl Remote for Graph {
         cancelled: &AtomicBool,
     ) -> Result<bool> {
         Ok(Graph::delete_library_file_guarded(self, parent, entry, cancelled).await?)
+    }
+
+    fn can_attempt_access_overview(&self) -> bool {
+        self.session().is_native() && !self.session().is_revoked()
+    }
+
+    fn access_overview_guard(&self) -> Option<session::SessionEpochGuard> {
+        self.session().epoch_guard(self.session().cache_key())
+    }
+
+    async fn library_access_overview(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        cancelled: &AtomicBool,
+    ) -> std::result::Result<session::LibraryAccessOverview, session::AccessOverviewError> {
+        if !self.can_attempt_access_overview() {
+            return Err(session::AccessOverviewError::Unsupported);
+        }
+        Graph::library_access_overview(self, parent, listed, expected_key, cancelled).await
+    }
+
+    async fn mutate_library_permission(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        proof: session::PermissionMutationProof,
+        change: session::PermissionChange,
+        confirm_self: bool,
+        cancelled: &AtomicBool,
+    ) -> session::PermissionMutationResult {
+        if !self.can_attempt_access_overview() {
+            return session::PermissionMutationResult::Refused(
+                session::PermissionMutationRefusal::Unsupported,
+            );
+        }
+        Graph::mutate_library_permission(
+            self,
+            parent,
+            listed,
+            expected_key,
+            proof,
+            change,
+            confirm_self,
+            cancelled,
+        )
+        .await
     }
 
     fn can_attempt_folder_download(&self) -> bool {
@@ -1706,8 +1895,17 @@ impl Remote for Graph {
         &self,
         file: &UploadedFile,
         recipients: &[Recipient],
+        role: ShareRole,
     ) -> Result<Option<String>> {
-        Ok(Graph::share_item(self, file, recipients).await?)
+        Ok(Graph::share_item(self, file, recipients, role).await?)
+    }
+
+    async fn link_access(&self, url: &str, recipients: &[Recipient]) -> Result<Option<LinkAccess>> {
+        Ok(Graph::link_access(self, url, recipients).await?)
+    }
+
+    async fn grant_link(&self, url: &str, recipients: &[Recipient], role: ShareRole) -> Result<()> {
+        Ok(Graph::grant_link(self, url, recipients, role).await?)
     }
 
     async fn recent_files(&self, top: usize) -> Result<Vec<CloudFile>> {
@@ -1812,6 +2010,7 @@ impl Remote for Graph {
                 user_id: presence.user_id,
                 availability: presence.availability,
                 activity: presence.activity,
+                out_of_office: presence.out_of_office,
             })
             .collect())
     }
@@ -2017,6 +2216,16 @@ impl Remote for Graph {
             .await?)
     }
 
+    async fn mark_activity_unread(&self, message_id: &str) -> Result<()> {
+        Ok(ActivityFeed::new(self.session())
+            .mark_unread(message_id)
+            .await?)
+    }
+
+    async fn remove_activity(&self, message_id: &str) -> Result<()> {
+        Ok(ActivityFeed::new(self.session()).remove(message_id).await?)
+    }
+
     async fn mark_all_activity_read(&self, now_ms: i64) -> Result<()> {
         Ok(ActivityFeed::new(self.session())
             .mark_all_read(now_ms)
@@ -2171,6 +2380,48 @@ impl Remote for Graph {
             .await?)
     }
 
+    async fn priority_contacts(&self) -> Result<Vec<String>> {
+        Ok(chatsvc::list_priority_contacts(self.session()).await?)
+    }
+
+    async fn accept_chat_person(&self, user_id: &str) -> Result<()> {
+        Ok(ChatRequests::new(self.session())
+            .accept_person(user_id)
+            .await?)
+    }
+
+    async fn accept_group_chat(&self, chat_id: &str, own_user_id: &str) -> Result<()> {
+        Ok(ChatRequests::new(self.session())
+            .accept_group(chat_id, own_user_id)
+            .await?)
+    }
+
+    async fn set_person_blocked(&self, user_id: &str, blocked: bool) -> Result<()> {
+        let requests = ChatRequests::new(self.session());
+        if blocked {
+            Ok(requests.block(user_id).await?)
+        } else {
+            Ok(requests.unblock(user_id).await?)
+        }
+    }
+
+    async fn set_priority_contact(&self, user_id: &str, priority: bool) -> Result<()> {
+        Ok(ChatRequests::new(self.session())
+            .set_priority_contact(user_id, priority)
+            .await?)
+    }
+
+    async fn blocked_people(&self) -> Result<Vec<String>> {
+        Ok(ChatRequests::new(self.session()).blocked().await?)
+    }
+
+    async fn safe_links_policy(&self) -> Result<SafeLinksPolicy> {
+        Ok(SafeLinksClient::new(self.session())
+            .await
+            .read_policy()
+            .await?)
+    }
+
     async fn allow_priority_messages(&self) -> Result<bool> {
         Ok(LanguageSettingsClient::new(self.session())
             .read_allow_priority_messages()
@@ -2258,8 +2509,8 @@ impl Remote for Graph {
             .await?)
     }
 
-    async fn search_gifs(&self, query: &str) -> Result<Vec<Gif>> {
-        Ok(Gifs::new(self.session()).search(query).await?)
+    async fn search_gifs(&self, query: &str, language: &str) -> Result<Vec<Gif>> {
+        Ok(Gifs::new(self.session()).search(query, language).await?)
     }
 
     async fn my_tenant_id(&self) -> Result<String> {
@@ -2493,6 +2744,7 @@ mod tests {
         .unwrap();
         let graph = Graph::new(session);
         assert!(!Remote::can_attempt_folder_download(&graph));
+        assert!(!Remote::can_attempt_access_overview(&graph));
         let parent = DriveFolder {
             drive_id: "b!drive".into(),
             item_id: "parent".into(),
@@ -2505,6 +2757,17 @@ mod tests {
         assert!(matches!(
             Remote::prepare_folder_download(&graph, &parent, &entry, &AtomicBool::new(false)).await,
             Err(FolderDownloadApiError::Unsupported)
+        ));
+        assert!(matches!(
+            Remote::library_access_overview(
+                &graph,
+                &parent,
+                &entry,
+                (0, 0),
+                &AtomicBool::new(false)
+            )
+            .await,
+            Err(session::AccessOverviewError::Unsupported)
         ));
     }
 

@@ -39,6 +39,11 @@ const EMOJI_CELL: f32 =
     (CONTENT_WIDTH - EMOJI_GAP * (EMOJI_COLUMNS - 1) as f32) / EMOJI_COLUMNS as f32;
 const EMOJI_GAP: f32 = 2.;
 const EMOJI_SEARCH_LIMIT: usize = 240;
+const EMOJI_ROW: f32 = EMOJI_CELL + EMOJI_GAP;
+const SECTION_TAB: f32 = 28.;
+const RECENT_LABEL: &str = "fun_picker.recent";
+/// 🕘, the tab of the recent emoji.
+const RECENT_TAB: &str = "\u{1F558}";
 const GIF_COLUMNS: usize = 3;
 const GIF_GAP: f32 = 6.;
 const GIF_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -128,6 +133,8 @@ pub struct FunPicker {
     tone_menu: Option<(String, Point<Pixels>)>,
     emoji_rows: Vec<EmojiRow>,
     emoji_scroll: UniformListScrollHandle,
+    /// The section last clicked and where its list lands. A short last section never reaches the top.
+    clicked_section: Option<(usize, Pixels)>,
     gifs: GifState,
     gif_generation: u64,
     gif_task: Option<Task<()>>,
@@ -179,12 +186,30 @@ fn emoji_rows(query: &str, recent: &[String], custom: &[String]) -> Vec<EmojiRow
     }
     let mut rows = Vec::new();
     if !recent.is_empty() {
-        rows.push(EmojiRow::Header("fun_picker.recent"));
+        rows.push(EmojiRow::Header(RECENT_LABEL));
         rows.extend(chunked(recent.to_vec()));
     }
-    rows.push(EmojiRow::Header("fun_picker.all_emojis"));
-    rows.extend(chunked(emoji::glyphs().map(str::to_owned).collect()));
+    for category in emoji::categories() {
+        rows.push(EmojiRow::Header(category.label));
+        let glyphs = category.glyphs.into_iter().map(str::to_owned).collect();
+        rows.extend(chunked(glyphs));
+    }
     rows
+}
+
+/// The label, picture and first row of each section, for the bar above the list.
+fn sections(rows: &[EmojiRow]) -> Vec<(&'static str, String, usize)> {
+    rows.iter()
+        .zip(rows.iter().skip(1))
+        .enumerate()
+        .filter_map(|(row, pair)| match pair {
+            (EmojiRow::Header(RECENT_LABEL), _) => Some((RECENT_LABEL, RECENT_TAB.to_owned(), row)),
+            (EmojiRow::Header(label), EmojiRow::Cells(glyphs)) => {
+                Some((*label, glyphs.first()?.clone(), row))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn sticker_rows(query: &str, chip: StickerChip) -> Vec<Vec<&'static Sticker>> {
@@ -231,6 +256,17 @@ fn sticker_tile_size() -> f32 {
     (CONTENT_WIDTH - STICKER_GAP * (STICKER_COLUMNS - 1) as f32) / STICKER_COLUMNS as f32
 }
 
+fn section_header(label: &'static str) -> Div {
+    div()
+        .h(px(EMOJI_ROW))
+        .flex()
+        .items_end()
+        .pb(px(4.))
+        .text_size(theme::text_caption())
+        .text_color(theme::text_muted())
+        .child(tr(label))
+}
+
 impl FunPicker {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(Tab::Emoji.placeholder()));
@@ -260,6 +296,7 @@ impl FunPicker {
             skin_tone,
             tone_menu: None,
             emoji_scroll: UniformListScrollHandle::new(),
+            clicked_section: None,
             gifs: GifState::Loading,
             gif_generation: 0,
             gif_task: None,
@@ -288,6 +325,11 @@ impl FunPicker {
             .and_then(|key| Tab::from_key(&key))
             .unwrap_or(Tab::Emoji);
         self.show_tab(window, cx);
+    }
+
+    pub fn open_gifs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset(window, cx);
+        self.set_tab(Tab::Gif, window, cx);
     }
 
     /// An account without org emoji has no switch for them.
@@ -608,18 +650,73 @@ impl FunPicker {
             .child(text)
     }
 
+    fn scrolled(&self) -> Pixels {
+        let state = self.emoji_scroll.0.borrow();
+        let max = state.base_handle.max_offset().y.max(px(0.));
+        (-state.base_handle.offset().y).clamp(px(0.), max)
+    }
+
+    /// The section at the top of the list, and whether its header has scrolled away.
+    fn section_at_top(
+        &self,
+        sections: &[(&'static str, String, usize)],
+        window: &Window,
+    ) -> Option<(usize, bool)> {
+        let row_height = f32::from(window.pixel_snap(px(EMOJI_ROW)));
+        let top = f32::from(self.scrolled()) / row_height + 0.01;
+        let section = sections
+            .iter()
+            .rposition(|(_, _, row)| *row as f32 <= top)?;
+        Some((section, top - sections[section].2 as f32 > 0.02))
+    }
+
+    fn section_bar(
+        &self,
+        sections: &[(&'static str, String, usize)],
+        active: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let clicked = (self.clicked_section)
+            .filter(|(_, lands)| (*lands - self.scrolled()).abs() < px(1.))
+            .map(|(section, _)| section);
+        let active = clicked.or(active);
+        let tabs = sections
+            .iter()
+            .enumerate()
+            .map(|(section, (label, glyph, row))| {
+                let (label, row) = (*label, *row);
+                div()
+                    .id(("fun-picker-section", section))
+                    .size(px(SECTION_TAB))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .text_size(theme::text_heading())
+                    .font_family(theme::EMOJI_FONT_FAMILY)
+                    .cursor_pointer()
+                    .when(active == Some(section), |tab| tab.bg(theme::popup_hover()))
+                    .hover(|tab| tab.bg(theme::popup_hover()))
+                    .child(emoticons::picture(glyph, 16.))
+                    .tooltip(move |window, cx| Tooltip::new(tr(label)).build(window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.emoji_scroll
+                            .scroll_to_item_strict(row, ScrollStrategy::Top);
+                        let max = this.emoji_scroll.0.borrow().base_handle.max_offset().y;
+                        let top = window.pixel_snap(px(EMOJI_ROW)) * row as f32;
+                        this.clicked_section = Some((section, top.min(max.max(px(0.)))));
+                        cx.notify();
+                    }))
+            })
+            .collect::<Vec<_>>();
+        h_flex().flex_none().justify_between().children(tabs)
+    }
+
     fn emoji_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let row = match &self.emoji_rows[index] {
             EmojiRow::Header(key) => {
-                return div()
-                    .h(px(EMOJI_CELL + EMOJI_GAP))
-                    .flex()
-                    .items_end()
-                    .pb(px(4.))
-                    .text_size(theme::text_caption())
-                    .text_color(theme::text_muted())
-                    .child(tr(key))
-                    .into_any_element();
+                return section_header(key).into_any_element();
             }
             EmojiRow::Cells(glyphs) => glyphs,
         };
@@ -662,13 +759,13 @@ impl FunPicker {
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_emoji(&picked, cx)))
         });
         h_flex()
-            .h(px(EMOJI_CELL + EMOJI_GAP))
+            .h(px(EMOJI_ROW))
             .gap(px(EMOJI_GAP))
             .children(cells)
             .into_any_element()
     }
 
-    fn render_emoji(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_emoji(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.emoji_rows.is_empty() {
             let text = if !self.query.is_empty() {
                 tr_with("fun_picker.no_emoji_results", &[("query", &self.query)])
@@ -679,7 +776,7 @@ impl FunPicker {
             };
             return Self::message(text).into_any_element();
         }
-        uniform_list(
+        let list = uniform_list(
             "fun-picker-emoji-list",
             self.emoji_rows.len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
@@ -690,8 +787,36 @@ impl FunPicker {
             }),
         )
         .track_scroll(&self.emoji_scroll)
-        .size_full()
-        .into_any_element()
+        .size_full();
+        let sections = sections(&self.emoji_rows);
+        if sections.is_empty() {
+            return list.into_any_element();
+        }
+        let top = self.section_at_top(&sections, window);
+        let sticky = (top.filter(|(_, header_gone)| *header_gone)).map(|(section, _)| {
+            section_header(sections[section].0)
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bg(theme::popup())
+        });
+        v_flex()
+            .size_full()
+            .gap(px(4.))
+            .child(self.section_bar(&sections, top.map(|(section, _)| section), cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    // The wheel moves the list without a redraw of this view.
+                    .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+                    .child(list)
+                    .children(sticky),
+            )
+            .into_any_element()
     }
 
     fn gif_tile(&self, gif: &Gif, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -703,7 +828,7 @@ impl FunPicker {
             .flex_none()
             .rounded(px(TILE_RADIUS))
             .overflow_hidden()
-            .bg(theme::surface_raised())
+            .bg(theme::popup_hover())
             .cursor_pointer()
             .hover(|tile| tile.opacity(0.85))
             .child(
@@ -747,7 +872,7 @@ impl FunPicker {
                                         .h(px(GIF_PLACEHOLDER_HEIGHTS[index]))
                                         .flex_none()
                                         .rounded(px(TILE_RADIUS))
-                                        .bg(theme::surface_raised())
+                                        .bg(theme::popup_hover())
                                         .into_any_element()
                                 })
                                 .collect()
@@ -876,13 +1001,11 @@ impl FunPicker {
             .cursor_pointer()
             .text_size(theme::text_small())
             .when(selected, |button| {
-                button
-                    .bg(theme::accent_soft())
-                    .text_color(theme::accent_text())
+                button.bg(theme::accent()).text_color(theme::on_accent())
             })
             .when(!selected, |button| {
                 button
-                    .bg(theme::surface_raised())
+                    .bg(theme::popup_hover())
                     .text_color(theme::text_muted())
                     .hover(|button| button.text_color(theme::text_strong()))
             })
@@ -937,7 +1060,7 @@ impl FunPicker {
 }
 
 impl Render for FunPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some((editor, _)) = &self.sticker_editor {
             return v_flex()
                 .w(px(WIDTH))
@@ -949,7 +1072,7 @@ impl Render for FunPicker {
         let categories = (self.tab == Tab::Emoji && self.has_custom_emoji(cx))
             .then(|| [false, true].map(|custom_only| self.category(custom_only, cx)));
         let body = match self.tab {
-            Tab::Emoji => self.render_emoji(cx),
+            Tab::Emoji => self.render_emoji(window, cx),
             Tab::Gif => self.render_gifs(cx),
             Tab::Sticker => self.render_stickers(cx),
         };
@@ -987,8 +1110,8 @@ impl Render for FunPicker {
 #[cfg(test)]
 mod tests {
     use super::{
-        EmojiRow, STICKER_COLUMNS, StickerChip, Tab, emoji_rows, masonry, matching_custom,
-        sticker_rows,
+        EmojiRow, RECENT_LABEL, RECENT_TAB, STICKER_COLUMNS, StickerChip, Tab, emoji, emoji_rows,
+        masonry, matching_custom, sections, sticker_rows,
     };
 
     #[test]
@@ -1011,6 +1134,10 @@ mod tests {
         let rows = emoji_rows("", &recent, &[]);
         assert!(matches!(rows[0], EmojiRow::Header("fun_picker.recent")));
         assert!(matches!(&rows[1], EmojiRow::Cells(cells) if cells == &recent));
+        let sections = sections(&rows);
+        assert_eq!(sections.len(), emoji::categories().len() + 1);
+        assert_eq!(sections[0], (RECENT_LABEL, RECENT_TAB.to_owned(), 0));
+        assert_eq!(sections[1].2, 2);
         let found = emoji_rows("thumbs", &recent, &[]);
         assert!(!found.is_empty());
         assert!(found.iter().all(|row| matches!(row, EmojiRow::Cells(_))));

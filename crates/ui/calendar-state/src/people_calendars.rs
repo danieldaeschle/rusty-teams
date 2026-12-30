@@ -24,11 +24,14 @@ use crate::CalendarState;
 use crate::backend::ConnectionState;
 use crate::call::schedule::{Invitee, attendee_for};
 use crate::call::week_grid::local_midnight;
+use app_base::diagnostics::SessionDiagnostics;
 
 /// The list changes rarely: ask again at most this often.
 const LIST_REFRESH: Duration = Duration::from_secs(10 * 60);
 /// Graph's limit for one `getSchedule` request.
 const SCHEDULES_PER_REQUEST: usize = 20;
+/// Below Graph's limit of 62 days for one `getSchedule` request; the agenda shows more.
+const DAYS_PER_REQUEST: i64 = 56;
 const CACHE_KEY: &str = "people_calendars";
 /// Ids a colour change replaced whose tick has not moved to the new one yet.
 const REPLACED_KEY: &str = "people_calendars_replaced";
@@ -415,19 +418,60 @@ fn person_week(person: &PersonCalendar, schedules: &[PersonSchedule]) -> PersonW
     }
 }
 
+fn request_ranges((from, to): Range) -> Vec<Range> {
+    let step = chrono::Duration::days(DAYS_PER_REQUEST);
+    let mut ranges = Vec::new();
+    let mut start = from;
+    while start < to {
+        let end = to.min(start + step);
+        ranges.push((start, end));
+        start = end;
+    }
+    ranges
+}
+
+async fn read_schedules(
+    calendar: &Calendar,
+    emails: &[String],
+    range: Range,
+) -> chatsvc::Result<Vec<PersonSchedule>> {
+    let mut joined: Vec<PersonSchedule> = Vec::new();
+    for (from, to) in request_ranges(range) {
+        for part in calendar.schedules(emails, from, to).await? {
+            add_part(&mut joined, part);
+        }
+    }
+    Ok(joined)
+}
+
+/// An entry over the border of two requests is in both answers.
+fn add_part(joined: &mut Vec<PersonSchedule>, part: PersonSchedule) {
+    let Some(known) = joined.iter_mut().find(|known| known.email == part.email) else {
+        joined.push(part);
+        return;
+    };
+    for item in part.items {
+        if !known.items.contains(&item) {
+            known.items.push(item);
+        }
+    }
+    known.error = known.error.take().or(part.error);
+}
+
 /// One result per person; `None` when the request failed, which says nothing about the person.
 async fn fetch_weeks(
     calendar: &Calendar,
     people: &[PersonCalendar],
-    (from, to): Range,
+    range: Range,
+    log: &SessionDiagnostics,
 ) -> Vec<(String, Option<PersonWeek>)> {
     let mut weeks = Vec::with_capacity(people.len());
     for chunk in people.chunks(SCHEDULES_PER_REQUEST) {
         let emails: Vec<String> = chunk.iter().map(|person| person.email.clone()).collect();
-        let schedules = match calendar.schedules(&emails, from, to).await {
+        let schedules = match read_schedules(calendar, &emails, range).await {
             Ok(schedules) => Some(schedules),
             Err(error) => {
-                crate::diagnostics::record(format!(
+                log.record(format!(
                     "calendar: people not loaded: {}",
                     error_summary(&error)
                 ));
@@ -464,6 +508,7 @@ impl CalendarState {
         self.people_calendars.request += 1;
         let (request, changes) = (self.people_calendars.request, self.people_calendars.changes);
         let (store, read_only) = (self.store.clone(), self.mode.read_only);
+        let log = self.diagnostics.clone();
         let receiver = crate::runtime::spawn(async move {
             let session = engine.remote().session();
             if !replaced.is_empty() {
@@ -471,7 +516,7 @@ impl CalendarState {
                 let remember = |ids: &BTreeMap<String, String>| save_replaced(&store, ids);
                 if !read_only && let Err(error) = move_ticks_to_new_ids(session, remember).await {
                     // Kept for the next start; any change of a tick repairs it too.
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "calendar: ticks not moved to new ids: {}",
                         error_summary(&error)
                     ));
@@ -481,7 +526,7 @@ impl CalendarState {
                 match read_people_calendars(session).await {
                     Ok(people) => Some(people),
                     Err(error) => {
-                        crate::diagnostics::record(format!(
+                        log.record(format!(
                             "calendar: people's calendars not listed: {}",
                             error_summary(&error)
                         ));
@@ -498,7 +543,7 @@ impl CalendarState {
                 .filter(|person| person.selected)
                 .cloned()
                 .collect();
-            let weeks = fetch_weeks(&Calendar::new(session), &ticked, range).await;
+            let weeks = fetch_weeks(&Calendar::new(session), &ticked, range, &log).await;
             (listed, weeks)
         });
         cx.spawn(async move |this, cx| {
@@ -792,7 +837,7 @@ impl CalendarState {
             this.update(cx, |state, cx| {
                 let failed = match &saved {
                     Ok((Err(error), _)) => {
-                        crate::diagnostics::record(format!(
+                        state.diagnostics.record(format!(
                             "calendar: people's calendars not saved: {}",
                             error_summary(error)
                         ));
@@ -841,6 +886,7 @@ impl CalendarState {
             return receiver;
         };
         self.people_calendars.saving += 1;
+        let log = self.diagnostics.clone();
         let save = self.people_calendars.in_order(async move {
             let session = engine.remote().session();
             let graph = graph::Graph::new(session.clone());
@@ -856,7 +902,7 @@ impl CalendarState {
             add_people_calendars(session, &added)
                 .await
                 .map_err(|error| {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "calendar: people not added: {}",
                         error_summary(&error)
                     ));
@@ -1041,6 +1087,34 @@ mod tests {
     fn days(first: u32) -> Range {
         let from = Utc.with_ymd_and_hms(2026, 11, first, 0, 0, 0).unwrap();
         (from, from + chrono::Duration::days(7))
+    }
+
+    #[test]
+    fn a_long_range_is_asked_for_in_parts_and_joined_without_doubles() {
+        let (from, _) = days(1);
+        let to = from + chrono::Duration::days(130);
+        let parts = request_ranges((from, to));
+        assert_eq!(parts.len(), 3);
+        assert_eq!((parts[0].0, parts[2].1), (from, to));
+        assert!(parts.windows(2).all(|pair| pair[0].1 == pair[1].0));
+
+        let item = |day| ScheduleItem {
+            start: from + chrono::Duration::days(day),
+            end: from + chrono::Duration::days(day + 1),
+            show_as: ShowAs::Busy,
+            subject: None,
+            location: None,
+        };
+        let part = |items| PersonSchedule {
+            email: "mara@example.com".to_owned(),
+            busy: Vec::new(),
+            items,
+            error: None,
+        };
+        let mut joined = Vec::new();
+        add_part(&mut joined, part(vec![item(1), item(56)]));
+        add_part(&mut joined, part(vec![item(56), item(60)]));
+        assert_eq!(joined, [part(vec![item(1), item(56), item(60)])]);
     }
 
     #[test]

@@ -23,7 +23,33 @@ pub const PICTURE_IN_FLIGHT: &str = "group_picture.in_flight";
 
 impl AppState {
     pub fn keeps_unread(&self, chat_id: &str) -> bool {
-        self.keep_unread.as_deref() == Some(chat_id)
+        self.keep_unread.contains(chat_id)
+    }
+
+    /// A chat marked as unread on another device while it is open here stays unread, like one
+    /// marked here. Once it is read there, new messages here may mark it read again.
+    pub(crate) fn follow_unread_mark(&mut self, chat_id: String, marked_unread: bool) {
+        if !marked_unread {
+            self.keep_unread.remove(&chat_id);
+        } else if !self.work_read_marks.is_on_its_way(&chat_id) {
+            // A read on its way removes the mark. When it is done, it looks for a newer one.
+            self.keep_unread.insert(chat_id);
+        }
+    }
+
+    /// A chat that is opened is read as usual, also when it was marked as unread before.
+    pub fn stop_keeping_unread(&mut self, chat_id: &str) {
+        self.keep_unread.remove(chat_id);
+    }
+
+    /// Writing in the chat or a click on it ends its mark as unread. A request stays unread until it
+    /// is accepted: the sender must not learn that it was read.
+    pub fn read_kept_unread(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        if self.is_chat_request(chat_id) {
+            self.stop_keeping_unread(chat_id);
+        } else if self.keeps_unread(chat_id) {
+            self.mark_chat_read(chat_id, cx);
+        }
     }
 
     pub fn mark_chat_unread(&mut self, chat_id: &str, cx: &mut Context<Self>) {
@@ -48,9 +74,7 @@ impl AppState {
         let last_read_at =
             message_created_at.unwrap_or(last_message_at) - Duration::milliseconds(1);
         let _ = self.store.mark_chat_unread(chat_id, last_read_at);
-        if self.selection == Some(Selection::Chat(chat_id.to_owned())) {
-            self.keep_unread = Some(chat_id.to_owned());
-        }
+        self.keep_unread.insert(chat_id.to_owned());
         self.reload_sidebar(cx);
         let Some(engine) = engine_or_demo else {
             return;
@@ -68,9 +92,7 @@ impl AppState {
             },
             move |state, cx| {
                 let _ = state.store.mark_chat_read(&revert_id, restored_read_at);
-                if state.keep_unread.as_deref() == Some(revert_id.as_str()) {
-                    state.keep_unread = None;
-                }
+                state.keep_unread.remove(&revert_id);
                 state.reload_sidebar(cx);
             },
             |_, _| {},
@@ -209,6 +231,58 @@ impl AppState {
             },
             |_, _| {},
             |state, cx| state.reload_sidebar(cx),
+            cx,
+        );
+    }
+
+    pub fn is_chat_request(&self, chat_id: &str) -> bool {
+        let mut chats = self.sidebar.chats.iter();
+        chats.any(|chat| chat.id == chat_id && chat.request == Some(true))
+    }
+
+    /// `person_id` is the other person of a 1:1 chat, `None` in a group.
+    pub fn accept_chat(&mut self, chat_id: &str, person_id: Option<&str>, cx: &mut Context<Self>) {
+        let Some(chat) = self.chat_record(chat_id) else {
+            return;
+        };
+        let Some(engine_or_demo) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let mut accepted = chat.clone();
+        accepted.request = Some(false);
+        let _ = self.store.upsert_chats(std::slice::from_ref(&accepted));
+        self.reload_sidebar(cx);
+        let Some(engine) = engine_or_demo else {
+            return self.read_kept_unread(chat_id, cx);
+        };
+        let (chat_id, person_id) = (chat_id.to_owned(), person_id.map(str::to_owned));
+        let accepted_id = chat_id.clone();
+        self.run_chat_action(
+            app_base::ui_locale::tr("state.label.accept_chat"),
+            async move { engine.accept_chat(&chat_id, person_id.as_deref()).await },
+            move |state, cx| state.restore_chat_locally(&chat, cx),
+            move |state, cx| state.read_kept_unread(&accepted_id, cx),
+            cx,
+        );
+    }
+
+    pub fn block_chat_person(&mut self, chat_id: &str, person_id: &str, cx: &mut Context<Self>) {
+        let Some(chat) = self.chat_record(chat_id) else {
+            return;
+        };
+        let Some(engine_or_demo) = self.chat_action_engine(cx) else {
+            return;
+        };
+        self.remove_chat_locally(chat_id, cx);
+        let Some(engine) = engine_or_demo else {
+            return;
+        };
+        let (chat_id, person_id) = (chat_id.to_owned(), person_id.to_owned());
+        self.run_chat_action(
+            app_base::ui_locale::tr("state.label.block_person"),
+            async move { engine.block_chat_person(&chat_id, &person_id).await },
+            move |state, cx| state.restore_chat_locally(&chat, cx),
+            |_, _| {},
             cx,
         );
     }
@@ -416,6 +490,8 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
+        // Teams removes the history up to the last message, which only the chat's row knows.
+        let last_message_at = self.store.newest_known_at(chat_id).ok().flatten();
         self.remove_chat_locally(chat_id, cx);
         let Some(engine) = engine_or_demo else {
             return;
@@ -425,7 +501,7 @@ impl AppState {
             app_base::ui_locale::tr("state.label.remove_history"),
             async move {
                 engine
-                    .remove_chat_history(&clear_chat.id)
+                    .remove_chat_history_until(&clear_chat.id, last_message_at)
                     .await
                     .or_else(|error| ignore_missing_one_on_one(&engine, &clear_chat, error))
             },
@@ -516,12 +592,13 @@ impl AppState {
         self.pictures_in_flight.insert(chat_id.to_owned());
         let owned_id = chat_id.to_owned();
         let (failed_id, done_id) = (owned_id.clone(), owned_id.clone());
+        let log = self.diagnostics.clone();
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.change_picture"),
             async move {
                 let outcome = engine.set_chat_picture(&owned_id, picture).await;
                 if let Err(error) = &outcome {
-                    crate::diagnostics::record(format!("group picture: not set: {error}"));
+                    log.record(format!("group picture: not set: {error}"));
                 }
                 outcome
             },
@@ -730,7 +807,6 @@ impl AppState {
             Some(next_id) => self.select(self.list_selection(next_id), cx),
             None => {
                 self.selection = None;
-                self.keep_unread = None;
                 cx.emit(crate::app_state::AppEvent::Selection);
                 cx.notify();
             }

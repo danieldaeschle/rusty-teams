@@ -2,6 +2,8 @@
 pub const NOTICE_DETAIL_SEP: char = '\u{1f}';
 
 pub const CONSENT_FIRST_NOTICE: &str = "calls.notice.consent_first";
+pub const MUTED_BY_SOMEONE_NOTICE: &str = "calls.notice.muted_by_someone";
+pub const SPEAKING_WHILE_MUTED_NOTICE: &str = "calls.notice.speaking_while_muted";
 pub const ON_HOLD_NOTICE: &str = "calls.notice.on_hold";
 pub const CHANGE_RUNNING_NOTICE: &str = "calls.notice.change_running";
 pub const VIDEO_FAILED_NOTICE: &str = "calls.notice.video_failed";

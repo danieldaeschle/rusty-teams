@@ -3,11 +3,13 @@ use std::collections::{HashMap, HashSet, hash_map::Entry};
 use chrono::{DateTime, Utc};
 use rusqlite::{OptionalExtension, Row, TransactionBehavior, params, params_from_iter};
 
+use crate::chat_history::cleared_until;
 use crate::error::Result;
 use crate::models::{
     MessageImportance, MessageRecord, RecentScope, SavedRecording, SyncState, UNKNOWN_USER_NAME,
     resolved_name,
 };
+use crate::retention::{has_reply_after, retention_until, without_content};
 use crate::search::index_message;
 use crate::shared_replies::MARK_SHARED_REPLY;
 use crate::store::Store;
@@ -462,6 +464,20 @@ impl Store {
         Ok(if count > limit { 0 } else { count })
     }
 
+    pub fn message(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<Option<MessageRecord>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ?1 AND message_id = ?2"
+        ))?;
+        Ok(statement
+            .query_row([conversation_id, message_id], message_from_row)
+            .optional()?)
+    }
+
     pub fn messages_between(
         &self,
         conversation_id: &str,
@@ -679,6 +695,24 @@ impl Store {
         Ok(found)
     }
 
+    /// Newest first: the lines about people, names and pins. Calls are not among them.
+    pub fn system_messages(
+        &self,
+        conversation_id: &str,
+        limit: usize,
+    ) -> Result<Vec<MessageRecord>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages
+             WHERE conversation_id = ?1 AND deleted = 0 AND call_event_json IS NOT NULL
+               AND json_valid(call_event_json)
+               AND json_extract(call_event_json, '$.roster.change') IS NOT NULL
+             ORDER BY created_at DESC, message_id DESC LIMIT ?2"
+        ))?;
+        let rows = statement.query_map(params![conversation_id, limit as i64], message_from_row)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+    }
+
     /// Newest first: (message_id, reactions_json) of the sender's undeleted messages.
     pub fn reaction_state_of_sender(
         &self,
@@ -725,6 +759,25 @@ impl Store {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(people)
+    }
+
+    /// The name of everybody in a cached chat or message.
+    pub fn known_names(&self) -> Result<Vec<String>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare(
+            "SELECT display_name FROM chat_members
+             UNION
+             SELECT (SELECT sender_name FROM messages
+                     WHERE sender_id = sender.id AND sender_name NOT IN ('', '?')
+                       AND sender_name NOT LIKE 'orgid:%'
+                     ORDER BY created_at DESC LIMIT 1)
+             FROM (SELECT DISTINCT sender_id AS id FROM messages INDEXED BY messages_by_sender) sender",
+        )?;
+        let names = statement
+            .query_map([], |row| row.get::<_, Option<String>>(0))?
+            .filter_map(|name| name.transpose())
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(names)
     }
 
     pub fn display_names(&self, user_ids: &[String]) -> Result<HashMap<String, String>> {
@@ -845,7 +898,43 @@ fn upsert_messages_in_tx<'a>(
     let mut current = transaction.prepare_cached(&format!(
         "SELECT {MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ?1 AND message_id = ?2"
     ))?;
-    for (message, body) in messages.iter().zip(plain_bodies) {
+    let mut limits: HashMap<&str, (Option<i64>, Option<i64>)> = HashMap::new();
+    for (listed, body) in messages.iter().zip(plain_bodies) {
+        let conversation_id = listed.conversation_id.as_str();
+        let (cleared, retained_from) = match limits.get(conversation_id) {
+            Some(known) => *known,
+            None => {
+                let known = (
+                    cleared_until(transaction, conversation_id)?,
+                    retention_until(transaction, conversation_id)?,
+                );
+                limits.insert(conversation_id, known);
+                known
+            }
+        };
+        let created_at = to_millis(listed.created_at);
+        let is_cleared = cleared.is_some_and(|until| created_at <= until);
+        let expired = retained_from.filter(|until| created_at <= *until);
+        let leftover = match expired {
+            Some(until) if !is_cleared && listed.reply_to_id.is_none() => {
+                let replied =
+                    messages.iter().any(|reply| {
+                        reply.conversation_id == listed.conversation_id
+                            && reply.reply_to_id.as_ref() == Some(&listed.message_id)
+                            && to_millis(reply.created_at) > until
+                    }) || has_reply_after(transaction, conversation_id, &listed.message_id, until)?;
+                replied.then(|| without_content(listed))
+            }
+            _ => None,
+        };
+        if is_cleared || (expired.is_some() && leftover.is_none()) {
+            kept.insert(listed.message_id.clone());
+            continue;
+        }
+        let (message, body) = match &leftover {
+            Some(leftover) => (leftover, ""),
+            None => (listed, body.as_str()),
+        };
         let mut stored_sender_id: Option<String> = None;
         let stored: Option<(bool, Option<i64>, Option<String>, String)> = stored_row
             .query_row(
@@ -860,10 +949,7 @@ fn upsert_messages_in_tx<'a>(
         let newly_shared = message.shared_in_main
             && message.reply_to_id.is_some()
             && mark_shared.execute(params![message.conversation_id, message.message_id])? > 0;
-        let key = (
-            message.conversation_id.as_str(),
-            message.message_id.as_str(),
-        );
+        let key = (listed.conversation_id.as_str(), listed.message_id.as_str());
         if keep_newer
             && stored
                 .as_ref()

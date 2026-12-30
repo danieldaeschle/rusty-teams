@@ -141,6 +141,13 @@ impl CardState {
         self.input_values.insert(input_key, value);
     }
 
+    /// The next frame sets the input up again, with the value the card sent.
+    pub fn forget_input(&mut self, input_key: &str) {
+        self.input_values.remove(input_key);
+        self.input_errors.remove(input_key);
+        self.input_fields.remove(input_key);
+    }
+
     pub fn input_value(&self, input_key: &str) -> &str {
         self.input_values.get(input_key).map_or("", String::as_str)
     }
@@ -186,6 +193,19 @@ impl CardState {
 
     pub fn is_visible(&self, element_key: &str, initial: bool) -> bool {
         self.visibility.get(element_key).copied().unwrap_or(initial)
+    }
+
+    /// `id`: of an element of the card with the key `card_key`. One without an id can't change.
+    pub fn shows_element(&self, card_key: &str, id: Option<&str>, initial: bool) -> bool {
+        id.map_or(initial, |id| {
+            self.is_visible(&format!("{card_key}/{id}"), initial)
+        })
+    }
+
+    /// The text of a card with what its buttons have shown and hidden so far.
+    pub fn shown_text(&self, card: &AdaptiveCard, scope: &CardScope) -> Option<String> {
+        let card_key = scope.card_key();
+        card.text_where(&|id, initial| self.shows_element(&card_key, id, initial))
     }
 
     pub fn toggle_visibility(&mut self, element_key: &str, initial: bool, forced: Option<bool>) {
@@ -292,6 +312,28 @@ mod tests {
         assert_eq!(state.phase("a"), None);
         assert!(state.is_busy("b"));
         assert_eq!(state.phase("c"), Some(&ActionPhase::Failed("nope".into())));
+    }
+
+    #[test]
+    fn the_text_of_a_card_follows_what_its_buttons_show_and_hide() {
+        let card = r#"{"body": [
+            {"type": "TextBlock", "text": "Build failed"},
+            {"type": "TextBlock", "id": "short", "text": "2 errors"},
+            {"type": "ColumnSet", "columns": [
+                {"type": "Column", "id": "details", "isVisible": false,
+                 "items": [{"type": "TextBlock", "text": "Missing file"}]}
+            ]}
+        ]}"#;
+        let card = AdaptiveCard::parse(card).unwrap();
+        let [first, second] = [0, 1].map(|index| CardScope::message("c", "m", index));
+        let mut state = CardState::default();
+        let text = |state: &CardState, scope| state.shown_text(&card, scope).unwrap();
+        assert_eq!(text(&state, &first), "Build failed\n2 errors");
+
+        state.toggle_visibility(&first.input_key("short"), true, None);
+        state.toggle_visibility(&first.input_key("details"), false, None);
+        assert_eq!(text(&state, &first), "Build failed\nMissing file");
+        assert_eq!(text(&state, &second), "Build failed\n2 errors");
     }
 
     #[test]

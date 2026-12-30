@@ -501,7 +501,10 @@ impl CallWindows {
                 ))
             }
             Err(error) => {
-                app_base::diagnostics::record(format!("meeting preview window: {error}"));
+                self.app
+                    .read(cx)
+                    .diagnostics
+                    .record(format!("meeting preview window: {error}"));
                 self.app.update(cx, |state, cx| {
                     state.cancel_prejoin(id, cx);
                     let text = app_base::ui_locale::tr("calls.notice.meeting_unavailable");

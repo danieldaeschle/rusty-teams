@@ -1,12 +1,15 @@
 use std::collections::HashMap;
+use std::time::Instant;
 
 use chatsvc::{
-    ChannelEdit, ChannelPrivacy, CreateTeamOutcome, ExistingChannel, JoinableTeam,
-    LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, TeamCreation, TeamMemberChange,
-    TeamMemberOutcome, TeamPrivacy,
+    ChannelEdit, ChannelPrivacy, CreateTeamOutcome, DeletedChannel, ExistingChannel,
+    JoinCodeRequest, JoinableTeam, LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, TeamChange,
+    TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy, TeamSettingChange,
+    TeamSettings,
 };
 use chrono::{Duration, Utc};
 
+use crate::avatars::{GroupPicture, team_avatar_key};
 use crate::engine::SyncEngine;
 use crate::error::{Error, Result};
 use crate::events::CoreEvent;
@@ -16,6 +19,7 @@ pub const MAX_CHANNEL_NAME_LENGTH: usize = 50;
 pub const MAX_CHANNEL_DESCRIPTION_LENGTH: usize = 1024;
 pub const MAX_TEAM_NAME_LENGTH: usize = 256;
 const META_DELETED_CHANNELS: &str = "deleted_channels";
+const SET_PRIVACY_GRACE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 const DELETED_CHANNEL_GRACE_MINUTES: i64 = 60;
 const META_LEFT_TEAMS: &str = "left_teams";
 /// Shorter than for a channel: somebody can add the user again.
@@ -193,6 +197,79 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
+    /// Only a private or shared channel has members of its own to leave.
+    pub async fn leave_channel(&self, channel_id: &str) -> Result<LeaveTeamOutcome> {
+        let address = self.existing_channel(channel_id)?;
+        let my_user_id = self.my_user_id().await?;
+        let outcome = self
+            .folder_source()?
+            .leave_channel(&address.team_thread_id, channel_id, &my_user_id)
+            .await?;
+        if outcome == LeaveTeamOutcome::Left {
+            self.remember_deleted_channel(channel_id)?;
+            self.store.remove_channel(channel_id)?;
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+        Ok(outcome)
+    }
+
+    /// Only for an owner.
+    pub async fn change_team(&self, team_id: &str, mut change: TeamChange) -> Result<()> {
+        if let TeamChange::Edit {
+            name: Some(_),
+            check_name,
+            ..
+        } = &mut change
+        {
+            let rules = self.team_creation().await.ok().flatten();
+            *check_name = rules.is_some_and(|rules| rules.check_name);
+        }
+        let team_thread_id = self
+            .store
+            .team_thread_id(team_id)?
+            .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))?;
+        let source = self.folder_source()?;
+        source
+            .change_team(&team_thread_id, team_id, &change)
+            .await?;
+        if let TeamChange::Edit {
+            privacy: Some(privacy),
+            ..
+        } = &change
+            && let Ok(mut set) = self.set_privacy.lock()
+        {
+            set.insert(team_id.to_owned(), (*privacy, Instant::now()));
+        }
+        if change == TeamChange::Delete {
+            self.forget_team(team_id)?;
+            return Ok(());
+        }
+        self.refresh_teams(true).await;
+        if let Err(error) = self.refresh_team_layout(source, true).await {
+            self.report(format!("cannot refresh the team layout: {error}"));
+        }
+        // Graph still answers with the old name for some minutes.
+        if let TeamChange::Edit {
+            name: Some(name), ..
+        } = &change
+        {
+            self.store.rename_team(team_id, name)?;
+        }
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
+    /// Graph and CSA still list the team for some minutes.
+    fn forget_team(&self, team_id: &str) -> Result<()> {
+        let mut left = self.left_team_ids();
+        left.insert(team_id.to_owned(), Utc::now().timestamp_millis());
+        let text = serde_json::to_string(&left).unwrap_or_default();
+        self.store.set_meta(META_LEFT_TEAMS, &text)?;
+        self.store.remove_team(team_id)?;
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
     pub async fn leave_team(&self, team_id: &str) -> Result<LeaveTeamOutcome> {
         let team_thread_id = self
             .store
@@ -204,12 +281,7 @@ impl<R: Remote> SyncEngine<R> {
             .leave_team(&team_thread_id, team_id, &my_user_id)
             .await?;
         if outcome == LeaveTeamOutcome::Left {
-            let mut left = self.left_team_ids();
-            left.insert(team_id.to_owned(), Utc::now().timestamp_millis());
-            let text = serde_json::to_string(&left).unwrap_or_default();
-            self.store.set_meta(META_LEFT_TEAMS, &text)?;
-            self.store.remove_team(team_id)?;
-            let _ = self.events.send(CoreEvent::SidebarChanged);
+            self.forget_team(team_id)?;
         }
         Ok(outcome)
     }
@@ -299,7 +371,99 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
-    fn team_thread(&self, team_id: &str) -> Result<String> {
+    /// Public or private; `None` for a team that is neither.
+    pub async fn team_privacy(&self, team_id: &str) -> Result<Option<TeamPrivacy>> {
+        if let Ok(mut set) = self.set_privacy.lock() {
+            set.retain(|_, (_, at)| at.elapsed() < SET_PRIVACY_GRACE);
+            if let Some((privacy, _)) = set.get(team_id) {
+                return Ok(Some(*privacy));
+            }
+        }
+        let visibility = self.remote.team_visibility(team_id).await?;
+        let visibility = visibility.map(|visibility| visibility.to_ascii_lowercase());
+        Ok(match visibility.as_deref() {
+            Some("private") => Some(TeamPrivacy::Private),
+            Some("public") => Some(TeamPrivacy::Public),
+            _ => None,
+        })
+    }
+
+    /// Only for an owner. The team shows the picture without fetching it back.
+    pub async fn set_team_picture(&self, team_id: &str, picture: GroupPicture) -> Result<()> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .set_team_picture(&team_thread_id, team_id, &picture.jpeg)
+            .await?;
+        self.cache_picture(team_avatar_key(team_id), picture.jpeg)
+    }
+
+    pub async fn deleted_channels(&self, team_id: &str) -> Result<Vec<DeletedChannel>> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .deleted_channels(&team_thread_id)
+            .await
+    }
+
+    pub async fn restore_channel(&self, team_id: &str, channel: &DeletedChannel) -> Result<()> {
+        let team_thread_id = self.team_thread(team_id)?;
+        let (object_id, tenant_id) = self.mailbox_ids().await?;
+        let standard = channel.channel_type == "Standard";
+        let source = self.folder_source()?;
+        source
+            .restore_channel(
+                ExistingChannel {
+                    team_thread_id: &team_thread_id,
+                    group_id: team_id,
+                    channel_id: &channel.id,
+                    substrate_group_id: channel.substrate_group_id.as_deref().filter(|_| !standard),
+                },
+                Mailbox {
+                    object_id: &object_id,
+                    tenant_id: &tenant_id,
+                },
+            )
+            .await?;
+        let mut deleted = self.deleted_channel_ids();
+        if deleted.remove(&channel.id).is_some() {
+            let text = serde_json::to_string(&deleted).unwrap_or_default();
+            self.store.set_meta(META_DELETED_CHANNELS, &text)?;
+        }
+        self.refresh_teams(true).await;
+        if let Err(error) = self.refresh_team_layout(source, true).await {
+            self.report(format!("cannot refresh the team layout: {error}"));
+        }
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
+    pub async fn team_settings(&self, team_id: &str) -> Result<TeamSettings> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?.team_settings(&team_thread_id).await
+    }
+
+    pub async fn change_team_setting(
+        &self,
+        team_id: &str,
+        change: TeamSettingChange,
+    ) -> Result<()> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .change_team_setting(&team_thread_id, change)
+            .await
+    }
+
+    pub async fn team_join_code(
+        &self,
+        team_id: &str,
+        request: JoinCodeRequest,
+    ) -> Result<Option<String>> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .team_join_code(&team_thread_id, request)
+            .await
+    }
+
+    pub(crate) fn team_thread(&self, team_id: &str) -> Result<String> {
         self.store
             .team_thread_id(team_id)?
             .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))

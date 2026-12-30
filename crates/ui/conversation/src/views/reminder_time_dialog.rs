@@ -121,6 +121,7 @@ pub fn open_reminder_time(
             .title(tr("message_menu.remind_me"))
             .w(px(DIALOG_WIDTH))
             .child(form)
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
 }

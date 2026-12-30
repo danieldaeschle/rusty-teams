@@ -7,7 +7,7 @@ use store::{
     ChannelNotificationLevel, ChannelRecord, ChatRecord, MessageImportance, Sidebar, SidebarTeam,
     is_bot_id,
 };
-use teams_core::{ChatSection, FolderSort, chat_picture_key, is_event_preview};
+use teams_core::{ChatSection, FolderSort, chat_picture_key, is_event_preview, is_notes_chat};
 
 use crate::app_state::chat_title;
 use crate::data::{
@@ -138,7 +138,7 @@ pub struct SectionInput<'a> {
 }
 
 /// The stored chat-list line is English for the bodies without text ("Sent a file"); shown in the UI language.
-fn localized_preview(text: &str) -> String {
+pub(crate) fn localized_preview(text: &str) -> String {
     use teams_core as core;
     let key = match text {
         core::IMAGE_PREVIEW => "sidebar.preview.image",
@@ -164,6 +164,9 @@ fn localized_preview(text: &str) -> String {
 }
 
 pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
+    if chat.request == Some(true) {
+        return Preview::Event(tr("conversation.request.line"));
+    }
     if chat.last_message_deleted {
         return Preview::Deleted;
     }
@@ -214,10 +217,19 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
         return AvatarSpec::Single(picture);
     }
     let faces = face_members(chat, me);
+    if faces.is_empty()
+        && is_one_on_one(chat)
+        && let Some(app_id) = unlisted_app(chat)
+    {
+        return AvatarSpec::Bot(Face {
+            user_id: Some(app_id.to_owned()),
+            name: chat_title(chat),
+        });
+    }
     if is_one_on_one(chat) || faces.len() < 2 {
         return AvatarSpec::Single(match faces.into_iter().next() {
             Some(first) => face(first),
-            None => match me.filter(|_| is_one_on_one(chat)) {
+            None => match me.filter(|_| is_notes_chat(&chat.id)) {
                 Some(me) => Face {
                     user_id: Some(me.user_id.clone()),
                     name: me.display_name.clone(),
@@ -238,6 +250,14 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
             name: chat_title(chat),
         }),
     }
+}
+
+/// The app of a chat whose member list names only the user.
+fn unlisted_app(chat: &ChatRecord) -> Option<&str> {
+    let listed = chat.bots.iter().find_map(|bot| bot.user_id.as_deref());
+    listed.or_else(|| {
+        (chat.last_message_sender_id.as_deref()).filter(|sender| store::is_bot_id(sender))
+    })
 }
 
 /// A group chat with its own picture shows it, as Teams does; the chat's initials stand in until it loads.
@@ -1002,6 +1022,23 @@ fn section(
     }
 }
 
+const GENERAL_CHANNEL: &str = "General";
+
+/// Teams shows the standard channel in the language of the account until somebody renames it.
+/// No other channel can have this name.
+pub fn shown_channel_name(name: &str) -> String {
+    match name {
+        GENERAL_CHANNEL | "" => tr("sidebar.general_channel"),
+        name => name.to_owned(),
+    }
+}
+
+pub(crate) fn name_general_channels(sidebar: &mut store::Sidebar) {
+    for channel in sidebar.teams.iter_mut().flat_map(|team| &mut team.channels) {
+        channel.name = shown_channel_name(&channel.name);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
@@ -1114,6 +1151,16 @@ mod tests {
             now: Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 0).unwrap(),
             offset: chrono::FixedOffset::east_opt(0).unwrap().into(),
         }
+    }
+
+    #[test]
+    fn only_the_standard_channel_is_named_in_the_language_of_the_app() {
+        let _guard = app_base::ui_locale::locale_test_lock();
+        app_base::ui_locale::apply_locale("de");
+        assert_eq!(shown_channel_name("General"), "Allgemein");
+        assert_eq!(shown_channel_name("Incidents"), "Incidents");
+        app_base::ui_locale::apply_locale("en");
+        assert_eq!(shown_channel_name("General"), "General");
     }
 
     #[test]
@@ -1288,6 +1335,7 @@ mod tests {
         hidden_channel_ids: &[&str],
     ) -> SidebarTeam {
         SidebarTeam {
+            access: Default::default(),
             rights: Default::default(),
             team: store::TeamRecord {
                 id: id.into(),
@@ -2018,6 +2066,26 @@ mod tests {
         direct.picture_url = Some(picture.into());
         assert!(
             matches!(avatar_for(&direct, Some(&me())), AvatarSpec::Single(face) if face.name == "Ada Example")
+        );
+    }
+
+    #[test]
+    fn a_chat_without_a_known_other_side_does_not_show_my_face() {
+        let mut alone = chat("a", "oneOnOne", false);
+        alone.title = "Polly".into();
+        alone.members.truncate(1);
+        let named = |user_id: Option<&str>| Face {
+            user_id: user_id.map(str::to_owned),
+            name: "Polly".into(),
+        };
+        assert_eq!(
+            avatar_for(&alone, Some(&me())),
+            AvatarSpec::Single(named(None))
+        );
+        alone.last_message_sender_id = Some("28:polly".into());
+        assert_eq!(
+            avatar_for(&alone, Some(&me())),
+            AvatarSpec::Bot(named(Some("28:polly")))
         );
     }
 

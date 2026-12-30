@@ -6,12 +6,22 @@ use crate::app_state::AppState;
 use crate::notice::NoticeAction;
 use crate::support::{self, ClientInfo, SupportBundlePaths};
 use crate::support_bundle::{self, SupportBundle};
+use app_base::diagnostics::SessionDiagnostics;
 use calling::DeviceChoice;
 
 impl AppState {
+    /// Sends the account's log, call reports and call dumps to its own folder.
+    pub fn use_diagnostics(&mut self, diagnostics: SessionDiagnostics) {
+        if let Some(reports) = diagnostics.call_reports_dir() {
+            self.call_report_dir = reports;
+        }
+        self.diagnostics = diagnostics;
+    }
+
     pub fn client_info(&self) -> ClientInfo {
         let locale = app_base::ui_locale::effective_locale(app_base::ui_locale::load(&self.store));
         ClientInfo::capture(
+            &self.diagnostics,
             env!("CARGO_PKG_VERSION"),
             locale,
             self.directory.me.is_some(),
@@ -23,10 +33,17 @@ impl AppState {
     }
 
     pub fn create_support_bundle(&self) -> Result<SupportBundle, String> {
-        let data_dir =
-            support::local_data_dir().ok_or_else(|| "data directory unavailable".to_owned())?;
-        support_bundle::write_support_bundle(&data_dir, &self.client_info())
-            .map_err(|error| error.to_string())
+        let names = self
+            .store
+            .known_names()
+            .map_err(|error| error.to_string())?;
+        support_bundle::write_support_bundle(
+            &self.diagnostics,
+            &self.client_info(),
+            &names,
+            &self.call_report_dir,
+        )
+        .map_err(|error| error.to_string())
     }
 
     pub fn github_issue_url_for_bundle(&self, bundle: &SupportBundle) -> String {
@@ -44,8 +61,7 @@ impl AppState {
     }
 
     pub fn open_logs_folder(&mut self, cx: &mut Context<Self>) {
-        let directory = support::local_data_dir().or_else(app_base::diagnostics::directory);
-        self.open_local_folder(directory, cx);
+        self.open_local_folder(self.diagnostics.folder(), cx);
     }
 
     pub fn open_local_folder(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
@@ -103,8 +119,9 @@ impl AppState {
     }
 
     pub fn clear_diagnostic_logs(&mut self, cx: &mut Context<Self>) {
-        if let Err(error) = app_base::diagnostics::clear_logs() {
-            app_base::diagnostics::record(format!("clear logs: {error}"));
+        app_base::diagnostics::clear_logs();
+        if let Err(error) = self.diagnostics.clear() {
+            self.diagnostics.record(format!("clear logs: {error}"));
         }
         self.changed(cx);
     }

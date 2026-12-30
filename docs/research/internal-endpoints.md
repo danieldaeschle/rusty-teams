@@ -2,7 +2,7 @@
 
 Every endpoint Rusty Teams calls that is not `graph.microsoft.com`, grouped by service. Guardrail: each lives behind a clearly named module; `crates/chatsvc/tests/internal_endpoints.rs` fails when a non-Graph host string shows up outside the allowed module paths.
 
-How requests leave the app: Rust never sends Microsoft requests directly. `session::Session` (`crates/session/src/session.rs`) runs `crates/session/assets/fetch.js` inside the signed-in Teams or Outlook page (CDP or WebView2); the page attaches the bearer token from the MSAL cache, so the token never leaves the page. Only CDN images and sounds go through the gpui HTTP client.
+How requests leave the app: most requests go out from Rust itself (`crates/session/src/native.rs`), with the access token that the signed-in Teams or Outlook page handed over. That includes Graph, chat, file downloads and the live connection. A session policy that a proxy such as Defender for Cloud Apps applies to the page does not cover them. The others go through the page: `session::Session` (`crates/session/src/session.rs`) runs `crates/session/assets/fetch.js` inside the signed-in Teams or Outlook page (CDP or WebView2); the page attaches the bearer token from the MSAL cache. CDN images and sounds go through the gpui HTTP client.
 
 Columns: R = read, W = write. "Graph?" = could Graph replace it.
 
@@ -30,7 +30,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/users/ME/conversations/{id}?view=msnp24Equivalent` | GET | `crates/chatsvc/src/conversations.rs` (`thread_url`), called from `crates/calling/src/meeting.rs`, `crates/calling/src/signaling.rs`, `crates/chatsvc/src/members.rs` | live meeting state of a thread, Echo bot 1:1 check, 1:1 thread lookup | R | partly - `/chats/{id}` metadata; no live meeting state |
 | `/users/ME/conversations/{id}/properties?name=alerts` | PUT | `crates/chatsvc/src/conversations.rs` | chat alerts on/off | W | partly - `viewpoint.isMuted` (mute only) |
 | `/users/ME/conversations/{id}/properties?name=consumptionhorizon` | PUT | `crates/chatsvc/src/conversations.rs` (format in `read_horizon.rs`) | mark read | W | partly - `markChatReadForUser`; no message-id horizon |
-| `/users/ME/conversations/{id}/properties?name=consumptionHorizonBookmark` | PUT | `crates/chatsvc/src/conversations.rs` (format in `read_horizon.rs`) | notes chat Mark as unread, cleared on read | W | no - `markChatUnreadForUser` leaves an own last message read |
+| `/users/ME/conversations/{id}/properties?name=consumptionHorizonBookmark` | PUT | `crates/chatsvc/src/conversations.rs` (format in `read_horizon.rs`) | Mark as unread of a chat, cleared on read; read back from the conversation list | R/W | no - `markChatUnreadForUser` leaves an own last message read |
 | `/users/ME/conversations/{id}/properties?name=unpinnedTime`, `?name=historyHiddenTime` | PUT | `crates/chatsvc/src/conversations.rs` (`set_hidden_at`) | notes chat Hide / Undo | W | no - `hideForUser` answers 400 for `48:notes` |
 | `/users/ME/conversations/{id}/properties?name=channelNotificationSettings` | PUT | `crates/chatsvc/src/conversations.rs` | channel notification write | W | no |
 | `/users/ME/conversations/{channel};messageid={root}/messages` | POST | `crates/chatsvc/src/messages.rs` (`post_message`) | channel quote reply in the Teams blockquote shape + `qtdMsgs` (Graph cannot carry it) | W | no - Graph replies lose the Teams quote |
@@ -40,7 +40,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/users/ME/conversations/{id}/messages?view&pageSize` | GET | `crates/chatsvc/src/translate.rs` | message language stamps | R | no |
 | `/users/ME/conversations/{thread}/messages?view&pageSize=200` | GET | `crates/chatsvc/src/recap.rs` | audio-only recording detection (videoContent) | R | no |
 | `/users/ME/conversations/{id}/messages/epochTimeStamp/{anchor}?direction&...` | GET | `crates/chatsvc/src/window.rs` | message window around an anchor (jump, paging) | R | partly - `/chats/{id}/messages` paging; no anchor or bidirectional window |
-| `/users/ME/conversations/{id}/messages?view=msnp24Equivalent&pageSize=200` | GET | `crates/chatsvc/src/thread_activity.rs` | meeting chat system events (`ThreadActivity/MemberJoined`, `ThreadActivity/TopicUpdate`) | R | no - Graph `/chats/{id}/messages` leaves them out for meeting chats |
+| `/users/ME/conversations/{id}/messages?view=msnp24Equivalent&pageSize=200` | GET | `crates/chatsvc/src/thread_activity.rs` | meeting chat system events (`ThreadActivity/MemberJoined`, `ThreadActivity/TopicUpdate`; in every chat also `PinnedItemsUpdate` (JSON `userId`, `operation`), `PictureUpdate`, `DeleteCustomApp`, `RetentionDeleted`, `PartialHistoryShared`) | R | no - Graph `/chats/{id}/messages` leaves them out for meeting chats |
 | `wss://augloop.office.com/` (AugLoop session: init, seed doc, activate `TeamsCopilotComposeRewriteStreamingAnnotation`, token provision, `TeamsCopilotComposeRewriteSignal`) | WebSocket | `crates/chatsvc/src/compose_copilot.rs`, `crates/session/assets/fetch.js` | composer "Write with Copilot": Rewrite, Proofread (`PROOFREAD_SCENARIO`), Adjust (tone/length), Customised (`customPrompt`) | R | no - Graph has no compose rewrite |
 | `/users/ME/conversations/{id}/messages` (Control/Typing) | POST | `crates/chatsvc/src/messages.rs` | typing indicator | W | no |
 | `/users/ME/conversations/{id}/messages/{messageId}` | PUT | `crates/chatsvc/src/messages.rs` | edit own message, preserving reply blockquotes and `properties.qtdMsgs` | W | partial - PATCH `/chats/{id}/messages/{id}` uses `messageReference` instead of the Teams quote (edittime not mapped) |
@@ -49,7 +49,8 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/users/ME/conversations/{source}/messages/forward` | POST | `crates/chatsvc/src/forward.rs` | forward up to 5 messages | W | no - Graph has no forward |
 | `/users/ME/conversations/48:notifications` | GET | `crates/chatsvc/src/activity_feed.rs` | Activity bell and Mark all as read horizons (`consumptionhorizon`, `consumptionHorizonBookmark`) | R | no - no activity feed in Graph |
 | `/users/ME/conversations/48:notifications/messages?view&pageSize=200&startTime=1` (+ backwardLink) | GET | `crates/chatsvc/src/activity_feed.rs` | Activity feed items (also the channel mention badges, `activity_mentions.rs`), see `activity-feed.md` | R | no - Graph only sends activity notifications, it cannot read the feed |
-| `/users/ME/conversations/48:notifications/messages/{id}/properties?name=isread` | PUT | `crates/chatsvc/src/activity_feed.rs` | mark one Activity item read (Teams `markReadStatus`) | W | no |
+| `/users/ME/conversations/48:notifications/messages/{id}/properties?name=isread` | PUT | `crates/chatsvc/src/activity_feed.rs` | mark one Activity item read or unread (Teams `markReadStatus`, `isread` `"true"` / `"false"`) | W | no |
+| `/users/ME/conversations/48:notifications/messages/{id}?behavior=softDelete` | DELETE | `crates/chatsvc/src/activity_feed.rs` | remove one Activity item (Teams `deleteMessage`) | W | no |
 | `/users/ME/conversations/48:notifications/properties?name=consumptionHorizonBookmark` | PUT | `crates/chatsvc/src/activity_feed.rs` | Activity Mark all as read (`0;{now};0`) | W | no |
 | `/users/ME/conversations/48:saved/messages?...` | GET | `crates/chatsvc/src/saved.rs` | saved messages list | R | no |
 | `/users/ME/conversations/{id}/rcmetadata/{rootId}` | PUT | `crates/chatsvc/src/saved.rs` | save / unsave message | W | no |
@@ -72,7 +73,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
-| `/v2.1/me/calendars/calendarView?startDate&endDate` | GET | `crates/chatsvc/src/calendar.rs` | Teams calendar with join links | R | yes - `/me/calendarView` (Teams skypeTeamsData not mapped) |
+| `/v2.1/me/calendars/calendarView?startDate&endDate` | GET | `crates/chatsvc/src/calendar.rs` | Teams calendar with join links; on-premises check when the people's calendars list fails | R | yes - `/me/calendarView` (Teams skypeTeamsData not mapped) |
 | `/beta/me/calendarEvents?StartDate={start}&EndDate={end}` | GET | `crates/chatsvc/src/calendar.rs` | Classic Teams calendar range. The official Windows Teams client cache contains the range request; a read-only request to the Teams service returned an object with `type` and `value`. The [synthetic fixture](../../crates/chatsvc/tests/fixtures/classic_calendar_events.json) preserves the observed event keys. | R | partly - Graph calendar access depends on mailbox permissions |
 | `/beta/me/calendarEvents/privateMeeting/schedulingService/create` | POST | `crates/chatsvc/src/calendar.rs` | Meet now | W | partly - `/me/onlineMeetings`; no ad-hoc chat unhide |
 | `/beta/chats/{id}/apps/chatentitlements` | GET | `crates/chatsvc/src/cards.rs` | apps entitled in a chat | R | partly - `/chats/{id}/installedApps` |
@@ -83,20 +84,35 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/beta/users/apps/aggregatedEntitlements?appbarview=userpinned` (body `[]`) | POST | `crates/chatsvc/src/app_bar.rs` | pinned apps and their `appBarOrder` for the left app bar | R | no - Graph lacks `appBarOrder` |
 | `/beta/users/apps/pinned` (`appBarPinnedApps`) | POST | `crates/chatsvc/src/app_bar.rs` | save pinned app order for the left app bar | W | no - Graph lacks `appBarOrder` |
 | `/beta/commands/com.microsoft.teamspace.inputextension.giphy/execute?version=1.0` | POST | `crates/chatsvc/src/gifs.rs` | GIF search and trending | R | no |
+| `/beta/users/sensitivityLabels?includeUnscopedLabels=true&applicableTo=teamwork&includeAllLabels=true` | GET | `crates/chatsvc/src/sensitivity_labels.rs` | names of the sensitivity labels, `[{id, name, displayName, subLabels}]`, for the `sensitivityLabelId` of an event and of `meetingCapability`. Source: worker bundle of Teams web (`allSensitivityLabelMiddleTierEndpoint`). Not tried on a real account. | R | partly - `/me/informationProtection/sensitivityLabels` |
+| `/beta/userSettings/breakthroughlist` | GET | `crates/chatsvc/src/priority_contacts.rs` | priority contacts, `{value: [<mri>]}`; they come through Do not disturb in the chat with them. Source: worker bundle of Teams web, read every 36 h there. | R | no |
+| `/beta/userSettings/breakthroughlist/manage` | POST | `crates/chatsvc/src/chat_requests.rs` | add or remove a priority contact ("Manage VIPs"): `{add: [mri]}` or `{remove: [mri]}` | W | no |
+| `/beta/userSettings/acceptlist/manage` | POST | `crates/chatsvc/src/chat_requests.rs` | accept the chat of somebody new, `{add: [mri]}`. The listing marks such a chat with `memberProperties.relationshipState.inQuarantine`. A group or meeting chat is accepted with PUT `v1/threads/{id}/members/{own mri}` and `{relationshipState: "Accepted"}`. Source: worker bundle of Teams web | W | no |
+| `/beta/userSettings/blocklist`, `/manage` | GET, POST | `crates/chatsvc/src/chat_requests.rs` | blocked people `{value: [<mri>]}`; block with `{add: [mri]}`, unblock with `{remove: [mri]}`. Source: worker bundle of Teams web | R, W | no |
 | `/beta/users/tenants` | GET | `crates/chatsvc/src/tenants.rs` | the account's tenants for the org switcher (`userType` member or guest; an account can be a member of several, the home one is the entry whose `userId` is the account's id in a session without a tenant); the home tenant id for search, links and Copilot (`crates/core/src/remote.rs`) | R | no - Graph lists only the tenant of the token |
 | `/beta/users/fetchShortProfile?...&includeBots=true` | POST | `crates/chatsvc/src/bot_profiles.rs` | bot names and images | R | no |
 | `/beta/users/useraggregatesettings` | POST | `crates/chatsvc/src/language_settings.rs`, `crates/chatsvc/src/sound_settings.rs` | translation, voice and recording policy settings, messaging policy (`allowPriorityMessages`, `allowPasteInternetImage`) | R | no |
 | `/beta/users/languageAccountSettings` | PATCH | `crates/chatsvc/src/language_settings.rs` | translation preferences | W | no |
+| `/beta/atpsafelinks/getpolicy/` | GET | `crates/chatsvc/src/safe_links.rs` | whether links go through Defender Safe Links at the click (`isATPSafelinksEnabled`, `cookie`, `webAffinitizedUrl`) | R | no |
 | `/beta/users/getUserTranscriptMeetingSettings/tenant/{tenantId}/user/{userId}` | GET | `crates/chatsvc/src/transcript_settings.rs` | speaker attribution preference in live captions and transcripts (`attributionSettings.enableSpeakerAttribution`) | R | no |
 | `/beta/users/updateUserTranscriptMeetingSettings/tenant/{tenantId}/user/{userId}` | PUT | `crates/chatsvc/src/transcript_settings.rs` | update speaker attribution preference in live captions and transcripts | W | no |
 | `/beta/usersettings/{mri}/ringtonesettings` | POST | `crates/chatsvc/src/sound_settings.rs` | ringtone | W | no |
 | `/beta/users/groupsSettings` (body: the own user id in a list) | POST | `crates/chatsvc/src/team_admin.rs` | whether the user may create teams, and whether names are checked | R | no - Graph has the organization's group settings, not what applies to the user |
+| `/beta/teams/findJoinRequests` | POST | `crates/chatsvc/src/join_requests.rs` | who asks to join a private team | R | no - Graph has no join requests |
+| `/beta/teams/joinRequestAdminAction?silentAction=false`, `/beta/teams/bulkJoinRequestAdminAction?silentAction=false` | POST | `crates/chatsvc/src/join_requests.rs` | accept or deny one or all of them | W | no - Graph can only add the person as a member, the request stays open |
 | `/beta/teams/create` | POST | `crates/chatsvc/src/team_admin.rs` | create a team | W | yes - `POST /teams`, but the Teams web token has no `Team.Create` |
+| `/beta/teams/{teamThreadId}`, `/beta/teams/{teamThreadId}/delete` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename a team, change its description or its privacy (`accessType` 1 private, 3 public), delete it | W | yes - `PATCH /teams/{id}`, `DELETE /groups/{id}`, but the Teams web token has no `TeamSettings.ReadWrite.All` / `Group.ReadWrite.All` |
+| `/beta/teams/{teamThreadId}/teamSettings` | PATCH | `crates/chatsvc/src/team_settings.rs` | what members and guests may do, one setting for each request (`spaceAdminSettings` as a text with `userSettings` or `guestSettings`). Read from `spaceAdminSettings` of the team's thread | W | yes - `PATCH /teams/{id}`, but the Teams web token has no `TeamSettings.ReadWrite.All` |
+| `/beta/teams/{teamThreadId}/joinCode` | GET, PUT, DELETE | `crates/chatsvc/src/team_settings.rs` | the code for joining a team: read, make a new one, remove it | R, W | no |
+| `/beta/teams/{groupId}/profilepicture?threadId={teamThreadId}` | POST | `crates/chatsvc/src/team_admin.rs` | change the picture of a team; the body is the picture | W | yes - `PUT /teams/{id}/photo/$value`, but the Teams web token has no `TeamSettings.ReadWrite.All` |
+| `/beta/teams/{teamThreadId}/allchannels` | PUT | `crates/chatsvc/src/deleted_channels.rs` | the deleted channels of a team (`Channels` with `Type` and `State`) | R | no |
+| `/beta/teams/{teamThreadId}/channels/{channelId}/restore` | PATCH | `crates/chatsvc/src/deleted_channels.rs` | bring back a deleted standard channel | W | no |
 | `/beta/teams/{teamThreadId}/channels` | POST | `crates/chatsvc/src/team_admin.rs` | create standard channel | W | yes - `POST /teams/{id}/channels`, but the Teams web token has no `Channel.Create` |
 | `/beta/teams/{teamThreadId}/channels/{channelId}` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename / delete standard channel | W | yes - `PATCH`/`DELETE /teams/{id}/channels/{id}`, no `Channel.ReadWrite.All` / `Channel.Delete.All` in the Teams web token |
 | `/beta/teams/{teamThreadId}/channels/{channelId}` | PATCH | `crates/chatsvc/src/team_admin.rs` | switch a standard channel between Posts and Threads with `chatModalityType` | W | no documented Graph equivalent for writing this modality |
+| `/beta/teams/{teamThreadId}/channels/{channelId}/members/{userMri}` | DELETE | `crates/chatsvc/src/team_admin.rs` | leave a private or shared channel | W | yes - `DELETE /teams/{id}/channels/{id}/members/{id}`, but the Teams web token has no `ChannelMember.ReadWrite.All` |
 | `teams.microsoft.com/api/mt/emea//beta/meetings/v1/options/{tenant}/{organizer}/{thread}/0?monarch=true` | GET | `crates/calling/src/meeting_options.rs` | meeting options read | R | partly - onlineMeeting GET (organizer only) |
-| `/beta/meetings/v1/options/{...}/0/0?monarch=true` | POST | `crates/calling/src/meeting_options.rs` | meeting options write (lobby, presenters, chat) | W | partly - onlineMeeting PATCH (organizer only, not live) |
+| `/beta/meetings/v1/options/{...}/0/0?monarch=true` | POST | `crates/calling/src/meeting_options.rs` | meeting options write, one option per request (names from the options read; a locked or missing one is never written; the sensitivity label is `SelectedSensitivityLabel`, type `SensitivityLabelList`, `currentValue: {name, id}`, source: Teams web, not tried on a real account) | W | partly - onlineMeeting PATCH (organizer only, not live) |
 | `/beta/meetings/fluidboard?threadId&organizerId&tenantId&meetingTitle` | GET | `crates/calling/src/whiteboard.rs` | meeting whiteboard URL | R | no |
 
 ## Chat service aggregator CSA (`teams.cloud.microsoft/api/csa/{region}/api/v1`)
@@ -104,7 +120,12 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
 | `/customemoji/metadata` | GET | `crates/chatsvc/src/custom_emojis.rs` | organization emoji keys for reactions and composer shortcodes | R | partly - beta `/teamwork/messaging/customEmojis` lacks the chat service reaction key |
-| `/teams/{teamThreadId}/tagCards?tagType=team` | GET | `crates/chatsvc/src/pins/tags.rs` | Channel mention suggestions when the Teams session lacks `TeamworkTag.Read` | R | yes, `/teams/{groupId}/tags` when permitted |
+| `/teams/{teamThreadId}/tagCards?tagType=team` | GET | `crates/chatsvc/src/pins/tags.rs` | Channel mention suggestions when the Teams session lacks `TeamworkTag.Read`; the tags of a team under "Manage tags" and who may change them (`teamTagSettings`) | R | yes, `/teams/{groupId}/tags` when permitted |
+| `/teams/users/me/tenantTagSettings` | GET | `crates/chatsvc/src/pins/tags.rs` | whether the organization allows tags and who may change them | R | no |
+| `/teams/{teamThreadId}/tags` | POST | `crates/chatsvc/src/pins/tags.rs` | create a tag with its people | W | yes - `POST /teams/{groupId}/tags`, needs `TeamworkTag.ReadWrite` |
+| `/teams/{teamThreadId}/tags/{tagId}` | PATCH, DELETE | `crates/chatsvc/src/pins/tags.rs` | rename (with `if-match`) and delete a tag | W | yes - `PATCH`/`DELETE /teams/{groupId}/tags/{id}`, needs `TeamworkTag.ReadWrite` |
+| `/teams/{teamThreadId}/tags/{tagId}/members?pageSize=200` | GET | `crates/chatsvc/src/pins/tags.rs` | who is in a tag | R | yes, `/teams/{groupId}/tags/{id}/members` when permitted |
+| `/teams/{teamThreadId}/memberTags?tagType=team&action={add,delete}` | POST | `crates/chatsvc/src/pins/tags.rs` | add people to a tag and take them out | W | yes - `POST`/`DELETE /teams/{groupId}/tags/{id}/members`, needs `TeamworkTag.ReadWrite` |
 | `/containers/{channelId}/posts?modality=conversational&teamId={teamThreadId}&...` | GET | `crates/chatsvc/src/pins/channel_feed.rs` | Threads channel feed: replies also sent to the channel, follow and unread state of each thread | R | no - Graph has no flag for the shared replies |
 | `/teams/users/me/conversationFolders?...` | GET | `crates/chatsvc/src/pins/chats.rs`, `crates/chatsvc/src/pins/folders.rs` | pinned chats and folder tree | R | no |
 | `/teams/users/me/conversationFolders?...` | POST | `crates/chatsvc/src/pins/chats.rs`, `crates/chatsvc/src/pins/folders.rs` | pin, unpin, reorder, create and move folder | W | no |
@@ -126,8 +147,10 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
+| `/groups/{groupId}/archive?setSpoSiteReadOnlyForMembers=true`, `/groups/{groupId}/unarchive` | POST | `crates/chatsvc/src/team_admin.rs` | archive or restore a team | W | yes - `POST /teams/{id}/archive`, but the Teams web token has no `TeamSettings.ReadWrite.All` |
 | `/teams/{groupId}/channels?forceSync=false` | POST | `crates/chatsvc/src/team_admin.rs` | create private channel | W | yes - `POST /teams/{id}/channels` with `membershipType: private`, no `Channel.Create` in the Teams web token |
 | `/teams/{groupId}/channels/{OID:substrateGroupId@tenant}?forceSync=false` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename / delete private channel | W | yes - as for standard channels, same missing scopes |
+| `/teams/{groupId}/channels/{OID:substrateGroupId@tenant}/restore` | PATCH | `crates/chatsvc/src/deleted_channels.rs` | bring back a deleted private or shared channel | W | no |
 
 ## Presence (`presence.teams.microsoft.com/v1`)
 
@@ -224,6 +247,7 @@ Teams on the web links (opened in a window, not requested by us): `crates/ui/sta
 |---|---|---|---|---|---|
 | `/evergreen-assets/audio/{file}.mp3` | GET | `crates/chatsvc/src/teams_cdn.rs` (URL), `crates/ui/desktop/src/notify/sound_cache.rs` (download) | notification sounds | R | no - static asset |
 | `/evergreen-assets/stickerassets/{name}-250x250/{file}?v=5` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/state/src/stickers.rs` | stickers | R | no |
+| `/evergreen-assets/funstuff/stickers/en-us/assets/{category}/Preview/{file}?v=5`, `/evergreen-assets/funstuff/meme/assets/Preview/{file}?v=5` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/state/src/stickers.rs` | sticker previews in the picker | R | no |
 | `/evergreen-assets/personal-expressions/v2/assets/emoticons/{id}/default/{size}_anim_f{tone}.png` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/ui-kit/src/emoticons/mod.rs` | emoticon images | R | no |
 | `/evergreen-assets/backgroundimages/config.json?v=7` + images from it | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/calling/src/background.rs` | call background catalog | R | no |
 
@@ -233,6 +257,11 @@ Teams on the web links (opened in a window, not requested by us): `crates/ui/sta
 |---|---|---|---|---|---|
 | `media*.giphy.com/...` (URL from message or GIF search) | GET | `crates/ui/state/src/remote_image.rs`, `crates/graph/src/content.rs` | GIF display | R | no |
 | `{site}/_api/v2.1/shares/{shareId}/driveItem`, `/drives/{d}/items/{i}/listItem`, `/media/transcripts`, `/media/transcripts/{t}/streamContent`, `DELETE /items/{i}` | GET, DELETE | `crates/chatsvc/src/recap.rs`, `crates/chatsvc/src/transcripts.rs` | recording item, expiry, transcripts, delete recording | R/W | partly - Graph `/shares`, listItem, `/onlineMeetings/{id}/transcripts` (vtt only, meeting-scoped), `DELETE /drives/{d}/items/{i}` |
+| `{site}/_api/v2.1/drives/{d}/items/{i}/requestAccess`, `/viewpoint/accessRequest` | POST, GET | `crates/chatsvc/src/recap.rs` | ask the owner of a recording for access, and whether they still have to answer | R/W | no |
+| `{site}/_api/v2.0/shares/{shareId}/permission/checkAccess` | POST | `crates/graph/src/files.rs` | who of a chat can open a pasted link: `{recipients: [{objectId}]}`, answer `value[].hasAccess`, `canBeInvited`. Source: web worker inner~4 `_checkAccess` (`sharepoint-share-service`) | R | no, Graph has no such check |
+| `{site}/_api/web/currentuser` | GET | `crates/session/src/strict_permissions/sharepoint_provenance.rs` | Manage access: who asks, as a user of the site | R | no, Graph's permissions have no site user |
+| `{site}/_api/web/lists(guid'{list}')/items({id})` | GET | `crates/session/src/strict_permissions/sharepoint_provenance.rs` | Manage access: own rights on the item and whether it has its own permissions | R | no |
+| `{site}/_api/web/lists(guid'{list}')/items({id})/RoleAssignments/GetByPrincipalId({p})` | GET | `crates/session/src/strict_permissions/sharepoint_provenance.rs` | Manage access: the direct grant before it is changed | R | no |
 | pre-authenticated `downloadUrl` / `uploadUrl` (`*.sharepoint.com`, issued by Graph) | GET, PUT, DELETE | `crates/graph/src/files.rs` | file download, chunked upload | R/W | already Graph-issued; chunk PUT is the documented protocol |
 
 ## Local (not Microsoft)

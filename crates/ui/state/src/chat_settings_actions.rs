@@ -133,16 +133,21 @@ impl AppState {
         self.chat_settings.settings()
     }
 
+    pub fn sign_language(&self) -> chatsvc::SignLanguageSettings {
+        self.chat_settings.sign_language()
+    }
+
     pub fn refresh_chat_settings(&mut self, cx: &mut Context<Self>) {
         let Some(engine) = self.engine.clone() else {
             return;
         };
         let read = runtime::spawn(async move { engine.refresh_chat_settings().await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let document = match read.await {
                 Ok(Ok(document)) => document,
                 Ok(Err(error)) => {
-                    log::warn!("chat settings not read: {error}");
+                    log.record_debug(format!("chat settings not read: {error}"));
                     this.update(cx, |state, _| state.account_settings_failed = true)
                         .ok();
                     return;
@@ -161,7 +166,7 @@ impl AppState {
         };
         let previous = self.chat_settings.clone();
         let mut updated = previous.clone();
-        updated.apply(change);
+        updated.apply(change.clone());
         self.apply_chat_settings(updated, cx);
         let Some(engine) = engine_or_demo else {
             return;
@@ -181,6 +186,7 @@ impl AppState {
         }
         let _ = teams_core::store_chat_settings(&self.store, &document);
         self.chat_settings = document;
+        self.apply_interpreters();
         cx.emit(AppEvent::ChatSettings);
         cx.notify();
     }
@@ -417,7 +423,10 @@ mod tests {
             Ok(AppEvent::ChatSettings)
         ));
         home.update(cx, |state, cx| state.set_shown(true, cx));
-        assert!(home_changes.try_recv().is_err());
+        assert!(
+            !std::iter::from_fn(|| home_changes.try_recv().ok())
+                .any(|event| matches!(event, AppEvent::ChatSettings))
+        );
 
         guest.update(cx, |state, cx| {
             state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx);

@@ -15,7 +15,7 @@ use gpui::{
     Action, Anchor, AnyElement, App, AppContext, Bounds, Context, DismissEvent, Edges, Entity,
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding,
     ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, WeakEntity, Window, anchored, deferred, div, prelude::FluentBuilder, px, rems,
+    Styled, WeakEntity, Window, anchored, deferred, div, point, prelude::FluentBuilder, px, rems,
 };
 use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
 use gpui_base::TestSupportExt as _;
@@ -1346,10 +1346,20 @@ impl PopupMenu {
     }
 
     /// Calculate the anchor corner and left offset for child submenu
-    fn update_submenu_menu_anchor(&mut self, window: &Window) {
+    fn update_submenu_menu_anchor(&mut self, window: &Window, cx: &App) {
         let bounds = self.bounds;
-        let max_width = self.max_width();
-        let (anchor, left) = if max_width + bounds.origin.x > window.bounds().size.width {
+        let submenu_width = self
+            .active_submenu()
+            .map(|submenu| submenu.read(cx).bounds.size.width)
+            .filter(|width| *width > px(0.));
+        let window_width = window.viewport_size().width;
+        let opens_left = match submenu_width {
+            Some(width) => {
+                bounds.right() + width > window_width && bounds.left() >= width - px(16.)
+            }
+            None => self.max_width() + bounds.origin.x > window_width,
+        };
+        let (anchor, left) = if opens_left {
             (Anchor::TopRight, -px(16.))
         } else {
             (Anchor::TopLeft, bounds.size.width - px(8.))
@@ -1614,6 +1624,7 @@ impl PopupMenu {
                         deferred(
                             anchored()
                                 .anchor(anchor)
+                                .offset(point(left, px(0.)))
                                 .child(
                                     div()
                                         .id("submenu")
@@ -1621,7 +1632,6 @@ impl PopupMenu {
                                         .occlude()
                                         .when(is_bottom_pos, |this| this.bottom_0())
                                         .when(!is_bottom_pos, |this| this.top_neg_1())
-                                        .left(left)
                                         .child(menu.clone()),
                                 )
                                 .snap_to_window_with_margin(Edges::all(EDGE_PADDING)),
@@ -1650,7 +1660,7 @@ struct RenderOptions {
 
 impl Render for PopupMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.update_submenu_menu_anchor(window);
+        self.update_submenu_menu_anchor(window, cx);
 
         // Submenus attached via the public `item()` + `PopupMenuItem::submenu()`
         // path (from contexts that only have the menu value, e.g. a table
@@ -1730,7 +1740,15 @@ impl Render for PopupMenu {
                             .filter(|(ix, item)| !(*ix + 1 == items_count && item.is_separator()))
                             .map(|(ix, item)| self.render_item(ix, item, options, window, cx)),
                     )
-                    .on_prepaint(move |bounds, _, cx| view.update(cx, |r, _| r.bounds = bounds)),
+                    .on_prepaint(move |bounds, _, cx| {
+                        view.update(cx, |menu, cx| {
+                            let resized = menu.bounds.size.width != bounds.size.width;
+                            menu.bounds = bounds;
+                            if let Some(parent) = menu.parent_menu.clone().filter(|_| resized) {
+                                parent.update(cx, |_, cx| cx.notify()).ok();
+                            }
+                        })
+                    }),
             )
             .when(self.scrollable, |this| {
                 this.vertical_scrollbar(&self.scroll_handle)

@@ -151,6 +151,13 @@ fn library_sharepoint_url(raw: &str) -> Option<Url> {
     Some(url)
 }
 
+/// Original file web URL for a user-initiated browser fallback. This does
+/// not resolve sharing links, send credentials or open a URL itself.
+pub fn library_sharepoint_browser_url(raw: &str) -> Option<String> {
+    let url = library_sharepoint_url(raw)?;
+    (url.path() != "/").then(|| url.into())
+}
+
 fn safe_library_site_segment(raw: &str) -> bool {
     let source = raw.as_bytes();
     let mut decoded = Vec::with_capacity(source.len());

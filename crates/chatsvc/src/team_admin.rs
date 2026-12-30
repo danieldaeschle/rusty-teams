@@ -76,6 +76,37 @@ pub enum TeamMemberOutcome {
     LastOwner,
 }
 
+/// What an owner does with a whole team.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TeamChange {
+    Edit {
+        name: Option<String>,
+        description: Option<String>,
+        privacy: Option<TeamPrivacy>,
+        /// From [`TeamCreation`].
+        check_name: bool,
+    },
+    Archive {
+        read_only_site: bool,
+    },
+    Restore,
+    Delete,
+}
+
+fn team_edit_body(
+    name: Option<&str>,
+    description: Option<&str>,
+    privacy: Option<TeamPrivacy>,
+    check_name: bool,
+) -> Value {
+    let mut body = channel_edit_body(ChannelEdit { name, description });
+    if let Some(privacy) = privacy {
+        body["accessType"] = json!(privacy.access_type());
+    }
+    body["validationRequired"] = json!(check_name);
+    body
+}
+
 /// The role number of a plain member in a bulk add; 1 is an owner.
 const MEMBER_ROLE: u8 = 0;
 const ADD_MEMBERS_BATCH: usize = 25;
@@ -228,6 +259,7 @@ pub fn new_team_body(team: &NewTeam<'_>) -> Value {
     })
 }
 
+const LAST_CHANNEL_OWNER_CODE: &str = "OperationDeniedAsMemberIsLastAdminInChannel";
 const LAST_OWNER_CODE: &str = "OperationDeniedAsMemberIsLastAdminInTeam";
 
 impl Mailbox<'_> {
@@ -275,9 +307,9 @@ pub fn private_channel_body(channel: &NewChannel<'_>) -> Value {
 }
 
 pub struct TeamAdmin<T: CsaTransport = SessionTransport> {
-    middle_tier: T,
-    provisioning: T,
-    region: String,
+    pub(crate) middle_tier: T,
+    pub(crate) provisioning: T,
+    pub(crate) region: String,
 }
 
 impl TeamAdmin<SessionTransport> {
@@ -418,6 +450,51 @@ impl<T: CsaTransport> TeamAdmin<T> {
         ensure_success(&answer)
     }
 
+    /// Teams sends the picture itself as the body, and calls it JSON.
+    pub async fn set_team_picture(
+        &self,
+        team_thread_id: &str,
+        group_id: &str,
+        picture_base64: &str,
+    ) -> Result<()> {
+        let mut request = Request::get(self.teams_url(&format!(
+            "{}/profilepicture?threadId={}",
+            encode(group_id),
+            encode(team_thread_id)
+        )));
+        request.method = Method::Post;
+        request.body_base64 = Some(picture_base64.to_owned());
+        let mut request = with_headers(request);
+        request
+            .headers
+            .push(("Content-Type".to_owned(), "application/json".to_owned()));
+        let answer = self.middle_tier.send(request).await?;
+        refusal(&answer.body, "team picture")?;
+        ensure_success(&answer)
+    }
+
+    pub async fn leave_channel(
+        &self,
+        team_thread_id: &str,
+        channel_id: &str,
+        my_user_id: &str,
+    ) -> Result<LeaveTeamOutcome> {
+        let answer = self
+            .middle_tier
+            .send(with_headers(Request::delete(format!(
+                "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{}/channels/{}/members/{}",
+                self.region,
+                encode(team_thread_id),
+                encode(channel_id),
+                encode(&format!("8:orgid:{my_user_id}"))
+            ))))
+            .await?;
+        if answer.body.to_string().contains(LAST_CHANNEL_OWNER_CODE) {
+            return Ok(LeaveTeamOutcome::LastOwner);
+        }
+        ensure_success(&answer).map(|()| LeaveTeamOutcome::Left)
+    }
+
     pub async fn leave_team(
         &self,
         team_thread_id: &str,
@@ -431,6 +508,63 @@ impl<T: CsaTransport> TeamAdmin<T> {
             TeamMemberOutcome::Changed => LeaveTeamOutcome::Left,
             TeamMemberOutcome::LastOwner => LeaveTeamOutcome::LastOwner,
         })
+    }
+
+    pub async fn change_team(
+        &self,
+        team_thread_id: &str,
+        group_id: &str,
+        change: &TeamChange,
+    ) -> Result<()> {
+        let team = format!(
+            "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{}",
+            self.region,
+            encode(team_thread_id)
+        );
+        let group = format!(
+            "https://teams.cloud.microsoft/fabric/{}/templates/api/groups/{}",
+            self.region,
+            encode(group_id)
+        );
+        let (service, request) = match change {
+            TeamChange::Edit {
+                name,
+                description,
+                privacy,
+                check_name,
+            } => {
+                let body = team_edit_body(
+                    name.as_deref(),
+                    description.as_deref(),
+                    *privacy,
+                    *check_name,
+                );
+                (
+                    &self.middle_tier,
+                    Request::with_body(Method::Patch, team, body),
+                )
+            }
+            TeamChange::Archive { read_only_site } => {
+                let site = if *read_only_site {
+                    "?setSpoSiteReadOnlyForMembers=true"
+                } else {
+                    ""
+                };
+                let url = format!("{group}/archive{site}");
+                (
+                    &self.provisioning,
+                    Request::with_body(Method::Post, url, Value::Null),
+                )
+            }
+            TeamChange::Restore => (
+                &self.provisioning,
+                Request::with_body(Method::Post, format!("{group}/unarchive"), Value::Null),
+            ),
+            TeamChange::Delete => (&self.middle_tier, Request::delete(format!("{team}/delete"))),
+        };
+        let answer = service.send(with_headers(request)).await?;
+        refusal(&answer.body, "team change")?;
+        ensure_success(&answer)
     }
 
     pub async fn change_team_member(
@@ -560,7 +694,7 @@ impl<T: CsaTransport> TeamAdmin<T> {
             }))
     }
 
-    fn teams_url(&self, path: &str) -> String {
+    pub(crate) fn teams_url(&self, path: &str) -> String {
         format!(
             "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{path}",
             self.region
@@ -632,7 +766,7 @@ impl<T: CsaTransport> TeamAdmin<T> {
         }
     }
 
-    fn middle_tier_channel_url(&self, channel: ExistingChannel<'_>) -> String {
+    pub(crate) fn middle_tier_channel_url(&self, channel: ExistingChannel<'_>) -> String {
         format!(
             "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{}/channels/{}",
             self.region,
@@ -647,8 +781,18 @@ impl<T: CsaTransport> TeamAdmin<T> {
         substrate_group_id: &str,
         mailbox: Mailbox<'_>,
     ) -> String {
+        let channel = self.provisioning_channel_path(channel, substrate_group_id, mailbox);
+        format!("{channel}?forceSync=false")
+    }
+
+    pub(crate) fn provisioning_channel_path(
+        &self,
+        channel: ExistingChannel<'_>,
+        substrate_group_id: &str,
+        mailbox: Mailbox<'_>,
+    ) -> String {
         format!(
-            "https://teams.cloud.microsoft/fabric/{}/templates/api/teams/{}/channels/{}?forceSync=false",
+            "https://teams.cloud.microsoft/fabric/{}/templates/api/teams/{}/channels/{}",
             self.region,
             channel.group_id,
             encode(&substrate_channel_id(substrate_group_id, mailbox.tenant_id))
@@ -657,14 +801,14 @@ impl<T: CsaTransport> TeamAdmin<T> {
 }
 
 /// A refusal can also come with status 200 and only the code in the body.
-fn refusal(body: &Value, action: &str) -> Result<()> {
+pub(crate) fn refusal(body: &Value, action: &str) -> Result<()> {
     match body["errorCode"].as_str().unwrap_or_default() {
         "" => Ok(()),
         code => Err(Error::UnexpectedAnswer(format!("{action}: {code}"))),
     }
 }
 
-fn with_anchor(request: Request, mailbox: Mailbox<'_>) -> Request {
+pub(crate) fn with_anchor(request: Request, mailbox: Mailbox<'_>) -> Request {
     let mut request = with_headers(request);
     request
         .headers

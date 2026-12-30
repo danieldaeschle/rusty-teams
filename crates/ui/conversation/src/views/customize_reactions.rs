@@ -297,6 +297,7 @@ pub fn open_customize_reactions(state: Entity<AppState>, window: &mut Window, cx
             .title(tr("reactions.customize_title"))
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
 }

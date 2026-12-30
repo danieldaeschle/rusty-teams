@@ -449,11 +449,16 @@ impl MenuActions {
             popup = popup.item(item(tr("message_menu.edit"), IconName::Pencil, edit));
         }
         if let Some(toggle_follow) = self.toggle_follow.clone() {
-            popup = popup.item(if self.followed {
-                item(follow_label(true), IconName::BellOff, toggle_follow)
+            let glyph = if self.followed {
+                "unfollow_thread"
             } else {
-                item(follow_label(false), IconName::Bell, toggle_follow)
-            });
+                "follow_thread"
+            };
+            popup = popup.item(
+                PopupMenuItem::new(follow_label(self.followed))
+                    .icon(symbol(glyph, 18., theme::text()))
+                    .on_click(move |_, window, cx| toggle_follow(window, cx)),
+            );
         }
         if let Some(refresh_card) = self.refresh_card.clone() {
             popup = popup.item(item(

@@ -25,6 +25,11 @@ use teams_core::{
     ExecuteAction, FileCard, FileKind, ImageRef, MessageDensity, WindowDirection, without_islands,
 };
 
+mod channel_about;
+#[cfg(any(test, feature = "test-support"))]
+pub use channel_about::{
+    CHANNEL_DETAILS_DESCRIPTION_TAG, CHANNEL_DETAILS_OPTIONS_TAG, CHANNEL_DETAILS_UPDATES_TAG,
+};
 mod channel_details;
 #[cfg(any(test, feature = "test-support"))]
 pub use channel_details::{
@@ -47,31 +52,43 @@ mod activity_read;
 mod agent_menu_tests;
 mod appear_tracker;
 #[cfg(test)]
+mod chat_call_tests;
+#[cfg(test)]
 mod copilot_tests;
+#[cfg(test)]
+mod covering_pane_tests;
 mod header;
 mod header_fit;
 #[cfg(any(test, feature = "test-support"))]
 pub use header::BACK_TO_CHANNEL_TAG;
 #[cfg(any(test, feature = "test-support"))]
 pub use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
+mod channel_lock;
+mod chat_request;
 mod jump;
 mod notes_space;
 mod open;
+pub(crate) use open::user_active;
 mod paging;
 mod pins;
 mod proposal;
 mod reactions;
 mod recap;
+mod recap_access;
 mod receipt_fade;
 mod render_env;
 mod scheduled;
 mod send;
 mod shared;
+mod shared_upload;
+mod suggested_replies;
 mod thread_pane;
 mod transcript;
 mod transfer_picker;
 #[cfg(any(test, feature = "test-support"))]
-pub use thread_pane::{THREAD_PANE_HANDLE_TAG, THREAD_PANE_SEND_TO_TAG, THREAD_PANE_TAG};
+pub use thread_pane::{
+    THREAD_PANE_FOLLOW_TAG, THREAD_PANE_HANDLE_TAG, THREAD_PANE_SEND_TO_TAG, THREAD_PANE_TAG,
+};
 mod unsent;
 
 pub use unsent::any_unsent_message;
@@ -79,7 +96,7 @@ pub use unsent::any_unsent_message;
 use super::add_people_dialog::open_add_people;
 use super::app_hooks::{PopOutTarget, pop_out};
 use super::attachments::FileActions;
-use super::avatar::{bot_tile, member_stack, person_avatar};
+use super::avatar::{bot_tile, member_stack, person_avatar, spec_avatar};
 use super::channel_tabs::ChannelPane;
 use super::composer::{Composer, ComposerEvent, Outgoing};
 use super::find_panel::{FIND_PANEL_WIDTH, FindPanel};
@@ -93,6 +110,7 @@ use super::message_row::{
 use super::new_chat::NewChatDraft;
 use super::pin_banner::{pin_banner_inset, pin_banner_overlay};
 use super::post_card::render_post;
+use super::post_fold::PostFolds;
 use super::profile_card::opens_profile_on_avatar;
 use super::proposal_card;
 use super::reaction_picker::{PickHandler, ReactionPicker};
@@ -109,6 +127,7 @@ use crate::agents::{AgentRun, StartRequest};
 use crate::app_state::{
     AppEvent, AppState, CalendarRequest, Selection, WebViewProfile, selection_title,
 };
+use crate::call::ChatCallRoster;
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
 use crate::chat_settings_actions::ChannelPostOrder;
@@ -125,7 +144,7 @@ use crate::read_state::ReadTrigger;
 use crate::render::hooks::{QuoteJump, with_quote_jump};
 use crate::rows::{
     Delivery, LocalImage, MessageRow, PendingReactions, Row, RowContext, StartInfo, chat_rows,
-    message_text, placeholder_rows, thread_channel_rows, thread_list_rows, thread_rows,
+    message_copy, placeholder_rows, thread_channel_rows, thread_list_rows, thread_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -345,6 +364,13 @@ impl CallChat {
     }
 }
 
+/// How a window of its own was asked to go.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    Return,
+    Close,
+}
+
 pub struct ConversationView {
     app: Entity<AppState>,
     pinned: bool,
@@ -382,6 +408,7 @@ pub struct ConversationView {
     feedback: Option<proposal::Feedback>,
     draft_created: Option<(Vec<String>, String)>,
     unsent_new_chat: Option<send::UnsentNewChat>,
+    started_new_chat: Option<send::StartedNewChat>,
     draft_error: Option<String>,
     saved_jump: Option<(Selection, String, Option<String>)>,
     rows: Rc<RefCell<Vec<Row>>>,
@@ -401,6 +428,7 @@ pub struct ConversationView {
     context_serial: u64,
     timeline_bounds: TimelineBounds,
     post_message_bounds: PostMessageBounds,
+    post_folds: PostFolds,
     transcript: Entity<transcript::Transcript>,
     /// Whether the cached rows need to be redrawn.
     transcript_changed: bool,
@@ -410,6 +438,8 @@ pub struct ConversationView {
     typing_offset: Rc<Cell<f32>>,
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
+    /// Files picked in the Shared tab are on their way into the chat.
+    chat_upload_running: bool,
     header_width: Rc<Cell<f32>>,
     header_title_width: Cell<f32>,
     /// How wide the buttons of each conversation's header were drawn.
@@ -417,6 +447,10 @@ pub struct ConversationView {
     header_fit: header_fit::HeaderFit,
     /// The header offers "Back to meeting" instead of Join.
     header_in_meeting: Cell<bool>,
+    /// The faces beside Join and how many digits count the others: both change its width.
+    header_call_faces: Cell<(usize, usize)>,
+    /// Who is in the call that runs in this group chat, followed while the header shows it.
+    chat_call: Option<ChatCallRoster>,
     header_has_copilot: Cell<bool>,
     toolbar_pinned: Option<String>,
     toolbar_suppressed: Option<String>,
@@ -432,13 +466,14 @@ pub struct ConversationView {
     copilot: copilot::CopilotPane,
     pinned_posts_expanded: bool,
     details_people_expanded: bool,
+    details_updates_expanded: bool,
     channel_details_scroll: ScrollHandle,
     scroller_watch: Option<(EntityId, Subscription)>,
     pin_previews: HashMap<String, pins::PinPreview>,
     pin_fetches: HashSet<String>,
     notice: Option<String>,
-    /// The user wanted to return this window to the main one while it held something unstored.
-    return_refused: Cell<bool>,
+    /// The user wanted this window away while it held something unstored.
+    stays_for: Cell<Option<Leaving>>,
     /// The notice raised by a failed older-messages load, to clear it once a load works.
     older_failed_notice: Option<String>,
     scheduled_failure: Option<scheduled::ScheduledFailure>,
@@ -448,6 +483,8 @@ pub struct ConversationView {
     rebuild_generation: u64,
     window_active: bool,
     covered: bool,
+    /// The chat request whose messages are shown before an answer.
+    previewed_request: Option<String>,
     /// The conversation opened without an engine, like the one reopened at start. Personal
     /// accounts never get an engine, so there it stays set and nothing waits for it.
     opened_offline: bool,
@@ -469,6 +506,7 @@ pub struct ConversationView {
     find_panel: Option<Entity<FindPanel>>,
     find_subscription: Option<Subscription>,
     group_name: GroupNameSlot,
+    members_open: Rc<Cell<bool>>,
     clip_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -689,6 +727,7 @@ impl ConversationView {
                     .unwrap_or(false)
             }),
             video,
+            external: false,
         }
     }
 
@@ -1080,7 +1119,7 @@ impl ConversationView {
             cx.subscribe_in(&app, window, Self::on_app_event),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
             cx.observe(&composer, |this, _, cx| {
-                if this.return_refused.get() {
+                if this.stays_for.get().is_some() {
                     cx.notify();
                 }
             }),
@@ -1139,9 +1178,7 @@ impl ConversationView {
         let typing_measure = Rc::new(TypingMeasure::default());
         let typing_pulse = cx.new({
             let typing_measure = typing_measure.clone();
-            |_| TypingPulse {
-                measure: typing_measure,
-            }
+            |cx| TypingPulse::new(typing_measure, composer.clone(), cx)
         });
         let last_feed_shape = (ChannelKind::Posts, app.read(cx).channel_post_order);
         let thread_pane_width = thread_pane::stored_pane_width(&app.read(cx).store);
@@ -1179,6 +1216,7 @@ impl ConversationView {
             feedback: None,
             draft_created: None,
             unsent_new_chat: None,
+            started_new_chat: None,
             draft_error: None,
             saved_jump: None,
             rows: Rc::new(RefCell::new(Vec::new())),
@@ -1198,6 +1236,7 @@ impl ConversationView {
             context_serial: 0,
             timeline_bounds: TimelineBounds::default(),
             post_message_bounds,
+            post_folds: PostFolds::default(),
             transcript,
             transcript_changed: true,
             transcript_look: None,
@@ -1205,11 +1244,14 @@ impl ConversationView {
             typing_offset: Rc::new(Cell::new(TYPING_BOTTOM_GAP)),
             typing_measure,
             typing_pulse,
+            chat_upload_running: false,
             header_width: Rc::default(),
             header_title_width: Cell::default(),
             header_buttons_width: RefCell::default(),
             header_fit: header_fit::HeaderFit::default(),
             header_in_meeting: Cell::default(),
+            header_call_faces: Cell::default(),
+            chat_call: None,
             header_has_copilot: Cell::default(),
             toolbar_pinned: None,
             toolbar_suppressed: None,
@@ -1225,12 +1267,13 @@ impl ConversationView {
             copilot: copilot::CopilotPane::default(),
             pinned_posts_expanded: false,
             details_people_expanded: false,
+            details_updates_expanded: false,
             channel_details_scroll: ScrollHandle::new(),
             scroller_watch: None,
             pin_previews: HashMap::new(),
             pin_fetches: HashSet::new(),
             notice: None,
-            return_refused: Cell::new(false),
+            stays_for: Cell::new(None),
             older_failed_notice: None,
             scheduled_failure: None,
             scheduled_in_flight: HashSet::new(),
@@ -1239,6 +1282,7 @@ impl ConversationView {
             rebuild_generation: 0,
             window_active: window.is_window_active(),
             covered: false,
+            previewed_request: None,
             opened_offline: false,
             pane: ChannelPane::Posts,
             recap: recap::RecapState::default(),
@@ -1258,6 +1302,7 @@ impl ConversationView {
             find_panel: None,
             find_subscription: None,
             group_name: GroupNameSlot::default(),
+            members_open: Rc::default(),
             clip_task: None,
             _subscriptions: subscriptions,
         };
@@ -1323,6 +1368,7 @@ impl ConversationView {
                 .update(cx, |view, cx| view.set_covered(covered, cx));
         }
         if covered {
+            self.chat_call = None;
             self.shared.cover_bulk_delete_context();
             self.save_draft_now(cx);
         } else {
@@ -1330,6 +1376,9 @@ impl ConversationView {
             let this = cx.weak_entity();
             cx.defer(move |cx| {
                 this.update(cx, |this, cx| {
+                    if this.shared_active() || this.recap_active() || this.channel_details_open {
+                        this.refresh_shared_items(cx);
+                    }
                     this.mark_read(ReadTrigger::Open, cx);
                     cx.notify();
                 })
@@ -1439,6 +1488,7 @@ impl ConversationView {
             AppEvent::Jump => self.apply_pending_jump(cx),
             AppEvent::Status => {
                 self.cancel_bulk_delete_if_session_changed(cx);
+                self.refresh_shared_after_visibility_change(cx);
                 self.load_after_connect(cx);
                 if let Some(current) = self.current.as_mut()
                     && current.sync.failed
@@ -1447,7 +1497,10 @@ impl ConversationView {
                 }
                 self.start_fetch(cx);
             }
-            AppEvent::EngineReady => self.cancel_bulk_delete_if_session_changed(cx),
+            AppEvent::EngineReady => {
+                self.cancel_bulk_delete_if_session_changed(cx);
+                self.refresh_shared_after_visibility_change(cx);
+            }
             AppEvent::Directory => {
                 self.refresh_reactor_names(cx);
                 cx.notify();
@@ -1481,6 +1534,7 @@ impl ConversationView {
             | AppEvent::CaptionsEnded { .. }
             | AppEvent::Settings(_)
             | AppEvent::Profile
+            | AppEvent::Citation
             | AppEvent::CallHistory
             | AppEvent::CustomEmoji
             | AppEvent::Ring
@@ -1496,7 +1550,11 @@ impl ConversationView {
             | AppEvent::Spellcheck
             | AppEvent::Org(_) => {}
             AppEvent::Call => self.refresh_join_button(cx),
-            AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
+            AppEvent::LiveMeeting => {
+                self.follow_chat_call(cx);
+                cx.notify();
+            }
+            AppEvent::Refresh => cx.notify(),
             AppEvent::Saved | AppEvent::Reminders => cx.notify(),
             AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.refresh_rows(cx),
@@ -1593,6 +1651,10 @@ impl ConversationView {
             ComposerEvent::FocusMessages => window.focus(&self.focus_handle, cx),
             ComposerEvent::Typing => self.send_typing(cx),
             ComposerEvent::Edited => {}
+            ComposerEvent::ShowParticipants => {
+                self.members_open.set(true);
+                cx.notify();
+            }
             ComposerEvent::ClosePost => self.cancel_new_post(window, cx),
             ComposerEvent::RestorePost(subject) => {
                 self.composer
@@ -1614,7 +1676,15 @@ impl ConversationView {
     }
 
     fn render_typing_line(&mut self, cx: &App) -> Option<AnyElement> {
-        self.typing_shown = self.typing_faces(cx);
+        let request = self.chat_request(cx);
+        let hidden = self.shared_active()
+            || self.recap_active()
+            || request.is_some_and(|request| self.shows_request_page(&request));
+        self.typing_shown = if hidden {
+            Vec::new()
+        } else {
+            self.typing_faces(cx)
+        };
         let faces = &self.typing_shown;
         if faces.is_empty() {
             return None;
@@ -1685,6 +1755,11 @@ impl ConversationView {
     pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer
             .update(cx, |composer, cx| composer.focus(window, cx));
+    }
+
+    pub fn show_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.show_commands(window, cx));
     }
 
     pub fn reply_to_latest_from_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1870,7 +1945,10 @@ impl ConversationView {
             .ok()
             .and_then(|mut found| found.remove(message_id));
         if let Some(record) = record {
-            cx.write_to_clipboard(ClipboardItem::new_string(message_text(&record)));
+            let me = self.row_context(cx).my_user_id;
+            let record = teams_core::without_blocked_content(&record, me.as_deref());
+            let (text, html) = message_copy(&record);
+            app_base::rich_clipboard::write(text, html, cx);
         }
     }
 
@@ -2116,6 +2194,7 @@ impl ConversationView {
             .flatten();
         let (delegate, manage_agents) = self.delegate_entries(key, cx);
         let post_followed = self.post_follow(key, cx);
+        let readable = !message.hides_content();
         MessageMenu {
             app: self.app.clone(),
             key: key.to_owned(),
@@ -2126,14 +2205,15 @@ impl ConversationView {
             open_thread: starts_thread.then(|| {
                 action(|this, key, window, cx| this.open_thread(key.to_owned(), window, cx))
             }),
-            forward: Some(action(|this, key, _, cx| this.forward_message(key, cx))),
-            forward_multiple: in_chat
+            forward: readable.then(|| action(|this, key, _, cx| this.forward_message(key, cx))),
+            forward_multiple: (in_chat && readable)
                 .then(|| action(|this, key, _, cx| this.start_forward_selection(key, cx))),
             copy_link: Some(action(|this, key, _, cx| this.copy_link(key, cx))),
             copy: action(|this, key, _, cx| this.copy_text(key, cx)),
-            translate: Some(action(|this, key, _, cx| this.translate_message(key, cx))),
+            translate: readable.then(|| action(|this, key, _, cx| this.translate_message(key, cx))),
             translate_label,
-            share_to_outlook: Some(action(|this, key, _, cx| this.share_to_outlook(key, cx))),
+            share_to_outlook: readable
+                .then(|| action(|this, key, _, cx| this.share_to_outlook(key, cx))),
             save: Some(action(|this, key, _, cx| this.toggle_saved(key, cx))),
             saved,
             // A message still sending has no server id yet, so Teams cannot keep a reminder.
@@ -2173,6 +2253,11 @@ impl ConversationView {
         }
     }
 
+    /// Not while a notice or a chat request stands in place of the composer.
+    fn takes_dropped_files(&self, cx: &App) -> bool {
+        self.shared_active() || (self.write_lock(cx).is_none() && self.chat_request(cx).is_none())
+    }
+
     fn render_drop_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let target = match self.current.as_ref().map(|current| &current.selection) {
             Some(Selection::Chat(_)) => DropTarget::Chat,
@@ -2187,6 +2272,8 @@ impl ConversationView {
             .unwrap_or_default();
         let (heading, detail) = drop_overlay_text(title, target, self.drag_file_count.max(1));
         let composer = self.composer.clone();
+        let access_overview_active = self.access_overview_active(cx);
+        let refused = !self.takes_dropped_files(cx);
         div()
             .id("drop-overlay")
             .absolute()
@@ -2196,7 +2283,7 @@ impl ConversationView {
             .opacity(0.)
             .bg(theme::drop_background())
             .drag_over::<ExternalPaths>(move |style, _, _, cx| {
-                if composer.read(cx).is_editing() {
+                if refused || access_overview_active || composer.read(cx).is_editing() {
                     style
                 } else {
                     style.opacity(1.)
@@ -2215,6 +2302,9 @@ impl ConversationView {
                 let paths = dropped.paths().to_vec();
                 if this.shared_active() {
                     this.upload_paths(paths, window, cx);
+                    return;
+                }
+                if !this.takes_dropped_files(cx) {
                     return;
                 }
                 this.composer
@@ -2325,6 +2415,7 @@ impl Render for ConversationView {
             .on_action(cx.listener(|this, _: &ScrollMessagesToBottom, _, cx| {
                 this.scroll_messages(MessageScroll::Bottom, cx)
             }));
+        self.follow_chat_call(cx);
         let drafting = self.draft_active;
         if self.current.is_none() && !drafting {
             self.hide_transcript(cx);
@@ -2376,6 +2467,7 @@ impl Render for ConversationView {
                 .zip(self.reply_composer().cloned()),
             timeline: self.timeline_bounds.clone(),
             post_message_bounds: self.post_message_bounds.clone(),
+            post_folds: self.post_folds.clone(),
             agent_runs: self.agent_runs.clone(),
             reaction_proposals: self.reaction_proposals.clone(),
             forward_selection: forward_selection.clone(),
@@ -2428,7 +2520,7 @@ impl Render for ConversationView {
                             actions.under_author = message.replied_in.as_deref().map(|replied| {
                                 let open = env
                                     .open_thread_at(replied.root_id.clone(), message.key.clone());
-                                replied_in(replied, index, Some(open)).into_any_element()
+                                replied_in(replied, Some(open)).into_any_element()
                             });
                             if !message.series.has_prev
                                 && message.call.is_none()
@@ -2443,7 +2535,6 @@ impl Render for ConversationView {
                                     row,
                                     message,
                                     thread,
-                                    index,
                                     env.open_thread_of(message),
                                     compact,
                                     &env.app.read(cx).directory,
@@ -2509,8 +2600,11 @@ impl Render for ConversationView {
                                 .gap(px(8.))
                                 .pt(px(32.))
                                 .pb(px(16.))
-                                .child(match start.user_id.as_deref() {
-                                    Some(user_id) if is_bot_id(user_id) => bot_tile(
+                                .child(match (&start.group_avatar, start.user_id.as_deref()) {
+                                    (Some(avatar), _) => {
+                                        spec_avatar(&state.directory, avatar, 56., theme::surface())
+                                    }
+                                    (None, Some(user_id)) if is_bot_id(user_id) => bot_tile(
                                         &state.directory,
                                         &Face {
                                             user_id: Some(user_id.to_owned()),
@@ -2518,7 +2612,7 @@ impl Render for ConversationView {
                                         },
                                         56.,
                                     ),
-                                    user_id => person_avatar(
+                                    (None, user_id) => person_avatar(
                                         &state.directory,
                                         user_id,
                                         &start.avatar_name,
@@ -2548,6 +2642,7 @@ impl Render for ConversationView {
         )
         .with_row_style(StyleRefinement::default().px(px(0.)).pb(px(0.)))
         .wheel_mask(false)
+        .list_label(tr("search_page.messages"))
         // A short thread or Threads channel rests against the composer, like a chat.
         .bottom_aligned(self.posts_rest_at_bottom(in_feed, cx))
         .jump_button(!newest_on_top)
@@ -2655,7 +2750,15 @@ impl Render for ConversationView {
         };
         self.watch_feed_scroll(cx);
         let feed_scrolled = top_new_post.is_some() && self.scroller.read(cx).is_scrolled_from_top();
-        let alternate = if drafting && self.current.is_none() && self.rows.borrow().is_empty() {
+        let request = self.chat_request(cx);
+        let request_page = request
+            .as_ref()
+            .filter(|request| self.shows_request_page(request))
+            .map(|request| self.render_request_page(request, cx));
+        let hides_request = request_page.is_some();
+        let alternate = if request_page.is_some() {
+            request_page
+        } else if drafting && self.current.is_none() && self.rows.borrow().is_empty() {
             let draft = self.draft.read(cx);
             let group_name = draft.group_name(cx);
             Some(draft.render_empty(&self.app.read(cx).directory, &group_name))
@@ -2690,7 +2793,7 @@ impl Render for ConversationView {
             self.mark_activity_after_paint(cx);
             self.place_transcript(scroller, look, cx)
         };
-        let channel_details = self.render_channel_details(cx);
+        let channel_details = self.render_channel_details(window, cx);
         let thread_pane = self.render_thread_pane(window, cx);
         let copilot_island = self.render_copilot(cx);
         let find_panel = self.find_panel.clone().filter(|_| !drafting);
@@ -2749,11 +2852,15 @@ impl Render for ConversationView {
             .children(bottom_new_post.map(|post| runway(post, comfy)))
             .when(
                 !in_feed && !recap_active && !self.shared_active(),
-                |column| match &forward_selection {
-                    Some(snapshot) => {
+                |column| match (&request, &forward_selection) {
+                    _ if hides_request => column,
+                    (Some(request), _) => {
+                        column.child(runway(self.render_request_bar(request, cx), comfy))
+                    }
+                    (None, Some(snapshot)) => {
                         column.child(runway(self.render_forward_footer(snapshot, cx), comfy))
                     }
-                    None => column.child(runway(
+                    (None, None) => column.child(runway(
                         v_flex()
                             .w_full()
                             // The channel beside it shows them, and the pane has no say over them.
@@ -2785,7 +2892,8 @@ impl Render for ConversationView {
                                     .flatten(),
                             )
                             .children(self.render_pane_send_to(cx))
-                            .child(self.composer.clone()),
+                            .children(self.render_suggested_replies(cx))
+                            .child(self.composer_or_lock(cx)),
                         comfy,
                     )),
                 },
@@ -2823,14 +2931,18 @@ impl Render for ConversationView {
                             .w(px(FIND_PANEL_WIDTH))
                             .min_w_0()
                             .flex_shrink(1.)
-                            .when(find_overlays, |slot| {
-                                slot.absolute().top_0().right_0().bottom_0().max_w_full()
-                            })
+                            .when(find_overlays, laid_over_the_chat)
                             .child(panel)
                     })),
             )
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
-                if this.reaction_details.is_some() {
+                if this.access_overview_active(cx) {
+                    if this.escape_access_panel(window, cx) {
+                        cx.stop_propagation();
+                    }
+                } else if this.escape_selected_archive(window, cx) {
+                    cx.stop_propagation();
+                } else if this.reaction_details.is_some() {
                     this.close_reaction_details(cx);
                     cx.stop_propagation();
                 } else if this.close_shared_search_on_escape(window, cx) {
@@ -2952,16 +3064,31 @@ struct TypingMeasure {
 /// dirties this view and the shell, not the transcript.
 struct TypingPulse {
     measure: Rc<TypingMeasure>,
+    composer: Entity<Composer>,
+    _composer_change: Subscription,
+}
+
+impl TypingPulse {
+    fn new(measure: Rc<TypingMeasure>, composer: Entity<Composer>, cx: &mut Context<Self>) -> Self {
+        TypingPulse {
+            measure,
+            _composer_change: cx.observe(&composer, |_, _, cx| cx.notify()),
+            composer,
+        }
+    }
 }
 
 impl Render for TypingPulse {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The dots are painted last, so they would lie on top of a list above the message box.
+        let covered = self.composer.read(cx).shows_list();
         // The conversation is laid out before this view, so the place read here is the one of
         // the same frame.
         let measure = self.measure.clone();
         canvas(
             move |_, window, cx| {
-                let (origin, slot) = measure.origin.get().zip(measure.place.get())?;
+                let place = measure.place.get().filter(|_| !covered);
+                let (origin, slot) = measure.origin.get().zip(place)?;
                 let mut dots = typing_dots().into_any_element();
                 dots.prepaint_as_root(
                     origin + point(px(slot.x), px(slot.y)),
@@ -3153,6 +3280,16 @@ fn add_people_button(app: &Entity<AppState>, chat_id: &str) -> AnyElement {
         .into_any_element()
 }
 
+/// A side pane with no room beside the chat. No click goes through it to the chat below.
+fn laid_over_the_chat<E: Styled + InteractiveElement>(pane: E) -> E {
+    pane.absolute()
+        .top_0()
+        .right_0()
+        .bottom_0()
+        .max_w_full()
+        .occlude()
+}
+
 fn runway(content: impl IntoElement, comfy: bool) -> AnyElement {
     if comfy {
         h_flex()
@@ -3174,12 +3311,12 @@ mod tests {
     };
 
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+    use gpui_kit::{AppContext as _, Modifiers, Point, TestAppContext, WindowOptions};
     use store::Store;
     use teams_core::{FileCard, FileKind};
 
     use super::{CallChat, ConversationView};
-    use crate::app_state::{AppState, Mode, Selection};
+    use crate::app_state::{AppEvent, AppState, Mode, Selection};
     use crate::channel_files::DownloadSource;
     use crate::image_view_gallery::MediaViewerRequest;
     use crate::rows::Row;
@@ -3987,6 +4124,228 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_ai_answer_says_so_and_opens_its_source(cx: &mut TestAppContext) {
+        const CHAT: &str = "demo-chat-wiki-bot";
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (handle, app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, mode);
+                crate::demo::seed_directory(&mut state);
+                state.sidebar = state.store.sidebar().unwrap();
+                state.selection = Some(Selection::Chat(CHAT.into()));
+                state
+            });
+            cx.set_global(crate::app_state::AppHandle(app.clone()));
+            let shared = app.clone();
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(shared, window, cx))
+                })
+                .unwrap();
+            (handle, app, view)
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        assert!(
+            visual
+                .debug_bounds(crate::views::message_row::BOT_NOTES_TAG)
+                .is_some()
+        );
+        let first = visual.debug_bounds("suggested-replies/0").unwrap().center();
+        visual.simulate_click(first, Modifiers::default());
+        visual.run_until_parked();
+        // The demo sends nothing and puts the text back.
+        let text = view.read_with(&visual, |view, cx| {
+            view.composer
+                .read(cx)
+                .unsent(cx)
+                .map(|unsent| unsent.text())
+        });
+        assert_eq!(text.as_deref(), Some("Remind me on Wednesday"));
+        app.update(&mut visual, |state, cx| {
+            let mut ask = |number: u32| {
+                let link = format!("teams-citation:{CHAT}|answer|{number}");
+                state.open_citation(&link, Point::default(), cx);
+                state
+                    .citation_request
+                    .take()
+                    .map(|(citation, _)| citation.title)
+            };
+            assert_eq!(ask(1).as_deref(), Some("Release handbook"));
+            assert_eq!(ask(3), None);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_of_a_meeting_is_locked_outside_it(cx: &mut TestAppContext) {
+        use store::ChatWriting;
+
+        const CHAT: &str = "demo-chat-meeting-standup";
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (handle, app) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, mode);
+                state.sidebar = state.store.sidebar().unwrap();
+                state.selection = Some(Selection::Chat(CHAT.into()));
+                state
+            });
+            let shared = app.clone();
+            let (handle, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (handle, app)
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let mut locked = |writing: ChatWriting, running: bool| {
+            app.update(&mut visual, |state, cx| {
+                for chat in &mut state.sidebar.chats {
+                    chat.writing = Some(writing);
+                }
+                state.live_meetings.clear();
+                if running {
+                    state.demo_live_meetings();
+                }
+                cx.emit(AppEvent::LiveMeeting);
+            });
+            visual.run_until_parked();
+            visual
+                .debug_bounds(super::channel_lock::CHANNEL_LOCK_TAG)
+                .is_some()
+        };
+        assert!(!locked(ChatWriting::Open, false));
+        assert!(locked(ChatWriting::Off, true));
+        assert!(locked(ChatWriting::NotMember, false));
+        assert!(locked(ChatWriting::DuringMeeting, false));
+        assert!(!locked(ChatWriting::DuringMeeting, true));
+    }
+
+    #[gpui_kit::test]
+    fn a_locked_channel_says_why_nobody_can_write(cx: &mut TestAppContext) {
+        use store::{ChannelAccess, ChannelLock};
+
+        const CHANNEL: &str = "demo-channel-1-1";
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (handle, app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, mode);
+                crate::demo::seed_directory(&mut state);
+                state.sidebar = state.store.sidebar().unwrap();
+                state.selection = Some(Selection::Channel(CHANNEL.into()));
+                state
+            });
+            let shared = app.clone();
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(shared, window, cx))
+                })
+                .unwrap();
+            (handle, app, view)
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let shown = |visual: &mut gpui_kit::VisualTestContext| {
+            visual.run_until_parked();
+            [
+                visual.debug_bounds(super::channel_lock::CHANNEL_LOCK_TAG),
+                visual.debug_bounds(crate::views::post_card::POST_LOCK_TAG),
+            ]
+            .map(|bounds| bounds.is_some())
+        };
+        assert_eq!(shown(&mut visual), [false, false]);
+        app.update(&mut visual, |state, cx| {
+            for team in &mut state.sidebar.teams {
+                team.access.insert(
+                    CHANNEL.into(),
+                    ChannelAccess {
+                        can_leave: false,
+                        post_lock: Some(ChannelLock::Moderated),
+                        reply_lock: Some(ChannelLock::Moderated),
+                    },
+                );
+            }
+            cx.notify();
+        });
+        view.update(&mut visual, |_, cx| cx.notify());
+        assert_eq!(shown(&mut visual), [true, true]);
+        assert!(!view.read_with(&visual, |view, cx| view.takes_dropped_files(cx)));
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_request_is_a_page_until_it_is_accepted(cx: &mut TestAppContext) {
+        const CHAT: &str = "demo-chat-mara";
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mut chat = store.chat(CHAT).unwrap().unwrap();
+        chat.request = Some(true);
+        store.upsert_chats(&[chat]).unwrap();
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (handle, app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store.clone(), mode);
+                crate::demo::seed_directory(&mut state);
+                state.selection = Some(Selection::Chat(CHAT.into()));
+                state
+            });
+            let shared = app.clone();
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(shared, window, cx))
+                })
+                .unwrap();
+            (handle, app, view)
+        });
+        let draw = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        };
+        draw(cx);
+        let request = view
+            .read_with(cx, |view, cx| view.chat_request(cx))
+            .unwrap();
+        assert!(view.read_with(cx, |view, _| view.shows_request_page(&request)));
+        assert!(!view.read_with(cx, |view, cx| view.can_upload_to_chat(cx)));
+        view.update(cx, |view, cx| {
+            view.mark_read(crate::read_state::ReadTrigger::Open, cx)
+        });
+        assert!(store.chat(CHAT).unwrap().unwrap().request == Some(true));
+
+        view.update(cx, |view, _| view.previewed_request = Some(CHAT.into()));
+        draw(cx);
+        assert!(!view.read_with(cx, |view, _| view.shows_request_page(&request)));
+
+        app.update(cx, |state, cx| state.accept_chat(CHAT, Some("mara"), cx));
+        draw(cx);
+        assert!(
+            view.read_with(cx, |view, cx| view.chat_request(cx))
+                .is_none()
+        );
+        assert!(view.read_with(cx, |view, cx| view.can_upload_to_chat(cx)));
+    }
+
+    #[gpui_kit::test]
     fn demo_draft_creates_a_chat_and_selects_it(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
@@ -4090,6 +4449,17 @@ mod tests {
         assert_eq!(names, ["Mara Lindqvist"]);
         assert_eq!(text.as_deref(), Some("Lunch"));
         assert!(chat.is_some(), "the chat with that person");
+
+        app.update(cx, |state, cx| {
+            state.select(crate::demo::first_selection(), cx)
+        });
+        cx.run_until_parked();
+        let (.., text, _) = open(cx, "mara.lindqvist@example.com&message=Dinner");
+        assert_eq!(
+            text.as_deref(),
+            Some("Dinner"),
+            "not the unsent earlier link"
+        );
 
         let (.., text, _) = open(cx, &format!("{pair}&message=Hello"));
         assert_eq!(text.as_deref(), Some("Hello"));
@@ -4685,6 +5055,76 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_marked_chat_is_read_when_a_saved_message_opens_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let chat = "demo-chat-mara";
+        cx.update(|cx| {
+            let app = cx.new(|cx| {
+                let mut state = AppState::new(store.clone(), Mode::default());
+                state.engine = Some(crate::app_state::test_engine(store.clone()));
+                state.reload_sidebar(cx);
+                state.mark_chat_unread(chat, cx);
+                state
+            });
+            let selection = Selection::Chat(chat.into());
+            let (shared, opened) = (app.clone(), selection.clone());
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::for_saved(shared, opened, window, cx))
+                })
+                .unwrap();
+            assert!(!app.read(cx).keeps_unread(chat), "opened");
+
+            app.update(cx, |state, cx| state.mark_chat_unread(chat, cx));
+            assert!(app.read(cx).keeps_unread(chat), "marked while it is open");
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.show_saved_message(selection, "m1", "", window, cx)
+                });
+            })
+            .unwrap();
+            assert!(!app.read(cx).keeps_unread(chat), "opened again");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_ends_the_mark_as_unread_of_the_open_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let chat = "demo-chat-mara";
+        let app = cx.update(|cx| {
+            let app = cx.new(|cx| {
+                let mut state = AppState::new(store.clone(), Mode::default());
+                state.engine = Some(crate::app_state::test_engine(store.clone()));
+                state.reload_sidebar(cx);
+                state.selection = Some(Selection::Chat(chat.into()));
+                state
+            });
+            let shared = app.clone();
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(shared, window, cx))
+                })
+                .unwrap();
+            app.update(cx, |state, cx| state.mark_chat_unread(chat, cx));
+            assert!(app.read(cx).keeps_unread(chat));
+            cx.update_window(handle, |_, window, cx| {
+                let composer = view.read(cx).composer.clone();
+                composer.update(cx, |composer, cx| {
+                    composer.set_text("done", window, cx);
+                    composer.submit_current(window, cx);
+                });
+            })
+            .unwrap();
+            app
+        });
+        app.read_with(cx, |state, _| assert!(!state.keeps_unread(chat)));
+    }
+
+    #[gpui_kit::test]
     fn a_draft_changed_in_saved_shows_when_its_chat_comes_back(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
@@ -4771,6 +5211,62 @@ mod tests {
             stored(),
             "Ship it on\nFriday",
             "the chat had an older draft"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn editing_a_chat_message_keeps_a_shared_contact(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let chat = "demo-chat-mara";
+        let mut message = store.messages(chat, None, 1).unwrap().remove(0);
+        message.message_id = "my-message".into();
+        message.sender_id = Some(crate::demo::DEMO_USER_ID.into());
+        message.body_html = r#"<p>Ask <at id="0">Ada</at></p>"#.into();
+        message.mentions_json =
+            r#"[{"user_id":"U1","name":"Ada","id":0,"target_id":"U1","shared_contact":true}]"#
+                .into();
+        store.upsert_messages(&[message]).unwrap();
+
+        let submitted = std::rc::Rc::new(std::cell::Cell::new(None));
+        let _subscription = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.directory.me = crate::data::me(&state.store);
+                state.selection = Some(Selection::Chat(chat.into()));
+                state
+            });
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(app, window, cx))
+                })
+                .unwrap();
+            let composer = view.read(cx).composer.clone();
+            let saved = submitted.clone();
+            let subscription = cx.subscribe(&composer, move |_, event, _| {
+                if let super::ComposerEvent::Submit(outgoing) = event {
+                    saved.set(Some(outgoing.clone()));
+                }
+            });
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| view.begin_edit("my-message", window, cx));
+                window.render_frame(cx);
+                window.press("end", cx);
+                window.input(" today", cx);
+                composer.update(cx, |composer, cx| composer.submit_current(window, cx));
+            })
+            .unwrap();
+            subscription
+        });
+        let outgoing = submitted.take().expect("chat edit submitted");
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, r#"<p>Ask <at id="0">Ada</at> today</p>"#);
+        assert_eq!(
+            placed[0].target,
+            graph::MentionTarget::Contact {
+                user_id: "U1".into()
+            }
         );
     }
 

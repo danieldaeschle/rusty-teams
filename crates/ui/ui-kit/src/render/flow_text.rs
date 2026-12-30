@@ -11,6 +11,7 @@ use super::blocks::CODE_PADDING;
 use super::hooks::open_profile_link;
 use super::link_menu::LinkContextMenu;
 use super::link_tooltip::LinkTooltip;
+use super::rich_copy::RichText;
 use super::selectable::{
     HIT_SLOP, PILL_INSET_Y, PILL_OUTSET, Participant, Pill, TIME_ROOM, horizontal_stretches,
 };
@@ -815,6 +816,13 @@ impl Element for FlowText {
         let content_end = self.text.trim_end_matches(TIME_ROOM).len();
         let ranges = projection.ranges();
         let mut copied = String::new();
+        let styles: Vec<_> = match ranges.iter().any(Option::is_some) {
+            true => (self.segments.iter())
+                .map(|segment| (segment.range.clone(), segment.highlight))
+                .collect(),
+            false => Vec::new(),
+        };
+        let mut rich = RichText::new(&self.text, &styles, &self.links);
         let mut previous_end: Option<usize> = None;
         for (index, painted) in prepaint.fragments.iter().enumerate() {
             let Some(Some(range)) = ranges.get(index) else {
@@ -830,7 +838,9 @@ impl Element for FlowText {
                 && self.text[end..start_index].contains('\n')
             {
                 copied.push('\n');
+                rich.push_line_break();
             }
+            rich.push(start_index..end_index);
             previous_end = Some(end_index);
             copied.push_str(&self.text[start_index..end_index].replace(CODE_PADDING, ""));
             let mut stretches =
@@ -854,6 +864,7 @@ impl Element for FlowText {
             }
         }
         *participant.copied.borrow_mut() = copied;
+        *participant.rich.borrow_mut() = rich.finish();
 
         for painted in prepaint.fragments.iter_mut() {
             painted.element.paint(window, cx);

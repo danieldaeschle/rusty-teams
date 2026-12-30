@@ -458,6 +458,7 @@ pub(super) fn open_transfer_picker(
             .title(title.clone())
             .w(px(DIALOG_WIDTH))
             .child(picker.clone())
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
 }

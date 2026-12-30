@@ -1,7 +1,7 @@
 use app_ui_kit::search_filters::{DateRange, Sender, same_user, user_mri};
 use chrono::NaiveDate;
 use store::{MessageRecord, SearchHit};
-use teams_core::substrate_search::MessageFilter;
+use teams_core::substrate_search::{FileFilter, FileKind, MessageFilter, SearchFile};
 
 use crate::app_state::Selection;
 
@@ -17,7 +17,7 @@ pub struct Place {
     pub title: String,
 }
 
-/// What the messages tab narrows the results down to.
+/// What the messages and files tabs narrow the results down to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filters {
     pub kind: Option<Kind>,
@@ -27,11 +27,56 @@ pub struct Filters {
     pub mentions_me: bool,
     pub has_attachment: bool,
     pub hide_apps: bool,
+    pub file_kind: Option<FileKind>,
 }
 
 impl Filters {
     pub fn is_active(&self) -> bool {
         *self != Self::default()
+    }
+
+    pub fn of_messages(&self) -> Filters {
+        Filters {
+            file_kind: None,
+            ..self.clone()
+        }
+    }
+
+    pub fn of_files(&self) -> Filters {
+        Filters {
+            place: self.place.clone(),
+            from: self.from.clone(),
+            file_kind: self.file_kind,
+            ..Filters::default()
+        }
+    }
+
+    pub fn file_filters(&self, team_id: Option<String>) -> Vec<FileFilter> {
+        let author = self.from.as_ref().map(|sender| FileFilter::Author {
+            name: sender.name.clone(),
+        });
+        let place = self.place.as_ref().map(|place| match &place.selection {
+            Selection::Chat(thread_id) => FileFilter::InChat {
+                thread_id: thread_id.clone(),
+            },
+            Selection::Channel(thread_id) => FileFilter::InChannel {
+                thread_id: thread_id.clone(),
+                team_id: team_id.unwrap_or_default(),
+            },
+        });
+        let kind = self.file_kind.map(FileFilter::Kind);
+        [author, place, kind].into_iter().flatten().collect()
+    }
+
+    /// The same for the files of the demo.
+    pub fn admits_file(&self, file: &SearchFile) -> bool {
+        let extension = file.name.rsplit('.').next().unwrap_or_default();
+        self.from
+            .as_ref()
+            .is_none_or(|sender| file.author.as_deref() == Some(sender.name.as_str()))
+            && self
+                .file_kind
+                .is_none_or(|kind| kind.extensions().contains(&extension))
     }
 
     pub fn server_filters(&self, today: NaiveDate) -> Vec<MessageFilter> {

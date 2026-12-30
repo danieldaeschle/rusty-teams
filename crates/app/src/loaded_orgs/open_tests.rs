@@ -14,15 +14,16 @@ use gpui_kit::{
 use store::Store;
 use store::account::Account;
 
-use super::{GuestSetup, LoadedOrgs, MainRoot, install};
+use super::{GuestSetup, LoadedOrgs, install};
 use crate::app_state::{AppEvent, AppState, Mode, Selection, test_engine};
 use crate::call::CallRow;
 use crate::call::remote_command::{LINK_WAIT, RemoteCommand};
 use crate::demo;
+use crate::loaded_accounts::MainRoot;
 use crate::main_window;
 use crate::org_actions::{OpenTarget, OrgRequest};
 use crate::user_activity::UserInput;
-use crate::views::app_hooks::{PopOutTarget, pop_out};
+use crate::views::app_hooks::{PopOutTarget, UserActive, active_pop_out, pop_out};
 use crate::views::chat_pop_out::{ChatPopOutView, return_to_main_window};
 use crate::views::conversation::ConversationView;
 use crate::views::shell::{Startup, install_globals, notification_center};
@@ -113,6 +114,7 @@ fn guest_setup(mode: Mode) -> GuestSetup {
         #[cfg(windows)]
         task_dialog_host: None,
         web_pages: None,
+        diagnostics: Default::default(),
     }
 }
 
@@ -533,12 +535,13 @@ fn ask_for(way: &str, id: &str, app: &Entity<AppState>, cx: &mut TestAppContext)
                 title: String::new(),
                 subline: String::new(),
                 time_label: String::new(),
+                when_label: String::new(),
                 missed: false,
                 meeting: true,
                 user_id: None,
                 thread_id: Some(id.to_owned()),
             };
-            state.activate_call_row(&row, cx)
+            state.open_chat_of_call_row(&row, cx)
         }),
         "meeting chat" => app.update(cx, |state, cx| state.open_meeting_chat(Some(id), cx)),
         "link" => open_link(&format!("msteams:/l/chat/{encoded}/conversations"), cx),
@@ -812,6 +815,36 @@ fn the_notes_of_two_orgs_get_a_window_each(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui_kit::test]
+fn only_the_chat_window_in_front_is_the_active_one(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    // Nobody uses the computer that runs the test, which Windows and macOS report.
+    let (_sender, active) = tokio::sync::watch::channel(true);
+    cx.update(|cx| cx.set_global(UserActive(active)));
+    let main = cx.update(|cx| main_window::current(cx).unwrap());
+    let (home_notes, _) = pop_out_chat(&running.home, NOTES, cx);
+    let (home_chat, _) = pop_out_chat(&running.home, OPEN_CHAT, cx);
+    let (guest_notes, _) = pop_out_chat(&running.guest, NOTES, cx);
+    // The window in front, and what each org has open in it.
+    let cases = [
+        (home_notes, Some(NOTES), None),
+        (home_chat, Some(OPEN_CHAT), None),
+        (guest_notes, None, Some(NOTES)),
+        (main, None, None),
+    ];
+    for (window, home, guest) in cases {
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        for (org, expected) in [(&running.home, home), (&running.guest, guest)] {
+            let target = cx.update(|cx| active_pop_out(org, cx));
+            let shown = target.map(|target| target.conversation_id);
+            assert_eq!(shown.as_deref(), expected);
+        }
+    }
+}
+
 const GUEST_TENANT: &str = "00000000-0000-4000-8000-00000000fab1";
 
 /// The one window that popping out `id` opens, and its conversation.
@@ -952,6 +985,56 @@ fn a_chat_goes_back_to_the_main_window_without_losing_a_file(cx: &mut TestAppCon
                 .update(cx, |_, window, _| window.remove_window())
                 .unwrap();
         }
+    }
+}
+
+#[gpui_kit::test]
+fn a_chat_window_with_a_file_closes_only_when_asked_again(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    for with_file in [false, true] {
+        let (popped, conversation) = pop_out_chat(&running.home, OPEN_CHAT, cx);
+        popped
+            .update(cx, |_, window, cx| {
+                let composer = conversation.read(cx).composer().clone();
+                composer.update(cx, |composer, cx| {
+                    composer.focus(window, cx);
+                    if with_file {
+                        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into();
+                        composer.add_paths(vec![file], window, cx);
+                    }
+                });
+            })
+            .unwrap();
+        let mut window = VisualTestContext::from_window(popped, cx);
+        window.simulate_input("plan");
+        if with_file {
+            assert!(!window.simulate_close());
+            window.run_until_parked();
+            assert!(conversation.read_with(&window, |view, _| view.says_not_sent()));
+            // Without the file nothing is left to discard: a new one is asked about again.
+            let composer = conversation.read_with(&window, |view, _| view.composer().clone());
+            composer.update_in(&mut window, |composer, window, cx| {
+                let mut without_file = composer.unsent(cx).unwrap();
+                without_file.files.clear();
+                composer.restore(&without_file, window, cx);
+            });
+            window.run_until_parked();
+            assert!(!conversation.read_with(&window, |view, _| view.says_not_sent()));
+            composer.update_in(&mut window, |composer, window, cx| {
+                let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into();
+                composer.add_paths(vec![file], window, cx);
+            });
+            window.run_until_parked();
+            assert!(!window.simulate_close());
+        }
+        assert!(window.simulate_close());
+        let store = running.home.read_with(cx, |state, _| state.store.clone());
+        assert_eq!(store.draft(OPEN_CHAT).unwrap().unwrap().preview, "plan");
+        store.delete_draft(OPEN_CHAT).unwrap();
+        popped
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
     }
 }
 

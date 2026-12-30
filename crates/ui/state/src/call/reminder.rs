@@ -708,6 +708,7 @@ mod tests {
         let store = store::Store::open_in_memory().unwrap();
         let mut state = AppState::new(store.into(), Default::default());
         state.sidebar.teams.push(store::SidebarTeam {
+            access: Default::default(),
             team: store::TeamRecord {
                 id: "team".into(),
                 name: "Design".into(),

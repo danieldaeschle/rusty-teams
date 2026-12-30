@@ -12,6 +12,7 @@ use crate::views::settings_rows::{
     Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled, toggle_row,
 };
 use app_base::ui_locale::LocalePreference;
+use teams_core::ChatSettingChange;
 
 const TILE_WIDTH: f32 = 168.;
 const TILE_PADDING: f32 = 8.;
@@ -125,6 +126,8 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             &[("path", &path), ("keys", &keys)],
         ))
     });
+    let sign_language = app.read(cx).sign_language().enabled;
+    let sign_app = app.clone();
     v_flex()
         .w_full()
         .child(caption(&tr("settings.caption.language")))
@@ -181,6 +184,21 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             .on_click(move |_, _, cx| {
                 bar_app.update(cx, |state, cx| {
                     state.set_app_bar_auto_collapse(!auto_collapse, cx)
+                })
+            }),
+        )
+        .child(caption(tr("settings.caption.accessibility")))
+        .child(
+            toggle_row(
+                "settings-sign-language",
+                tr("settings.appearance.sign_language"),
+                tr("settings.appearance.sign_language_detail"),
+                theme::text_muted(),
+                sign_language,
+            )
+            .on_click(move |_, _, cx| {
+                sign_app.update(cx, |state, cx| {
+                    state.save_chat_setting(ChatSettingChange::SignLanguageMode(!sign_language), cx)
                 })
             }),
         )

@@ -15,7 +15,7 @@ use teams_core::{
 
 use crate::app_state::{AppEvent, AppState};
 use crate::backend::Engine;
-use crate::data::PresenceKind;
+use crate::data::{PresenceKind, shown_presence};
 
 pub const NOTE_LIMIT: usize = 280;
 pub const NOTE_DURATIONS: [NoteDuration; 5] = [
@@ -101,13 +101,21 @@ where
     Zone::Offset: std::fmt::Display,
 {
     match status.forced {
-        Some(forced) => StateSummary {
-            label: state_label(forced.kind),
-            presence: presence_kind_for(forced.kind),
-            until: forced
-                .expires_at
-                .map(|expires_at| until_label(expires_at, now)),
-        },
+        Some(forced) => {
+            let presence = presence_kind_for(forced.kind).with_out_of_office(status.out_of_office);
+            let label = if status.out_of_office {
+                presence.label()
+            } else {
+                state_label(forced.kind)
+            };
+            StateSummary {
+                label,
+                presence,
+                until: forced
+                    .expires_at
+                    .map(|expires_at| until_label(expires_at, now)),
+            }
+        }
         None => StateSummary {
             label: match live.label().as_str() {
                 "" => app_base::ui_locale::tr("status.set_status"),
@@ -315,7 +323,9 @@ impl AppState {
         let previous_presence = self.own_presence_kind();
         self.own_status = with_forced(&previous_status, forced);
         if let Some(forced) = forced {
-            self.show_own_presence(presence_kind_for(forced.kind), cx);
+            let kind =
+                presence_kind_for(forced.kind).with_out_of_office(self.own_status.out_of_office);
+            self.show_own_presence(kind, cx);
         }
         if personal.is_none() && engine_or_demo.is_none() {
             return;
@@ -420,11 +430,12 @@ impl AppState {
         let read = crate::runtime::spawn(async move {
             chatsvc::personal::own_status(&session, &user_id).await
         });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let status = match read.await {
                 Ok(Ok(status)) => status,
                 Ok(Err(error)) => {
-                    log::debug!("personal status not read: {error}");
+                    log.record_debug(format!("personal status not read: {error}"));
                     return;
                 }
                 Err(_) => return,
@@ -433,14 +444,17 @@ impl AppState {
                 if state.personal_realtime_generation != generation {
                     return;
                 }
-                let kind = if status.out_of_office {
-                    PresenceKind::OutOfOffice
-                } else {
-                    crate::data::presence_kind_of(teams_core::Availability::from_service(
-                        &status.availability,
-                    ))
-                };
+                let availability = teams_core::Availability::from_service(&status.availability);
+                let activity = status
+                    .activity
+                    .as_deref()
+                    .and_then(teams_core::Activity::from_service)
+                    .filter(|activity| *activity != teams_core::Activity::OutOfOffice);
+                let kind = shown_presence(availability, activity, status.out_of_office);
                 state.apply_own_status(status, cx);
+                if let Some(me) = state.directory.me.clone() {
+                    state.directory.set_activity(&me.user_id, activity);
+                }
                 state.show_own_presence(kind, cx);
             });
         })
@@ -462,9 +476,10 @@ impl AppState {
                 .follow_only(&endpoint, &[mri])
                 .await
         });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             if let Ok(Err(error)) = following.await {
-                app_base::diagnostics::record(format!(
+                log.record(format!(
                     "presence: own personal status not followed: {error}"
                 ));
             }
@@ -611,6 +626,39 @@ mod tests {
         assert_eq!(automatic.until, None);
         let unknown = state_summary(&PresenceStatus::default(), PresenceKind::Unknown, &now);
         assert_eq!(unknown.label.as_str(), "Set status");
+    }
+
+    #[test]
+    fn out_of_office_shows_beside_the_availability_in_the_summary() {
+        let now = local(9, 14, 0);
+        let forced = PresenceStatus {
+            forced: Some(ForcedAvailability {
+                kind: ForcedKind::Available,
+                expires_at: None,
+            }),
+            out_of_office: true,
+            ..PresenceStatus::default()
+        };
+        assert_eq!(
+            state_summary(&forced, PresenceKind::Available, &now),
+            StateSummary {
+                label: "Available, Out of office".to_owned(),
+                presence: PresenceKind::AvailableOutOfOffice,
+                until: None,
+            }
+        );
+        let automatic = PresenceStatus {
+            out_of_office: true,
+            ..PresenceStatus::default()
+        };
+        assert_eq!(
+            state_summary(&automatic, PresenceKind::BusyOutOfOffice, &now),
+            StateSummary {
+                label: "Busy, Out of office".to_owned(),
+                presence: PresenceKind::BusyOutOfOffice,
+                until: None,
+            }
+        );
     }
 
     #[test]

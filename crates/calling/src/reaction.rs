@@ -1,6 +1,5 @@
 use serde_json::{Value, json};
 
-pub const DEFAULT_SKIN_TONE: u8 = 2;
 const REACTION_TYPE: &str = "Reaction";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,10 +59,11 @@ pub struct ReactionEvent {
 pub fn reaction_message(
     from: Value,
     reaction: Reaction,
+    skin_tone: Option<u8>,
     operation_id: &str,
     value_id: &str,
 ) -> Value {
-    let skin_tone = reaction.takes_skin_tone().then_some(DEFAULT_SKIN_TONE);
+    let skin_tone = skin_tone.filter(|_| reaction.takes_skin_tone());
     json!({
         "from": from,
         "messageContent": [{
@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn the_send_body_has_one_reaction_value_with_the_skin_tone_only_where_it_applies() {
         let from = json!({"id": "8:orgid:me"});
-        let like = reaction_message(from.clone(), Reaction::Like, "op-1", "val-1");
+        let like = reaction_message(from.clone(), Reaction::Like, Some(4), "op-1", "val-1");
         let item = &like["messageContent"][0];
         assert_eq!(like["from"]["id"], "8:orgid:me");
         assert_eq!(item["type"], "Reaction");
@@ -127,11 +127,8 @@ mod tests {
         assert_eq!(item["operationId"], "op-1");
         assert_eq!(item["payload"]["values"][0]["name"], "like");
         assert_eq!(item["payload"]["values"][0]["count"], 1);
-        assert_eq!(
-            item["payload"]["values"][0]["attributes"]["skinTone"],
-            DEFAULT_SKIN_TONE
-        );
-        let heart = reaction_message(from, Reaction::Heart, "op-2", "val-2");
+        assert_eq!(item["payload"]["values"][0]["attributes"]["skinTone"], 4);
+        let heart = reaction_message(from, Reaction::Heart, Some(4), "op-2", "val-2");
         assert!(
             heart["messageContent"][0]["payload"]["values"][0]["attributes"]["skinTone"].is_null()
         );

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -110,6 +111,7 @@ pub fn inline_image(name: String, bytes: Vec<u8>) -> Option<InlineImage> {
         name,
         image: Arc::new(Image::from_bytes(format.image_format(), bytes)),
         dimensions,
+        alt: None,
     })
 }
 
@@ -215,6 +217,8 @@ pub struct TrayItem {
     pub name: String,
     pub size: u64,
     pub kind: ItemKind,
+    /// What a picture shows, for people who cannot see it.
+    alt: Option<String>,
     /// Was put away before, so it belongs to the chat and not to what is written now.
     waited: bool,
 }
@@ -254,7 +258,13 @@ impl PreviewImage {
     }
 }
 
-pub type RemoveImage = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type ImageAction = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The button for the alt text on a picture that is uploaded with the message.
+pub struct AltButton {
+    pub written: bool,
+    pub open: ImageAction,
+}
 
 #[derive(Debug, Clone)]
 pub enum JobKind {
@@ -414,6 +424,17 @@ impl AttachmentTray {
         })
     }
 
+    pub fn alt(&self, id: u64) -> Option<&str> {
+        let item = self.items.iter().find(|item| item.id == id)?;
+        item.alt.as_deref()
+    }
+
+    pub fn set_alt(&mut self, id: u64, alt: Option<String>) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.alt = alt.filter(|alt| !alt.trim().is_empty());
+        }
+    }
+
     /// `None` when the tray is full.
     pub fn add_remote(&mut self, remote: RemoteImage) -> Option<u64> {
         self.notice = None;
@@ -439,6 +460,7 @@ impl AttachmentTray {
             name,
             size,
             kind,
+            alt: None,
             waited: false,
         });
         self.next_id
@@ -744,14 +766,18 @@ impl AttachmentTray {
         let image_ids = images
             .iter()
             .map(|image| match image {
-                OutgoingImage::Inline(inline) => self.push(
-                    inline.name.clone(),
-                    inline.image.bytes.len() as u64,
-                    ItemKind::Image {
-                        image: inline.image.clone(),
-                        dimensions: inline.dimensions,
-                    },
-                ),
+                OutgoingImage::Inline(inline) => {
+                    let id = self.push(
+                        inline.name.clone(),
+                        inline.image.bytes.len() as u64,
+                        ItemKind::Image {
+                            image: inline.image.clone(),
+                            dimensions: inline.dimensions,
+                        },
+                    );
+                    self.set_alt(id, inline.alt.clone());
+                    id
+                }
                 OutgoingImage::Remote(remote) => {
                     self.push(remote.title.clone(), 0, ItemKind::Remote(remote.clone()))
                 }
@@ -784,6 +810,7 @@ impl AttachmentTray {
                             name: item.name.clone(),
                             image: image.clone(),
                             dimensions: *dimensions,
+                            alt: item.alt.clone(),
                         }))
                     }
                     ItemKind::Remote(remote) => Some(OutgoingImage::Remote(remote.clone())),
@@ -1189,7 +1216,8 @@ pub fn inline_preview(
     preview: Option<PreviewImage>,
     available_width: Pixels,
     selected: bool,
-    remove: RemoveImage,
+    alt: Option<AltButton>,
+    remove: ImageAction,
 ) -> AnyElement {
     let dimensions = preview.as_ref().and_then(PreviewImage::dimensions);
     let (width, height) = preview_size(dimensions, f32::from(available_width));
@@ -1232,6 +1260,7 @@ pub fn inline_preview(
                             .border_color(theme::accent()),
                     )
                 })
+                .children(alt.map(|alt| alt_button(id, alt, group.clone())))
                 .child(
                     div()
                         .id(ElementId::Name(format!("image-remove-{id}").into()))
@@ -1257,6 +1286,43 @@ pub fn inline_preview(
                 ),
         )
         .into_any_element()
+}
+
+fn alt_button(id: u64, alt: AltButton, group: SharedString) -> Stateful<Div> {
+    let AltButton { written, open } = alt;
+    let label = if written {
+        "composer.alt.edit"
+    } else {
+        "composer.alt.title"
+    };
+    div()
+        .id(ElementId::Name(format!("image-alt-{id}").into()))
+        .debug_selector(|| "composer/image-alt".into())
+        .absolute()
+        .bottom(px(6.))
+        .left(px(6.))
+        .h(px(REMOVE_SIZE))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .cursor_pointer()
+        .bg(black().opacity(0.6))
+        .text_size(theme::text_small())
+        .text_color(white())
+        .when(!written, |button| {
+            button
+                .opacity(0.)
+                .group_hover(group, |button| button.opacity(1.))
+        })
+        .hover(|button| button.bg(black().opacity(0.85)))
+        .child(if written { "Alt \u{2713}" } else { "Alt" })
+        .tooltip(move |window, cx| Tooltip::new(tr(label)).build(window, cx))
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, cx| open(window, cx))
 }
 
 fn chip<T: 'static>(
@@ -1958,6 +2024,28 @@ mod tests {
             width: 200,
             height: 100,
         }
+    }
+
+    #[test]
+    fn a_picture_keeps_its_alt_text_when_the_draft_comes_back() {
+        let mut tray = AttachmentTray::default();
+        let picture = OutgoingImage::Inline(super::InlineImage {
+            name: "van.png".into(),
+            image: std::sync::Arc::new(gpui_kit::Image::from_bytes(
+                gpui_kit::ImageFormat::Png,
+                png(4, 4),
+            )),
+            dimensions: Some((4, 4)),
+            alt: None,
+        });
+        let ids = tray.restore(&[picture], &[]);
+        tray.set_alt(ids[0], Some("A red van".into()));
+        let images = tray.images_in(&ids);
+        let mut later = AttachmentTray::default();
+        let ids = later.restore(&images, &[]);
+        assert_eq!(later.alt(ids[0]), Some("A red van"));
+        later.set_alt(ids[0], Some("  ".into()));
+        assert_eq!(later.alt(ids[0]), None);
     }
 
     #[test]

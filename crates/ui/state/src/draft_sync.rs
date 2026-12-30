@@ -17,6 +17,7 @@ use crate::local_previews::draft_preview;
 use crate::outgoing::Outgoing;
 use crate::rows::message_draft_with_mentions;
 use crate::stored_outgoing::{decode, encode};
+use app_base::diagnostics::SessionDiagnostics;
 
 const CHANGE_DELAY: Duration = Duration::from_secs(2);
 const RETRY_DELAY: Duration = Duration::from_secs(120);
@@ -296,8 +297,8 @@ pub(crate) struct SyncedDrafts {
     pub failed: bool,
 }
 
-fn note(what: &str) {
-    app_base::diagnostics::record(format!("drafts: one {what}"));
+fn note(log: &SessionDiagnostics, what: &str) {
+    log.record(format!("drafts: one {what}"));
 }
 
 /// One conversation's drafts brought in step. Answers whether the local draft was replaced.
@@ -307,6 +308,7 @@ async fn sync_one(
     conversation_id: &str,
     drafts: &[ComposeDraft],
     write: bool,
+    log: &SessionDiagnostics,
 ) -> teams_core::Result<bool> {
     let sync = store.draft_syncs()?.remove(conversation_id);
     let local = store.draft(conversation_id)?.map(|record| Local {
@@ -386,7 +388,7 @@ async fn sync_one(
             };
             if store.replace_draft(conversation_id, payload.as_deref(), Some(&record))? {
                 store.save_draft_sync(&state(draft, Some(draft.version), Some(record.payload)))?;
-                note("taken from Teams");
+                note(log, "taken from Teams");
                 return Ok(true);
             }
         }
@@ -394,7 +396,7 @@ async fn sync_one(
             let removed = store.replace_draft(conversation_id, payload.as_deref(), None)?;
             if removed {
                 store.delete_draft_sync(conversation_id)?;
-                note("removed here");
+                note(log, "removed here");
             }
             return Ok(removed && payload.is_some());
         }
@@ -412,7 +414,7 @@ async fn sync_one(
                 // The version before this write: an older list is no news, and a later edit in
                 // Teams still is.
                 store.save_draft_sync(&state(draft, Some(draft.version), payload))?;
-                note("changed in Teams");
+                note(log, "changed in Teams");
             }
         }
         (Step::DeleteRemote, _) if write => {
@@ -434,12 +436,12 @@ async fn sync_one(
                 // Kept until the list shows the deletion: an older list must not bring it back.
                 sync.payload = None;
                 store.save_draft_sync(&sync)?;
-                note("removed in Teams");
+                note(log, "removed in Teams");
             }
         }
         (Step::Create, _) if write => {
             if let Some(content) = &content {
-                create(server, store, conversation_id, content, payload).await?;
+                create(server, store, conversation_id, content, payload, log).await?;
             }
         }
         _ => {}
@@ -453,6 +455,7 @@ async fn create(
     conversation_id: &str,
     content: &ComposeContent,
     payload: Option<String>,
+    log: &SessionDiagnostics,
 ) -> teams_core::Result<()> {
     let mut sync = DraftSync {
         conversation_id: conversation_id.to_owned(),
@@ -465,7 +468,7 @@ async fn create(
         .save(conversation_id, content, &sync.client_message_id, None)
         .await?;
     store.save_draft_sync(&sync)?;
-    note("created in Teams");
+    note(log, "created in Teams");
     // The POST answers without the draft id.
     for attempt in 0..CREATED_LOOKUPS {
         if attempt > 0 {
@@ -485,6 +488,7 @@ pub(crate) async fn sync_drafts(
     server: &impl DraftServer,
     store: &Store,
     write: bool,
+    log: &SessionDiagnostics,
 ) -> teams_core::Result<SyncedDrafts> {
     let listed = server.list().await?;
     let mut conversations: HashSet<String> = listed
@@ -503,11 +507,11 @@ pub(crate) async fn sync_drafts(
     let mut replaced = false;
     let mut failed = false;
     for conversation_id in conversations {
-        match sync_one(server, store, &conversation_id, &listed.compose, write).await {
+        match sync_one(server, store, &conversation_id, &listed.compose, write, log).await {
             Ok(changed) => replaced |= changed,
             Err(error) => {
                 failed = true;
-                note(&format!("not synced: {error}"));
+                note(log, &format!("not synced: {error}"));
             }
         }
     }
@@ -865,17 +869,23 @@ mod tests {
         let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
         for text in ["one", "one two"] {
             type_here(&store, text);
-            sync_drafts(&teams, &store, true).await.unwrap();
+            sync_drafts(&teams, &store, true, &Default::default())
+                .await
+                .unwrap();
             assert_eq!(teams.texts(), [text]);
         }
         for _ in 0..3 {
-            let synced = sync_drafts(&teams, &store, true).await.unwrap();
+            let synced = sync_drafts(&teams, &store, true, &Default::default())
+                .await
+                .unwrap();
             assert!(!synced.replaced);
         }
         assert_eq!(teams.writes(), 2);
         store.delete_draft(CHAT).unwrap();
         for _ in 0..3 {
-            sync_drafts(&teams, &store, true).await.unwrap();
+            sync_drafts(&teams, &store, true, &Default::default())
+                .await
+                .unwrap();
         }
         assert!(teams.texts().is_empty());
         assert_eq!(here(&store), None);
@@ -888,11 +898,18 @@ mod tests {
         let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
         for text in ["one", "one two"] {
             type_here(&store, text);
-            sync_drafts(&teams, &store, true).await.unwrap();
+            sync_drafts(&teams, &store, true, &Default::default())
+                .await
+                .unwrap();
         }
         let id = teams.drafts.lock().unwrap()[0].id.clone();
         teams.put(&id, "c1", Some("<p>one two three</p>"));
-        assert!(sync_drafts(&teams, &store, true).await.unwrap().replaced);
+        assert!(
+            sync_drafts(&teams, &store, true, &Default::default())
+                .await
+                .unwrap()
+                .replaced
+        );
         assert_eq!(here(&store).as_deref(), Some("one two three"));
         assert_eq!(teams.writes(), 2);
     }
@@ -901,11 +918,15 @@ mod tests {
     async fn text_typed_while_a_draft_arrives_does_not_overwrite_teams() {
         let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
         teams.put("t1", "c1", Some("<p>from teams</p>"));
-        sync_drafts(&teams, &store, true).await.unwrap();
+        sync_drafts(&teams, &store, true, &Default::default())
+            .await
+            .unwrap();
         store.note_draft_conflict(CHAT).unwrap();
         type_here(&store, "typed here");
         for _ in 0..2 {
-            sync_drafts(&teams, &store, true).await.unwrap();
+            sync_drafts(&teams, &store, true, &Default::default())
+                .await
+                .unwrap();
         }
         assert_eq!(teams.texts(), ["from teams"]);
         assert_eq!(here(&store).as_deref(), Some("typed here"));
@@ -929,11 +950,21 @@ mod tests {
         let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
         for text in ["hello", "hello there"] {
             teams.put("t1", "c1", Some(&format!("<p>{text}</p>")));
-            assert!(sync_drafts(&teams, &store, true).await.unwrap().replaced);
+            assert!(
+                sync_drafts(&teams, &store, true, &Default::default())
+                    .await
+                    .unwrap()
+                    .replaced
+            );
             assert_eq!(here(&store).as_deref(), Some(text));
         }
         teams.put("t1", "c1", None);
-        assert!(sync_drafts(&teams, &store, true).await.unwrap().replaced);
+        assert!(
+            sync_drafts(&teams, &store, true, &Default::default())
+                .await
+                .unwrap()
+                .replaced
+        );
         assert_eq!(here(&store), None);
         assert_eq!(teams.writes(), 0);
     }
@@ -943,11 +974,15 @@ mod tests {
         let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
         type_here(&store, "typed here");
         teams.put("t1", "c1", Some("<p>typed there</p>"));
-        sync_drafts(&teams, &store, true).await.unwrap();
+        sync_drafts(&teams, &store, true, &Default::default())
+            .await
+            .unwrap();
         assert_eq!(here(&store).as_deref(), Some("typed here"));
         assert_eq!(teams.texts(), ["typed there"]);
         store.delete_draft(CHAT).unwrap();
-        sync_drafts(&teams, &store, true).await.unwrap();
+        sync_drafts(&teams, &store, true, &Default::default())
+            .await
+            .unwrap();
         assert_eq!(here(&store).as_deref(), Some("typed there"));
         assert_eq!(teams.writes(), 0);
     }
@@ -956,12 +991,16 @@ mod tests {
     async fn a_draft_whose_id_was_not_known_yet_is_removed_by_its_id() {
         let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
         type_here(&store, "typed here");
-        sync_drafts(&teams, &store, true).await.unwrap();
+        sync_drafts(&teams, &store, true, &Default::default())
+            .await
+            .unwrap();
         let mut sync = store.draft_syncs().unwrap().remove(CHAT).unwrap();
         sync.draft_id.clear();
         store.save_draft_sync(&sync).unwrap();
         store.delete_draft(CHAT).unwrap();
-        sync_drafts(&teams, &store, true).await.unwrap();
+        sync_drafts(&teams, &store, true, &Default::default())
+            .await
+            .unwrap();
         assert!(teams.texts().is_empty());
         assert!(
             !teams
@@ -977,7 +1016,9 @@ mod tests {
     async fn read_only_mode_writes_nothing_to_teams() {
         let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
         type_here(&store, "typed here");
-        sync_drafts(&teams, &store, false).await.unwrap();
+        sync_drafts(&teams, &store, false, &Default::default())
+            .await
+            .unwrap();
         assert_eq!(teams.writes(), 0);
     }
 
@@ -1060,7 +1101,9 @@ mod tests {
                 for part in [typed(plain("first")), outgoing.clone()] {
                     let payload = save_here(&store, &part);
                     for _ in 0..syncs {
-                        let synced = sync_drafts(&teams, &store, true).await.unwrap();
+                        let synced = sync_drafts(&teams, &store, true, &Default::default())
+                            .await
+                            .unwrap();
                         assert!(!synced.replaced, "{text:?} rewritten");
                     }
                     let kept = store.draft(CHAT).unwrap().unwrap().payload;
@@ -1073,7 +1116,9 @@ mod tests {
                 }
                 store.delete_draft(CHAT).unwrap();
                 for _ in 0..2 {
-                    sync_drafts(&teams, &store, true).await.unwrap();
+                    sync_drafts(&teams, &store, true, &Default::default())
+                        .await
+                        .unwrap();
                 }
                 assert!(store.draft(CHAT).unwrap().is_none(), "{text:?} came back");
                 assert!(teams.live().is_empty(), "{text:?} stayed in Teams");
@@ -1099,7 +1144,9 @@ mod tests {
         for (text, writes) in [("a\n\nb", 1), ("a\n\n\n\nb", 2), ("a\n\nb", 3)] {
             let payload = save_here(&store, &typed(plain(text)));
             for _ in 0..3 {
-                sync_drafts(&teams, &store, true).await.unwrap();
+                sync_drafts(&teams, &store, true, &Default::default())
+                    .await
+                    .unwrap();
                 assert_eq!(teams.writes(), writes, "{text:?}");
             }
             assert_eq!(store.draft(CHAT).unwrap().unwrap().payload, payload);
@@ -1125,12 +1172,18 @@ mod tests {
             for in_teams in [None, Some("<p>changed</p>")] {
                 let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
                 save_here(&store, &typed(plain("one  two")));
-                sync_drafts(&teams, &store, true).await.unwrap();
+                sync_drafts(&teams, &store, true, &Default::default())
+                    .await
+                    .unwrap();
                 let payload = save_here(&store, &more);
-                sync_drafts(&teams, &store, true).await.unwrap();
+                sync_drafts(&teams, &store, true, &Default::default())
+                    .await
+                    .unwrap();
                 let id = teams.live()[0].id.clone();
                 teams.put(&id, "c1", in_teams);
-                sync_drafts(&teams, &store, true).await.unwrap();
+                sync_drafts(&teams, &store, true, &Default::default())
+                    .await
+                    .unwrap();
                 assert_eq!(store.draft(CHAT).unwrap().unwrap().payload, payload);
             }
         }
@@ -1155,10 +1208,17 @@ mod tests {
     async fn an_edit_in_teams_still_replaces_a_draft_with_double_spaces() {
         let (teams, store) = (FakeTeams::default(), Store::open_in_memory().unwrap());
         save_here(&store, &typed(plain("one  two")));
-        sync_drafts(&teams, &store, true).await.unwrap();
+        sync_drafts(&teams, &store, true, &Default::default())
+            .await
+            .unwrap();
         let id = teams.live()[0].id.clone();
         teams.put(&id, "c1", Some("<p>one two three</p>"));
-        assert!(sync_drafts(&teams, &store, true).await.unwrap().replaced);
+        assert!(
+            sync_drafts(&teams, &store, true, &Default::default())
+                .await
+                .unwrap()
+                .replaced
+        );
         assert_eq!(here(&store).as_deref(), Some("one two three"));
     }
 }

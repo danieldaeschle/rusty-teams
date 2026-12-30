@@ -14,6 +14,7 @@ pub struct UserPresence {
     pub user_id: String,
     pub availability: String,
     pub activity: Option<String>,
+    pub out_of_office: bool,
     pub last_active_at: Option<String>,
     pub device_type: Option<String>,
 }
@@ -147,21 +148,19 @@ fn parse_service_presences(body: &Value) -> Vec<UserPresence> {
         .filter_map(|entry| {
             let mri = entry.get("mri")?.as_str()?;
             let presence = entry.get("presence")?;
+            let activity = presence
+                .get("activity")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             Some(UserPresence {
                 user_id: mri.strip_prefix(ORGID_PREFIX).unwrap_or(mri).to_owned(),
                 availability: presence.get("availability")?.as_str()?.to_owned(),
-                activity: if presence
+                out_of_office: presence
                     .pointer("/calendarData/isOutOfOffice")
                     .and_then(Value::as_bool)
                     .unwrap_or(false)
-                {
-                    Some("OutOfOffice".to_owned())
-                } else {
-                    presence
-                        .get("activity")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                },
+                    || activity.as_deref() == Some(super::OUT_OF_OFFICE_ACTIVITY),
+                activity,
                 last_active_at: non_empty_str(presence, "lastActiveTime"),
                 device_type: non_empty_str(presence, "deviceType"),
             })
@@ -219,13 +218,18 @@ mod tests {
     }
 
     #[test]
-    fn out_of_office_from_the_calendar_becomes_the_activity() {
+    fn out_of_office_from_the_calendar_keeps_the_activity() {
         let parsed = parse_service_presences(&json!([
             {"mri": "8:orgid:a", "presence": {"availability": "Offline", "activity": "OffWork", "calendarData": {"isOutOfOffice": true}}},
-            {"mri": "8:orgid:b", "presence": {"availability": "Available", "activity": "Available", "calendarData": {"isOutOfOffice": false}}}
+            {"mri": "8:orgid:b", "presence": {"availability": "Busy", "activity": "InACall", "calendarData": {"isOutOfOffice": true}}},
+            {"mri": "8:orgid:c", "presence": {"availability": "Available", "activity": "Available", "calendarData": {"isOutOfOffice": false}}}
         ]));
-        assert_eq!(parsed[0].activity.as_deref(), Some("OutOfOffice"));
-        assert_eq!(parsed[1].activity.as_deref(), Some("Available"));
+        assert!(parsed[0].out_of_office);
+        assert_eq!(parsed[0].activity.as_deref(), Some("OffWork"));
+        assert!(parsed[1].out_of_office);
+        assert_eq!(parsed[1].activity.as_deref(), Some("InACall"));
+        assert!(!parsed[2].out_of_office);
+        assert_eq!(parsed[2].activity.as_deref(), Some("Available"));
     }
 
     #[test]

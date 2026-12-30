@@ -630,6 +630,7 @@ impl Composer {
                                     .appearance(false)
                                     .bordered(false)
                                     .text_center()
+                                    .placeholder_color(white().opacity(0.8))
                                     .h(px(HEADLINE_SIZE * HEADLINE_LINE))
                                     .line_height(px(HEADLINE_SIZE * HEADLINE_LINE))
                                     .with_size(Size::Size(px(HEADLINE_SIZE / INPUT_TEXT_SCALE))),

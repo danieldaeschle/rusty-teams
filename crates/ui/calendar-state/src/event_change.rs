@@ -92,7 +92,7 @@ fn series_times(
 }
 
 /// The iCalUId of an occurrence is the one of its series, so looking it up would find the series.
-fn lookup_uid(event: &CalendarEvent) -> Option<String> {
+pub(crate) fn lookup_uid(event: &CalendarEvent) -> Option<String> {
     let occurrence = event.series || event.series_master_id.is_some();
     event.ical_uid.clone().filter(|_| !occurrence)
 }
@@ -182,7 +182,9 @@ impl CalendarState {
                     state.refresh_calendar(cx);
                     return;
                 };
-                crate::diagnostics::record(format!("calendar: event not changed: {error}"));
+                state
+                    .diagnostics
+                    .record(format!("calendar: event not changed: {error}"));
                 state.edit_calendar_event(
                     &event_id,
                     |event| match &change {
@@ -204,7 +206,8 @@ impl CalendarState {
     pub fn can_move_event(&self, event: &CalendarEvent) -> bool {
         !self.mode.read_only
             && can_edit(event)
-            && on_one_day(event, &Local)
+            // All-day times are dates, ending at the next midnight; their bars move whole days.
+            && (event.all_day || on_one_day(event, &Local))
             // A move still on its way would drop a second one without a word. The series counts
             // too: another week can have loaded other occurrences of it meanwhile.
             && ![Some(&event.object_id), event.series_master_id.as_ref()]
@@ -278,7 +281,9 @@ impl CalendarState {
                     state.calendar_change_ended(id);
                 }
                 if let Err(error) = outcome {
-                    crate::diagnostics::record(format!("calendar: event not moved: {error}"));
+                    state
+                        .diagnostics
+                        .record(format!("calendar: event not moved: {error}"));
                     for (id, from, to) in &before {
                         state.set_event_times(id, *from, *to, cx);
                     }
@@ -418,10 +423,21 @@ mod tests {
             end: mine.end + chrono::Duration::days(2),
             ..mine.clone()
         };
-        let events = [mine.clone(), theirs.clone(), days_long.clone()];
+        let all_day = CalendarEvent {
+            object_id: "all-day".into(),
+            all_day: true,
+            ..days_long.clone()
+        };
+        let events = [
+            mine.clone(),
+            theirs.clone(),
+            days_long.clone(),
+            all_day.clone(),
+        ];
         let (_app, calendar) = loaded(&events, Mode::default(), cx);
         calendar.read_with(cx, |state, _| {
             assert!(state.can_move_event(&mine));
+            assert!(state.can_move_event(&all_day), "all-day bars move by days");
             assert!(crate::call::can_edit(&days_long));
             assert!(!state.can_move_event(&days_long), "the grid has one day");
             assert!(!state.can_move_event(&theirs));

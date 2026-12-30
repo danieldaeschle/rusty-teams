@@ -1,3 +1,4 @@
+pub mod calendar_alerts;
 pub mod desktop_payload;
 pub mod incoming;
 pub mod layout;

@@ -130,7 +130,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     let actions_on_right_click = state.actions_on_right_click;
     let channel_post_order = state.channel_post_order;
     let previews_app = app.clone();
-    let (markdown_app, receipts_app, actions_app) = (app.clone(), app.clone(), app.clone());
+    let (markdown_app, actions_app) = (app.clone(), app.clone());
     let channel_order_choices = labeled_choices(
         app,
         &CHANNEL_POST_ORDER,
@@ -242,23 +242,6 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             .on_click(move |_, _, cx| {
                 actions_app.update(cx, |state, cx| {
                     state.set_actions_on_right_click(!actions_on_right_click, cx)
-                })
-            }),
-        )
-        .child(
-            toggle_row(
-                "settings-read-receipts",
-                tr("settings.chats.read_receipts"),
-                tr("settings.chats.read_receipts_detail"),
-                theme::text_muted(),
-                settings.read_receipts,
-            )
-            .on_click(move |_, _, cx| {
-                receipts_app.update(cx, |state, cx| {
-                    state.save_chat_setting(
-                        ChatSettingChange::ReadReceipts(!settings.read_receipts),
-                        cx,
-                    )
                 })
             }),
         )

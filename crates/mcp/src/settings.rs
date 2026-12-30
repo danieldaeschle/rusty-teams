@@ -208,6 +208,7 @@ mod tests {
             settings: true,
             allowed_host: Some("teams.example.com".to_owned()),
             granted: BTreeSet::new(),
+            copy_blocked: BTreeSet::new(),
         };
         assert_eq!(parse(&serialize(&policy)), policy);
     }

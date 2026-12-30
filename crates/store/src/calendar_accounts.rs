@@ -504,7 +504,20 @@ fn write_accounts_metadata(
     migrating: bool,
 ) -> Result<()> {
     if migrating {
-        let mut connection = store.lock()?;
+        store.replace_secret_meta(CALENDAR_ACCOUNTS_KEY, &metadata.to_string())
+    } else {
+        store.set_meta(CALENDAR_ACCOUNTS_KEY, &metadata.to_string())
+    }
+}
+
+impl Store {
+    /// Writes over a value that held a secret. The next calendar fetch clears the older copies
+    /// in the file, see [`finish_google_token_cleanup`].
+    pub fn replace_secret_meta(&self, key: &str, value: &str) -> Result<()> {
+        if let Some(home) = self.app_settings_store(key) {
+            return home.replace_secret_meta(key, value);
+        }
+        let mut connection = self.lock()?;
         let previous: i64 =
             connection.pragma_query_value(None, "secure_delete", |row| row.get(0))?;
         connection.pragma_update(None, "secure_delete", "ON")?;
@@ -512,7 +525,7 @@ fn write_accounts_metadata(
             let transaction = connection.transaction()?;
             transaction.execute(
                 "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                rusqlite::params![CALENDAR_ACCOUNTS_KEY, metadata.to_string()],
+                rusqlite::params![key, value],
             )?;
             transaction.execute(
                 "INSERT INTO meta (key, value) VALUES (?1, 'vacuum') ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -522,11 +535,8 @@ fn write_accounts_metadata(
             Ok(())
         })();
         connection.pragma_update(None, "secure_delete", previous)?;
-        result?;
-    } else {
-        store.set_meta(CALENDAR_ACCOUNTS_KEY, &metadata.to_string())?;
+        result
     }
-    Ok(())
 }
 
 /// Complete migration maintenance from a background fetch, never a UI metadata getter.

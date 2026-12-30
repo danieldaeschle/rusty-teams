@@ -16,7 +16,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
-use super::call_banner::{banner_buttons, banner_text, call_banner};
+use super::call_banner::{
+    banner_buttons, banner_text, call_banner, language_banner, lower_hand_banner,
+    meeting_end_banner,
+};
 use super::call_breakout::breakout_button;
 use super::call_control_fold::{
     Foldable, FoldedControls, TITLE_RESERVE, fixed_controls_width, folded_for_width, in_more_menu,
@@ -34,7 +37,9 @@ use super::call_organizer::{
     camera_menu_button, captions_hint_chip, captions_overlay, lobby_banner, more_button, pin_chip,
     spotlight_chip, with_tile_menu,
 };
-use super::call_people::{lock_banner, lock_chip, options_dialog, people_button, people_panel};
+use super::call_people::{
+    PeopleSearch, lock_banner, lock_chip, options_dialog, people_button, people_panel,
+};
 use super::call_share_prompt::{ShareStart, start_share};
 use super::call_speaker::{SpeakerVolume, speaker_volume_item};
 use super::call_stage::{StageMode, popped_placeholder, render_stage};
@@ -45,6 +50,7 @@ use super::call_toolbar::{
 };
 use super::call_view_menu::{menu_switch, switch_item, view_button};
 use super::camera_menu::{CameraMenu, MENU_WIDTH};
+use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::share_panel::share_panel;
 use super::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
@@ -129,8 +135,33 @@ const PUSH_TO_TALK_TOP: f32 = 12.;
 pub fn reaction_glyph(reaction: &Reaction) -> String {
     match reaction {
         Reaction::Applause => "\u{1F44F}".to_owned(),
-        other => emoji_presentation(&chat_reaction_glyph(other.name())),
+        other => expanded_reaction_glyph(other.name()).map_or_else(
+            || emoji_presentation(&chat_reaction_glyph(other.name())),
+            str::to_owned,
+        ),
     }
+}
+
+/// The reactions under "More reactions" in Teams that go by another name in chats.
+fn expanded_reaction_glyph(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "celebrate" => "\u{1F389}",
+        "hundred" => "\u{1F4AF}",
+        "fire" => "\u{1F525}",
+        "starstruck" => "\u{1F929}",
+        "rocket" => "\u{1F680}",
+        "handshake" => "\u{1F91D}",
+        "okay" => "\u{1F44C}",
+        "wave" => "\u{1F44B}",
+        "mindblown" => "\u{1F92F}",
+        "thinking" => "\u{1F914}",
+        "confused" => "\u{1F615}",
+        "no" => "\u{1F645}",
+        "sad" => "\u{1F622}",
+        "luck" => "\u{1F91E}",
+        "coffee" => "\u{2615}",
+        _ => return None,
+    })
 }
 
 fn is_emoji_glyph(glyph: &str) -> bool {
@@ -620,6 +651,8 @@ fn mic_action(button: Stateful<Div>, app: &Entity<AppState>, model: &CallModel) 
     if !model.can_unmute() {
         let hint = if model.audio_off {
             tr("calls.chrome.audio_off_meeting")
+        } else if model.turned_off_for_me(calling::Modality::Mic) {
+            tr("calls.notice.mic_turned_off")
         } else {
             tr("calls.chrome.no_microphone")
         };
@@ -730,10 +763,15 @@ fn camera_action(
     model: &CallModel,
 ) -> Stateful<Div> {
     if !model.can_use_camera() {
+        let hint = if model.turned_off_for_me(calling::Modality::Camera) {
+            tr("calls.notice.camera_turned_off")
+        } else {
+            tr("calls.chrome.no_camera")
+        };
         return button
             .opacity(DISABLED_OPACITY)
             .cursor_default()
-            .tooltip(|window, cx| Tooltip::new(tr("calls.chrome.no_camera")).build(window, cx));
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx));
     }
     let app = app.clone();
     on_tool_click(button, tr("calls.chrome.camera").into(), move |_, _, cx| {
@@ -1170,8 +1208,7 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
                     .items_center()
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .when(raised, |row| row.bg(theme::accent_soft()))
-                    .hover(|row| row.bg(theme::border_strong()))
+                    .hover(|row| row.bg(theme::popup_hover()))
                     .child(icon(
                         IconName::Hand,
                         18.,
@@ -1223,20 +1260,16 @@ fn leave_group(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
         .flex_none()
         .gap(px(1.))
         .child(leave.rounded_r(px(0.)))
-        .child(leave_menu(app, model))
+        .child(leave_menu(app))
         .into_any_element()
 }
 
 fn has_leave_menu(model: &CallModel) -> bool {
-    model.kind == CallKind::Meeting
-        && (model.can_end_meeting || (model.can_lower_hands() && model.any_hand_raised()))
+    model.kind == CallKind::Meeting && model.can_end_meeting
 }
 
-fn leave_menu(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
-    let end_app = app.clone();
-    let can_end = model.can_end_meeting;
-    let lower_app = app.clone();
-    let can_lower_all = model.can_lower_hands() && model.any_hand_raised();
+fn leave_menu(app: &Entity<AppState>) -> impl IntoElement {
+    let app = app.clone();
     Button::new("call-leave-menu")
         .ghost()
         .p_0()
@@ -1257,31 +1290,14 @@ fn leave_menu(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
                 .child(icon(IconName::ChevronDown, 12., theme::white())),
         )
         .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            let end_app = end_app.clone();
-            let lower_app = lower_app.clone();
-            let popup = popup.min_w(px(MENU_WIDTH));
-            let popup = if can_lower_all {
-                popup.item(
-                    PopupMenuItem::new(tr("calls.chrome.lower_all_hands")).on_click(
-                        move |_, _, cx| {
-                            lower_app.update(cx, |state, cx| state.lower_all_call_hands(cx))
-                        },
-                    ),
-                )
-            } else {
-                popup
-            };
-            if can_end {
-                popup.item(
-                    PopupMenuItem::new(tr("calls.chrome.end_meeting_for_all"))
-                        .icon(IconName::PhoneOff)
-                        .on_click(move |_, _, cx| {
-                            end_app.update(cx, |state, cx| state.end_meeting_for_all(cx))
-                        }),
-                )
-            } else {
-                popup
-            }
+            let app = app.clone();
+            popup.min_w(px(MENU_WIDTH)).item(
+                PopupMenuItem::new(tr("calls.chrome.end_meeting_for_all"))
+                    .icon(IconName::PhoneOff)
+                    .on_click(move |_, window, cx| {
+                        confirm_meeting_action(&app, MeetingAction::End, window, cx)
+                    }),
+            )
         })
 }
 
@@ -1425,11 +1441,14 @@ fn person_tile_body(
             call.pictures
                 .live(&VideoKey::Person(remote.mri.clone()), now)
         });
+    let name = state
+        .directory
+        .tagged_name(&remote.mri, &remote.name, usize::MAX);
     if let Some(image) = video {
         return video_tile(
             size,
             image,
-            &remote.name,
+            &name,
             model.tile_speaking(remote),
             remote.muted,
             extras,
@@ -1457,7 +1476,7 @@ fn person_tile_body(
     tile(
         size,
         avatar,
-        &remote.name,
+        &name,
         model.tile_speaking(remote),
         remote.muted,
         caption,
@@ -1643,6 +1662,7 @@ pub fn render_call_view(
     chat: Option<AnyElement>,
     fullscreen: bool,
     call_width: f32,
+    people_search: Option<&PeopleSearch>,
 ) -> Option<AnyElement> {
     let call = state.call.as_ref()?;
     let model = &call.model;
@@ -1671,7 +1691,7 @@ pub fn render_call_view(
                 .truncate()
                 .text_size(theme::text_heading())
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(model.title.clone()),
+                .child(state.call_title().unwrap_or_default()),
         )
         .child(
             div()
@@ -1728,7 +1748,7 @@ pub fn render_call_view(
         .when(!folded.folds(Foldable::View), |row| {
             row.child(view_button(app, fullscreen))
         })
-        .children(more_button(app, model, &folded));
+        .children(more_button(app, model, &folded, fullscreen));
     let devices = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
@@ -1776,9 +1796,17 @@ pub fn render_call_view(
         .w_full()
         .flex_none()
         .children(meeting_timer_line(app, call, model))
-        .children(lobby_banner(app, model, call.lobby_list_open))
+        .children(lobby_banner(
+            app,
+            model,
+            &state.directory,
+            call.lobby_list_open,
+        ))
         .children(lock_banner(app, model))
         .children(health_banner(app, model))
+        .children(meeting_end_banner(app, model))
+        .children(language_banner(app, model))
+        .children(lower_hand_banner(app, model))
         .when(
             model.camera_on && state.call_backgrounds.selection_missing(),
             |banners| {
@@ -1846,7 +1874,7 @@ pub fn render_call_view(
                 .flatten()
                 .map(IntoElement::into_any_element),
         )
-        .chain(people_panel(app, state, call))
+        .chain(people_panel(app, state, call, people_search))
         .chain(meeting_info_panel(app, call, now))
         .collect();
     // The row below the toolbar is as wide as the call.
@@ -2002,6 +2030,7 @@ fn side_panels(
             .bottom_0()
             .gap(px(ISLAND_GAP))
             .w(px(panels_width.min(row_width)))
+            .occlude()
             .children(panels)
             .into_any_element(),
     ]
@@ -2112,6 +2141,18 @@ mod tests {
     /// The old fixed 460 px showed about four windows. The menu now grows with the call window
     /// and, from the smallest call window up, ends above the window's bottom edge.
     #[test]
+    fn reactions_from_the_picker_of_teams_are_pictures() {
+        for (name, glyph) in [
+            ("mindblown", "\u{1F92F}"),
+            ("no", "\u{1F645}"),
+            ("sad", "\u{1F622}"),
+        ] {
+            let reaction = calling::Reaction::from_name(name).unwrap();
+            assert_eq!(super::reaction_glyph(&reaction), glyph);
+        }
+    }
+
+    #[test]
     fn the_share_menu_fills_the_call_window_and_stays_inside_it() {
         let menu_top = TITLE_BAR_HEIGHT + super::HEADER_HEIGHT;
         for height in [CALL_WINDOW_MIN_SIZE.1, CALL_WINDOW_SIZE.1, 1400.] {
@@ -2157,6 +2198,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    struct PanelOverStage(std::rc::Rc<std::cell::Cell<usize>>);
+
+    impl gpui_kit::Render for PanelOverStage {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{
+                IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+                div, px,
+            };
+            let clicks = self.0.clone();
+            div()
+                .relative()
+                .w(px(400.))
+                .h(px(300.))
+                .child(
+                    div()
+                        .id("stage")
+                        .size_full()
+                        .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                )
+                .children(super::side_panels(
+                    vec![div().size_full().into_any_element()],
+                    200.,
+                    false,
+                    400.,
+                ))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_click_in_a_side_panel_does_not_reach_the_shared_screen(cx: &mut TestAppContext) {
+        use gpui_kit::{point, px};
+        prepare_theme(cx);
+        let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let clicks = clicks.clone();
+            move |_, _| PanelOverStage(clicks)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_click(point(px(300.), px(100.)), Default::default());
+        assert_eq!(clicks.get(), 0);
+        cx.simulate_click(point(px(100.), px(100.)), Default::default());
+        assert_eq!(clicks.get(), 1);
     }
 
     struct HandTile {

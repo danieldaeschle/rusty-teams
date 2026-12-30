@@ -150,6 +150,25 @@ pub(crate) fn history_cleared(chat: &Chat, cleared_until_ms: Option<i64>) -> boo
 }
 
 impl<R: Remote> SyncEngine<R> {
+    /// Deletes the removed histories here, and an open chat drops their messages.
+    pub(crate) fn clear_histories(&self, cleared: &[(String, i64)]) -> Result<()> {
+        self.store.clear_histories(cleared, |chat_id| {
+            self.announce(chat_id, true);
+            let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        })?;
+        Ok(())
+    }
+
+    /// The retention policy of the organization, per conversation up to a time in milliseconds.
+    pub(crate) fn apply_retention(&self, retained_from: &[(String, i64)]) -> Result<()> {
+        self.store
+            .apply_retention(retained_from, |conversation_id| {
+                self.announce(conversation_id, true);
+                let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+            })?;
+        Ok(())
+    }
+
     pub(crate) fn with_locally_hidden<T>(
         &self,
         change: impl FnOnce(&mut LocallyHidden) -> T,
@@ -196,6 +215,7 @@ mod tests {
                 notification_settings: None,
                 history_cleared_ms: None,
                 hidden_at_ms: None,
+                retained_from_ms: None,
             },
         )])
     }

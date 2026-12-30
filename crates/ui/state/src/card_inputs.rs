@@ -435,7 +435,11 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         match &action.kind {
-            CardActionKind::OpenUrl(url) => app_base::open_link::open_url(cx, url),
+            CardActionKind::OpenUrl(url) => {
+                if !self.open_clicked_link(url, cx) {
+                    self.open_checked_link(url, cx);
+                }
+            }
             _ => self.run_card_action(
                 scope.clone(),
                 action_key,
@@ -527,6 +531,18 @@ impl AppState {
         if self.cards.set_input_value(key, value) {
             self.announce_cards(scope, cx);
         }
+    }
+
+    pub fn reset_card_inputs(
+        &mut self,
+        scope: &CardScope,
+        input_ids: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        for id in input_ids {
+            self.cards.forget_input(&scope.input_key(id));
+        }
+        self.announce_cards(scope, cx);
     }
 
     pub fn pick_card_input(

@@ -72,6 +72,7 @@ pub fn open_share_contact(
                             .child(tr("share_contact.info")),
                     ),
             )
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
     window.defer(cx, move |window, cx| {

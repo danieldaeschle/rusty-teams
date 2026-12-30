@@ -199,6 +199,7 @@ mod tests {
             cx.set_global(AppHooks {
                 raise_meeting: |_, _| {},
                 pop_out: |_, _, _| {},
+                active_pop_out: |_, _| None,
                 main_window: |_| None,
                 loaded_orgs: |_| Vec::new(),
                 activity_for: |state, cx| {
@@ -313,6 +314,13 @@ mod tests {
     fn a_long_post_shows_only_the_messages_whose_end_is_in_view(cx: &mut TestAppContext) {
         let channel = open_channel_with_long_post(cx);
         channel.activate_window(cx);
+        channel.view.update(cx, |view, cx| {
+            for reply in ["first-reply", "last-reply"] {
+                view.post_folds.open(reply);
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
         channel.view.update(cx, |view, cx| {
             view.scroller
                 .update(cx, |scroller, cx| scroller.scroll_to_end(cx))

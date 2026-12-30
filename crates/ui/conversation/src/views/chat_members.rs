@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -23,18 +26,24 @@ use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
 use crate::theme;
 
-const POPUP_WIDTH: f32 = 246.;
-const LIST_MAX_HEIGHT: f32 = 300.;
-const POPUP_OFFSET: f32 = 16.;
+pub(super) const POPUP_WIDTH: f32 = 246.;
+pub(super) const LIST_MAX_HEIGHT: f32 = 300.;
+pub(super) const POPUP_OFFSET: f32 = 16.;
 const SECTION_HEIGHT: f32 = 24.;
 const ROW_HEIGHT: f32 = 40.;
 const OWN_ROW_HEIGHT: f32 = 43.;
 const AVATAR_SIZE: f32 = 32.;
-const EDGE_PADDING: f32 = 12.;
+pub(super) const EDGE_PADDING: f32 = 12.;
 const ACTION_RADIUS: f32 = 6.;
 const REMOVE_BUTTON: f32 = 24.;
 
-pub fn members_popover(app: &Entity<AppState>, chat_id: &str, trigger: Div) -> AnyElement {
+pub fn members_popover(
+    app: &Entity<AppState>,
+    chat_id: &str,
+    trigger: Div,
+    open: &Rc<Cell<bool>>,
+) -> AnyElement {
+    let is_open = open.clone();
     let app = app.clone();
     let chat_id = chat_id.to_owned();
     Popover::new("chat-members")
@@ -48,8 +57,24 @@ pub fn members_popover(app: &Entity<AppState>, chat_id: &str, trigger: Div) -> A
                 .tooltip(tr("members.view_and_add"))
                 .child(trigger),
         )
+        .open(open.get())
+        .on_open_change(move |open, _, _| is_open.set(*open))
         .content(move |_, _, cx| members_panel(&app, &chat_id, cx))
         .into_any_element()
+}
+
+/// Says above a list of people who they are.
+pub(super) fn list_heading(text: String) -> Div {
+    div()
+        .h(px(SECTION_HEIGHT))
+        .flex_none()
+        .px(px(EDGE_PADDING))
+        .flex()
+        .items_center()
+        .text_size(theme::text_small())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::text_muted())
+        .child(div().min_w_0().flex_1().truncate().child(text))
 }
 
 fn members_panel(
@@ -80,8 +105,7 @@ fn members_panel(
         )
     } else {
         format!(
-            "{} · {}, {}",
-            tr("members.participants"),
+            "{}, {}",
             tr_with("members.people_count", &[("count", &people.to_string())]),
             tr_with("members.agents_count", &[("count", &agents.to_string())]),
         )
@@ -92,18 +116,7 @@ fn members_panel(
             .max_h(px(LIST_MAX_HEIGHT))
             .overflow_y_scroll()
             .py(px(4.))
-            .child(
-                div()
-                    .h(px(SECTION_HEIGHT))
-                    .flex_none()
-                    .px(px(EDGE_PADDING))
-                    .flex()
-                    .items_center()
-                    .text_size(theme::text_small())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_muted())
-                    .child(div().min_w_0().flex_1().truncate().child(heading)),
-            )
+            .child(list_heading(heading))
             .children(rows.iter().enumerate().map(|(index, row)| {
                 member_row(app, &popover, &state.directory, chat_id, index, row)
             }))

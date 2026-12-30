@@ -248,6 +248,10 @@ impl Draft {
             kinds.clear();
         }
         let marker = self.marker_range(self.line_at(start));
+        let replaces_all = self.lines.len() > 1
+            && start <= self.content_range(0).start
+            && old_end == self.text.len()
+            && !new_text.contains('\n');
         let auto_urls = self.auto_link_urls(&(start..old_end));
         self.splice(start..old_end, &replacement, &kinds);
         self.retarget_links(&auto_urls, &(start..start + replacement.len()));
@@ -261,6 +265,9 @@ impl Draft {
             self.splice(start..start + replacement.len(), "", &[]);
             self.splice(marker.end..marker.end, &replacement, &kinds);
             cursor = marker.end + replacement.len();
+        }
+        if replaces_all {
+            cursor = self.set_line_kind(0, LineKind::Text, None, cursor);
         }
         self.repair(cursor)
     }

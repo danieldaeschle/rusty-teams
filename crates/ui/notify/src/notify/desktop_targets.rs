@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use app_base::orgs::Org;
 use gpui_kit::Entity;
 
+use super::calendar_alerts::EventTarget;
 use crate::app_state::AppState;
 
 const CAPACITY: usize = 200;
@@ -22,6 +23,8 @@ pub struct DesktopTarget {
     pub proposal_id: Option<String>,
     /// A draft or a finished run of an agent: its chat is one of the home org.
     pub from_agent: bool,
+    /// The calendar event of an invitation, update or cancellation.
+    pub event: Option<EventTarget>,
 }
 
 #[derive(Default)]
@@ -130,6 +133,7 @@ mod tests {
             seen_unread: false,
             proposal_id: None,
             from_agent: false,
+            event: None,
         }
     }
 

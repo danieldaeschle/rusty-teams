@@ -101,4 +101,46 @@ mod event_tests {
             .is_none()
         );
     }
+
+    #[test]
+    fn pins_pictures_apps_and_retention_read_like_teams_writes_them() {
+        let line = |message_type: &str, content: &str| {
+            let detail = event_detail(message_type, content, "19:a@thread.v2", None)?;
+            let event = RosterEvent::from_graph(&detail, None)?;
+            Some(event.text(|user_id, _| user_id.unwrap_or("nobody").to_owned()))
+        };
+        assert_eq!(
+            line(
+                "ThreadActivity/PinnedItemsUpdate",
+                r#"{"userId":"8:orgid:ann","operation":"pinned","eventtime":1}"#
+            )
+            .as_deref(),
+            Some("ann pinned a message.")
+        );
+        assert_eq!(
+            line(
+                "ThreadActivity/PinnedItemsUpdate",
+                r#"{"userId":"8:orgid:ann","operation":"unpinned"}"#
+            )
+            .as_deref(),
+            Some("ann unpinned a message.")
+        );
+        assert_eq!(line("ThreadActivity/PinnedItemsUpdate", "{}"), None);
+        assert_eq!(
+            line(
+                "ThreadActivity/PictureUpdate",
+                "<pictureupdate><initiator>8:orgid:ann</initiator><value>x</value></pictureupdate>"
+            )
+            .as_deref(),
+            Some("ann changed the group profile picture.")
+        );
+        let removed = "<deletecustomapp><initiator>8:orgid:ann</initiator><target>28:bot</target><targetName>Polls &amp; more</targetName></deletecustomapp>";
+        assert_eq!(
+            line("ThreadActivity/DeleteCustomApp", removed).as_deref(),
+            Some("ann removed Polls & more from the chat.")
+        );
+        assert_eq!(line("ThreadActivity/DeleteMember", removed), None);
+        assert!(line("ThreadActivity/RetentionDeleted", "").is_some());
+        assert!(line("ThreadActivity/PartialHistoryShared", "").is_some());
+    }
 }

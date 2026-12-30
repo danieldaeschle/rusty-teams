@@ -62,7 +62,9 @@ pub const TIME_ZONE_TAG: &str = "new-meeting/time-zone";
 pub const RECURRING_TAG: &str = "new-meeting/recurring";
 pub const CATEGORY_TAG: &str = "new-meeting/category";
 pub const MEETING_OPTIONS_TAG: &str = "new-meeting/meeting-options";
-pub const PRINT_TAG: &str = "new-meeting/print";
+pub const MEETING_CANCEL_TAG: &str = "meeting-cancel";
+const MEETING_DISCARD_TAG: &str = "meeting-discard";
+const PRINT_TAG: &str = "new-meeting/print";
 pub const PRINT_ALL_TAG: &str = "new-meeting/print-all";
 pub const ADD_OPTIONAL_TAG: &str = "new-meeting/add-optional";
 
@@ -77,6 +79,7 @@ struct MeetingForm {
     end_date: Entity<DatePickerState>,
     /// The date the end was last moved along with.
     followed_date: NaiveDate,
+    followed_start: NaiveTime,
     end: Entity<TimeFieldState>,
     room: Entity<RoomField>,
     details: Entity<TextareaState>,
@@ -102,8 +105,11 @@ struct MeetingForm {
     print_all_people: bool,
     error: Option<String>,
     sending: bool,
+    opened_with: Option<FormContent>,
     _subscriptions: Vec<Subscription>,
 }
+
+type FormContent = (FormValues, OptionPicks);
 
 impl MeetingForm {
     fn new(
@@ -160,8 +166,17 @@ impl MeetingForm {
             cx.subscribe(&date, |form: &mut Self, _, _: &DatePickerEvent, cx| {
                 form.check_rooms(cx)
             }),
-            cx.subscribe(&start, |form: &mut Self, _, _: &TimeFieldEvent, cx| {
-                form.check_rooms(cx)
+            cx.subscribe_in(
+                &start,
+                window,
+                |form: &mut Self, _, _: &TimeFieldEvent, window, cx| {
+                    form.move_end_time(window, cx);
+                    form.check_rooms(cx)
+                },
+            ),
+            // The Scheduler sets both times itself, and tells it with a notify only.
+            cx.observe(&start, |form: &mut Self, start, cx| {
+                form.followed_start = start.read(cx).time()
             }),
             cx.subscribe(&end, |form: &mut Self, _, _: &TimeFieldEvent, cx| {
                 form.check_rooms(cx)
@@ -215,6 +230,7 @@ impl MeetingForm {
             start,
             end_date,
             followed_date: start_moment.date(),
+            followed_start: start_moment.time(),
             end,
             room,
             details,
@@ -237,6 +253,7 @@ impl MeetingForm {
             print_all_people: false,
             error: None,
             sending: false,
+            opened_with: None,
             _subscriptions: subscriptions,
         };
         form.check_rooms(cx);
@@ -260,6 +277,24 @@ impl MeetingForm {
         };
         self.end_date
             .update(cx, |field, cx| field.set_date(end_date, window, cx));
+    }
+
+    /// Another start moves the end along, so the meeting keeps its length.
+    fn move_end_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let start = self.start.read(cx).time();
+        let from = std::mem::replace(&mut self.followed_start, start);
+        let Some((new_start, end)) = self.typed_times(cx) else {
+            return;
+        };
+        let length = end - new_start.date().and_time(from);
+        if length < chrono::Duration::zero() {
+            return;
+        }
+        let end = new_start + length;
+        self.end
+            .update(cx, |field, cx| field.set_time(end.time(), window, cx));
+        self.end_date
+            .update(cx, |field, cx| field.set_date(end.date(), window, cx));
     }
 
     /// When the typed times say that the meeting starts and ends, `None` without a date.
@@ -565,11 +600,8 @@ impl MeetingForm {
             && self.room.read(cx).picked().is_empty())
     }
 
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sending {
-            return;
-        }
-        let values = FormValues {
+    fn values(&self, cx: &App) -> FormValues {
+        FormValues {
             subject: self.title.read(cx).value().to_string(),
             date: self.date.read(cx).date().start(),
             start: self.start.read(cx).time(),
@@ -587,7 +619,23 @@ impl MeetingForm {
                 picked_zone: self.zone.map(|picked| picked.zone.name().to_owned()),
                 ..self.options.clone()
             },
-        };
+        }
+    }
+
+    fn content(&self, cx: &App) -> FormContent {
+        (self.values(cx), self.meeting_options.clone())
+    }
+
+    fn changed(&self, cx: &App) -> bool {
+        !self.sending
+            && (self.opened_with.as_ref()).is_some_and(|opened| *opened != self.content(cx))
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sending {
+            return;
+        }
+        let values = self.values(cx);
         let time_zone_name = self.state.read(cx).own_time_zone.clone();
         let draft = match &self.edit {
             Some(edit) => edit.draft_from_form(values, &Local, time_zone_name),
@@ -1160,6 +1208,32 @@ pub fn open_new_meeting_with(
     open_meeting_form(state, people, None, None, window, cx);
 }
 
+/// Asks before typed content is lost, as Teams does.
+fn may_close(form: &Entity<MeetingForm>, window: &mut Window, cx: &mut App) -> bool {
+    if !form.read(cx).changed(cx) {
+        return true;
+    }
+    window.open_alert_dialog(cx, |alert, _, _| {
+        let discard = Button::new("meeting-discard")
+            .debug_selector(|| MEETING_DISCARD_TAG.into())
+            .label(tr("proposal.discard"))
+            .danger()
+            .on_click(|_, window, cx| {
+                window.close_dialog(cx);
+                window.close_dialog(cx);
+            });
+        let keep = Button::new("meeting-keep-editing")
+            .label(tr("calls.meeting.keep_editing"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        alert
+            .title(tr("calls.meeting.discard_title"))
+            .description(tr("calls.meeting.discard_detail"))
+            .footer(DialogFooter::new().child(discard).child(keep))
+            .on_ok(|_, _, _| false)
+    });
+    false
+}
+
 fn open_meeting_form(
     state: Entity<AppState>,
     people: Vec<Pick>,
@@ -1203,6 +1277,7 @@ fn open_meeting_form(
         let draft = form.read(cx).people.clone();
         draft.update(cx, |draft, cx| draft.set_chips(people, cx));
     }
+    form.update(cx, |form, cx| form.opened_with = Some(form.content(cx)));
     let first_field = form.read(cx).title.clone();
     let opened = form.clone();
     window.open_dialog(cx, move |dialog: Dialog, window, cx| {
@@ -1263,8 +1338,16 @@ fn open_meeting_form(
             .child(
                 Button::new("meeting-cancel")
                     .label(tr("common.cancel"))
+                    .debug_selector(|| MEETING_CANCEL_TAG.into())
                     .disabled(updating)
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                    .on_click({
+                        let form = form.clone();
+                        move |_, window, cx| {
+                            if may_close(&form, window, cx) {
+                                window.close_dialog(cx);
+                            }
+                        }
+                    }),
             )
             .child(
                 Button::new("meeting-send")
@@ -1295,6 +1378,11 @@ fn open_meeting_form(
             .keyboard(!updating)
             .overlay_closable(!updating)
             .close_button(!updating)
+            .on_ok(|_, _, _| false)
+            .on_cancel({
+                let form = form.clone();
+                move |_, window, cx| may_close(&form, window, cx)
+            })
             .when(print_open, |dialog| {
                 // The preview is a step of the form: leaving it must not drop what was typed.
                 let form = form.clone();
@@ -1402,6 +1490,39 @@ mod tests {
         visual.run_until_parked();
     }
 
+    #[gpui_kit::test]
+    fn a_filled_in_form_is_not_lost(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (handle, _) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| gpui_kit::Empty)
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let form = visual.update(|window, cx| {
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            super::open_meeting_form(app, Vec::new(), None, None, window, cx)
+        });
+        visual.run_until_parked();
+        let dialogs = |visual: &mut VisualTestContext| {
+            visual.run_until_parked();
+            ["dialog-0", "dialog-1"].map(|tag| visual.debug_bounds(tag).is_some())
+        };
+        visual.simulate_input("Planning");
+        visual.simulate_keystrokes("enter");
+        assert_eq!(dialogs(&mut visual), [true, false], "Enter keeps the form");
+        visual.simulate_keystrokes("escape");
+        assert_eq!(dialogs(&mut visual), [true, true], "Escape asks");
+        visual.simulate_keystrokes("escape");
+        assert_eq!(dialogs(&mut visual), [true, false], "Escape goes back");
+        visual.update(|_, cx| assert_eq!(form.read(cx).title.read(cx).value(), "Planning"));
+        click(&mut visual, super::MEETING_CANCEL_TAG);
+        click(&mut visual, super::MEETING_DISCARD_TAG);
+        assert_eq!(dialogs(&mut visual), [false, false], "Discard closes both");
+    }
+
     #[test]
     fn the_reminder_menu_reads_like_teams() {
         let labels: Vec<String> = REMINDER_MINUTES
@@ -1451,6 +1572,27 @@ mod tests {
         assert!(visual.debug_bounds(SCHEDULER_NEXT_TAG).is_some());
         click(&mut visual, SCHEDULER_TAG);
         assert!(visual.debug_bounds(SCHEDULER_BLOCK_TAG).is_none(), "back");
+    }
+
+    #[gpui_kit::test]
+    fn another_start_keeps_the_length(cx: &mut TestAppContext) {
+        let (mut visual, form) = open(cx);
+        let hour = |hour| chrono::NaiveTime::from_hms_opt(hour, 0, 0).unwrap();
+        visual.update(|window, cx| {
+            form.update(cx, |form, cx| {
+                (form.start).update(cx, |field, cx| field.set_time(hour(11), window, cx));
+                (form.end).update(cx, |field, cx| field.set_time(hour(12), window, cx));
+            })
+        });
+        let start = form.read_with(&visual, |form, _| form.start.clone());
+        visual.update(|window, cx| {
+            start.update(cx, |field, cx| {
+                cx.emit(super::TimeFieldEvent::Change(hour(15)));
+                field.set_time(hour(15), window, cx);
+            })
+        });
+        let end = form.read_with(&visual, |form, cx| form.end.read(cx).time());
+        assert_eq!(end, hour(16));
     }
 
     #[gpui_kit::test]

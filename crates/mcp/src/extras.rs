@@ -6,6 +6,7 @@ use store::{MessageRecord, Store};
 use teams_core::{FileCard, FileKind, MentionTarget};
 
 pub fn message_extras(record: &MessageRecord, my_user_id: Option<&str>) -> MessageExtras {
+    let record = &*teams_core::without_blocked_content(record, my_user_id);
     MessageExtras {
         text: teams_core::readable_text(record),
         images: teams_core::images(record)

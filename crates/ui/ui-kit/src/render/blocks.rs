@@ -4,6 +4,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use teams_core::{Align, Cell, CellPlace, FontSize, PROFILE_LINK_PREFIX, Span};
 
+use super::rich_copy::is_web_address;
 use crate::search_filters::same_user;
 
 pub const IMAGE_PLACEHOLDER: &str = "[image]";
@@ -78,7 +79,15 @@ pub struct Segment {
     pub range: Range<usize>,
     pub style: StyleFlags,
     pub link: Option<String>,
-    pub emoji: Option<String>,
+    pub emoji: Option<InlineEmoji>,
+}
+
+/// An emoji of the text that is drawn as a picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineEmoji {
+    pub url: String,
+    /// The emoji itself, or ":name:" when only the picture shows it.
+    pub words: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -103,7 +112,7 @@ impl Inline {
         text: &str,
         style: StyleFlags,
         link: Option<&str>,
-        emoji: Option<&str>,
+        emoji: Option<&InlineEmoji>,
     ) {
         if text.is_empty() {
             return;
@@ -125,14 +134,16 @@ impl Inline {
             range: start..end,
             style,
             link: link.map(str::to_owned),
-            emoji: emoji.map(str::to_owned),
+            emoji: emoji.cloned(),
         });
     }
 
     pub fn emoji(&self) -> Vec<(Range<usize>, String)> {
         self.segments
             .iter()
-            .filter_map(|segment| Some((segment.range.clone(), segment.emoji.clone()?)))
+            .filter_map(|segment| {
+                Some((segment.range.clone(), segment.emoji.as_ref()?.url.clone()))
+            })
             .collect()
     }
 
@@ -144,6 +155,37 @@ impl Inline {
             })
             .map(|segment| self.text[segment.range.clone()].replace(CODE_PADDING, ""))
             .collect()
+    }
+
+    /// The text with a word for each emoji that is only a picture.
+    pub fn spoken_text(&self) -> String {
+        let words = self.segments.iter().map(|segment| {
+            let text = &self.text[segment.range.clone()];
+            match &segment.emoji {
+                Some(emoji) if text == EMOJI_PLACEHOLDER => emoji.words.clone(),
+                _ => text.replace(CODE_PADDING, ""),
+            }
+        });
+        words.collect()
+    }
+
+    fn text_with_addresses(&self) -> String {
+        let mut text = String::new();
+        let mut last_link = None;
+        for segment in &self.segments {
+            let link = segment.link.as_deref().filter(|url| is_web_address(url));
+            match link {
+                Some(url) if last_link == Some(url) => {}
+                Some(url) => text.push_str(url),
+                None if segment.emoji.is_some()
+                    && &self.text[segment.range.clone()] == EMOJI_PLACEHOLDER => {}
+                None => {
+                    text.push_str(&self.text[segment.range.clone()].replace(CODE_PADDING, ""));
+                }
+            }
+            last_link = link;
+        }
+        text
     }
 
     pub fn starts_rtl(&self) -> bool {
@@ -192,7 +234,7 @@ impl Inline {
                     &self.text[start..end],
                     segment.style,
                     segment.link.as_deref(),
-                    segment.emoji.as_deref(),
+                    segment.emoji.as_ref(),
                 );
             }
         }
@@ -220,7 +262,7 @@ impl Inline {
                 &text,
                 segment.style,
                 segment.link.as_deref(),
-                segment.emoji.as_deref(),
+                segment.emoji.as_ref(),
             );
         }
         stripped.trim_end();
@@ -234,7 +276,7 @@ impl Inline {
                     &text[skip..],
                     segment.style,
                     segment.link.as_deref(),
-                    segment.emoji.as_deref(),
+                    segment.emoji.as_ref(),
                 );
             }
             return trimmed;
@@ -362,15 +404,24 @@ pub fn table_images(block: &Block) -> Vec<&str> {
 
 impl Block {
     pub fn markdown(&self) -> Option<String> {
+        self.written(&Inline::plain_text)
+    }
+
+    /// `markdown` with the address of a link in place of its text, as Teams copies a message.
+    pub fn copied_text(&self) -> Option<String> {
+        self.written(&Inline::text_with_addresses)
+    }
+
+    fn written(&self, text_of: &dyn Fn(&Inline) -> String) -> Option<String> {
         let join = |blocks: &[Block]| {
             blocks
                 .iter()
-                .filter_map(Block::markdown)
+                .filter_map(|block| block.written(text_of))
                 .collect::<Vec<_>>()
                 .join("\n")
         };
         match self {
-            Block::Paragraph(inline) | Block::Heading { inline, .. } => Some(inline.plain_text()),
+            Block::Paragraph(inline) | Block::Heading { inline, .. } => Some(text_of(inline)),
             Block::Code { code, .. } => Some(format!("```\n{code}\n```")),
             Block::CodeLine { code } => Some(format!("`{code}`")),
             Block::List {
@@ -392,7 +443,7 @@ impl Block {
                 rows.iter()
                     .map(|row| {
                         row.iter()
-                            .map(|cell| cell.inline.plain_text())
+                            .map(|cell| text_of(&cell.inline))
                             .collect::<Vec<_>>()
                             .join(" | ")
                     })
@@ -433,6 +484,12 @@ impl Block {
             Block::Paragraph(inline) | Block::Heading { inline, .. } => inline.starts_rtl(),
             _ => false,
         }
+    }
+
+    /// An entry of a checklist: the box stands for the bullet.
+    pub fn starts_with_checkbox(&self) -> bool {
+        matches!(self, Block::Paragraph(inline)
+            if inline.text.starts_with(['\u{2610}', '\u{2611}']))
     }
 
     pub fn ends_rtl(&self) -> bool {
@@ -829,7 +886,7 @@ fn pad_code(inline: Inline) -> Inline {
             text,
             segment.style,
             segment.link.as_deref(),
-            segment.emoji.as_deref(),
+            segment.emoji.as_ref(),
         );
         if segment.style.code && touches(inline.segments.get(index + 1)) {
             padded.push(CODE_PADDING, StyleFlags::default(), None);
@@ -1000,8 +1057,12 @@ fn append_inline(spans: &[Span], style: StyleFlags, link: Option<&str>, out: &mu
                 }
             }
             Span::Image { .. } => out.push(IMAGE_PLACEHOLDER, style, link),
-            Span::CustomEmoji { url, .. } => {
-                out.push_part(EMOJI_PLACEHOLDER, style, link, Some(url))
+            Span::CustomEmoji { name, url, glyph } => {
+                let emoji = InlineEmoji {
+                    url: url.clone(),
+                    words: glyph.clone().unwrap_or_else(|| format!(":{name}:")),
+                };
+                out.push_part(EMOJI_PLACEHOLDER, style, link, Some(&emoji))
             }
         }
     }
@@ -1043,7 +1104,11 @@ fn push_with_emoji(text: &str, style: StyleFlags, link: Option<&str>, out: &mut 
             continue;
         };
         out.push(&text[plain_start..start], style, link);
-        out.push_part(grapheme, style, link, Some(&url));
+        let emoji = InlineEmoji {
+            url,
+            words: grapheme.to_owned(),
+        };
+        out.push_part(grapheme, style, link, Some(&emoji));
         plain_start = start + grapheme.len();
     }
     out.push(&text[plain_start..], style, link);
@@ -1224,6 +1289,24 @@ mod tests {
         assert_eq!(inline.segments.len(), 3);
         assert!(inline.segments[1].style.bold && inline.segments[1].style.italic);
         assert_eq!(inline.segments[1].range, 2..3);
+    }
+
+    #[test]
+    fn a_copied_message_has_the_address_in_place_of_the_link_text() {
+        let url = "https://example.org/join".to_owned();
+        let blocks = layout_blocks(&[
+            text("Here: "),
+            Span::Link {
+                url,
+                children: vec![text("Join "), Span::Bold(vec![text("now")])],
+            },
+            text("!"),
+        ]);
+        assert_eq!(blocks[0].markdown().unwrap(), "Here: Join now!");
+        assert_eq!(
+            blocks[0].copied_text().unwrap(),
+            "Here: https://example.org/join!"
+        );
     }
 
     #[test]

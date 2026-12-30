@@ -4,12 +4,13 @@ use teams_core::{ForcedAvailability, ForcedKind};
 
 use super::AppShell;
 use crate::app_state::AppState;
+use crate::chat_filter::ChatFilterPill;
 use crate::sidebar_model::Step;
 use crate::views::shortcuts::{
-    AcceptAudioCall, AcceptCall, GoToComposeBox, NextUnreadConversation,
-    PreviousUnreadConversation, ReplyToLastMessage, SetPresenceAvailable, SetPresenceAway,
-    SetPresenceBeRightBack, SetPresenceBusy, SetPresenceDoNotDisturb, ToggleBackgroundBlur,
-    ToggleLiveCaptions,
+    AcceptAudioCall, AcceptCall, FilterChannels, GoToComposeBox, NextUnreadConversation,
+    OpenHeaderTab, OpenHelp, PreviousUnreadConversation, ReplyToLastMessage, SetPresenceAvailable,
+    SetPresenceAway, SetPresenceBeRightBack, SetPresenceBusy, SetPresenceDoNotDisturb,
+    ShowCommands, ToggleBackgroundBlur, ToggleDetails, ToggleLiveCaptions,
 };
 
 fn force_presence(state: &Entity<AppState>, kind: ForcedKind, cx: &mut App) {
@@ -36,6 +37,33 @@ impl AppShell {
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.focus_composer(window, cx)
                 });
+            }))
+            .on_action(cx.listener(|this, _: &ShowCommands, window, cx| {
+                this.close_lightbox(window, cx);
+                this.conversation.update(cx, |conversation, cx| {
+                    conversation.show_commands(window, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToggleDetails, window, cx| {
+                this.close_lightbox(window, cx);
+                this.conversation
+                    .update(cx, |conversation, cx| conversation.toggle_details_pane(cx));
+            }))
+            .on_action(cx.listener(|this, tab: &OpenHeaderTab, window, cx| {
+                this.close_lightbox(window, cx);
+                this.conversation.update(cx, |conversation, cx| {
+                    conversation.open_header_tab(tab.0, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, _: &FilterChannels, _, cx| {
+                this.sidebar.update(cx, |sidebar, cx| {
+                    sidebar.toggle_pill(ChatFilterPill::Channels, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, _: &OpenHelp, _, cx| {
+                let store = this.state.read(cx).store.clone();
+                let page = app_base::repository::repository_url("#readme");
+                crate::external_browser::open_url(cx, &store, &page);
             }))
             .on_action(cx.listener(|this, _: &ReplyToLastMessage, window, cx| {
                 this.close_lightbox(window, cx);

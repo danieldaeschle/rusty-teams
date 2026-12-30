@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::app_state::AppState;
 use crate::external_browser;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::settings_rows::{ROW_INSET, caption, control_row, text_button, toggle_row};
 use crate::views::widgets::icon;
@@ -54,8 +54,7 @@ impl HelpView {
             expanded_files: Vec::new(),
             preview: None,
         };
-        view.reload_bundles();
-        let _ = cx;
+        view.reload_bundles(cx);
         view
     }
 
@@ -63,8 +62,8 @@ impl HelpView {
         self.preview.is_some()
     }
 
-    pub(crate) fn reload_bundles(&mut self) {
-        let Some(root) = support::support_bundles_dir() else {
+    pub(crate) fn reload_bundles(&mut self, cx: &App) {
+        let Some(root) = self.app.read(cx).diagnostics.support_bundles_dir() else {
             self.bundles.clear();
             self.expanded = None;
             self.expanded_files.clear();
@@ -93,9 +92,10 @@ impl HelpView {
     }
 
     fn delete_bundle(&mut self, directory: PathBuf, cx: &mut Context<Self>) {
-        let parent = support::support_bundles_dir();
+        let log = self.app.read(cx).diagnostics.clone();
+        let parent = log.support_bundles_dir();
         if let Err(error) = support::delete_support_bundle(&directory, parent.as_deref()) {
-            app_base::diagnostics::record(format!("support delete: {error}"));
+            log.record(format!("support delete: {error}"));
             return;
         }
         if self.expanded.as_ref() == Some(&directory) {
@@ -103,7 +103,7 @@ impl HelpView {
             self.expanded_files.clear();
         }
         self.preview = None;
-        self.reload_bundles();
+        self.reload_bundles(cx);
         cx.notify();
     }
 
@@ -135,7 +135,10 @@ impl HelpView {
                 });
             }
             Err(error) => {
-                app_base::diagnostics::record(format!("support preview: {error}"));
+                self.app
+                    .read(cx)
+                    .diagnostics
+                    .record(format!("support preview: {error}"));
                 self.preview = Some(FilePreview {
                     name,
                     text: tr("settings.help.preview_error"),
@@ -490,14 +493,14 @@ impl HelpView {
             .child(caption(tr("settings.help.caption_paths")))
             .child(self.path_row(
                 tr("settings.help.logs_path"),
-                support::local_data_dir(),
+                self.app.read(cx).diagnostics.folder(),
                 "settings-help-copy-logs",
                 "settings-help-open-logs-root",
                 cx,
             ))
             .child(self.path_row(
                 tr("settings.help.bundles_path"),
-                support::support_bundles_dir(),
+                self.app.read(cx).diagnostics.support_bundles_dir(),
                 "settings-help-copy-bundles",
                 "settings-help-open-bundles-root",
                 cx,
@@ -522,25 +525,26 @@ impl HelpView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     create_app.update(cx, |state, _| match state.create_support_bundle() {
                         Ok(bundle) => AppState::reveal_support_bundle(&bundle),
-                        Err(error) => {
-                            app_base::diagnostics::record(format!("support bundle: {error}"))
-                        }
+                        Err(error) => state.diagnostics.record(format!("support bundle: {error}")),
                     });
-                    this.reload_bundles();
+                    this.reload_bundles(cx);
                     cx.notify();
                 })),
             ))
             .child(control_row(
                 tr("settings.help.open_issue"),
-                tr("settings.help.open_issue_detail"),
+                tr_with(
+                    "settings.help.open_issue_detail",
+                    &[("repository", app_base::repository::REPOSITORY)],
+                ),
                 text_button("settings-help-issue", tr("settings.help.open_issue_button")).on_click(
                     cx.listener(move |this, _, _, cx| {
                         issue_app.update(cx, |state, cx| {
                             if let Err(error) = state.open_github_issue_with_bundle(cx) {
-                                app_base::diagnostics::record(format!("support issue: {error}"));
+                                state.diagnostics.record(format!("support issue: {error}"));
                             }
                         });
-                        this.reload_bundles();
+                        this.reload_bundles(cx);
                         cx.notify();
                     }),
                 ),

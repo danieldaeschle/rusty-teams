@@ -4,9 +4,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::account_context::TeamsContext;
+use app_base::diagnostics::SessionDiagnostics;
 use calling::EngineEvent;
 use chatsvc::{
-    Calendar, CalendarEvent, Confirmed, EventKind, MessageEvent, Realtime, RealtimeConfig,
+    Calendar, CalendarSource, Confirmed, EventKind, MessageEvent, Realtime, RealtimeConfig,
     RealtimeEvent, StatusKind, TypingEvent,
 };
 use chrono::{DateTime, Local, Offset, Utc};
@@ -19,6 +20,7 @@ use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::Instant;
 
 use crate::browser_sign_in::BrowserSignInState;
+use crate::call::calendar::AgendaLoad;
 use crate::call::{CallLauncher, fetch_window};
 use crate::folder_login::{FolderAnswer, FolderLogin};
 use crate::presence_link::{self, LinkSignal};
@@ -127,11 +129,13 @@ pub enum BackendEvent {
     BrowserSignIn(BrowserSignInState),
     /// The host of the page the managed sign-in window shows, while it is open.
     SignInHost(Option<String>),
+    /// Microsoft ended the login while the tokens already there still work, or it works again.
+    LoginEnded(bool),
     Engine(Arc<Engine>),
     // Registration stays at home; conversation metadata belongs to this org.
     Calls(Arc<CallLauncher>, Arc<Session>),
     CallPresence(crate::call::actions::CallPresenceHandle),
-    Calendar(Vec<CalendarEvent>),
+    Calendar(AgendaLoad),
     CalendarNudge(mpsc::UnboundedSender<()>),
     Ring(EngineEvent),
     ThreadChanged(String),
@@ -192,6 +196,7 @@ impl BackendEvent {
             BackendEvent::Connection(_) => "Connection".into(),
             BackendEvent::BrowserSignIn(_) => "BrowserSignIn".into(),
             BackendEvent::SignInHost(_) => "SignInHost".into(),
+            BackendEvent::LoginEnded(ended) => format!("LoginEnded({ended})"),
             BackendEvent::Engine(_) => "Engine".into(),
             BackendEvent::Calls(..) => "Calls".into(),
             BackendEvent::CallPresence(_) => "CallPresence".into(),
@@ -225,7 +230,47 @@ impl BackendEvent {
     }
 }
 
-pub(crate) type EventSender = mpsc::UnboundedSender<BackendEvent>;
+/// A backend's events on their way to its `AppState`, and the log of its account.
+#[derive(Clone)]
+pub(crate) struct EventSender {
+    events: mpsc::UnboundedSender<BackendEvent>,
+    log: SessionDiagnostics,
+}
+
+impl EventSender {
+    fn channel(log: SessionDiagnostics) -> (EventSender, mpsc::UnboundedReceiver<BackendEvent>) {
+        let (events, receiver) = mpsc::unbounded_channel();
+        (EventSender { events, log }, receiver)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_channel() -> (EventSender, mpsc::UnboundedReceiver<BackendEvent>) {
+        EventSender::channel(SessionDiagnostics::default())
+    }
+
+    pub(crate) fn send(
+        &self,
+        event: BackendEvent,
+    ) -> Result<(), mpsc::error::SendError<BackendEvent>> {
+        self.events.send(event)
+    }
+
+    pub(crate) async fn closed(&self) {
+        self.events.closed().await;
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.events.is_closed()
+    }
+
+    pub(crate) fn log(&self) -> &SessionDiagnostics {
+        &self.log
+    }
+
+    pub(crate) fn record(&self, message: impl AsRef<str>) {
+        self.log.record(message);
+    }
+}
 
 pub fn classify_session_error(error: &session::Error) -> ConnectionState {
     match error {
@@ -349,7 +394,7 @@ async fn follow_personal_account(refusal: &RefusalOnce, events: &EventSender) ->
             Ok(_) | Err(_) => break,
         }
     }
-    app_base::diagnostics::record(
+    events.record(
         "connection: personal account refusal without a ready account name; staying on sign-in",
     );
     false
@@ -402,6 +447,8 @@ fn live_start_waits_for_sign_in(error: &chatsvc::Error) -> bool {
     matches!(error, chatsvc::Error::Session(inner) if inner.sign_in_pending())
 }
 
+const LOGIN_WATCH_INTERVAL: Duration = Duration::from_secs(10);
+
 /// Time between two removals of a dead login. Teams needs some time to sign in again, and when
 /// that does not work a page that reloads every few seconds helps nobody.
 const FORGET_SIGN_IN_GAP: Duration = Duration::from_secs(120);
@@ -412,18 +459,22 @@ fn may_forget_sign_in(last: Option<Instant>, now: Instant) -> bool {
 
 /// Windows has no sign-in window that the app opens: the hidden WebView shows itself once Teams
 /// goes to the Microsoft page. With a dead login Teams stays on its cached chats and never goes.
-async fn send_teams_to_sign_in(session: &Session, last: &mut Option<Instant>) {
+async fn send_teams_to_sign_in(
+    log: &SessionDiagnostics,
+    session: &Session,
+    last: &mut Option<Instant>,
+) {
     if !cfg!(windows) || !may_forget_sign_in(*last, Instant::now()) {
         return;
     }
     match session.forget_dead_sign_in().await {
         Ok(true) => {
             *last = Some(Instant::now());
-            crate::diagnostics::record("live: Teams asked to sign in again, removed its old login");
+            log.record("live: Teams asked to sign in again, removed its old login");
         }
         Ok(false) => {}
         Err(error) => {
-            crate::diagnostics::record(format!("live: old login not removed: {error}"));
+            log.record(format!("live: old login not removed: {error}"));
         }
     }
 }
@@ -501,6 +552,7 @@ pub fn start(
         TeamsContext::Work,
         None,
         presence,
+        SessionDiagnostics::default(),
     )
 }
 
@@ -514,8 +566,9 @@ pub fn start_with_context(
     context: TeamsContext,
     personal_account: Option<String>,
     presence: presence_link::Unregister,
+    log: SessionDiagnostics,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
-    let (sender, receiver) = mpsc::unbounded_channel();
+    let (sender, receiver) = EventSender::channel(log);
     if REQUEST_COUNT_STARTED.set(()).is_ok() {
         crate::runtime::handle().spawn(request_count_loop());
     }
@@ -560,7 +613,7 @@ async fn supervise(
         watches.clone(),
         events.clone(),
     ));
-    tokio::spawn(msal_key_loop(home.session.clone()));
+    tokio::spawn(msal_key_loop(home.session.clone(), events.log().clone()));
     let org = OrgBackend::open(&home, None, store, &events);
     // Calls stay on the home tenant's registration, like rings for the home org while a guest org is open.
     let ring_events = events.clone();
@@ -572,6 +625,7 @@ async fn supervise(
     let launcher = CallLauncher::start(
         home.transport.clone(),
         ringable,
+        events.log().clone(),
         move |event| {
             let _ = ring_events.send(BackendEvent::Ring(event));
         },
@@ -591,6 +645,7 @@ async fn supervise(
         home: home.clone(),
         home_engine: org.engine.clone(),
         launcher,
+        log: events.log().clone(),
         activity: activity.clone(),
         presence: presence.clone(),
         watches,
@@ -605,6 +660,7 @@ pub struct OrgOpener {
     home: Home,
     home_engine: Arc<Engine>,
     launcher: Arc<CallLauncher>,
+    log: SessionDiagnostics,
     activity: watch::Receiver<bool>,
     presence: presence_link::Unregister,
     watches: OrgWatches,
@@ -613,7 +669,7 @@ pub struct OrgOpener {
 impl OrgOpener {
     pub fn open(&self, org: &app_base::orgs::Org, store: Arc<Store>) -> OpenOrg {
         self.watches.opened(&org.id);
-        let (events, receiver) = mpsc::unbounded_channel();
+        let (events, receiver) = EventSender::channel(self.log.clone());
         let owner = (!org.member).then_some(&self.home_engine);
         let org = OrgBackend::open(&self.home, Some((org.id.as_str(), owner)), store, &events);
         let _ = events.send(BackendEvent::Calls(
@@ -701,7 +757,7 @@ impl Home {
             transport: transport.clone(),
             handled: Arc::default(),
         };
-        let renewal = Arc::new(RenewalWait::default());
+        let renewal = Arc::new(RenewalWait::new(events.log().clone()));
         let session = loop {
             match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
                 Ok(session) => {
@@ -807,6 +863,7 @@ impl OrgBackend {
             call_presence,
             resend.clone(),
             &presence,
+            events.log().clone(),
         );
         let live_retry = Arc::new(Notify::new());
         let live_refused = Arc::new(AtomicBool::new(false));
@@ -841,6 +898,7 @@ impl OrgBackend {
         ));
         // A guest has no calendar in the org it visits: the home org keeps the Outlook calendar.
         if guest_tenant.is_none() {
+            tasks.spawn(login_watch(home.session.clone(), events.clone()));
             tasks.spawn(calendar_loop(
                 home.account.clone(),
                 home.session.clone(),
@@ -863,6 +921,21 @@ impl OrgBackend {
             home.renewal,
         )
         .await;
+    }
+}
+
+/// Offers a new sign-in once Microsoft kept refusing tokens for as long as Teams gets to renew.
+async fn login_watch(session: Session, events: EventSender) {
+    let mut told = false;
+    while !events.is_closed() {
+        tokio::time::sleep(LOGIN_WATCH_INTERVAL).await;
+        let ended = session
+            .login_ended_for()
+            .is_some_and(|lasted| lasted >= crate::renewal_wait::WAIT);
+        if ended != told {
+            told = ended;
+            let _ = events.send(BackendEvent::LoginEnded(ended));
+        }
     }
 }
 
@@ -891,7 +964,7 @@ async fn reconnect_loop(
 /// token cache. WebView2 drops session cookies with the process just like Chromium does. One
 /// success is enough: the expiry is renewed on the next start, and repeated CDP calls would wake a
 /// parked WebView2.
-async fn msal_key_loop(session: Session) {
+async fn msal_key_loop(session: Session, log: SessionDiagnostics) {
     if !session.can_persist_msal_key() {
         return;
     }
@@ -902,18 +975,18 @@ async fn msal_key_loop(session: Session) {
             tokio::time::timeout(Duration::from_secs(10), session.persist_msal_key()).await;
         match outcome {
             Ok(Ok(true)) => {
-                crate::diagnostics::record("msal: key cookie persisted");
+                log.record("msal: key cookie persisted");
                 return;
             }
             Ok(Ok(false)) => {
                 wait = (wait * 2).min(Duration::from_secs(300));
             }
             Ok(Err(error)) => {
-                crate::diagnostics::record(format!("msal: key cookie not persisted: {error}"));
+                log.record(format!("msal: key cookie not persisted: {error}"));
                 wait = (wait * 2).min(Duration::from_secs(300));
             }
             Err(_) => {
-                crate::diagnostics::record("msal: key cookie persistence timed out");
+                log.record("msal: key cookie persistence timed out");
                 wait = (wait * 2).min(Duration::from_secs(300));
             }
         }
@@ -928,13 +1001,13 @@ async fn org_list(home: Session, watches: OrgWatches, events: EventSender) {
             Ok(tenants) => {
                 let ambiguous = chatsvc::home_is_ambiguous(&tenants);
                 let home_user_id = if ambiguous {
-                    crate::org_watch::own_object_id(&home).await
+                    crate::org_watch::own_object_id(&home, events.log()).await
                 } else {
                     None
                 };
                 let tenants = chatsvc::settle_home(tenants, home_user_id.as_deref());
                 if !ambiguous || tenants.iter().any(|tenant| tenant.home) {
-                    let own_ids = crate::org_watch::own_ids(&home, &tenants).await;
+                    let own_ids = crate::org_watch::own_ids(&home, &tenants, events.log()).await;
                     let mut orgs = Vec::with_capacity(tenants.len());
                     for tenant in tenants {
                         let org = app_base::orgs::Org {
@@ -962,7 +1035,7 @@ async fn org_list(home: Session, watches: OrgWatches, events: EventSender) {
                 }
             }
             Err(error) => {
-                crate::diagnostics::record(format!("orgs: tenant list not loaded: {error}"));
+                events.record(format!("orgs: tenant list not loaded: {error}"));
             }
         }
         tokio::select! {
@@ -980,6 +1053,9 @@ async fn forward_core_events(engine: Arc<Engine>, events: EventSender) {
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => CoreEvent::SidebarChanged,
             Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
         };
+        if let CoreEvent::Error { message } = &event {
+            events.record(format!("sync: {message}"));
+        }
         if events.send(BackendEvent::Core(event)).is_err() {
             return;
         }
@@ -1133,7 +1209,7 @@ async fn refresh_loop(
                     let error = folder_list.as_ref().err().map(ToString::to_string);
                     let read = folder_login.read_ended(error.as_deref(), Instant::now());
                     if let Some(line) = read.line {
-                        crate::diagnostics::record(line);
+                        events.record(line);
                     }
                     if let Some(login) = read.login {
                         renewal.folders_ask(login == FolderAnswer::SignIn);
@@ -1154,7 +1230,7 @@ async fn refresh_loop(
                 let folder_chats = engine.fill_folder_chats().await;
                 if let Err(error) = &folder_chats {
                     folder_login.sync_failed(&error.to_string());
-                    crate::diagnostics::record(format!("sync: folder chats unavailable: {error}"));
+                    events.record(format!("sync: folder chats unavailable: {error}"));
                 }
                 // A transient folder-chat failure must shorten the next full read the same
                 // way a failed folder list does. Recording success here would wait out the
@@ -1173,7 +1249,7 @@ async fn refresh_loop(
                         });
                     }
                     Ok(_) => {}
-                    Err(error) => crate::diagnostics::record(format!(
+                    Err(error) => events.record(format!(
                         "sync: chat folders and channel layout not refreshed: {error}"
                     )),
                 }
@@ -1185,9 +1261,7 @@ async fn refresh_loop(
                 if let Some((tenant, _)) = &open_guest
                     && account_removed(&error)
                 {
-                    crate::diagnostics::record(format!(
-                        "orgs: the guest org removed the account: {error}"
-                    ));
+                    events.record(format!("orgs: the guest org removed the account: {error}"));
                     let _ = events.send(BackendEvent::OrgGone(tenant.clone()));
                     // No more refreshes: the org stays open only until its call is done. The other
                     // loops of this org (live updates, the call's events) run on until it closes.
@@ -1201,7 +1275,7 @@ async fn refresh_loop(
                     && refresh_refused(&error)
                     && chatsvc::list_tenants(home).await.is_ok()
                 {
-                    crate::diagnostics::record(format!("orgs: guest org refused: {error}"));
+                    events.record(format!("orgs: guest org refused: {error}"));
                     let _ = events.send(BackendEvent::GuestOrgRefused(tenant.clone()));
                     tokio::time::sleep(CONNECT_RETRY).await;
                     continue;
@@ -1304,7 +1378,7 @@ async fn realtime_loop(
                                 continue;
                             };
                             if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
-                                crate::diagnostics::record("wake: work chat probe skipped (already in flight)");
+                                events.record("wake: work chat probe skipped (already in flight)");
                                 continue;
                             }
                             let liveness = liveness.clone();
@@ -1314,11 +1388,12 @@ async fn realtime_loop(
                             let live_retry = live_retry.clone();
                             let first_read_started = first_read_started.clone();
                             let presence_pass = presence_pass.clone();
+                            let events = events.clone();
                             probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
                                 let probe_started = Instant::now();
                                 let outcome =
                                     liveness.confirm_after_wake(crate::wake::CONFIRM_WAIT).await;
-                                crate::diagnostics::record(format!(
+                                events.record(format!(
                                     "wake: work chat probe {outcome:?} in {}ms (source={})",
                                     probe_started.elapsed().as_millis(),
                                     wake_event.source
@@ -1335,6 +1410,7 @@ async fn realtime_loop(
                                 }
                                 if action.refresh_presence {
                                     tokio::spawn(refresh_presence_until_done(
+                                        events.log().clone(),
                                         next_presence_pass(&presence_pass),
                                         presence_pass,
                                         "wake",
@@ -1386,10 +1462,7 @@ async fn realtime_loop(
                         }
                         RealtimeEvent::Status(status) => {
                             if status.kind != StatusKind::Connected {
-                                crate::diagnostics::record(format!(
-                                    "live: {:?} {}",
-                                    status.kind, status.detail
-                                ));
+                                events.record(format!("live: {:?} {}", status.kind, status.detail));
                             }
                             let was_live = live.load(Ordering::SeqCst);
                             live.store(live_after(status.kind, was_live), Ordering::SeqCst);
@@ -1397,6 +1470,7 @@ async fn realtime_loop(
                                 // statuses pushed while we where down are gone, read them again
                                 let engine = engine.clone();
                                 tokio::spawn(refresh_presence_until_done(
+                                    events.log().clone(),
                                     next_presence_pass(&presence_pass),
                                     presence_pass.clone(),
                                     "reconnect",
@@ -1445,7 +1519,7 @@ async fn realtime_loop(
                     failed_starts = 0;
                 } else {
                     failed_starts = failed_starts.saturating_add(1);
-                    crate::diagnostics::record(format!(
+                    events.record(format!(
                         "live: ended right after start (try {failed_starts}, next in {} s)",
                         realtime_retry(failed_starts).as_secs()
                     ));
@@ -1469,7 +1543,7 @@ async fn realtime_loop(
                 // waiting on a sign-in gives the same line every few seconds, once is enough
                 let failure = error.to_string();
                 if !awaiting || last_failure.as_ref() != Some(&failure) {
-                    crate::diagnostics::record(format!(
+                    events.record(format!(
                         "live: start failed (try {failed_starts}, next in {} s): {failure}",
                         realtime_retry(failed_starts).as_secs()
                     ));
@@ -1488,7 +1562,7 @@ async fn realtime_loop(
                     let asks = matches!(state, ConnectionState::LoginRequired);
                     let _ = events.send(BackendEvent::Connection(state));
                     if asks && renewal.waited_out() {
-                        send_teams_to_sign_in(&session, &mut last_forget).await;
+                        send_teams_to_sign_in(events.log(), &session, &mut last_forget).await;
                     }
                 }
                 if session::is_consumer_token_refused(&error.to_string()) {
@@ -1504,8 +1578,15 @@ async fn realtime_loop(
         }
         let wait = crate::live_backoff::jittered(realtime_retry(failed_starts));
         let skip_wake = live_refused.load(Ordering::SeqCst) || last_awaited_sign_in;
-        match wait_for_realtime_retry(wait, skip_wake, &live_retry, &network_back, &mut wake_rx)
-            .await
+        match wait_for_realtime_retry(
+            events.log(),
+            wait,
+            skip_wake,
+            &live_retry,
+            &network_back,
+            &mut wake_rx,
+        )
+        .await
         {
             RetryOutcome::Elapsed => {}
             RetryOutcome::Signaled => failed_starts = 0,
@@ -1566,6 +1647,7 @@ fn connected_wake_action(outcome: &Confirmed) -> WakeAction {
 /// While `skip_wake` is true (awaiting sign-in / refused session), wake signals do not end the
 /// wait early so the app never spins against a dead login.
 async fn wait_for_realtime_retry(
+    log: &SessionDiagnostics,
     wait: Duration,
     skip_wake: bool,
     live_retry: &Notify,
@@ -1595,13 +1677,13 @@ async fn wait_for_realtime_retry(
                     continue;
                 };
                 if skip_wake {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "wake: work chat retry skipped (awaiting sign-in, source={})",
                         event.source
                     ));
                     continue;
                 }
-                crate::diagnostics::record(format!(
+                log.record(format!(
                     "wake: work chat retry triggered (source={})",
                     event.source
                 ));
@@ -1725,6 +1807,7 @@ impl Drop for EndPresenceRetries {
 /// that ended still red, until each person changes again: so it runs again, with a growing wait,
 /// until it works, a newer pass or the end of the realtime loop takes over, or the attempts run out.
 async fn refresh_presence_until_done<F, Fut>(
+    log: SessionDiagnostics,
     mine: u64,
     pass: Arc<AtomicU64>,
     after: &'static str,
@@ -1737,7 +1820,7 @@ async fn refresh_presence_until_done<F, Fut>(
     while pass.load(Ordering::SeqCst) == mine {
         let Err(error) = refresh().await else {
             if failures > 0 {
-                crate::diagnostics::record(format!(
+                log.record(format!(
                     "presence: refresh after {after} worked after {failures} retries"
                 ));
             }
@@ -1745,10 +1828,10 @@ async fn refresh_presence_until_done<F, Fut>(
         };
         failures += 1;
         if failures == 1 {
-            crate::diagnostics::record(format!("presence: refresh after {after} failed: {error}"));
+            log.record(format!("presence: refresh after {after} failed: {error}"));
         }
         if failures >= PRESENCE_REFRESH_ATTEMPTS {
-            crate::diagnostics::record(format!(
+            log.record(format!(
                 "presence: refresh after {after} gave up after {failures} attempts: {error}"
             ));
             return;
@@ -1835,14 +1918,16 @@ fn event_resync(kind: &EventKind, unknown: bool) -> Option<Resync> {
 /// Joining a large meeting sends one activity per person. They share one read.
 const ACTIVITY_WAIT: Duration = Duration::from_millis(500);
 
-/// True for the first activity of a chat until [`ACTIVITY_WAIT`] is over.
-async fn waits_for_more_activity(conversation_id: &str) -> bool {
-    static WAITING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-    if !WAITING.lock().unwrap().insert(conversation_id.to_owned()) {
+/// True for the first activity of a chat until [`ACTIVITY_WAIT`] is over. Two loaded accounts or
+/// orgs can be in the same chat, and each reads it for itself.
+async fn waits_for_more_activity(store: &Arc<Store>, conversation_id: &str) -> bool {
+    static WAITING: Mutex<BTreeSet<(usize, String)>> = Mutex::new(BTreeSet::new());
+    let chat = (Arc::as_ptr(store) as usize, conversation_id.to_owned());
+    if !WAITING.lock().unwrap().insert(chat.clone()) {
         return false;
     }
     tokio::time::sleep(ACTIVITY_WAIT).await;
-    WAITING.lock().unwrap().remove(conversation_id);
+    WAITING.lock().unwrap().remove(&chat);
     true
 }
 
@@ -1859,7 +1944,7 @@ async fn handle_message_event(
         return;
     };
     if let RefreshPlan::Activity { conversation_id } = &plan
-        && !waits_for_more_activity(conversation_id).await
+        && !waits_for_more_activity(engine.store(), conversation_id).await
     {
         return;
     }
@@ -1901,7 +1986,7 @@ async fn handle_message_event(
             if !previews.is_empty() {
                 let ready_at = Utc::now();
                 if (ready_at - record.created_at).num_seconds() >= 5 {
-                    crate::diagnostics::record(format!(
+                    events.record(format!(
                         "images: slow arrival, sent to notification {} ms, notification to preview request {} ms",
                         (event.received_at - record.created_at).num_milliseconds(),
                         (ready_at - event.received_at).num_milliseconds(),
@@ -1948,10 +2033,11 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
         last_fetch = Some(tokio::time::Instant::now());
         let (start, end) = fetch_window(Utc::now(), Local::now().offset().fix());
         let calendar_store = store.clone();
+        let log = events.log().clone();
         let accounts = match tokio::task::spawn_blocking(move || {
             let accounts = store::load_calendar_accounts(&calendar_store);
             if let Err(error) = store::finish_google_token_cleanup(&calendar_store) {
-                crate::diagnostics::record(format!(
+                log.record(format!(
                     "calls: Google credential cleanup deferred: {error}"
                 ));
             }
@@ -1961,19 +2047,19 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
         {
             Ok(accounts) => accounts,
             Err(error) => {
-                crate::diagnostics::record(format!("calls: calendar accounts not loaded: {error}"));
+                events.record(format!("calls: calendar accounts not loaded: {error}"));
                 continue;
             }
         };
         let mut fetched_accounts = accounts.clone();
         let mut combined = Vec::new();
-        let mut outlook_failed = false;
+        let mut failed_sources = Vec::new();
         if accounts.outlook_selected {
             match calendar.calendar_view(start, end).await {
                 Ok(fetched) => combined.extend(fetched),
                 Err(error) => {
-                    outlook_failed = true;
-                    crate::diagnostics::record(format!(
+                    failed_sources.push(CalendarSource::Outlook);
+                    events.record(format!(
                         "calls: outlook calendar not loaded: {}",
                         shorten(&error.to_string())
                     ));
@@ -1987,6 +2073,7 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
             start,
             end,
             &mut Vec::new(),
+            events.log(),
         )
         .await
         {
@@ -1994,18 +2081,25 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
                 // Only refreshed tokens: a calendar toggle made during the fetch stays.
                 let _ = store::merge_google_tokens(&store, &fetched_accounts);
                 combined.extend(google_events);
+                if !account_errors.is_empty() {
+                    failed_sources.push(CalendarSource::Google);
+                }
                 for message in account_errors {
-                    crate::diagnostics::record(format!(
+                    events.record(format!(
                         "calls: google account not loaded: {}",
                         shorten(&message)
                     ));
                 }
             }
-            Err(error) => crate::diagnostics::record(format!(
-                "calls: google calendar not loaded: {}",
-                shorten(&error)
-            )),
+            Err(error) => {
+                failed_sources.push(CalendarSource::Google);
+                events.record(format!(
+                    "calls: google calendar not loaded: {}",
+                    shorten(&error)
+                ));
+            }
         }
+        let outlook_failed = failed_sources.contains(&CalendarSource::Outlook);
         if combined.is_empty() && outlook_failed && !accounts.has_google() {
             continue;
         }
@@ -2022,8 +2116,12 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
                 calendar_id: accounts.home.calendar_id.as_str(),
             })
         };
-        let merged = chatsvc::merge_calendar_events(combined, home);
-        if events.send(BackendEvent::Calendar(merged)).is_err() {
+        let load = AgendaLoad {
+            events: chatsvc::merge_calendar_events(combined, home),
+            window: start..end,
+            failed_sources,
+        };
+        if events.send(BackendEvent::Calendar(load)).is_err() {
             return;
         }
     }
@@ -2427,12 +2525,18 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn activities_that_come_together_are_read_once() {
-        let (first, second) = tokio::join!(
-            waits_for_more_activity("together"),
-            waits_for_more_activity("together")
+        let [store, other] = [(); 2].map(|()| Arc::new(Store::open_in_memory().unwrap()));
+        let (first, second, elsewhere) = tokio::join!(
+            waits_for_more_activity(&store, "together"),
+            waits_for_more_activity(&store, "together"),
+            waits_for_more_activity(&other, "together")
         );
         assert!(first && !second);
-        assert!(waits_for_more_activity("together").await, "a later one");
+        assert!(elsewhere, "another account in the same chat");
+        assert!(
+            waits_for_more_activity(&store, "together").await,
+            "a later one"
+        );
     }
 
     #[test]
@@ -2592,7 +2696,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_refusal_without_an_account_does_not_start_personal_sync() {
-        let (events, mut receiver) = mpsc::unbounded_channel();
+        let (events, mut receiver) = EventSender::test_channel();
         let refusal = RefusalOnce {
             account: Account::default(),
             transport: Arc::new(AccountTransport(None)),
@@ -2660,7 +2764,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_late_account_name_still_starts_the_personal_handoff() {
-        let (events, mut receiver) = mpsc::unbounded_channel();
+        let (events, mut receiver) = EventSender::test_channel();
         let refusal = RefusalOnce {
             account: Account::default(),
             transport: Arc::new(LateAccountTransport {
@@ -2679,7 +2783,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_account_that_is_ready_after_the_first_look_is_followed_once() {
-        let (events, mut receiver) = mpsc::unbounded_channel();
+        let (events, mut receiver) = EventSender::test_channel();
         let refusal = RefusalOnce {
             account: Account::default(),
             transport: Arc::new(LateAccountTransport {
@@ -2751,6 +2855,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             wait_for_realtime_retry(
+                &Default::default(),
                 Duration::from_secs(300),
                 false,
                 &live_retry,
@@ -2772,6 +2877,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             wait_for_realtime_retry(
+                &Default::default(),
                 Duration::from_secs(15),
                 true,
                 &live_retry,
@@ -2787,6 +2893,7 @@ mod tests {
         live_retry.notify_one();
         assert_eq!(
             wait_for_realtime_retry(
+                &Default::default(),
                 Duration::from_secs(60),
                 true,
                 &live_retry,
@@ -2799,6 +2906,7 @@ mod tests {
         network_back.notify_one();
         assert_eq!(
             wait_for_realtime_retry(
+                &Default::default(),
                 Duration::from_secs(60),
                 true,
                 &live_retry,
@@ -2814,6 +2922,7 @@ mod tests {
         let started = Instant::now();
         assert_eq!(
             wait_for_realtime_retry(
+                &Default::default(),
                 Duration::from_secs(5),
                 false,
                 &live_retry,
@@ -2837,10 +2946,16 @@ mod tests {
         let calls = Arc::new(AtomicU64::new(0));
         let counted = calls.clone();
         let started = Instant::now();
-        refresh_presence_until_done(1, Arc::new(AtomicU64::new(1)), "reconnect", move || {
-            let call = counted.fetch_add(1, Ordering::SeqCst);
-            async move { if call < 2 { refused() } else { Ok(()) } }
-        })
+        refresh_presence_until_done(
+            Default::default(),
+            1,
+            Arc::new(AtomicU64::new(1)),
+            "reconnect",
+            move || {
+                let call = counted.fetch_add(1, Ordering::SeqCst);
+                async move { if call < 2 { refused() } else { Ok(()) } }
+            },
+        )
         .await;
         assert_eq!(calls.load(Ordering::SeqCst), 3);
         assert_eq!(started.elapsed(), PRESENCE_REFRESH_RETRY * 3);
@@ -2852,6 +2967,7 @@ mod tests {
         let calls = Arc::new(AtomicU64::new(0));
         let counted = calls.clone();
         let older = tokio::spawn(refresh_presence_until_done(
+            Default::default(),
             next_presence_pass(&pass),
             pass.clone(),
             "reconnect",
@@ -2864,8 +2980,14 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert_eq!(pass.load(Ordering::SeqCst), 1);
-        refresh_presence_until_done(next_presence_pass(&pass), pass, "wake", || async { Ok(()) })
-            .await;
+        refresh_presence_until_done(
+            Default::default(),
+            next_presence_pass(&pass),
+            pass,
+            "wake",
+            || async { Ok(()) },
+        )
+        .await;
         older.await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
@@ -2877,6 +2999,7 @@ mod tests {
         let counted = calls.clone();
         let guard = EndPresenceRetries(pass.clone());
         let retry = tokio::spawn(refresh_presence_until_done(
+            Default::default(),
             next_presence_pass(&pass),
             pass,
             "reconnect",
@@ -2899,11 +3022,16 @@ mod tests {
         let calls = Arc::new(AtomicU64::new(0));
         let counted = calls.clone();
         let guard = EndPresenceRetries(pass.clone());
-        let retry =
-            refresh_presence_until_done(next_presence_pass(&pass), pass, "reconnect", move || {
+        let retry = refresh_presence_until_done(
+            Default::default(),
+            next_presence_pass(&pass),
+            pass,
+            "reconnect",
+            move || {
                 counted.fetch_add(1, Ordering::SeqCst);
                 async { refused() }
-            });
+            },
+        );
         drop(guard);
         retry.await;
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -2921,10 +3049,16 @@ mod tests {
     async fn an_error_that_lasts_stops_the_retries() {
         let calls = Arc::new(AtomicU64::new(0));
         let counted = calls.clone();
-        refresh_presence_until_done(1, Arc::new(AtomicU64::new(1)), "reconnect", move || {
-            counted.fetch_add(1, Ordering::SeqCst);
-            async { refused() }
-        })
+        refresh_presence_until_done(
+            Default::default(),
+            1,
+            Arc::new(AtomicU64::new(1)),
+            "reconnect",
+            move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { refused() }
+            },
+        )
         .await;
         assert_eq!(
             calls.load(Ordering::SeqCst),

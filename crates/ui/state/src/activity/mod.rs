@@ -2,7 +2,7 @@ mod actions;
 pub mod feed;
 pub mod server;
 
-pub use feed::{Actor, Entry, Filter, Kind};
+pub use feed::{Actor, Entry, EventNews, Filter, Kind, event_line};
 
 use crate::notify::Preview;
 

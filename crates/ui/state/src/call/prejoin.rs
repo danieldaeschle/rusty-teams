@@ -17,7 +17,7 @@ use crate::app_state::{AppEvent, AppState};
 
 const OPTIONS_META_KEY: &str = "prejoin_options";
 const MUTE_AT_OTHER_ATTENDEES: usize = 3;
-const BANNER_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) const BANNER_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub struct DisplayedMeeting {
     pub title: String,
@@ -27,7 +27,7 @@ pub struct DisplayedMeeting {
     pub roster: Option<Rc<BannerRoster>>,
 }
 
-/// Owned by the banner, never by the sidebar discovery loop.
+/// Owned by the banner or the header of a group chat, never by the sidebar discovery loop.
 pub struct BannerRoster {
     target: MeetingTarget,
     owner: String,
@@ -39,6 +39,30 @@ pub struct BannerRoster {
 impl BannerRoster {
     fn matches(&self, target: &MeetingTarget, owner: &str) -> bool {
         self.target == *target && self.owner == owner
+    }
+
+    pub(super) fn changes(&self) -> watch::Receiver<Arc<Attendance>> {
+        self.receiver.clone()
+    }
+
+    /// The observation of a running call, fed by the test instead of the service.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fed_by_test(
+        state: &mut AppState,
+        thread: &str,
+    ) -> (Rc<Self>, watch::Sender<Arc<Attendance>>) {
+        let live = state.running_meeting(thread).unwrap();
+        let target = live.target().unwrap();
+        let (updates, receiver) = watch::channel(Arc::default());
+        let roster = Rc::new(BannerRoster {
+            owner: live.prejoin_url(&target).unwrap(),
+            target,
+            started: std::time::Instant::now(),
+            receiver,
+            fallback: watch::channel(()).0,
+        });
+        state.live_rosters.push(Rc::downgrade(&roster));
+        (roster, updates)
     }
 
     pub fn snapshot(&self) -> Option<Arc<Attendance>> {
@@ -257,26 +281,33 @@ impl AppState {
     }
 
     fn start_banner_roster(&mut self, thread: &str) -> Option<Rc<BannerRoster>> {
-        if self.mode.demo
-            || self.mode.read_only
-            || self.mode.context != crate::account_context::TeamsContext::Work
-            || self.call.is_some()
-            || self.held_call.is_some()
-            || !self.is_channel(thread)
-        {
+        if self.call.is_some() || self.held_call.is_some() || !self.is_channel(thread) {
             return None;
         }
         let live = self.running_meeting(thread)?;
         if matches!(live.message_id.as_deref(), None | Some("" | "0")) {
             return None;
         }
+        self.observe_running_call(thread)
+    }
+
+    /// Views that show the same call share one subscription.
+    pub(super) fn observe_running_call(&mut self, thread: &str) -> Option<Rc<BannerRoster>> {
+        if self.mode.demo
+            || self.mode.read_only
+            || self.mode.context != crate::account_context::TeamsContext::Work
+        {
+            return None;
+        }
+        let live = self.running_meeting(thread)?;
         let target = live.target()?;
         let owner = live.prejoin_url(&target)?;
-        if let Some(roster) = self.banner_roster.upgrade()
-            && roster.matches(&target, &owner)
-            && (roster.receiver.has_changed().is_ok() || roster.started.elapsed() < BANNER_RETRY)
-        {
-            return Some(roster);
+        self.live_rosters.retain(|roster| roster.strong_count() > 0);
+        let shared = self.live_roster(&target, &owner).filter(|roster| {
+            roster.receiver.has_changed().is_ok() || roster.started.elapsed() < BANNER_RETRY
+        });
+        if shared.is_some() {
+            return shared;
         }
         let launcher = self.call_launcher.clone()?;
         let (updates, receiver) = watch::channel(Arc::default());
@@ -288,13 +319,34 @@ impl AppState {
             started: std::time::Instant::now(),
             receiver,
         });
-        self.banner_roster = Rc::downgrade(&roster);
+        self.live_rosters.push(Rc::downgrade(&roster));
         crate::runtime::handle().spawn(async move {
             launcher
                 .watch_attendance(target, RosterSource::Banner(owner, fallback), updates)
                 .await;
         });
         Some(roster)
+    }
+
+    /// The newest one: an ended roster stays listed until its view lets go of it.
+    fn live_roster(&self, target: &MeetingTarget, owner: &str) -> Option<Rc<BannerRoster>> {
+        self.live_rosters
+            .iter()
+            .rev()
+            .filter_map(std::rc::Weak::upgrade)
+            .find(|roster| roster.matches(target, owner))
+    }
+
+    /// Who is in the running call of a conversation: as observed, else as its live state says.
+    /// A roster is empty for a moment when its call moves, and somebody is in a running call.
+    pub fn running_call_attendance(&self, conversation_id: &str) -> Option<Arc<Attendance>> {
+        let live = self.running_meeting(conversation_id)?;
+        let observed = live.target().and_then(|target| {
+            self.live_roster(&target, &live.prejoin_url(&target)?)?
+                .snapshot()
+                .filter(|observed| !observed.people.is_empty())
+        });
+        Some(observed.unwrap_or_else(|| Arc::new(live.attendance.clone())))
     }
 
     pub fn register_preview_camera(&self, preview: &super::CameraPreview) {
@@ -379,9 +431,9 @@ impl AppState {
             // A calendar link can omit meeting data and spell the default
             // anchor differently. Validate the link above, then compare the
             // cached roster with the current live target.
-            if let (Some(roster), Some(url)) = (self.banner_roster.upgrade(), live_url.as_deref())
+            if let Some(url) = live_url.as_deref()
                 && let Some(current) = live.and_then(|meeting| meeting.target())
-                && roster.matches(&current, url)
+                && let Some(roster) = self.live_roster(&current, url)
                 // Until the first roster arrives the banner's owner request
                 // may still fail. Explicit Join must retain its service fallback.
                 && matches!(roster.receiver.has_changed(), Ok(true))
@@ -782,7 +834,7 @@ mod tests {
                 started: std::time::Instant::now(),
                 receiver,
             });
-            state.banner_roster = Rc::downgrade(&roster);
+            state.live_rosters.push(Rc::downgrade(&roster));
             assert!(
                 state.observe_banner_roster(thread).is_none(),
                 "unknown channel"

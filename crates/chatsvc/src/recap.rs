@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -17,6 +17,8 @@ const RECORDING_EVENT: &str = "#microsoft.graph.callRecordingEventMessageDetail"
 const RECORDING_SUCCESS: &str = "success";
 const SITE_SCOPE: &str = ".default";
 const ATTENDANCE_SCOPE: &str = "OnlineMeetingArtifact.Read.All";
+const REQUEST_PENDING: &str = "pending";
+const RECORDING_MESSAGE: &str = "RichText/Media_CallRecording";
 const AUDIO_ONLY_MARKER: &str = "videoContent=\"CurtainOnly\"";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +30,32 @@ pub struct Occurrence {
     pub duration_seconds: Option<u64>,
     pub organizer_id: Option<String>,
     pub audio_only: bool,
+    pub file: Option<RecordingFile>,
+}
+
+/// Where the message of a recording says the file is. Known to who may not open it, too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordingFile {
+    pub drive_id: String,
+    pub item_id: String,
+}
+
+impl RecordingFile {
+    fn url(&self, site: &str, action: &str) -> String {
+        format!(
+            "{site}/_api/v2.1/drives/{}/items/{}/{action}",
+            encode(&self.drive_id),
+            encode(&self.item_id)
+        )
+    }
+
+    pub fn access_request(&self, site: &str, message: &str) -> Request {
+        Request {
+            method: Method::Post,
+            body: Some(serde_json::json!({"message": message})),
+            ..Request::get(self.url(site, "requestAccess"))
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,15 +88,52 @@ impl TranscriptFormat {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttendanceRecord {
     pub name: String,
+    pub email: String,
+    /// As the service names it: `Organizer`, `Presenter` or `Attendee`.
+    pub role: String,
+    pub joined_at: Option<DateTime<Utc>>,
+    pub left_at: Option<DateTime<Utc>>,
+    pub duration_seconds: u64,
+    /// Oldest first: one for each time the person joined.
+    pub visits: Vec<AttendanceVisit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttendanceVisit {
     pub joined_at: Option<DateTime<Utc>>,
     pub left_at: Option<DateTime<Utc>>,
     pub duration_seconds: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AttendanceReport {
+    pub started_at: Option<DateTime<Utc>>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub people: Vec<AttendanceRecord>,
+}
+
+impl AttendanceReport {
+    pub fn meeting_seconds(&self) -> u64 {
+        match (self.started_at, self.ended_at) {
+            (Some(start), Some(end)) => (end - start).num_seconds().max(0) as u64,
+            _ => 0,
+        }
+    }
+
+    pub fn average_seconds(&self) -> u64 {
+        let total: u64 = self
+            .people
+            .iter()
+            .map(|person| person.duration_seconds)
+            .sum();
+        total / (self.people.len() as u64).max(1)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attendance {
     TurnedOff,
-    Report(Vec<AttendanceRecord>),
+    Report(AttendanceReport),
 }
 
 pub struct Recap<'a> {
@@ -87,13 +152,18 @@ impl<'a> Recap<'a> {
     pub async fn occurrences(&self, thread_id: &str) -> Result<Vec<Occurrence>, TranscriptError> {
         let mut found = Vec::new();
         let mut audio_only_names = HashSet::new();
+        let mut files = HashMap::new();
         self.transcripts
             .visit_message_pages(thread_id, |page| {
                 found.extend(parse_occurrences(&graph_event_page(thread_id, page)));
                 audio_only_names.extend(parse_audio_only_names(page));
+                files.extend(parse_recording_files(page));
                 false
             })
             .await?;
+        for occurrence in &mut found {
+            occurrence.file = files.remove(&occurrence.message_id);
+        }
         let occurrences = sorted_occurrences(with_audio_only(found, &audio_only_names));
         let deleted = self.deleted_recordings(&occurrences).await;
         Ok(without_deleted(occurrences, &deleted))
@@ -242,6 +312,38 @@ impl<'a> Recap<'a> {
             .map_err(request_failure)
     }
 
+    /// Asks the owner of the recording for access. They get a mail from SharePoint.
+    pub async fn request_access(
+        &self,
+        occurrence: &Occurrence,
+        message: &str,
+    ) -> Result<(), TranscriptError> {
+        let file = occurrence
+            .file
+            .as_ref()
+            .ok_or(TranscriptError::NoRecording)?;
+        let site = site_origin(&occurrence.recording_url);
+        let request = file.access_request(&site, message);
+        self.session
+            .send(request, &Scope::new(site, SITE_SCOPE))
+            .await
+            .map(|_| ())
+            .map_err(request_failure)
+    }
+
+    /// Whether an earlier request for access still waits for its answer.
+    pub async fn waits_for_access(&self, occurrence: &Occurrence) -> bool {
+        let Some(file) = &occurrence.file else {
+            return false;
+        };
+        let site = site_origin(&occurrence.recording_url);
+        let url = file.url(&site, "viewpoint/accessRequest");
+        self.session
+            .request(Method::Get, &url, &Scope::new(site, SITE_SCOPE), None)
+            .await
+            .is_ok_and(|answer| answer.body["requestStatus"].as_str() == Some(REQUEST_PENDING))
+    }
+
     /// The recording stays until somebody deletes it.
     pub async fn remove_expiration(
         &self,
@@ -260,7 +362,13 @@ impl<'a> Recap<'a> {
             .map_err(request_failure)
     }
 
-    pub async fn attendance(&self, thread_id: &str) -> Result<Attendance, TranscriptError> {
+    /// The report of the meeting that ran at `held_at`, or the one Graph lists first. Every
+    /// meeting of a series has its own.
+    pub async fn attendance(
+        &self,
+        thread_id: &str,
+        held_at: Option<DateTime<Utc>>,
+    ) -> Result<Attendance, TranscriptError> {
         let chat = match crate::chat_listing::aggregator_chat(self.session, thread_id).await {
             Ok(chat) => chat,
             Err(error) => match chatsvc_failure(error) {
@@ -313,7 +421,7 @@ impl<'a> Recap<'a> {
             }
             Err(error) => return Err(error),
         };
-        let Some(report_id) = reports.pointer("/value/0/id").and_then(Value::as_str) else {
+        let Some(report_id) = report_id(&reports, held_at) else {
             return Ok(Attendance::TurnedOff);
         };
         let report = self
@@ -421,6 +529,7 @@ pub fn parse_occurrences(messages_json: &Value) -> Vec<Occurrence> {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
                 audio_only: false,
+                file: None,
             })
         })
         .collect()
@@ -433,14 +542,29 @@ pub fn parse_audio_only_names(chatsvc_messages_json: &Value) -> HashSet<String> 
         .into_iter()
         .flatten()
         .filter(|message| {
-            message.get("messagetype").and_then(Value::as_str)
-                == Some("RichText/Media_CallRecording")
+            message.get("messagetype").and_then(Value::as_str) == Some(RECORDING_MESSAGE)
         })
         .filter_map(|message| message.get("content").and_then(Value::as_str))
         .filter(|content| content.contains(AUDIO_ONLY_MARKER))
         // Unescaped like the recording's own name (`recording_detail`). Not its `Title`: that is
         // the meeting subject, which every recording of a series shares.
         .filter_map(crate::graph_events::original_name)
+        .collect()
+}
+
+/// By message id.
+fn parse_recording_files(chatsvc_messages_json: &Value) -> HashMap<String, RecordingFile> {
+    chatsvc_messages_json["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|message| message["messagetype"].as_str() == Some(RECORDING_MESSAGE))
+        .filter_map(|message| {
+            let (drive_id, item_id) =
+                crate::graph_events::recording_storage(message["content"].as_str()?)?;
+            let id = crate::json_id::id_text(&message["id"])?;
+            Some((id, RecordingFile { drive_id, item_id }))
+        })
         .collect()
 }
 
@@ -527,25 +651,54 @@ pub fn days_until_expiry(expires_at: DateTime<Utc>, now: DateTime<Utc>) -> i64 {
     (remaining.num_seconds() + 86_399).div_euclid(86_400).max(0)
 }
 
-pub fn parse_attendance(report_json: &Value) -> Vec<AttendanceRecord> {
+fn stamp_at(value: &Value, key: &str) -> Option<DateTime<Utc>> {
+    let stamp = DateTime::parse_from_rfc3339(value.get(key)?.as_str()?).ok()?;
+    Some(stamp.with_timezone(&Utc))
+}
+
+fn report_id(reports: &Value, held_at: Option<DateTime<Utc>>) -> Option<&str> {
+    let reports = reports["value"].as_array()?;
+    let report = match held_at {
+        Some(held_at) => reports
+            .iter()
+            .filter_map(|report| Some((stamp_at(report, "meetingStartDateTime")?, report)))
+            .filter(|(start, _)| *start <= held_at)
+            .max_by_key(|(start, _)| *start)
+            .map(|(_, report)| report),
+        None => reports.first(),
+    };
+    report?["id"].as_str()
+}
+
+pub fn parse_attendance(report_json: &Value) -> AttendanceReport {
     let parse_stamp = |value: Option<&Value>| {
         value
             .and_then(Value::as_str)
             .and_then(|stamp| DateTime::parse_from_rfc3339(stamp).ok())
             .map(|stamp| stamp.with_timezone(&Utc))
     };
-    report_json
+    let people: Vec<AttendanceRecord> = report_json
         .get("attendanceRecords")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .map(|record| {
-            let intervals: Vec<&Value> = record
+            let mut visits: Vec<AttendanceVisit> = record
                 .get("attendanceIntervals")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
+                .map(|interval| AttendanceVisit {
+                    joined_at: parse_stamp(interval.get("joinDateTime")),
+                    left_at: parse_stamp(interval.get("leaveDateTime")),
+                    duration_seconds: interval
+                        .get("durationInSeconds")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0),
+                })
                 .collect();
+            visits.sort_by_key(|visit| visit.joined_at);
+            let text = |key: &str| record.get(key).and_then(Value::as_str).unwrap_or_default();
             let name = record
                 .pointer("/identity/displayName")
                 .and_then(Value::as_str)
@@ -554,21 +707,25 @@ pub fn parse_attendance(report_json: &Value) -> Vec<AttendanceRecord> {
                 .unwrap_or("?");
             AttendanceRecord {
                 name: name.to_owned(),
-                joined_at: intervals
-                    .iter()
-                    .filter_map(|interval| parse_stamp(interval.get("joinDateTime")))
-                    .min(),
-                left_at: intervals
-                    .iter()
-                    .filter_map(|interval| parse_stamp(interval.get("leaveDateTime")))
-                    .max(),
+                email: text("emailAddress").to_owned(),
+                role: text("role").to_owned(),
+                joined_at: visits.iter().filter_map(|visit| visit.joined_at).min(),
+                left_at: visits.iter().filter_map(|visit| visit.left_at).max(),
                 duration_seconds: record
                     .get("totalAttendanceInSeconds")
                     .and_then(Value::as_u64)
                     .unwrap_or(0),
+                visits,
             }
         })
-        .collect()
+        .collect();
+    let first_join = people.iter().filter_map(|person| person.joined_at).min();
+    let last_leave = people.iter().filter_map(|person| person.left_at).max();
+    AttendanceReport {
+        started_at: parse_stamp(report_json.get("meetingStartDateTime")).or(first_join),
+        ended_at: parse_stamp(report_json.get("meetingEndDateTime")).or(last_leave),
+        people,
+    }
 }
 
 #[cfg(test)]
@@ -717,6 +874,24 @@ mod tests {
     }
 
     #[test]
+    fn the_file_of_a_recording_is_read_from_its_message() {
+        let content = r#"<URIObject><RecordingStatus status="Success" code="200"></RecordingStatus><RecordingStorage type="MeetingOrganizerOneDrive" driveId="b!drive-1" driveItemId="01ITEM"></RecordingStorage></URIObject>"#;
+        let page = serde_json::json!({"messages": [
+            {"id": "1", "messagetype": "RichText/Media_CallRecording", "content": content},
+            {"id": "2", "messagetype": "RichText/Media_CallRecording", "content": "<URIObject></URIObject>"},
+            {"id": "3", "messagetype": "RichText/Html", "content": content},
+        ]});
+        let file = RecordingFile {
+            drive_id: "b!drive-1".into(),
+            item_id: "01ITEM".into(),
+        };
+        assert_eq!(
+            parse_recording_files(&page),
+            HashMap::from([("1".to_owned(), file)])
+        );
+    }
+
+    #[test]
     fn transcript_only_items_are_told_apart_by_their_media_source() {
         assert!(is_transcript_only(&fixture("drive_item_transcript.json")));
         assert!(!is_transcript_only(&fixture("drive_item.json")));
@@ -751,8 +926,38 @@ mod tests {
     }
 
     #[test]
+    fn each_meeting_of_a_series_gets_its_own_report() {
+        let reports = serde_json::json!({"value": [
+            {"id": "tuesday", "meetingStartDateTime": "2026-03-03T09:00:00Z"},
+            {"id": "monday", "meetingStartDateTime": "2026-03-02T09:00:00Z"},
+        ]});
+        let at = |stamp: &str| Some(stamp.parse::<DateTime<Utc>>().unwrap());
+        assert_eq!(
+            report_id(&reports, at("2026-03-02T09:20:00Z")),
+            Some("monday")
+        );
+        assert_eq!(
+            report_id(&reports, at("2026-03-03T09:20:00Z")),
+            Some("tuesday")
+        );
+        assert_eq!(report_id(&reports, at("2026-03-01T09:20:00Z")), None);
+        assert_eq!(report_id(&reports, None), Some("tuesday"));
+    }
+
+    #[test]
     fn attendance_spans_first_join_to_last_leave() {
-        let records = parse_attendance(&fixture("attendance.json"));
+        let report = parse_attendance(&fixture("attendance.json"));
+        assert_eq!(report.meeting_seconds(), 1800);
+        assert_eq!(report.average_seconds(), 1050);
+        let records = report.people;
+        assert_eq!(records[0].role, "Organizer");
+        assert_eq!(records[0].email, "alex@example.com");
+        let visits: Vec<u64> = records[0]
+            .visits
+            .iter()
+            .map(|visit| visit.duration_seconds)
+            .collect();
+        assert_eq!(visits, [300, 1200]);
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].name, "Alex Example");
         assert_eq!(records[0].duration_seconds, 1500);

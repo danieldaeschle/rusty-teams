@@ -21,6 +21,67 @@ pub enum FolderDownloadApiError {
 }
 
 impl<R: Remote> SyncEngine<R> {
+    pub fn can_attempt_access_overview(&self) -> bool {
+        self.remote.can_attempt_access_overview()
+    }
+    pub fn access_overview_guard(&self) -> Option<session::SessionEpochGuard> {
+        self.remote.access_overview_guard()
+    }
+
+    pub async fn library_access_overview(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        cancelled: &AtomicBool,
+    ) -> std::result::Result<session::LibraryAccessOverview, session::AccessOverviewError> {
+        self.remote
+            .library_access_overview(parent, listed, expected_key, cancelled)
+            .await
+    }
+
+    /// One explicitly approved change on the original session, exact selected file and
+    /// opaque one-shot permission proof. The transport owns final authorization.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn mutate_library_permission(
+        &self,
+        parent: &DriveFolder,
+        listed: &DriveEntry,
+        expected_key: (u64, u64),
+        proof: session::PermissionMutationProof,
+        change: session::PermissionChange,
+        confirm_self: bool,
+        cancelled: &AtomicBool,
+    ) -> session::PermissionMutationResult {
+        use session::{PermissionMutationRefusal as Refusal, PermissionMutationResult as Result};
+        if cancelled.load(std::sync::atomic::Ordering::Acquire)
+            || !self
+                .remote
+                .access_overview_guard()
+                .is_some_and(|guard| guard.expected_key() == expected_key && guard.is_current())
+        {
+            return Result::Refused(Refusal::Stopped);
+        }
+        if listed.is_folder()
+            || listed.drive_id != parent.drive_id
+            || listed.id == parent.item_id
+            || listed.parent_item_id.as_deref() != Some(parent.item_id.as_str())
+        {
+            return Result::Refused(Refusal::Changed);
+        }
+        self.remote
+            .mutate_library_permission(
+                parent,
+                listed,
+                expected_key,
+                proof,
+                change,
+                confirm_self,
+                cancelled,
+            )
+            .await
+    }
+
     /// Native availability is only eligibility to attempt, not a promise the
     /// tenant supports direct authenticated Graph content.
     pub fn can_attempt_folder_download(&self) -> bool {

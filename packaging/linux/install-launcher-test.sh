@@ -12,7 +12,7 @@ cat >"$RELEASE/teams" <<'STUB'
 printf '%s\n' "$0" >"$RESULT"
 STUB
 for arch in amd64 arm64; do
-  tar czf "$RELEASE/rusty-teams-test-linux-$arch.tar.gz" -C "$RELEASE" teams
+  tar czf "$RELEASE/rusty-teams-0.12.0-linux-$arch.tar.gz" -C "$RELEASE" teams
 done
 (cd "$RELEASE" && sha256sum ./*.tar.gz | sed 's| \./| |' >SHA256SUMS)
 cat >"$tmp/bin/curl" <<'CURL'
@@ -25,7 +25,7 @@ done
 case "$1" in
   */releases/latest)
     printf '"browser_download_url": "https://fixture.invalid/v0.12.0/%s"\n' \
-      rusty-teams-test-linux-amd64.tar.gz rusty-teams-test-linux-arm64.tar.gz SHA256SUMS ;;
+      rusty-teams-0.12.0-linux-amd64.tar.gz rusty-teams-0.12.0-linux-arm64.tar.gz SHA256SUMS ;;
   https://fixture.invalid/v0.12.0/*) cp "$RELEASE/${1##*/}" "$output" ;;
   *) exit 1 ;;
 esac
@@ -36,11 +36,17 @@ if [ "${1:-}" = -m ]; then echo "$MACHINE"; else echo Linux; fi
 UNAME
 chmod +x "$tmp/bin/curl" "$tmp/bin/uname"
 export PATH="$tmp/bin:$PATH"
+# The script takes the list of a release from before signing only when it knows it.
+know_the_list() {
+  known="v0.12.0 $(sha256sum "$RELEASE/SHA256SUMS" | cut -d' ' -f1)"
+  sed "s|^UNSIGNED_RELEASES=\"|&\n$known|" "$here/../../site/install.sh" >"$tmp/install.sh"
+}
+know_the_list
 # The punctuation is literal filename data.
 # shellcheck disable=SC2016
 for dirname in 'ordinary folder' 'A "quote" $price `tick` \test'; do
   prefix="$tmp/$dirname"
-  MACHINE=x86_64 sh "$here/../../site/install.sh" --prefix "$prefix" | grep -Fx 'Checksum OK'
+  MACHINE=x86_64 sh "$tmp/install.sh" --prefix "$prefix" | grep -Fx 'Checksum OK'
   rm -f "$RESULT"
   gio launch "$XDG_DATA_HOME/applications/rusty-teams.desktop"
   for ((i=0; i<100; i++)); do
@@ -53,14 +59,14 @@ echo "installed desktop launcher ok"
 
 # Each processor gets its own file.
 while read -r machine arch; do
-  MACHINE=$machine sh "$here/../../site/install.sh" --prefix "$tmp/$machine" |
-    grep -Fx "Downloading rusty-teams-test-linux-$arch.tar.gz"
+  MACHINE=$machine sh "$tmp/install.sh" --prefix "$tmp/$machine" |
+    grep -Fx "Downloading rusty-teams-0.12.0-linux-$arch.tar.gz"
 done <<'MACHINES'
 x86_64 amd64
 aarch64 arm64
 arm64 arm64
 MACHINES
-if MACHINE=riscv64 sh "$here/../../site/install.sh" --prefix "$tmp/riscv64" 2>/dev/null; then
+if MACHINE=riscv64 sh "$tmp/install.sh" --prefix "$tmp/riscv64" 2>/dev/null; then
   echo "installed on an unsupported processor" >&2
   exit 1
 fi
@@ -68,7 +74,7 @@ echo "file for each processor ok"
 
 printf '#!/bin/sh\necho 32\n' >"$tmp/bin/getconf"
 chmod +x "$tmp/bin/getconf"
-if MACHINE=aarch64 sh "$here/../../site/install.sh" --prefix "$tmp/32-bit" 2>/dev/null; then
+if MACHINE=aarch64 sh "$tmp/install.sh" --prefix "$tmp/32-bit" 2>/dev/null; then
   echo "installed on a 32-bit system" >&2
   exit 1
 fi
@@ -78,7 +84,7 @@ echo "32-bit system refused ok"
 # The fixture has no packages, so the plain binary goes to the data folder and sudo is not used.
 printf '#!/bin/sh\necho "sudo was used" >&2\nexit 1\n' >"$tmp/bin/sudo"
 chmod +x "$tmp/bin/sudo"
-MACHINE=aarch64 sh "$here/../../site/install.sh" 2>"$tmp/errors" | grep -Fx "Downloading rusty-teams-test-linux-arm64.tar.gz"
+MACHINE=aarch64 sh "$tmp/install.sh" 2>"$tmp/errors" | grep -Fx "Downloading rusty-teams-0.12.0-linux-arm64.tar.gz"
 [[ ! -s "$tmp/errors" && -x "$XDG_DATA_HOME/rusty-teams/teams" ]] || { cat "$tmp/errors" >&2; exit 1; }
 echo "plain binary without a package ok"
 
@@ -135,7 +141,7 @@ CP
 chmod +x "$tmp/mv-stub/mv" "$tmp/cp-stub/cp"
 
 # A first, same-filesystem install gives us a working binary to protect.
-MACHINE=x86_64 sh "$here/../../site/install.sh" --prefix "$cross/prefix" | grep -Fx 'Checksum OK'
+MACHINE=x86_64 sh "$tmp/install.sh" --prefix "$cross/prefix" | grep -Fx 'Checksum OK'
 cp "$cross/prefix/teams" "$cross/teams-v1"
 
 # A new release: a different binary plus a LICENSE notice.
@@ -144,8 +150,9 @@ cat >"$RELEASE/teams" <<'STUB'
 printf '%s\n' "v2 $0" >"$RESULT"
 STUB
 echo "license v2" >"$RELEASE/LICENSE"
-tar czf "$RELEASE/rusty-teams-test-linux-amd64.tar.gz" -C "$RELEASE" teams LICENSE
+tar czf "$RELEASE/rusty-teams-0.12.0-linux-amd64.tar.gz" -C "$RELEASE" teams LICENSE
 (cd "$RELEASE" && sha256sum ./*.tar.gz | sed 's| \./| |' >SHA256SUMS)
+know_the_list
 
 # Cross-filesystem publish: a TMPDIR on another filesystem (a tmpfs /tmp, or a
 # --prefix on another disk) puts $work and the install folder on different
@@ -159,7 +166,7 @@ if [ -d /dev/shm ] && [ "$(stat -c %d /dev/shm)" != "$(stat -c %d "$tmp")" ]; th
   # Re-install with $work on the tmpfs and the interrupted-copy mv stub in PATH:
   # the publish must go through a same-filesystem rename and succeed.
   if ! REAL_MV="$(command -v mv)" TMPDIR="$shm" PATH="$tmp/mv-stub:$PATH" MACHINE=x86_64 \
-    sh "$here/../../site/install.sh" --prefix "$cross/prefix" >"$cross/out" 2>"$cross/err"; then
+    sh "$tmp/install.sh" --prefix "$cross/prefix" >"$cross/out" 2>"$cross/err"; then
     echo "cross-filesystem re-install failed:" >&2
     cat "$cross/err" >&2
     exit 1
@@ -190,7 +197,7 @@ rm -f "$RESULT"
 "$cross/prefix/teams"
 before_run=$(cat "$RESULT")
 if REAL_CP="$(command -v cp)" CROSS_PREFIX="$cross/prefix" PATH="$tmp/cp-stub:$PATH" MACHINE=x86_64 \
-  sh "$here/../../site/install.sh" --prefix "$cross/prefix" >"$cross/out2" 2>"$cross/err2"; then
+  sh "$tmp/install.sh" --prefix "$cross/prefix" >"$cross/out2" 2>"$cross/err2"; then
   echo "install succeeded despite the interrupted staging copy" >&2
   exit 1
 fi
@@ -209,7 +216,7 @@ echo "interrupted staging copy keeps the published binary ok"
 # unique-name format, so reintroducing a shared or glob-cleaned name fails here.
 echo "foreign staging" >"$cross/prefix/.teams.new"
 echo "foreign staging" >"$cross/prefix/.teams.XyZ123"
-MACHINE=x86_64 sh "$here/../../site/install.sh" --prefix "$cross/prefix" | grep -Fx 'Checksum OK'
+MACHINE=x86_64 sh "$tmp/install.sh" --prefix "$cross/prefix" | grep -Fx 'Checksum OK'
 [ "$(cat "$cross/prefix/.teams.new")" = "foreign staging" ] || { echo "foreign staging file was touched" >&2; exit 1; }
 [ "$(cat "$cross/prefix/.teams.XyZ123")" = "foreign staging" ] || { echo "foreign unique-name staging file was touched" >&2; exit 1; }
 rm -f "$cross/prefix/.teams.new" "$cross/prefix/.teams.XyZ123"

@@ -17,6 +17,15 @@ const COLLAPSE_ALL: &str = "alt-q";
 const CLOUD_PICKER: &str = "composer/cloud-picker";
 
 fn shell(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+    let (visual, app) = asking_shell(cx);
+    app.read_with(&visual, |state, _| {
+        let skip = "sidebar.mark_all_read.dont_ask";
+        state.store.set_meta(skip, "1").unwrap();
+    });
+    (visual, app)
+}
+
+fn asking_shell(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
     let (handle, app) = mount(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1280.), px(800.)));
@@ -115,6 +124,20 @@ fn choose(visual: &mut VisualTestContext, label: &str) {
         menu.click(row.index, cx);
     });
     collect(visual, None);
+}
+
+#[gpui_kit::test]
+fn marking_everything_read_asks_first(cx: &mut TestAppContext) {
+    let (mut visual, app) = asking_shell(cx);
+    assert!(unread_chats(&visual, &app) > 0);
+    press(&mut visual, MARK_ALL_READ);
+    assert!(unread_chats(&visual, &app) > 0);
+    let confirm = visual
+        .debug_bounds("mark-all-read-confirm")
+        .expect("the question");
+    visual.simulate_click(confirm.center(), Modifiers::default());
+    collect(&mut visual, None);
+    assert_eq!(unread_chats(&visual, &app), 0);
 }
 
 #[gpui_kit::test]
@@ -283,6 +306,50 @@ fn a_file_picker_hidden_by_a_team_page_does_not_block_the_shortcuts(cx: &mut Tes
     focus_shell(&mut visual);
     press(&mut visual, MARK_ALL_READ);
     assert_eq!(unread_chats(&visual, &app), 0);
+}
+
+#[gpui_kit::test]
+fn an_owner_changes_what_the_members_of_a_team_may_do(cx: &mut TestAppContext) {
+    use state::manage_team_settings::SettingsLoad;
+    use teams_core::{TeamPermission, TeamSettings};
+
+    let (mut visual, app) = shell(cx);
+    let team_id = all_teams(&visual, &app).pop_first().expect("a demo team");
+    app.update(&mut visual, |state, cx| {
+        state.open_manage_team(&team_id, cx)
+    });
+    collect(&mut visual, None);
+    click(&mut visual, "manage-team/tab/settings");
+    let settings = |visual: &VisualTestContext| -> TeamSettings {
+        app.read_with(visual, |state, _| {
+            match &state.manage_team.as_ref().unwrap().settings.load {
+                SettingsLoad::Loaded(settings) => settings.clone(),
+                other => panic!("no settings: {other:?}"),
+            }
+        })
+    };
+    assert!(settings(&visual).members_may(TeamPermission::CreatePrivateChannels));
+    click(&mut visual, "manage-team/team_page.create_channels");
+    let changed = settings(&visual);
+    assert!(!changed.members_may(TeamPermission::CreateChannels));
+    assert!(!changed.members_may(TeamPermission::CreatePrivateChannels));
+    // Nothing happens while the setting it needs is off.
+    click(&mut visual, "manage-team/team_page.create_private_channels");
+    assert_eq!(settings(&visual), changed);
+}
+
+#[gpui_kit::test]
+fn a_deleted_channel_of_a_team_is_restored(cx: &mut TestAppContext) {
+    let (mut visual, app) = shell(cx);
+    let team_id = all_teams(&visual, &app).pop_first().expect("a demo team");
+    app.update(&mut visual, |state, cx| {
+        state.open_manage_team(&team_id, cx)
+    });
+    collect(&mut visual, None);
+    click(&mut visual, "manage-team/tab/channels");
+    click(&mut visual, "manage-team/restore");
+    click(&mut visual, "manage-team/restore-channel");
+    assert!(visual.debug_bounds("manage-team/restore").is_none());
 }
 
 #[gpui_kit::test]

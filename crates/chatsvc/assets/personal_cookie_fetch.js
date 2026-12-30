@@ -93,6 +93,7 @@ try {
     if (!refreshToken || !tenant) return null;
     const response = await fetch("https://login.microsoftonline.com/" + tenant + "/oauth2/v2.0/token", {
       method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
       body: new URLSearchParams({
         client_id: refreshToken.clientId,
         grant_type: "refresh_token",

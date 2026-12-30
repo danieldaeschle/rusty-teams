@@ -1,5 +1,6 @@
 //! A post of a Threads channel: the message as a chat bubble, and below it what its thread holds.
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -8,6 +9,7 @@ use gpui_kit::*;
 use super::avatar::person_avatar;
 use super::message_row::{AVATAR_GAP, AVATAR_SIZE, is_right_aligned, render_message_row};
 use super::post_card::{PostActions, pinned_marker};
+use super::spoken::{replied_label, thread_label};
 use super::toolbar_placement::record_message_bounds;
 use super::widgets::icon;
 use crate::app_state::AppState;
@@ -57,12 +59,12 @@ pub fn render_thread_post(
     root.under_author = post
         .replied_in
         .as_ref()
-        .map(|replied| replied_in(replied, index, replied_open).into_any_element());
+        .map(|replied| replied_in(replied, replied_open).into_any_element());
     let message = render_message_row(&post.root, index, root, app, cx);
     let footer = (summary.reply_count > 0).then(|| {
         footer(
             summary,
-            index,
+            &post.root.key,
             footer_open,
             right_aligned,
             &app.read(cx).directory,
@@ -86,7 +88,6 @@ pub fn with_thread_footer(
     row: AnyElement,
     message: &MessageRow,
     thread: &ThreadSummary,
-    index: usize,
     open: super::post_card::PostAction,
     compact: bool,
     directory: &Directory,
@@ -95,7 +96,13 @@ pub fn with_thread_footer(
     div()
         .w_full()
         .child(row)
-        .child(footer(thread, index, Some(open), right_aligned, directory))
+        .child(footer(
+            thread,
+            &message.key,
+            Some(open),
+            right_aligned,
+            directory,
+        ))
         .into_any_element()
 }
 
@@ -130,11 +137,10 @@ fn beside_the_bubble(right_aligned: bool) -> Div {
 /// "Replied in thread: <post>", as Teams shows a reply that was also sent to the channel or chat.
 pub fn replied_in(
     replied: &RepliedIn,
-    index: usize,
     open: Option<super::post_card::PostAction>,
 ) -> Stateful<Div> {
     h_flex()
-        .id(ElementId::Name(format!("thread-replied-in-{index}").into()))
+        .id("thread-replied-in")
         .debug_selector(|| THREAD_REPLIED_IN_TAG.into())
         .min_w_0()
         // A long preview ends in "…" at the edge of the column instead of running past it.
@@ -145,7 +151,8 @@ pub fn replied_in(
         .text_size(px(FOOTER_TEXT_SIZE))
         .when_some(open, |line, open| {
             line.cursor_pointer()
-                .on_click(move |_, window, cx| open(window, cx))
+                .button_named(replied_label(replied))
+                .on_press(move |_, window, cx| open(window, cx))
         })
         .child(icon(IconName::MessageSquare, 12., theme::text_muted()))
         .child(
@@ -167,7 +174,7 @@ pub fn replied_in(
 
 fn footer(
     summary: &ThreadSummary,
-    index: usize,
+    root_key: &str,
     open: Option<super::post_card::PostAction>,
     right_aligned: bool,
     directory: &Directory,
@@ -204,7 +211,7 @@ fn footer(
                 )
         });
     let button = h_flex()
-        .id(ElementId::Name(format!("thread-footer-{index}").into()))
+        .id(ElementId::Name(format!("thread-footer-{root_key}").into()))
         .debug_selector(|| THREAD_FOOTER_TAG.into())
         .min_w_0()
         .gap(px(8.))
@@ -217,7 +224,8 @@ fn footer(
             button
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::row_hover()))
-                .on_click(move |_, window, cx| open(window, cx))
+                .button_named(thread_label(summary))
+                .on_press(move |_, window, cx| open(window, cx))
         })
         .child(h_flex().flex_none().children(avatars))
         .child(

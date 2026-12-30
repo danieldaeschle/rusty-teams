@@ -206,7 +206,13 @@ pub(super) async fn run_bot_steps(
                     BotJob::Recording => {
                         let started = remote
                             .signaling
-                            .recording_command(&url, plan.start(), &remote.participant, &plan.title)
+                            .recording_command(
+                                &url,
+                                plan.start(),
+                                &remote.participant,
+                                &plan.title,
+                                &plan.language,
+                            )
                             .await;
                         let failed = started.is_err();
                         report_organizer_result(
@@ -254,7 +260,7 @@ pub(super) async fn run_bot_steps(
                         tokio::spawn(async move {
                             let mut stopped = remote
                                 .signaling
-                                .recording_command(&url, command, &remote.participant, &title)
+                                .recording_command(&url, command, &remote.participant, &title, "")
                                 .await;
                             for _ in 0..RECORDING_STOP_RETRIES {
                                 if !stopped.as_ref().is_err_and(recorder_busy) {
@@ -263,7 +269,13 @@ pub(super) async fn run_bot_steps(
                                 tokio::time::sleep(RECORDING_STOP_RETRY_WAIT).await;
                                 stopped = remote
                                     .signaling
-                                    .recording_command(&url, command, &remote.participant, &title)
+                                    .recording_command(
+                                        &url,
+                                        command,
+                                        &remote.participant,
+                                        &title,
+                                        "",
+                                    )
                                     .await;
                             }
                             if stopped.is_err() {

@@ -16,18 +16,34 @@ pub enum AfterForget {
 }
 
 pub fn forget_sign_in_script(after: AfterForget) -> String {
+    script(crate::ASKS_FOR_SIGN_IN_SCRIPT, after)
+}
+
+/// The same for a login that Microsoft ended while Teams web still calls it healthy.
+pub fn sign_in_again_script() -> String {
+    script("() => true", AfterForget::Teams)
+}
+
+fn script(asks: &str, after: AfterForget) -> String {
     let next = match after {
         AfterForget::Blank => "'about:blank'",
         AfterForget::Teams => "location.origin + '/'",
     };
     SCRIPT
-        .replace("__ASKS_FOR_SIGN_IN__", crate::ASKS_FOR_SIGN_IN_SCRIPT)
+        .replace("__ASKS_FOR_SIGN_IN__", asks)
         .replace("__NEXT__", next)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signing_in_again_does_not_ask_teams_web() {
+        let script = sign_in_again_script();
+        assert!(script.contains("const asks = (() => true)();"));
+        assert!(script.contains("location.replace(location.origin + '/')"));
+    }
 
     #[test]
     fn the_script_leaves_the_page_and_spares_a_healthy_login() {
