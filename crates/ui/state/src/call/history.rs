@@ -245,13 +245,13 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        let receiver = runtime::spawn(async move { engine.list_call_logs().await });
+        let receiver = runtime::spawn(async move { engine.call_log().await });
         let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| match receiver.await {
-            Ok(Ok(entries)) => {
+            Ok(Ok((entries, ends_early))) => {
                 this.update(cx, |state, cx| {
                     state.call_history = entries;
-                    state.calls_list.invalidate();
+                    state.calls_list.set_ends_early(ends_early);
                     cx.emit(AppEvent::CallHistory);
                     cx.notify();
                 })

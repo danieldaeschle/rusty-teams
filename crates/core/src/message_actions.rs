@@ -1,6 +1,6 @@
 use chatsvc::{
     CallLogEntry, EventKind, ForwardResult, MessageEvent, MessageReminder, PinnedMessage,
-    PostFollowState, ReminderChange, SavedMessage,
+    PostFollowState, ReminderChange, SavedMessage, calllog::CALL_LOG_CONVERSATION,
 };
 use graph::MessageExtras;
 
@@ -181,7 +181,18 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {
-        self.remote.list_call_logs().await
+        Ok(self.call_log().await?.0)
+    }
+
+    /// The calls, and whether the retention policy of the organization took older ones away.
+    pub async fn call_log(&self) -> Result<(Vec<CallLogEntry>, bool)> {
+        let mut calls = self.remote.list_call_logs().await?;
+        let listed = calls.len();
+        if let Some(until) = self.store.retention_until(CALL_LOG_CONVERSATION)? {
+            calls.retain(|call| call.started_at.timestamp_millis() > until);
+        }
+        let ends_early = calls.len() < listed;
+        Ok((calls, ends_early))
     }
 
     pub async fn pinbar(&self, conversation_id: &str) -> Result<Pinbar> {

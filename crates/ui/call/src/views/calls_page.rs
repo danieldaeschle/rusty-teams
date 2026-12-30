@@ -289,6 +289,18 @@ fn empty_row(text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
+fn expired_row() -> AnyElement {
+    div()
+        .h(px(EMPTY_HEIGHT))
+        .flex()
+        .items_center()
+        .px(px(10.))
+        .text_size(theme::text_small())
+        .text_color(theme::text_muted())
+        .child(div().w_full().text_center().child(tr("calls.page.expired")))
+        .into_any_element()
+}
+
 fn speed_dial_row(
     state: &Entity<AppState>,
     entry: &SpeedDialEntry,
@@ -794,6 +806,7 @@ impl CallsPage {
         for entry in &state.calls_list.entries()[visible.range.clone()] {
             list = list.child(match entry {
                 ListEntry::Empty(text) => empty_row(text),
+                ListEntry::Expired => expired_row(),
                 ListEntry::Call(row) => call_row(
                     &self.app,
                     row,

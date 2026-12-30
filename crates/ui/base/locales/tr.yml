@@ -888,6 +888,7 @@ calls:
     history: Geçmiş
     speed_dial: Hızlı arama
     speed_dial_empty: Hızlı erişim için kişileri hızlı aramaya ekleyin.
+    expired: "Geçmiş arama geçmişi kayıtları kullanılamıyor. Kuruluşunuzun bekletme ilkesi nedeniyle eski arama geçmişi silindi."
     speed_dial_add: Hızlı aramaya ekle
     pick_one: Aranacak bir kişi seçin
     call_back: Geri ara
@@ -2227,6 +2228,7 @@ conversation:
     unpin_for_everyone: Herkes için sabitlemeyi kaldır
     position: "%{position} / %{total}"
   deleted_tombstone: "Bu mesaj silindi."
+  deleted_by_retention: "Bu gönderi, bir saklama ilkesi nedeniyle silindi."
   undo_delete: Geri al
   older_failed: Eski iletiler yüklenemedi
   copilot:

@@ -888,6 +888,7 @@ calls:
     history: "Lịch sử"
     speed_dial: "Quay số nhanh"
     speed_dial_empty: "Thêm người vào quay số nhanh để truy cập nhanh."
+    expired: "Bản ghi lịch sử cuộc gọi trước đây không khả dụng. Lịch sử cuộc gọi cũ hơn bị xóa do chính sách duy trì của tổ chức bạn."
     speed_dial_add: "Thêm vào quay số nhanh"
     pick_one: "Chọn một người để gọi"
     call_back: "Gọi lại"
@@ -2227,6 +2228,7 @@ conversation:
     unpin_for_everyone: "Bỏ ghim cho mọi người"
     position: "%{position} của %{total}"
   deleted_tombstone: "Tin nhắn này đã bị xóa."
+  deleted_by_retention: "Bài đăng này đã bị xóa do chính sách lưu trữ."
   undo_delete: "Hoàn tác"
   older_failed: "Không tải được các tin nhắn cũ hơn"
   copilot:

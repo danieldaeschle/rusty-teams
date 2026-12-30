@@ -888,6 +888,7 @@ calls:
     history: Cronologia
     speed_dial: Composizione rapida
     speed_dial_empty: "Aggiungi persone alla chiamata rapida per l'accesso rapido."
+    expired: "Record della cronologia delle chiamate precedenti non disponibili. La cronologia delle chiamate meno recenti è stata eliminata a causa dei criteri di conservazione dell'organizzazione."
     speed_dial_add: "Aggiungi a composizione veloce"
     pick_one: Scegli una persona da chiamare
     call_back: Richiama
@@ -2227,6 +2228,7 @@ conversation:
     unpin_for_everyone: "Rimuovi per tutti"
     position: "%{position} di %{total}"
   deleted_tombstone: Questo messaggio è stato eliminato.
+  deleted_by_retention: "Questo post è stato eliminato a causa dei criteri di conservazione."
   undo_delete: Annulla
   older_failed: Impossibile caricare i messaggi meno recenti
   copilot:

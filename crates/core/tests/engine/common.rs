@@ -204,6 +204,7 @@ pub(crate) struct Fake {
     pub(crate) next_clear_history_error: Mutex<Option<Error>>,
     /// Chats whose history another client removed, up to a time in milliseconds.
     pub(crate) cleared_histories: Mutex<HashMap<String, i64>>,
+    pub(crate) retention: Mutex<HashMap<String, i64>>,
     pub(crate) read_states: Mutex<Vec<(String, chatsvc::ReadHorizon)>>,
     /// Conversations too old for the first page of the states.
     pub(crate) old_states: Mutex<Vec<String>>,
@@ -995,6 +996,7 @@ impl Remote for Handle {
                 notification_settings: None,
                 history_cleared_ms: None,
                 hidden_at_ms: None,
+                retained_from_ms: None,
             })
             .collect();
         states.extend(
@@ -1008,6 +1010,7 @@ impl Remote for Handle {
                     notification_settings: None,
                     history_cleared_ms: None,
                     hidden_at_ms: None,
+                    retained_from_ms: None,
                 }),
         );
         let cleared = self.cleared_histories.lock().unwrap().clone();
@@ -1017,6 +1020,16 @@ impl Remote for Handle {
                 .map(|(id, cleared_ms)| chatsvc::ConversationState {
                     id,
                     history_cleared_ms: Some(cleared_ms),
+                    ..chatsvc::ConversationState::default()
+                }),
+        );
+        let retention = self.retention.lock().unwrap().clone();
+        states.extend(
+            retention
+                .into_iter()
+                .map(|(id, until)| chatsvc::ConversationState {
+                    id,
+                    retained_from_ms: Some(until),
                     ..chatsvc::ConversationState::default()
                 }),
         );
@@ -1041,6 +1054,7 @@ impl Remote for Handle {
                     notification_settings: None,
                     history_cleared_ms: None,
                     hidden_at_ms: None,
+                    retained_from_ms: None,
                 }),
         );
         if !*self.notes_placeholder.lock().unwrap()

@@ -79,6 +79,31 @@ pub(crate) fn thread(id: u32, minute: i64, reply_count: u32) -> Message {
     serde_json::from_value(value).unwrap()
 }
 #[tokio::test]
+async fn an_older_page_gives_only_what_the_retention_policy_leaves() {
+    for (minutes, left) in [
+        (11, vec![]),
+        (10, vec![("m0010", true), ("r0010-0", false)]),
+    ] {
+        let fake = Arc::new(Fake::default());
+        *fake.teams.lock().unwrap() =
+            vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+        *fake.channel_pages.lock().unwrap() =
+            vec![vec![thread(30, 30, 0)], vec![thread(10, 10, 1)]];
+        let engine = engine_with(&fake, small_pages());
+        engine.refresh_sidebar().await.unwrap();
+        engine.fetch_newer(CHANNEL).await.unwrap();
+        let until = (base() + Duration::minutes(minutes)).timestamp_millis();
+        let policy = [(CHANNEL.to_owned(), until)];
+        engine.store().apply_retention(&policy, |_| {}).unwrap();
+        let older = engine.load_older(CHANNEL).await.unwrap();
+        let shown: Vec<(&str, bool)> = (older.iter())
+            .map(|record| (record.message_id.as_str(), record.deleted))
+            .collect();
+        assert_eq!(shown, left);
+    }
+}
+
+#[tokio::test]
 async fn channel_threads_are_flattened_and_paged_by_cursor() {
     let fake = Arc::new(Fake::default());
     *fake.teams.lock().unwrap() =

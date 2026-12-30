@@ -9,6 +9,7 @@ use crate::models::{
     MessageImportance, MessageRecord, RecentScope, SavedRecording, SyncState, UNKNOWN_USER_NAME,
     resolved_name,
 };
+use crate::retention::{has_reply_after, retention_until, without_content};
 use crate::search::index_message;
 use crate::shared_replies::MARK_SHARED_REPLY;
 use crate::store::Store;
@@ -897,21 +898,43 @@ fn upsert_messages_in_tx<'a>(
     let mut current = transaction.prepare_cached(&format!(
         "SELECT {MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ?1 AND message_id = ?2"
     ))?;
-    let mut cleared: HashMap<&str, Option<i64>> = HashMap::new();
-    for (message, body) in messages.iter().zip(plain_bodies) {
-        let conversation_id = message.conversation_id.as_str();
-        let until = match cleared.get(conversation_id) {
-            Some(until) => *until,
+    let mut limits: HashMap<&str, (Option<i64>, Option<i64>)> = HashMap::new();
+    for (listed, body) in messages.iter().zip(plain_bodies) {
+        let conversation_id = listed.conversation_id.as_str();
+        let (cleared, retained_from) = match limits.get(conversation_id) {
+            Some(known) => *known,
             None => {
-                let until = cleared_until(transaction, conversation_id)?;
-                cleared.insert(conversation_id, until);
-                until
+                let known = (
+                    cleared_until(transaction, conversation_id)?,
+                    retention_until(transaction, conversation_id)?,
+                );
+                limits.insert(conversation_id, known);
+                known
             }
         };
-        if until.is_some_and(|until| to_millis(message.created_at) <= until) {
-            kept.insert(message.message_id.clone());
+        let created_at = to_millis(listed.created_at);
+        let is_cleared = cleared.is_some_and(|until| created_at <= until);
+        let expired = retained_from.filter(|until| created_at <= *until);
+        let leftover = match expired {
+            Some(until) if !is_cleared && listed.reply_to_id.is_none() => {
+                let replied =
+                    messages.iter().any(|reply| {
+                        reply.conversation_id == listed.conversation_id
+                            && reply.reply_to_id.as_ref() == Some(&listed.message_id)
+                            && to_millis(reply.created_at) > until
+                    }) || has_reply_after(transaction, conversation_id, &listed.message_id, until)?;
+                replied.then(|| without_content(listed))
+            }
+            _ => None,
+        };
+        if is_cleared || (expired.is_some() && leftover.is_none()) {
+            kept.insert(listed.message_id.clone());
             continue;
         }
+        let (message, body) = match &leftover {
+            Some(leftover) => (leftover, ""),
+            None => (listed, body.as_str()),
+        };
         let mut stored_sender_id: Option<String> = None;
         let stored: Option<(bool, Option<i64>, Option<String>, String)> = stored_row
             .query_row(
@@ -926,10 +949,7 @@ fn upsert_messages_in_tx<'a>(
         let newly_shared = message.shared_in_main
             && message.reply_to_id.is_some()
             && mark_shared.execute(params![message.conversation_id, message.message_id])? > 0;
-        let key = (
-            message.conversation_id.as_str(),
-            message.message_id.as_str(),
-        );
+        let key = (listed.conversation_id.as_str(), listed.message_id.as_str());
         if keep_newer
             && stored
                 .as_ref()

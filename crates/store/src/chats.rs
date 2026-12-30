@@ -5,6 +5,7 @@ use rusqlite::{Row, TransactionBehavior, params};
 
 use crate::error::Result;
 use crate::models::{ChatPreview, ChatRecord, ChatWriting, MemberRecord, resolved_name};
+use crate::retention::hide_expired_line;
 use crate::store::{Store, json_ids};
 use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_millis};
 
@@ -136,6 +137,7 @@ impl Store {
                     chat.request,
                     chat.writing.map(ChatWriting::key),
                 ])?;
+                hide_expired_line(&transaction, &chat.id)?;
                 clear_members.execute([&chat.id])?;
                 // People and bots share the table; loading splits them again by
                 // the bot id prefix, so no migration is needed.

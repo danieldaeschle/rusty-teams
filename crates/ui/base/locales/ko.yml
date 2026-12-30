@@ -888,6 +888,7 @@ calls:
     history: "기록"
     speed_dial: "단축번호"
     speed_dial_empty: "빠른 액세스를 위해 단축번호에 구성원을 추가하세요."
+    expired: "지난 통화 기록 레코드를 사용할 수 없습니다. 조직의 보존 정책으로 인해 이전 통화 기록이 삭제됩니다."
     speed_dial_add: "단축번호에 추가"
     pick_one: "통화할 사람을 한 명 선택하세요"
     call_back: "다시 걸기"
@@ -2227,6 +2228,7 @@ conversation:
     unpin_for_everyone: "모든 사용자에 대해 고정 해제"
     position: "%{position}/%{total}"
   deleted_tombstone: "이 메시지가 삭제되었습니다."
+  deleted_by_retention: "이 게시물은 보존 정책으로 인해 삭제되었습니다."
   undo_delete: "실행 취소"
   older_failed: "이전 메시지를 로드하지 못했습니다"
   copilot:

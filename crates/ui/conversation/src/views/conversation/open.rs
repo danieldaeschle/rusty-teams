@@ -973,6 +973,10 @@ impl ConversationView {
             translation,
             skin_tone: teams_core::skin_tone(&app.store),
             meeting: self.meeting_info(app),
+            retention_until: self.current.as_ref().and_then(|current| {
+                let conversation_id = current.selection.conversation_id();
+                app.store.retention_until(conversation_id).ok().flatten()
+            }),
         }
     }
     pub(super) fn start_info(&self, cx: &App) -> Option<StartInfo> {

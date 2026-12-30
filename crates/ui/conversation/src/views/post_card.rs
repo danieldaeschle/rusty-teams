@@ -112,7 +112,7 @@ fn message_content(
 ) -> Div {
     let mut content = v_flex().gap(px(6.));
     if row.deleted {
-        return content.child(deleted_tombstone(&row.key, actions.undo_delete.clone()));
+        return content.child(deleted_tombstone(row, actions.undo_delete.clone()));
     }
     if row.forwarded {
         content = content.child(forwarded_header());

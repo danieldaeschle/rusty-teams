@@ -385,6 +385,24 @@ async fn a_history_removed_in_another_client_leaves_this_computer_too() {
 }
 
 #[tokio::test]
+async fn a_retention_policy_empties_a_chat_and_leaves_it_listed() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(9));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let until = base() + Duration::minutes(9);
+    fake.retention
+        .lock()
+        .unwrap()
+        .insert(CHAT.to_owned(), until.timestamp_millis() + 1);
+    engine.refresh_sidebar().await.unwrap();
+    assert!(engine.store().chat(CHAT).unwrap().is_some());
+    assert!(stored_ids(&engine).is_empty());
+    engine.fetch_newer(CHAT).await.unwrap();
+    assert!(stored_ids(&engine).is_empty());
+}
+
+#[tokio::test]
 async fn the_chat_list_never_shows_a_removed_message() {
     let fake = Arc::new(Fake::default());
     fake.set_chat_messages(numbered(9));

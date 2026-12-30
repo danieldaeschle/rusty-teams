@@ -888,6 +888,7 @@ calls:
     history: السجل
     speed_dial: الاتصال السريع
     speed_dial_empty: "أضف أشخاصا لطلب سريع للوصول السريع."
+    expired: "سجلات سجل المكالمات السابقة غير متوفرة. تم حذف محفوظات المكالمات القديمة بسبب نهج الاستبقاء الخاص بمؤسستك."
     speed_dial_add: "إضافة إلى قائمة الطلب السريع"
     pick_one: اختر شخصاً واحداً للاتصال
     call_back: "إعادة الاتصال"
@@ -2227,6 +2228,7 @@ conversation:
     unpin_for_everyone: "إلغاء التثبيت للجميع"
     position: "%{position} من %{total}"
   deleted_tombstone: تم حذف هذه الرسالة.
+  deleted_by_retention: "تم حذف هذا المنشور بسبب نهج استبقاء."
   undo_delete: تراجع
   older_failed: تعذّر تحميل الرسائل الأقدم
   copilot:

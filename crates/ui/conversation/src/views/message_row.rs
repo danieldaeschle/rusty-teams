@@ -342,7 +342,16 @@ pub(super) fn new_marker() -> Div {
     )
 }
 
-pub(super) fn deleted_tombstone(key: &str, undo_delete: SharedRowAction) -> Div {
+/// What stands in place of a message that is gone.
+pub(super) fn deleted_text(row: &MessageRow) -> String {
+    if row.expired {
+        tr("conversation.deleted_by_retention")
+    } else {
+        deleted_preview()
+    }
+}
+
+pub(super) fn deleted_tombstone(row: &MessageRow, undo_delete: SharedRowAction) -> Div {
     let line =
         h_flex()
             .gap(px(8.))
@@ -352,13 +361,13 @@ pub(super) fn deleted_tombstone(key: &str, undo_delete: SharedRowAction) -> Div 
                 if undo_delete.is_some() {
                     tr("conversation.deleted_tombstone")
                 } else {
-                    deleted_preview()
+                    deleted_text(row)
                 },
             ));
     match undo_delete {
         Some(undo) => line.child(
             div()
-                .id(ElementId::Name(format!("undo-delete-{key}").into()))
+                .id(ElementId::Name(format!("undo-delete-{}", row.key).into()))
                 .cursor_pointer()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::accent_text())
@@ -481,7 +490,7 @@ fn bubble(
             .border_1()
             .border_color(theme::border_strong())
             .py(px(6.))
-            .child(deleted_tombstone(&row.key, extras.undo_delete));
+            .child(deleted_tombstone(row, extras.undo_delete));
     }
     let failed = matches!(row.delivery, Delivery::Failed(_));
     let scheduled = matches!(row.delivery, Delivery::Scheduled(_));
@@ -1595,6 +1604,7 @@ pub(super) fn empty_row() -> MessageRow {
         jumbo: None,
         edited: false,
         deleted: false,
+        expired: false,
         reactions: Vec::new(),
         images: Vec::new(),
         local_images: Vec::new(),

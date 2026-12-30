@@ -888,6 +888,7 @@ calls:
     history: "歷程記錄"
     speed_dial: 快速撥號
     speed_dial_empty: "將人員新增至快速撥號以快速存取。"
+    expired: "無法使用過去的通話記錄。已依照貴組織的保留原則刪除較舊的通話記錄。"
     speed_dial_add: 新增至快速撥號
     pick_one: 選取一位聯絡人進行通話
     call_back: "回撥"
@@ -2227,6 +2228,7 @@ conversation:
     unpin_for_everyone: 為所有人取消釘選
     position: "%{position} / %{total}"
   deleted_tombstone: "已刪除此訊息。"
+  deleted_by_retention: "由於保留原則，已刪除此文章。"
   undo_delete: "復原"
   older_failed: 無法載入較舊的訊息
   copilot:

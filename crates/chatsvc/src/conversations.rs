@@ -14,6 +14,7 @@ const PAGE_SIZE: usize = 200;
 const MAX_PAGES: usize = 100;
 const ALERTS_OFF: &str = "false";
 const CLEAR_HISTORY_PROPERTY: &str = "clearHistoryTime";
+const RETENTION_PROPERTY: &str = "retentionHorizonV2";
 const HIDDEN_TIME_PROPERTY: &str = "unpinnedTime";
 const HISTORY_HIDDEN_TIME_PROPERTY: &str = "historyHiddenTime";
 
@@ -25,6 +26,8 @@ pub struct ConversationState {
     pub read: ReadHorizon,
     pub history_cleared_ms: Option<i64>,
     pub hidden_at_ms: Option<i64>,
+    /// The retention policy of the organization removed everything up to this time.
+    pub retained_from_ms: Option<i64>,
     pub notification_settings: Option<String>,
 }
 
@@ -231,18 +234,17 @@ pub fn clear_history_request(
 }
 
 fn history_cleared_ms(conversation: &Value) -> Option<i64> {
-    millis_property(conversation, CLEAR_HISTORY_PROPERTY)
+    millis_of(&conversation["properties"][CLEAR_HISTORY_PROPERTY])
 }
 
 fn hidden_at_ms(conversation: &Value) -> Option<i64> {
     [HIDDEN_TIME_PROPERTY, HISTORY_HIDDEN_TIME_PROPERTY]
         .into_iter()
-        .filter_map(|name| millis_property(conversation, name))
+        .filter_map(|name| millis_of(&conversation["properties"][name]))
         .max()
 }
 
-fn millis_property(conversation: &Value, name: &str) -> Option<i64> {
-    let value = &conversation["properties"][name];
+fn millis_of(value: &Value) -> Option<i64> {
     value
         .as_i64()
         .or_else(|| value.as_str()?.parse().ok())
@@ -304,6 +306,7 @@ fn states_in_page(body: &Value) -> Result<Vec<ConversationState>> {
                     .map(str::to_owned),
                 history_cleared_ms: history_cleared_ms(conversation),
                 hidden_at_ms: hidden_at_ms(conversation),
+                retained_from_ms: millis_of(&conversation["threadProperties"][RETENTION_PROPERTY]),
             })
         })
         .collect())
@@ -482,6 +485,20 @@ mod tests {
                 Some(true)
             ]
         );
+    }
+
+    #[test]
+    fn the_retention_time_is_a_number_or_text_and_zero_is_none() {
+        let retained = |value: Value| {
+            let page = json!({"conversations": [
+                {"id": "19:a", "threadProperties": {"retentionHorizonV2": value}},
+            ]});
+            states_in_page(&page).unwrap()[0].retained_from_ms
+        };
+        assert_eq!(retained(json!(1790000000000_i64)), Some(1790000000000));
+        assert_eq!(retained(json!("1790000000000")), Some(1790000000000));
+        assert_eq!(retained(json!(0)), None);
+        assert_eq!(retained(Value::Null), None);
     }
 
     #[tokio::test]

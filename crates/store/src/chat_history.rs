@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::error::Result;
+use crate::retention::retention_until;
 use crate::store::Store;
 use crate::sync_state::{read_sync_state, write_sync_state};
 use crate::time::from_millis;
@@ -66,9 +67,11 @@ impl Store {
         Ok(self.newest_listed_at(chat_id)?.max(stored))
     }
 
-    /// The time in milliseconds up to which the chat's history was removed.
+    /// The time in milliseconds up to which the chat's history was removed, by the user or by the
+    /// retention policy.
     pub fn history_cleared_until(&self, chat_id: &str) -> Result<Option<i64>> {
-        cleared_until(&*self.read()?, chat_id)
+        let connection = self.read()?;
+        Ok(cleared_until(&connection, chat_id)?.max(retention_until(&connection, chat_id)?))
     }
 
     /// Deletes every message of a chat the user left. A chat they are added to again loads anew.
@@ -103,22 +106,34 @@ pub(crate) fn cleared_until(connection: &Connection, conversation_id: &str) -> R
 }
 
 fn delete_messages(transaction: &Transaction<'_>, chat_id: &str, until: i64) -> Result<bool> {
+    let old = "conversation_id = ?1 AND created_at <= ?2";
+    delete_messages_where(transaction, old, chat_id, until)
+}
+
+/// `condition` picks rows of `messages`, with the conversation as `?1` and the time as `?2`.
+pub(crate) fn delete_messages_where(
+    transaction: &Transaction<'_>,
+    condition: &str,
+    conversation_id: &str,
+    until: i64,
+) -> Result<bool> {
+    let picked = format!("SELECT message_id FROM messages WHERE {condition}");
     for sql in [
-        "DELETE FROM message_search WHERE rowid IN (
-            SELECT k.id FROM search_keys k JOIN messages m
-                ON m.conversation_id = k.conversation_id AND m.message_id = k.message_id
-            WHERE k.conversation_id = ?1 AND m.created_at <= ?2)",
-        "DELETE FROM search_keys WHERE conversation_id = ?1 AND message_id IN (
-            SELECT message_id FROM messages WHERE conversation_id = ?1 AND created_at <= ?2)",
-        "DELETE FROM shared_replies WHERE conversation_id = ?1 AND message_id IN (
-            SELECT message_id FROM messages WHERE conversation_id = ?1 AND created_at <= ?2)",
+        format!(
+            "DELETE FROM message_search WHERE rowid IN (
+                SELECT id FROM search_keys WHERE conversation_id = ?1 AND message_id IN ({picked}))"
+        ),
+        format!("DELETE FROM search_keys WHERE conversation_id = ?1 AND message_id IN ({picked})"),
+        format!(
+            "DELETE FROM shared_replies WHERE conversation_id = ?1 AND message_id IN ({picked})"
+        ),
     ] {
-        transaction.execute(sql, params![chat_id, until])?;
+        transaction.execute(&sql, params![conversation_id, until])?;
     }
     // Last: the ones above find their rows through it.
     let deleted = transaction.execute(
-        "DELETE FROM messages WHERE conversation_id = ?1 AND created_at <= ?2",
-        params![chat_id, until],
+        &format!("DELETE FROM messages WHERE {condition}"),
+        params![conversation_id, until],
     )?;
     Ok(deleted > 0)
 }

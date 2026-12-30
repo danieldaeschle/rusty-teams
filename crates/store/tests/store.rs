@@ -3690,6 +3690,90 @@ fn a_read_only_store_reads_and_changes_nothing() {
 }
 
 #[test]
+fn the_retention_policy_takes_old_messages_and_keeps_the_chat() {
+    let store = Store::open_in_memory().unwrap();
+    let rows = |id: &str| -> Vec<(String, bool, String)> {
+        let messages = store.messages(id, None, 10).unwrap();
+        let of = |record: MessageRecord| (record.message_id, record.deleted, record.body_html);
+        messages.into_iter().map(of).collect()
+    };
+    let found = || store.search_messages("message", None, 10).unwrap().len();
+    let mut listed = chat("a", "A", Some(at(2)));
+    listed.last_message_preview = Some("message m2".to_owned());
+    listed.preview_at = Some(at(2));
+    store.upsert_chats(std::slice::from_ref(&listed)).unwrap();
+    let old = [message("a", "m1", 1), message("a", "m2", 2)];
+    store.upsert_messages(&old).unwrap();
+    let team = TeamRecord {
+        id: "t1".to_owned(),
+        name: "A".to_owned(),
+    };
+    store.upsert_teams(&[team]).unwrap();
+    let channel = ChannelRecord {
+        id: "channel".to_owned(),
+        team_id: "t1".to_owned(),
+        name: "General".to_owned(),
+        membership_type: None,
+        last_message_at: None,
+        unread: false,
+    };
+    store.upsert_channels(&[channel]).unwrap();
+    let reply = |id: &str, root: &str, minute| MessageRecord {
+        reply_to_id: Some(root.to_owned()),
+        ..message("channel", id, minute)
+    };
+    let posts = [
+        message("channel", "quiet", 1),
+        reply("quiet-1", "quiet", 2),
+        message("channel", "busy", 1),
+        reply("busy-1", "busy", 2),
+        reply("busy-2", "busy", 4),
+    ];
+    store.upsert_messages(&posts).unwrap();
+
+    let until = at(3).timestamp_millis();
+    let policy = [("a".to_owned(), until), ("channel".to_owned(), until)];
+    let mut changed = Vec::new();
+    store
+        .apply_retention(&policy, |id| changed.push(id.to_owned()))
+        .unwrap();
+    assert_eq!(changed, ["a", "channel"]);
+    let left = [
+        ("busy".to_owned(), true, String::new()),
+        ("busy-2".to_owned(), false, posts[4].body_html.clone()),
+    ];
+    let holds = || {
+        assert!(rows("a").is_empty());
+        assert_eq!(rows("channel"), left);
+        assert_eq!(found(), 1);
+        let chat = store.chat("a").unwrap().unwrap();
+        assert_eq!(chat.last_message_preview, None);
+        assert_eq!(chat.last_message_at, Some(at(2)));
+    };
+    holds();
+    // The service lists them again.
+    store.upsert_chats(&[listed]).unwrap();
+    store.upsert_messages(&old).unwrap();
+    store.upsert_messages(&posts).unwrap();
+    holds();
+    store
+        .apply_retention(&policy, |_| panic!("nothing changed"))
+        .unwrap();
+
+    // The first post is read together with its new reply.
+    let answered = [posts[0].clone(), reply("quiet-2", "quiet", 5)];
+    store.upsert_messages(&answered).unwrap();
+    assert_eq!(rows("channel")[0].0, "busy");
+    assert_eq!(
+        rows("channel")[1],
+        ("quiet".to_owned(), true, String::new())
+    );
+    assert_eq!(rows("channel").len(), 4);
+    store.upsert_messages(&[message("a", "m4", 4)]).unwrap();
+    assert_eq!(rows("a").len(), 1);
+}
+
+#[test]
 fn a_cleared_history_goes_from_the_messages_and_the_search_and_stays_away() {
     let store = Store::open_in_memory().unwrap();
     let ids = |chat_id| -> Vec<String> {

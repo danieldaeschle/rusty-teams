@@ -888,6 +888,7 @@ calls:
     history: Verlauf
     speed_dial: Kurzwahl
     speed_dial_empty: "Fügen Sie Personen zu Kurzwahl hinzu, um schnell darauf zugreifen zu können."
+    expired: "Frühere Anrufverlaufsdatensätze sind nicht verfügbar. Die ältere Anrufliste wird aufgrund der Aufbewahrungsrichtlinie Ihrer Organisation gelöscht."
     speed_dial_add: "Zu Kurzwahl hinzufügen"
     pick_one: Eine Person zum Anrufen wählen
     call_back: "Rückruf"
@@ -2227,6 +2228,7 @@ conversation:
     unpin_for_everyone: "Für alle loslösen"
     position: "%{position} von %{total}"
   deleted_tombstone: Diese Nachricht wurde gelöscht.
+  deleted_by_retention: "Dieser Beitrag wurde aufgrund einer Aufbewahrungsrichtlinie gelöscht."
   undo_delete: Rückgängig
   older_failed: Ältere Nachrichten konnten nicht geladen werden
   copilot:

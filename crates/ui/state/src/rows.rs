@@ -227,6 +227,8 @@ pub struct MessageRow {
     pub jumbo: Option<Vec<JumboEmoji>>,
     pub edited: bool,
     pub deleted: bool,
+    /// Deleted by the retention policy of the organization.
+    pub expired: bool,
     pub reactions: Vec<ReactionChip>,
     pub images: Vec<ImageRef>,
     pub local_images: Vec<LocalImage>,
@@ -902,6 +904,7 @@ pub struct RowContext {
     pub translation: TranslationContext,
     pub skin_tone: u8,
     pub meeting: MeetingInfo,
+    pub retention_until: Option<i64>,
 }
 
 fn visible_reactions(record: &MessageRecord, context: &RowContext) -> Vec<ReactionInfo> {
@@ -1036,6 +1039,7 @@ fn event_row(
         jumbo: None,
         edited: false,
         deleted: false,
+        expired: false,
         reactions: Vec::new(),
         images: Vec::new(),
         local_images: Vec::new(),
@@ -1218,6 +1222,10 @@ fn message_row_with(
             .flatten(),
         edited: record.edited_at.is_some() && !record.deleted,
         deleted: record.deleted,
+        expired: record.deleted
+            && context
+                .retention_until
+                .is_some_and(|until| record.created_at.timestamp_millis() <= until),
         reactions: reaction_chips(&visible_reactions(record, context), context),
         images,
         local_images: Vec::new(),
@@ -2252,6 +2260,7 @@ mod tests {
             translation: TranslationContext::default(),
             skin_tone: 0,
             meeting: MeetingInfo::default(),
+            retention_until: None,
         }
     }
 
@@ -3000,6 +3009,22 @@ mod tests {
             keys(&thread_rows(&records, "a", &context())),
             ["a", "x1", "x2"]
         );
+    }
+
+    #[test]
+    fn only_a_deleted_post_from_before_the_policy_says_so() {
+        let deleted = |id: &str, hour| MessageRecord {
+            deleted: true,
+            ..record(id, None, 8, hour)
+        };
+        let policy = RowContext {
+            retention_until: Some(record("p", None, 8, 7).created_at.timestamp_millis()),
+            ..context()
+        };
+        assert!(message_row(&deleted("old", 6), &policy).expired);
+        assert!(!message_row(&deleted("new", 8), &policy).expired);
+        assert!(!message_row(&record("kept", None, 8, 6), &policy).expired);
+        assert!(!message_row(&deleted("old", 6), &context()).expired);
     }
 
     #[test]

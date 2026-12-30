@@ -888,6 +888,7 @@ calls:
     history: Historia
     speed_dial: Szybkie wybieranie
     speed_dial_empty: "Dodaj osoby do szybkiego wybierania, aby uzyskać szybki dostęp."
+    expired: "Wcześniejsze rekordy historii połączeń są niedostępne. Starsza historia połączeń została usunięta ze względu na zasady przechowywania Twojej organizacji."
     speed_dial_add: "Dodaj do funkcji szybkiego wybierania numerów"
     pick_one: Wybierz jedną osobę, do której chcesz zadzwonić
     call_back: "Oddzwoń"
@@ -2227,6 +2228,7 @@ conversation:
     unpin_for_everyone: Odepnij dla wszystkich
     position: "%{position} z %{total}"
   deleted_tombstone: Ta wiadomość została usunięta.
+  deleted_by_retention: "Ten wpis został usunięty z powodu zasad przechowywania."
   undo_delete: Cofnij
   older_failed: Nie udało się wczytać starszych wiadomości
   copilot:

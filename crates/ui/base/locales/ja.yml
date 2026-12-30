@@ -787,6 +787,7 @@ calls:
     history: 履歴
     speed_dial: 短縮ダイヤル
     speed_dial_empty: "クイック アクセスのために短縮ダイヤルにユーザーを追加します。"
+    expired: "過去の通話履歴レコードは使用できません。組織のアイテム保持ポリシーにより、古い通話履歴が削除されました。"
     speed_dial_add: 短縮ダイヤルに追加
     pick_one: 通話する相手を 1 人選んでください
     call_back: "コール バック"
@@ -1951,6 +1952,7 @@ conversation:
     unpin_for_everyone: "すべてのユーザーのピン留めを外す"
     position: "%{position}/%{total}"
   deleted_tombstone: このメッセージは削除されました。
+  deleted_by_retention: "保持ポリシーにより、この投稿は削除されました。"
   undo_delete: 元に戻す
   older_failed: 以前のメッセージを読み込めませんでした
   copilot:

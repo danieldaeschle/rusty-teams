@@ -888,6 +888,7 @@ calls:
     history: Histórico
     speed_dial: Discagem rápida
     speed_dial_empty: Adicione pessoas à discagem rápida para acesso rápido.
+    expired: "Registros de histórico de chamadas anteriores indisponíveis. O histórico de chamadas mais antigo foi excluído devido à política de retenção da sua organização."
     speed_dial_add: Adicionar à discagem rápida
     pick_one: Escolha uma pessoa para ligar
     call_back: "Retornar chamada"
@@ -2227,6 +2228,7 @@ conversation:
     unpin_for_everyone: "Desafixar para todos"
     position: "%{position} de %{total}"
   deleted_tombstone: "Esta mensagem foi excluída."
+  deleted_by_retention: "Esta postagem foi excluída devido a uma política de retenção."
   undo_delete: "Desfazer"
   older_failed: "Não foi possível carregar mensagens mais antigas"
   copilot:

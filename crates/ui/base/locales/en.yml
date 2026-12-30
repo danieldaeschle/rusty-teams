@@ -888,6 +888,7 @@ calls:
     history: History
     speed_dial: Speed dial
     speed_dial_empty: Add people to speed dial for quick access.
+    expired: "Past call history records unavailable. Older call history is deleted due to your org's retention policy."
     speed_dial_add: Add to speed dial
     pick_one: Pick one person to call
     call_back: "Call back"
@@ -2227,6 +2228,7 @@ conversation:
     unpin_for_everyone: Unpin for everyone
     position: "%{position} of %{total}"
   deleted_tombstone: This message has been deleted.
+  deleted_by_retention: "This post has been deleted because of a retention policy."
   undo_delete: Undo
   older_failed: Could not load older messages
   copilot:

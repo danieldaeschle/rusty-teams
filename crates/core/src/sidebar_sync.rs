@@ -315,6 +315,11 @@ impl<R: Remote> SyncEngine<R> {
             .filter_map(|state| Some((state.id.clone(), state.history_cleared_ms?)))
             .collect();
         self.clear_histories(&cleared)?;
+        let retained_from: Vec<(String, i64)> = states
+            .iter()
+            .filter_map(|state| Some((state.id.clone(), state.retained_from_ms?)))
+            .collect();
+        self.apply_retention(&retained_from)?;
         let reported: Vec<&str> = states
             .iter()
             .filter(|state| state.hidden == Some(true))

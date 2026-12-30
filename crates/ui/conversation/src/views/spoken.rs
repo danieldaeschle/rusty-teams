@@ -8,7 +8,7 @@ use teams_core::{BotNotes, FileCard, FileKind, ImageRef};
 
 use super::attachments::file_subtitle;
 use super::call_notice::expiry_words;
-use super::message_row::policy_texts;
+use super::message_row::{deleted_text, policy_texts};
 use super::translation_line::translation_words;
 use crate::card_state::{CardScope, CardState};
 use crate::data::Directory;
@@ -19,7 +19,6 @@ use crate::rows::{
     CallCard, Delivery, MessageRow, ReactionChip, RecapCard, Receipt, RepliedIn, ScheduledState,
     ThreadSummary, reaction_text,
 };
-use crate::sidebar_model::deleted_preview;
 
 /// What is said about a message that its row does not hold.
 #[derive(Default)]
@@ -41,7 +40,7 @@ pub(super) fn message_label(
     let new_post = when(marks.new_post, "message_row.new");
     let start = joined([separators(row), new_post, author.to_owned(), time]);
     if row.deleted {
-        return joined([start, deleted_preview()]);
+        return joined([start, deleted_text(row)]);
     }
     joined([
         start,
@@ -588,7 +587,12 @@ mod tests {
         row.deleted = true;
         row.subject = Some("Secret".to_owned());
         row.reactions = vec![hearts()];
-        assert_eq!(content_of(&row), deleted_preview());
+        assert_eq!(content_of(&row), "Message deleted");
+        row.expired = true;
+        assert_eq!(
+            content_of(&row),
+            "This post has been deleted because of a retention policy."
+        );
     }
 
     #[test]

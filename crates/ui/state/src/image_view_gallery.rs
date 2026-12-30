@@ -171,6 +171,7 @@ mod tests {
             translation: TranslationContext::default(),
             skin_tone: 0,
             meeting: MeetingInfo::default(),
+            retention_until: None,
         }
     }
 
