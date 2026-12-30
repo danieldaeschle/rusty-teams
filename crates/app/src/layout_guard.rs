@@ -1187,6 +1187,8 @@ pub(crate) mod frames {
         let (window, state) = mount(cx);
         cx.run_until_parked();
         let mut visual = VisualTestContext::from_window(window, cx);
+        // The start screen fades by the real clock and keeps the keys until then.
+        collect(&mut visual, None);
         let mara = "demo-chat-mara";
         state.update(&mut visual, |state, cx| {
             state.select(Selection::Chat(mara.to_owned()), cx)
@@ -1258,7 +1260,7 @@ pub(crate) mod frames {
         state.update(&mut visual, |state, cx| {
             state.set_chat_section(ChatSection::CombinedView, combined, cx)
         });
-        visual.run_until_parked();
+        collect(&mut visual, None);
         visual.simulate_keystrokes(if combined { "ctrl-2" } else { "ctrl-3" });
         visual.run_until_parked();
         visual.simulate_keystrokes("ctrl-l");
