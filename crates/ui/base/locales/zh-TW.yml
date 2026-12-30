@@ -1506,6 +1506,7 @@ calls:
     hide_me: "隱藏自己"
     label_changed: "會議已變更為 %{label}"
     hide_no_video: "隱藏未開啟視訊的人員"
+    gallery_on_top: "顯示圖庫置頂"
     hide_timer: "隱藏會議計時器"
     layout: "版面配置"
     only_while_sharing: "僅在有人分享時顯示"

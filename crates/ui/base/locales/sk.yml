@@ -1506,6 +1506,7 @@ calls:
     hide_me: "Skryť ma"
     label_changed: "Schôdza sa zmenila na %{label}"
     hide_no_video: "Skryť ľudí bez videa"
+    gallery_on_top: "Zobraziť galériu v hornej časti"
     hide_timer: "Skryť časovač schôdze"
     layout: "Rozloženie"
     only_while_sharing: "Iba počas zdieľania obsahu"

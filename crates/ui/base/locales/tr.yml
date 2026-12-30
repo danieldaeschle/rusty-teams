@@ -1506,6 +1506,7 @@ calls:
     hide_me: Beni gizle
     label_changed: "Toplantı %{label} olarak değiştirildi"
     hide_no_video: Görüntüsü olmayan kişileri gizle
+    gallery_on_top: "Galeriyi üstte göster"
     hide_timer: "Toplantı zamanlayıcıyı gizle"
     layout: Düzen
     only_while_sharing: Yalnızca biri paylaşırken

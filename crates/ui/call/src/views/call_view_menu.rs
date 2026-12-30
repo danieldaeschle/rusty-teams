@@ -112,6 +112,13 @@ pub(super) fn view_items(
     popup
         .separator()
         .item(switch_item(
+            "call-view-gallery-on-top",
+            tr("calls.view.gallery_on_top"),
+            app,
+            |state| call_view(state).is_some_and(|view| view.gallery_on_top),
+            |state, cx| state.toggle_call_gallery_on_top(cx),
+        ))
+        .item(switch_item(
             "call-view-hide-no-video",
             tr("calls.view.hide_no_video"),
             app,

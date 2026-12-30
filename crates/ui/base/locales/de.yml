@@ -1506,6 +1506,7 @@ calls:
     hide_me: "Mich ausblenden"
     label_changed: "Besprechung geändert in %{label}"
     hide_no_video: "Personen ohne Video ausblenden"
+    gallery_on_top: "Galerie oben anzeigen"
     hide_timer: "Besprechungstimer ausblenden"
     layout: "Layout"
     only_while_sharing: "Nur während einer Freigabe"

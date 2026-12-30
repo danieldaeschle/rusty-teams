@@ -1506,6 +1506,7 @@ calls:
     hide_me: "إخفائي"
     label_changed: "تم تغيير الاجتماع إلى %{label}"
     hide_no_video: "إخفاء الأشخاص بدون فيديو"
+    gallery_on_top: "إظهار المعرض في الأعلى"
     hide_timer: "إخفاء مؤقت الاجتماع"
     layout: "تخطيط"
     only_while_sharing: "فقط أثناء مشاركة أحد الأشخاص"

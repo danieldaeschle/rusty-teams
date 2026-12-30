@@ -1506,6 +1506,7 @@ calls:
     hide_me: "Me masquer"
     label_changed: "Réunion modifiée en %{label}"
     hide_no_video: "Masquer les personnes sans vidéo"
+    gallery_on_top: "Afficher la galerie en haut de page"
     hide_timer: "Masquer le minuteur de réunion"
     layout: "Disposition"
     only_while_sharing: "Uniquement pendant un partage"

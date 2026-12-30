@@ -1506,6 +1506,7 @@ calls:
     hide_me: "Приховати мене"
     label_changed: "Нараду змінено на %{label}"
     hide_no_video: "Приховати людей без відео"
+    gallery_on_top: "Показати галерею вгорі"
     hide_timer: "Приховати таймер наради"
     layout: "Макет"
     only_while_sharing: "Лише під час демонстрації"

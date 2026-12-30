@@ -5,7 +5,7 @@ use calling::{TileDetail, VideoWant};
 use crate::model::{ActiveCall, CallModel, Focus, Tile};
 use crate::stage_layout::{
     Filmstrip, GalleryGrid, contain_size, filmstrip, focus_stage_size, gallery_cells, gallery_grid,
-    gallery_page_range, gallery_pages,
+    gallery_page_range, gallery_pages, side_gallery,
 };
 use crate::view_settings::CallLayout;
 
@@ -174,13 +174,36 @@ fn promote_recent_speaker(model: &CallModel, others: &mut [&Tile], shown: usize)
     }
 }
 
+/// Narrower stages keep the people on top, so the shared content stays readable.
+const SIDE_GALLERY_MIN_STAGE: f32 = 720.;
+const SIDE_GALLERY_SHARE: f32 = 0.3;
+const SIDE_GALLERY_WIDTH: (f32, f32) = (200., 480.);
+
 pub struct StripSplit<'a> {
     pub others: Vec<&'a Tile>,
     pub plan: Filmstrip,
+    /// How many columns the people have right of the shared content, `None` while they are in one
+    /// row above it.
+    pub side_columns: Option<usize>,
 }
 
 pub fn strip_split(model: &CallModel, stage: (f32, f32)) -> StripSplit<'_> {
     let others = model.strip_tiles();
+    if !model.view.gallery_on_top && stage.0 >= SIDE_GALLERY_MIN_STAGE {
+        let (plan, columns) = side_gallery(
+            others.len(),
+            model.own_cells(),
+            (stage.0 * SIDE_GALLERY_SHARE).clamp(SIDE_GALLERY_WIDTH.0, SIDE_GALLERY_WIDTH.1),
+            stage.1 - 2. * GRID_PADDING,
+            STRIP_GAP,
+            FILMSTRIP_TILE_MAX,
+        );
+        return StripSplit {
+            others,
+            plan,
+            side_columns: Some(columns),
+        };
+    }
     let plan = filmstrip(
         others.len(),
         model.own_cells(),
@@ -188,7 +211,11 @@ pub fn strip_split(model: &CallModel, stage: (f32, f32)) -> StripSplit<'_> {
         STRIP_GAP,
         FILMSTRIP_TILE_MAX,
     );
-    StripSplit { others, plan }
+    StripSplit {
+        others,
+        plan,
+        side_columns: None,
+    }
 }
 
 /// The stage while the people fill it and the shared content is small above them.
@@ -840,6 +867,7 @@ mod tests {
     #[test]
     fn the_share_strip_on_top_wants_video_for_every_shown_tile_and_none_behind_the_plus_tile() {
         let mut model = crowd(9);
+        model.view.gallery_on_top = true;
         model.apply(CallUpdate::ScreenShare(Some("8:orgid:p1".into())));
         let fitting = filmstrip(
             9,
@@ -855,5 +883,40 @@ mod tests {
             video_wants(&model, (1400., 800.), Some(1.), &[]).len(),
             fitting
         );
+    }
+
+    #[test]
+    fn a_wide_stage_shows_everybody_right_of_the_shared_content() {
+        let mut model = crowd(8);
+        model.apply(CallUpdate::ScreenShare(Some("8:orgid:p1".into())));
+        let wide = strip_split(&model, (1885., 940.));
+        assert_eq!(wide.side_columns, Some(2));
+        assert_eq!(wide.plan.overflow.hidden, 0);
+        assert_eq!(video_wants(&model, (1885., 940.), Some(1.), &[]).len(), 8);
+        assert_eq!(strip_split(&model, (700., 940.)).side_columns, None);
+
+        let mut large = crowd(15);
+        large.apply(CallUpdate::ScreenShare(Some("8:orgid:p1".into())));
+        assert!(video_wants(&large, (1885., 940.), Some(1.), &[]).len() <= GALLERY_MAX);
+
+        model.view.gallery_on_top = true;
+        let on_top = strip_split(&model, (1885., 940.));
+        assert_eq!(on_top.side_columns, None);
+        assert!(on_top.plan.overflow.hidden > 0);
+    }
+
+    #[test]
+    fn people_that_do_not_fit_beside_the_content_are_behind_a_plus_tile() {
+        let mut model = crowd(30);
+        model.apply(CallUpdate::ScreenShare(Some("8:orgid:p1".into())));
+        let stage = (1200., 640.);
+        let split = strip_split(&model, stage);
+        let columns = split.side_columns.unwrap();
+        let cells = split.plan.overflow.shown + 2;
+        let rows = cells.div_ceil(columns) as f32;
+        assert_eq!(split.plan.overflow.shown + split.plan.overflow.hidden, 30);
+        assert!(split.plan.tile_width >= 160.);
+        let height = rows * (split.plan.tile_height + STRIP_GAP) - STRIP_GAP;
+        assert!(height <= stage.1 - 2. * GRID_PADDING, "{height}");
     }
 }

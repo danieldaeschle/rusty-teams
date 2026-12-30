@@ -7,6 +7,7 @@ const CHAT_BUBBLES_META_KEY: &str = "call_chat_bubbles";
 const HIDE_TIMER_META_KEY: &str = "call_hide_timer";
 const CAPTION_SIZE_META_KEY: &str = "call_caption_size";
 const CAPTION_POSITION_META_KEY: &str = "call_caption_position";
+const GALLERY_ON_TOP_META_KEY: &str = "call_gallery_on_top";
 const SIDE_PANEL_WIDTH_META_KEY: &str = "call_side_panel_width";
 const SHARE_AS_LIST_META_KEY: &str = "call_share_as_list";
 const SHARE_PREVIEW_SMALL_META_KEY: &str = "call_share_preview_small";
@@ -50,6 +51,8 @@ pub struct ViewSettings {
     pub layout: CallLayout,
     pub layout_before_content: CallLayout,
     pub hide_no_video: bool,
+    /// The people are above the shared content instead of right of it.
+    pub gallery_on_top: bool,
     pub chat_bubbles: bool,
     pub hide_me: bool,
     pub hide_timer: bool,
@@ -68,6 +71,7 @@ impl Default for ViewSettings {
             layout: CallLayout::Gallery,
             layout_before_content: CallLayout::Gallery,
             hide_no_video: false,
+            gallery_on_top: false,
             chat_bubbles: true,
             hide_me: false,
             hide_timer: false,
@@ -95,6 +99,7 @@ impl ViewSettings {
         ViewSettings {
             layout,
             hide_no_video: flag(HIDE_NO_VIDEO_META_KEY, false),
+            gallery_on_top: flag(GALLERY_ON_TOP_META_KEY, false),
             chat_bubbles: flag(CHAT_BUBBLES_META_KEY, true),
             hide_timer: flag(HIDE_TIMER_META_KEY, false),
             caption_size: store
@@ -143,6 +148,7 @@ impl ViewSettings {
             &self.side_panel_width.to_string(),
         );
         for (key, on) in [
+            (GALLERY_ON_TOP_META_KEY, self.gallery_on_top),
             (SHARE_AS_LIST_META_KEY, self.share_as_list),
             (SHARE_PREVIEW_SMALL_META_KEY, self.share_preview_small),
         ] {
@@ -169,6 +175,7 @@ mod tests {
         assert_eq!(settings.layout, CallLayout::Gallery);
         assert!(settings.chat_bubbles);
         assert!(!settings.hide_no_video);
+        assert!(!settings.gallery_on_top);
         assert!(!settings.hide_me);
         assert!(!settings.hide_timer);
         assert_eq!(settings.caption_size, CaptionSize::Medium);
@@ -182,6 +189,7 @@ mod tests {
         let mut settings = ViewSettings::load(&store);
         settings.choose(CallLayout::Speaker);
         settings.hide_no_video = true;
+        settings.gallery_on_top = true;
         settings.chat_bubbles = false;
         settings.hide_me = true;
         settings.hide_timer = true;
@@ -194,6 +202,7 @@ mod tests {
         let loaded = ViewSettings::load(&store);
         assert_eq!(loaded.layout, CallLayout::Speaker);
         assert!(loaded.hide_no_video);
+        assert!(loaded.gallery_on_top);
         assert!(!loaded.chat_bubbles);
         assert!(!loaded.hide_me);
         assert!(loaded.hide_timer);

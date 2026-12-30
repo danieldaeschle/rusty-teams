@@ -1506,6 +1506,7 @@ calls:
     hide_me: "Hide me"
     label_changed: "Meeting changed to %{label}"
     hide_no_video: "Hide people without video"
+    gallery_on_top: "Show gallery at top"
     hide_timer: "Hide meeting timer"
     layout: "Layout"
     only_while_sharing: "Only while someone shares"

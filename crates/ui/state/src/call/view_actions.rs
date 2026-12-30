@@ -84,6 +84,10 @@ impl AppState {
         self.change_call_view(|view| view.hide_no_video = !view.hide_no_video, cx);
     }
 
+    pub fn toggle_call_gallery_on_top(&mut self, cx: &mut Context<Self>) {
+        self.change_call_view(|view| view.gallery_on_top = !view.gallery_on_top, cx);
+    }
+
     pub fn set_call_caption_size(&mut self, size: CaptionSize, cx: &mut Context<Self>) {
         self.change_call_view(|view| view.caption_size = size, cx);
     }

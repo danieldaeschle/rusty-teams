@@ -147,6 +147,32 @@ pub fn filmstrip(
     }
 }
 
+/// The people beside shared content, and how many columns they need. As in the gallery, a call
+/// receives the videos of [`GALLERY_MAX`] others at once.
+pub fn side_gallery(
+    others: usize,
+    own_cells: usize,
+    width: f32,
+    height: f32,
+    gap: f32,
+    max_tile_width: f32,
+) -> (Filmstrip, usize) {
+    let grid = |cells: usize| gallery_grid(cells, width, height, gap);
+    let capacity = (1..=(others.min(GALLERY_MAX) + own_cells).max(1))
+        .rev()
+        .find(|cells| grid(*cells).tile_width >= FILMSTRIP_MIN_WIDTH)
+        .unwrap_or(1);
+    let overflow = split_overflow(others, own_cells, capacity);
+    let grid = grid(overflow.shown + own_cells + usize::from(overflow.hidden > 0));
+    let tile_width = grid.tile_width.min(max_tile_width).floor();
+    let strip = Filmstrip {
+        tile_width,
+        tile_height: tile_width / TILE_ASPECT,
+        overflow,
+    };
+    (strip, grid.columns)
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct VisibleRotation {
     order: Vec<String>,

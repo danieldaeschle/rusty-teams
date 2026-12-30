@@ -1326,6 +1326,7 @@ calls:
     hide_me: "自分を非表示"
     label_changed: "会議が %{label} に変更されました"
     hide_no_video: "ビデオなしの参加者を非表示"
+    gallery_on_top: "ギャラリーを上部に表示"
     hide_timer: "ミーティング タイマーを非表示にします"
     layout: "レイアウト"
     only_while_sharing: "だれかが共有している間のみ"

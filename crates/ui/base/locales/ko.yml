@@ -1506,6 +1506,7 @@ calls:
     hide_me: "숨기기"
     label_changed: "모임이 %{label}(으)로 변경됨"
     hide_no_video: "비디오가 없는 참가자 숨기기"
+    gallery_on_top: "상단에 갤러리 표시"
     hide_timer: "모임 타이머 숨기기"
     layout: "레이아웃"
     only_while_sharing: "누군가 공유하는 동안만"

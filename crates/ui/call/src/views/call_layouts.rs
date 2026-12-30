@@ -371,7 +371,7 @@ fn own_slot(model: &CallModel, shown: &[&Tile]) -> usize {
     }
 }
 
-fn rows_of(cells: Vec<AnyElement>, columns: usize) -> Vec<Div> {
+fn rows_of(cells: Vec<AnyElement>, columns: usize, gap: f32) -> Vec<Div> {
     let mut rows = Vec::new();
     let mut remaining = cells.into_iter();
     loop {
@@ -379,7 +379,7 @@ fn rows_of(cells: Vec<AnyElement>, columns: usize) -> Vec<Div> {
         if row.is_empty() {
             return rows;
         }
-        rows.push(h_flex().gap(px(TILE_GAP)).justify_center().children(row));
+        rows.push(h_flex().gap(px(gap)).justify_center().children(row));
     }
 }
 
@@ -507,7 +507,7 @@ fn gallery_body(
         .items_center()
         .justify_center()
         .gap(px(TILE_GAP))
-        .children(rows_of(tiles, grid.columns))
+        .children(rows_of(tiles, grid.columns, TILE_GAP))
         .when(paged, |body| {
             body.child(gallery_pager(app, page.page, page.pages))
         })
@@ -586,9 +586,13 @@ fn people_strip(
     state: &AppState,
     model: &CallModel,
     now: Instant,
-    stage: (f32, f32),
+    split: StripSplit<'_>,
 ) -> Stateful<Div> {
-    let StripSplit { others, plan } = strip_split(model, stage);
+    let StripSplit {
+        others,
+        plan,
+        side_columns,
+    } = split;
     let size = TileSize::sixteen_by_nine(plan.tile_width);
     let shown = &others[..plan.overflow.shown];
     let mut cells: Vec<AnyElement> = shown
@@ -619,14 +623,18 @@ fn people_strip(
             &others[plan.overflow.shown..],
         ));
     }
-    h_flex()
+    let strip = match side_columns {
+        Some(columns) => v_flex()
+            .h_full()
+            .children(rows_of(cells, columns, STRIP_GAP)),
+        None => h_flex().w_full().children(cells),
+    };
+    strip
         .id("call-strip")
         .debug_selector(|| "shell/islands/main/call-stage/share-strip".into())
         .flex_none()
-        .w_full()
         .justify_center()
         .gap(px(STRIP_GAP))
-        .children(cells)
 }
 
 fn share_body(
@@ -638,16 +646,23 @@ fn share_body(
     layout: CallLayout,
     stage: (f32, f32),
 ) -> AnyElement {
-    v_flex()
-        .id("call-share-body")
+    let split = (layout != CallLayout::Content).then(|| strip_split(model, stage));
+    let beside = (split.as_ref()).is_some_and(|split| split.side_columns.is_some());
+    let strip = split.map(|split| people_strip(app, state, model, now, split));
+    let body = if beside {
+        h_flex()
+            .child(h_flex().flex_1().min_w_0().h_full().child(share))
+            .children(strip)
+    } else {
+        v_flex()
+            .children(strip)
+            .child(h_flex().flex_1().min_h_0().w_full().child(share))
+    };
+    body.id("call-share-body")
         .absolute()
         .inset_0()
         .p(px(GRID_PADDING))
         .gap(px(STRIP_GAP))
-        .when(layout != CallLayout::Content, |column| {
-            column.child(people_strip(app, state, model, now, stage))
-        })
-        .child(h_flex().flex_1().min_h_0().w_full().child(share))
         .into_any_element()
 }
 

@@ -1506,6 +1506,7 @@ calls:
     hide_me: Nascondimi
     label_changed: "Riunione modificata in %{label}"
     hide_no_video: Nascondi persone senza video
+    gallery_on_top: "Mostra raccolta in alto"
     hide_timer: Nascondi timer riunione
     layout: Layout
     only_while_sharing: Solo mentre qualcuno condivide

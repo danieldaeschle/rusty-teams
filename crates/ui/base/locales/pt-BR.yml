@@ -1506,6 +1506,7 @@ calls:
     hide_me: "Ocultar-me"
     label_changed: "Reunião alterada para %{label}"
     hide_no_video: "Ocultar pessoas sem vídeo"
+    gallery_on_top: "Mostrar galeria na parte superior"
     hide_timer: "Ocultar o temporizador da reunião"
     layout: "Layout"
     only_while_sharing: "Somente enquanto alguém compartilha"
