@@ -1877,7 +1877,7 @@ sidebar:
   view_all: "Усі"
   view_unread_only: "Лише непрочитані"
   see_read: "Показати прочитані"
-  delete_section: Видалити розділ
+  delete_section: Вилучити розділ
   delete_section_title: "Видалити розділ «%{name}»?"
   delete_section_detail: Чати з нього повернуться до розділу «Чати».
   new_channel: Новий канал
