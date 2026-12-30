@@ -712,13 +712,19 @@ impl Launcher for SystemLauncher {
                 #[cfg(target_os = "macos")]
                 start_chrome_first(&executable, request.headless);
                 // On WSL the profile is a Windows path.
-                if self.config.platform != Platform::Wsl
-                    && let Err(error) = crate::chromium_exceptions::allow_sign_in_frames(
-                        Path::new(&self.config.profile),
+                if self.config.platform != Platform::Wsl {
+                    let profile = Path::new(&self.config.profile);
+                    if let Err(error) = crate::chromium_exceptions::allow_sign_in_frames(
+                        profile,
                         &request.start_urls,
-                    )
-                {
-                    log::warn!("could not allow the sign-in cookies on the Teams page: {error}");
+                    ) {
+                        log::warn!(
+                            "could not allow the sign-in cookies on the Teams page: {error}"
+                        );
+                    }
+                    if let Err(error) = crate::saved_tabs::forget(profile) {
+                        log::warn!("could not forget the tabs of the last run: {error}");
+                    }
                 }
                 let agent = if custom_ua.is_some() || !request.headless {
                     String::new()

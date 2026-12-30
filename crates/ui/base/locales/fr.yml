@@ -672,6 +672,8 @@ tray:
   up_next: "À suivre"
   now: "Maintenant"
   back_to_meeting: Revenir à la réunion
+  return: "Retour"
+  return_to_call: "Revenir à l'appel avec %{actor}"
   open: Ouvrir
   quit: Quitter
   do_not_disturb: Ne pas déranger
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Nous avons détecté que vous avez parlé."
     keep_hand: "La garder en l’air"
     five_minutes_left: "Il reste 5 minutes à votre réunion."
+    spotlighted: "Vous êtes mis(e) en évidence. Votre vidéo est mise en surbrillance pour tous les participants à la réunion."
+    no_longer_spotlighted: "Vous n'êtes plus mis(e) en évidence"
     hand_position: "Main %{position}"
     reconnecting: Reconnexion…
     microphone: "Micro"
@@ -1333,6 +1337,7 @@ calls:
     admit_from_lobby: "Qui peut l’accepter à partir de la salle d’attente"
     bypass_lobby: "Qui peut contourner la salle d'attente"
     chat: "Conversation de la réunion"
+    co_organizers: "Co-organisateurs"
     choice:
       default: "Par défaut"
       everyone: "Tout le monde"
@@ -1365,6 +1370,8 @@ calls:
     saving: "Enregistrement..."
     title: "Options de la réunion"
   timer:
+    minutes: "Minutes"
+    seconds: "Secondes"
     menu_item: "Minuteur"
     start: "Démarrer"
     pause: "Pause"
@@ -1409,6 +1416,8 @@ calls:
     unpin: "Désépingler"
     whiteboard: "Tableau blanc"
   people:
+    camera_on: "Caméra activée"
+    muted: "Micro coupé"
     guest: "Invité"
     unverified: "Non vérifié"
     admit_all: "Tout admettre"
@@ -1880,6 +1889,7 @@ sidebar:
   mark_all_read_question: "Marquer tout ce qui est dans cette liste comme lu ?"
   mark_all_read_detail: "Cette opération ne peut pas être annulée."
   collapse_all: Réduire toutes les sections
+  expand_all: Développer toutes les sections
   hidden_teams: Équipes masquées
   shared_channel: "Canal partagé"
   shared_with_other_orgs: "Ce canal est partagé avec les membres d’autres organisations"
@@ -2297,6 +2307,7 @@ conversation:
     new_chat: "Déposez les fichiers pour les joindre à la nouvelle conversation"
     new_chat_detail: "%{files}. Les images sont insérées dans le message. Les fichiers pourront être ajoutés une fois la conversation créée."
   notice:
+    message_too_large: "Le message est trop volumineux pour être envoyé."
     add_person: "Ajoutez d'abord au moins une personne"
     create_failed: "Impossible de créer la conversation."
     delete_failed: "Échec de la suppression : %{error}"
@@ -2926,6 +2937,7 @@ state:
   restore_failed: "Échec de la restauration de message. Merci de réessayer"
   share_outlook: "Partager dans Outlook"
   channel:
+    max_pinned_messages: "Le nombre maximal de %{count} messages épinglés a été atteint. Désépinglez un message pour en épingler un nouveau."
     notifications: "Notifications du canal"
     pin: "Épingler"
     unpin: "Désépingler"
@@ -3352,6 +3364,28 @@ message_row:
     phishing: "Ce message peut être une tentative d’hameçonnage."
     phishing_help: "En savoir plus sur la protection contre l’hameçonnage"
     what_is_this: "De quoi s'agit-il ?"
+    what_can_i_do: "Que puis-je faire ?"
+    dialog_blocked: "Votre message a été bloqué en raison d’une stratégie de l’organisation"
+    dialog_flagged: "Votre message a été marqué d'un indicateur en raison d’une stratégie de l’organisation"
+    what_you_can_do: "Voici ce que vous pouvez faire"
+    may_override: "Ignorez la stratégie et envoyez le message, ou signalez-le à l’administrateur si vous pensez que son blocage est une erreur."
+    may_override_flagged: "Remplacez la stratégie et supprimez l'indicateur du message, ou signalez-le à l'administrateur si vous pensez que son marquage est une erreur."
+    may_override_report: "Ignorez la stratégie et envoyez le message. Si vous pensez que le message a été bloqué par erreur, vous pouvez également le signaler à votre administrateur."
+    may_override_report_flagged: "Remplacez la stratégie et supprimez l’indicateur du message. Si vous pensez que le message a été bloqué par erreur, vous pouvez également le signaler à votre administrateur."
+    may_report: "Si vous pensez que le message a été bloqué par erreur, signalez-le à l’administrateur. Ce signalement ne permet pas l’envoi du message."
+    may_report_flagged: "Si vous pensez que le message a été marqué d’un indicateur par erreur, signalez-le à l’administrateur. L’indicateur du message ne sera pas supprimé."
+    may_report_send: "Si vous pensez que le message a été bloqué par erreur, signalez-le à l’administrateur. Le message sera envoyé."
+    may_report_unflag: "Si vous pensez que le message a été marqué d'un indicateur par erreur, signalez-le à l'administrateur. L'indicateur du message sera supprimé."
+    override: "Remplacer et envoyer"
+    override_flagged: "Remplacer et supprimer l'indicateur"
+    override_report: "Ignorer et envoyer, puis signaler à mon administrateur"
+    override_report_flagged: "Ignorer et supprimer l’indicateur, puis signaler à l’administrateur"
+    report_wrong: "Signalez-le à mon administrateur. Ce message respecte la stratégie de l’organisation"
+    justification: "Tapez votre justification"
+    report_send: "Signaler et envoyer"
+    report_unflag: "Signaler et supprimer l'indicateur"
+    report: "Signaler"
+    confirm: "Confirmer"
   reminder_due: "Rappel : %{time}"
   feedback_title: "Envoyer des commentaires à %{app}"
   feedback_like: "J’aime"
@@ -3588,6 +3622,9 @@ shared_tab:
   sort_type: "Type"
   filter_folder: "Filtrer ce dossier"
   filter_loaded: "Filtrer les éléments partagés chargés"
+  search_shared: "Rechercher dans les éléments partagés"
+  load_older_messages: "Charger les messages plus anciens"
+  search_older_messages: "Rechercher dans les messages plus anciens"
   refresh: "Actualiser le dossier"
   sort_ascending: "Croissant"
   sort_descending: "Décroissant"
@@ -4023,3 +4060,13 @@ voice_note:
   retry: "Réessayer"
   failed: "Impossible de lire le message vocal"
   position: "Position dans le message vocal"
+workflows_dialog:
+  title: "Flux de travail"
+  select: "Sélectionnez le flux de travail que vous souhaitez configurer pour %{place}."
+  find: "Rechercher des flux de travail"
+  notify_chat: "Notifier une conversation"
+  notify_team: "Notifier une équipe"
+  digest: "Publier un condensé"
+  all: "Tous les modèles"
+  none: "Il semble qu’il n’y ait aucun flux de travail suggéré"
+  manage: "Gérer les flux de travail"

@@ -672,6 +672,8 @@ tray:
   up_next: "Up next"
   now: "Now"
   back_to_meeting: Back to meeting
+  return: "Return"
+  return_to_call: "Return to call with %{actor}"
   open: Open
   quit: Quit
   do_not_disturb: Do not disturb
@@ -996,6 +998,8 @@ calls:
     you_spoke: "We noticed you've spoken."
     keep_hand: "Keep it raised"
     five_minutes_left: "5 minutes left in your meeting."
+    spotlighted: "You're spotlighted. Your video is highlighted for everyone in the meeting."
+    no_longer_spotlighted: "You're no longer spotlighted"
     hand_position: "Hand %{position}"
     reconnecting: Reconnecting...
     microphone: Microphone
@@ -1333,6 +1337,7 @@ calls:
     admit_from_lobby: "Who can admit from the lobby"
     bypass_lobby: "Who can bypass the lobby"
     chat: "Meeting chat"
+    co_organizers: "Co-organizers"
     choice:
       default: "Default"
       everyone: "Everyone"
@@ -1365,6 +1370,8 @@ calls:
     saving: "Saving..."
     title: "Meeting options"
   timer:
+    minutes: "Minutes"
+    seconds: "Seconds"
     menu_item: "Timer"
     start: "Start"
     pause: "Pause"
@@ -1409,6 +1416,8 @@ calls:
     unpin: "Unpin"
     whiteboard: "Whiteboard"
   people:
+    camera_on: "Camera on"
+    muted: "Muted"
     guest: "Guest"
     unverified: "Unverified"
     admit_all: "Admit all"
@@ -1880,6 +1889,7 @@ sidebar:
   mark_all_read_question: "Mark everything in this list as read?"
   mark_all_read_detail: "This can't be undone."
   collapse_all: Collapse all sections
+  expand_all: Expand all sections
   hidden_teams: Hidden teams
   shared_channel: "Shared channel"
   shared_with_other_orgs: "This channel is shared with members in other orgs"
@@ -2297,6 +2307,7 @@ conversation:
     new_chat: "Drop to attach to the new chat"
     new_chat_detail: "%{files}. Images go into the message. Files can be added once the chat exists."
   notice:
+    message_too_large: "Message is too large to send."
     add_person: "Add at least one person first"
     create_failed: "Couldn't create the chat."
     delete_failed: "Delete failed: %{error}"
@@ -2961,6 +2972,7 @@ state:
     post_unpinned: "Post unpinned"
     post_pin_failed: "We couldn't pin the post."
     post_unpin_failed: "We couldn't unpin the post."
+    max_pinned_messages: "Max of %{count} pinned messages has been reached. Unpin a message to pin a new one."
     title_fallback: "Channel"
   team_admin:
     create_failed: "We couldn't create the channel."
@@ -3352,6 +3364,28 @@ message_row:
     phishing: "This message could be a phishing attempt."
     phishing_help: "Learn about phishing protection"
     what_is_this: "What's this?"
+    what_can_i_do: "What can I do?"
+    dialog_blocked: "Your message was blocked due to organization policy"
+    dialog_flagged: "Your message was flagged due to organization policy"
+    what_you_can_do: "Here's what you can do"
+    may_override: "Override the policy and send the message, or report it to your admin if you think the message was blocked in error."
+    may_override_flagged: "Override the policy and unflag the message, or report it to your admin if you think the message was flagged in error."
+    may_override_report: "Override the policy and send the message. If you think the message was blocked in error, you can also report it to your admin."
+    may_override_report_flagged: "Override the policy and unflag the message. If you think the message was flagged in error, you can also report it to your admin."
+    may_report: "If you think the message was blocked in error, report it to your admin. Reporting won't send the message."
+    may_report_flagged: "If you think the message was flagged in error, report it to your admin. Reporting won't unflag the message."
+    may_report_send: "If you think the message was blocked in error, report it to your admin. The message will be sent."
+    may_report_unflag: "If you think the message was flagged in error, report it to your admin. The message will be unflagged."
+    override: "Override and send"
+    override_flagged: "Override and unflag"
+    override_report: "Override and send and report it to my admin"
+    override_report_flagged: "Override and unflag and report it to my admin"
+    report_wrong: "Report it to my admin. This message doesn't violate organization policy"
+    justification: "Type your justification"
+    report_send: "Report and send"
+    report_unflag: "Report and unflag"
+    report: "Report"
+    confirm: "Confirm"
   reminder_due: "Reminder: %{time}"
   feedback_title: "Submit feedback to %{app}"
   feedback_like: "Like"
@@ -3588,6 +3622,9 @@ shared_tab:
   sort_type: "Type"
   filter_folder: "Filter this folder"
   filter_loaded: "Filter loaded shared items"
+  search_shared: "Search shared items"
+  load_older_messages: "Load older messages"
+  search_older_messages: "Search older messages"
   refresh: "Refresh folder"
   sort_ascending: "Ascending"
   sort_descending: "Descending"
@@ -4022,3 +4059,13 @@ voice_note:
   retry: "Try again"
   failed: "The voice message can't be played"
   position: "Position in the voice message"
+workflows_dialog:
+  title: "Workflows"
+  select: "Select the workflow you want to set up for %{place}."
+  find: "Find workflows"
+  notify_chat: "Notify a chat"
+  notify_team: "Notify a team"
+  digest: "Post a digest"
+  all: "All templates"
+  none: "It looks like there aren’t any suggested workflows"
+  manage: "Manage Workflows"

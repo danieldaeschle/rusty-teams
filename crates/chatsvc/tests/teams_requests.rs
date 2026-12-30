@@ -11,6 +11,7 @@ use chatsvc::cards::{CardActions, CardTransport};
 use chatsvc::followed_people::FollowedPeople;
 use chatsvc::messages::{ConversationRef, EditChanges, MessageTransport, Messages};
 use chatsvc::pins::CsaTransport;
+use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::presence::{
     ActivityReporting, ForcedAvailability, ForcedKind, PresenceService, StatusNote,
     WorkLocationKind,
@@ -197,6 +198,20 @@ async fn messages_are_written_as_teams_does() {
     // The first request reads what the message has, so the edit keeps it.
     let request = recorder.requests.lock().unwrap().pop().unwrap();
     check("edit a message", &request);
+    let violation = json!({
+        "state": 1, "verdictDetails": 4, "dlpAction": 3, "genericStreamItemId": "7",
+    });
+    let copy = json!({
+        "content": "<p>hi</p>", "properties": {"genericStreamMetadata": {"policyTip": {}}},
+    });
+    let case = PolicyCase::new(violation, &copy).unwrap();
+    let reason = Some("Test data".to_owned());
+    let recorder = quiet();
+    Messages::with_transport(&recorder, "emea")
+        .decide_policy(&chat, "42", &case, &PolicyDecision::Override { reason })
+        .await
+        .unwrap();
+    check("decide about a blocked message", &recorder.write());
     let request = sent!(quiet(), |messages| messages
         .soft_delete_message(&chat, "42"));
     check("delete a message", &request);

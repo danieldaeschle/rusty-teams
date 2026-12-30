@@ -4,6 +4,7 @@ use std::sync::atomic::AtomicBool;
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
 use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTags};
+use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::sound_settings::{SoundSettings, SoundSettingsClient};
 use chatsvc::substrate_search::{
     QueryRequest, QueryResults, SearchIdentity, SearchSession, SubstrateSearch, Suggestions,
@@ -22,7 +23,7 @@ use chatsvc::{
     PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
     SafeLinksClient, SafeLinksPolicy, SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote,
     ThreadActivity, ThreadMembers, TranslateRequest, Translation, TranslationTrigger, Translator,
-    WindowDirection, WorkLocationKind,
+    WindowDirection, WorkLocationKind, WorkflowPlace, WorkflowTemplates,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -63,6 +64,10 @@ pub struct DeltaPage {
 pub struct ChatsPage {
     pub items: Vec<Chat>,
     pub next_link: Option<String>,
+    /// What the first row is sorted by: nothing in the list changed later.
+    pub sorted_from: Option<DateTime<Utc>>,
+    /// Nothing on the pages after this one changed later. Only the chat service says so.
+    pub sorted_down_to: Option<DateTime<Utc>>,
 }
 
 #[allow(async_fn_in_trait)]
@@ -238,6 +243,18 @@ pub trait Remote {
         extras: &MessageExtras,
         subject: Option<&str>,
     ) -> Result<()>;
+    /// What the sender may do about a message that a rule stopped; `None` is nothing.
+    async fn policy_case(&self, _target: &MessageTarget) -> Result<Option<PolicyCase>> {
+        Err(Error::Unsupported("the rule of a message"))
+    }
+    async fn decide_policy(
+        &self,
+        _target: &MessageTarget,
+        _case: &PolicyCase,
+        _decision: &PolicyDecision,
+    ) -> Result<()> {
+        Err(Error::Unsupported("the rule of a message"))
+    }
     async fn soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
     async fn undo_soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
     /// Open an existing chat or a local draft without creating a server thread.
@@ -794,6 +811,10 @@ pub trait Remote {
 
     async fn user_apps(&self) -> Result<Vec<ChatApp>> {
         Err(Error::Unsupported("user apps"))
+    }
+
+    async fn workflow_templates(&self, _place: &WorkflowPlace) -> Result<WorkflowTemplates> {
+        Err(Error::Unsupported("workflow templates"))
     }
 
     async fn invoke_card(&self, _invoke: InvokeRequest) -> Result<InvokeResponse> {
@@ -1501,6 +1522,28 @@ impl Remote for Graph {
             }
             None => Ok(Graph::edit_message(self, target, html, mentions, extras, subject).await?),
         }
+    }
+
+    async fn policy_case(&self, target: &MessageTarget) -> Result<Option<PolicyCase>> {
+        let Some(conversation) = chatsvc_conversation(target) else {
+            return Ok(None);
+        };
+        Ok(Messages::new(self.session())
+            .policy_case(&conversation, target.message_id())
+            .await?)
+    }
+
+    async fn decide_policy(
+        &self,
+        target: &MessageTarget,
+        case: &PolicyCase,
+        decision: &PolicyDecision,
+    ) -> Result<()> {
+        let conversation =
+            chatsvc_conversation(target).ok_or(Error::Unsupported("the rule of a message here"))?;
+        Ok(Messages::new(self.session())
+            .decide_policy(&conversation, target.message_id(), case, decision)
+            .await?)
     }
 
     async fn soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()> {
@@ -2263,6 +2306,12 @@ impl Remote for Graph {
         Ok(CardActions::new(self.session()).user_apps().await?)
     }
 
+    async fn workflow_templates(&self, place: &WorkflowPlace) -> Result<WorkflowTemplates> {
+        Ok(chatsvc::Workflows::new(self.session())
+            .templates(place)
+            .await?)
+    }
+
     async fn invoke_card(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {
         Ok(CardActions::new(self.session()).invoke(invoke).await?)
     }
@@ -2689,6 +2738,8 @@ impl From<graph::Page<Chat>> for ChatsPage {
         ChatsPage {
             items: page.items,
             next_link: page.next_link,
+            sorted_from: None,
+            sorted_down_to: None,
         }
     }
 }

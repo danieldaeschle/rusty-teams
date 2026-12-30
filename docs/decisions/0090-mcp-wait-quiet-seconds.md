@@ -18,7 +18,7 @@ superseded-by:
 - Only `new_message`, `user_typing`, and `user_sent` defer for `quiet_seconds`. Control events (`proposal_resolved`, `proposal_held`, `reaction_resolved`, `message_change_resolved`, `reaction_changed`, `free_writing_changed`, `meeting_resolved`) and ready `unseen` outcomes return immediately without dropping held events.
 - `quiet_seconds` is capped at `50` seconds (`0` or omitted keeps immediate behavior). Callers should keep `quiet_seconds` less than `timeout_seconds`.
 - Quietness is tracked per conversation: for each conversation, the newest `received_at` resets that conversation's quiet timer, and the pending batch is returned as soon as **any** conversation in the batch has been quiet for `quiet_seconds`. This avoids starving a quiet 1:1 chat behind a busy group chat while preserving the single linear cursor.
-- Only events the agent may see count. Activity in a conversation that is not allowed never extends or shortens a wait.
+- Only events the agent may see and asked for ([ADR 0130](0130-mcp-event-types.md)) count. Activity in a conversation that is not allowed never extends or shortens a wait.
 - If `timeout_seconds` expires before any conversation is quiet, `wait_for_event` returns `{"events": [], "next": <unchanged cursor>}`. Follow-up calls reuse each event's original `received_at` rather than restarting the quiet wait from scratch.
 
 ## Consequences

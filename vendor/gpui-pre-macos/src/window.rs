@@ -1836,6 +1836,10 @@ impl PlatformWindow for MacWindow {
             .spawn(async move {
                 if !closed.load(Ordering::Acquire) {
                     unsafe {
+                        let miniaturized: BOOL = msg_send![window, isMiniaturized];
+                        if miniaturized == YES {
+                            let _: () = msg_send![window, deminiaturize: nil];
+                        }
                         let _: () = msg_send![window, makeKeyAndOrderFront: nil];
                     }
                 }

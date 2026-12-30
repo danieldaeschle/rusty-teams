@@ -1,6 +1,6 @@
 pub use app_base::ui_locale::{platform_keys, tr, tr_args, tr_shortcut, tr_with};
 
-/// Serialises tests that set the UI language and keeps that language on the test thread.
+/// Gives a test that reads or sets the UI language a language of its own.
 #[doc(hidden)]
 pub fn locale_test_lock() -> app_base::ui_locale::LocaleTestGuard {
     app_base::ui_locale::locale_test_lock()

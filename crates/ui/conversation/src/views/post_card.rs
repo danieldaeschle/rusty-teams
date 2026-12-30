@@ -363,8 +363,7 @@ fn message_block(
     .w(px(size))
     .flex_none()
     .child(avatar);
-    let policy =
-        (row.policy_mark).map(|mark| super::message_row::policy_line(&row.key, mark, row.own));
+    let policy = (row.policy_mark).map(|mark| super::message_row::policy_line(row, mark));
     let notes = (row.bot_notes.as_ref())
         .and_then(|notes| super::message_row::bot_notes_line(&row.key, notes));
     let layout = match role {

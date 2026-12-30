@@ -160,6 +160,7 @@ impl<T: MessageTransport> Messages<T> {
 
     /// The PUT replaces all properties: what the message has besides these is read first and sent
     /// again, or its files, cards, links and importance would be gone for everybody.
+    /// When it cannot be read nothing is written: an edit that loses a file is worse than none.
     pub async fn edit_message_with(
         &self,
         conversation: &ConversationRef,
@@ -168,8 +169,13 @@ impl<T: MessageTransport> Messages<T> {
         changes: &EditChanges<'_>,
     ) -> Result<()> {
         let url = self.message_url(conversation, message_id);
-        let current = self.current_properties(&url).await?;
-        let mut body = edit_body(message_id, html, kept_properties(&current, html));
+        let current = self.current(&url).await?;
+        let html = &with_forwards(html, &current);
+        let mut body = edit_body(
+            message_id,
+            html,
+            kept_properties(&current["properties"], html),
+        );
         let changed = [
             ("mentions", changes.mentions),
             ("subject", changes.subject),
@@ -191,12 +197,7 @@ impl<T: MessageTransport> Messages<T> {
             listed.extend_from_slice(changes.new_files);
             *files = json!(Value::Array(listed).to_string());
         }
-        let mut answer = self.put(&url, &body).await?;
-        if answer.status == 404 {
-            tokio::time::sleep(self.retry_delay).await;
-            answer = self.put(&url, &body).await?;
-        }
-        ensure_success(&answer)
+        self.put_again(&url, &body).await
     }
 
     /// `cards` is the JSON text of the cards array; Teams web reads each card's `content` as an object.
@@ -211,12 +212,7 @@ impl<T: MessageTransport> Messages<T> {
             self.message_url(conversation, message_id)
         );
         let body = json!({ "cards": cards });
-        let mut answer = self.put(&url, &body).await?;
-        if answer.status == 404 {
-            tokio::time::sleep(self.retry_delay).await;
-            answer = self.put(&url, &body).await?;
-        }
-        ensure_success(&answer)
+        self.put_again(&url, &body).await
     }
 
     pub async fn soft_delete_message(
@@ -391,15 +387,25 @@ impl<T: MessageTransport> Messages<T> {
         ensure_success(&answer)
     }
 
-    /// Without them nothing is written: an edit that loses a file is worse than none.
-    async fn current_properties(&self, url: &str) -> Result<Value> {
+    /// The message as the service has it now.
+    pub(crate) async fn current(&self, url: &str) -> Result<Value> {
         let mut answer = self.transport.send(Request::get(url)).await?;
         if answer.status == 404 {
             tokio::time::sleep(self.retry_delay).await;
             answer = self.transport.send(Request::get(url)).await?;
         }
         ensure_success(&answer)?;
-        Ok(answer.body["properties"].take())
+        Ok(answer.body)
+    }
+
+    /// A message written a moment ago can be unknown for a short time.
+    pub(crate) async fn put_again(&self, url: &str, body: &Value) -> Result<()> {
+        let mut answer = self.put(url, body).await?;
+        if answer.status == 404 {
+            tokio::time::sleep(self.retry_delay).await;
+            answer = self.put(url, body).await?;
+        }
+        ensure_success(&answer)
     }
 
     async fn put(&self, url: &str, body: &Value) -> Result<ApiResponse> {
@@ -422,7 +428,7 @@ pub struct EditChanges<'a> {
     pub new_files: &'a [Value],
 }
 
-fn edit_body(message_id: &str, html: &str, mut properties: Map<String, Value>) -> Value {
+pub(crate) fn edit_body(message_id: &str, html: &str, mut properties: Map<String, Value>) -> Value {
     let edited_at = Utc::now().timestamp_millis().to_string();
     properties.insert("edittime".to_owned(), json!(edited_at));
     json!({
@@ -436,7 +442,7 @@ fn edit_body(message_id: &str, html: &str, mut properties: Map<String, Value>) -
 
 /// What a client writes into a message. The service makes the others itself, such as the
 /// reactions and the language.
-const KEPT_ON_EDIT: [&str; 9] = [
+const KEPT_ON_EDIT: [&str; 11] = [
     "importance",
     "subject",
     "title",
@@ -446,12 +452,15 @@ const KEPT_ON_EDIT: [&str; 9] = [
     "formatVariant",
     "crossPostId",
     "isSharedInMain",
+    "additionalMessageContext",
+    "forwardTemplateId",
 ];
 /// Where a forwarded message comes from. Several have a number behind the name.
 const FORWARD_CONTEXT: &str = "originalMessageContext";
+const FORWARD_TYPE: &str = "schema.skype.com/Forward";
 const MENTION_TYPE: &str = "schema.skype.com/Mention";
 
-fn kept_properties(current: &Value, html: &str) -> Map<String, Value> {
+pub(crate) fn kept_properties(current: &Value, html: &str) -> Map<String, Value> {
     let kept = |name: &str| {
         KEPT_ON_EDIT.contains(&name)
             || name.starts_with(FORWARD_CONTEXT)
@@ -461,12 +470,92 @@ fn kept_properties(current: &Value, html: &str) -> Map<String, Value> {
     let current = current.as_object().into_iter().flatten();
     let mut properties: Map<String, Value> = current
         .filter(|(name, value)| kept(name) && !value.is_null())
-        .map(|(name, value)| (name.clone(), value.clone()))
+        .map(|(name, value)| match name.starts_with(FORWARD_CONTEXT) {
+            true => (name.clone(), forward_context(value)),
+            false => (name.clone(), value.clone()),
+        })
         .collect();
     if let Some(links) = properties.get_mut("links") {
         *links = links_in(links, html);
     }
     properties
+}
+
+/// The service refuses an edit that leaves out the forwarded message. The cache knows it only as
+/// an `<attachment>`, so it goes back as the service has it, below the comment as in Teams.
+fn with_forwards(html: &str, current: &Value) -> String {
+    let properties = current["properties"].as_object().into_iter().flatten();
+    let ids: Vec<String> = properties
+        .filter(|(name, _)| name.starts_with(FORWARD_CONTEXT))
+        .filter_map(|(_, context)| crate::id_text(&forward_context(context)["messageId"]))
+        .collect();
+    if ids.is_empty() || html.contains(FORWARD_TYPE) {
+        return html.to_owned();
+    }
+    let mut html = html.to_owned();
+    for id in ids {
+        html = html.replace(&format!("<attachment id=\"{id}\"></attachment>"), "");
+    }
+    for quote in forward_quotes(current["content"].as_str().unwrap_or_default()) {
+        html.push_str(quote);
+    }
+    html
+}
+
+/// What Teams web sends of it. The service adds the rest itself.
+fn forward_context(context: &Value) -> Value {
+    let parsed = context
+        .as_str()
+        .and_then(|text| serde_json::from_str(text).ok());
+    let mut context = parsed.unwrap_or_else(|| context.clone());
+    if let Some(fields) = context.as_object_mut() {
+        fields.retain(|name, value| {
+            let sent = [
+                "originalSender",
+                "originalSentTime",
+                "messageId",
+                "originalThreadId",
+                "parentMessageId",
+                "cards",
+            ];
+            sent.contains(&name.as_str()) && !value.is_null()
+        });
+    }
+    context
+}
+
+fn forward_quotes(content: &str) -> Vec<&str> {
+    const OPEN: &str = "<blockquote";
+    const CLOSE: &str = "</blockquote>";
+    let mut quotes = Vec::new();
+    let mut at = 0;
+    while let Some(start) = content[at..].find(OPEN).map(|found| at + found) {
+        let mut end = start + OPEN.len();
+        let tag = content[start..].split('>').next().unwrap_or_default();
+        if !tag.contains(FORWARD_TYPE) {
+            at = end;
+            continue;
+        }
+        let mut depth = 1;
+        while depth > 0 {
+            let Some(close) = content[end..].find(CLOSE) else {
+                return quotes;
+            };
+            match content[end..end + close].find(OPEN) {
+                Some(open) => {
+                    depth += 1;
+                    end += open + OPEN.len();
+                }
+                None => {
+                    depth -= 1;
+                    end += close + CLOSE.len();
+                }
+            }
+        }
+        quotes.push(&content[start..end]);
+        at = end;
+    }
+    quotes
 }
 
 /// The previews of the links that are still in the text.

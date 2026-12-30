@@ -46,6 +46,7 @@ pub mod outlook_cloud_settings;
 pub mod outlook_people_calendars;
 pub mod personal;
 pub mod pins;
+pub mod policy_case;
 pub mod post_follow;
 pub mod presence;
 pub mod priority_contacts;
@@ -73,6 +74,8 @@ pub mod transcripts;
 pub mod translate;
 pub mod user_profiles;
 pub mod window;
+mod workflow_ids;
+pub mod workflows;
 
 const CLIENT_VERSION: &str = "1415/26091712213";
 
@@ -208,3 +211,7 @@ pub use translate::{
 };
 pub use user_profiles::{UserProfile, UserProfiles};
 pub use window::{MessageWindow, WindowDirection};
+pub use workflows::{
+    MANAGE_WORKFLOWS_URL, WORKFLOWS_APPS, WorkflowPlace, WorkflowTemplate, WorkflowTemplates,
+    Workflows, workflow_web_link,
+};

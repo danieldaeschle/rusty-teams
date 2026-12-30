@@ -21,6 +21,7 @@ mod camera_pipewire_linux;
 pub mod candidates;
 pub mod captions;
 pub mod capture;
+mod co_organizers;
 pub mod composite;
 pub mod control;
 pub mod data_channel;
@@ -124,6 +125,7 @@ pub use camera::{CameraCaptureStats, CameraDevice, camera_entries};
 pub use captions::{
     CaptionEntry, CaptionState, LanguageDetection, SPOKEN_LANGUAGES, spoken_language,
 };
+pub use co_organizers::{CoOrganizers, OptionPerson};
 pub use control::{
     CallCommand, CallControl, CallHandle, CallUpdate, MicStatus, Progress, call_channel,
 };

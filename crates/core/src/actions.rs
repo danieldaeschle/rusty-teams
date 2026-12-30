@@ -1,3 +1,4 @@
+use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::{ConversationRef, read_horizon};
 use chrono::{DateTime, Duration, Utc};
 use graph::{
@@ -1459,6 +1460,30 @@ impl<R: Remote> SyncEngine<R> {
                 .clear_message_subject(conversation_id, message_id)?;
         }
         self.refresh_message(conversation_id, message_id).await?;
+        Ok(())
+    }
+
+    pub async fn policy_case(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<Option<PolicyCase>> {
+        self.resolve(conversation_id).await?;
+        let target = self.message_target(conversation_id, message_id)?;
+        self.remote.policy_case(&target).await
+    }
+
+    /// Reports whether Teams saved the decision. A later sync can repair a failed refresh.
+    pub async fn decide_policy(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        case: &PolicyCase,
+        decision: &PolicyDecision,
+    ) -> Result<()> {
+        let target = self.message_target(conversation_id, message_id)?;
+        self.remote.decide_policy(&target, case, decision).await?;
+        let _ = self.refresh_message(conversation_id, message_id).await;
         Ok(())
     }
 

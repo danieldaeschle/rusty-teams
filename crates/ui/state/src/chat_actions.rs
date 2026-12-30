@@ -885,17 +885,34 @@ impl AppState {
         on_success: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.run_chat_action_value(
+            label,
+            call,
+            revert,
+            |state, (), cx| on_success(state, cx),
+            cx,
+        );
+    }
+
+    pub(crate) fn run_chat_action_value<T: Send + 'static>(
+        &mut self,
+        label: impl Into<String>,
+        call: impl Future<Output = teams_core::Result<T>> + Send + 'static,
+        revert: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        on_success: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let label = label.into();
         let receiver = crate::runtime::spawn(call);
         cx.spawn(async move |this, cx| {
-            let failure = match receiver.await {
-                Ok(Ok(())) => None,
-                Ok(Err(error)) => Some(short_error(&error)),
-                Err(_) => Some(app_base::ui_locale::tr("state.cancelled")),
+            let outcome = match receiver.await {
+                Ok(Ok(value)) => Ok(value),
+                Ok(Err(error)) => Err(short_error(&error)),
+                Err(_) => Err(app_base::ui_locale::tr("state.cancelled")),
             };
-            this.update(cx, |state, cx| match failure {
-                None => on_success(state, cx),
-                Some(reason) => {
+            this.update(cx, |state, cx| match outcome {
+                Ok(value) => on_success(state, value, cx),
+                Err(reason) => {
                     revert(state, cx);
                     state.raise_notice(
                         app_base::ui_locale::tr_with(

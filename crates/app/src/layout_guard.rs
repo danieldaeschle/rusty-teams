@@ -738,14 +738,14 @@ pub(crate) mod frames {
             .collect()
     }
 
-    fn sharing_call() -> ActiveCall {
+    pub(crate) fn sharing_call() -> ActiveCall {
         let mut call = gallery_call();
         call.model
             .apply(CallUpdate::ScreenShare(Some("8:orgid:guard-1".to_owned())));
         call
     }
 
-    fn gallery_call() -> ActiveCall {
+    pub(crate) fn gallery_call() -> ActiveCall {
         let (handle, _control) = call_channel();
         let mut model = CallModel::meeting("Standup", false);
         model.apply(CallUpdate::State(CallState::Connected {
@@ -770,7 +770,7 @@ pub(crate) mod frames {
         ActiveCall::new(1, model, handle.commands, None, handle.video)
     }
 
-    fn consult_calls() -> (ActiveCall, ActiveCall) {
+    pub(crate) fn consult_calls() -> (ActiveCall, ActiveCall) {
         let connected = |id: u64, name: &str, mri: &str| {
             let (handle, _control) = call_channel();
             let mut model = CallModel::people(name, &[(mri.to_owned(), name.to_owned())]);
@@ -792,7 +792,7 @@ pub(crate) mod frames {
     }
 
     /// The meeting window the call controller opens once a call is set.
-    fn call_window_context(visual: &mut VisualTestContext) -> VisualTestContext {
+    pub(crate) fn call_window_context(visual: &mut VisualTestContext) -> VisualTestContext {
         for _ in 0..SETTLE_LIMIT {
             let main = visual.update(|window, _| window.window_handle());
             let candidates = visual.update(|_, cx| cx.windows());
@@ -2563,8 +2563,7 @@ pub(crate) mod frames {
 
     #[gpui_kit::test]
     fn title_search_is_centered_on_the_window(cx: &mut TestAppContext) {
-        // The update button's label sets how much room the search has. Other tests switch the
-        // process-wide language to German, whose label is wider; hold the language on English.
+        // The update button's label sets how much room the search has, so the language is fixed.
         let _locale = crate::i18n::locale_test_lock();
         app_base::ui_locale::apply_locale("en");
         let (handle, _) = mount(cx);
@@ -8654,6 +8653,41 @@ pub(crate) mod frames {
         end_guard_call(&mut visual, &app);
     }
 
+    #[gpui_kit::test]
+    fn the_call_window_says_that_you_are_spotlighted_and_when_it_ends(cx: &mut TestAppContext) {
+        use crate::views::call_banner::{SPOTLIGHT_ENDED_TAG, SPOTLIGHT_STARTED_TAG};
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        // In full screen the line has to show although the toolbar is hidden.
+        let idle = crate::call::fullscreen::CHROME_IDLE + Duration::from_secs(5);
+        for fullscreen in [false, true] {
+            let mut call_window = if fullscreen {
+                fullscreen_call(&mut visual, &app, false, idle)
+            } else {
+                visual.update(|_, cx| app.update(cx, |state, _| state.call = Some(gallery_call())));
+                call_window_context(&mut visual)
+            };
+            let start = Instant::now();
+            let mut shown = |own_spotlight, seconds| {
+                call_window.update(|_, cx| {
+                    app.update(cx, |state, cx| {
+                        state.call.as_mut().unwrap().model.own_spotlight = own_spotlight;
+                        state.check_meeting_alerts(start + Duration::from_secs(seconds), cx);
+                    })
+                });
+                collect(&mut call_window, None);
+                [SPOTLIGHT_STARTED_TAG, SPOTLIGHT_ENDED_TAG]
+                    .map(|tag| call_window.debug_bounds(tag).is_some())
+            };
+            assert_eq!(shown(None, 0), [false, false], "{fullscreen}");
+            assert_eq!(shown(Some(1), 1), [true, false], "{fullscreen}");
+            assert_eq!(shown(Some(1), 20), [false, false], "{fullscreen}");
+            assert_eq!(shown(None, 21), [false, true], "{fullscreen}");
+            assert_eq!(shown(None, 40), [false, false], "{fullscreen}");
+            end_guard_call(&mut visual, &app);
+        }
+    }
+
     /// The chat beside a call is the narrowest place for the card of a finished meeting.
     #[gpui_kit::test]
     fn view_recap_stays_inside_its_card_in_every_language(cx: &mut TestAppContext) {
@@ -8800,8 +8834,7 @@ pub(crate) mod frames {
     const MUSIC_MODE_ROW: &str = "call-menu/call-music-mode";
     const NOISE_ROW: &str = "call-menu/call-noise-suppression";
 
-    /// The row lookups match English labels; the i18n tests switch the
-    /// process-wide language, so hold their lock while a test looks rows up.
+    /// The row lookups match English labels, so a test keeps its language on English for them.
     fn english_ui() -> app_base::ui_locale::LocaleTestGuard {
         let guard = crate::i18n::locale_test_lock();
         app_base::ui_locale::apply_locale("en");

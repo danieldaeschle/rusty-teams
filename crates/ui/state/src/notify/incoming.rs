@@ -67,6 +67,12 @@ impl IncomingTracker {
         }
     }
 
+    /// The messages missed since a drop or a sleep are about to be read, for all chats at once: old
+    /// ones stay quiet.
+    pub fn catches_up(&mut self, now: DateTime<Utc>) {
+        self.started = self.started.max(now - UNLISTED_KEPT);
+    }
+
     pub fn set_own_elsewhere(&mut self, user_ids: Vec<String>) {
         self.own_elsewhere = user_ids;
     }
@@ -726,6 +732,31 @@ mod tests {
                 .collect(&store, &listed, Some("me"), &late, "new")
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn old_missed_messages_stay_quiet_when_they_are_read() {
+        let now = Utc::now();
+        let store = Store::open_in_memory().unwrap();
+        let mut listed = sidebar();
+        listed.chats.push(ChatRecord {
+            id: "missed".into(),
+            kind: "oneOnOne".into(),
+            title: "Ada".into(),
+            ..Default::default()
+        });
+        store
+            .upsert_messages(&[
+                record("missed", "u1", now - Duration::hours(3), "old"),
+                record("missed", "u1", now - Duration::minutes(1), "recent"),
+            ])
+            .unwrap();
+        let late = LateArrivals::default();
+        let mut tracker = IncomingTracker::new(now - Duration::hours(9));
+        tracker.catches_up(now);
+        let found = tracker.collect(&store, &listed, Some("me"), &late, "missed");
+        let shown: Vec<_> = found.iter().map(|incoming| &incoming.preview).collect();
+        assert_eq!(shown, [&Preview::Text("recent".into())]);
     }
 
     #[test]

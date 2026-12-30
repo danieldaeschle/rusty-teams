@@ -672,6 +672,8 @@ tray:
   up_next: "Sıradaki"
   now: "Şimdi"
   back_to_meeting: Toplantıya geri dön
+  return: "Geri dön"
+  return_to_call: "%{actor} ile yapılan aramaya dön"
   open: Aç
   quit: Çık
   do_not_disturb: Rahatsız etmeyin
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Konuşmanızı tamamladığınızı fark ettik."
     keep_hand: "Kaldırılmış durumda tut"
     five_minutes_left: "Toplantınızın bitmesine 5 dakika kaldı."
+    spotlighted: "Öne çıkarılıyorsunuz. Videonuz toplantıdaki herkes için vurgulanır."
+    no_longer_spotlighted: "Artık öne çıkarılmıyorsunuz"
     hand_position: El %{position}
     reconnecting: Yeniden bağlanılıyor...
     microphone: Mikrofon
@@ -1333,6 +1337,7 @@ calls:
     admit_from_lobby: "Lobiden kullanıcı kabul edebilen kişiler"
     bypass_lobby: Lobiyi kimler atlayabilir
     chat: Toplantı sohbeti
+    co_organizers: "Ortak düzenleyiciler"
     choice:
       default: "Varsayılan"
       everyone: Herkes
@@ -1365,6 +1370,8 @@ calls:
     saving: Kaydediliyor...
     title: Toplantı seçenekleri
   timer:
+    minutes: "Dakika"
+    seconds: "Saniye"
     menu_item: "Zamanlayıcı"
     start: "Başlat"
     pause: "Duraklat"
@@ -1409,6 +1416,8 @@ calls:
     unpin: Sabitlemeyi kaldır
     whiteboard: Beyaz tahta
   people:
+    camera_on: "Kamera açık"
+    muted: "Sesi kapalı"
     guest: "Konuk"
     unverified: "Doğrulanmamış"
     admit_all: Tümünü kabul et
@@ -1880,6 +1889,7 @@ sidebar:
   mark_all_read_question: "Bu listedeki her şey okundu olarak işaretlensin mi?"
   mark_all_read_detail: "Bu işlem geri alınamaz."
   collapse_all: Tüm bölümleri daralt
+  expand_all: Tüm bölümleri genişlet
   hidden_teams: Gizli ekipler
   shared_channel: "Paylaşılan kanal"
   shared_with_other_orgs: "Bu kanal diğer kuruluşlardaki üyelerle paylaşılıyor"
@@ -2297,6 +2307,7 @@ conversation:
     new_chat: "Yeni sohbete eklemek için buraya bırakın"
     new_chat_detail: "%{files}. Resimler iletiye eklenir. Dosyaları sohbet oluşturulduktan sonra ekleyebilirsiniz."
   notice:
+    message_too_large: "İleti göndermek için çok büyük."
     add_person: Önce en az bir kişi ekleyin
     create_failed: Sohbet oluşturulamadı.
     delete_failed: "Silme başarısız oldu: %{error}"
@@ -2926,6 +2937,7 @@ state:
   restore_failed: İleti geri yüklenemedi. Lütfen yeniden deneyin
   share_outlook: Outlook'ta paylaş
   channel:
+    max_pinned_messages: "Maksimum %{count} sabitlenmiş mesaja ulaşıldı. Yeni bir ileti sabitlemek için bir iletinin sabitlemesini kaldırın."
     notifications: Kanal bildirimleri
     pin: Sabitle
     unpin: Sabitlemeyi kaldır
@@ -3352,6 +3364,28 @@ message_row:
     phishing: "Bu ileti kimlik avı girişimi olabilir."
     phishing_help: "Kimlik avı koruması hakkında bilgi edinin"
     what_is_this: "Bu nedir?"
+    what_can_i_do: "Ne yapabilirim?"
+    dialog_blocked: "İletiniz, kuruluş ilkesi nedeniyle engellendi"
+    dialog_flagged: "İletinize, kuruluş ilkesi nedeniyle bayrak eklendi"
+    what_you_can_do: "Yapabilecekleriniz"
+    may_override: "İlkeyi geçersiz kılarak iletiyi gönderebilir veya iletinin yanlışlıkla engellendiğini düşünüyorsanız bunu yöneticinize raporlayabilirsiniz."
+    may_override_flagged: "İlkeyi geçersiz kılarak iletinin bayrağını kaldırabilir veya iletiye yanlışlıkla bayrak eklendiğini düşünüyorsanız bunu yöneticinize bildirebilirsiniz."
+    may_override_report: "İlkeyi geçersiz kılarak iletiyi gönderebilirsiniz. Aynı zamanda iletinin yanlışlıkla engellendiğini düşünüyorsanız bunu yöneticinize raporlayabilirsiniz."
+    may_override_report_flagged: "İlkeyi geçersiz kılarak iletinin bayrağını kaldırabilirsiniz. Aynı zamanda iletiye yanlışlıkla bayrak eklendiğini düşünüyorsanız bunu yöneticinize raporlayabilirsiniz."
+    may_report: "İletinin yanlışlıkla engellendiğini düşünüyorsanız bunu yöneticinize raporlayın. Raporladığınızda iletiniz gönderilmez."
+    may_report_flagged: "İletiye yanlışlıkla bayrak eklendiğini düşünüyorsanız bunu yöneticinize raporlayın. Raporladığınızda iletideki bayrak kaldırılmaz."
+    may_report_send: "İletinin yanlışlıkla engellendiğini düşünüyorsanız bunu yöneticinize raporlayın. İleti gönderilecektir."
+    may_report_unflag: "İletiye yanlışlıkla bayrak eklendiğini düşünüyorsanız bunu yöneticinize bildirin. İletinin bayrağı kaldırılacaktır."
+    override: "Geçersiz kıl ve gönder"
+    override_flagged: "Geçersiz kıl ve bayrağı kaldır"
+    override_report: "Geçersiz kılarak gönder ve yöneticime raporla"
+    override_report_flagged: "Geçersiz kılarak bayrağını kaldır ve yöneticime raporla"
+    report_wrong: "Yöneticime rapor et. Bu ileti kuruluş ilkesini ihlal etmiyor"
+    justification: "Gerekçenizi yazın"
+    report_send: "Raporla ve gönder"
+    report_unflag: "Bildir ve bayrağı kaldır"
+    report: "Raporla"
+    confirm: "Onayla"
   reminder_due: "Anımsatıcı: %{time}"
   feedback_title: "%{app} için geri bildirim gönderin"
   feedback_like: "Beğen"
@@ -3588,6 +3622,9 @@ shared_tab:
   sort_type: "Tür"
   filter_folder: "Bu klasörü filtrele"
   filter_loaded: "Yüklenen paylaşılan öğeleri filtrele"
+  search_shared: "Paylaşılan öğelerde ara"
+  load_older_messages: "Daha eski iletileri yükle"
+  search_older_messages: "Daha eski iletilerde ara"
   refresh: "Klasörü yenile"
   sort_ascending: "Artan"
   sort_descending: "Azalan"
@@ -4022,3 +4059,13 @@ voice_note:
   retry: "Yeniden dene"
   failed: "Sesli mesaj oynatılamıyor"
   position: "Sesli mesajdaki konum"
+workflows_dialog:
+  title: "İş Akışları"
+  select: "%{place} için ayarlamak istediğiniz iş akışını seçin."
+  find: "İş akışlarını bulma"
+  notify_chat: "Sohbete bildirim gönder"
+  notify_team: "Bir ekibe haber verin"
+  digest: "Özet gönder"
+  all: "Tüm şablonlar"
+  none: "Önerilen iş akışı yok gibi görünüyor"
+  manage: "İş Akışları’nı Yönetme"

@@ -936,6 +936,12 @@ impl NotificationCenter {
                 }
             }
             AppEvent::Messages(conversation_id) => self.on_messages(source, conversation_id, cx),
+            AppEvent::MissedUpdates { .. } if agent_api::catches_up(source, cx) => {
+                let known = self.sources.iter_mut().find(|known| known.state == *source);
+                if let Some(known) = known {
+                    known.tracker.catches_up(Utc::now());
+                }
+            }
             AppEvent::Activity if *source == self.home => self.on_calendar_news(cx),
             AppEvent::OrgMessage(message) => self.present_org_message(message, cx),
             AppEvent::Ring if *source == self.home => self.on_rings_changed(cx),

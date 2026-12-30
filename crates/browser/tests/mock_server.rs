@@ -1,3 +1,6 @@
+// The Windows app does not use this crate, and these tests take 97 s there, 5 s on Linux.
+#![cfg(not(windows))]
+
 mod common;
 
 use std::sync::atomic::Ordering;
@@ -695,6 +698,26 @@ async fn watchdog_restarts_a_hung_renderer_with_a_graceful_close() {
     assert_eq!(harness.launcher.requests.lock().unwrap().len(), 2);
     assert_eq!(*harness.launcher.kills.lock().unwrap(), 0);
     assert_eq!(harness.browser.probe_renderer().await, RendererState::Ok);
+}
+
+#[tokio::test]
+async fn a_restart_after_a_hang_leaves_one_teams_tab() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    let mut watchdog = Watchdog::spawn(harness.browser.clone(), fast_watchdog());
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Started
+    );
+
+    *harness.launcher.foreign.lock().unwrap() = Some(vec![TEAMS, TEAMS, TEAMS, FOREIGN]);
+    harness.mock.stop_answering(false);
+    assert_eq!(next_event(&mut watchdog.events).await, BrowserEvent::Hung);
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Restarted
+    );
+    assert_eq!(harness.mock.urls(), [TEAMS, FOREIGN]);
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use session::{Method, Request, SPACES, Scope, Session};
 
+use crate::co_organizers::{CoOrganizers, PEOPLE};
 use crate::error::{Error, Result};
 use crate::organizer::restrictions_value;
 use crate::signaling::{CHATSVC_REGION, MeetingTarget};
@@ -186,6 +187,7 @@ pub struct MeetingOptions {
     pub attendance_report: Option<bool>,
     pub facilitator: Option<bool>,
     pub sensitivity_label: Option<LabelOption>,
+    pub co_organizers: Option<CoOrganizers>,
     record_mode: String,
 }
 
@@ -260,7 +262,17 @@ impl OptionWrite {
     }
 
     pub fn body(&self) -> Value {
-        json!({"options": [{"name": self.name, "type": self.kind, "currentValue": self.value, "isRecommended": null}]})
+        let mut option = json!({"name": self.name, "type": self.kind, "isRecommended": null});
+        if self.kind == PEOPLE {
+            for name in ["selectedPeople", "maxPeopleSelectionAllowed"] {
+                if let Some(value) = self.value.get(name) {
+                    option[name] = value.clone();
+                }
+            }
+        } else {
+            option["currentValue"] = self.value.clone();
+        }
+        json!({"options": [option]})
     }
 }
 
@@ -310,6 +322,7 @@ impl MeetingOptions {
                 .find(|option| option["name"] == SENSITIVITY_LABEL)
                 .filter(|option| option["isDisabled"] != true && option["isLocked"] != true)
                 .and_then(LabelOption::from_option),
+            co_organizers: CoOrganizers::from_response(body),
             record_mode,
         })
     }
@@ -403,6 +416,9 @@ impl MeetingOptions {
                 !edited.attendee_mic,
                 !edited.attendee_camera,
             ));
+        }
+        if let (Some(before), Some(after)) = (&self.co_organizers, &edited.co_organizers) {
+            writes.extend(after.write(before));
         }
         writes
     }

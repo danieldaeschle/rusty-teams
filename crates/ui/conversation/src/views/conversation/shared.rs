@@ -315,6 +315,9 @@ struct MessageCache {
     dirty: bool,
     expanded_items: Option<Rc<Vec<SharedItem>>>,
     failed_limit: Option<usize>,
+    server_history_loading: Option<Arc<()>>,
+    server_history_exhausted: bool,
+    server_history_failed: bool,
 }
 
 impl Default for MessageCache {
@@ -330,6 +333,9 @@ impl Default for MessageCache {
             dirty: false,
             expanded_items: None,
             failed_limit: None,
+            server_history_loading: None,
+            server_history_exhausted: false,
+            server_history_failed: false,
         }
     }
 }
@@ -355,6 +361,27 @@ impl MessageCache {
 
     fn expandable(&self) -> bool {
         self.more && self.limit < MAX_SHARED_CACHE_LIMIT && self.pending.is_none() && !self.failed
+    }
+
+    /// Messages past the limit would be loaded and never shown.
+    fn wants_server_history(&self) -> bool {
+        !self.expandable()
+            && !self.server_history_exhausted
+            && self.server_history_loading.is_none()
+            && self.limit < MAX_SHARED_CACHE_LIMIT
+    }
+
+    fn take_server_history(&mut self, loaded: Option<(usize, bool)>) {
+        self.server_history_loading = None;
+        let Some((count, more)) = loaded else {
+            self.server_history_failed = true;
+            return;
+        };
+        // An empty answer can still have moved on: only the server says that nothing is left.
+        self.server_history_exhausted = !more;
+        if count > 0 {
+            self.limit = (self.limit + count.max(SHARED_CACHE_STEP)).min(MAX_SHARED_CACHE_LIMIT);
+        }
     }
 }
 
@@ -1624,6 +1651,10 @@ impl ConversationView {
                         cache_failed: current
                             && self.shared.message_cache.failed
                             && self.shared.message_cache.pending.is_none(),
+                        server_can_load_older: self.can_load_older_shared_history(cx),
+                        server_loading: current
+                            && self.shared.message_cache.server_history_loading.is_some(),
+                        server_failed: current && self.shared.message_cache.server_history_failed,
                     },
                     &run,
                 )
@@ -1733,6 +1764,9 @@ impl ConversationView {
                         self.refresh_shared_items(cx);
                     }
                 }
+            }
+            SharedCommand::LoadOlderHistory(generation) => {
+                self.load_older_shared_history(generation, cx);
             }
             SharedCommand::Filter(filter) => {
                 self.shared.set_filter(filter);
@@ -3403,7 +3437,7 @@ impl ConversationView {
         } else {
             let placeholder = match self.shared.scope {
                 SharedScope::Library => "shared_tab.filter_folder",
-                SharedScope::Messages => "shared_tab.filter_loaded",
+                SharedScope::Messages => "shared_tab.search_shared",
             };
             let input = localized_input(move || tr(placeholder), window, cx);
             let subscription = cx.subscribe_in(&input, window, Self::on_shared_search_event);
@@ -3456,6 +3490,88 @@ impl ConversationView {
         true
     }
 
+    fn can_load_older_shared_history(&self, cx: &App) -> bool {
+        if !self.current_message_cache(cx) || !self.shared.message_cache.wants_server_history() {
+            return false;
+        }
+        let Some(conversation_id) = self.conversation_id() else {
+            return false;
+        };
+        let state = self.app.read(cx);
+        if state.engine.is_none() && state.personal_session.is_none() {
+            return false;
+        }
+        state
+            .store
+            .sync_state(&conversation_id)
+            .ok()
+            .flatten()
+            .is_none_or(|sync| sync.has_more)
+    }
+
+    fn load_older_shared_history(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if !self.can_load_older_shared_history(cx) || generation != self.shared.message_generation {
+            return;
+        }
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let state = self.app.read(cx);
+        let (epoch, store, engine, personal_session) = (
+            state.org_visibility_epoch(),
+            state.store.clone(),
+            state.engine.clone(),
+            state.personal_session.clone(),
+        );
+        if engine.is_none() && personal_session.is_none() {
+            return;
+        }
+
+        let request = Arc::new(());
+        self.shared.message_cache.server_history_loading = Some(request.clone());
+        self.shared.message_cache.server_history_failed = false;
+        cx.notify();
+
+        let task_id = conversation_id.clone();
+        let store_for_task = store.clone();
+        let receiver = if let Some(engine) = engine {
+            runtime::spawn(async move { engine.load_older(&task_id).await })
+        } else {
+            let session = personal_session.unwrap();
+            runtime::spawn(async move {
+                state::personal_sync::load_older_personal(session, store_for_task, task_id).await
+            })
+        };
+
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |this, cx| {
+                // Not the generation: the loaded messages, a new one and typing all change it.
+                let context = (conversation_id.clone(), epoch);
+                let cache = &this.shared.message_cache;
+                let asked = cache.server_history_loading.as_ref();
+                if !asked.is_some_and(|asked| Arc::ptr_eq(asked, &request))
+                    || cache.context.as_ref() != Some(&context)
+                    || !cache.matches_store(&store)
+                {
+                    return;
+                }
+                let more = store.sync_state(&conversation_id).ok().flatten();
+                let more = more.is_none_or(|sync| sync.has_more);
+                let loaded = result.ok().and_then(Result::ok);
+                let loaded = loaded.map(|records| (records.len(), more));
+                let failed = loaded.is_none();
+                this.shared.message_cache.take_server_history(loaded);
+                if !failed {
+                    this.refresh_shared_items(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn on_shared_search_event(
         &mut self,
         input: &Entity<InputState>,
@@ -3463,16 +3579,26 @@ impl ConversationView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event, InputEvent::Change)
-            && self.shared_active()
+        if self.shared_active()
             && self
                 .shared
                 .search
                 .as_ref()
                 .is_some_and(|(active, _)| active.entity_id() == input.entity_id())
         {
-            self.shared.set_query(input.read(cx).value().to_string());
-            cx.notify();
+            match event {
+                InputEvent::Change => {
+                    self.shared.set_query(input.read(cx).value().to_string());
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. }
+                    if self.shared.scope == SharedScope::Messages
+                        && self.can_load_older_shared_history(cx) =>
+                {
+                    self.load_older_shared_history(self.shared.message_generation, cx);
+                }
+                _ => {}
+            }
         }
     }
 
@@ -7905,6 +8031,30 @@ mod tests {
                 assert!(view.shared.message_cache.failed_limit.is_none());
             });
         }
+    }
+
+    #[test]
+    fn older_history_can_load_again_after_each_answer() {
+        let mut history = super::MessageCache::default();
+        history.server_history_loading = Some(std::sync::Arc::new(()));
+        assert!(!history.wants_server_history());
+        history.take_server_history(None);
+        assert!(history.server_history_failed && history.wants_server_history());
+        history.take_server_history(Some((3, true)));
+        assert_eq!(
+            history.limit,
+            super::INITIAL_SHARED_CACHE_LIMIT + super::SHARED_CACHE_STEP
+        );
+        assert!(history.wants_server_history());
+        history.take_server_history(Some((0, true)));
+        assert!(history.wants_server_history());
+        history.take_server_history(Some((0, false)));
+        assert!(!history.wants_server_history());
+        history = super::MessageCache {
+            limit: super::MAX_SHARED_CACHE_LIMIT,
+            ..Default::default()
+        };
+        assert!(!history.wants_server_history());
     }
 
     #[test]

@@ -325,6 +325,7 @@ mod tests {
             rule: teams_core::PolicyRule::Organization,
             blocked: true,
             reported: false,
+            has_case: false,
         });
         blocked.own = true;
         assert_eq!(block_reason(&blocked, &selection, 0), None);

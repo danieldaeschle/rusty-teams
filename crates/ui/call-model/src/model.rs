@@ -314,7 +314,8 @@ pub struct Focus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptionLine {
     pub id: String,
-    row: usize,
+    /// The row in the transcript. Unlike the id it never repeats.
+    pub row: usize,
     pub speaker: String,
     pub text: String,
     pub at: Instant,
@@ -429,6 +430,7 @@ pub struct CallModel {
     pub health: HealthState,
     pub end_alert: super::meeting_alerts::EndAlert,
     pub hand_alert: super::meeting_alerts::HandAlert,
+    pub spotlight_alert: super::meeting_alerts::SpotlightAlert,
     pub whiteboard: Option<ContentShare>,
     pub meeting_timer: Option<MeetingTimerState>,
     pub breakout: Option<BreakoutState>,
@@ -519,6 +521,7 @@ impl CallModel {
             health: HealthState::default(),
             end_alert: Default::default(),
             hand_alert: Default::default(),
+            spotlight_alert: Default::default(),
             whiteboard: None,
             meeting_timer: None,
             breakout: None,
@@ -1137,10 +1140,7 @@ impl CallModel {
             .find(|entry| Some(&entry.mri) == self.own_mri.as_ref());
         if let Some(entry) = own_entry {
             self.own_hand = entry.hand.as_ref().map(|hand| hand.rank);
-        }
-        self.own_spotlight =
-            own_entry.and_then(|entry| entry.spotlight.as_ref().map(|spotlight| spotlight.rank));
-        if let Some(entry) = own_entry {
+            self.own_spotlight = entry.spotlight.as_ref().map(|spotlight| spotlight.rank);
             self.organizer = entry.organizer;
             self.own_role = entry.role;
             self.own_limits = entry.limits.clone();
@@ -2925,6 +2925,18 @@ mod tests {
                 pinned: false
             })
         );
+    }
+
+    #[test]
+    fn a_roster_without_the_own_entry_keeps_the_own_spotlight() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Roster(vec![spotlit("8:orgid:me", "Me", 1)]));
+        let ana = entry("8:orgid:a", "Ana", false, false);
+        model.apply(CallUpdate::Roster(vec![ana]));
+        assert_eq!(model.own_spotlight, Some(1));
+        let me = entry("8:orgid:me", "Me", false, false);
+        model.apply(CallUpdate::Roster(vec![me]));
+        assert_eq!(model.own_spotlight, None);
     }
 
     #[test]

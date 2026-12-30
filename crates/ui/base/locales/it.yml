@@ -672,6 +672,8 @@ tray:
   up_next: "A seguire"
   now: "Ora"
   back_to_meeting: Torna alla riunione
+  return: "Ritorna"
+  return_to_call: "Torna alla chiamata con %{actor}"
   open: Apri
   quit: Esci
   do_not_disturb: Non disturbare
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Abbiamo notato che l’intervento è concluso."
     keep_hand: "Mantienila alzata"
     five_minutes_left: "5 minuti rimanenti nella riunione."
+    spotlighted: "Sei in evidenza. Il video è evidenziato per tutti gli utenti della riunione."
+    no_longer_spotlighted: "Non sei più in evidenza"
     hand_position: "Mano %{position}"
     reconnecting: Riconnessione in corso...
     microphone: Microfono
@@ -1333,6 +1337,7 @@ calls:
     admit_from_lobby: "Chi può ammettere dalla sala di attesa"
     bypass_lobby: "Chi può evitare la sala d'attesa"
     chat: Chat della riunione
+    co_organizers: "Co-organizzatori"
     choice:
       default: "Predefinito"
       everyone: Tutti
@@ -1365,6 +1370,8 @@ calls:
     saving: Salvataggio in corso...
     title: "Opzioni riunione"
   timer:
+    minutes: "Minuti"
+    seconds: "Secondi"
     menu_item: "Timer"
     start: "Avvia"
     pause: "Sospendi"
@@ -1409,6 +1416,8 @@ calls:
     unpin: Non fissare più
     whiteboard: Lavagna
   people:
+    camera_on: "Fotocamera attiva"
+    muted: "Microfono disattivato"
     guest: "Guest"
     unverified: "Non verificato"
     admit_all: Ammetti tutti
@@ -1880,6 +1889,7 @@ sidebar:
   mark_all_read_question: "Contrassegnare tutto l'elenco come letto?"
   mark_all_read_detail: "Questa operazione non può essere annullata."
   collapse_all: Comprimi tutte le sezioni
+  expand_all: Espandi tutte le sezioni
   hidden_teams: Team nascosti
   shared_channel: "Canale condiviso"
   shared_with_other_orgs: "Questo canale è condiviso con i membri di altre organizzazioni"
@@ -2297,6 +2307,7 @@ conversation:
     new_chat: Rilascia per allegare alla nuova chat
     new_chat_detail: "%{files}. Le immagini vengono inserite nel messaggio. I file possono essere aggiunti dopo la creazione della chat."
   notice:
+    message_too_large: "Il messaggio è troppo grande per l'invio."
     add_person: Aggiungi prima almeno una persona
     create_failed: Impossibile creare la chat.
     delete_failed: "Eliminazione non riuscita: %{error}"
@@ -2926,6 +2937,7 @@ state:
   restore_failed: Ripristino del messaggio non riuscito. Riprova
   share_outlook: "Condividere in Outlook"
   channel:
+    max_pinned_messages: "È stato raggiunto il massimo di %{count} messaggi aggiunti. Rimuovi un messaggio per aggiungerne uno nuovo."
     notifications: Notifiche del canale
     pin: "Aggiungi"
     unpin: Non fissare più
@@ -3352,6 +3364,28 @@ message_row:
     phishing: "Questo messaggio potrebbe essere un tentativo di phishing."
     phishing_help: "Informazioni sulla protezione dal phishing"
     what_is_this: "Che cos'è?"
+    what_can_i_do: "Cosa posso fare?"
+    dialog_blocked: "Il messaggio è stato bloccato a causa dei criteri dell'organizzazione"
+    dialog_flagged: "Il messaggio è stato contrassegnato a causa dei criteri dell'organizzazione"
+    what_you_can_do: "Ecco cosa puoi fare"
+    may_override: "Ignora i criteri e invia il messaggio oppure invia una segnalazione all'amministratore se ritieni che il blocco sia dovuto a un errore."
+    may_override_flagged: "Ignora i criteri e rimuovi il contrassegno dal messaggio o invia una segnalazione all'amministratore se ritieni che il messaggio sia stato contrassegnato per errore."
+    may_override_report: "Ignora i criteri e invia il messaggio. Se ritieni che il blocco sia dovuto a un errore, puoi inviare una segnalazione all'amministratore."
+    may_override_report_flagged: "Ignora i criteri e rimuovi il contrassegno dal messaggio. Se ritieni che il messaggio sia stato contrassegnato per errore, puoi anche inviare una segnalazione all'amministratore."
+    may_report: "Se ritieni che il messaggio sia stato bloccato per errore, segnalalo all'amministratore. La segnalazione non comporta l’invio del messaggio."
+    may_report_flagged: "Se ritieni che il messaggio sia stato contrassegnato per errore, segnalalo all'amministratore. La segnalazione non rimuove il contrassegno del messaggio."
+    may_report_send: "Se ritieni che il messaggio sia stato bloccato per errore, segnalalo all'amministratore. Il messaggio verrà inviato."
+    may_report_unflag: "Se ritieni che il messaggio sia stato contrassegnato per errore, segnalalo all'amministratore. Il contrassegno verrà rimosso dal messaggio."
+    override: "Ignora e invia"
+    override_flagged: "Ignora e rimuovi il contrassegno"
+    override_report: "Ignora e invia e segnala all'amministratore"
+    override_report_flagged: "Ignora e rimuovi il contrassegno e invia una segnalazione all'amministratore"
+    report_wrong: "Invia una segnalazione all'amministratore. Questo messaggio non viola i criteri dell'organizzazione"
+    justification: "Digita la giustificazione"
+    report_send: "Segnala e invia"
+    report_unflag: "Invia la segnalazione e rimuovi il contrassegno"
+    report: "Segnala"
+    confirm: "Conferma"
   reminder_due: "Promemoria: %{time}"
   feedback_title: "Invia feedback a %{app}"
   feedback_like: "Mi piace"
@@ -3588,6 +3622,9 @@ shared_tab:
   sort_type: "Tipo"
   filter_folder: "Filtra questa cartella"
   filter_loaded: "Filtra gli elementi condivisi caricati"
+  search_shared: "Cerca negli elementi condivisi"
+  load_older_messages: "Carica messaggi precedenti"
+  search_older_messages: "Cerca nei messaggi precedenti"
   refresh: "Aggiorna cartella"
   sort_ascending: "Crescente"
   sort_descending: "Decrescente"
@@ -4022,3 +4059,13 @@ voice_note:
   retry: "Riprova"
   failed: "Impossibile riprodurre il messaggio vocale"
   position: "Posizione nel messaggio vocale"
+workflows_dialog:
+  title: "Flussi di lavoro"
+  select: "Seleziona il flusso di lavoro da configurare per %{place}."
+  find: "Trova flussi di lavoro"
+  notify_chat: "Invia una notifica a una chat"
+  notify_team: "Invia una notifica a un team"
+  digest: "Pubblica un digest"
+  all: "Tutti i modelli"
+  none: "Sembra che non ci sia alcun flusso di lavoro suggerito."
+  manage: "Gestisci flussi di lavoro"

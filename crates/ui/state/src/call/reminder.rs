@@ -498,11 +498,11 @@ impl AppState {
             return None;
         }
         if let Some(call) = &self.call {
-            if call.model.kind != super::CallKind::Meeting
-                || !call.model.is_live()
-                || call.model.lobby
-            {
+            if !call.model.is_live() || call.model.lobby {
                 return None;
+            }
+            if call.model.kind != super::CallKind::Meeting {
+                return Some((None, call.model.title.clone()));
             }
             let target = call.meeting_target.as_ref()?;
             let meeting = self.running_meeting(&target.thread_id).filter(|meeting| {

@@ -672,6 +672,8 @@ tray:
   up_next: "A seguir"
   now: "Agora"
   back_to_meeting: Voltar à reunião
+  return: "Retornar"
+  return_to_call: "Retornar à chamada com %{actor}"
   open: Abrir
   quit: Sair
   do_not_disturb: Não incomodar
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Notamos que você falou."
     keep_hand: "Mantenha-a levantada"
     five_minutes_left: "5 minutos restantes na reunião."
+    spotlighted: "Você está destacado. Seu vídeo está destacado para todos na reunião."
+    no_longer_spotlighted: "Você não está mais destacado"
     hand_position: "Mão %{position}"
     reconnecting: Reconectando...
     microphone: Microfone
@@ -1333,6 +1337,7 @@ calls:
     admit_from_lobby: "Quem pode admitir do lobby"
     bypass_lobby: "Quem pode ignorar o lobby"
     chat: "Chat de reunião"
+    co_organizers: "Coorganizadores"
     choice:
       default: "Padrão"
       everyone: "Todos"
@@ -1365,6 +1370,8 @@ calls:
     saving: "Salvando..."
     title: "Opções de reunião"
   timer:
+    minutes: "Minutos"
+    seconds: "Segundos"
     menu_item: "Temporizador"
     start: "Iniciar"
     pause: "Pausar"
@@ -1409,6 +1416,8 @@ calls:
     unpin: "Desafixar"
     whiteboard: "Quadro de comunicações"
   people:
+    camera_on: "Câmera ligada"
+    muted: "Com mudo"
     guest: "Convidado"
     unverified: "Não verificado"
     admit_all: "Admitir todos"
@@ -1880,6 +1889,7 @@ sidebar:
   mark_all_read_question: "Marcar tudo nesta lista como lido?"
   mark_all_read_detail: "Isso não pode ser desfeito."
   collapse_all: Recolher todas as seções
+  expand_all: Expandir todas as seções
   hidden_teams: Equipes ocultas
   shared_channel: "Canal compartilhado"
   shared_with_other_orgs: "Este canal é compartilhado com membros em outras organizações"
@@ -2297,6 +2307,7 @@ conversation:
     new_chat: "Solte para anexar ao novo chat"
     new_chat_detail: "%{files}. Imagens vão na mensagem. Os arquivos podem ser adicionados quando o chat existir."
   notice:
+    message_too_large: "A mensagem é muito grande para ser enviada."
     add_person: "Adicione pelo menos uma pessoa primeiro"
     create_failed: "Não foi possível criar o chat."
     delete_failed: "Falha ao excluir: %{error}"
@@ -2926,6 +2937,7 @@ state:
   restore_failed: "Falha na restauração da mensagem. Tente novamente"
   share_outlook: "Compartilhar com o Outlook"
   channel:
+    max_pinned_messages: "O máximo de %{count} mensagens fixadas foi atingido. Desafixe uma mensagem para fixar uma nova."
     notifications: "Notificações do canal"
     pin: "Fixar"
     unpin: "Desafixar"
@@ -3352,6 +3364,28 @@ message_row:
     phishing: "Esta mensagem pode ser uma tentativa de phishing."
     phishing_help: "Saiba mais sobre a proteção contra phishing"
     what_is_this: "O que é isso?"
+    what_can_i_do: "O que posso fazer?"
+    dialog_blocked: "Sua mensagem foi bloqueada devido à política da organização"
+    dialog_flagged: "Sua mensagem foi sinalizada devido à política da organização"
+    what_you_can_do: "Veja o que você pode fazer"
+    may_override: "Substitua a política e envie a mensagem, ou relate isso ao seu administrador se você achar que a mensagem foi bloqueada por engano."
+    may_override_flagged: "Substitua a política e remova o sinalizador da mensagem, ou relate isso ao administrador se você achar que a mensagem foi sinalizada por engano."
+    may_override_report: "Substitua a política e envie a mensagem. Se você acha que a mensagem foi bloqueada por engano, também poderá denunciar isso ao seu administrador."
+    may_override_report_flagged: "Substitua a política e remova o sinalizador da mensagem. Se você achar que a mensagem foi sinalizada por engano, você pode relatar isso ao seu administrador."
+    may_report: "Se você achar que a mensagem foi bloqueada por engano, relate isso ao administrador. O relatório não enviará a mensagem."
+    may_report_flagged: "Se você achar que a mensagem foi sinalizada por engano, relate isso ao administrador. O relatório não removerá o sinalizador da mensagem."
+    may_report_send: "Se você achar que a mensagem foi bloqueada por engano, relate isso ao administrador. A mensagem será enviada."
+    may_report_unflag: "Se você achar que a mensagem foi sinalizada por engano, relate isso ao administrador. O sinalizador será removido da mensagem."
+    override: "Substituir e enviar"
+    override_flagged: "Substituir e remover sinalizador"
+    override_report: "Substituir, enviar e relatar isso ao administrador"
+    override_report_flagged: "Substituir, enviar e relatar isso ao meu administrador"
+    report_wrong: "Relate isso ao meu administrador. Essa mensagem não viola a política da organização"
+    justification: "Digite a justificativa"
+    report_send: "Relatar e enviar"
+    report_unflag: "Relatar e remover sinalizador"
+    report: "Relatar"
+    confirm: "Confirmar"
   reminder_due: "Lembrete: %{time}"
   feedback_title: "Enviar comentários para %{app}"
   feedback_like: "Curtir"
@@ -3588,6 +3622,9 @@ shared_tab:
   sort_type: "Tipo"
   filter_folder: "Filtrar esta pasta"
   filter_loaded: "Filtrar itens compartilhados carregados"
+  search_shared: "Pesquisar itens compartilhados"
+  load_older_messages: "Carregar mensagens anteriores"
+  search_older_messages: "Pesquisar mensagens anteriores"
   refresh: "Atualizar pasta"
   sort_ascending: "Crescente"
   sort_descending: "Decrescente"
@@ -4022,3 +4059,13 @@ voice_note:
   retry: "Tentar novamente"
   failed: "Não foi possível reproduzir a mensagem de voz"
   position: "Posição na mensagem de voz"
+workflows_dialog:
+  title: "Fluxos de trabalho"
+  select: "Selecione o fluxo de trabalho que você deseja configurar para %{place}."
+  find: "Localizar fluxos de trabalho"
+  notify_chat: "Notificar um chat"
+  notify_team: "Notificar uma equipe"
+  digest: "Postar um resumo"
+  all: "Todos os modelos"
+  none: "Parece que não há fluxos de trabalho sugeridos"
+  manage: "Gerenciar Fluxo de trabalho"

@@ -672,6 +672,8 @@ tray:
   up_next: "接下來"
   now: "現在"
   back_to_meeting: 返回會議
+  return: "返回"
+  return_to_call: "返回至與 %{actor} 的通話"
   open: 開啟
   quit: 結束
   do_not_disturb: 請勿打擾
@@ -996,6 +998,8 @@ calls:
     you_spoke: "您應該已經發言完畢。"
     keep_hand: "維持舉手狀態"
     five_minutes_left: "會議還剩 5 分鐘。"
+    spotlighted: "您已成為焦點。系統會為會議中的每個人醒目提示您的影片。"
+    no_longer_spotlighted: "您已不再是聚焦對象"
     hand_position: "舉手順序 %{position}"
     reconnecting: 重新連線中...
     microphone: 麥克風
@@ -1333,6 +1337,7 @@ calls:
     admit_from_lobby: "可從大廳准許的人員"
     bypass_lobby: "誰可以略過大廳"
     chat: "會議聊天"
+    co_organizers: "共同召集人"
     choice:
       default: "預設"
       everyone: "所有人"
@@ -1365,6 +1370,8 @@ calls:
     saving: "儲存中..."
     title: "會議選項"
   timer:
+    minutes: "分鐘"
+    seconds: "秒"
     menu_item: "計時器"
     start: "開始"
     pause: "暫停"
@@ -1409,6 +1416,8 @@ calls:
     unpin: "取消釘選"
     whiteboard: "白板"
   people:
+    camera_on: "攝影機已開啟"
+    muted: "已靜音"
     guest: "來賓"
     unverified: "未驗證"
     admit_all: "全部准許"
@@ -1880,6 +1889,7 @@ sidebar:
   mark_all_read_question: "將此清單中的所有內容標示為已讀?"
   mark_all_read_detail: "此動作無法復原。"
   collapse_all: 摺疊所有區段
+  expand_all: 展開所有區段
   hidden_teams: 隱藏的團隊
   shared_channel: "共用頻道"
   shared_with_other_orgs: "此頻道會與其他組織中的成員共用"
@@ -2297,6 +2307,7 @@ conversation:
     new_chat: "拖放以附加至新聊天"
     new_chat_detail: "%{files}。圖片會插入訊息中；聊天建立後即可附加檔案。"
   notice:
+    message_too_large: "郵件太大，無法傳送。"
     add_person: "請先新增至少一位聯絡人"
     create_failed: "無法建立聊天。"
     delete_failed: "刪除失敗：%{error}"
@@ -2926,6 +2937,7 @@ state:
   restore_failed: "訊息還原失敗。請再試一次"
   share_outlook: "分享至 Outlook"
   channel:
+    max_pinned_messages: "已達到釘選訊息 %{count} 則的上限。取消釘選訊息以釘選新訊息。"
     notifications: "頻道通知"
     pin: "釘選"
     unpin: "取消釘選"
@@ -3352,6 +3364,28 @@ message_row:
     phishing: "此訊息可能是網路釣魚嘗試。"
     phishing_help: "瞭解網路釣魚防護"
     what_is_this: "這是什麼?"
+    what_can_i_do: "我可做什麼?"
+    dialog_blocked: "您的訊息已因組織原則遭到封鎖"
+    dialog_flagged: "您的訊息因組織原則已被標幟"
+    what_you_can_do: "以下是您能進行的事項"
+    may_override: "覆寫原則並傳送訊息，或者如果您認為訊息誤遭封鎖，則向您的系統管理員報告此問題。"
+    may_override_flagged: "覆寫原則並將訊息取消標幟，或者如果您認為訊息誤遭加上標幟，則請向您的管理員回報此問題。"
+    may_override_report: "覆寫原則並傳送訊息。如果您認為訊息誤遭封鎖，您也可以向您的系統管理員報告此問題。"
+    may_override_report_flagged: "覆寫原則並取消標幟訊息。如果您認為訊息誤遭加上標幟，您也可以向您的系統管理員報告此問題。"
+    may_report: "如果您認為訊息誤遭封鎖，則報告給您的系統管理員。報告並不會傳送訊息。"
+    may_report_flagged: "如果您認為訊息誤遭加上標幟，請報告給您的系統管理員。報告並不會將訊息取消標幟。"
+    may_report_send: "如果您認為訊息誤遭封鎖，則將它報告給您的系統管理員。將會傳送訊息。"
+    may_report_unflag: "如果您認為訊息誤遭加上標幟，則回報給您的管理員。會將訊息取消標幟。"
+    override: "覆寫並傳送"
+    override_flagged: "覆寫並取消標幟"
+    override_report: "覆寫並傳送，並且向我的系統管理員報告此問題"
+    override_report_flagged: "覆寫並取消標幟，並且向我的系統管理員報告此問題"
+    report_wrong: "向我的系統管理員報告此問題。此訊息並未違反 組織原則"
+    justification: "輸入您的理由"
+    report_send: "報告並傳送"
+    report_unflag: "回報並取消標幟"
+    report: "報告"
+    confirm: "確認"
   reminder_due: "提醒: %{time}"
   feedback_title: "提交意見反應給 %{app}"
   feedback_like: "讚"
@@ -3588,6 +3622,9 @@ shared_tab:
   sort_type: "類型"
   filter_folder: "篩選此資料夾"
   filter_loaded: "篩選已載入的共享項目"
+  search_shared: "搜尋共用項目"
+  load_older_messages: "載入較早的訊息"
+  search_older_messages: "在較早的訊息中搜尋"
   refresh: "重新整理資料夾"
   sort_ascending: "遞增"
   sort_descending: "遞減"
@@ -4022,3 +4059,13 @@ voice_note:
   retry: "再試一次"
   failed: "無法播放語音訊息"
   position: "語音訊息中的位置"
+workflows_dialog:
+  title: "工作流程"
+  select: "選取您想要為 %{place} 設定的工作流程。"
+  find: "尋找工作流程"
+  notify_chat: "通知聊天訊息"
+  notify_team: "通知小組"
+  digest: "張貼摘要"
+  all: "所有範本"
+  none: "似乎沒有任何建議的工作流程"
+  manage: "管理工作流程"

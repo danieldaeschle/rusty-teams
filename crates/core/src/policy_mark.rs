@@ -30,6 +30,9 @@ pub struct PolicyMark {
     pub blocked: bool,
     #[serde(default)]
     pub reported: bool,
+    /// The sender can look up what to do about it.
+    #[serde(default)]
+    pub has_case: bool,
 }
 
 impl PolicyMark {
@@ -59,6 +62,7 @@ impl PolicyMark {
             rule,
             blocked,
             reported: found["userAction"].as_u64() == Some(REPORTED),
+            has_case: chatsvc::policy_case::sender_copy_id(&found).is_some(),
         })
     }
 
@@ -128,6 +132,7 @@ mod tests {
             rule: PolicyRule::Organization,
             blocked: true,
             reported: false,
+            has_case: false,
         };
         let record = MessageRecord {
             sender_id: Some("ada".into()),
@@ -156,10 +161,14 @@ mod tests {
             rule: PolicyRule::Organization,
             blocked: true,
             reported: false,
+            has_case: false,
         };
         let violation = json!({"state": 1, "violationType": "dlp", "userAction": 0});
         assert_eq!(mark(json!(violation.to_string())), Some(blocked));
-        assert_eq!(mark(violation), Some(blocked));
+        assert_eq!(mark(violation.clone()), Some(blocked));
+        let mut with_case = violation;
+        with_case["genericStreamItemId"] = json!("7");
+        assert!(mark(with_case).unwrap().has_case);
         assert_eq!(mark(json!({"state": 1})), Some(blocked));
         assert_eq!(mark(json!({"state": 0, "violationType": "dlp"})), None);
         assert_eq!(mark(json!({"state": 1, "violationType": "new"})), None);

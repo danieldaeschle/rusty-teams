@@ -247,6 +247,12 @@ impl ConversationView {
             cx.notify();
             return;
         }
+        if outgoing.exceeds_message_size_limit() {
+            self.notice = Some(crate::i18n::tr("conversation.notice.message_too_large"));
+            composer.update(cx, |composer, cx| composer.fail_schedule(cx));
+            cx.notify();
+            return;
+        }
         let html = scheduled_html(&outgoing);
         let images = outgoing.extras().images;
         let to_edit = outgoing.files_to_edit();
@@ -410,6 +416,16 @@ impl ConversationView {
         if !changeable {
             self.restore_unsent(
                 &crate::i18n::tr("conversation.notice.scheduled_edit_lost"),
+                &outgoing,
+                None,
+                window,
+                cx,
+            );
+            return;
+        }
+        if outgoing.exceeds_message_size_limit() {
+            self.restore_unsent(
+                &crate::i18n::tr("conversation.notice.message_too_large"),
                 &outgoing,
                 None,
                 window,

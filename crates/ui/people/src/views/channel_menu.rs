@@ -8,6 +8,7 @@ use super::channel_admin_dialogs::{
     confirm_delete_channel, confirm_leave_channel, open_edit_channel_dialog,
 };
 use super::widgets::menu_icon;
+use super::workflows_dialog::open_workflows;
 use crate::app_state::AppState;
 use crate::channel_menu::{ChannelMenuItem, MenuEntry, channel_menu_entries};
 use crate::i18n::tr;
@@ -53,6 +54,10 @@ pub fn channel_menu(
                             open_edit_channel_dialog(action_state.clone(), &action_id, window, cx);
                             return;
                         }
+                        ChannelMenuItem::Workflows => {
+                            open_workflows(&action_state, &action_id, window, cx);
+                            return;
+                        }
                         ChannelMenuItem::LeaveChannel => {
                             confirm_leave_channel(action_state.clone(), &action_id, window, cx);
                             return;
@@ -77,6 +82,7 @@ pub fn channel_menu(
                         | ChannelMenuItem::Notifications
                         | ChannelMenuItem::MoveTo
                         | ChannelMenuItem::EditChannel
+                        | ChannelMenuItem::Workflows
                         | ChannelMenuItem::LeaveChannel
                         | ChannelMenuItem::DeleteChannel => {}
                     });
@@ -128,6 +134,7 @@ fn channel_menu_icon(item: ChannelMenuItem) -> IconName {
         ChannelMenuItem::EditChannel => IconName::Pencil,
         ChannelMenuItem::ManageChannel => IconName::Settings,
         ChannelMenuItem::CopyLink => IconName::Link,
+        ChannelMenuItem::Workflows => IconName::Zap,
         ChannelMenuItem::LeaveChannel => IconName::LogOut,
         ChannelMenuItem::DeleteChannel => IconName::Trash,
     }

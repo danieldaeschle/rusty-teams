@@ -190,6 +190,14 @@ impl MessageRecord {
     }
 }
 
+/// What tells an edited or deleted message from the copy known before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageVersion {
+    pub created_at: DateTime<Utc>,
+    pub edited_at: Option<DateTime<Utc>>,
+    pub deleted: bool,
+}
+
 /// Graph `chatMessage.importance`; chatsvc keeps the same value in the message property `importance`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum MessageImportance {
@@ -454,6 +462,7 @@ pub struct TeamRights {
     pub edit_channel: bool,
     pub delete_channel: bool,
     pub leave: bool,
+    pub add_workflow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

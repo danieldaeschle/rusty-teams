@@ -510,6 +510,21 @@ impl AppState {
         receiver
     }
 
+    /// The service sends no names for the people in the options.
+    pub fn with_option_names(
+        &self,
+        mut options: calling::MeetingOptions,
+    ) -> calling::MeetingOptions {
+        if let Some(people) = &mut options.co_organizers {
+            let names = self
+                .store
+                .display_names(&people.object_ids())
+                .unwrap_or_default();
+            people.name_people(|user_id| names.get(user_id).cloned());
+        }
+        options
+    }
+
     pub fn event_meeting_options(
         &self,
         target: calling::MeetingTarget,

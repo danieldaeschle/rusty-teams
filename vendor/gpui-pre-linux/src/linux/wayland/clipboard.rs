@@ -21,6 +21,33 @@ pub(crate) const FILE_LIST_MIME_TYPE: &str = "text/uri-list";
 /// Text mime types that we'll accept from other programs.
 pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
 
+/// The mime types to offer to other programs for `item`.
+pub(crate) fn offered_mime_types(item: &ClipboardItem) -> Vec<&'static str> {
+    let mut mime_types: Vec<&'static str> =
+        images(item).map(|image| image.format.mime_type()).collect();
+    if mime_types.is_empty() || item.text().is_some() {
+        mime_types.extend(TEXT_MIME_TYPES);
+    }
+    mime_types
+}
+
+fn images(item: &ClipboardItem) -> impl Iterator<Item = &Image> {
+    item.entries().iter().filter_map(|entry| match entry {
+        ClipboardEntry::Image(image) => Some(image),
+        _ => None,
+    })
+}
+
+fn bytes_for(item: &ClipboardItem, mime_type: &str) -> Option<Vec<u8>> {
+    if let Some(image) = images(item).find(|image| image.format.mime_type() == mime_type) {
+        return Some(image.bytes.clone());
+    }
+    TEXT_MIME_TYPES
+        .contains(&mime_type)
+        .then(|| item.text().map(String::into_bytes))
+        .flatten()
+}
+
 pub(crate) struct Clipboard {
     connection: Connection,
     loop_handle: LoopHandle<'static, ()>,
@@ -174,19 +201,17 @@ impl Clipboard {
         self.self_mime.clone()
     }
 
-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
-        if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
-            self.send_bytes(fd, text.as_bytes().to_owned());
+    pub fn send(&self, mime_type: String, fd: OwnedFd) {
+        if let Some(bytes) = (self.contents.as_ref()).and_then(|item| bytes_for(item, &mime_type)) {
+            self.send_bytes(fd, bytes);
         }
     }
 
-    pub fn send_primary(&self, _mime_type: String, fd: OwnedFd) {
-        if let Some(text) = self
-            .primary_contents
-            .as_ref()
-            .and_then(|contents| contents.text())
+    pub fn send_primary(&self, mime_type: String, fd: OwnedFd) {
+        if let Some(bytes) =
+            (self.primary_contents.as_ref()).and_then(|item| bytes_for(item, &mime_type))
         {
-            self.send_bytes(fd, text.as_bytes().to_owned());
+            self.send_bytes(fd, bytes);
         }
     }
 
@@ -227,6 +252,14 @@ impl Clipboard {
     }
 
     pub fn send_bytes(&self, fd: OwnedFd, bytes: Vec<u8>) {
+        // An image is larger than the pipe: a blocking write would hold the app until the other
+        // program has read it.
+        unsafe {
+            let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+            if flags != -1 {
+                libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
+            }
+        }
         let mut written = 0;
         self.loop_handle
             .insert_source(
@@ -253,5 +286,36 @@ impl Clipboard {
                 },
             )
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat};
+
+    use super::{TEXT_MIME_TYPES, bytes_for, offered_mime_types};
+
+    #[test]
+    fn an_image_is_offered_as_an_image() {
+        let image = Image::from_bytes(ImageFormat::Png, vec![1, 2, 3]);
+        let mut item = ClipboardItem::new_image(&image);
+        assert_eq!(offered_mime_types(&item), ["image/png"]);
+        assert_eq!(bytes_for(&item, "image/png"), Some(vec![1, 2, 3]));
+        assert_eq!(bytes_for(&item, "text/plain"), None);
+
+        item.entries
+            .push(ClipboardEntry::String("a cat".to_owned().into()));
+        let offered = offered_mime_types(&item);
+        assert_eq!(offered[0], "image/png");
+        assert_eq!(offered[1..], TEXT_MIME_TYPES);
+        assert_eq!(bytes_for(&item, "UTF8_STRING"), Some(b"a cat".to_vec()));
+    }
+
+    #[test]
+    fn text_is_offered_as_text() {
+        let item = ClipboardItem::new_string("hello".to_owned());
+        assert_eq!(offered_mime_types(&item), TEXT_MIME_TYPES);
+        assert_eq!(bytes_for(&item, "text/plain"), Some(b"hello".to_vec()));
+        assert_eq!(bytes_for(&item, "image/png"), None);
     }
 }

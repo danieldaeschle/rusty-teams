@@ -19,7 +19,7 @@ use crate::browser_control::BrowserControl;
 use crate::browser_sign_in::BrowserSignInState;
 use crate::call::{ActiveCall, CallLauncher, CallMedia, MissedCall, Rings};
 use crate::card_state::{CardState, TaskDialogState};
-use crate::data::{self, Directory, PresenceKind};
+use crate::data::{self, Directory};
 use crate::forward_selection::ForwardSelection;
 use crate::image_view_gallery::MediaViewerRequest;
 use crate::local_previews::{LocalPreview, load_local_previews};
@@ -179,6 +179,12 @@ pub enum AppEvent {
         video: bool,
     },
     StatusMessage,
+    /// Live updates were missed since this time, and the chat list was read after it. `quiet`:
+    /// nothing is known to be lost, the messages are only looked for.
+    MissedUpdates {
+        since: DateTime<Utc>,
+        quiet: bool,
+    },
     /// The session is there and `engine` is set.
     EngineReady,
     PersonalSessionChanged,
@@ -303,6 +309,17 @@ pub struct AppState {
     presence_refresh_task: Option<Task<()>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
+    pub(crate) personal_chat_settings_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    skin_tone_save_generation: u64,
+    skin_tone_saves_in_flight: usize,
+    confirmed_skin_tone: Option<u8>,
+    pub(crate) personal_chat_setting_generations: std::collections::HashMap<&'static str, u64>,
+    pub(crate) personal_chat_setting_completions: std::collections::HashMap<&'static str, u64>,
+    pub(crate) personal_chat_setting_in_flight: std::collections::HashMap<&'static str, usize>,
+    pub(crate) confirmed_personal_chat_settings:
+        std::collections::HashMap<&'static str, Option<serde_json::Value>>,
+    chat_section_generation: u64,
+    pending_chat_sections: std::collections::HashMap<ChatSection, (u64, bool)>,
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
     /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
@@ -715,6 +732,9 @@ impl AppState {
 
     /// Account settings read once at start; read again when the connection comes back after one failed.
     fn refresh_account_settings(&mut self, cx: &mut Context<Self>) {
+        if self.skin_tone_saves_in_flight == 0 {
+            self.confirmed_skin_tone = Some(teams_core::skin_tone(&self.store));
+        }
         self.refresh_translation_settings(cx);
         self.refresh_recording_policy(cx);
         self.refresh_messaging_policy(cx);
@@ -886,6 +906,16 @@ impl AppState {
             custom_emoji_saved: true,
             presence_refresh_task: None,
             personal_session: None,
+            personal_chat_settings_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+            skin_tone_save_generation: 0,
+            skin_tone_saves_in_flight: 0,
+            confirmed_skin_tone: None,
+            personal_chat_setting_generations: std::collections::HashMap::new(),
+            personal_chat_setting_completions: std::collections::HashMap::new(),
+            personal_chat_setting_in_flight: std::collections::HashMap::new(),
+            confirmed_personal_chat_settings: std::collections::HashMap::new(),
+            chat_section_generation: 0,
+            pending_chat_sections: std::collections::HashMap::new(),
             personal_realtime_started: false,
             personal_realtime_generation: 0,
             personal_activity: None,
@@ -1212,6 +1242,24 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn expand_sections(&mut self, section_ids: &[String], cx: &mut Context<Self>) {
+        let newly_expanded: Vec<String> = section_ids
+            .iter()
+            .filter(|id| !data::is_pending_folder(id) && self.collapsed.contains(*id))
+            .cloned()
+            .collect();
+        if newly_expanded.is_empty() {
+            return;
+        }
+        for id in &newly_expanded {
+            self.collapsed.remove(id);
+            self.sync_folder_expanded(id, true);
+        }
+        self.save_collapsed();
+        cx.emit(AppEvent::Sidebar);
+        cx.notify();
+    }
+
     pub fn mark_all_chats_read(&mut self, cx: &mut Context<Self>) {
         let unread: Vec<String> = self
             .sidebar
@@ -1315,6 +1363,69 @@ impl AppState {
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.mode.read_only {
+            self.raise_notice(app_base::ui_locale::tr("state.read_only.chat"), None, cx);
+            return;
+        }
+        if self.engine.is_none()
+            && !self.mode.demo
+            && let Some(session) = self.personal_session.clone()
+        {
+            self.chat_section_generation = self.chat_section_generation.wrapping_add(1);
+            let generation = self.chat_section_generation;
+            self.pending_chat_sections
+                .insert(section, (generation, enabled));
+            let mut updated = self.directory.section_settings;
+            updated.set(section, enabled);
+            self.apply_section_settings(updated, cx);
+            let settings_lock = self.personal_chat_settings_lock.clone();
+            self.run_chat_action(
+                app_base::ui_locale::tr("state.label.chat_list_setting"),
+                async move {
+                    let _guard = settings_lock.lock().await;
+                    let transport = chatsvc::personal::PersonalCookieTransport::new(&session);
+                    chatsvc::UserSettings::for_personal(transport)
+                        .set_chat_section(section, enabled)
+                        .await
+                        .map_err(Into::into)
+                },
+                move |state, cx| {
+                    if state
+                        .pending_chat_sections
+                        .get(&section)
+                        .is_some_and(|(pending_gen, _)| *pending_gen == generation)
+                    {
+                        state.pending_chat_sections.remove(&section);
+                    }
+                    let mut visible = teams_core::stored_section_settings(&state.store)
+                        .unwrap_or(state.directory.section_settings);
+                    for (&pending_section, &(_, pending_enabled)) in &state.pending_chat_sections {
+                        visible.set(pending_section, pending_enabled);
+                    }
+                    state.apply_section_settings(visible, cx);
+                },
+                move |state, cx| {
+                    let mut committed =
+                        teams_core::stored_section_settings(&state.store).unwrap_or_default();
+                    committed.set(section, enabled);
+                    let _ = teams_core::store_section_settings(&state.store, &committed);
+                    if state
+                        .pending_chat_sections
+                        .get(&section)
+                        .is_some_and(|(pending_gen, _)| *pending_gen == generation)
+                    {
+                        state.pending_chat_sections.remove(&section);
+                    }
+                    let mut visible = committed;
+                    for (&pending_section, &(_, pending_enabled)) in &state.pending_chat_sections {
+                        visible.set(pending_section, pending_enabled);
+                    }
+                    state.apply_section_settings(visible, cx);
+                },
+                cx,
+            );
+            return;
+        }
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
@@ -1342,21 +1453,85 @@ impl AppState {
     }
 
     pub fn set_skin_tone(&mut self, tone: u8, cx: &mut Context<Self>) {
+        if self.mode.read_only {
+            self.raise_notice(app_base::ui_locale::tr("state.read_only.chat"), None, cx);
+            return;
+        }
+        if self.engine.is_none()
+            && !self.mode.demo
+            && let Some(session) = self.personal_session.clone()
+        {
+            if self.skin_tone_saves_in_flight == 0 || self.confirmed_skin_tone.is_none() {
+                self.confirmed_skin_tone = Some(teams_core::skin_tone(&self.store));
+            }
+            self.skin_tone_save_generation = self.skin_tone_save_generation.wrapping_add(1);
+            self.skin_tone_saves_in_flight += 1;
+            let generation = self.skin_tone_save_generation;
+            let settings_lock = self.personal_chat_settings_lock.clone();
+            let _ = teams_core::store_account_skin_tone(&self.store, tone);
+            self.run_chat_action(
+                app_base::ui_locale::tr("state.label.skin_tone"),
+                async move {
+                    let _guard = settings_lock.lock().await;
+                    let transport = chatsvc::personal::PersonalCookieTransport::new(&session);
+                    chatsvc::UserSettings::for_personal(transport)
+                        .set_skin_tone(tone)
+                        .await
+                        .map_err(Into::into)
+                },
+                move |state, _| {
+                    state.skin_tone_saves_in_flight =
+                        state.skin_tone_saves_in_flight.saturating_sub(1);
+                    if state.skin_tone_save_generation == generation
+                        && let Some(confirmed) = state.confirmed_skin_tone
+                    {
+                        let _ = teams_core::store_account_skin_tone(&state.store, confirmed);
+                    }
+                },
+                move |state, _| {
+                    state.skin_tone_saves_in_flight =
+                        state.skin_tone_saves_in_flight.saturating_sub(1);
+                    state.confirmed_skin_tone = Some(tone);
+                    if state.skin_tone_saves_in_flight == 0 {
+                        let _ = teams_core::store_account_skin_tone(&state.store, tone);
+                    }
+                },
+                cx,
+            );
+            return;
+        }
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
-        let previous = teams_core::skin_tone(&self.store);
+        if self.skin_tone_saves_in_flight == 0 || self.confirmed_skin_tone.is_none() {
+            self.confirmed_skin_tone = Some(teams_core::skin_tone(&self.store));
+        }
+        self.skin_tone_save_generation = self.skin_tone_save_generation.wrapping_add(1);
+        let generation = self.skin_tone_save_generation;
         let _ = teams_core::store_account_skin_tone(&self.store, tone);
         let Some(engine) = engine_or_demo else {
+            self.confirmed_skin_tone = Some(tone);
             return;
         };
+        self.skin_tone_saves_in_flight += 1;
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.skin_tone"),
             async move { engine.set_skin_tone(tone).await },
             move |state, _| {
-                let _ = teams_core::store_account_skin_tone(&state.store, previous);
+                state.skin_tone_saves_in_flight = state.skin_tone_saves_in_flight.saturating_sub(1);
+                if state.skin_tone_save_generation == generation
+                    && let Some(confirmed) = state.confirmed_skin_tone
+                {
+                    let _ = teams_core::store_account_skin_tone(&state.store, confirmed);
+                }
             },
-            |_, _| {},
+            move |state, _| {
+                state.skin_tone_saves_in_flight = state.skin_tone_saves_in_flight.saturating_sub(1);
+                state.confirmed_skin_tone = Some(tone);
+                if state.skin_tone_saves_in_flight == 0 {
+                    let _ = teams_core::store_account_skin_tone(&state.store, tone);
+                }
+            },
             cx,
         );
     }
@@ -3914,6 +4089,9 @@ impl AppState {
                 self.refresh_reminders(cx);
                 cx.emit(AppEvent::Status);
             }
+            BackendEvent::MissedUpdates { since, quiet } => {
+                cx.emit(AppEvent::MissedUpdates { since, quiet })
+            }
             BackendEvent::SyncProgress(progress) => {
                 if self.sync_progress != progress {
                     self.sync_progress = progress;
@@ -4023,6 +4201,7 @@ impl AppState {
                 self.start_personal_realtime(session.clone(), cx);
                 self.refresh_own_status(cx);
                 self.follow_personal_status(cx);
+                self.refresh_chat_settings(cx);
                 self.refresh_personal_call_launcher(old_session_revoked, cx);
                 self.resend_outbox(cx);
                 cx.emit(AppEvent::Directory);
@@ -4342,7 +4521,7 @@ fn section_change_failed(
         Ok(Ok(())) => false,
         Ok(Err(_)) => {
             log::warn!("section change failed");
-            crate::diagnostics::record("section change: not saved");
+            log.record("section change: not saved");
             true
         }
         Err(_) => true,

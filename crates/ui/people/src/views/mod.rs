@@ -24,8 +24,9 @@ mod switcher_parts;
 mod switcher_people;
 mod switcher_rows;
 pub mod switcher_server;
+pub mod workflows_dialog;
 
-pub(crate) use app_ui_kit::widgets;
+pub(crate) use app_ui_kit::{image_memory, widgets};
 pub(crate) use app_widgets::views::{
     app_hooks, avatar, label_reason_dialog, meeting_options, proposal_parts, shortcuts,
 };

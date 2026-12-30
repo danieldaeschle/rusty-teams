@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::recording::CONSENT_STATE;
 use crate::transfer::Replacement;
@@ -142,6 +142,33 @@ pub struct ScreenStream {
     pub md_request_id: Option<u32>,
 }
 
+/// Content somebody presents (a PowerPoint Live deck, a whiteboard, an app). Teams names it at
+/// the endpoint of the presenter and tells more only to those who join its session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AnnouncedShare {
+    pub(crate) correlation_id: String,
+    pub(crate) session_id: String,
+    pub(crate) presenter: String,
+    pub(crate) participant_id: String,
+    pub(crate) controller: String,
+    pub(crate) identifier: Value,
+    subject: Value,
+    session_state: Value,
+}
+
+impl AnnouncedShare {
+    /// The share in the form of a `contentSharingUpdate`.
+    pub(crate) fn update(&self) -> Value {
+        json!({
+            "sessionId": self.session_id,
+            "identifier": self.identifier,
+            "presenter": {"id": self.presenter},
+            "subject": self.subject,
+            "sessionState": self.session_state,
+        })
+    }
+}
+
 /// Identifies a specific active screen-sharing endpoint in the roster.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ActivePresenter {
@@ -176,6 +203,7 @@ pub struct Member {
     pub video_source: Option<u32>,
     pub screen_source: Option<u32>,
     pub screen_streams: Vec<ScreenStream>,
+    pub(crate) content_shares: Vec<AnnouncedShare>,
     pub streams: Vec<String>,
     pub hand: Option<RaisedHand>,
     pub spotlight: Option<Spotlight>,
@@ -835,6 +863,16 @@ impl Roster {
             })
     }
 
+    /// Content presented by everyone but this device.
+    pub(crate) fn announced_shares(&self, own_participant_id: &str) -> Vec<AnnouncedShare> {
+        self.members
+            .iter()
+            .flat_map(|member| &member.content_shares)
+            .filter(|share| share.participant_id != own_participant_id)
+            .cloned()
+            .collect()
+    }
+
     /// All active screen-sharing endpoints other than our own local endpoint,
     /// including companion devices signed in under `own_mri`.
     pub fn other_screen_sharers(
@@ -1129,6 +1167,7 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             .filter_map(|key| participant[*key].as_str())
             .find_map(MeetingRole::parse)
     };
+    let omits_states = !has_endpoints && participant.get("publishedStates").is_none();
     Member {
         mri: mri.to_owned(),
         display_name,
@@ -1171,6 +1210,16 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         } else {
             screen_streams(&in_call_entries)
         },
+        content_shares: if !has_endpoints {
+            previous
+                .map(|member| member.content_shares.clone())
+                .unwrap_or_default()
+        } else {
+            endpoints
+                .iter()
+                .filter_map(|endpoint| announced_share(mri, endpoint))
+                .collect()
+        },
         streams: if !has_endpoints {
             previous
                 .map(|member| member.streams.clone())
@@ -1179,8 +1228,12 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             stream_summaries(&in_call)
         },
         hand: published_state(participant, &endpoints, RAISE_HANDS),
-        spotlight: published_state(participant, &endpoints, SPOTLIGHT),
-        consented_to_recording: if !has_endpoints && participant.get("publishedStates").is_none() {
+        spotlight: if omits_states {
+            previous.and_then(|member| member.spotlight.clone())
+        } else {
+            published_state(participant, &endpoints, SPOTLIGHT)
+        },
+        consented_to_recording: if omits_states {
             previous.is_some_and(|member| member.consented_to_recording)
         } else {
             published_state(participant, &endpoints, CONSENT_STATE).is_some()
@@ -1204,6 +1257,24 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             .find_map(|endpoint| leg_replacement(endpoint)),
         version,
     }
+}
+
+fn announced_share(mri: &str, endpoint: &Value) -> Option<AnnouncedShare> {
+    let session = &endpoint["contentSharing"]["sessionInformation"];
+    if session["role"] != "presenter" {
+        return None;
+    }
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    Some(AnnouncedShare {
+        correlation_id: session["contentSharingCorrelationId"].as_str()?.to_owned(),
+        session_id: text(&session["contentSharingSessionId"]),
+        presenter: mri.to_owned(),
+        participant_id: text(&endpoint["participantId"]),
+        controller: text(&session["contentSharingController"]),
+        identifier: session["identifier"].clone(),
+        subject: session["subject"].clone(),
+        session_state: session["sessionState"].clone(),
+    })
 }
 
 fn leg_replacement(endpoint: &Value) -> Option<Replacement> {
@@ -2313,6 +2384,16 @@ mod tests {
             json!({"8:orgid:a": participant("Ana", 2, "active", false, 201)}),
         ));
         assert_eq!(roster.spotlight_of("8:orgid:a"), None);
+    }
+
+    #[test]
+    fn a_reduced_update_keeps_the_spotlight() {
+        let mut roster = Roster::default();
+        let spotlit = with_spotlight(participant("Ana", 1, "active", false, 201), "sp-1", 1);
+        roster.apply(&delta(json!({"8:orgid:a": spotlit})));
+        let reduced = json!({"version": 2, "state": "active", "details": {"displayName": "Ana"}});
+        roster.apply(&delta(json!({"8:orgid:a": reduced})));
+        assert!(roster.spotlight_of("8:orgid:a").is_some());
     }
 
     #[test]

@@ -672,6 +672,8 @@ tray:
   up_next: "Następne"
   now: "Teraz"
   back_to_meeting: Wróć do spotkania
+  return: "Powrót"
+  return_to_call: "Wróć do rozmowy z użytkownikiem %{actor}"
   open: Otwórz
   quit: Zakończ
   do_not_disturb: Nie przeszkadzać
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Zauważyliśmy zakończenie wypowiedzi."
     keep_hand: "Trzymaj ją uniesioną"
     five_minutes_left: "Pozostało 5 minut spotkania."
+    spotlighted: "Jesteś uczestnikiem wyróżnionym. Twoje wideo jest wyróżnione dla wszystkich osób na spotkaniu."
+    no_longer_spotlighted: "Nie jesteś już uczestnikiem wyróżnionym"
     hand_position: "Ręka %{position}"
     reconnecting: Ponowne łączenie...
     microphone: Mikrofon
@@ -1333,6 +1337,7 @@ calls:
     admit_from_lobby: "Kto może wpuszczać z poczekalni"
     bypass_lobby: "Kto może pominąć poczekalnię"
     chat: "Czat spotkania"
+    co_organizers: "Współorganizatorzy"
     choice:
       default: "Domyślny"
       everyone: "Wszyscy"
@@ -1365,6 +1370,8 @@ calls:
     saving: "Zapisywanie..."
     title: "Opcje spotkania"
   timer:
+    minutes: "Minuty"
+    seconds: "Sekundy"
     menu_item: "Czasomierz"
     start: "Rozpocznij"
     pause: "Wstrzymaj"
@@ -1409,6 +1416,8 @@ calls:
     unpin: "Odepnij"
     whiteboard: "Tablica"
   people:
+    camera_on: "Kamera włączona"
+    muted: "Wyciszono"
     guest: "Gość"
     unverified: "Niezweryfikowane"
     admit_all: "Wpuść wszystkich"
@@ -1880,6 +1889,7 @@ sidebar:
   mark_all_read_question: "Oznaczyć wszystko na tej liście jako przeczytane?"
   mark_all_read_detail: "Tego nie można cofnąć."
   collapse_all: Zwiń wszystkie sekcje
+  expand_all: Rozwiń wszystkie sekcje
   hidden_teams: Ukryte zespoły
   shared_channel: "Kanał udostępniony"
   shared_with_other_orgs: "Ten kanał jest udostępniany członkom w innych organizacjach"
@@ -2297,6 +2307,7 @@ conversation:
     new_chat: "Upuść, aby dołączyć do nowego czatu"
     new_chat_detail: "%{files}. Obrazy trafiają do wiadomości. Pliki można dodać, gdy czat już istnieje."
   notice:
+    message_too_large: "Wiadomość jest za duża, aby ją wysłać."
     add_person: "Najpierw dodaj co najmniej jedną osobę"
     create_failed: "Nie udało się utworzyć czatu."
     delete_failed: "Nie udało się usunąć: %{error}"
@@ -2926,6 +2937,7 @@ state:
   restore_failed: "Przywrócenie wiadomości nie powiodło się. Spróbuj ponownie"
   share_outlook: "Udostępnij w programie Outlook"
   channel:
+    max_pinned_messages: "Osiągnięto maksymalną liczbę przypiętych wiadomości (%{count}). Odepnij wiadomość, aby przypiąć nową."
     notifications: "Powiadomienia kanału"
     pin: "Przypnij"
     unpin: "Odepnij"
@@ -3352,6 +3364,28 @@ message_row:
     phishing: "Ta wiadomość może być próbą wyłudzenia informacji."
     phishing_help: "Dowiedz się więcej o ochronie przed wyłudzaniem informacji"
     what_is_this: "Co to jest?"
+    what_can_i_do: "Co mogę zrobić?"
+    dialog_blocked: "Twoja wiadomość została zablokowana ze względu na zasady obowiązujące w organizacji"
+    dialog_flagged: "Twoja wiadomość została oflagowana ze względu na zasady obowiązujące w organizacji"
+    what_you_can_do: "Oto, co możesz zrobić"
+    may_override: "Zastąp zasady i wyślij wiadomość lub zgłoś ją administratorowi, jeśli Twoim zdaniem została ona zablokowana przez pomyłkę."
+    may_override_flagged: "Zastąp zasady i usuń flagę wiadomości lub zgłoś to administratorowi, jeśli twoim zdaniem wiadomość została oflagowana przez pomyłkę."
+    may_override_report: "Zastąp zasady i wyślij wiadomość. Jeśli twoim zdaniem została ona zablokowana przez pomyłkę, możesz również zgłosić ją administratorowi."
+    may_override_report_flagged: "Zastąp zasady i usuń flagę wiadomości. Jeśli twoim zdaniem została ona oflagowana przez pomyłkę, możesz również zgłosić ją administratorowi."
+    may_report: "Jeśli uważasz, że wiadomość została zablokowana przez pomyłkę, zgłoś ją do administratora. Zgłoszenie wiadomości nie spowoduje jej wysłania."
+    may_report_flagged: "Jeśli uważasz, że wiadomość została oflagowana przez pomyłkę, zgłoś sprawę administratorowi. Zgłoszenie nie spowoduje usunięcia flagi."
+    may_report_send: "Jeśli uważasz, że wiadomość została zablokowana przez pomyłkę, zgłoś ją do administratora. Wiadomość zostanie wysłana."
+    may_report_unflag: "Jeśli uważasz, że wiadomość została oflagowana przez pomyłkę, zgłoś sprawę administratorowi. Flaga wiadomości zostanie usunięta."
+    override: "Zastąp zasady i wyślij"
+    override_flagged: "Zastąp i usuń flagę"
+    override_report: "Zastąp i wyślij oraz zgłoś do administratora"
+    override_report_flagged: "Zastąp i usuń flagę oraz zgłoś do administratora"
+    report_wrong: "Zgłoś to administratorowi. Ta wiadomość nie narusza zasad obowiązujących w organizacji"
+    justification: "Wpisz swoje uzasadnienie"
+    report_send: "Zgłoś i wyślij"
+    report_unflag: "Zgłoś i usuń flagę"
+    report: "Zgłoś"
+    confirm: "Potwierdź"
   reminder_due: "Przypomnienie: %{time}"
   feedback_title: "Prześlij opinię do %{app}"
   feedback_like: "Lubię to"
@@ -3588,6 +3622,9 @@ shared_tab:
   sort_type: "Typ"
   filter_folder: "Filtruj ten folder"
   filter_loaded: "Filtruj załadowane udostępnione elementy"
+  search_shared: "Szukaj w udostępnionych elementach"
+  load_older_messages: "Załaduj starsze wiadomości"
+  search_older_messages: "Szukaj w starszych wiadomościach"
   refresh: "Odśwież folder"
   sort_ascending: "Rosnąco"
   sort_descending: "Malejąco"
@@ -4022,3 +4059,13 @@ voice_note:
   retry: "Spróbuj ponownie"
   failed: "Nie można odtworzyć wiadomości głosowej"
   position: "Pozycja w wiadomości głosowej"
+workflows_dialog:
+  title: "Przepływy pracy"
+  select: "Wybierz przepływ pracy, który chcesz skonfigurować dla %{place}."
+  find: "Znajdowanie przepływów pracy"
+  notify_chat: "Powiadom czat"
+  notify_team: "Powiadom zespół"
+  digest: "Opublikuj podsumowanie"
+  all: "Wszystkie szablony"
+  none: "Wygląda na to, że nie ma żadnych sugerowanych przepływów pracy"
+  manage: "Zarządzanie funkcją Przepływy pracy"

@@ -568,6 +568,7 @@ mod tests {
             rule: PolicyRule::Organization,
             blocked: true,
             reported: false,
+            has_case: false,
         });
         assert_eq!(content_of(&row), tr("message_row.policy.blocked"));
     }
