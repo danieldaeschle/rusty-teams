@@ -914,7 +914,7 @@ calls:
     details: "Anrufdetails"
     title: Anrufe
     history: Verlauf
-    filter_history: "Nach Name oder Nummer filtern"
+    filter_history: "Nach Namen oder Nummer filtern"
     speed_dial: Kurzwahl
     speed_dial_empty: "Fügen Sie Personen zu Kurzwahl hinzu, um schnell darauf zugreifen zu können."
     expired: "Frühere Anrufverlaufsdatensätze sind nicht verfügbar. Die ältere Anrufliste wird aufgrund der Aufbewahrungsrichtlinie Ihrer Organisation gelöscht."

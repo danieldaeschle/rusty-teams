@@ -914,7 +914,7 @@ calls:
     details: "Arama ayrıntıları"
     title: Aramalar
     history: Geçmiş
-    filter_history: "Ada veya numaraya göre filtrele"
+    filter_history: "Ad veya numaraya göre filtreleyin"
     speed_dial: Hızlı arama
     speed_dial_empty: Hızlı erişim için kişileri hızlı aramaya ekleyin.
     expired: "Geçmiş arama geçmişi kayıtları kullanılamıyor. Kuruluşunuzun bekletme ilkesi nedeniyle eski arama geçmişi silindi."

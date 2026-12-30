@@ -914,7 +914,7 @@ calls:
     details: "Dettagli chiamata"
     title: Chiamate
     history: Cronologia
-    filter_history: "Filtra per nome o numero"
+    filter_history: "Filtra in base al nome o al numero"
     speed_dial: Composizione rapida
     speed_dial_empty: "Aggiungi persone alla chiamata rapida per l'accesso rapido."
     expired: "Record della cronologia delle chiamate precedenti non disponibili. La cronologia delle chiamate meno recenti è stata eliminata a causa dei criteri di conservazione dell'organizzazione."

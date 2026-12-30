@@ -914,7 +914,7 @@ calls:
     details: "通話詳細資料"
     title: 通話
     history: "歷程記錄"
-    filter_history: "依姓名或號碼篩選"
+    filter_history: "以名稱或數字進行篩選"
     speed_dial: 快速撥號
     speed_dial_empty: "將人員新增至快速撥號以快速存取。"
     expired: "無法使用過去的通話記錄。已依照貴組織的保留原則刪除較舊的通話記錄。"
