@@ -282,6 +282,38 @@ impl<P: MessageTransport, M: CsaTransport> SoundSettingsClient<P, M> {
     }
 }
 
+/// The sounds of a personal account. It has no ringtones: those stay on this device.
+pub struct PersonalSoundSettings<T: MessageTransport> {
+    properties: UserSettings<T>,
+}
+
+impl<T: MessageTransport> PersonalSoundSettings<T> {
+    pub fn new(transport: T) -> Self {
+        PersonalSoundSettings {
+            properties: UserSettings::for_personal(transport),
+        }
+    }
+
+    pub async fn read(&self, ringtones: RingtoneAssignments) -> Result<SoundSettings> {
+        let properties = self.properties.properties().await?;
+        Ok(SoundSettings {
+            ringtones,
+            ..parse_sound_settings(&properties, &Value::Null)
+        })
+    }
+
+    pub async fn write(&self, previous: &SoundSettings, updated: &SoundSettings) -> Result<()> {
+        if !previous.personal_part_differs(updated) {
+            return Ok(());
+        }
+        let properties = self.properties.properties().await?;
+        let merged = merge_sound_settings(&properties, previous, updated);
+        self.properties
+            .set_property(PERSONAL_SETTINGS_KEY, Value::String(merged))
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

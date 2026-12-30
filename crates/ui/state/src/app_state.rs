@@ -563,6 +563,8 @@ pub struct AppState {
     pub(crate) priority_contacts_task: Option<Task<()>>,
     pub storyline_policy: teams_core::StorylinePolicy,
     pub account_sounds: Option<chatsvc::sound_settings::SoundSettings>,
+    /// The sounds before a choice that waits for the connection to the account.
+    pub(crate) unsent_sounds_from: Option<chatsvc::sound_settings::SoundSettings>,
     pub chat_settings: teams_core::ChatSettingsDocument,
     pub markdown_mode: bool,
     pub actions_on_right_click: bool,
@@ -1125,6 +1127,7 @@ impl AppState {
             priority_contacts_task: None,
             storyline_policy: teams_core::StorylinePolicy::default(),
             account_sounds: None,
+            unsent_sounds_from: None,
             chat_settings,
             markdown_mode,
             actions_on_right_click,
@@ -3764,6 +3767,7 @@ impl AppState {
             BackendEvent::Connection(connection) => {
                 if matches!(connection, ConnectionState::LoginRequired) {
                     chatsvc::forget_skype_tokens();
+                    self.unsent_sounds_from = None;
                     // A stored Teams Free session would keep sending through a tab that no
                     // longer matches the expected account. Clones in the outbox and the
                     // realtime receiver share this revoke.
@@ -4263,6 +4267,7 @@ impl AppState {
                 self.refresh_own_status(cx);
                 self.follow_personal_status(cx);
                 self.refresh_chat_settings(cx);
+                self.refresh_sound_settings(cx);
                 self.refresh_personal_call_launcher(old_session_revoked, cx);
                 self.resend_outbox(cx);
                 cx.emit(AppEvent::Directory);

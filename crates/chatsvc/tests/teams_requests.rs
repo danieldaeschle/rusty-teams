@@ -17,6 +17,8 @@ use chatsvc::presence::{
     WorkLocationKind,
 };
 use chatsvc::recap::RecordingFile;
+use chatsvc::sound_settings::{PersonalSoundSettings, SoundSettings};
+use chatsvc::sounds::AlertSound;
 use chatsvc::workplace::{CheckIn, WifiNetwork, WorkplaceService};
 use chatsvc::{
     ActivityFeed, ChatRequests, Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result,
@@ -230,6 +232,32 @@ async fn messages_are_written_as_teams_does() {
     let request = sent!(Recorder::answering(forwarded), |messages| messages
         .forward_messages(CHAT, "19:other@thread.v2", &["42".to_owned()], ""));
     check("forward messages", &request);
+}
+
+#[tokio::test]
+async fn a_personal_account_keeps_its_chosen_sound() {
+    let stored = json!({"toastSettings": {"Like": true}}).to_string();
+    let recorder = Recorder::answering(json!({"userPersonalSettings": stored}));
+    let previous = SoundSettings::default();
+    let updated = SoundSettings {
+        notification_sound_type: AlertSound::Tap,
+        ..previous.clone()
+    };
+    let sounds = PersonalSoundSettings::new(&recorder);
+    sounds.write(&previous, &updated).await.unwrap();
+    let request = recorder.write();
+    check("choose a sound on a personal account", &request);
+    let body = request.body.unwrap();
+    let written: Value =
+        serde_json::from_str(body["userPersonalSettings"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        written,
+        json!({"toastSettings": {"Like": true, "alertSoundType": "Tap"}})
+    );
+
+    let recorder = Recorder::answering(body);
+    let sounds = PersonalSoundSettings::new(&recorder);
+    assert_eq!(sounds.read(previous.ringtones).await.unwrap(), updated);
 }
 
 #[tokio::test]

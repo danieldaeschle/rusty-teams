@@ -209,6 +209,15 @@
         }
       }
     },
+    "choose a sound on a personal account": {
+      "source": "Teams web, `userPersonalSettings` with `toastSettings.alertSoundType`; a personal account keeps its settings in the same property of its own service",
+      "service": "personal",
+      "method": "PUT",
+      "path": "v1/users/ME/properties?name=userPersonalSettings",
+      "body": {
+        "userPersonalSettings": "<string>"
+      }
+    },
     "take a reaction back on a personal account": {
       "source": "reaction picker of the Teams desktop client 26334.1703.5459.7547 for a personal account, which sends `emoji.id`",
       "service": "personal",
