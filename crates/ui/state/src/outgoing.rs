@@ -247,8 +247,8 @@ mod tests {
 
     #[test]
     fn message_size_limit_allows_up_to_90112_bytes_and_rejects_above() {
-        let base_len = empty_outgoing(Draft::from_markdown("")).html().len();
-        let exact = "a".repeat(MAX_MESSAGE_CONTENT_BYTES - base_len);
+        let markup = empty_outgoing(Draft::from_markdown("a")).html().len() - 1;
+        let exact = "a".repeat(MAX_MESSAGE_CONTENT_BYTES - markup);
         let at_limit = empty_outgoing(Draft::from_markdown(&exact));
         assert_eq!(at_limit.html().len(), MAX_MESSAGE_CONTENT_BYTES);
         assert!(!at_limit.exceeds_message_size_limit());
