@@ -3267,6 +3267,9 @@ channel_dialog:
   edit_title: "Edit \"%{channel}\" channel in \"%{team}\" team"
   name_placeholder: "Letters, numbers, and spaces are allowed"
   private: "Private: Specific teammates have access"
+  shared: "Shared: People or teams in your org or outside your org have access"
+  share_with_team: "Share this channel with everyone on the team"
+  share_with_team_hint: "Check this if you want all team members to see and have access to the channel. If you don't want to share the channel with your team - or you only want to share with specific people - uncheck it."
   standard: "Standard: Everyone on the team has access"
 chat_menu:
   all_new_messages: "All new messages"

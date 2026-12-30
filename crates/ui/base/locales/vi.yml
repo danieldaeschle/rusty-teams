@@ -3267,6 +3267,9 @@ channel_dialog:
   edit_title: "Chỉnh sửa kênh \"%{channel}\" trong nhóm \"%{team}\""
   name_placeholder: "Cho phép chữ cái, số và dấu cách"
   private: "Riêng tư: Chỉ một số thành viên cụ thể có quyền truy nhập"
+  shared: "Được chia sẻ: Mọi người hoặc nhóm trong tổ chức của bạn hoặc bên ngoài tổ chức của bạn có quyền truy nhập"
+  share_with_team: "Chia sẻ kênh này với mọi người trong nhóm"
+  share_with_team_hint: "Chọn mục này nếu bạn muốn tất cả các thành viên trong nhóm xem và có quyền truy nhập vào kênh. Nếu bạn không muốn chia sẻ kênh với nhóm của mình - hoặc bạn chỉ muốn chia sẻ với những người cụ thể - hãy bỏ chọn kênh đó."
   standard: "Tiêu chuẩn: Mọi người trong nhóm đều có quyền truy nhập"
 chat_menu:
   all_new_messages: "Tất cả tin nhắn mới"

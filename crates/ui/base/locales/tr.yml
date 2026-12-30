@@ -3267,6 +3267,9 @@ channel_dialog:
   edit_title: "\"%{team}\" ekibindeki \"%{channel}\" kanalı için bağlayıcılar"
   name_placeholder: "Harf, sayı ve boşluk kullanabilirsiniz"
   private: "Özel: Belirli ekip arkadaşlarının erişimi var"
+  shared: "Paylaşılan: Kuruluşunuzdaki veya kuruluşunuzun dışındaki kişiler ya da ekipler erişebilir"
+  share_with_team: "Bu kanalı ekipteki herkesle paylaş"
+  share_with_team_hint: "Tüm ekip üyelerinin kanalı görmesini ve kanala erişebilmelerini istiyorsanız bunu işaretleyin. Kanalı ekibinizle paylaşmak istemiyor veya yalnızca belirli kişilerle paylaşmak istiyorsanız bunun işaretini kaldırın."
   standard: "Standart: Ekipteki herkesin erişimi var"
 chat_menu:
   move_failed: "Bölüm değiştirilemedi."

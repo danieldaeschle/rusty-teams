@@ -3267,6 +3267,9 @@ channel_dialog:
   edit_title: "\"%{team}\" 팀의 \"%{channel}\" 채널 편집"
   name_placeholder: "문자, 숫자, 공백이 허용됩니다."
   private: "비공개: 팀의 특정 사용자가 액세스할 수 있습니다."
+  shared: "공유: 조직 내 또는 조직 외부의 사람이나 팀이 액세스할 수 있습니다"
+  share_with_team: "팀의 모든 사용자와 이 채널 공유"
+  share_with_team_hint: "모든 팀 구성원이 채널을 보고 채널에 액세스할 수 있도록 하려면 이를 확인합니다. 팀과 채널을 공유하지 않거나 특정 사용자와만 공유하려는 경우 이 항목을 선택 취소합니다."
   standard: "표준: 팀의 모든 사람이 액세스할 수 있습니다."
 chat_menu:
   all_new_messages: "모든 새 메시지"

@@ -151,7 +151,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
 | `/groups/{groupId}/archive?setSpoSiteReadOnlyForMembers=true`, `/groups/{groupId}/unarchive` | POST | `crates/chatsvc/src/team_admin.rs` | archive or restore a team | W | yes - `POST /teams/{id}/archive`, but the Teams web token has no `TeamSettings.ReadWrite.All` |
-| `/teams/{groupId}/channels?forceSync=false` | POST | `crates/chatsvc/src/team_admin.rs` | create private channel | W | yes - `POST /teams/{id}/channels` with `membershipType: private`, no `Channel.Create` in the Teams web token |
+| `/teams/{groupId}/channels?forceSync=false` | POST | `crates/chatsvc/src/team_admin.rs` | create private or shared channel (`channelType` `Private` or `Shared`, `sharedWithParentTeam`) | W | yes - `POST /teams/{id}/channels` with `membershipType: private` or `shared`, no `Channel.Create` in the Teams web token |
 | `/teams/{groupId}/channels/{OID:substrateGroupId@tenant}?forceSync=false` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename / delete private channel | W | yes - as for standard channels, same missing scopes |
 | `/teams/{groupId}/channels/{OID:substrateGroupId@tenant}/restore` | PATCH | `crates/chatsvc/src/deleted_channels.rs` | bring back a deleted private or shared channel | W | no |
 

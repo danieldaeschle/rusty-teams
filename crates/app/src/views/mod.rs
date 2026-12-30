@@ -9,6 +9,8 @@ mod chat_list_menu_tests;
 mod chat_list_speech_tests;
 pub mod cold_start_email;
 pub mod connection_banner;
+#[cfg(test)]
+mod create_channel_dialog_tests;
 pub mod join_team_page;
 mod manage_team_channels;
 pub mod manage_team_page;

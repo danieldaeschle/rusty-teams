@@ -3267,6 +3267,9 @@ channel_dialog:
   edit_title: "编辑“%{team}”团队中的“%{channel}”频道"
   name_placeholder: "允许使用字母、数字和空格"
   private: "专用：仅限指定团队成员访问"
+  shared: "已共享：组织中或组织外部的人员或团队具有访问权限"
+  share_with_team: "与团队中的每个人共享此频道"
+  share_with_team_hint: "如果希望所有团队成员都能看到并访问频道，请选中此项。如果不想与团队共享频道 - 或者只想与特定人员共享 - 请取消选中它。"
   standard: "标准：团队中的所有人均可访问"
 chat_menu:
   all_new_messages: "所有新消息"

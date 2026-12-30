@@ -3267,6 +3267,9 @@ channel_dialog:
   edit_title: "Upraviť kanál „%{channel}“ v tíme „%{team}“"
   name_placeholder: "Povolené sú písmená, čísla a medzery"
   private: "Súkromný: prístup majú iba vybraní členovia tímu"
+  shared: "Zdieľané: prístup majú ľudia alebo tímy vo vašej organizácii alebo mimo vašej organizácie"
+  share_with_team: "Zdieľať tento kanál so všetkými v tíme"
+  share_with_team_hint: "Ak chcete, aby všetci členovia tímu videli a mali prístup k kanálu, začiarknite toto políčko. Ak nechcete zdieľať kanál so svojím tímom, alebo chcete zdieľať len s konkrétnymi ľuďmi, zrušte jeho začiarknutie."
   standard: "Štandardný: prístup majú všetci členovia tímu"
 chat_menu:
   all_new_messages: "Všetky nové správy"

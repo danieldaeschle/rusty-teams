@@ -3267,6 +3267,9 @@ channel_dialog:
   edit_title: "Modifier le canal « %{channel} » dans l'équipe « %{team} »"
   name_placeholder: "Les lettres, chiffres et espaces sont autorisés"
   private: "Privé : seuls certains membres de l'équipe ont accès"
+  shared: "Partagé : Personnes ou les équipes de votre organisation ou en dehors de celle-là ont accès"
+  share_with_team: "Partager ce canal avec tous les membres de l’équipe"
+  share_with_team_hint: "Cochez cette case si vous souhaitez que tous les membres de l’équipe voient et aient accès au canal. Si vous ne souhaitez pas partager le canal avec votre équipe, ou que vous voulez partager uniquement avec des personnes spécifiques, décochez cette case."
   standard: "Standard : toute l'équipe a accès"
 chat_menu:
   all_new_messages: "Tous les nouveaux messages"

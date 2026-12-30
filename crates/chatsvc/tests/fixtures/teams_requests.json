@@ -248,6 +248,45 @@
       "path": "v1/threads/{conversation}/members/{person}",
       "body": null
     },
+    "create a private channel": {
+      "source": "web worker inner~2-82fe47c37e5ebb14 `createK2Channel` (`CreateK2ChannelJob`), `sharedWithParentTeam` from the checkbox `shareWithTeam` in modal.js; `membershipCapabilities` is only sent with enableCreateNextGenChannels or enableSharedChannelB2BCollab, off in config-prod",
+      "method": "POST",
+      "service": "provisioning",
+      "path": "teams/group/channels?forceSync=false",
+      "body": {
+        "spaceThreadId": "19:team@thread.tacv2",
+        "displayName": "Planning",
+        "description": "",
+        "channelType": "Private",
+        "sharedWithParentTeam": false
+      }
+    },
+    "create a shared channel for the team": {
+      "source": "web worker inner~2-82fe47c37e5ebb14 `createK2Channel` (`CreateK2ChannelJob`), `sharedWithParentTeam` from the checkbox `shareWithTeam` in modal.js; `membershipCapabilities` is only sent with enableCreateNextGenChannels or enableSharedChannelB2BCollab, off in config-prod",
+      "method": "POST",
+      "service": "provisioning",
+      "path": "teams/group/channels?forceSync=false",
+      "body": {
+        "spaceThreadId": "19:team@thread.tacv2",
+        "displayName": "Planning",
+        "description": "",
+        "channelType": "Shared",
+        "sharedWithParentTeam": true
+      }
+    },
+    "create a shared channel for chosen people": {
+      "source": "web worker inner~2-82fe47c37e5ebb14 `createK2Channel` (`CreateK2ChannelJob`), `sharedWithParentTeam` from the checkbox `shareWithTeam` in modal.js; `membershipCapabilities` is only sent with enableCreateNextGenChannels or enableSharedChannelB2BCollab, off in config-prod",
+      "method": "POST",
+      "service": "provisioning",
+      "path": "teams/group/channels?forceSync=false",
+      "body": {
+        "spaceThreadId": "19:team@thread.tacv2",
+        "displayName": "Planning",
+        "description": "",
+        "channelType": "Shared",
+        "sharedWithParentTeam": false
+      }
+    },
     "create a team": {
       "source": "web worker inner~4 `createTeam` (`beta/teams/create`), body in chunk 537011 (`displayNamePrefix`), `accessType` as numbers from `convertTeamAccessType`",
       "service": "middle tier",

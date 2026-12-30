@@ -469,6 +469,7 @@ pub struct TeamRights {
     pub owner: bool,
     pub add_channel: bool,
     pub add_private_channel: bool,
+    pub add_shared_channel: bool,
     pub edit_channel: bool,
     pub delete_channel: bool,
     pub leave: bool,

@@ -3267,6 +3267,9 @@ channel_dialog:
   edit_title: "Edytuj kanał „%{channel}” w zespole „%{team}”"
   name_placeholder: "Dozwolone są litery, cyfry i spacje"
   private: "Prywatny: dostęp mają wybrani członkowie zespołu"
+  shared: "Udostępnione: osoby lub zespoły w Twojej organizacji lub spoza organizacji mają dostęp"
+  share_with_team: "Udostępnij ten kanał wszystkim osobom w zespole"
+  share_with_team_hint: "Zaznacz to, jeśli chcesz, aby wszyscy członkowie zespołu widzieli ten kanał i mieli do niego dostęp. Jeśli nie chcesz udostępniać kanału zespołowi, lub jeśli chcesz udostępniać go określonym osobom, usuń to zaznaczenie."
   standard: "Standardowy: dostęp mają wszyscy członkowie zespołu"
 chat_menu:
   all_new_messages: "Wszystkie nowe wiadomości"

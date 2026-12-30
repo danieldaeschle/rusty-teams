@@ -3267,6 +3267,9 @@ channel_dialog:
   edit_title: "編輯「%{team}」團隊的「%{channel}」頻道"
   name_placeholder: "允許使用字母、數字及空格"
   private: "私人：僅限特定團隊成員存取"
+  shared: "已共用: 貴組織內部或外部的人員或團隊有存取權"
+  share_with_team: "與小組中的每個人共用此頻道"
+  share_with_team_hint: "如果您希望所有團隊成員都能看見並存取頻道，請選取此選項。如果您不想與您的團隊共用頻道 (或您只想要與特定人員共用)，請取消選取。"
   standard: "標準：團隊中的所有人皆可存取"
 chat_menu:
   move_failed: "無法變更區段。"

@@ -692,6 +692,38 @@ async fn tag_changes_are_written_as_teams_does() {
 }
 
 #[tokio::test]
+async fn private_and_shared_channels_are_created_as_teams_web_does() {
+    use chatsvc::ChannelPrivacy::{Private, Shared};
+    for (fixture, privacy) in [
+        ("create a private channel", Private),
+        (
+            "create a shared channel for the team",
+            Shared { with_team: true },
+        ),
+        (
+            "create a shared channel for chosen people",
+            Shared { with_team: false },
+        ),
+    ] {
+        let recorder = Recorder::answering(json!({}));
+        let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+        let channel = chatsvc::NewChannel {
+            team_thread_id: "19:team@thread.tacv2",
+            group_id: "group",
+            name: "Planning",
+            description: "",
+            privacy,
+        };
+        let mailbox = chatsvc::Mailbox {
+            object_id: "me",
+            tenant_id: "tenant",
+        };
+        admin.create_channel(&channel, mailbox).await.unwrap();
+        check(fixture, &recorder.only());
+    }
+}
+
+#[tokio::test]
 async fn channel_edit_description_only_matches_teams_web() {
     for (fixture, substrate_group_id, description) in [
         ("edit channel description", None, "Updated"),

@@ -966,6 +966,7 @@ fn layout_record(
             owner: team.rights.owner,
             add_channel: team.rights.add_channel,
             add_private_channel: team.rights.add_private_channel,
+            add_shared_channel: team.rights.add_shared_channel,
             edit_channel: team.rights.edit_channel,
             delete_channel: team.rights.delete_channel,
             leave: team.rights.leave,

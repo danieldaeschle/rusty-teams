@@ -1,10 +1,12 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::{Disableable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use store::TeamRights;
 use teams_core::ChannelPrivacy;
 
 use super::new_meeting_dialog::labeled;
@@ -24,7 +26,9 @@ struct CreateChannelForm {
     name: Entity<InputState>,
     description: Entity<InputState>,
     privacy: ChannelPrivacy,
-    private_allowed: bool,
+    /// Kept while another type is chosen.
+    share_with_team: bool,
+    rights: TeamRights,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -32,7 +36,7 @@ impl CreateChannelForm {
     fn new(
         state: Entity<AppState>,
         team_id: String,
-        private_allowed: bool,
+        rights: TeamRights,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -52,7 +56,8 @@ impl CreateChannelForm {
             name,
             description,
             privacy: ChannelPrivacy::Standard,
-            private_allowed,
+            share_with_team: true,
+            rights,
             _subscriptions: subscriptions,
         }
     }
@@ -97,6 +102,7 @@ impl CreateChannelForm {
         let option = |id: &'static str, label: String, privacy: ChannelPrivacy| {
             let form = form.clone();
             Radio::new(id)
+                .debug_selector(move || id.into())
                 .label(label)
                 .checked(self.privacy == privacy)
                 .on_click(move |_, _, cx| form.update(cx, |form, cx| form.choose(privacy, cx)))
@@ -109,13 +115,47 @@ impl CreateChannelForm {
                 tr("channel_dialog.standard"),
                 ChannelPrivacy::Standard,
             ))
-            .when(self.private_allowed, |options| {
+            .when(self.rights.add_shared_channel, |options| {
+                let shared = ChannelPrivacy::Shared {
+                    with_team: self.share_with_team,
+                };
+                options.child(option(
+                    "create-channel-shared",
+                    tr("channel_dialog.shared"),
+                    shared,
+                ))
+            })
+            .when(self.rights.add_private_channel, |options| {
                 options.child(option(
                     "create-channel-private",
                     tr("channel_dialog.private"),
                     ChannelPrivacy::Private,
                 ))
             })
+    }
+}
+
+impl CreateChannelForm {
+    fn team_choice(&self, cx: &mut Context<Self>) -> Div {
+        v_flex()
+            .gap(px(OPTION_GAP))
+            .child(
+                Checkbox::new("create-channel-share-with-team")
+                    .debug_selector(|| "create-channel-share-with-team".into())
+                    .label(tr("channel_dialog.share_with_team"))
+                    .checked(self.share_with_team)
+                    .on_click(cx.listener(|form, checked: &bool, _, cx| {
+                        form.share_with_team = *checked;
+                        let with_team = *checked;
+                        form.choose(ChannelPrivacy::Shared { with_team }, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .text_size(theme::text_small())
+                    .text_color(theme::text_muted())
+                    .child(tr("channel_dialog.share_with_team_hint")),
+            )
     }
 }
 
@@ -145,6 +185,10 @@ impl Render for CreateChannelForm {
                 &tr("channel_dialog.choose_type"),
                 self.privacy_options(cx),
             ))
+            .when(
+                matches!(self.privacy, ChannelPrivacy::Shared { .. }),
+                |form| form.child(self.team_choice(cx)),
+            )
     }
 }
 
@@ -163,8 +207,7 @@ pub fn open_create_channel_dialog(
     };
     let title = tr_with("channel_dialog.create_title", &[("team", &team_name)]);
     let team_id = team_id.to_owned();
-    let form =
-        cx.new(|cx| CreateChannelForm::new(state, team_id, rights.add_private_channel, window, cx));
+    let form = cx.new(|cx| CreateChannelForm::new(state, team_id, rights, window, cx));
     let field = form.read(cx).name.clone();
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let submit_form = form.clone();

@@ -3133,6 +3133,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
                 delete_channel: *team_id == "demo-team-1",
                 add_channel: true,
                 add_private_channel: true,
+                add_shared_channel: true,
                 leave: true,
                 add_workflow: true,
                 ..Default::default()

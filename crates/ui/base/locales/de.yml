@@ -3267,6 +3267,9 @@ channel_dialog:
   edit_title: "Kanal «%{channel}» in Team «%{team}» bearbeiten"
   name_placeholder: "Buchstaben, Zahlen und Leerzeichen sind zulässig"
   private: "Privat: Nur bestimmte Teammitglieder haben Zugriff"
+  shared: "Freigegeben: Personen oder Teams in Ihrer Organisation oder ausserhalb Ihrer Organisation haben Zugriff"
+  share_with_team: "Diesen Kanal für alle Teammitglieder freigeben"
+  share_with_team_hint: "Aktivieren Sie diese Option, wenn Sie möchten, dass allen Teammitgliedern ermöglicht werden soll, den Kanal zu sehen und auf diesen zuzugreifen. Wenn Sie den Kanal nicht für Ihr Team freigeben möchten, oder Sie diesen nur für bestimmte Personen freigeben möchten, deaktivieren Sie diese Option."
   standard: "Standard: Alle im Team haben Zugriff"
 chat_menu:
   all_new_messages: "Alle neuen Nachrichten"
