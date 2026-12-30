@@ -70,7 +70,7 @@ impl Composer {
                 .debug_selector(|| ENTER_HINT_TAG.into())
                 .w_full()
                 // The interface is not mirrored: the line stays left, only its words change sides.
-                .when(right_to_left, |line| line.flex_row_reverse().justify_end())
+                .when(right_to_left, |line| line.flex_row_reverse().justify_start())
                 .h(px(ENTER_HINT_HEIGHT))
                 .overflow_hidden()
                 .whitespace_nowrap()
