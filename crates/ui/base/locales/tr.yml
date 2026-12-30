@@ -2275,6 +2275,8 @@ conversation:
     schedule_meeting: "Toplantı zamanla"
   pin:
     fallback: Sabitlenmiş ileti
+    previous: "Önceki sabitlenmiş ileti"
+    next: "Sonraki sabitlenmiş ileti"
     unpin_for_everyone: Herkes için sabitlemeyi kaldır
     position: "%{position} / %{total}"
   deleted_tombstone: "Bu mesaj silindi."

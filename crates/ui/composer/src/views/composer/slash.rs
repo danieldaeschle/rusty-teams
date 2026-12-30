@@ -1,6 +1,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -17,6 +18,7 @@ use crate::views::app_hooks::pop_out_conversation;
 use crate::views::channel_admin_dialogs::confirm_leave_channel;
 use crate::views::chat_menu::{confirm_leave, confirm_remove_history};
 use crate::views::shortcuts::{OpenSettings, ShowShortcuts};
+use crate::views::suggestions::{SuggestionList, Suggestions as _};
 
 const GROUP_KIND: &str = "group";
 const MEETING_KIND: &str = "meeting";
@@ -258,6 +260,10 @@ impl SlashPopup {
     }
 }
 
+fn spoken_command(command: SlashCommand) -> String {
+    joined([command.name().to_owned(), command.description()])
+}
+
 fn row(index: usize, command: SlashCommand, selected: bool) -> Stateful<Div> {
     h_flex()
         .id(ElementId::Name(format!("slash-row-{index}").into()))
@@ -270,6 +276,7 @@ fn row(index: usize, command: SlashCommand, selected: bool) -> Stateful<Div> {
         .cursor_pointer()
         .when(selected, |row| row.bg(theme::popup_hover()))
         .hover(|row| row.bg(theme::popup_hover()))
+        .suggestion_row(spoken_command(command), index, selected)
         .child(
             div()
                 .w(px(NAME_WIDTH))
@@ -310,8 +317,11 @@ pub fn render(
     let rows = popup.commands.iter().enumerate().map(|(index, command)| {
         let on_pick = on_pick.clone();
         row(index, *command, index == popup.highlighted)
-            .on_click(move |_, window, cx| on_pick(index, window, cx))
+            .on_press(move |_, window, cx| on_pick(index, window, cx))
     });
+    let spoken = popup
+        .selected()
+        .map_or_else(|| tr(NO_RESULTS), spoken_command);
     let visible = popup.commands.len().clamp(1, VISIBLE_ROWS) as f32;
     v_flex()
         .id("slash-popup")
@@ -324,6 +334,12 @@ pub fn render(
         .rounded(px(10.))
         .flyout_surface()
         .occlude()
+        .suggestion_list(SuggestionList {
+            name: tr(HEADER),
+            count: popup.commands.len(),
+            highlighted: Some(popup.highlighted),
+            spoken,
+        })
         .child(label(tr(HEADER)))
         .when(popup.commands.is_empty(), |panel| {
             panel.child(

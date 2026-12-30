@@ -2275,6 +2275,8 @@ conversation:
     schedule_meeting: "Lên lịch cuộc họp"
   pin:
     fallback: "Tin nhắn đã ghim"
+    previous: "Tin nhắn ghim trước"
+    next: "Tin nhắn ghim tiếp theo"
     unpin_for_everyone: "Bỏ ghim cho mọi người"
     position: "%{position} của %{total}"
   deleted_tombstone: "Tin nhắn này đã bị xóa."

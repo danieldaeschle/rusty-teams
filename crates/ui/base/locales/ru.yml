@@ -2275,6 +2275,8 @@ conversation:
     schedule_meeting: "Запланировать собрание"
   pin:
     fallback: Закрепленное сообщение
+    previous: "Предыдущее закрепленное сообщение"
+    next: "Следующее закрепленное сообщение"
     unpin_for_everyone: Открепить для всех
     position: "%{position} из %{total}"
   deleted_tombstone: "Сообщение удалено."

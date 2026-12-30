@@ -1,6 +1,7 @@
 //! Calendar list pane left of the grid, laid out like Teams: heading, mini month,
 //! Add calendar, and one collapsible group per account with show/hide boxes.
 
+use app_ui_kit::spoken::SpokenControl as _;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -754,6 +755,7 @@ fn color_menu(
     )
     .item(
         PopupMenuItem::element(move |_, _| color_swatches(&swatches, &swatches_id, picked))
+            .aria_label(tr("calendar.view.color"))
             // Closes the menu after a swatch took the click.
             .on_click(|_, _, _| {}),
     )
@@ -792,7 +794,9 @@ fn color_swatches(app: &Entity<CalendarState>, id: &str, picked: Option<u32>) ->
                                 .rounded_full()
                                 .bg(theme::color(color)),
                         )
-                        .on_click(move |_, _, cx| {
+                        .button_named(format!("{} #{color:06x}", tr("calendar.view.color")))
+                        .aria_toggled((picked == Some(color)).into())
+                        .on_press_in_menu(move |_, cx| {
                             app.update(cx, |state, cx| {
                                 state.color_person_calendar(&id, Some(color), cx)
                             })

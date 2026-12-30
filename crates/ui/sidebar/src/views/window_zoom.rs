@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -88,6 +89,8 @@ fn zoom_button(
         .justify_center()
         .rounded(px(BUTTON_RADIUS))
         .child(symbol(glyph, BUTTON_ICON, theme::text()))
+        .button_named(label.clone())
+        .aria_disabled(!enabled)
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .when(!enabled, |button| button.opacity(DISABLED_OPACITY))
         .when(enabled, |button| {
@@ -95,7 +98,7 @@ fn zoom_button(
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::popup_hover()))
         })
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             if enabled {
                 change_zoom(&app, change, cx);

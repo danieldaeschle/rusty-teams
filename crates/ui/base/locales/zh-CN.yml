@@ -2275,6 +2275,8 @@ conversation:
     schedule_meeting: "安排会议"
   pin:
     fallback: 已固定的消息
+    previous: "上一条已固定的消息"
+    next: "下一条已固定的消息"
     unpin_for_everyone: 为所有人取消固定
     position: "%{position}/%{total}"
   deleted_tombstone: 此消息已删除。

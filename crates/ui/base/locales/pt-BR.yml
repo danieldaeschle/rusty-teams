@@ -2275,6 +2275,8 @@ conversation:
     schedule_meeting: "Agendar reunião"
   pin:
     fallback: "Mensagem fixada"
+    previous: "Mensagem fixada anterior"
+    next: "Próxima mensagem fixada"
     unpin_for_everyone: "Desafixar para todos"
     position: "%{position} de %{total}"
   deleted_tombstone: "Esta mensagem foi excluída."

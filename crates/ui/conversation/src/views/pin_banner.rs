@@ -5,6 +5,7 @@ use gpui_kit::*;
 
 use app_ui_kit::layout::ROW_PADDING;
 use app_ui_kit::render::elements::emoji_text;
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 
 use super::message_actions::Action;
 use super::widgets::icon;
@@ -67,7 +68,29 @@ pub fn position_label(position: usize, total: usize) -> String {
     )
 }
 
-fn icon_button(id: &'static str, glyph: IconName, action: Action) -> Stateful<Div> {
+fn banner_label(data: &PinBannerData) -> String {
+    let PinBannerData {
+        author,
+        preview,
+        position,
+        total,
+    } = data;
+    let place = if *total > 1 {
+        position_label(*position, *total)
+    } else {
+        String::new()
+    };
+    joined([
+        tr("conversation.details.pinned"),
+        author.clone().unwrap_or_default(),
+        preview
+            .clone()
+            .unwrap_or_else(|| tr("conversation.pin.fallback")),
+        place,
+    ])
+}
+
+fn icon_button(id: &'static str, label: &str, glyph: IconName, action: Action) -> Stateful<Div> {
     div()
         .id(id)
         .size(px(BUTTON_SIZE))
@@ -79,13 +102,15 @@ fn icon_button(id: &'static str, glyph: IconName, action: Action) -> Stateful<Di
         .cursor_pointer()
         .hover(|button| button.bg(theme::popup_hover()))
         .child(icon(glyph, 14., theme::text_muted()))
-        .on_click(move |_, window, cx| {
+        .button_named(tr(label))
+        .on_press(move |_, window, cx| {
             cx.stop_propagation();
             action(window, cx);
         })
 }
 
 pub fn render_pin_banner(data: PinBannerData, actions: PinBannerActions) -> AnyElement {
+    let label = banner_label(&data);
     let PinBannerData {
         author,
         preview,
@@ -114,7 +139,10 @@ pub fn render_pin_banner(data: PinBannerData, actions: PinBannerActions) -> AnyE
         .shadow(theme::toast_shadow())
         .cursor_pointer()
         .hover(|banner| banner.bg(theme::surface_raised()))
-        .on_click(move |_, window, cx| open(window, cx))
+        // A group: macOS leaves out the buttons inside a button.
+        .role(Role::Group)
+        .aria_label(label)
+        .on_press(move |_, window, cx| open(window, cx))
         .child(icon(IconName::Pin, 14., theme::accent_text()))
         .child(
             div()
@@ -153,16 +181,31 @@ pub fn render_pin_banner(data: PinBannerData, actions: PinBannerActions) -> AnyE
                         .text_color(theme::text_muted())
                         .child(position_label(position, total)),
                 )
-                .child(icon_button("pin-previous", IconName::ChevronUp, previous))
-                .child(icon_button("pin-next", IconName::ChevronDown, next))
+                .child(icon_button(
+                    "pin-previous",
+                    "conversation.pin.previous",
+                    IconName::ChevronUp,
+                    previous,
+                ))
+                .child(icon_button(
+                    "pin-next",
+                    "conversation.pin.next",
+                    IconName::ChevronDown,
+                    next,
+                ))
         })
         .child(
-            icon_button("pin-unpin", IconName::X, unpin)
-                .opacity(0.)
-                .group_hover("pin-banner", |button| button.opacity(1.))
-                .tooltip(|window, cx| {
-                    Tooltip::new(tr("conversation.pin.unpin_for_everyone")).build(window, cx)
-                }),
+            icon_button(
+                "pin-unpin",
+                "conversation.pin.unpin_for_everyone",
+                IconName::X,
+                unpin,
+            )
+            .opacity(0.)
+            .group_hover("pin-banner", |button| button.opacity(1.))
+            .tooltip(|window, cx| {
+                Tooltip::new(tr("conversation.pin.unpin_for_everyone")).build(window, cx)
+            }),
         )
         .into_any_element()
 }

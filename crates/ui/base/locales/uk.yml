@@ -2275,6 +2275,8 @@ conversation:
     schedule_meeting: "Запланувати нараду"
   pin:
     fallback: Закріплене повідомлення
+    previous: "Попереднє закріплене повідомлення"
+    next: "Наступне закріплене повідомлення"
     unpin_for_everyone: Відкріпити для всіх
     position: "%{position} з %{total}"
   deleted_tombstone: Це повідомлення видалено.

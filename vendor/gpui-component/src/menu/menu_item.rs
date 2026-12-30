@@ -1,11 +1,15 @@
 use crate::{ActiveTheme, Disableable, StyledExt, h_flex};
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    AccessibleAction, AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
 };
 use gpui_base::TestSupportExt as _;
 use smallvec::SmallVec;
+use std::rc::Rc;
+
+/// Asked to open (`Some(true)`), to close (`Some(false)`) or to turn over (`None`).
+type FoldRequest = Rc<dyn Fn(&Option<bool>, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub(crate) struct MenuItemElement {
@@ -17,8 +21,10 @@ pub(crate) struct MenuItemElement {
     inactive: bool,
     toggled: Option<bool>,
     selected: bool,
+    silent: bool,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_hover: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
+    submenu: Option<(bool, FoldRequest)>,
     children: SmallVec<[AnyElement; 2]>,
 }
 
@@ -35,8 +41,10 @@ impl MenuItemElement {
             inactive: false,
             toggled: None,
             selected: false,
+            silent: false,
             on_click: None,
             on_hover: None,
+            submenu: None,
             children: SmallVec::new(),
         }
     }
@@ -78,6 +86,23 @@ impl MenuItemElement {
     /// `menuitem`.
     pub(crate) fn toggled(mut self, toggled: Option<bool>) -> Self {
         self.toggled = toggled;
+        self
+    }
+
+    /// Say whether the submenu of the MenuItem is open for a screen reader, and answer when it asks
+    /// to open or close it. The mouse opens it by pointing at the row.
+    pub(crate) fn on_fold_request(
+        mut self,
+        open: bool,
+        handler: impl Fn(&Option<bool>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.submenu = Some((open, Rc::new(handler)));
+        self
+    }
+
+    /// Leave the MenuItem out of what a screen reader reads.
+    pub(crate) fn silent(mut self) -> Self {
+        self.silent = true;
         self
     }
 
@@ -123,10 +148,12 @@ impl RenderOnce for MenuItemElement {
         h_flex()
             .id(self.id)
             .test_support()
-            .role(if self.toggled.is_some() {
-                Role::MenuItemCheckBox
-            } else {
-                Role::MenuItem
+            .when(!self.silent, |this| {
+                this.role(if self.toggled.is_some() {
+                    Role::MenuItemCheckBox
+                } else {
+                    Role::MenuItem
+                })
             })
             .when_some(self.toggled, |this, toggled| {
                 this.aria_toggled(if toggled {
@@ -140,6 +167,26 @@ impl RenderOnce for MenuItemElement {
                 this.debug_selector(selector)
             })
             .aria_selected(self.selected)
+            .aria_disabled(self.disabled || self.inactive)
+            // The menu keeps the focus while the arrow keys move over its rows.
+            .when(self.selected, |this| this.aria_active_descendant())
+            .when_some(
+                self.submenu.filter(|_| !self.disabled),
+                |this, (open, request)| {
+                    [
+                        (AccessibleAction::Click, None),
+                        (AccessibleAction::Expand, Some(true)),
+                        (AccessibleAction::Collapse, Some(false)),
+                    ]
+                    .into_iter()
+                    .fold(this.aria_expanded(open), |this, (action, opens)| {
+                        let request = request.clone();
+                        this.on_a11y_action(action, move |_, window, cx| {
+                            request(&opens, window, cx)
+                        })
+                    })
+                },
+            )
             .gap_x_1()
             .py_1()
             .px_2()

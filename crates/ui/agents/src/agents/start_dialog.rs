@@ -385,10 +385,11 @@ impl StartDialog {
                 label: session.label.clone(),
                 meta: Some(session.meta.clone()),
                 running: session.running,
-                selected: self
-                    .selected_session
-                    .as_ref()
-                    .is_some_and(|selected| selected.session_id == session.session_id),
+                selected: Some(
+                    self.selected_session
+                        .as_ref()
+                        .is_some_and(|selected| selected.session_id == session.session_id),
+                ),
                 choose: Rc::new(move |window, cx| {
                     let chosen = chosen.clone();
                     dialog.update(cx, |dialog, cx| {
@@ -402,7 +403,7 @@ impl StartDialog {
             label: tr("agents.start.new_session"),
             meta: None,
             running: false,
-            selected: self.selected_session.is_none(),
+            selected: Some(self.selected_session.is_none()),
             choose: Rc::new(move |window, cx| {
                 new_dialog.update(cx, |dialog, cx| dialog.choose_session(None, window, cx));
             }),
@@ -428,7 +429,7 @@ impl StartDialog {
                 label: working_dir.to_owned(),
                 meta: meta.map(str::to_owned),
                 running: false,
-                selected: self.working_dir == working_dir,
+                selected: Some(self.working_dir == working_dir),
                 choose: Rc::new(move |_, cx| {
                     let chosen = chosen.clone();
                     dialog.update(cx, |dialog, cx| dialog.choose_working_dir(chosen, cx));
@@ -454,7 +455,7 @@ impl StartDialog {
             label: tr("agents.start.browse"),
             meta: None,
             running: false,
-            selected: false,
+            selected: None,
             choose: Rc::new(move |_, cx| {
                 browse_dialog.update(cx, |dialog, cx| dialog.browse(cx));
             }),

@@ -4188,6 +4188,127 @@ two https://c.d"
         assert!(typist.value().contains("Marketing"));
     }
 
+    /// What the open list says at once, and its rows as (name, picked).
+    fn spoken_list(typist: &mut Typist<'_>) -> (String, Vec<(String, bool)>) {
+        let mut tree = serde_json::Value::Null;
+        typist.act(|window, cx| {
+            window.render_frame(cx);
+            tree = serde_json::from_str(&window.debug_a11y_tree_json().unwrap()).unwrap();
+        });
+        let nodes = tree["nodes"].as_object().expect("nodes");
+        let aria: Vec<_> = nodes.values().map(|node| &node["aria"]).collect();
+        let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
+        let live: Vec<_> = aria
+            .iter()
+            .filter(|aria| aria["live"] == "Polite")
+            .collect();
+        let mut rows: Vec<_> = aria
+            .iter()
+            .filter(|aria| aria["role"] == "ListBoxOption")
+            .collect();
+        rows.sort_by_key(|row| row["position_in_set"].as_u64());
+        let list = aria.iter().find(|aria| aria["role"] == "ListBox");
+        assert_eq!(
+            list.map_or(0, |list| list["size_of_set"].as_u64().unwrap()) as usize,
+            rows.len()
+        );
+        assert!(
+            rows.iter()
+                .enumerate()
+                .all(|(index, row)| row["position_in_set"] == index)
+        );
+        let rows = rows
+            .iter()
+            .map(|row| (text(&row["label"]), row["selected"] == true));
+        assert!(live.len() <= 1, "{live:?}");
+        (
+            live.first()
+                .map(|aria| text(&aria["value"]))
+                .unwrap_or_default(),
+            rows.collect(),
+        )
+    }
+
+    fn press_row(typist: &mut Typist<'_>, name: &str) {
+        let click = gpui_kit::AccessibleAction::Click;
+        typist.act(|window, cx| window.request_a11y_action_for_test(name, click, cx));
+    }
+
+    #[gpui_kit::test]
+    fn the_lists_that_open_while_typing_say_the_row_that_enter_picks(cx: &mut TestAppContext) {
+        let _english = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        typist.act(|window, _| window.activate_a11y_for_test());
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".into())
+            })
+        });
+        for text in ["@", ":smi", "/"] {
+            typist.type_text(text);
+            let (first, rows) = spoken_list(&mut typist);
+            assert!(rows.len() > 1, "{text}: {rows:?}");
+            let picked: Vec<_> = rows.iter().filter(|row| row.1).collect();
+            assert_eq!(picked, [&(first.clone(), true)], "{text}");
+
+            typist.press("down");
+            let (second, rows) = spoken_list(&mut typist);
+            assert_eq!(rows[1], (second.clone(), true), "{text}");
+            assert_ne!(first, second, "{text}");
+
+            typist.press("escape");
+            assert_eq!(spoken_list(&mut typist), Default::default(), "{text}");
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| composer.set_text("", window, cx))
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_press_of_a_screen_reader_picks_the_same_as_enter(cx: &mut TestAppContext) {
+        let _english = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        typist.act(|window, _| window.activate_a11y_for_test());
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".into())
+            })
+        });
+        for text in ["@", ":smi", "/"] {
+            let mut name = None;
+            let results = [false, true].map(|by_enter| {
+                typist.type_text(text);
+                let (_, rows) = spoken_list(&mut typist);
+                // The first lower row whose name starts no other: `press_row` looks for that. A
+                // picked emoji moves up in the list, so the second turn looks for its name.
+                let is_only = |name: &str| {
+                    let same = rows.iter().filter(|row| row.0.starts_with(name));
+                    same.count() == 1
+                };
+                let name: &String = name.get_or_insert_with(|| {
+                    let mut lower = rows[1..].iter().map(|row| row.0.clone());
+                    lower.find(|name| is_only(name)).unwrap()
+                });
+                let row = rows.iter().position(|row| row.0 == *name).unwrap();
+                if by_enter {
+                    typist.press(&format!("{}enter", "down ".repeat(row)));
+                } else {
+                    press_row(&mut typist, name);
+                }
+                assert_eq!(spoken_list(&mut typist), Default::default(), "{text}");
+                let value = typist.value();
+                typist.act(|window, cx| {
+                    composer.update(cx, |composer, cx| composer.set_text("", window, cx))
+                });
+                value
+            });
+            assert_eq!(results[0], results[1], "{text}");
+            assert_ne!(results[0], text);
+        }
+    }
+
     #[gpui_kit::test]
     fn a_late_mention_answer_scrolls_to_the_row_it_highlights(cx: &mut TestAppContext) {
         let mut typist = typist(cx);

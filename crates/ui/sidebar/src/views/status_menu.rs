@@ -1,4 +1,4 @@
-use app_ui_kit::spoken::{counted, joined};
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -256,9 +256,12 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                         .text_size(theme::text_small())
                         .text_color(theme::text_soft())
                         .hover(|link| link.text_color(theme::accent_text()))
+                        .button_named(tr("status_menu.view_account"))
                         .child(tr("status_menu.view_account"))
                         .child(menu_icon(IconName::ExternalLink).size(px(12.)))
-                        .on_click(|_, _, cx| app_base::open_link::open_url(cx, VIEW_ACCOUNT_URL)),
+                        .on_press_in_menu(|_, cx| {
+                            app_base::open_link::open_url(cx, VIEW_ACCOUNT_URL)
+                        }),
                 )
                 .children(
                     out_of_office_line(&state.own_status)
@@ -306,9 +309,12 @@ fn status_menu(
     let submenu_context = context.clone();
     let popup = popup
         .min_w(px(MENU_WIDTH))
-        .item(PopupMenuItem::element(move |_, cx| {
-            header(&header_context, cx)
-        }))
+        .item(
+            PopupMenuItem::element(move |_, cx| header(&header_context, cx)).aria_label(joined([
+                context.person.display_name.clone(),
+                context.email.clone(),
+            ])),
+        )
         .separator();
     org_items(popup, &context.app, cx)
         .submenu_with_icon(
@@ -550,9 +556,10 @@ fn settings_more_menu(
                     call_app.update(cx, |state, cx| state.start_test_call(cx));
                 }),
         )
-        .item(PopupMenuItem::element(move |_, cx| {
-            super::window_zoom::menu_row(&zoom_app, cx)
-        }));
+        .item(
+            PopupMenuItem::element(move |_, cx| super::window_zoom::menu_row(&zoom_app, cx))
+                .aria_label(tr("window_zoom.zoom")),
+        );
     // Clears the persisted account context and relaunches onto the email prompt (ADR 0031).
     // Hidden in demo mode: the relaunch drops argv and would exit the demo without --demo.
     let popup = if demo {

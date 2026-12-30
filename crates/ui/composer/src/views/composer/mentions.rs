@@ -16,6 +16,7 @@ use super::super::add_people_dialog::{open_add_people, open_add_person};
 use super::super::avatar::{bot_avatar, person_avatar, square_avatar};
 use super::super::new_chat::Pick;
 use super::super::share_contact_dialog::open_share_contact;
+use super::super::suggestions::{SuggestionList, Suggestions as _};
 use super::super::widgets::symbol;
 use crate::card_state::BotIdentity;
 use crate::data::Directory;
@@ -23,6 +24,7 @@ use crate::i18n::tr;
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::title_bar::TITLE_BAR_HEIGHT;
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, input::InlineToken, v_flex};
 use std::ops::Range;
@@ -192,6 +194,20 @@ fn candidate_key(candidate: &MentionCandidate) -> &str {
         MentionCandidate::Tag { tag_id, .. } => tag_id,
         MentionCandidate::Bot { bot_id, .. } => bot_id,
     }
+}
+
+/// A late answer moves the rows, and an id by position would then belong to someone else. Two apps
+/// can share a bot, so a key that stands twice is counted.
+fn row_ids(candidates: &[MentionCandidate], actions: &[MentionAction]) -> Vec<ElementId> {
+    let people = candidates.iter().map(|one| candidate_key(one).to_owned());
+    let actions = actions.iter().map(|action| format!("{action:?}"));
+    let mut seen = HashMap::new();
+    let ids = people.chain(actions).map(|key| {
+        let earlier = seen.entry(key.clone()).or_insert(0);
+        *earlier += 1;
+        ElementId::Name(format!("mention-row-{key}-{earlier}").into())
+    });
+    ids.collect()
 }
 
 /// What this app puts beside the plain text on the clipboard.
@@ -855,6 +871,7 @@ impl Composer {
                 candidate_subtitle(candidate),
             )
         });
+        let ids = row_ids(&popup.candidates, &actions);
         let action_rows = actions.iter().map(|action| {
             let (icon, text) = match action {
                 MentionAction::AddSomeone => ("person_add", "composer.mention.add_someone"),
@@ -862,12 +879,23 @@ impl Composer {
             };
             (symbol_avatar(icon, 28., 14.), tr(text), String::new())
         });
-        let mut rows: Vec<_> = people
-            .chain(action_rows)
+        let rows: Vec<_> = people.chain(action_rows).collect();
+        let labels: Vec<_> = rows
+            .iter()
+            .map(|(_, name, subtitle)| joined([name.clone(), subtitle.clone()]))
+            .collect();
+        let suggestions = tr("composer.mention.suggestions");
+        let spoken = popup
+            .highlighted
+            .and_then(|index| labels.get(index))
+            .unwrap_or(&suggestions)
+            .clone();
+        let mut rows: Vec<_> = rows
+            .into_iter()
             .enumerate()
             .map(|(index, (avatar, name, subtitle))| {
                 h_flex()
-                    .id(ElementId::Name(format!("mention-row-{index}").into()))
+                    .id(ids[index].clone())
                     .mx(px(6.))
                     .px(px(6.))
                     .h(px(POPUP_ROW_HEIGHT))
@@ -880,6 +908,11 @@ impl Composer {
                         row.bg(theme::popup_hover())
                     })
                     .hover(|row| row.bg(theme::popup_hover()))
+                    .suggestion_row(
+                        labels[index].clone(),
+                        index,
+                        Some(index) == popup.highlighted,
+                    )
                     .child(avatar)
                     .child(
                         v_flex()
@@ -902,7 +935,7 @@ impl Composer {
                                 )
                             }),
                     )
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_press(cx.listener(move |this, _, window, cx| {
                         if let Some(popup) = this.popup.as_mut() {
                             popup.highlighted = Some(index);
                         }
@@ -919,11 +952,13 @@ impl Composer {
             .rounded(px(10.))
             .flyout_surface()
             .occlude()
-            .child(
-                div()
-                    .px(px(4.))
-                    .child(label(tr("composer.mention.suggestions"))),
-            )
+            .suggestion_list(SuggestionList {
+                name: suggestions.clone(),
+                count: labels.len(),
+                highlighted: popup.highlighted,
+                spoken,
+            })
+            .child(div().px(px(4.)).child(label(suggestions)))
             .when(!rows.is_empty(), |panel| {
                 panel.child(
                     // `overflow_y_scrollbar` wraps the rows in one child, which
