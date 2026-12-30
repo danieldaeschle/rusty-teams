@@ -3448,6 +3448,7 @@ new_chat:
   no_messages: "Zatiaľ žiadne správy. Pozdravte ostatných."
   no_people: "Nenašli sa žiadny ľudia pre \"%{query}\""
   people: "Ľudia"
+  picked: "Pridané: %{name}"
   search_failed: "Vyhľadávanie zlyhalo"
   searching: "Vyhľadáva sa ..."
   starting_hint: "Nižšie napíšte svoju prvú správu."
@@ -3455,6 +3456,7 @@ new_chat:
   suggested: "Navrhované"
   to_placeholder: "Zadajte meno alebo e-mail"
   to_label: "Komu:"
+  unpicked: "Odstránené: %{name}"
 notice_toast:
   update_failed: "Aktualizácia zlyhala: %{message}"
 post_card:

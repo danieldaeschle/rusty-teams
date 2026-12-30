@@ -3448,6 +3448,7 @@ new_chat:
   no_messages: Henüz ileti yok. Merhaba deyin.
   no_people: "\"%{query}\" için kişi bulunamadı"
   people: Kişiler
+  picked: "%{name} eklendi"
   search_failed: Arama başarısız oldu
   searching: Aranıyor ...
   starting_hint: "Aşağıya ilk iletinizi yazın."
@@ -3455,6 +3456,7 @@ new_chat:
   suggested: Önerilenler
   to_placeholder: Ad veya e-posta girin
   to_label: "Alıcı:"
+  unpicked: "%{name} kaldırıldı"
 notice_toast:
   update_failed: "Güncelleme başarısız oldu: %{message}"
 post_card:

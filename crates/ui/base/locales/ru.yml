@@ -3448,6 +3448,7 @@ new_chat:
   no_messages: "Пока нет сообщений. Поздоровайтесь."
   no_people: "Люди по запросу «%{query}» не найдены"
   people: "Люди"
+  picked: "Добавлено: %{name}"
   search_failed: "Не удалось выполнить поиск"
   searching: "Поиск..."
   starting_hint: "Введите первое сообщение."
@@ -3455,6 +3456,7 @@ new_chat:
   suggested: "Рекомендуемые"
   to_placeholder: "Введите имя или адрес электронной почты"
   to_label: "Кому:"
+  unpicked: "Удалено: %{name}"
 notice_toast:
   update_failed: "Не удалось обновить: %{message}"
 post_card:

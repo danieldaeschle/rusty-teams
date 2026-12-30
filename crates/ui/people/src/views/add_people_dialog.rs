@@ -195,10 +195,9 @@ impl AddPeopleForm {
                         HistoryChoice::Days,
                     ))
                     .child(
-                        div()
-                            .w(px(DAYS_FIELD_WIDTH))
-                            .flex_none()
-                            .child(Input::new(&self.days)),
+                        div().w(px(DAYS_FIELD_WIDTH)).flex_none().child(
+                            Input::new(&self.days).aria_label(tr("add_people.some_history")),
+                        ),
                     ),
             )
             .child(option(

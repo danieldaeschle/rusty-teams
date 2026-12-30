@@ -3448,6 +3448,7 @@ new_chat:
   no_messages: "尚無訊息，打聲招呼吧。"
   no_people: "找不到符合「%{query}」的人員"
   people: "人員"
+  picked: "已新增 %{name}"
   search_failed: "搜尋失敗"
   searching: "搜尋中..."
   starting_hint: "請在下方輸入您的第一個訊息。"
@@ -3455,6 +3456,7 @@ new_chat:
   suggested: "建議"
   to_placeholder: "輸入名稱或電子郵件"
   to_label: "收件者："
+  unpicked: "已移除 %{name}"
 notice_toast:
   update_failed: "更新失敗：%{message}"
 post_card:

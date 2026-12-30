@@ -3448,6 +3448,7 @@ new_chat:
   no_messages: "لا توجد رسائل بعد. قل مرحبًا."
   no_people: "لم يتم العثور على أشخاص لـ \"%{query}\""
   people: "أشخاص"
+  picked: "تمت إضافة %{name}"
   search_failed: "فشل البحث"
   searching: "جارٍ البحث ..."
   starting_hint: "اكتب رسالتك الأولى أدناه."
@@ -3455,6 +3456,7 @@ new_chat:
   suggested: "مقترح"
   to_placeholder: "أدخل الاسم أو البريد الإلكتروني"
   to_label: "إلى:"
+  unpicked: "تمت إزالة %{name}"
 notice_toast:
   update_failed: "فشل التحديث: %{message}"
 post_card:

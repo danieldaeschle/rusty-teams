@@ -3448,6 +3448,7 @@ new_chat:
   no_messages: "Chưa có tin nhắn nào. Hãy gửi lời chào."
   no_people: "Không tìm thấy ai cho \"%{query}\""
   people: "Mọi người"
+  picked: "Đã thêm %{name}"
   search_failed: "Tìm kiếm không thành công"
   searching: "Đang tìm kiếm ..."
   starting_hint: "Nhập tin nhắn đầu tiên của bạn vào bên dưới."
@@ -3455,6 +3456,7 @@ new_chat:
   suggested: "Được đề xuất"
   to_placeholder: "Nhập tên hoặc email"
   to_label: "Đến:"
+  unpicked: "Đã xóa %{name}"
 notice_toast:
   update_failed: "Cập nhật không thành công: %{message}"
 post_card:

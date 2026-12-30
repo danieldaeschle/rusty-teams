@@ -3448,6 +3448,7 @@ new_chat:
   no_messages: "No messages yet. Say hi."
   no_people: "No people found for \"%{query}\""
   people: "People"
+  picked: "%{name} added"
   search_failed: "Search failed"
   searching: "Searching ..."
   starting_hint: "Type your first message below."
@@ -3455,6 +3456,7 @@ new_chat:
   suggested: "Suggested"
   to_placeholder: "Enter name or email"
   to_label: "To:"
+  unpicked: "%{name} removed"
 notice_toast:
   update_failed: "Update failed: %{message}"
 post_card:

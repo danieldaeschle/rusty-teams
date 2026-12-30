@@ -3042,6 +3042,7 @@ new_chat:
   no_messages: "まだメッセージはありません。あいさつしましょう。"
   no_people: "「%{query}」に該当するユーザーは見つかりません"
   people: "ユーザー"
+  picked: "%{name} を追加しました"
   search_failed: "検索に失敗しました"
   searching: "検索しています..."
   starting_hint: "下に最初のメッセージを入力してください。"
@@ -3049,6 +3050,7 @@ new_chat:
   suggested: "おすすめ"
   to_placeholder: "名前またはメール アドレスを入力"
   to_label: "宛先:"
+  unpicked: "%{name} を削除しました"
 notice_toast:
   update_failed: "更新できませんでした: %{message}"
 post_card:
@@ -3350,6 +3352,7 @@ team_page:
   open_in_browser: "ブラウザーで開く"
   owner: "所有者"
   owners: "所有者"
+  remove: "%{name} を削除"
   search_placeholder: "メンバーを検索"
   tags: "タグ"
   create_tag: "タグを作成"
