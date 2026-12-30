@@ -274,9 +274,7 @@ impl AppState {
                         .map_err(Into::into)
                 },
                 move |state, cx| {
-                    if let Some(count) = state
-                        .personal_chat_setting_in_flight
-                        .get_mut(property_key)
+                    if let Some(count) = state.personal_chat_setting_in_flight.get_mut(property_key)
                     {
                         *count = count.saturating_sub(1);
                     }
@@ -297,9 +295,7 @@ impl AppState {
                     }
                 },
                 move |state, server_document, cx| {
-                    if let Some(count) = state
-                        .personal_chat_setting_in_flight
-                        .get_mut(property_key)
+                    if let Some(count) = state.personal_chat_setting_in_flight.get_mut(property_key)
                     {
                         *count = count.saturating_sub(1);
                     }
