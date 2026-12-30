@@ -155,12 +155,18 @@ thread_local! {
     static THREAD_LOCALE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Whether the interface is laid out from the right in this language, as in Teams.
+fn reads_from_right(locale: &str) -> bool {
+    matches!(locale.split('-').next(), Some("ar" | "he" | "fa" | "ur"))
+}
+
 pub fn apply_locale(locale: &str) {
     let thread_scoped = THREAD_LOCALE.with(|cell| {
         let mut cell = cell.borrow_mut();
         let scoped = cell.is_some();
         if scoped {
             *cell = Some(locale.to_owned());
+            gpui_kit::set_mirrored_on_this_thread(Some(reads_from_right(locale)));
         }
         scoped
     });
@@ -168,6 +174,7 @@ pub fn apply_locale(locale: &str) {
     // without the guard never see another test's language.
     // `gpui_kit` shares the same process-wide `rust_i18n` language, so it is left alone too.
     if !thread_scoped {
+        gpui_kit::set_mirrored(reads_from_right(locale));
         rust_i18n::set_locale(locale);
         gpui_kit::component::set_locale(locale);
     }
@@ -302,6 +309,7 @@ pub struct LocaleTestGuard {
 impl Drop for LocaleTestGuard {
     fn drop(&mut self) {
         THREAD_LOCALE.with(|cell| *cell.borrow_mut() = None);
+        gpui_kit::set_mirrored_on_this_thread(None);
     }
 }
 

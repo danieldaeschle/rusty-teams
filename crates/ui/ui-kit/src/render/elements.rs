@@ -8,6 +8,7 @@ use super::blocks::{Block, Inline, Script, StyleFlags, TableCell};
 use super::flow_text::{FlowSegment, FlowText};
 use super::hooks::quote_jump;
 use super::selectable::{Pill, SelectableRichText};
+use super::spoken_links::spoken_links;
 use super::syntax::{self, Token};
 use crate::emoji::fluent;
 use crate::scroll_edge::{EdgeTags, edge_lines};
@@ -213,9 +214,12 @@ fn render_block(
             .child(render_inline(inline, id, own, cx))
             .into_any_element(),
         Block::Code { language, code } => {
-            render_code(language.as_deref(), code, id, own, in_full, cx)
+            left_to_right(render_code(language.as_deref(), code, id, own, in_full, cx))
+                .into_any_element()
         }
-        Block::CodeLine { code } => render_code_line(code, id, own, cx),
+        Block::CodeLine { code } => {
+            left_to_right(render_code_line(code, id, own, cx)).into_any_element()
+        }
         Block::Reply {
             message_id,
             children,
@@ -816,7 +820,7 @@ fn render_list(
             } else {
                 BULLETS[depth.lists.min(BULLETS.len() - 1)].to_owned()
             };
-            let rtl = item.first().is_some_and(Block::starts_rtl);
+            let rtl = item.first().is_some_and(Block::starts_rtl) != mirrored();
             h_flex()
                 .w_full()
                 .items_start()
@@ -1805,6 +1809,7 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
             .child(
                 FlowText::new(ElementId::Name(id.into()), inline.text.clone(), segments)
                     .links(inline.links())
+                    .spoken_links(spoken_links(inline))
                     .pills(pills),
             )
             .into_any_element();
@@ -1824,6 +1829,7 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
             )
             .right_to_left(inline.starts_rtl())
             .links(inline.links())
+            .spoken_links(spoken_links(inline))
             .font_overrides(font_overrides)
             .pills(pills)
             .inline_images(inline_images)

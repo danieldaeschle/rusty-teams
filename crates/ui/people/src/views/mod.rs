@@ -8,6 +8,7 @@ mod meeting_option_picks;
 pub mod meeting_print;
 pub mod new_chat;
 pub mod new_meeting_dialog;
+pub mod notifications_dialog;
 pub mod out_of_office_dialog;
 pub mod profile_card;
 pub mod room_field;

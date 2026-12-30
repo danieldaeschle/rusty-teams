@@ -337,13 +337,14 @@ pub fn voice_note_card(
             )
         })
         .when(!failed, |card| {
-            card.child(track(note, id, share, enabled)).child(
-                div()
-                    .flex_none()
-                    .text_size(theme::text_small())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(clock(time_left(times))),
-            )
+            card.child(left_to_right(track(note, id, share, enabled)))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(theme::text_small())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(clock(time_left(times))),
+                )
         })
         .into_any_element()
 }

@@ -110,7 +110,7 @@ impl HeaderFit {
     }
 
     pub(super) fn record_header(&self) -> impl IntoElement {
-        record(&self.header_left, |bounds| f32::from(bounds.left()))
+        record(&self.header_left, start_edge)
     }
 
     pub(super) fn record_title(&self) -> impl IntoElement {
@@ -138,8 +138,17 @@ impl HeaderFit {
             .w(px(0.))
             .h_full()
             .ml(px(-HEADER_GAP))
-            .child(record(&self.content_end, |bounds| f32::from(bounds.left())))
+            .child(record(&self.content_end, start_edge))
     }
+}
+
+/// Grows in reading direction, so that two of them can be compared.
+fn start_edge(bounds: Bounds<Pixels>) -> f32 {
+    f32::from(if mirrored() {
+        -bounds.right()
+    } else {
+        bounds.left()
+    })
 }
 
 fn record(cell: &Rc<Cell<f32>>, measure: fn(Bounds<Pixels>) -> f32) -> impl IntoElement {

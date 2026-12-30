@@ -890,6 +890,7 @@ calls:
     spotlight_failed: Túto osobu sa nepodarilo zvýrazniť
     stop_spotlight_failed: Zvýraznenie sa nepodarilo vypnúť
     meeting_timer_failed: "Časovač schôdze sa nepodarilo aktualizovať"
+    listen_to_failed: "Nepodarilo sa prepnúť jazyk interpretácie"
     no_chat: "S touto osobou zatiaľ nemáte chat"
     bad_meeting_id: "Zadajte ID schôdzky z pozvánky."
     consult_hung_up: "%{name} ukončil hovor"
@@ -920,6 +921,7 @@ calls:
     details: "Podrobnosti o hovore"
     title: Hovory
     history: História
+    filter_history: "Filtrovať podľa mena alebo čísla"
     speed_dial: Rýchla voľba
     speed_dial_empty: "Pridajte používateľa do rýchlej voľby pre rýchly prístup."
     expired: "Záznamy o histórii minulých hovorov nie sú dostupné. Staršia história hovorov bola odstránená v súlade s politikou uchovávania údajov vašej organizácie."
@@ -1303,6 +1305,7 @@ calls:
     no_missed: "Žiadne zmeškané hovory"
     no_incoming: "Žiadne prichádzajúce hovory"
     no_outgoing: "Žiadne odchádzajúce hovory"
+    no_match: "Nenašli sa žiadne hovory"
     audio_computer: "Zvuk počítača"
     audio_room: "Zvuk miestnosti"
     audio_none: "Nepoužívať zvuk"
@@ -1402,6 +1405,13 @@ calls:
     add_1_min: "+1 min"
     add_5_min: "+5 min"
     add_10_min: "+10 min"
+  interpretation:
+    title: "Tlmočenie jazyka"
+    available: "K dispozícii je živá interpretácia"
+    choose_detail: "Vyberte jazyk, v ktorom chcete schôdzku počúvať."
+    choose: "Vybrať jazyk tlmočenia"
+    listen_in: "Vypočujte si schôdzu v"
+    original: "Pôvodný zvuk"
   organizer:
     admit_all: "Pustiť všetkých"
     allow_camera: "Povoliť kameru"
@@ -1417,6 +1427,8 @@ calls:
     hide_for_me: "Skryť pre mňa"
     hold: "Podržať"
     lobby_view: "Zobraziť"
+    lobby_mute: "Stlmiť oznámenia"
+    lobby_muted: "Oznámenia čakárne sú na zvyšok schôdze stlmené."
     lobby_many: "V čakárni čaká %{count} ľudí"
     lobby_one: "V čakárni čaká 1 osoba"
     make_attendee: "Zmeniť na účastníka"
@@ -1954,6 +1966,7 @@ sidebar:
   notify_banner_activity: Banner a aktivita
   notify_activity_only: Iba aktivita
   notify_off: "Vypnuté"
+  notify_title: "Nastavenia oznámení o kanáli"
   include_thread_replies: Zahrnúť odpovede vo vlákne
   filter:
     placeholder: "Filtrovať podľa mena osoby alebo chatu"
@@ -2642,6 +2655,8 @@ composer:
     desc_leavemeeting: "Opustiť schôdzu"
     desc_meetnow: "Začať rýchlu schôdzu"
     desc_mute: "Stlmiť chat"
+    desc_notifications_chat: "Spravovať oznámenia chatu"
+    desc_notifications_channel: "Spravovať oznámenia kanála"
     desc_offline: "Nastavte svoj stav na Offline"
     desc_participants: "Zobraziť, kto je v chate"
     desc_record: "Nahratie zvukového klipu"
@@ -3270,6 +3285,9 @@ channel_dialog:
   edit_title: "Upraviť kanál „%{channel}“ v tíme „%{team}“"
   name_placeholder: "Povolené sú písmená, čísla a medzery"
   private: "Súkromný: prístup majú iba vybraní členovia tímu"
+  shared: "Zdieľané: prístup majú ľudia alebo tímy vo vašej organizácii alebo mimo vašej organizácie"
+  share_with_team: "Zdieľať tento kanál so všetkými v tíme"
+  share_with_team_hint: "Ak chcete, aby všetci členovia tímu videli a mali prístup k kanálu, začiarknite toto políčko. Ak nechcete zdieľať kanál so svojím tímom, alebo chcete zdieľať len s konkrétnymi ľuďmi, zrušte jeho začiarknutie."
   standard: "Štandardný: prístup majú všetci členovia tímu"
 chat_menu:
   all_new_messages: "Všetky nové správy"
@@ -3465,11 +3483,14 @@ profile_card:
   email: "E-mail"
   load_failed: "Podrobnosti profilu sa nepodarilo načítať."
   manager: "Vedúci"
+  mobile_phone: "Mobilný telefón"
+  office: "Kancelária"
   one_direct_report: "1 priamy podriadený"
   organization: "Organizácia"
   schedule_meeting: "Naplánovať schôdzu"
   unknown_person: "Neznáma osoba"
   video_call_with: "Spustiť videohovor s používateľom %{name}"
+  work_phone: "Pracovný telefón"
 quick_view:
   complete: "Dokončiť"
   reminder_due: "Splatné"
@@ -3477,6 +3498,10 @@ quick_view:
   reminder_completed: "Dokončené"
   unknown_author: "Neznáme"
   unsave: "Odstrániť z uložených"
+  saved_chats: "Chatové správy"
+  saved_channels: "Príspevky v kanáli"
+  saved_chats_empty: "Nemáte žiadne uložené chatové správy."
+  saved_channels_empty: "Nemáte žiadne uložené správy kanála."
   saved_detail_empty: "Keď vyberiete uloženú chatovú správu, zobrazí sa tu."
 reactions:
   choose_emoji: "Vyberte emoji"
@@ -3844,6 +3869,7 @@ team_page:
   change_connectors: "Vytvárať, aktualizovať a odstrániť konektory"
   delete_messages: "Odstrániť ich správy"
   edit_messages: "Upraviť ich správy"
+  manage_tags: "Vytvárať, upravovať a odstraňovať značky"
   guest_permissions: "Povolenia hosťa"
   guests_about: "Umožniť vytvorenie kanála"
   guests_create_channels: "Povoliť hosťom vytvárať a aktualizovať kanály"
@@ -3854,6 +3880,7 @@ team_page:
   mentions_about: "Vybrať, kto môže používať spomenutia @tím a @kanál"
   mention_team: "Zobraziť členom možnosť spomenúť @tím alebo @[názov tímu] (odošle sa oznámenie všetkým v tíme)"
   mention_channel: "Poskytnite členom možnosť použiť @kanál alebo @[názov kanála]. Týmto upozorníte všetkých, ktorí sa pripojili ku kanálu."
+  automatic_tags: "Automatické použitie značiek z iných aplikácií"
   team_code: "Kód tímu"
   team_code_about: "Zdieľajte tento kód, aby sa ľudia mohli pripojiť priamo do tímu – nebudete dostávať žiadosti o pripojenie"
   team_code_guests: "Poznámka: hostia sa nebudú môcť pripojiť pomocou kódu tímu"

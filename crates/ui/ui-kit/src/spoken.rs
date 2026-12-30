@@ -105,16 +105,32 @@ pub fn read_text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Sta
         .child(text)
 }
 
-/// A drawn text that a screen reader lists as a heading.
+/// A drawn text that a screen reader lists as a heading, unless it is empty.
 pub fn read_heading(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
     let text = text.into();
-    div().id(id).heading_reading(text.clone()).child(text)
+    div()
+        .id(id)
+        .when(!text.is_empty(), |drawn| {
+            drawn.heading_reading(text.clone())
+        })
+        .child(text)
 }
 
 /// The parts that say something, with a short pause between them.
 pub fn joined(parts: impl IntoIterator<Item = String>) -> String {
     let parts: Vec<String> = parts.into_iter().filter(|part| !part.is_empty()).collect();
     parts.join(", ")
+}
+
+/// Said when it appears and when the text changes. Nothing is drawn.
+pub fn announcement(id: impl Into<ElementId>, text: String) -> impl IntoElement {
+    div()
+        .id(id)
+        .absolute()
+        .size(px(1.))
+        .role(Role::Label)
+        .aria_value(text)
+        .aria_live_polite()
 }
 
 pub fn counted(name: &str, count: impl std::fmt::Display) -> String {

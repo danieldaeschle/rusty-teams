@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::i18n::{tr, tr_with};
+use app_ui_kit::spoken::{SpokenControl as _, announcement, counted, joined, open_words};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{ElementExt as _, SelectableText, TextSelectionScopeId};
@@ -40,6 +41,8 @@ const SKELETON_HEIGHT: f32 = 10.;
 const CONTACT_ORDER: u64 = 10;
 /// How long a copied contact row shows its check mark.
 const COPIED_MARK: std::time::Duration = std::time::Duration::from_millis(1500);
+
+const CONTACT_HEADER: &str = "profile-contact-header";
 
 pub fn contact_selector(index: usize) -> String {
     format!("profile-contact-{index}")
@@ -288,6 +291,13 @@ impl ProfileCard {
         }
     }
 
+    /// Short, because a screen reader says it again when the status changes.
+    fn spoken_name(&self, profile: Option<&PersonProfile>, cx: &App) -> String {
+        let directory = &self.app.read(cx).directory;
+        let status = directory.status_label(&self.user_id, self.presence(profile, cx));
+        joined([self.display_name(profile, cx), status])
+    }
+
     fn header(&self, profile: Option<&PersonProfile>, failed: bool, cx: &App) -> Div {
         let name = self.display_name(profile, cx);
         let presence = self.presence(profile, cx);
@@ -512,13 +522,21 @@ impl ProfileCard {
             })
     }
 
+    fn is_section_open(&self, header: &str) -> bool {
+        match header {
+            CONTACT_HEADER => self.contact_open,
+            _ => self.organization_open,
+        }
+    }
+
     fn section_header(
         &self,
         id: &'static str,
         label: String,
-        open: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let open = self.is_section_open(id);
+        let card = cx.entity();
         h_flex()
             .id(id)
             .gap(px(4.))
@@ -536,32 +554,35 @@ impl ProfileCard {
                 14.,
                 theme::text_muted(),
             ))
+            .button_named(joined([label.clone(), open_words(open)]))
             .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                match id {
-                    "profile-contact-header" => this.contact_open = !this.contact_open,
-                    _ => this.organization_open = !this.organization_open,
-                }
-                cx.notify();
-            }))
+            .on_fold(
+                open,
+                move |cx| card.read(cx).is_section_open(id),
+                cx.listener(move |this, _, _, cx| {
+                    match id {
+                        CONTACT_HEADER => this.contact_open = !this.contact_open,
+                        _ => this.organization_open = !this.organization_open,
+                    }
+                    cx.notify();
+                }),
+            )
     }
 
     fn contact_section(&self, rows: Vec<ContactRow>, cx: &mut Context<Self>) -> Div {
         let open = self.contact_open;
         v_flex()
             .gap(px(6.))
-            .child(self.section_header(
-                "profile-contact-header",
-                tr("profile_card.contact"),
-                open,
-                cx,
-            ))
+            .child(self.section_header(CONTACT_HEADER, tr("profile_card.contact"), cx))
             .when(open, |section| {
                 section.children(
                     rows.into_iter()
                         .enumerate()
                         .map(|(index, row)| self.contact_row(index, row, cx)),
                 )
+            })
+            .when_some(self.copied, |section, index| {
+                section.child(announcement(("profile-copied", index), tr("common.copied")))
             })
     }
 
@@ -577,7 +598,8 @@ impl ProfileCard {
         };
         let copyable = !matches!(row.kind, ContactKind::Office);
         let copied = copyable && self.copied == Some(index);
-        let value = row.value.clone();
+        let (value, pressed, card) = (row.value.clone(), row.value.clone(), cx.entity());
+        let spoken = counted(&kind_words(row.kind), &row.value);
         h_flex()
             .id(ElementId::NamedInteger(
                 "profile-contact".into(),
@@ -588,6 +610,12 @@ impl ProfileCard {
             .px(px(4.))
             .items_center()
             .rounded(px(4.))
+            .map(|element| match copyable {
+                true => element
+                    .button_named(spoken)
+                    .aria_description(tr("common.copy")),
+                false => element.role(Role::Label).aria_value(spoken),
+            })
             .when(copyable, |row| {
                 row.cursor_pointer()
                     .hover(|row| row.bg(theme::popup_hover()))
@@ -598,6 +626,9 @@ impl ProfileCard {
                             card.copy_contact(index, value.clone(), cx);
                         }
                     }))
+                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                        card.update(cx, |card, cx| card.copy_contact(index, pressed.clone(), cx))
+                    })
             })
             .child(icon(glyph, 14., theme::text_muted()))
             .child(
@@ -656,6 +687,7 @@ impl ProfileCard {
             .rounded(px(6.))
             .cursor_pointer()
             .hover(|row| row.bg(theme::row_hover()))
+            .button_named(joined([name.clone(), subtitle.clone().unwrap_or_default()]))
             .child(person_avatar(
                 directory,
                 Some(&person.id),
@@ -672,7 +704,7 @@ impl ProfileCard {
             .children(
                 subtitle.map(|text| div().flex_1().min_w_0().truncate().child(muted_text(text))),
             )
-            .on_click(
+            .on_press(
                 cx.listener(move |this, _, window, cx| this.show(target.clone(), true, window, cx)),
             )
     }
@@ -682,7 +714,6 @@ impl ProfileCard {
         let mut section = v_flex().gap(px(4.)).child(self.section_header(
             "profile-organization-header",
             tr("profile_card.organization"),
-            open,
             cx,
         ));
         if !open {
@@ -705,7 +736,7 @@ impl ProfileCard {
                     &[("count", &count.to_string())],
                 ),
             };
-            let reports_open = self.reports_open;
+            let (reports_open, card) = (self.reports_open, cx.entity());
             section = section.child(
                 h_flex()
                     .id("profile-reports-toggle")
@@ -716,6 +747,7 @@ impl ProfileCard {
                     .cursor_pointer()
                     .text_size(theme::text_small())
                     .text_color(theme::text_soft())
+                    .button_named(joined([label.clone(), open_words(reports_open)]))
                     .child(label)
                     .child(icon(
                         if reports_open {
@@ -726,10 +758,14 @@ impl ProfileCard {
                         14.,
                         theme::text_muted(),
                     ))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.reports_open = !this.reports_open;
-                        cx.notify();
-                    })),
+                    .on_fold(
+                        reports_open,
+                        move |cx| card.read(cx).reports_open,
+                        cx.listener(|this, _, _, cx| {
+                            this.reports_open = !this.reports_open;
+                            cx.notify();
+                        }),
+                    ),
             );
             if reports_open {
                 let rows: Vec<Stateful<Div>> = profile
@@ -774,7 +810,8 @@ impl ProfileCard {
                     .underline()
                     .text_color(theme::red_tint())
                     .child(tr("common.retry"))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .button_named(tr("common.retry"))
+                    .on_press(cx.listener(|this, _, _, cx| {
                         let id = this.user_id.clone();
                         this.app
                             .update(cx, |state, cx| state.request_profile(&id, true, cx));
@@ -810,6 +847,41 @@ impl ProfileCard {
         }
         parts
     }
+}
+
+fn spoken_time(profile: Option<&PersonProfile>) -> String {
+    let time = profile.and_then(|profile| local_time_label(profile, Utc::now()));
+    status_line("", time.as_deref())
+}
+
+/// What stands at the top of the card, without what its spoken name says already. The time is left
+/// out, because Orca reads the whole description again when it changes.
+fn spoken_details(name: &str, profile: Option<&PersonProfile>, failed: bool) -> String {
+    let failure = failed.then(|| tr("profile_card.load_failed"));
+    let Some(profile) = profile else {
+        return failure.unwrap_or_default();
+    };
+    let details = [
+        profile.work_location.map(work_location_label),
+        profile.job_title.clone(),
+        profile.department.clone(),
+        status_box(profile)
+            .map(|status| status.text)
+            .filter(|text| !name.contains(text.trim())),
+        failure,
+    ];
+    let details = details.into_iter().flatten();
+    joined(details.map(|detail| detail.trim().to_owned()))
+}
+
+fn kind_words(kind: ContactKind) -> String {
+    tr(match kind {
+        ContactKind::Email => "profile_card.email",
+        ContactKind::Chat => "common.chat",
+        ContactKind::WorkPhone => "profile_card.work_phone",
+        ContactKind::MobilePhone => "profile_card.mobile_phone",
+        ContactKind::Office => "profile_card.office",
+    })
 }
 
 struct EntryState {
@@ -858,6 +930,7 @@ fn icon_action(id: &'static str, glyph: IconName, tooltip: String) -> Stateful<D
         .bg(theme::popup_hover())
         .hover(|button| button.opacity(0.9))
         .child(icon(glyph, 14., theme::text_soft()))
+        .button_named(tooltip.clone())
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
 }
 
@@ -882,11 +955,12 @@ fn action_button(id: &'static str, label: String, glyph: IconName, filled: bool)
         .font_weight(FontWeight::SEMIBOLD)
         .hover(|button| button.opacity(0.9))
         .child(icon(glyph, 14., foreground))
+        .button_named(label.clone())
         .child(label)
 }
 
 impl Render for ProfileCard {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.dismissed {
             return div().into_any_element();
         }
@@ -914,7 +988,22 @@ impl Render for ProfileCard {
             entry_state.profile = Some(Arc::new(overlay_own_status(profile, &state.own_status)));
         }
         let profile = entry_state.profile.clone();
-        let header = self.header(profile.as_deref(), entry_state.failed, cx);
+        // The card under the mouse is a tooltip of the picture, not a dialog.
+        let spoken = (self.anchor.is_some() && window.is_a11y_active()).then(|| {
+            let name = self.spoken_name(profile.as_deref(), cx);
+            let details = spoken_details(&name, profile.as_deref(), entry_state.failed);
+            (name, details)
+        });
+        let read = spoken
+            .as_ref()
+            .map(|(_, details)| joined([spoken_time(profile.as_deref()), details.clone()]))
+            .filter(|words| !words.is_empty());
+        let header = self
+            .header(profile.as_deref(), entry_state.failed, cx)
+            .id("profile-header")
+            .when_some(read, |header, words| {
+                header.role(Role::Label).aria_value(words)
+            });
         let body = self.body(entry_state, cx);
         let back = (!self.history.is_empty()).then(|| {
             h_flex()
@@ -927,13 +1016,19 @@ impl Render for ProfileCard {
                 .hover(|button| button.text_color(theme::text()))
                 .child(icon(IconName::ArrowLeft, 14., theme::text_muted()))
                 .child(tr("conversation.details.back"))
-                .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
+                .button_named(tr("conversation.details.back"))
+                .on_press(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
         });
         let card = v_flex()
             .id("profile-card")
             .debug_selector(|| "profile-card".into())
             .when(self.anchor.is_some(), |card| {
                 card.track_focus(&self.focus_handle)
+            })
+            .when_some(spoken, |card, (name, details)| {
+                card.role(Role::Dialog)
+                    .aria_label(name)
+                    .aria_description(details)
             })
             .when(self.anchor.is_none(), |card| {
                 // A tooltip is drawn outside the window's root and takes no font from it.

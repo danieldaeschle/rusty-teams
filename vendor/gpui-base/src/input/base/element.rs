@@ -3123,6 +3123,10 @@ impl<M: InputModeKind> Element for TextElement<M> {
         );
         if !is_empty {
             Self::align_right_to_left_lines(state, &last_layout, &mut lines);
+        } else if gpui::mirrored() && !state.is_code_editor() && !state.is_single_line() {
+            for placeholder in &mut lines {
+                placeholder.right_edge = last_layout.wrap_width;
+            }
         }
 
         let mut longest_line_width = wrap_width.unwrap_or(px(0.));

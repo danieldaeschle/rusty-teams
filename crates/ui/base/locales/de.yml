@@ -890,6 +890,7 @@ calls:
     spotlight_failed: Diese Person konnte nicht hervorgehoben werden
     stop_spotlight_failed: Hervorhebung konnte nicht beendet werden
     meeting_timer_failed: "Besprechungs-Timer konnte nicht aktualisiert werden"
+    listen_to_failed: "Dolmetschersprache konnte nicht gewechselt werden"
     no_chat: "Noch kein Chat mit dieser Person"
     bad_meeting_id: "Geben Sie die Besprechungs-ID aus der Einladung ein."
     consult_hung_up: "%{name} hat aufgelegt"
@@ -920,6 +921,7 @@ calls:
     details: "Anrufdetails"
     title: Anrufe
     history: Verlauf
+    filter_history: "Nach Namen oder Nummer filtern"
     speed_dial: Kurzwahl
     speed_dial_empty: "Fügen Sie Personen zu Kurzwahl hinzu, um schnell darauf zugreifen zu können."
     expired: "Frühere Anrufverlaufsdatensätze sind nicht verfügbar. Die ältere Anrufliste wird aufgrund der Aufbewahrungsrichtlinie Ihrer Organisation gelöscht."
@@ -1303,6 +1305,7 @@ calls:
     no_missed: "Keine verpassten Anrufe"
     no_incoming: "Keine eingehenden Anrufe"
     no_outgoing: "Keine ausgehenden Anrufe"
+    no_match: "Keine Anrufe gefunden"
     audio_computer: "Computeraudio"
     audio_room: "Raumaudio"
     audio_none: "Kein Audio verwenden"
@@ -1402,6 +1405,13 @@ calls:
     add_1_min: "+1 Min."
     add_5_min: "+5 Min."
     add_10_min: "+10 Min."
+  interpretation:
+    title: "Sprachdolmetschen"
+    available: "Liveinterpretation verfügbar"
+    choose_detail: "Wählen Sie eine Sprache aus, in der Sie die Besprechung anhören möchten."
+    choose: "Interpretationssprache auswählen"
+    listen_in: "Besprechung anhören in"
+    original: "Original-Audio"
   organizer:
     admit_all: "Alle zulassen"
     allow_camera: "Kamera zulassen"
@@ -1417,6 +1427,8 @@ calls:
     hide_for_me: "Für mich ausblenden"
     hold: "Halten"
     lobby_view: "Anzeigen"
+    lobby_mute: "Benachrichtigungen stummschalten"
+    lobby_muted: "Wartebereichsbenachrichtigungen sind für den Rest der Besprechung stummgeschaltet."
     lobby_many: "%{count} Personen warten im Wartebereich"
     lobby_one: "1 Person wartet im Wartebereich"
     make_attendee: "Zu Teilnehmer machen"
@@ -1954,6 +1966,7 @@ sidebar:
   notify_banner_activity: Banner und Aktivität
   notify_activity_only: Nur Aktivität
   notify_off: Aus
+  notify_title: "Einstellungen für Kanalbenachrichtigungen"
   include_thread_replies: "Antworten im Thread einschliessen"
   filter:
     placeholder: Nach Person oder Chatname filtern
@@ -2642,6 +2655,8 @@ composer:
     desc_leavemeeting: "Die Besprechung verlassen"
     desc_meetnow: "Schnellbesprechung starten"
     desc_mute: "Stummschalten des Chats"
+    desc_notifications_chat: "Chatbenachrichtigungen verwalten"
+    desc_notifications_channel: "Kanalbenachrichtigungen verwalten"
     desc_offline: "Status auf «Offline» festlegen"
     desc_participants: "Anzeigen, wer im Chat ist"
     desc_record: "Aufzeichnen eines Audioclips"
@@ -3270,6 +3285,9 @@ channel_dialog:
   edit_title: "Kanal «%{channel}» in Team «%{team}» bearbeiten"
   name_placeholder: "Buchstaben, Zahlen und Leerzeichen sind zulässig"
   private: "Privat: Nur bestimmte Teammitglieder haben Zugriff"
+  shared: "Freigegeben: Personen oder Teams in Ihrer Organisation oder ausserhalb Ihrer Organisation haben Zugriff"
+  share_with_team: "Diesen Kanal für alle Teammitglieder freigeben"
+  share_with_team_hint: "Aktivieren Sie diese Option, wenn Sie möchten, dass allen Teammitgliedern ermöglicht werden soll, den Kanal zu sehen und auf diesen zuzugreifen. Wenn Sie den Kanal nicht für Ihr Team freigeben möchten, oder Sie diesen nur für bestimmte Personen freigeben möchten, deaktivieren Sie diese Option."
   standard: "Standard: Alle im Team haben Zugriff"
 chat_menu:
   all_new_messages: "Alle neuen Nachrichten"
@@ -3465,11 +3483,14 @@ profile_card:
   email: "E-Mail"
   load_failed: "Die Profildetails konnten nicht geladen werden."
   manager: "Vorgesetzte Person"
+  mobile_phone: "Mobiltelefon"
+  office: "Büro"
   one_direct_report: "1 direkt unterstellte Person"
   organization: "Organisation"
   schedule_meeting: "Besprechung planen"
   unknown_person: "Unbekannte Person"
   video_call_with: "Starten Sie einen Videoanruf mit %{name}"
+  work_phone: "Telefon (geschäftlich)"
 quick_view:
   complete: "Erledigt"
   reminder_due: "Fällig"
@@ -3477,6 +3498,10 @@ quick_view:
   reminder_completed: "Abgeschlossen"
   unknown_author: "Unbekannt"
   unsave: "Speichern aufheben"
+  saved_chats: "Chatnachrichten"
+  saved_channels: "Kanalbeiträge"
+  saved_chats_empty: "Sie haben keine gespeicherten Chatnachrichten."
+  saved_channels_empty: "Sie haben keine gespeicherten Kanalnachrichten."
   saved_detail_empty: "Wenn Sie eine gespeicherte Chatnachricht auswählen, wird sie hier angezeigt."
 reactions:
   choose_emoji: "Emoji auswählen"
@@ -3844,6 +3869,7 @@ team_page:
   change_connectors: "Connectors erstellen, aktualisieren und entfernen"
   delete_messages: "Nachrichten löschen"
   edit_messages: "Nachrichten bearbeiten"
+  manage_tags: "Tags erstellen, bearbeiten und löschen"
   guest_permissions: "Gastberechtigungen"
   guests_about: "Kanalerstellung aktivieren"
   guests_create_channels: "Zulassen, dass Gäste Kanäle erstellen und aktualisieren"
@@ -3854,6 +3880,7 @@ team_page:
   mentions_about: "Wählen, wer die @Team- und @Kanalerwähnungen verwenden kann"
   mention_team: "Option für @Team- oder @[Teamname]-Erwähnungen Mitgliedern anzeigen (damit wird eine Benachrichtigung an jedes Teammitglied gesendet)"
   mention_channel: "Geben Sie Mitgliedern die Möglichkeit, Kanäle mit «@Kanal» oder «@[Kanalname]» zu erwähnen. Dadurch werden alle benachrichtigt, die dem Kanal beigetreten sind."
+  automatic_tags: "Tags aus anderen Apps automatisch anwenden"
   team_code: "Teamcode"
   team_code_about: "Teilen Sie diesen Code, damit die Benutzer direkt am Team teilnehmen können – Sie erhalten keine Teilnahmeanforderungen"
   team_code_guests: "Hinweis: Gäste können nicht mit einem Teamcode teilnehmen"

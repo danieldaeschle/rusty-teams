@@ -284,7 +284,7 @@ impl Element for &'static str {
         window: &mut Window,
         _cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self, window.text_style().text_align)
+        text_layout.prepaint(bounds, self, window.text_style().text_align.in_reading_direction())
     }
 
     fn paint(
@@ -358,7 +358,7 @@ impl Element for SharedString {
         window: &mut Window,
         _cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self.as_ref(), window.text_style().text_align)
+        text_layout.prepaint(bounds, self.as_ref(), window.text_style().text_align.in_reading_direction())
     }
 
     fn paint(
@@ -585,7 +585,7 @@ impl Element for StyledText {
         _cx: &mut App,
     ) {
         self.layout
-            .prepaint(bounds, &self.text, window.text_style().text_align)
+            .prepaint(bounds, &self.text, window.text_style().text_align.in_reading_direction())
     }
 
     fn paint(
@@ -818,7 +818,7 @@ impl TextLayout {
                         truncate_width,
                         size: Some(Size::default()),
                         bounds: None,
-                        text_align: text_style.text_align,
+                        text_align: text_style.text_align.in_reading_direction(),
                     });
                     return Size::default();
                 };
@@ -838,7 +838,7 @@ impl TextLayout {
                     truncate_width,
                     size: Some(size),
                     bounds: None,
-                    text_align: text_style.text_align,
+                    text_align: text_style.text_align.in_reading_direction(),
                 });
 
                 size
@@ -896,7 +896,7 @@ impl TextLayout {
                 line.paint_background(
                     line_origin,
                     line_height,
-                    text_style.text_align,
+                    text_style.text_align.in_reading_direction(),
                     Some(bounds),
                     window,
                     cx,
@@ -907,7 +907,7 @@ impl TextLayout {
                 line.paint(
                     line_origin,
                     line_height,
-                    text_style.text_align,
+                    text_style.text_align.in_reading_direction(),
                     Some(bounds),
                     window,
                     cx,

@@ -15,6 +15,10 @@ const ANCHOR_HEADER: &str = "X-AnchorMailbox";
 pub enum ChannelPrivacy {
     Standard,
     Private,
+    /// With everyone on the team, or only with the people who are added to it.
+    Shared {
+        with_team: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,13 +300,18 @@ pub fn standard_channel_body(channel: &NewChannel<'_>) -> Value {
     })
 }
 
-pub fn private_channel_body(channel: &NewChannel<'_>) -> Value {
+/// A private or shared channel has a group of its own, the provisioning service makes it.
+pub fn provisioned_channel_body(channel: &NewChannel<'_>) -> Value {
+    let (channel_type, with_team) = match channel.privacy {
+        ChannelPrivacy::Shared { with_team } => ("Shared", with_team),
+        ChannelPrivacy::Standard | ChannelPrivacy::Private => ("Private", false),
+    };
     json!({
         "spaceThreadId": channel.team_thread_id,
         "displayName": channel.name,
         "description": channel.description,
-        "channelType": "Private",
-        "sharedWithParentTeam": false,
+        "channelType": channel_type,
+        "sharedWithParentTeam": with_team,
     })
 }
 
@@ -354,12 +363,13 @@ impl<T: CsaTransport> TeamAdmin<T> {
                     )))
                     .await?
             }
-            ChannelPrivacy::Private => {
+            ChannelPrivacy::Private | ChannelPrivacy::Shared { .. } => {
                 let url = format!(
                     "https://teams.cloud.microsoft/fabric/{}/templates/api/teams/{}/channels?forceSync=false",
                     self.region, channel.group_id
                 );
-                let request = Request::with_body(Method::Post, url, private_channel_body(channel));
+                let request =
+                    Request::with_body(Method::Post, url, provisioned_channel_body(channel));
                 self.provisioning
                     .send(with_anchor(request, mailbox))
                     .await?

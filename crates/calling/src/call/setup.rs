@@ -108,6 +108,8 @@ pub(super) struct DriveState {
     pub(super) recording_status: RecordingStatus,
     pub(super) capture_notice: crate::recording::CaptureNotice,
     pub(super) meeting_timer: crate::meeting_timer::MeetingTimerWatcher,
+    pub(super) interpretation: Interpretation,
+    pub(super) group_request: Option<GroupRequest>,
     pub(super) bot_pending: bool,
     pub(super) admit_notices: AdmitNotices,
     pub(super) consent: ConsentGate,
@@ -1238,6 +1240,8 @@ pub(super) async fn prepare(
         recording_status,
         capture_notice: Default::default(),
         meeting_timer,
+        interpretation: Interpretation::default(),
+        group_request: None,
         bot_pending,
         admit_notices: AdmitNotices::default(),
         consent,
@@ -1280,6 +1284,9 @@ pub(super) async fn prepare(
         echo_add_rx,
         echo_add_pending,
     });
+    if let Some(roster) = conversation.roster.as_ref() {
+        super::signaling_loop::follow_interpretation(&mut drive_state, control, roster);
+    }
     if let Some(meeting_state) = conversation.meeting_state.as_ref() {
         super::signaling_loop::apply_conversation_update(
             &mut drive_state,

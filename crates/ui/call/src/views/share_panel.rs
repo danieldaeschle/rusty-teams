@@ -207,7 +207,7 @@ impl SharePanel {
         if event.keystroke.modifiers.modified() {
             return;
         }
-        match event.keystroke.key.as_str() {
+        match reading_key(&event.keystroke.key) {
             "escape" => self.close(cx),
             // A focused button takes Enter itself.
             "enter" if self.focus.is_focused(window) => self.share(window, cx),

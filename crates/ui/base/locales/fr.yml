@@ -890,6 +890,7 @@ calls:
     spotlight_failed: Impossible de mettre cette personne en avant
     stop_spotlight_failed: "Impossible d'arrêter la mise en avant"
     meeting_timer_failed: "Impossible de mettre à jour le minuteur de réunion"
+    listen_to_failed: "Impossible de changer la langue d’interprétation"
     no_chat: "Pas encore de conversation avec cette personne"
     bad_meeting_id: "Saisissez l'ID de réunion figurant dans l'invitation."
     consult_hung_up: "%{name} a raccroché"
@@ -920,6 +921,7 @@ calls:
     details: "Détails de l’appel"
     title: Appels
     history: Historique
+    filter_history: "Filtrer par nom ou par numéro"
     speed_dial: Numérotation abrégée
     speed_dial_empty: "Ajoutez des personnes à la numérotation rapide pour un accès rapide."
     expired: "Les enregistrements de l’historique des appels précédents ne sont pas disponibles. L’historique des appels plus ancien a été supprimé en raison de la stratégie de rétention de votre organisation."
@@ -1303,6 +1305,7 @@ calls:
     no_missed: "Aucun appel manqué"
     no_incoming: "Aucun appel entrant"
     no_outgoing: "Aucun appel sortant"
+    no_match: "Aucun appel trouvé"
     audio_computer: "Audio de l'ordinateur"
     audio_room: "Audio de la salle"
     audio_none: "Ne pas utiliser le son"
@@ -1402,6 +1405,13 @@ calls:
     add_1_min: "+1 min"
     add_5_min: "+5 min"
     add_10_min: "+10 min"
+  interpretation:
+    title: "Interprétation de langue"
+    available: "Interprétation en direct disponible"
+    choose_detail: "Choisissez une langue pour écouter la réunion."
+    choose: "Choisir le langage d’interprétation"
+    listen_in: "Écouter la réunion dans"
+    original: "Audio d’origine"
   organizer:
     admit_all: "Tout admettre"
     allow_camera: "Autoriser la caméra"
@@ -1417,6 +1427,8 @@ calls:
     hide_for_me: "Masquer pour moi"
     hold: "Mettre en attente"
     lobby_view: "Afficher"
+    lobby_mute: "Désactiver les notifications"
+    lobby_muted: "Les notifications de la salle d’attente sont désactivées pour le reste de la réunion."
     lobby_many: "%{count} personnes attendent dans la salle d'attente"
     lobby_one: "1 personne attend dans la salle d'attente"
     make_attendee: "Définir comme participant"
@@ -1954,6 +1966,7 @@ sidebar:
   notify_banner_activity: Bannière et activité
   notify_activity_only: Activité uniquement
   notify_off: Désactivé
+  notify_title: "Paramètres de notification du canal"
   include_thread_replies: "Inclure les réponses aux fils de discussion"
   filter:
     placeholder: Filtrer par personne ou nom de conversation
@@ -2642,6 +2655,8 @@ composer:
     desc_leavemeeting: "Quitter la réunion"
     desc_meetnow: "Démarrer une réunion rapide"
     desc_mute: "Désactiver le son de la conversation"
+    desc_notifications_chat: "Gérer les notifications de tchat"
+    desc_notifications_channel: "Définir les notifications de canal"
     desc_offline: "Définir votre statut sur Hors connexion"
     desc_participants: "Voir qui est dans le clavardage"
     desc_record: "Enregistrer un clip audio"
@@ -3270,6 +3285,9 @@ channel_dialog:
   edit_title: "Modifier le canal « %{channel} » dans l'équipe « %{team} »"
   name_placeholder: "Les lettres, chiffres et espaces sont autorisés"
   private: "Privé : seuls certains membres de l'équipe ont accès"
+  shared: "Partagé : Personnes ou les équipes de votre organisation ou en dehors de celle-là ont accès"
+  share_with_team: "Partager ce canal avec tous les membres de l’équipe"
+  share_with_team_hint: "Cochez cette case si vous souhaitez que tous les membres de l’équipe voient et aient accès au canal. Si vous ne souhaitez pas partager le canal avec votre équipe, ou que vous voulez partager uniquement avec des personnes spécifiques, décochez cette case."
   standard: "Standard : toute l'équipe a accès"
 chat_menu:
   all_new_messages: "Tous les nouveaux messages"
@@ -3465,11 +3483,14 @@ profile_card:
   email: "E-mail"
   load_failed: "Impossible de charger les informations du profil."
   manager: "Responsable"
+  mobile_phone: "Téléphone mobile"
+  office: "Bureau"
   one_direct_report: "1 subordonné direct"
   organization: "Organisation"
   schedule_meeting: "Planifier une réunion"
   unknown_person: "Personne inconnue"
   video_call_with: "Démarrer un appel vidéo avec %{name}"
+  work_phone: "Téléphone professionnel"
 quick_view:
   complete: "Terminer"
   reminder_due: "Échu"
@@ -3477,6 +3498,10 @@ quick_view:
   reminder_completed: "Terminé"
   unknown_author: "Inconnu"
   unsave: "Ne plus enregistrer"
+  saved_chats: "Messages de conversation"
+  saved_channels: "Billets de canal"
+  saved_chats_empty: "Désolé, vous n’avez aucun message de conversation enregistré."
+  saved_channels_empty: "Désolé, vous n’avez aucun message de canal enregistré."
   saved_detail_empty: "Lorsque vous sélectionnez un message de conversation enregistré, il s'affiche ici."
 reactions:
   choose_emoji: "Choisir un emoji"
@@ -3844,6 +3869,7 @@ team_page:
   change_connectors: "Créer, mettre à jour et supprimer des connecteurs"
   delete_messages: "Supprimer leurs messages"
   edit_messages: "Modifier leurs messages"
+  manage_tags: "Créer, modifier et supprimer des étiquettes"
   guest_permissions: "Autorisations de compte d’invité"
   guests_about: "Activer la création de canaux"
   guests_create_channels: "Autoriser les invités à créer et mettre à jour des canaux"
@@ -3854,6 +3880,7 @@ team_page:
   mentions_about: "Choisissez les membres autorisés à utiliser les mentions @équipe et @canal"
   mention_team: "Afficher l'option @équipe ou @[nom de l'équipe] pour les membres (une notification sera envoyée à tous les membres)"
   mention_channel: "Autorisez les membres à @mentionner un canal ou @mentionner [nom d'un canal]. Cela notifiera toutes les personnes qui ont rejoint le canal."
+  automatic_tags: "Appliquer automatiquement des balises à partir d’autres applications"
   team_code: "Code d'équipe"
   team_code_about: "Partager ce code pour permettre à vos contacts de rejoindre directement l'équipe. Vous ne recevrez aucune demande de participation"
   team_code_guests: "Remarque : les invités ne pourront pas rejoindre un code d’équipe"

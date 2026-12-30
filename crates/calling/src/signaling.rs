@@ -7,6 +7,7 @@ use url::{Position, Url};
 
 use crate::captions::{self, BotAction};
 use crate::error::{Error, Result};
+use crate::interpretation;
 use crate::meeting_timer::{self, MeetingTimerState};
 use crate::organizer::{self, Invitee, Target};
 use crate::reaction::{Reaction, reaction_message};
@@ -1127,6 +1128,41 @@ impl Signaling {
             Some(body),
         )
         .await?;
+        Ok(operation_id)
+    }
+
+    /// Joins a language group or, with `leave`, goes back to the original sound.
+    pub async fn change_language_group(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        group: &str,
+        leave: bool,
+        callbacks: &CallbackLinks,
+    ) -> Result<String> {
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let (action, link, status) = if leave {
+            (
+                "POST leaveMeetingGroup",
+                "leaveMeetingGroup",
+                "leaveMeetingGroupStatus",
+            )
+        } else {
+            (
+                "POST joinMeetingGroup",
+                "joinMeetingGroup",
+                "joinMeetingGroupStatus",
+            )
+        };
+        let status_url = callbacks.conversation(status);
+        let build = if leave {
+            interpretation::leave_group_body
+        } else {
+            interpretation::join_group_body
+        };
+        let body = build(from.wire(), group, &status_url, &operation_id);
+        self.send(action, Method::Post, conversation.link(link)?, Some(body))
+            .await?;
         Ok(operation_id)
     }
 

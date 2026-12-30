@@ -6,6 +6,7 @@ mod contract;
 
 use calling::MeetingOptions;
 use calling::breakout_rooms::{self, BreakoutRoom, RoomPerson, RoomSettings};
+use calling::interpretation::{join_group_body, leave_group_body};
 use calling::meeting_timer::{MeetingTimerState, update_meeting_states_body};
 use calling::organizer::{self, Invitee, Target};
 use calling::signaling::{self, Callee, LeaveReason, MeetingTarget, Participant};
@@ -97,6 +98,11 @@ fn a_call_says_what_teams_says() {
     let timer = MeetingTimerState::default();
     let change = update_meeting_states_body(from(), &timer, "https://trouter.example", "operation");
     check("change the meeting timer", change);
+    let status = "https://trouter.example";
+    let join = join_group_body(from(), "group", status, "operation");
+    check("listen to an interpreter", join);
+    let leave = leave_group_body(from(), "group", status, "operation");
+    check("go back to the original sound", leave);
 }
 
 #[test]

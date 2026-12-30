@@ -1,7 +1,7 @@
 use gpui_kit::{
     Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, point, px, size,
 };
-use state::manage_team_tags::TagsLoad;
+use state::manage_team_tags::{TagSetting, TagsLoad, TeamPageTab};
 
 use crate::app_state::AppState;
 use crate::layout_guard::frames::{collect, mount};
@@ -72,6 +72,29 @@ fn a_tag_is_created_with_a_name_and_people(cx: &mut TestAppContext) {
     assert!(visual.debug_bounds("tag-dialog").is_none());
     assert!(tags(&visual, &app).contains(&("Ops".into(), Some(1))));
     assert!(visual.debug_bounds("manage-team/tag/Ops").is_some());
+}
+
+#[gpui_kit::test]
+fn an_owner_chooses_who_changes_the_tags(cx: &mut TestAppContext) {
+    let (mut visual, app) = tags_page(cx);
+    // Every section of the page is on screen.
+    visual.simulate_resize(size(px(1280.), px(1600.)));
+    app.update(&mut visual, |state, cx| {
+        state.show_team_tab(TeamPageTab::Settings, cx)
+    });
+    collect(&mut visual, None);
+    let shown = |visual: &VisualTestContext| {
+        app.read_with(visual, |state, _| {
+            let page = state.manage_team.as_ref().expect("the page is open");
+            let settings = page.tag_settings().expect("the demo has them");
+            [TagSetting::MembersManage, TagSetting::Automatic].map(|setting| setting.read(settings))
+        })
+    };
+    assert_eq!(shown(&visual), [true, false]);
+    click(&mut visual, "manage-team/team_page.manage_tags".into());
+    assert_eq!(shown(&visual), [false, false]);
+    click(&mut visual, "manage-team/team_page.automatic_tags".into());
+    assert_eq!(shown(&visual), [false, true]);
 }
 
 #[gpui_kit::test]

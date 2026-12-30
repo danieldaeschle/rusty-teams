@@ -890,6 +890,7 @@ calls:
     spotlight_failed: 无法聚焦此人
     stop_spotlight_failed: 无法停止聚焦
     meeting_timer_failed: "无法更新会议计时器"
+    listen_to_failed: "无法切换解释语言"
     no_chat: "尚未与此人聊天"
     bad_meeting_id: "请输入邀请中的会议 ID。"
     consult_hung_up: "%{name} 已挂断"
@@ -920,6 +921,7 @@ calls:
     details: "通话详细信息"
     title: 通话
     history: 历史记录
+    filter_history: "按姓名或数字筛选"
     speed_dial: 快速拨号
     speed_dial_empty: "将人员添加到快速拨号以实现快速访问。"
     expired: "过去的呼叫历史记录不可用。由于你组织的保留策略，旧呼叫历史记录已被删除。"
@@ -1303,6 +1305,7 @@ calls:
     no_missed: "没有未接来电"
     no_incoming: "没有呼入记录"
     no_outgoing: "没有呼出记录"
+    no_match: "未找到通话"
     audio_computer: "计算机音频"
     audio_room: "会议室音频"
     audio_none: "不使用音频"
@@ -1402,6 +1405,13 @@ calls:
     add_1_min: "+1 分钟"
     add_5_min: "+5 分钟"
     add_10_min: "+10 分钟"
+  interpretation:
+    title: "语言口译"
+    available: "实时口译可用"
+    choose_detail: "选择要会议中收听的语言。"
+    choose: "选择口译语言"
+    listen_in: "用以下语言收听会议"
+    original: "原始音频"
   organizer:
     admit_all: "全部允许"
     allow_camera: "允许使用摄像头"
@@ -1417,6 +1427,8 @@ calls:
     hide_for_me: "为我隐藏"
     hold: "保持"
     lobby_view: "查看"
+    lobby_mute: "静音通知"
+    lobby_muted: "会议其余部分的大厅通知已静音。"
     lobby_many: "有 %{count} 人正在大厅中等待"
     lobby_one: "有 1 人正在大厅中等待"
     make_attendee: "设为与会者"
@@ -1954,6 +1966,7 @@ sidebar:
   notify_banner_activity: 横幅和活动
   notify_activity_only: 仅活动
   notify_off: "关闭"
+  notify_title: "频道通知设置"
   include_thread_replies: 包括会话回复
   filter:
     placeholder: "按人员或聊天名称进行筛选"
@@ -2642,6 +2655,8 @@ composer:
     desc_leavemeeting: "离开会议"
     desc_meetnow: "启动快速会议"
     desc_mute: "将聊天静音"
+    desc_notifications_chat: "管理聊天通知"
+    desc_notifications_channel: "管理频道通知"
     desc_offline: "将你的状态设置为“离线”"
     desc_participants: "查看聊天中的人员"
     desc_record: "录制音频剪辑"
@@ -3270,6 +3285,9 @@ channel_dialog:
   edit_title: "编辑“%{team}”团队中的“%{channel}”频道"
   name_placeholder: "允许使用字母、数字和空格"
   private: "专用：仅限指定团队成员访问"
+  shared: "已共享：组织中或组织外部的人员或团队具有访问权限"
+  share_with_team: "与团队中的每个人共享此频道"
+  share_with_team_hint: "如果希望所有团队成员都能看到并访问频道，请选中此项。如果不想与团队共享频道 - 或者只想与特定人员共享 - 请取消选中它。"
   standard: "标准：团队中的所有人均可访问"
 chat_menu:
   all_new_messages: "所有新消息"
@@ -3465,11 +3483,14 @@ profile_card:
   email: "电子邮件"
   load_failed: "无法加载个人资料详细信息。"
   manager: "上级"
+  mobile_phone: "移动电话"
+  office: "办公室"
   one_direct_report: "1 名直接下属"
   organization: "组织"
   schedule_meeting: "安排会议"
   unknown_person: "未知人员"
   video_call_with: "开始与 %{name} 进行视频聊天"
+  work_phone: "工作电话"
 quick_view:
   complete: "完成"
   reminder_due: "到期"
@@ -3477,6 +3498,10 @@ quick_view:
   reminder_completed: "已完成"
   unknown_author: "未知"
   unsave: "取消保存"
+  saved_chats: "聊天消息"
+  saved_channels: "频道发布"
+  saved_chats_empty: "没有保存的聊天消息。"
+  saved_channels_empty: "没有保存的频道消息。"
   saved_detail_empty: "选择保存的聊天消息时，它将显示在此处。"
 reactions:
   choose_emoji: "选择表情符号"
@@ -3844,6 +3869,7 @@ team_page:
   change_connectors: "创建、更新并删除连接器"
   delete_messages: "删除其消息"
   edit_messages: "编辑其消息"
+  manage_tags: "创建、编辑并删除标签"
   guest_permissions: "来宾权限"
   guests_about: "启用频道创建"
   guests_create_channels: "允许来宾创建和更新频道"
@@ -3854,6 +3880,7 @@ team_page:
   mentions_about: "选择可以使用 @团队和 @频道提及的用户"
   mention_team: "向成员显示用于 @团队或 @[团队名称] (这将向团队中的所有人发送通知)的选项"
   mention_channel: "为成员提供与 @频道或 @[频道名称] 有关的选项。这将通知加入该频道的所有人。"
+  automatic_tags: "自动应用来自其他应用的标记"
   team_code: "团队代码"
   team_code_about: "共享此代码，以便用户可以直接加入团队 - 你不会收到加入请求"
   team_code_guests: "注意:来宾无法使用团队代码加入"

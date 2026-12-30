@@ -841,7 +841,7 @@ impl ImageViewer {
             return;
         }
         let command = event.keystroke.modifiers.secondary();
-        match (event.keystroke.key.as_str(), command) {
+        match (reading_key(&event.keystroke.key), command) {
             ("escape", _) => {
                 // the call window also listens to escape, it must only close the viewer
                 cx.stop_propagation();
@@ -891,11 +891,15 @@ impl ImageViewer {
             .left_0()
             .w_full()
             .h(px(HEADER_HEIGHT))
-            .pl(px(header_left_padding(
-                self.under_traffic_lights,
-                window.is_fullscreen(),
-            )))
-            .pr(px(SIDE_PADDING))
+            .map(|header| {
+                let lights = header_left_padding(self.under_traffic_lights, window.is_fullscreen());
+                // The traffic lights stay on the left in every language.
+                if mirrored() {
+                    header.pr(px(lights)).pl(px(SIDE_PADDING))
+                } else {
+                    header.pl(px(lights)).pr(px(SIDE_PADDING))
+                }
+            })
             .gap(px(12.))
             .items_center()
             .child(sender_heading(
@@ -1328,7 +1332,10 @@ impl Render for ImageViewer {
         let has_previous = self.index > 0;
         let has_next = self.index + 1 < self.items.len();
         let picture = match (layout, &self.file) {
-            (Some(layout), _) => self.picture(layout, cx),
+            (Some(layout), _) => {
+                left_to_right(div().absolute().size_full().child(self.picture(layout, cx)))
+                    .into_any_element()
+            }
             (None, Some(file)) => match file.refusal() {
                 Some(reason) => Self::refusal_view(reason.to_owned(), file, cx),
                 None => loading_placeholder(),

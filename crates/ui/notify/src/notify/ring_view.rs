@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_text};
 use calling::AcceptMode;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -65,6 +66,7 @@ pub(super) fn answer_button(
 ) -> Stateful<gpui_kit::Div> {
     h_flex()
         .id(id)
+        .button_named(label.to_owned())
         .h(px(BUTTON_HEIGHT))
         .px(px(10.))
         .gap(px(5.))
@@ -80,6 +82,15 @@ pub(super) fn answer_button(
         .hover(|button| button.opacity(0.85))
         .child(icon(glyph, 16., ink))
         .child(label.to_owned())
+}
+
+/// With a second button for video, the drawn word alone does not say that it answers.
+fn accept_words(entry: &RingEntry) -> String {
+    if entry.ring.video {
+        tr("shortcuts.label.accept_audio_call")
+    } else {
+        entry.accept_label().to_owned()
+    }
 }
 
 fn caller_avatar(state: &AppState, entry: &RingEntry) -> AnyElement {
@@ -119,7 +130,7 @@ impl Render for RingView {
             theme::red(),
             theme::white(),
         )
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             decline_center.update(cx, |center, cx| center.decline_ring(ring_id, cx));
         });
@@ -130,7 +141,8 @@ impl Render for RingView {
             theme::green(),
             theme::white(),
         )
-        .on_click(move |_, _, cx| {
+        .aria_label(accept_words(&entry))
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             accept_center.update(cx, |center, cx| {
                 center.accept_ring(ring_id, AcceptMode::Audio, cx)
@@ -145,7 +157,8 @@ impl Render for RingView {
                 theme::green(),
                 theme::white(),
             )
-            .on_click(move |_, _, cx| {
+            .aria_label(tr("shortcuts.label.accept_video_call"))
+            .on_press(move |_, _, cx| {
                 cx.stop_propagation();
                 video_center.update(cx, |center, cx| {
                     center.accept_ring(ring_id, AcceptMode::Video, cx)
@@ -154,6 +167,7 @@ impl Render for RingView {
         });
         div()
             .id(("ring", ring_id))
+            .group_named(entry.caller_name().to_owned())
             .size_full()
             .rounded(toast_radius(window))
             .bg(theme::popup())
@@ -171,25 +185,22 @@ impl Render for RingView {
                                 .min_w_0()
                                 .gap(px(2.))
                                 .child(
-                                    div()
+                                    read_heading("ring-caller", entry.caller_name().to_owned())
                                         .truncate()
                                         .text_size(px(15.))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme::text())
-                                        .child(entry.caller_name().to_owned()),
+                                        .text_color(theme::text()),
                                 )
                                 .child(
-                                    div()
+                                    read_text("ring-kind", entry.subtitle())
                                         .text_size(theme::text_small())
-                                        .text_color(theme::text_muted())
-                                        .child(entry.subtitle()),
+                                        .text_color(theme::text_muted()),
                                 )
                                 .when(ends_current, |column| {
                                     column.child(
-                                        div()
+                                        read_text("ring-ends-call", tr("notify.ends_current_call"))
                                             .text_size(theme::text_small())
-                                            .text_color(theme::amber())
-                                            .child(tr("notify.ends_current_call")),
+                                            .text_color(theme::amber()),
                                     )
                                 })
                                 .child(

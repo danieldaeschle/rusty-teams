@@ -890,6 +890,7 @@ calls:
     spotlight_failed: Could not spotlight that person
     stop_spotlight_failed: Could not stop the spotlight
     meeting_timer_failed: "Could not update the meeting timer"
+    listen_to_failed: "Couldn't switch interpretation language"
     no_chat: "No chat with this person yet"
     bad_meeting_id: "Enter the meeting ID from the invitation."
     consult_hung_up: "%{name} hung up"
@@ -920,6 +921,7 @@ calls:
     details: "Call details"
     title: Calls
     history: History
+    filter_history: "Filter by name or number"
     speed_dial: Speed dial
     speed_dial_empty: Add people to speed dial for quick access.
     expired: "Past call history records unavailable. Older call history is deleted due to your org's retention policy."
@@ -1303,6 +1305,7 @@ calls:
     no_missed: "No missed calls"
     no_incoming: "No incoming calls"
     no_outgoing: "No outgoing calls"
+    no_match: "No calls found"
     audio_computer: "Computer audio"
     audio_room: "Room audio"
     audio_none: "Don't use audio"
@@ -1402,6 +1405,13 @@ calls:
     add_1_min: "+1 min"
     add_5_min: "+5 min"
     add_10_min: "+10 min"
+  interpretation:
+    title: "Language interpretation"
+    available: "Live interpretation available"
+    choose_detail: "Choose a language to listen to the meeting in."
+    choose: "Choose interpretation language"
+    listen_in: "Listen to the meeting in"
+    original: "Original audio"
   organizer:
     admit_all: "Admit all"
     allow_camera: "Allow camera"
@@ -1417,6 +1427,8 @@ calls:
     hide_for_me: "Hide for me"
     hold: "Hold"
     lobby_view: "View"
+    lobby_mute: "Mute notifications"
+    lobby_muted: "Lobby notifications are muted for the rest of the meeting."
     lobby_many: "%{count} people are waiting in the lobby"
     lobby_one: "1 person is waiting in the lobby"
     make_attendee: "Make attendee"
@@ -1954,6 +1966,7 @@ sidebar:
   notify_banner_activity: Banner and activity
   notify_activity_only: Activity only
   notify_off: "Off"
+  notify_title: "Channel notification settings"
   include_thread_replies: Include thread replies
   filter:
     placeholder: Filter by person or chat name
@@ -2642,6 +2655,8 @@ composer:
     desc_leavemeeting: "Leave the meeting"
     desc_meetnow: "Start a quick meeting"
     desc_mute: "Mute the chat"
+    desc_notifications_chat: "Manage chat notifications"
+    desc_notifications_channel: "Manage channel notifications"
     desc_offline: "Set your status to offline"
     desc_participants: "See who's in the chat"
     desc_record: "Record an audio clip"
@@ -3270,6 +3285,9 @@ channel_dialog:
   edit_title: "Edit \"%{channel}\" channel in \"%{team}\" team"
   name_placeholder: "Letters, numbers, and spaces are allowed"
   private: "Private: Specific teammates have access"
+  shared: "Shared: People or teams in your org or outside your org have access"
+  share_with_team: "Share this channel with everyone on the team"
+  share_with_team_hint: "Check this if you want all team members to see and have access to the channel. If you don't want to share the channel with your team - or you only want to share with specific people - uncheck it."
   standard: "Standard: Everyone on the team has access"
 chat_menu:
   all_new_messages: "All new messages"
@@ -3465,11 +3483,14 @@ profile_card:
   email: "Email"
   load_failed: "Profile details could not be loaded."
   manager: "Manager"
+  mobile_phone: "Mobile phone"
+  office: "Office"
   one_direct_report: "1 direct report"
   organization: "Organization"
   schedule_meeting: "Schedule meeting"
   unknown_person: "Unknown person"
   video_call_with: "Start a video call with %{name}"
+  work_phone: "Work phone"
 quick_view:
   complete: "Complete"
   reminder_due: "Due"
@@ -3477,6 +3498,10 @@ quick_view:
   reminder_completed: "Completed"
   unknown_author: "Unknown"
   unsave: "Unsave"
+  saved_chats: "Chat messages"
+  saved_channels: "Channel posts"
+  saved_chats_empty: "You have no saved chat messages."
+  saved_channels_empty: "You have no saved channel messages."
   saved_detail_empty: "When you select a saved chat message, it'll show up here."
 reactions:
   choose_emoji: "Choose an emoji"
@@ -3844,6 +3869,7 @@ team_page:
   change_connectors: "Create, update, and remove connectors"
   delete_messages: "Delete their messages"
   edit_messages: "Edit their messages"
+  manage_tags: "Create, edit, and delete tags"
   guest_permissions: "Guest permissions"
   guests_about: "Enable channel creation"
   guests_create_channels: "Allow guests to create and update channels"
@@ -3854,6 +3880,7 @@ team_page:
   mentions_about: "Choose who can use @team and @channel mentions"
   mention_team: "Show members the option to @team or @[team name] (this will send a notification to everyone on the team)"
   mention_channel: "Give members the option to @channel or @[channel name]. This will notify everyone who's joined the channel."
+  automatic_tags: "Automatically apply tags from other apps"
   team_code: "Team code"
   team_code_about: "Share this code so people can join the team directly - you won't get join requests"
   team_code_guests: "Note: guests won't be able to join with a team code"

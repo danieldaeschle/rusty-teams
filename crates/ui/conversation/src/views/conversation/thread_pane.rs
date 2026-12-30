@@ -383,8 +383,9 @@ impl ConversationView {
             self.end_pane_drag(cx);
             return;
         }
-        // The pane ends at the right edge of the row it shares with the posts.
-        let wanted = f32::from(event.bounds.right() - event.event.position.x) - HANDLE_WIDTH / 2.;
+        // The pane ends the row it shares with the posts.
+        let from_start = event.bounds.from_start(event.event.position.x);
+        let wanted = f32::from(event.bounds.size.width - from_start) - HANDLE_WIDTH / 2.;
         let width = fit_pane_width(wanted, f32::from(event.bounds.size.width));
         self.set_pane_width(width, false, cx);
         self.pane_dragging = true;

@@ -22,6 +22,7 @@ use super::call_view::{MUTE_BADGE_INSET, MUTE_BADGE_SIZE, chat_words};
 use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
+use super::interpretation::open_interpretation_dialog;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{CAPTION_SHOWN, CallModel, CaptionPosition, Focus, contain_size};
@@ -158,9 +159,25 @@ pub fn lobby_banner(
             (tile.mri.clone(), name)
         })
         .collect();
-    if guests.is_empty() {
+    if model.lobby_mute.is_shown() {
+        let undo_app = app.clone();
+        return Some(
+            call_banner("call-lobby-muted", theme::surface_raised(), theme::text())
+                .child(banner_text(tr("calls.organizer.lobby_muted")))
+                .child(
+                    Button::new("call-lobby-undo")
+                        .label(tr("state.label.undo"))
+                        .on_click(move |_, _, cx| {
+                            undo_app.update(cx, |state, cx| state.mute_call_lobby(false, cx))
+                        }),
+                )
+                .into_any_element(),
+        );
+    }
+    if guests.is_empty() || model.lobby_mute.is_muted() {
         return None;
     }
+    let mute_app = app.clone();
     let list_app = app.clone();
     let open_app = app.clone();
     let admit_app = app.clone();
@@ -205,6 +222,13 @@ pub fn lobby_banner(
                         .on_press(move |_, window, cx| {
                             confirm_meeting_action(&admit_app, MeetingAction::AdmitAll, window, cx)
                         }),
+                    )
+                    .child(
+                        pill("call-lobby-mute", tr("calls.organizer.lobby_mute"), false).on_press(
+                            move |_, _, cx| {
+                                mute_app.update(cx, |state, cx| state.mute_call_lobby(true, cx))
+                            },
+                        ),
                     ),
             )
             .into_any_element(),
@@ -713,6 +737,14 @@ fn meeting_items(
                 .on_click(move |_, _, cx| {
                     timer_app.update(cx, |state, cx| state.set_meeting_timer_setup(true, cx))
                 }),
+        );
+    }
+    if model.interpretation.is_offered() {
+        let listen_app = app.clone();
+        popup = popup.item(
+            PopupMenuItem::new(tr("calls.interpretation.title"))
+                .icon(IconName::Languages)
+                .on_click(move |_, window, cx| open_interpretation_dialog(&listen_app, window, cx)),
         );
     }
     let popup = popup.item(

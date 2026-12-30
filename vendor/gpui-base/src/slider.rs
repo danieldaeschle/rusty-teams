@@ -365,7 +365,7 @@ impl SliderState {
         let step = self.step;
 
         let inner_pos = if axis.is_horizontal() {
-            position.x - bounds.left()
+            bounds.from_start(position.x)
         } else {
             bounds.bottom() - position.y
         };
@@ -396,7 +396,7 @@ impl SliderState {
     fn is_nearer_start(&self, axis: Axis, position: Point<Pixels>) -> bool {
         let size = self.bounds.size.along(axis);
         let along = if axis.is_horizontal() {
-            position.x - self.bounds.left()
+            self.bounds.from_start(position.x)
         } else {
             self.bounds.bottom() - position.y
         };
@@ -683,7 +683,7 @@ impl RenderOnce for SliderTrack {
                             let is_start = if is_range {
                                 let size = state.bounds().size.along(axis);
                                 let position = if axis.is_horizontal() {
-                                    event.position.x - state.bounds().left()
+                                    state.bounds().from_start(event.position.x)
                                 } else {
                                     state.bounds().bottom() - event.position.y
                                 };
