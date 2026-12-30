@@ -16,6 +16,7 @@ mod launch;
 mod pipe;
 mod pipe_transport;
 mod process;
+mod saved_tabs;
 mod sign_in_choice;
 mod sign_in_ready;
 mod targets;

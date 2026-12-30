@@ -83,6 +83,11 @@ impl AppSource {
         self.engine.get().ok_or(SourceError::NotConnected)
     }
 
+    pub fn chats_changed_since(&self, since: DateTime<Utc>) -> HashSet<String> {
+        let engine = self.engine.get();
+        engine.map_or_else(HashSet::new, |engine| engine.chats_changed_since(since))
+    }
+
     /// The Outlook calendar of the open org. A guest has no mailbox there, so a guest org has none.
     fn calendar_api(&self) -> Result<Calendar, SourceError> {
         let session = self.engine()?.remote().session();

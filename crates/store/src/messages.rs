@@ -6,8 +6,8 @@ use rusqlite::{OptionalExtension, Row, TransactionBehavior, params, params_from_
 use crate::chat_history::cleared_until;
 use crate::error::Result;
 use crate::models::{
-    MessageImportance, MessageRecord, RecentScope, SavedRecording, SyncState, UNKNOWN_USER_NAME,
-    resolved_name,
+    MessageImportance, MessageRecord, MessageVersion, RecentScope, SavedRecording, SyncState,
+    UNKNOWN_USER_NAME, resolved_name,
 };
 use crate::retention::{has_reply_after, retention_until, without_content};
 use crate::search::index_message;
@@ -729,6 +729,31 @@ impl Store {
         let rows = statement
             .query_map(params![conversation_id, sender_id, limit as i64], |row| {
                 Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// Newest first: when each message was written and edited, and whether it is deleted.
+    pub fn message_versions(
+        &self,
+        conversation_id: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, MessageVersion)>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT message_id, created_at, edited_at, deleted FROM messages
+             WHERE conversation_id = ?1
+             ORDER BY created_at DESC, message_id DESC LIMIT ?2",
+        )?;
+        let rows = statement
+            .query_map(params![conversation_id, limit as i64], |row| {
+                let version = MessageVersion {
+                    created_at: from_millis(row.get(1)?),
+                    edited_at: optional_from_millis(row.get(2)?),
+                    deleted: row.get(3)?,
+                };
+                Ok((row.get(0)?, version))
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(rows)

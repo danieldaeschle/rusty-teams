@@ -26,5 +26,5 @@ An agent that runs commands is woken when a command ends. `event watch` never en
 - A chat with many new messages is read back until the asked time, up to a limit; beyond it the list is `incomplete`. A channel lists its posts by their newest reply, so nothing tells that older ones are missing there.
 - The app reads the 200 chats with the newest messages. When more changed while it was closed, a list lacks the older ones without saying so.
 - A conversation that Teams refuses keeps the list `incomplete`.
-- A message written while the connection was down gives an event only when the app reads its chat. A list has it.
+- A message written while the connection was down gives an event after the reconnect ([ADR 0131](0131-mcp-connection-event.md)). A list has it as well.
 - After a restart it has to list messages itself. Edits, deletions and reactions from before the restart are not listed.

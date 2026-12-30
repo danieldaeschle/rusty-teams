@@ -19,7 +19,7 @@ use crate::browser_control::BrowserControl;
 use crate::browser_sign_in::BrowserSignInState;
 use crate::call::{ActiveCall, CallLauncher, CallMedia, MissedCall, Rings};
 use crate::card_state::{CardState, TaskDialogState};
-use crate::data::{self, Directory, PresenceKind};
+use crate::data::{self, Directory};
 use crate::forward_selection::ForwardSelection;
 use crate::image_view_gallery::MediaViewerRequest;
 use crate::local_previews::{LocalPreview, load_local_previews};
@@ -179,6 +179,12 @@ pub enum AppEvent {
         video: bool,
     },
     StatusMessage,
+    /// Live updates were missed since this time, and the chat list was read after it. `quiet`:
+    /// nothing is known to be lost, the messages are only looked for.
+    MissedUpdates {
+        since: DateTime<Utc>,
+        quiet: bool,
+    },
     /// The session is there and `engine` is set.
     EngineReady,
     PersonalSessionChanged,
@@ -4120,6 +4126,9 @@ impl AppState {
                 self.refresh_reminders(cx);
                 cx.emit(AppEvent::Status);
             }
+            BackendEvent::MissedUpdates { since, quiet } => {
+                cx.emit(AppEvent::MissedUpdates { since, quiet })
+            }
             BackendEvent::SyncProgress(progress) => {
                 if self.sync_progress != progress {
                     self.sync_progress = progress;
@@ -4549,7 +4558,7 @@ fn section_change_failed(
         Ok(Ok(())) => false,
         Ok(Err(_)) => {
             log::warn!("section change failed");
-            crate::diagnostics::record("section change: not saved");
+            log.record("section change: not saved");
             true
         }
         Err(_) => true,

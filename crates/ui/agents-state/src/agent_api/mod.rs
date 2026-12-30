@@ -4,6 +4,7 @@ mod app_settings;
 pub mod body;
 pub mod bridge;
 pub mod changes;
+mod connection;
 mod demo;
 pub mod files;
 pub mod image_scale;
@@ -17,16 +18,17 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use app_base::ui_locale::tr_with;
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, Utc};
 use gpui_kit::*;
 use mcp::install::{Homes, Location};
 use mcp::{
-    Access, AgentHub, AgentPolicy, McpEndpoint, Outcome, Proposal, ReactionOutcome,
+    Access, AgentHub, AgentPolicy, LiveConnection, McpEndpoint, Outcome, Proposal, ReactionOutcome,
     ReactionProposal, ServerHandle,
 };
 use store::Store;
 
 use crate::app_state::{AppEvent, AppState, CaptionLine};
+use crate::backend::LiveState;
 use crate::runtime;
 pub use app_requests::AppControl;
 use pending::PendingProposal;
@@ -94,7 +96,10 @@ pub struct AgentApi {
     announced_meetings: HashSet<String>,
     announced_changes: HashSet<String>,
     revision_watchers: HashMap<String, Task<()>>,
-    personal_messages: bridge::PersonalMessages,
+    personal_messages: bridge::MessageReporter,
+    connection: connection::ConnectionWatch,
+    last_live: LiveState,
+    reading_missed: Option<tokio::task::AbortHandle>,
 }
 
 /// The command wrote or removed a draft in the store of the home org.
@@ -244,7 +249,10 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         announced_meetings: HashSet::new(),
         announced_changes: HashSet::new(),
         revision_watchers: HashMap::new(),
-        personal_messages: bridge::PersonalMessages::from_now(),
+        personal_messages: bridge::MessageReporter::from_now(),
+        connection: connection::ConnectionWatch::default(),
+        last_live: LiveState::Off,
+        reading_missed: None,
     });
     bridge::drain_ui_events(receiver, api.downgrade(), cx);
     api.update(cx, |api, cx| {
@@ -268,7 +276,11 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
         AppEvent::EngineReady | AppEvent::PersonalSessionChanged => session_ready(&app, cx),
         AppEvent::Call => expire_call_changes(&app, cx),
-        AppEvent::Status => note_sync(&app, cx),
+        AppEvent::Status => {
+            live_changed(&app, cx);
+            note_sync(&app, cx);
+        }
+        AppEvent::MissedUpdates { since, quiet } => read_missed(&app, *since, *quiet, cx),
         AppEvent::Messages(chat_id) => personal_chat_changed(&app, chat_id, cx),
         AppEvent::Outbox {
             posted: Some(sent), ..
@@ -305,8 +317,86 @@ fn personal_chat_changed(app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
     };
     api.update(cx, |api, _| {
         let my_id = mcp::TeamsSource::me_id(api.source.as_ref());
-        api.personal_messages
-            .chat_changed(&api.store, &api.hub, chat_id, my_id.as_deref());
+        api.personal_messages.conversation_changed(
+            &api.store,
+            &api.hub,
+            chat_id,
+            &HashSet::new(),
+            my_id.as_deref(),
+        );
+    });
+}
+
+/// The hub belongs to the home org; a guest org has a connection of its own.
+fn home_api(app: &Entity<AppState>, cx: &App) -> Option<Entity<AgentApi>> {
+    handle(cx).filter(|api| Arc::ptr_eq(&api.read(cx).store, &app.read(cx).store))
+}
+
+fn live_changed(app: &Entity<AppState>, cx: &mut App) {
+    let live = app.read(cx).live;
+    let Some(api) = home_api(app, cx) else {
+        return;
+    };
+    api.update(cx, |api, _| {
+        // Other changes of the status come here too.
+        if std::mem::replace(&mut api.last_live, live) != live && api.connection.live_changed(live)
+        {
+            api.hub.connection_changed(LiveConnection::Lost);
+        }
+    });
+}
+
+/// Whether the messages missed in this org are read for the agents.
+pub fn catches_up(app: &Entity<AppState>, cx: &App) -> bool {
+    home_api(app, cx).is_some_and(|api| api.read(cx).hub.policy().enabled)
+}
+
+/// Reads the messages that no live update told about, then tells the agents.
+fn read_missed(app: &Entity<AppState>, since: DateTime<Utc>, quiet: bool, cx: &mut App) {
+    let Some(api) = home_api(app, cx) else {
+        return;
+    };
+    api.update(cx, |api, cx| {
+        let (read, since) = api.connection.read_started(since, quiet);
+        let failed_before = api.connection.failed();
+        let (source, hub, store) = (api.source.clone(), api.hub.clone(), api.store.clone());
+        let (reading, stop) = runtime::spawn_abortable(async move {
+            let load = |ids: Vec<String>| {
+                let source = source.clone();
+                async move {
+                    let mut failed = Vec::new();
+                    for id in ids {
+                        let asked = vec![id.clone()];
+                        let read = mcp::TeamsSource::refresh_recent(source.as_ref(), asked);
+                        if read.await.is_err() {
+                            failed.push(id);
+                        }
+                    }
+                    failed
+                }
+            };
+            let changed = |since| {
+                let mut changed = source.chats_changed_since(since);
+                changed.extend(failed_before.iter().cloned());
+                changed
+            };
+            let retries = &connection::RETRIES;
+            connection::read_missed(hub, store, since, retries, changed, load).await
+        });
+        // The new read looks for all that the one before it did.
+        if let Some(outdated) = api.reading_missed.replace(stop) {
+            outdated.abort();
+        }
+        cx.spawn(async move |api, cx| {
+            let failed = reading.await.ok().flatten();
+            api.update(cx, |api, _| {
+                if let Some(state) = api.connection.read_ended(read, failed) {
+                    api.hub.connection_changed(state);
+                }
+            })
+            .ok();
+        })
+        .detach();
     });
 }
 

@@ -371,6 +371,8 @@ pub struct Composer {
     previous_subject: String,
     announcement: Option<post::AnnouncementDraft>,
     audience: Option<(String, usize)>,
+    /// The channel whose size was asked for, so typing does not ask again.
+    audience_asked: Option<String>,
     active_cell: Option<(String, teams_core::Cell)>,
     table_selection: Option<(String, table::TableLine)>,
     cell_style: Option<(String, teams_core::Cell, TypingStyle)>,
@@ -552,6 +554,7 @@ impl Composer {
             previous_subject: String::new(),
             announcement: None,
             audience: None,
+            audience_asked: None,
             active_cell: None,
             table_selection: None,
             cell_style: None,
@@ -596,6 +599,9 @@ impl Composer {
             self.sync_text_pictures(window, cx);
             self.update_emoji(cx);
             self.update_mention(cx);
+            if self.mentions_team_or_channel(cx) {
+                self.load_audience(cx);
+            }
             self.update_slash(cx);
             self.update_link_preview(cx);
             self.schedule_draft_save(cx);
@@ -2065,6 +2071,9 @@ impl Composer {
         self.composed_text = marked;
         if changed {
             self.update_mention(cx);
+            if self.mentions_team_or_channel(cx) {
+                self.load_audience(cx);
+            }
         }
     }
 

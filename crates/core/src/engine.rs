@@ -177,6 +177,10 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
     /// The privacy this app gave a team, and when: Graph answers with the old one for some minutes.
     pub(crate) set_privacy: Mutex<HashMap<String, (TeamPrivacy, std::time::Instant)>>,
+    /// When a message of each listed chat last changed, by the last listing.
+    pub(crate) chat_changes: Mutex<HashMap<String, DateTime<Utc>>>,
+    /// What the first row of the last listing was sorted by, channels included.
+    pub(crate) listed_up_to: Mutex<Option<DateTime<Utc>>>,
     pub(crate) confirmed_reads: Mutex<crate::confirmed_reads::ConfirmedReads>,
     /// By chat id: whoever holds the lock is sending a read mark or an unread mark.
     pub(crate) mark_turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -267,6 +271,8 @@ impl<R: Remote> SyncEngine<R> {
             rc_in_flight: Mutex::new(HashSet::new()),
             set_privacy: Mutex::new(HashMap::new()),
             set_pictures: Mutex::new(HashMap::new()),
+            chat_changes: Mutex::default(),
+            listed_up_to: Mutex::default(),
             confirmed_reads: Mutex::default(),
             mark_turns: Mutex::default(),
             confirmed_channel_reads: Mutex::default(),

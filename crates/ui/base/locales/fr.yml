@@ -672,6 +672,8 @@ tray:
   up_next: "À suivre"
   now: "Maintenant"
   back_to_meeting: Revenir à la réunion
+  return: "Retour"
+  return_to_call: "Revenir à l'appel avec %{actor}"
   open: Ouvrir
   quit: Quitter
   do_not_disturb: Ne pas déranger
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Nous avons détecté que vous avez parlé."
     keep_hand: "La garder en l’air"
     five_minutes_left: "Il reste 5 minutes à votre réunion."
+    spotlighted: "Vous êtes mis(e) en évidence. Votre vidéo est mise en surbrillance pour tous les participants à la réunion."
+    no_longer_spotlighted: "Vous n'êtes plus mis(e) en évidence"
     hand_position: "Main %{position}"
     reconnecting: Reconnexion…
     microphone: "Micro"
@@ -2298,6 +2302,7 @@ conversation:
     new_chat: "Déposez les fichiers pour les joindre à la nouvelle conversation"
     new_chat_detail: "%{files}. Les images sont insérées dans le message. Les fichiers pourront être ajoutés une fois la conversation créée."
   notice:
+    message_too_large: "Le message est trop volumineux pour être envoyé."
     add_person: "Ajoutez d'abord au moins une personne"
     create_failed: "Impossible de créer la conversation."
     delete_failed: "Échec de la suppression : %{error}"

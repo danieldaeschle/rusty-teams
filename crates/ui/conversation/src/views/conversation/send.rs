@@ -422,6 +422,17 @@ impl ConversationView {
         let Some(current) = self.current.as_ref() else {
             return;
         };
+        if outgoing.exceeds_message_size_limit() {
+            self.discard_outbox_row(&id, cx);
+            self.restore_unsent(
+                &crate::i18n::tr("conversation.notice.message_too_large"),
+                &outgoing,
+                reply_root.as_deref(),
+                window,
+                cx,
+            );
+            return;
+        }
         if mode.read_only || mode.demo {
             self.restore_unsent(
                 &crate::i18n::tr("conversation.notice.read_only_nothing_sent"),
@@ -684,6 +695,16 @@ impl ConversationView {
             );
             self.draft
                 .update(cx, |draft, cx| draft.focus_query(window, cx));
+            return;
+        }
+        if outgoing.exceeds_message_size_limit() {
+            self.restore_unsent(
+                &crate::i18n::tr("conversation.notice.message_too_large"),
+                &outgoing,
+                None,
+                window,
+                cx,
+            );
             return;
         }
         if self
@@ -1151,6 +1172,16 @@ impl ConversationView {
         if self.saving_edits.contains(&edit.message_id) && proposal_id.is_some() {
             return;
         }
+        if outgoing.exceeds_message_size_limit() {
+            self.notice = Some(crate::i18n::tr("conversation.notice.message_too_large"));
+            if proposal_id.is_none() {
+                self.show_main_composer(cx);
+                self.composer
+                    .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+            }
+            cx.notify();
+            return;
+        }
         let original = self.own_record(&edit.message_id, cx);
         let preserved = original
             .as_ref()
@@ -1248,7 +1279,11 @@ impl ConversationView {
         });
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            let failed = !matches!(receiver.await, Ok(Ok(())));
+            let saved = receiver.await;
+            if let Ok(Err(error)) = &saved {
+                log::warn!("chat: edit not saved: {error}");
+            }
+            let failed = !matches!(saved, Ok(Ok(())));
             if failed
                 && !agent_edit
                 && let Some(record) = &original

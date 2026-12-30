@@ -21,13 +21,19 @@ The setup stops after the join request. The answer from Teams waits in the
 queue until the click. Before the click no media connection exists, so nothing
 can be heard and nothing can be sent.
 
-The prepared join has one owner, the pending preview. Closing it, 90 s without
+The prepared join has one owner, the pending preview. Closing it, 10 s without
 a click or an end from Teams takes the join back with a normal leave. The click
 then joins the normal way.
 
+Until 0.12.0 the limit was 90 s, as in Teams web. Teams web can wait that long
+because its media is connected. Without media, Teams drops its side of the
+connection: a click 21 s or later after the preview opened failed four times
+out of four, at most 12 s worked six times out of six (measured 2026-12-30,
+Meet now, nobody else in the meeting).
+
 ## Consequences
 
-The media connects about 0.9 s after the click (one measured join after 26 s
-in the preview). Teams web is still faster there, because its media is already
+The media connects about 0.9 s after the click. After more than 10 s in the
+preview the click takes the normal way, about 2.4 s. Teams web is still faster there, because its media is already
 connected. Opening a preview now sends the join to Teams, as Teams web does. A
 second meeting next to a running one and a direct join are not prepared.
