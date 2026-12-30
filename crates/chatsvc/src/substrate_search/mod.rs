@@ -27,6 +27,8 @@ const SUGGESTION_CLIENT_VERSION: &str = "T2.1";
 const QUERY_CLIENT_VERSION: &str = "1";
 const SUGGESTION_FLIGHTS: &str = "IncludeHistoryInBMDynamic,PeopleKeywordAsTextSuggestion,TDPeopleSynthetic,EnableKql,EnableSelfSuggestion";
 const WITHOUT_APPS_FLIGHT: &str = "FilterBotMessagesOnTeamsFlight";
+/// Without it Substrate ignores the chat or channel of a file search and answers with files from everywhere.
+const FILE_PLACE_FLIGHT: &str = "EnableFileFiltersViaKQL";
 const SUGGESTION_SET_FLIGHTS: &str = "EnableMessageImageSearch,EnableTeamsChannelDomainPowerbar";
 
 /// Without the anchor mailbox headers Substrate answers 200 with empty result sets.
@@ -145,11 +147,15 @@ impl<T: CsaTransport> SubstrateSearch<T> {
             format!("{}/searchservice/api/v2/query", self.base_url),
             body,
         );
-        if query.filters.contains(&MessageFilter::WithoutApps) {
-            request.headers.push((
-                "x-client-flights".to_owned(),
-                WITHOUT_APPS_FLIGHT.to_owned(),
-            ));
+        let without_apps = query.filters.contains(&MessageFilter::WithoutApps);
+        let flight = if query.scope == QueryScope::Files {
+            Some(FILE_PLACE_FLIGHT)
+        } else {
+            without_apps.then_some(WITHOUT_APPS_FLIGHT)
+        };
+        if let Some(flight) = flight {
+            let header = ("x-client-flights".to_owned(), flight.to_owned());
+            request.headers.push(header);
         }
         let answer = self
             .send(request, search_session, QUERY_CLIENT_VERSION)

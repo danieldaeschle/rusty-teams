@@ -185,7 +185,7 @@ Base and token resource come from `POST {origin}/api/authsvc/v1.0/authz` (`crate
 |---|---|---|---|---|---|
 | `/search/api/v2/init?cvid&scenario=powerbar` | GET | `crates/chatsvc/src/substrate_search/mod.rs` | search session | R | no |
 | `/search/api/v1/suggestions?...` | GET, POST | `crates/chatsvc/src/substrate_search/mod.rs` | zero-query and typeahead suggestions | R | partly - `/search/query`; no people or chat ranking |
-| `/searchservice/api/v2/query` | POST | `crates/chatsvc/src/substrate_search/mod.rs` | message, people and file search (KQL) | R | partly - `/search/query` chatMessage, KQL subset |
+| `/searchservice/api/v2/query` | POST | `crates/chatsvc/src/substrate_search/mod.rs` | message, people and file search (KQL). A file search needs the header `x-client-flights: EnableFileFiltersViaKQL` (Teams web sends it for everything but messages): without it the server ignores the `queryAnnotations` with the chat or channel, measured 2026-12-30 | R | partly - `/search/query` chatMessage, KQL subset |
 
 ## Outlook cloud settings (`outlook.office.com/ows/v1/OutlookCloudSettings`, token `https://outlook.office.com/.default`)
 

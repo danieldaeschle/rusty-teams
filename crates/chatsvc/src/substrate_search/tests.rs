@@ -113,6 +113,24 @@ async fn empty_text_asks_for_the_zero_query_state() {
 }
 
 #[tokio::test]
+async fn a_file_search_asks_the_server_to_respect_the_chat() {
+    let recorder = Recorder::answering(200, fixture(QUERY));
+    let in_chat = FileFilter::InChat {
+        thread_id: "19:a@thread.v2".into(),
+    };
+    let query = QueryRequest::new("budget", QueryScope::Files).find_files(vec![in_chat]);
+    client(&recorder)
+        .query(&SearchSession::new(), &query)
+        .await
+        .unwrap();
+    let request = recorder.only_request();
+    assert_eq!(
+        header(&request, "x-client-flights"),
+        Some("EnableFileFiltersViaKQL")
+    );
+}
+
+#[tokio::test]
 async fn hiding_apps_is_asked_for_with_the_header_of_teams() {
     for (filters, flight) in [
         (
