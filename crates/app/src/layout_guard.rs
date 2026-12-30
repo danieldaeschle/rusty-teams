@@ -1079,6 +1079,70 @@ pub(crate) mod frames {
         assert_eq!(shown(&mut visual), at_other);
     }
 
+    #[gpui_kit::test]
+    fn the_history_menu_goes_back_over_several_places(cx: &mut TestAppContext) {
+        let (window, state) = mount(cx);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let chats = ["demo-chat-priya", "demo-chat-jonas", "demo-chat-mara"];
+        for chat in chats {
+            state.update(&mut visual, |state, cx| {
+                state.select(Selection::Chat(chat.to_owned()), cx)
+            });
+            visual.run_until_parked();
+        }
+        let shown = |visual: &mut VisualTestContext| {
+            visual.run_until_parked();
+            state.read_with(visual, |state, _| state.selection.clone())
+        };
+        let menu = |visual: &mut VisualTestContext| {
+            visual.run_until_parked();
+            visual.debug_bounds("shell/title-bar/history-menu")
+        };
+        visual.simulate_keystrokes("ctrl-h");
+        assert!(menu(&mut visual).is_some());
+        visual.simulate_keystrokes("ctrl-h");
+        assert!(menu(&mut visual).is_none(), "the same key closes it");
+        visual.simulate_keystrokes("ctrl-h");
+        assert!(menu(&mut visual).is_some());
+        visual.simulate_keystrokes("down down enter");
+        assert!(menu(&mut visual).is_none());
+        assert_eq!(
+            shown(&mut visual),
+            Some(Selection::Chat(chats[0].to_owned()))
+        );
+        visual.dispatch_action(GoForward);
+        assert_eq!(
+            shown(&mut visual),
+            Some(Selection::Chat(chats[1].to_owned()))
+        );
+        // Too narrow for the arrows: the list shows all the same.
+        let hidden = (10..32).rev().any(|step| {
+            visual.simulate_resize(size(px(step as f32 * 20.), px(700.)));
+            visual.run_until_parked();
+            visual.debug_bounds("shell/title-bar/back").is_none()
+        });
+        assert!(hidden);
+        visual.simulate_keystrokes("ctrl-h");
+        assert!(menu(&mut visual).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn message_keys_do_nothing_behind_the_calendar(cx: &mut TestAppContext) {
+        let (window, _) = mount(cx);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_keystrokes("ctrl-4");
+        visual.run_until_parked();
+        for keys in ["ctrl-alt-r", "ctrl-m"] {
+            let before = visual.update(|window, cx| window.focused(cx));
+            visual.simulate_keystrokes(keys);
+            visual.run_until_parked();
+            let after = visual.update(|window, cx| window.focused(cx));
+            assert!(before == after, "{keys}");
+        }
+    }
+
     /// Back that only closes a view on top: the arrow is on with nothing behind, and the channel
     /// thread below stays open with Forward kept.
     #[gpui_kit::test]

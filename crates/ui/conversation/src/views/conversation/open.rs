@@ -74,6 +74,7 @@ impl ConversationView {
         self.reset_copilot();
         crate::inline_video::stop(cx);
         self.toolbar_pinned = None;
+        self.keyed_picker = None;
         self.toolbar_suppressed = None;
         self.context_menu = None;
         self.right_press.clear();
@@ -319,6 +320,7 @@ impl ConversationView {
             self.draft_error = None;
             self.toolbar_hovered = None;
             self.toolbar_pinned = None;
+            self.keyed_picker = None;
             self.toolbar_suppressed = None;
             self.hovered_message = None;
             self.right_press.clear();

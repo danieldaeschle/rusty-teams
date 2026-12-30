@@ -2002,6 +2002,7 @@ shortcuts:
     calls: Anrufe
   label:
     create_a_new_event: "Neues Ereignis erstellen"
+    save_send_meeting_request: "Besprechungsanfrage speichern/senden"
     go_to_next_time_period: "Zum nächsten Zeitraum wechseln"
     go_to_previous_time_period: "Zum vorherigen Zeitraum wechseln"
     go_to_the_next_month: "Zum nächsten Monat wechseln"
@@ -2050,8 +2051,10 @@ shortcuts:
     open_conversation_in_new_window: "Unterhaltung in neuem Fenster öffnen"
     go_back: "Zurück"
     go_forward: "Vorwärts"
+    open_history_menu: "Menü «Verlauf» öffnen"
     go_to_a_specific_chat_or_channel: "Zu bestimmtem Chat oder Kanal wechseln"
     go_to_compose_box: "Zum Feld «Verfassen» wechseln"
+    move_focus_to_message_pane: "Fokus in Nachrichtenbereich verschieben"
     go_to_next_unread_conversation: "Zur nächsten ungelesenen Unterhaltung wechseln"
     go_to_previous_unread_conversation: "Zur vorherigen ungelesenen Unterhaltung wechseln"
     go_to_search: "Zur Suche wechseln"
@@ -2088,6 +2091,7 @@ shortcuts:
     raise_or_lower_hand: "Hand heben oder senken"
     remove_all_filters_in_the_chat_list: "Alle Filter in der Chatliste entfernen"
     reply_to_the_last_message: "Auf letzte Nachricht antworten"
+    react_to_the_last_message: "Auf letzte Nachricht reagieren"
     reply_to_the_message_under_the_pointer: "Auf die Nachricht unter dem Mauszeiger antworten"
     reset_zoom_level: "Zoomfaktor zurücksetzen"
     reset_zoom_on_shared_content: "Zoom für freigegebene Inhalte zurücksetzen"

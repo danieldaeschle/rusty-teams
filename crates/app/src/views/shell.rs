@@ -96,6 +96,7 @@ pub fn bind_keys(cx: &mut App) {
             Scope::GlobalOverTextFields,
             Scope::OutsideTextFields,
             Scope::OutsideMacTextFields,
+            Scope::MeetingForm,
         ],
     );
     super::calendar_view::bind_keys(cx);
@@ -372,6 +373,7 @@ pub struct AppShell {
     history: NavHistory<navigation::Place>,
     /// A Back or Forward step is opening its place; the changes it makes are not new places.
     stepping: bool,
+    nav_menu: Option<navigation::NavMenu>,
     /// A check for a new place waits until the current changes have settled.
     place_queued: bool,
     /// The selection Activity was entered with: until an item there opens another conversation,
@@ -835,6 +837,7 @@ impl AppShell {
             _save_view: None,
             history: NavHistory::default(),
             stepping: false,
+            nav_menu: None,
             place_queued: false,
             activity_entered_with: None,
             starting_hidden: false,
@@ -2587,6 +2590,10 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &JumpToLastReadOrNewest, _, cx| {
                 if this.lightbox.is_some() {
                     cx.propagate();
+                    return;
+                }
+                if let Some(event) = &this.calendar_event_peek {
+                    event.update(cx, |event, cx| event.join(cx));
                     return;
                 }
                 this.conversation.update(cx, |conversation, cx| {

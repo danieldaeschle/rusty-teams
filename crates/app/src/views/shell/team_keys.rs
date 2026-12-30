@@ -5,12 +5,14 @@ use teams_core::{ForcedAvailability, ForcedKind};
 use super::AppShell;
 use crate::app_state::AppState;
 use crate::chat_filter::ChatFilterPill;
+use crate::nav_history::Direction;
 use crate::sidebar_model::Step;
 use crate::views::shortcuts::{
-    AcceptAudioCall, AcceptCall, FilterChannels, GoToComposeBox, NextUnreadConversation,
-    OpenHeaderTab, OpenHelp, PreviousUnreadConversation, ReplyToLastMessage, SetPresenceAvailable,
-    SetPresenceAway, SetPresenceBeRightBack, SetPresenceBusy, SetPresenceDoNotDisturb,
-    ShowCommands, ToggleBackgroundBlur, ToggleDetails, ToggleLiveCaptions,
+    AcceptAudioCall, AcceptCall, FilterChannels, FocusMessages, GoToComposeBox,
+    NextUnreadConversation, OpenHeaderTab, OpenHelp, OpenHistoryMenu, PreviousUnreadConversation,
+    ReactToLastMessage, ReplyToLastMessage, SetPresenceAvailable, SetPresenceAway,
+    SetPresenceBeRightBack, SetPresenceBusy, SetPresenceDoNotDisturb, ShowCommands,
+    ToggleBackgroundBlur, ToggleDetails, ToggleLiveCaptions,
 };
 
 fn force_presence(state: &Entity<AppState>, kind: ForcedKind, cx: &mut App) {
@@ -69,6 +71,27 @@ impl AppShell {
                 this.close_lightbox(window, cx);
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.reply_to_latest_from_others(window, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ReactToLastMessage, window, cx| {
+                if !this.conversation_shown(cx) {
+                    return;
+                }
+                this.close_lightbox(window, cx);
+                this.conversation.update(cx, |conversation, cx| {
+                    conversation.react_to_latest(window, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, _: &OpenHistoryMenu, window, cx| {
+                this.toggle_nav_menu(Direction::Back, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusMessages, window, cx| {
+                if !this.conversation_shown(cx) {
+                    return;
+                }
+                this.close_lightbox(window, cx);
+                this.conversation.update(cx, |conversation, cx| {
+                    conversation.focus_messages(window, cx)
                 });
             }))
             .on_action(

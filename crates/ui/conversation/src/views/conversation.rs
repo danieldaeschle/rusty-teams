@@ -453,6 +453,8 @@ pub struct ConversationView {
     chat_call: Option<ChatCallRoster>,
     header_has_copilot: Cell<bool>,
     toolbar_pinned: Option<String>,
+    /// The message whose reaction picker was opened by a key, and where the focus was before.
+    keyed_picker: Option<(String, Option<FocusHandle>)>,
     toolbar_suppressed: Option<String>,
     recent: Entity<emoji::Recent>,
     picker: Entity<ReactionPicker>,
@@ -1254,6 +1256,7 @@ impl ConversationView {
             chat_call: None,
             header_has_copilot: Cell::default(),
             toolbar_pinned: None,
+            keyed_picker: None,
             toolbar_suppressed: None,
             recent,
             picker,
@@ -1648,7 +1651,7 @@ impl ConversationView {
                 self.schedule((**outgoing).clone(), *send_at, window, cx)
             }
             ComposerEvent::EditLast => self.edit_last_own(window, cx),
-            ComposerEvent::FocusMessages => window.focus(&self.focus_handle, cx),
+            ComposerEvent::FocusMessages => self.focus_messages(window, cx),
             ComposerEvent::Typing => self.send_typing(cx),
             ComposerEvent::Edited => {}
             ComposerEvent::ShowParticipants => {
@@ -1775,6 +1778,50 @@ impl ConversationView {
             .map(|message| message.key.clone());
         if let Some(key) = key {
             self.begin_reply(&key, window, cx);
+        }
+    }
+
+    pub fn focus_messages(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+    }
+
+    /// Opens the reaction picker of the newest message. Not in a list of posts, where the newest
+    /// one may be out of view.
+    pub fn react_to_latest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.draft_active || self.in_feed() {
+            return;
+        }
+        self.land_opening_rows(cx);
+        let key = self
+            .rows
+            .borrow()
+            .iter()
+            .rev()
+            .flat_map(Row::messages)
+            .find(|message| !message.deleted)
+            .map(|message| message.key.clone());
+        let Some(key) = key else {
+            return;
+        };
+        self.scroller
+            .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+        self.toolbar_suppressed = None;
+        self.keyed_picker = Some((key.clone(), window.focused(cx)));
+        self.set_pinned(&key, true, cx);
+        self.picker
+            .update(cx, |picker, cx| picker.reset(window, cx));
+    }
+
+    fn close_keyed_picker(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .keyed_picker
+            .as_ref()
+            .is_none_or(|(open, _)| open != key)
+        {
+            return;
+        }
+        if let Some((_, Some(before))) = self.keyed_picker.take() {
+            window.focus(&before, cx);
         }
     }
 
@@ -2133,9 +2180,14 @@ impl ConversationView {
         };
         let pin = {
             let (view, key) = (view.clone(), key.to_owned());
-            Rc::new(move |open: bool, _: &mut Window, cx: &mut App| {
-                view.update(cx, |this, cx| this.set_pinned(&key, open, cx))
-                    .ok();
+            Rc::new(move |open: bool, window: &mut Window, cx: &mut App| {
+                view.update(cx, |this, cx| {
+                    if !open {
+                        this.close_keyed_picker(&key, window, cx);
+                    }
+                    this.set_pinned(&key, open, cx)
+                })
+                .ok();
             })
         };
         let refresh_card = refresh.map(|(card_index, refresh_action)| {
@@ -2246,6 +2298,10 @@ impl ConversationView {
             pin,
             hover,
             picker: self.picker.clone(),
+            picker_open: self
+                .keyed_picker
+                .as_ref()
+                .is_some_and(|(open, _)| open == key),
             quick,
             mine,
             done: action(|this, key, _, cx| this.suppress_toolbar(key, cx)),
@@ -6266,6 +6322,57 @@ mod tests {
             let rows = view.read(cx).rows.borrow();
             assert_eq!(rows.first().unwrap().key(), first_key_newest);
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_key_opens_the_reactions_of_the_newest_message(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let newest = store.messages("demo-chat-mara", None, 1).unwrap()[0]
+            .message_id
+            .clone();
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let app = cx.new(|_| AppState::new(store, mode));
+        let (handle, view) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    ConversationView::popped_out(
+                        app,
+                        Selection::Chat("demo-chat-mara".into()),
+                        None,
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .unwrap()
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let state = |visual: &mut gpui_kit::VisualTestContext| {
+            visual.run_until_parked();
+            visual.update(|window, cx| {
+                let view = view.read(cx);
+                (
+                    view.toolbar_pinned.clone(),
+                    view.keyed_picker.is_some(),
+                    view.focus_handle.is_focused(window),
+                )
+            })
+        };
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.focus_messages(window, cx);
+                view.react_to_latest(window, cx);
+            })
+        });
+        assert_eq!(state(&mut visual), (Some(newest), true, false));
+        visual.simulate_keystrokes("escape");
+        assert_eq!(state(&mut visual), (None, false, true));
     }
 
     #[gpui_kit::test]

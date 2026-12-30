@@ -2002,6 +2002,7 @@ shortcuts:
     calls: Calls
   label:
     create_a_new_event: "Create a new event"
+    save_send_meeting_request: "Save/send meeting request"
     go_to_next_time_period: "Go to next time period"
     go_to_previous_time_period: "Go to previous time period"
     go_to_the_next_month: "Go to the next month"
@@ -2050,8 +2051,10 @@ shortcuts:
     open_conversation_in_new_window: "Open conversation in new window"
     go_back: "Go back"
     go_forward: "Go forward"
+    open_history_menu: "Open history menu"
     go_to_a_specific_chat_or_channel: "Go to a specific chat or channel"
     go_to_compose_box: "Go to compose box"
+    move_focus_to_message_pane: "Move focus to message pane"
     go_to_next_unread_conversation: "Go to next unread conversation"
     go_to_previous_unread_conversation: "Go to previous unread conversation"
     go_to_search: "Go to search"
@@ -2088,6 +2091,7 @@ shortcuts:
     raise_or_lower_hand: "Raise or lower hand"
     remove_all_filters_in_the_chat_list: "Remove all filters in the chat list"
     reply_to_the_last_message: "Reply to the last message"
+    react_to_the_last_message: "React to the last message"
     reply_to_the_message_under_the_pointer: "Reply to the message under the pointer"
     reset_zoom_level: "Reset zoom level"
     reset_zoom_on_shared_content: "Reset zoom on shared content"

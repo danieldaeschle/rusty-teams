@@ -2002,6 +2002,7 @@ shortcuts:
     calls: Виклики
   label:
     create_a_new_event: "Створити нову подію"
+    save_send_meeting_request: "Зберегти або надіслати запрошення на нараду"
     go_to_next_time_period: "Перейти до наступного періоду"
     go_to_previous_time_period: "Перейти до попереднього періоду"
     go_to_the_next_month: "Перейти до наступного місяця"
@@ -2050,8 +2051,10 @@ shortcuts:
     open_conversation_in_new_window: "Відкрити розмову в новому вікні"
     go_back: "Повернутися"
     go_forward: "Перейти вперед"
+    open_history_menu: "Відкрити меню історії"
     go_to_a_specific_chat_or_channel: "Перейти до певного чату або каналу"
     go_to_compose_box: "Перейти до області створення"
+    move_focus_to_message_pane: "Перемістити фокус до області повідомлень"
     go_to_next_unread_conversation: "Перейти до наступної непрочитаної розмови"
     go_to_previous_unread_conversation: "Перейти до попередньої непрочитаної розмови"
     go_to_search: "Перейти до пошуку"
@@ -2088,6 +2091,7 @@ shortcuts:
     raise_or_lower_hand: "Підняти або опустити руку"
     remove_all_filters_in_the_chat_list: "Вилучити всі фільтри зі списку чатів"
     reply_to_the_last_message: "Відповісти на останнє повідомлення"
+    react_to_the_last_message: "Відреагувати на останнє повідомлення"
     reply_to_the_message_under_the_pointer: "Відповісти на повідомлення під вказівником"
     reset_zoom_level: "Скинути рівень масштабування"
     reset_zoom_on_shared_content: "Скинути масштаб демонстрованого вмісту"

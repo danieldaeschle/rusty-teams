@@ -153,7 +153,7 @@ pub enum SidebarTab {
 }
 
 impl SidebarTab {
-    fn title(self) -> String {
+    pub fn title(self) -> String {
         match self {
             SidebarTab::Activity => tr("rail.activity"),
             SidebarTab::Chats => tr("rail.chat"),

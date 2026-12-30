@@ -93,6 +93,8 @@ pub struct MessageMenu {
     pub pin: OpenChange,
     pub hover: HoverChange,
     pub picker: Entity<ReactionPicker>,
+    /// A key opened the picker, not a click.
+    pub picker_open: bool,
     pub quick: Vec<String>,
     pub mine: HashSet<String>,
     pub done: DoneHandler,
@@ -188,6 +190,7 @@ fn picker_popover(
     prefix: &str,
     trigger: Button,
     anchor: Anchor,
+    open: bool,
 ) -> AnyElement {
     let ReactionAdder {
         key,
@@ -202,6 +205,7 @@ fn picker_popover(
     Popover::new(element_id(prefix, &key))
         .anchor(anchor)
         .trigger(trigger)
+        .default_open(open)
         .on_open_change(move |open, window, cx| {
             pin(*open, window, cx);
             if *open {
@@ -235,9 +239,14 @@ pub(super) fn picker_button(menu: &MessageMenu, cx: &App) -> AnyElement {
         .size(px(BAR_BUTTON));
     picker_popover(
         menu.reaction_adder(),
-        "reaction-picker",
+        // An element of its own, as it counts as open from its first frame only.
+        match menu.picker_open {
+            true => "keyed-reaction-picker",
+            false => "reaction-picker",
+        },
         trigger,
         Anchor::TopRight,
+        menu.picker_open,
     )
 }
 
@@ -256,7 +265,13 @@ pub fn add_reaction_pill(adder: ReactionAdder, height: f32, cx: &App) -> AnyElem
         .p_0()
         .h(px(height))
         .w(px(height + ADD_REACTION_EXTRA_WIDTH));
-    picker_popover(adder, "pill-reaction-picker", trigger, Anchor::TopLeft)
+    picker_popover(
+        adder,
+        "pill-reaction-picker",
+        trigger,
+        Anchor::TopLeft,
+        false,
+    )
 }
 
 /// The actions of one message, shared by the toolbar's more menu and the right-click menu.

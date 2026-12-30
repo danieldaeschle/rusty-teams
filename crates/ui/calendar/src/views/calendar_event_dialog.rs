@@ -916,18 +916,30 @@ impl EventPeek {
         )
     }
 
+    fn can_join(&self) -> bool {
+        self.event.online && !self.event.cancelled && self.event.join_url.is_some()
+    }
+
+    pub fn join(&mut self, cx: &mut Context<Self>) {
+        if !self.can_join() {
+            return;
+        }
+        let (url, title) = (self.event.join_url.clone(), self.event.subject.clone());
+        self.state.update(cx, |state, cx| {
+            state.join_calendar_meeting(url.as_deref(), &title, cx)
+        });
+        self.close(cx);
+    }
+
     fn join_chat_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let event = &self.event;
-        let can_join = event.online && !event.cancelled && event.join_url.is_some();
+        let can_join = self.can_join();
         let join_url = event.join_url.clone();
         let dial_in = event.dial_in.clone();
         let thread_id = event.thread_id.clone();
         let meeting_title = event.subject.clone();
         let mut buttons = Vec::new();
         if can_join {
-            let join_state = self.state.clone();
-            let url = join_url.clone();
-            let title = meeting_title.clone();
             let clipboard = join_url
                 .as_deref()
                 .map(|url| copy_join_clipboard(url, dial_in.as_ref()));
@@ -936,12 +948,7 @@ impl EventPeek {
                     .outline()
                     .label(tr("common.join"))
                     .icon(IconName::Video)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        join_state.update(cx, |state, cx| {
-                            state.join_calendar_meeting(url.as_deref(), &title, cx)
-                        });
-                        this.close(cx);
-                    }))
+                    .on_click(cx.listener(|this, _, _, cx| this.join(cx)))
                     .into_any_element(),
             );
             if let Some(info) = clipboard {
