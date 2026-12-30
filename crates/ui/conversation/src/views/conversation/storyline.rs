@@ -30,6 +30,12 @@ pub(super) struct StorylinePane {
     shown: Option<StorylineShown>,
 }
 
+impl StorylinePane {
+    pub(super) fn clear_shown(&mut self) {
+        self.shown = None;
+    }
+}
+
 impl ConversationView {
     pub(super) fn storyline_active(&self) -> bool {
         self.pane == ChannelPane::Storyline && self.in_chat()
@@ -107,8 +113,17 @@ impl ConversationView {
         let profile = state.web_pages.clone();
         let opened = profile.and_then(|profile| Native::open(&profile, &url, window));
         let Some((native, mut new_windows)) = opened else {
-            cx.defer(move |cx| open_url(cx, &url));
-            self.select_pane(ChannelPane::Posts, cx);
+            self.storyline.url = None;
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                open_url(cx, &url);
+                view.update(cx, |this, cx| {
+                    if this.storyline_active() {
+                        this.select_pane(ChannelPane::Posts, cx);
+                    }
+                })
+                .ok();
+            });
             return;
         };
         let view = cx.weak_entity();

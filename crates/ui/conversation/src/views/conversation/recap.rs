@@ -518,13 +518,7 @@ impl ConversationView {
             return None;
         }
         let with_recap = self.has_recap_tab(cx);
-        let with_storyline = cfg!(windows)
-            && match self.current.as_ref().map(|current| &current.selection) {
-                Some(crate::app_state::Selection::Chat(chat_id)) => {
-                    self.app.read(cx).can_show_storyline_tab(chat_id)
-                }
-                _ => false,
-            };
+        let with_storyline = self.has_storyline_tab(cx);
         let available = self.room_for_tabs(window, cx);
         Some(render_chat_bar(
             &self.channel_tabs,

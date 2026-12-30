@@ -1375,6 +1375,7 @@ impl ConversationView {
         }
         if covered {
             self.chat_call = None;
+            self.storyline.clear_shown();
             self.shared.cover_bulk_delete_context();
             self.save_draft_now(cx);
         } else {
@@ -1469,6 +1470,7 @@ impl ConversationView {
                     None => {
                         self.shared.cancel_bulk_delete();
                         self.leave_thread_pane(cx);
+                        self.close_storyline();
                         self.current = None;
                         self.rebuild(true, cx);
                     }
@@ -1508,6 +1510,7 @@ impl ConversationView {
                 self.refresh_shared_after_visibility_change(cx);
             }
             AppEvent::Directory => {
+                self.reload_channel_tabs(cx);
                 self.refresh_reactor_names(cx);
                 cx.notify();
             }
@@ -1561,7 +1564,10 @@ impl ConversationView {
                 cx.notify();
             }
             AppEvent::Saved | AppEvent::Reminders | AppEvent::Refresh => cx.notify(),
-            AppEvent::StorylinePolicy => self.reload_channel_tabs(cx),
+            AppEvent::StorylinePolicy => {
+                self.reload_channel_tabs(cx);
+                cx.notify();
+            }
             AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.refresh_rows(cx),
             AppEvent::ChatSettings => {

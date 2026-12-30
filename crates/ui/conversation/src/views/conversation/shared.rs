@@ -1088,6 +1088,14 @@ impl ConversationView {
         }
     }
 
+    pub(super) fn has_storyline_tab(&self, cx: &App) -> bool {
+        cfg!(windows)
+            && match self.current.as_ref().map(|current| &current.selection) {
+                Some(Selection::Chat(chat_id)) => self.app.read(cx).can_show_storyline_tab(chat_id),
+                _ => false,
+            }
+    }
+
     /// The tabs beside the title in their order there, counted from 0.
     pub fn open_header_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         let in_chat = self.in_chat();
@@ -1097,6 +1105,9 @@ impl ConversationView {
         let mut built_in = vec![ChannelPane::Posts, ChannelPane::Shared];
         if in_chat && self.has_recap_tab(cx) {
             built_in.push(ChannelPane::Recap);
+        }
+        if in_chat && self.has_storyline_tab(cx) {
+            built_in.push(ChannelPane::Storyline);
         }
         match built_in.get(index) {
             Some(pane) => self.select_pane(*pane, cx),
