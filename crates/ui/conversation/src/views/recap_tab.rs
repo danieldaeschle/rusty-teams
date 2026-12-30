@@ -62,6 +62,7 @@ pub enum RecapCommand {
     KeepForever,
     RequestAccess,
     Retry,
+    PopOut,
 }
 
 pub type RecapRun = Rc<dyn Fn(RecapCommand, &mut Window, &mut App)>;
@@ -76,6 +77,7 @@ pub struct RecapView<'a> {
     pub search: &'a Entity<InputState>,
     pub query: &'a str,
     pub can_delete: bool,
+    pub in_own_window: bool,
     pub recording_state: Option<&'a DownloadState>,
     pub vtt_state: Option<&'a DownloadState>,
     pub docx_state: Option<&'a DownloadState>,
@@ -85,6 +87,8 @@ pub struct RecapView<'a> {
     pub file_run: SharedRun,
     pub now: DateTime<Utc>,
 }
+
+pub const RECAP_POP_OUT_TAG: &str = "recap-pop-out";
 
 fn section(title: String) -> Div {
     v_flex().w_full().flex_none().gap(px(10.)).child(
@@ -135,6 +139,18 @@ fn download_action(
         RecapCommand::Download(download),
         run,
     )
+}
+
+fn pop_out_button(run: &RecapRun) -> Button {
+    let run = run.clone();
+    Button::new("recap-pop-out")
+        .debug_selector(|| RECAP_POP_OUT_TAG.into())
+        .ghost()
+        .compact()
+        .icon(IconName::ExternalLink)
+        .tooltip(tr("calls.recap.new_window"))
+        .accessibility_label(tr("calls.recap.new_window"))
+        .on_click(move |_, window, cx| run(RecapCommand::PopOut, window, cx))
 }
 
 fn picker(view: &RecapView, offset: FixedOffset, today: NaiveDate, run: &RecapRun) -> Div {
@@ -655,7 +671,14 @@ pub fn render_recap(view: RecapView, run: &RecapRun) -> AnyElement {
                         .flex_none()
                         .px(px(SIDE_PADDING))
                         .gap(px(SECTION_GAP))
-                        .child(picker(&view, offset, today, run))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_start()
+                                .gap(px(6.))
+                                .child(picker(&view, offset, today, run).flex_1().min_w_0())
+                                .when(!view.in_own_window, |row| row.child(pop_out_button(run))),
+                        )
                         .map(|column| match missing_access(view.access, run) {
                             Some(missing) => column.child(missing),
                             None => column

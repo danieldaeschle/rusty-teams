@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Αφαιρεί τον θόρυβο περιβάλλοντος από τις φωνές που ακούτε. Ενδέχεται να επηρεάσει αρνητικά τη μουσική και τον κοινόχρηστο ήχο υπολογιστή."
     off_in_music_mode: "Ανενεργή στη λειτουργία μουσικής"
     auto_framing: "Αυτόματο καδράρισμα"
+    green_screen: "Πράσινη οθόνη"
+    green_screen_detail: "Ενεργοποιήστε την πράσινη οθόνη για καλύτερη εμφάνιση όταν χρησιμοποιείτε εικονικό φόντο."
+    screen_color: "Ποιο είναι το χρώμα φόντου σας;"
+    pick_screen_color: "Επιλογή χρώματος"
     camera_in_use: "Η κάμερα χρησιμοποιείται στην κλήση"
     music_mode_detail: "Διατηρεί την ακύρωση ηχούς και απενεργοποιεί τις υπόλοιπες επεξεργασίες"
     report: "Αποθήκευση αναφοράς δοκιμής μετά από κάθε κλήση"
@@ -388,6 +392,12 @@ settings:
     hide_in_calls_detail: Χωρίς αναδυόμενες ειδοποιήσεις μηνυμάτων όσο υπάρχει ενεργή κλήση
     position: Θέση στην οθόνη
     position_detail: Γωνία της κύριας οθόνης
+    stay: "Κλείσιμο ειδοποιήσεων μετά από αυτό το χρονικό διάστημα"
+    stay_detail: "Αυτόματα: 6 δευτερόλεπτα, αναφορές 10"
+    stay_automatic: "Αυτόματα"
+    stay_seconds: "%{count} δευτερόλεπτα"
+    stay_minute: "1 λεπτό"
+    stay_minutes: "%{count} λεπτά"
     test: Δοκιμαστική ειδοποίηση
     test_detail: Εμφανίζει αναδυόμενη ειδοποίηση με τις παραπάνω ρυθμίσεις
     system_notifications: Χρήση ειδοποιήσεων συστήματος για μηνύματα
@@ -832,6 +842,9 @@ calls:
     call_transferred: Η κλήση μεταβιβάστηκε
     call_transferred_to: "Η κλήση μεταβιβάστηκε προς %{name}"
     hand_raised: "Το χέρι σας υψώνεται"
+    role_presenter: "Είστε παρουσιαστής. Μπορείτε να κάνετε κοινή χρήση περιεχομένου και να υποβοηθάτε τη σύσκεψη."
+    role_attendee: "Ο ρόλος σας άλλαξε σε συμμετέχων."
+    role_organizer: "Ο ρόλος σας άλλαξε. Είστε πλέον συνδιοργανωτής και μπορείτε να διαχειρίζεστε τη σύσκεψη."
     pick_background_picture: "Επιλέξτε εικόνα JPG ή PNG"
     transfer_failed: Η μεταβίβαση δεν ολοκληρώθηκε
     recording_join_failed: Η υπηρεσία εγγραφής δεν μπόρεσε να συμμετάσχει
@@ -1042,7 +1055,9 @@ calls:
     soft_focus: Απαλή εστίαση
     background: Φόντο
     background_none: "Καμία"
-    background_blur: Θόλωση
+    background_standard_blur: "Τυπικό θάμπωμα"
+    background_portrait_blur: "Θάμπωμα πορτρέτου"
+    green_screen_settings: "Ρυθμίσεις κλειδιού χρωμάτων"
     add_image: Προσθήκη εικόνας…
     mic: Μικρόφωνο
     camera: Κάμερα
@@ -1356,6 +1371,11 @@ calls:
     bypass_lobby: "Ποιοι μπορούν να παρακάμπτουν τον χώρο αναμονής"
     chat: "Συνομιλία σύσκεψης"
     co_organizers: "Συνδιοργανωτές"
+    interpretation: "Ενεργοποίηση διερμηνείας γλώσσας"
+    interpreters: "Διερμηνείς"
+    interpreters_need_people: "Για να αντιστοιχίσετε διερμηνείς, προσθέστε πρώτα συμμετέχοντες στη σύσκεψη."
+    source_language: "Γλώσσα προέλευσης"
+    target_language: "Γλώσσα προορισμού"
     choice:
       default: "Προεπιλογή"
       everyone: "Όλοι"
@@ -1428,6 +1448,8 @@ calls:
     make_attendee: "Ορισμός ως συμμετέχοντα"
     make_presenter: "Ορισμός ως παρουσιαστή"
     more: "Περισσότερα"
+    mute_notifications: "Σίγαση ειδοποιήσεων"
+    allow_notifications: "Να επιτρέπονται οι ειδοποιήσεις"
     mute: "Σίγαση"
     pin_for_me: "Καρφίτσωμα για εμένα"
     remove_detail: "Θα αποχωρήσει από την κλήση και μπορεί να επιστρέψει μόνο αν συνδεθεί ξανά."
@@ -1480,6 +1502,7 @@ calls:
     surprised: "Έκπληξη"
   recap:
     content: "Περιεχόμενο"
+    new_window: "Άνοιγμα σύνοψης σε νέο παράθυρο"
     expires_many: "Λήγει σε %{count} ημέρες"
     expires_one: "Λήγει σε 1 ημέρα"
     view: "Προβολή σύνοψης"
@@ -3456,6 +3479,7 @@ new_chat:
   no_messages: "Δεν υπάρχουν ακόμη μηνύματα. Πείτε ένα γεια!"
   no_people: "Δεν βρέθηκαν άτομα για «%{query}»"
   people: "Άτομα"
+  picked: "Προστέθηκε: %{name}"
   search_failed: "Η αναζήτηση απέτυχε"
   searching: "Αναζήτηση…"
   starting_hint: "Πληκτρολογήστε το πρώτο σας μήνυμα παρακάτω."
@@ -3463,6 +3487,7 @@ new_chat:
   suggested: "Προτεινόμενα"
   to_placeholder: "Εισαγάγετε όνομα ή email"
   to_label: "Προς:"
+  unpicked: "Αφαιρέθηκε: %{name}"
 notice_toast:
   update_failed: "Η ενημέρωση απέτυχε: %{message}"
 post_card:

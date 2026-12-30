@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Removes background noise from the voices you hear. Music and shared computer sound suffer from it"
     off_in_music_mode: "Off while music mode is on"
     auto_framing: "Auto framing"
+    green_screen: "Green Screen"
+    green_screen_detail: "Turn on Green screen for a better look when you're using a virtual background."
+    screen_color: "What is your background color?"
+    pick_screen_color: "Pick a color"
     camera_in_use: "Camera is in use by the call"
     music_mode_detail: "Keeps echo cancellation, turns off the rest"
     report: "Save a test report after each call"
@@ -388,6 +392,12 @@ settings:
     hide_in_calls_detail: No message toasts while a call is active
     position: Position on the screen
     position_detail: Corner of the main screen
+    stay: "Dismiss notifications after this amount of time"
+    stay_detail: "Automatic: 6 seconds, mentions 10"
+    stay_automatic: "Automatic"
+    stay_seconds: "%{count} seconds"
+    stay_minute: "1 minute"
+    stay_minutes: "%{count} minutes"
     test: Test notification
     test_detail: Shows a toast with the settings above
     system_notifications: Use system notifications for messages
@@ -832,6 +842,9 @@ calls:
     call_transferred: Call transferred
     call_transferred_to: "Call transferred to %{name}"
     hand_raised: "Your hand is raised"
+    role_presenter: "You're a presenter. You can share content and facilitate the meeting."
+    role_attendee: "Your role has been changed to attendee"
+    role_organizer: "Your role has been changed. You're a co-organizer now and can manage the meeting."
     pick_background_picture: "Pick a JPG or PNG picture"
     transfer_failed: The transfer did not go through
     recording_join_failed: The recording service could not join
@@ -1042,7 +1055,9 @@ calls:
     soft_focus: Soft focus
     background: Background
     background_none: None
-    background_blur: Blur
+    background_standard_blur: "Standard blur"
+    background_portrait_blur: "Portrait blur"
+    green_screen_settings: "Green screen settings"
     add_image: Add image...
     mic: Mic
     camera: Camera
@@ -1356,6 +1371,11 @@ calls:
     bypass_lobby: "Who can bypass the lobby"
     chat: "Meeting chat"
     co_organizers: "Co-organizers"
+    interpretation: "Enable language interpretation"
+    interpreters: "Interpreters"
+    interpreters_need_people: "To assign interpreters, add participants to the meeting first."
+    source_language: "Source language"
+    target_language: "Target language"
     choice:
       default: "Default"
       everyone: "Everyone"
@@ -1428,6 +1448,8 @@ calls:
     make_attendee: "Make attendee"
     make_presenter: "Make presenter"
     more: "More"
+    mute_notifications: "Mute notifications"
+    allow_notifications: "Allow notifications"
     mute: "Mute"
     pin_for_me: "Pin for me"
     remove_detail: "They leave the call and can only come back if they join again."
@@ -1480,6 +1502,7 @@ calls:
     surprised: "Surprised"
   recap:
     content: "Content"
+    new_window: "Open recap in new window"
     expires_many: "Expires in %{count} days"
     expires_one: "Expires in 1 day"
     view: "View recap"
@@ -3456,6 +3479,7 @@ new_chat:
   no_messages: "No messages yet. Say hi."
   no_people: "No people found for \"%{query}\""
   people: "People"
+  picked: "%{name} added"
   search_failed: "Search failed"
   searching: "Searching ..."
   starting_hint: "Type your first message below."
@@ -3463,6 +3487,7 @@ new_chat:
   suggested: "Suggested"
   to_placeholder: "Enter name or email"
   to_label: "To:"
+  unpicked: "%{name} removed"
 notice_toast:
   update_failed: "Update failed: %{message}"
 post_card:

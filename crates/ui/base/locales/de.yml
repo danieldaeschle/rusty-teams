@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Entfernt Hintergrundgeräusche aus den Stimmen, die Sie hören. Musik und geteilter Computerton leiden darunter"
     off_in_music_mode: "Aus, solange der Musikmodus an ist"
     auto_framing: "Automatische Bildausschnitte"
+    green_screen: "Greenscreen"
+    green_screen_detail: "Aktivieren Sie den Greenscreen, um einen besseren Look zu erhalten, wenn Sie einen virtuellen Hintergrund verwenden."
+    screen_color: "Was ist Ihre Hintergrundfarbe?"
+    pick_screen_color: "Farbe wählen"
     camera_in_use: "Die Kamera wird vom Anruf verwendet"
     music_mode_detail: "Behält die Echounterdrückung bei, schaltet den Rest ab"
     report: "Nach jedem Anruf einen Testbericht speichern"
@@ -388,6 +392,12 @@ settings:
     hide_in_calls_detail: Keine Nachrichten-Toasts während ein Anruf aktiv ist
     position: Position auf dem Bildschirm
     position_detail: Ecke des Hauptbildschirms
+    stay: "Benachrichtigungen nach dieser Zeitdauer schliessen"
+    stay_detail: "Automatisch: 6 Sekunden, Erwähnungen 10"
+    stay_automatic: "Automatisch"
+    stay_seconds: "%{count} Sekunden"
+    stay_minute: "1 Minute"
+    stay_minutes: "%{count} Minuten"
     test: Testbenachrichtigung
     test_detail: Zeigt einen Toast mit den obigen Einstellungen
     system_notifications: Systembenachrichtigungen für Nachrichten verwenden
@@ -832,6 +842,9 @@ calls:
     call_transferred: Anruf weitergeleitet
     call_transferred_to: "Anruf weitergeleitet an %{name}"
     hand_raised: "Ihre Hand ist erhoben"
+    role_presenter: "Sie sind Referent. Sie können Inhalte teilen und die Besprechung unterstützen."
+    role_attendee: "Ihre Rolle wurde in Teilnehmer geändert"
+    role_organizer: "Ihre Rolle wurde geändert. Sie sind jetzt Mitorganisator und können die Besprechung verwalten."
     pick_background_picture: "Wählen Sie ein JPG- oder PNG-Bild"
     transfer_failed: Die Weiterleitung ist fehlgeschlagen
     recording_join_failed: Der Aufzeichnungsdienst konnte nicht beitreten
@@ -1042,7 +1055,9 @@ calls:
     soft_focus: "Weicher Fokus"
     background: Hintergrund
     background_none: "Keine"
-    background_blur: "Unscharf machen"
+    background_standard_blur: "Standardunschärfe"
+    background_portrait_blur: "Porträtunschärfe"
+    green_screen_settings: "Grün-Filter-Einstellungen"
     add_image: Bild hinzufügen...
     mic: Mikro
     camera: Kamera
@@ -1356,6 +1371,11 @@ calls:
     bypass_lobby: "Wer den Wartebereich umgehen kann"
     chat: "Besprechungschat"
     co_organizers: "Mitorganisatoren"
+    interpretation: "Sprachdolmetschen aktivieren"
+    interpreters: "Dolmetschende"
+    interpreters_need_people: "Um Dolmetschende zuzuweisen, fügen Sie der Besprechung zuerst Teilnehmende hinzu."
+    source_language: "Quellsprache"
+    target_language: "Zielsprache"
     choice:
       default: "Standard"
       everyone: "Alle"
@@ -1428,6 +1448,8 @@ calls:
     make_attendee: "Zu Teilnehmer machen"
     make_presenter: "Zu Referent machen"
     more: "Mehr"
+    mute_notifications: "Benachrichtigungen stummschalten"
+    allow_notifications: "Benachrichtigungen zulassen"
     mute: "Stummschalten"
     pin_for_me: "Für mich anheften"
     remove_detail: "Die Person verlässt den Anruf und kann nur zurückkehren, indem sie erneut beitritt."
@@ -1480,6 +1502,7 @@ calls:
     surprised: "Überrascht"
   recap:
     content: "Inhalt"
+    new_window: "Zusammenfassung im neuen Fenster öffnen"
     expires_many: "Läuft in %{count} Tagen ab"
     expires_one: "Läuft in 1 Tag ab"
     view: "Zusammenfassung anzeigen"
@@ -3456,6 +3479,7 @@ new_chat:
   no_messages: "Noch keine Nachrichten. Sag Hallo."
   no_people: "Keine Personen für «%{query}» gefunden"
   people: "Personen"
+  picked: "%{name} hinzugefügt"
   search_failed: "Fehler bei der Suche"
   searching: "Suche läuft ..."
   starting_hint: "Geben Sie unten Ihre erste Nachricht ein."
@@ -3463,6 +3487,7 @@ new_chat:
   suggested: "Vorgeschlagen"
   to_placeholder: "Name oder E-Mail-Adresse eingeben"
   to_label: "An:"
+  unpicked: "%{name} entfernt"
 notice_toast:
   update_failed: "Aktualisierung fehlgeschlagen: %{message}"
 post_card:

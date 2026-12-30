@@ -25,7 +25,7 @@ impl ConversationView {
     }
 
     fn mark_activity_on_screen(&self, cx: &mut Context<Self>) {
-        if !self.window_active || self.covered || !self.shows_messages() {
+        if !self.window_active || self.covered || self.recap_only || !self.shows_messages() {
             return;
         }
         let (Some(conversation_id), Some(activity)) = (

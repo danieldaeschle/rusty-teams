@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Убирает фоновый шум из голосов, которые вы слышите. Музыка и общий звук компьютера звучат хуже"
     off_in_music_mode: "Выключено, пока включен режим музыки"
     auto_framing: "Автоматическое кадрирование"
+    green_screen: "Зеленый экран"
+    green_screen_detail: "Включите зеленый экран, чтобы лучше выглядеть при использовании виртуального фона."
+    screen_color: "Каким будет цвет фона?"
+    pick_screen_color: "Выбрать цвет"
     camera_in_use: "Камера используется текущим звонком"
     music_mode_detail: "Сохраняет подавление эха, отключает остальное"
     report: "Сохранять тестовый отчет после каждого звонка"
@@ -388,6 +392,12 @@ settings:
     hide_in_calls_detail: Без всплывающих уведомлений о сообщениях, пока активен звонок
     position: Положение на экране
     position_detail: Угол главного экрана
+    stay: "Закрывать уведомления через заданное время"
+    stay_detail: "Автоматически: 6 секунд, упоминания 10"
+    stay_automatic: "Автоматически"
+    stay_seconds: "%{count} секунд"
+    stay_minute: "1 минута"
+    stay_minutes: "%{count} минут"
     test: Тестовое уведомление
     test_detail: Показывает всплывающее уведомление с приведенными выше параметрами
     system_notifications: Использовать системные уведомления для сообщений
@@ -832,6 +842,9 @@ calls:
     call_transferred: Звонок переведен
     call_transferred_to: "Звонок переведен: %{name}"
     hand_raised: "Ваша рука поднята"
+    role_presenter: "Вы выступающий. Вы можете предоставлять доступ к содержимому и помогать вести собрание."
+    role_attendee: "Ваша роль изменена на роль участника"
+    role_organizer: "Ваша роль изменена. Теперь вы соорганизатор и можете управлять собранием."
     pick_background_picture: "Выберите изображение JPG или PNG"
     transfer_failed: Перевод не удался
     recording_join_failed: Служба записи не смогла присоединиться
@@ -1042,7 +1055,9 @@ calls:
     soft_focus: Мягкий фокус
     background: Фон
     background_none: Нет
-    background_blur: Размытие
+    background_standard_blur: "Стандартное размытие"
+    background_portrait_blur: "Размытие портрета"
+    green_screen_settings: "Параметры зеленого экрана"
     add_image: Добавить изображение...
     mic: Микрофон
     camera: Камера
@@ -1356,6 +1371,11 @@ calls:
     bypass_lobby: "Кто может обходить зал ожидания"
     chat: "Чат собрания"
     co_organizers: "Соорганизаторы"
+    interpretation: "Включить перевод языка"
+    interpreters: "Переводчики"
+    interpreters_need_people: "Чтобы назначить переводчиков, сначала добавьте участников в собрание."
+    source_language: "Исходный язык"
+    target_language: "Язык перевода"
     choice:
       default: "По умолчанию"
       everyone: "Все"
@@ -1428,6 +1448,8 @@ calls:
     make_attendee: "Сделать участником"
     make_presenter: "Сделать выступающим"
     more: "Еще"
+    mute_notifications: "Отключить уведомления"
+    allow_notifications: "Разрешить уведомления"
     mute: "Отключить звук"
     pin_for_me: "Закрепить для меня"
     remove_detail: "Этот участник покинет звонок и сможет вернуться, только если присоединится снова."
@@ -1480,6 +1502,7 @@ calls:
     surprised: "Удивляюсь"
   recap:
     content: "Содержимое"
+    new_window: "Открыть сводку в новом окне"
     expires_many: "Истекает через %{count} дн."
     expires_one: "Истекает через 1 день"
     view: "Просмотреть сводку"
@@ -3456,6 +3479,7 @@ new_chat:
   no_messages: "Пока нет сообщений. Поздоровайтесь."
   no_people: "Люди по запросу «%{query}» не найдены"
   people: "Люди"
+  picked: "Добавлено: %{name}"
   search_failed: "Не удалось выполнить поиск"
   searching: "Поиск..."
   starting_hint: "Введите первое сообщение."
@@ -3463,6 +3487,7 @@ new_chat:
   suggested: "Рекомендуемые"
   to_placeholder: "Введите имя или адрес электронной почты"
   to_label: "Кому:"
+  unpicked: "Удалено: %{name}"
 notice_toast:
   update_failed: "Не удалось обновить: %{message}"
 post_card:

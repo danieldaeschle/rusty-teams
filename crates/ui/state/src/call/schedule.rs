@@ -522,6 +522,13 @@ impl AppState {
                 .unwrap_or_default();
             people.name_people(|user_id| names.get(user_id).cloned());
         }
+        if let Some(interpreters) = &mut options.interpreters {
+            let names = self
+                .store
+                .display_names(&interpreters.object_ids())
+                .unwrap_or_default();
+            interpreters.name_people(|user_id| names.get(user_id).cloned());
+        }
         options
     }
 

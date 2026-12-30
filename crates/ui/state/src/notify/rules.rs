@@ -72,6 +72,55 @@ impl Corner {
     }
 }
 
+/// How long a notification stays, with the times Teams offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Stay {
+    /// Mentions stay longer than other messages.
+    #[default]
+    Automatic,
+    Seconds(u16),
+}
+
+impl Stay {
+    pub const ALL: [Stay; 7] = [
+        Stay::Automatic,
+        Stay::Seconds(5),
+        Stay::Seconds(7),
+        Stay::Seconds(15),
+        Stay::Seconds(30),
+        Stay::Seconds(60),
+        Stay::Seconds(300),
+    ];
+
+    pub fn label(self) -> String {
+        use app_base::ui_locale::{tr, tr_with};
+        let count = |count: u16| count.to_string();
+        match self {
+            Stay::Automatic => tr("settings.notifications.stay_automatic"),
+            Stay::Seconds(60) => tr("settings.notifications.stay_minute"),
+            Stay::Seconds(seconds) if seconds > 60 => tr_with(
+                "settings.notifications.stay_minutes",
+                &[("count", &count(seconds / 60))],
+            ),
+            Stay::Seconds(seconds) => tr_with(
+                "settings.notifications.stay_seconds",
+                &[("count", &count(seconds))],
+            ),
+        }
+    }
+
+    pub fn key(self) -> String {
+        match self {
+            Stay::Automatic => "automatic".to_owned(),
+            Stay::Seconds(seconds) => seconds.to_string(),
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Stay> {
+        Stay::ALL.into_iter().find(|stay| stay.key() == key)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// Master switch: no toast, desktop notification, sound, flash, ring or reminder at all.
@@ -81,6 +130,7 @@ pub struct Settings {
     pub in_app_only: bool,
     pub account: NotificationAccountSettings,
     pub corner: Corner,
+    pub stay: Stay,
     pub flash: bool,
     pub system_notifications: bool,
     pub unread_badge: bool,
@@ -113,6 +163,7 @@ impl Default for Settings {
             in_app_only: false,
             account: NotificationAccountSettings::default(),
             corner: Corner::BottomRight,
+            stay: Stay::Automatic,
             flash: true,
             system_notifications: cfg!(target_os = "linux"),
             unread_badge: true,
@@ -253,11 +304,17 @@ pub struct Environment {
     pub paused: bool,
     pub own_busy: bool,
     pub in_call: bool,
+    /// What the menu of the running meeting says, instead of the setting for all calls.
+    pub muted_for_meeting: Option<bool>,
 }
 
 impl Environment {
     pub fn busy(&self) -> bool {
         self.in_call || self.own_busy
+    }
+
+    fn muted_by_call(&self, settings: &Settings) -> bool {
+        self.in_call && self.muted_for_meeting.unwrap_or(settings.mute_in_calls)
     }
 }
 
@@ -404,7 +461,7 @@ pub fn decide(settings: &Settings, incoming: &Incoming, environment: Environment
         || environment.system_quiet
         || (environment.own_do_not_disturb && !breaks_through)
         || environment.paused
-        || (settings.mute_in_calls && environment.in_call)
+        || environment.muted_by_call(settings)
         || (!urgent && !account_toasts(&settings.account, incoming));
     if suppressed {
         return SILENT;
@@ -433,7 +490,7 @@ pub fn decide_proposal(
         || environment.system_quiet
         || environment.own_do_not_disturb
         || environment.paused
-        || (settings.mute_in_calls && environment.in_call);
+        || environment.muted_by_call(settings);
     if suppressed {
         return SILENT;
     }
@@ -937,6 +994,26 @@ mod tests {
         };
         assert_eq!(decide(&settings, &group(), in_call), SILENT);
         assert!(decide(&settings, &group(), Environment::default()).toast);
+    }
+
+    #[test]
+    fn the_choice_for_a_meeting_wins_over_the_setting_for_calls() {
+        for setting in [false, true] {
+            let settings = Settings {
+                mute_in_calls: setting,
+                ..Default::default()
+            };
+            for muted in [false, true] {
+                let meeting = Environment {
+                    in_call: true,
+                    muted_for_meeting: Some(muted),
+                    ..Default::default()
+                };
+                assert_eq!(decide(&settings, &group(), meeting).toast, !muted);
+                let proposal = decide_proposal(&settings, DesktopNotifications::On, meeting);
+                assert_eq!(proposal.toast, !muted);
+            }
+        }
     }
 
     #[test]

@@ -6,7 +6,7 @@ Rules for every change, by people and by agents. If a rule here and a habit else
 
 | Area | Rule |
 |---|---|
-| Content of a screen | Same elements, same order, same states, same meaning of icons as the Teams web client. |
+| Content of a screen | Same elements, same order, same states, same meaning of icons as in Teams. The baseline is Teams web and desktop Teams together: a feature that only the desktop app has counts too. |
 | Texts | Teams strings from the bundle, in the account's Teams language. Own features get own texts in the same tone. |
 | Behaviour | Click paths, shortcuts, defaults, when toasts and badges appear: as in Teams. Extras only additive, never replacing a Teams behaviour. |
 | Data in the account | Same endpoints and payloads for every write. Settings Teams knows are saved to the Teams account where Teams saves them, never only locally. |
@@ -50,7 +50,7 @@ Clean up after every test: delete test messages and recordings, hide test meetin
 
 ## Before building
 
-1. Find how Teams does it: `docs/research/*.md`, then the JS bundle of the Teams web client.
+1. Find how Teams does it: `docs/research/*.md`, then the JS bundle of the Teams web client. Desktop Teams runs the same bundle: a flag that is on only for the platforms 49, 50 and 51 is a desktop feature.
 2. Write findings back to `docs/research/<topic>.md`. That folder stays local and untracked; only `internal-endpoints.md` is committed.
 3. If a change has to break a "must match" rule, name the deviation in the commit body.
 4. If the change picks one reasonable path over another, and that choice is not already a rule here, add a short note under `docs/decisions/` (see `docs/decisions/README.md`).

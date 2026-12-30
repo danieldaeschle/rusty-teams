@@ -6,7 +6,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::app_hooks::{PopOutTarget, main_window};
-use super::conversation::{ConversationView, hosted_conversation, user_active};
+use super::conversation::{ConversationView, RecapStart, hosted_conversation, user_active};
 use super::image_viewer_host::ImageViewerHost;
 use crate::app_state::{AppState, Selection, selection_for_or_store, selection_title};
 use crate::theme;
@@ -29,6 +29,8 @@ struct PoppedOut {
 struct ChatPopOuts {
     windows: HashMap<PoppedOut, (AnyWindowHandle, WeakEntity<ChatPopOutView>)>,
     opening: Vec<PoppedOut>,
+    /// By org and the message of the recording.
+    recaps: HashMap<(EntityId, String), (AnyWindowHandle, WeakEntity<ChatPopOutView>)>,
 }
 
 impl Global for ChatPopOuts {}
@@ -43,6 +45,20 @@ impl ChatPopOutView {
     fn new(
         app: Entity<AppState>,
         target: PopOutTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let selection = selection_of(&app, &target.conversation_id, cx);
+        let thread_root = target.thread_root;
+        let shown = app.clone();
+        let conversation =
+            cx.new(|cx| ConversationView::popped_out(shown, selection, thread_root, window, cx));
+        Self::hosting(app, conversation, window, cx)
+    }
+
+    fn hosting(
+        app: Entity<AppState>,
+        conversation: Entity<ConversationView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -68,16 +84,10 @@ impl ChatPopOutView {
             window.activate_window();
             false
         });
-        let selection = selection_of(&app, &target.conversation_id, cx);
-        let thread_root = target.thread_root;
-        let viewer_app = app.clone();
-        let conversation =
-            cx.new(|cx| ConversationView::popped_out(app, selection, thread_root, window, cx));
         // after the viewer closes, focus comes back here so keys keep working
         let focus = cx.focus_handle();
         let viewer_focus = Some(focus.clone());
-        let image_viewer =
-            cx.new(|cx| ImageViewerHost::new(viewer_app, viewer_focus, false, window, cx));
+        let image_viewer = cx.new(|cx| ImageViewerHost::new(app, viewer_focus, false, window, cx));
         ChatPopOutView {
             conversation,
             image_viewer,
@@ -108,9 +118,9 @@ impl Render for ChatPopOutView {
 
 fn forget(handle: AnyWindowHandle, cx: &mut App) {
     if cx.has_global::<ChatPopOuts>() {
-        cx.global_mut::<ChatPopOuts>()
-            .windows
-            .retain(|_, (window, _)| *window != handle);
+        let pop_outs = cx.global_mut::<ChatPopOuts>();
+        pop_outs.windows.retain(|_, (window, _)| *window != handle);
+        pop_outs.recaps.retain(|_, (window, _)| *window != handle);
     }
 }
 
@@ -138,7 +148,10 @@ pub fn close_windows_of(app: &Entity<AppState>, cx: &mut App) {
     };
     let org = app.entity_id();
     let of_org = pop_outs.windows.iter().filter(|(key, _)| key.org == org);
-    let windows: Vec<_> = of_org.map(|(_, window)| window.clone()).collect();
+    let recaps = pop_outs.recaps.iter().filter(|((of, _), _)| *of == org);
+    let windows: Vec<_> = (of_org.map(|(_, window)| window.clone()))
+        .chain(recaps.map(|(_, window)| window.clone()))
+        .collect();
     // The views read the org's state, which can be updating here.
     cx.defer(move |cx| {
         for (window, view) in windows {
@@ -212,20 +225,7 @@ pub fn pop_out(app: &Entity<AppState>, target: &PopOutTarget, cx: &mut App) {
     }
     cx.global_mut::<ChatPopOuts>().opening.push(key.clone());
     let selection = selection_of(app, &target.conversation_id, cx);
-    let title = window_title(app.read(cx), &selection);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(CHAT_WINDOW_SIZE.0), px(CHAT_WINDOW_SIZE.1)),
-            cx,
-        ))),
-        window_min_size: Some(size(px(CHAT_WINDOW_MIN_SIZE.0), px(CHAT_WINDOW_MIN_SIZE.1))),
-        titlebar: Some(TitlebarOptions {
-            title: Some(title.into()),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
+    let options = window_options(window_title(app.read(cx), &selection), cx);
     let (app, target) = (app.clone(), target.clone());
     // open_window draws right away, and the conversation view reads the app entity while rendering.
     cx.defer(move |cx| {
@@ -240,6 +240,60 @@ pub fn pop_out(app: &Entity<AppState>, target: &PopOutTarget, cx: &mut App) {
     });
 }
 
+/// The recap of a meeting in a window of its own, or that window to the front.
+pub(super) fn pop_out_recap(app: &Entity<AppState>, start: RecapStart, cx: &mut App) {
+    let key = (app.entity_id(), start.message_id().to_owned());
+    let app = app.clone();
+    cx.defer(move |cx| {
+        let open = cx.default_global::<ChatPopOuts>().recaps.get(&key);
+        if let Some((handle, view)) = open.cloned()
+            && (handle.update(cx, |_, window, _| window.activate_window())).is_ok()
+        {
+            view.update(cx, |view, cx| {
+                view.conversation
+                    .update(cx, |recap, cx| recap.show_recap_of(&key.1, cx))
+            })
+            .ok();
+            return;
+        }
+        let chat = Selection::Chat(start.chat_id.clone());
+        let options = window_options(window_title(app.read(cx), &chat), cx);
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            let shown = app.clone();
+            let recap = cx.new(|cx| ConversationView::recap_window(shown, start, window, cx));
+            cx.new(|cx| ChatPopOutView::hosting(app, recap, window, cx))
+        });
+        if let Ok((handle, view)) = opened {
+            let recaps = &mut cx.global_mut::<ChatPopOuts>().recaps;
+            recaps.insert(key, (handle, view.downgrade()));
+        }
+    });
+}
+
+fn window_options(title: String, cx: &mut App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(CHAT_WINDOW_SIZE.0), px(CHAT_WINDOW_SIZE.1)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(CHAT_WINDOW_MIN_SIZE.0), px(CHAT_WINDOW_MIN_SIZE.1))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+pub(super) fn activate_main_window(cx: &mut App) {
+    if let Some(main_window) = main_window(cx) {
+        main_window
+            .update(cx, |_, window, _| window.activate_window())
+            .ok();
+    }
+}
+
 pub fn return_to_main_window(
     app: &Entity<AppState>,
     selection: Selection,
@@ -252,11 +306,7 @@ pub fn return_to_main_window(
         Some(root) => state.jump_to_message(selection, root, cx),
         None => state.show_conversation(selection, cx),
     });
-    if let Some(main_window) = main_window(cx) {
-        main_window
-            .update(cx, |_, window, _| window.activate_window())
-            .ok();
-    }
+    activate_main_window(cx);
     window.remove_window();
 }
 

@@ -12,6 +12,7 @@ use crate::camera::i420_from_rgba;
 use crate::composite::{Backdrop, PicturePlanes, composite};
 use crate::effects::CameraEffects;
 use crate::error::Result;
+use crate::green_screen::ScreenColor;
 use crate::latest::Latest;
 use crate::mask::Mask;
 use crate::matte::{Matte, Planes, refine};
@@ -190,6 +191,7 @@ const MAX_COMPOSITOR_EVENTS: usize = 64;
 pub struct BlurSettings {
     background: Mutex<Background>,
     background_activation: AtomicU64,
+    light_blur: AtomicBool,
     standout: AtomicBool,
     average_micros: AtomicU32,
     steps: Mutex<EffectSteps>,
@@ -277,6 +279,11 @@ impl BlurSettings {
         self.cutout.lock().expect("cutout lock").clone()
     }
 
+    /// Teams: "Portrait blur" in place of "Standard blur".
+    pub fn set_light_blur(&self, light: bool) {
+        self.light_blur.store(light, Ordering::Relaxed);
+    }
+
     pub fn set_picture(&self, picture: Option<Arc<BackgroundPicture>>) {
         self.background.lock().expect("background lock").picture = picture;
     }
@@ -295,6 +302,13 @@ impl BlurSettings {
 
     pub fn effects(&self) -> CameraEffects {
         *self.effects.lock().expect("effects lock")
+    }
+
+    /// The screen to replace. As in Teams only a picture does that, blur does not.
+    pub(crate) fn screen_color(&self) -> Option<ScreenColor> {
+        let effects = self.effects();
+        (effects.screen_color)
+            .filter(|_| effects.green_screen && !self.standout() && self.picture().is_some())
     }
 
     pub fn active(&self) -> bool {
@@ -418,9 +432,18 @@ impl BlurStage {
     }
 
     /// The chosen picture covered to `width` x `height`; `None` blurs the background.
-    pub(crate) fn picture_planes(&mut self, width: usize, height: usize) -> Option<&PicturePlanes> {
+    fn picture_planes(&mut self, width: usize, height: usize) -> Option<&PicturePlanes> {
         self.refresh_covered(width, height);
         self.covered.as_ref().map(|covered| &covered.planes)
+    }
+
+    pub(crate) fn backdrop(&mut self, width: usize, height: usize) -> Backdrop<'_> {
+        let light = self.settings.light_blur.load(Ordering::Relaxed);
+        match self.picture_planes(width, height) {
+            Some(picture) => Backdrop::Picture(picture),
+            None if light => Backdrop::LightBlur,
+            None => Backdrop::Blur,
+        }
     }
 
     /// Use the same crop as the compositor, without sampling any camera pixels.
@@ -440,9 +463,7 @@ impl BlurStage {
     }
 
     pub fn compose(&mut self, buffer: &mut I420Buffer, matte: &Matte) {
-        let backdrop = self
-            .picture_planes(buffer.width() as usize, buffer.height() as usize)
-            .map_or(Backdrop::Blur, Backdrop::Picture);
+        let backdrop = self.backdrop(buffer.width() as usize, buffer.height() as usize);
         composite(buffer, matte, backdrop);
     }
 }

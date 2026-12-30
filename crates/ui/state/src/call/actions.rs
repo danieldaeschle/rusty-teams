@@ -1331,7 +1331,8 @@ impl AppState {
         // A drag that was still going when the call ended never saw its
         // mouse-up.
         self.save_call_side_panel_width();
-        let lobby_mute = self.call.as_ref().map(|call| call.model.lobby_mute);
+        let kept =
+            (self.call.as_ref()).map(|call| (call.model.lobby_mute, call.notifications_muted));
         self.call = None;
         self.transcript_panel = None;
         self.breakout_panel = None;
@@ -1343,8 +1344,8 @@ impl AppState {
         match (next_move, end_screen) {
             (Some(next_move), _) => {
                 self.join_moved_call(next_move, cx);
-                if let (Some(call), Some(mute)) = (self.call.as_mut(), lobby_mute) {
-                    call.model.lobby_mute = mute;
+                if let (Some(call), Some(kept)) = (self.call.as_mut(), kept) {
+                    (call.model.lobby_mute, call.notifications_muted) = kept;
                 }
             }
             (None, Some(end_screen)) => self.call_end = Some(end_screen),
@@ -2278,7 +2279,7 @@ impl AppState {
         if self.call.is_none() {
             return;
         }
-        let pick = if self.call_background == BackgroundPick::Blur {
+        let pick = if self.call_background.is_blur() {
             BackgroundPick::None
         } else {
             BackgroundPick::Blur

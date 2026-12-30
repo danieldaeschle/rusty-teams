@@ -121,6 +121,15 @@ pub struct NewChatStart {
     pub text: Option<String>,
 }
 
+/// What notifications would say about messages that arrived together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessagesInFront {
+    pub conversation_id: String,
+    pub newest_id: String,
+    /// One line for each message, the oldest first.
+    pub words: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     Sidebar,
@@ -137,6 +146,8 @@ pub enum AppEvent {
         kept_target_draft: bool,
     },
     Messages(String),
+    /// New messages that have no notification, because their conversation is in front.
+    MessagesInFront(MessagesInFront),
     Images(Vec<String>),
     CustomEmoji,
     Jump,

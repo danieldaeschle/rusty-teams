@@ -16,6 +16,7 @@ pub enum BackgroundPick {
     #[default]
     None,
     Blur,
+    PortraitBlur,
     Default(String),
     Custom(PathBuf),
 }
@@ -25,6 +26,7 @@ impl BackgroundPick {
         match self {
             BackgroundPick::None => "none".to_owned(),
             BackgroundPick::Blur => "blur".to_owned(),
+            BackgroundPick::PortraitBlur => "portrait_blur".to_owned(),
             BackgroundPick::Default(id) => format!("{DEFAULT_PREFIX}{id}"),
             BackgroundPick::Custom(path) => format!("{FILE_PREFIX}{}", path.display()),
         }
@@ -33,6 +35,7 @@ impl BackgroundPick {
     pub fn from_meta(value: &str) -> Self {
         match value {
             "blur" | "1" => BackgroundPick::Blur,
+            "portrait_blur" => BackgroundPick::PortraitBlur,
             other => match (
                 other.strip_prefix(DEFAULT_PREFIX),
                 other.strip_prefix(FILE_PREFIX),
@@ -44,8 +47,12 @@ impl BackgroundPick {
         }
     }
 
+    pub fn is_picture(&self) -> bool {
+        matches!(self, BackgroundPick::Default(_) | BackgroundPick::Custom(_))
+    }
+
     pub fn is_blur(&self) -> bool {
-        *self == BackgroundPick::Blur
+        matches!(self, BackgroundPick::Blur | BackgroundPick::PortraitBlur)
     }
 }
 
@@ -135,6 +142,16 @@ impl BackgroundLibrary {
     pub fn cached_image(&self, id: &str) -> Option<PathBuf> {
         let image = self.find(id)?;
         Some(self.cache.image_path(image)).filter(|path| path.exists())
+    }
+
+    /// A picture that shows without a download.
+    pub fn ready_picture(&self) -> Option<BackgroundPick> {
+        let custom = self.customs.iter().find(|path| path.exists()).cloned();
+        custom.map(BackgroundPick::Custom).or_else(|| {
+            let ready = |image: &&DefaultBackground| self.cache.image_path(image).exists();
+            let image = self.images.iter().find(ready)?;
+            Some(BackgroundPick::Default(image.id.clone()))
+        })
     }
 
     pub fn find(&self, id: &str) -> Option<&DefaultBackground> {
@@ -228,6 +245,7 @@ impl BackgroundLibrary {
         match pick {
             BackgroundPick::None => Some(BackgroundChoice::None),
             BackgroundPick::Blur => Some(BackgroundChoice::Blur),
+            BackgroundPick::PortraitBlur => Some(BackgroundChoice::PortraitBlur),
             BackgroundPick::Custom(path) => Some(BackgroundChoice::Image(path.clone())),
             BackgroundPick::Default(id) => self.cached_image(id).map(BackgroundChoice::Image),
         }
@@ -314,6 +332,7 @@ mod tests {
         for pick in [
             BackgroundPick::None,
             BackgroundPick::Blur,
+            BackgroundPick::PortraitBlur,
             BackgroundPick::Default("office_01".into()),
             BackgroundPick::Custom(PathBuf::from("/home/me/pictures/wall.jpg")),
         ] {

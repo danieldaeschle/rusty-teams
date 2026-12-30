@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _};
 
 use crate::composite::{
-    BACKGROUND_SCALE, ESTIMATE_REGULARISER, MIN_FOREGROUND_ALPHA, PicturePlanes, WRAP_PASSES,
-    WRAP_RADIUS, WRAP_STRENGTH, reach,
+    BACKGROUND_SCALE, Backdrop, ESTIMATE_REGULARISER, MIN_FOREGROUND_ALPHA, PicturePlanes,
+    WRAP_PASSES, WRAP_RADIUS, WRAP_STRENGTH, reach,
 };
 use crate::gpu_compositor::{
     GpuComposeError, GpuCompositor, GpuCompositorFactory, GpuOpenInfo, GpuPollStatus,
@@ -136,6 +136,7 @@ struct PlanKey {
     small_height: usize,
     mode: u32,
     picture_id: Option<u64>,
+    reach: (usize, usize),
     pool_generation: u64,
 }
 
@@ -727,6 +728,7 @@ impl GpuEffects {
         small_height: usize,
         mode: u32,
         picture_id: Option<u64>,
+        (radius, passes): (usize, usize),
         settings: &RefineSettings,
     ) -> FramePlan {
         let fitted_size = if mode == 1 {
@@ -782,7 +784,6 @@ impl GpuEffects {
         ]);
         let cell_params = self.upload("cell params", &cell_bytes[..32], UNIFORM);
         let has_picture = picture_id.is_some();
-        let (radius, passes) = reach(has_picture);
         let estimate_bytes = write_uniform(&[
             Field::U(cells_width as u32),
             Field::U(cells_height as u32),
@@ -1027,6 +1028,7 @@ impl GpuEffects {
                 small_height,
                 mode,
                 picture_id,
+                reach: (radius, passes),
                 pool_generation: self.pool.generation,
             },
             fitted,
@@ -1044,13 +1046,13 @@ impl GpuEffects {
         }
     }
 
-    /// `matte::refine` and `composite::composite` of `mask` over `buffer`, with `picture` as the
-    /// backdrop or the blurred background without one.
-    pub fn compose(
+    /// `matte::refine` and `composite::composite` of `mask` over `buffer`, with `backdrop`
+    /// behind the person. `None` blurs the background.
+    pub fn compose<'a>(
         &mut self,
         buffer: &mut I420Buffer,
         mask: &Mask,
-        picture: Option<&PicturePlanes>,
+        backdrop: impl Into<Backdrop<'a>>,
     ) -> Result<(), GpuError> {
         self.check()?;
         let (width, height) = (buffer.width() as usize, buffer.height() as usize);
@@ -1060,7 +1062,8 @@ impl GpuEffects {
         }
         let (luma_pitch, chroma_pitch, _) = buffer.strides();
         let (luma_pitch, chroma_pitch) = (luma_pitch as usize, chroma_pitch as usize);
-        let picture = picture.filter(|picture| picture.fits(width, height));
+        let backdrop = backdrop.into().fitting(width, height);
+        let picture = backdrop.picture();
         let (cells_width, cells_height) = (
             width.div_ceil(BACKGROUND_SCALE),
             height.div_ceil(BACKGROUND_SCALE),
@@ -1118,6 +1121,7 @@ impl GpuEffects {
             small_height,
             mode,
             picture_id,
+            reach: reach(backdrop),
             pool_generation: self.pool.generation,
         };
         if self.plan.as_ref().is_none_or(|plan| plan.key != wanted_key) {
@@ -1135,6 +1139,7 @@ impl GpuEffects {
                 small_height,
                 mode,
                 picture_id,
+                reach(backdrop),
                 &settings,
             );
             self.plan = Some(plan);
@@ -1305,9 +1310,9 @@ impl GpuCompositor for GpuEffects {
         &mut self,
         buffer: &mut I420Buffer,
         mask: &Mask,
-        picture: Option<&PicturePlanes>,
+        backdrop: Backdrop,
     ) -> Result<(), GpuComposeError> {
-        GpuEffects::compose(self, buffer, mask, picture)
+        GpuEffects::compose(self, buffer, mask, backdrop)
     }
 
     fn poll_in_flight(&mut self) -> Result<GpuPollStatus, GpuComposeError> {
