@@ -17,6 +17,12 @@ const REACTIONS: &str = "AllowTeamsMeetingReactions";
 const AUTO_RECORD: &str = "AutoRecordAndTranscribeMode";
 const RECORD_ON: &str = "AutoRecordingAndTranscription";
 const RECORD_OFF: &str = "Off";
+const ADMIT_FROM_LOBBY: &str = "UsersCanAdmitFromLobby";
+const PHONE_BYPASS: &str = "AllowPstnUsersToBypassLobby";
+const ANNOUNCE_PHONE: &str = "EntryExitAnnouncementsEnabled";
+const RECORDING_ACCESS: &str = "WhoCanAccessTranscriptAndRecording";
+const QUESTIONS: &str = "YammerQNAEnabled";
+const ATTENDANCE_REPORT: &str = "AttendanceReportEnabled";
 const LIST: &str = "List";
 const BOOLEAN: &str = "Boolean";
 const BIT_MASK: &str = "BitMask";
@@ -45,6 +51,20 @@ pub const CHAT_CHOICES: [(&str, &str); 3] = [
     ("InMeeting", "In-meeting only"),
     ("Disabled", "Off"),
 ];
+pub const ADMIT_CHOICES: [(&str, &str); 2] = [
+    (
+        "OrganizersAndPresentersOnly",
+        "Organizers, co-organizers, and presenters",
+    ),
+    (
+        "OrganizerAndCoOrganizersOnly",
+        "Organizers and co-organizers",
+    ),
+];
+pub const RECORDING_ACCESS_CHOICES: [(&str, &str); 2] = [
+    ("Default", "Everyone"),
+    ("OrganizersAndCoOrganizers", "Organizers and co-organizers"),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetingOptions {
@@ -55,6 +75,13 @@ pub struct MeetingOptions {
     pub meeting_chat: String,
     pub reactions: bool,
     pub record_automatically: bool,
+    /// The options from here on are `None` when Teams does not offer them for this meeting.
+    pub admit_from_lobby: Option<String>,
+    pub phone_bypasses_lobby: Option<bool>,
+    pub announce_phone: Option<bool>,
+    pub recording_access: Option<String>,
+    pub questions: Option<bool>,
+    pub attendance_report: Option<bool>,
     record_mode: String,
 }
 
@@ -134,6 +161,14 @@ impl MeetingOptions {
                     .or_else(|| value.as_str().map(|text| text.eq_ignore_ascii_case("true")))
             })
         };
+        let offered = |name: &&str| {
+            options.iter().any(|option| {
+                option["name"].as_str() == Some(*name)
+                    && option["isDisabled"].as_bool() != Some(true)
+            })
+        };
+        let offered_text = |name| Some(name).filter(offered).and_then(text);
+        let offered_flag = |name| Some(name).filter(offered).and_then(flag);
         let restrictions = text(RESTRICTIONS).unwrap_or_default();
         let record_mode = text(AUTO_RECORD).unwrap_or_else(|| RECORD_OFF.to_owned());
         Some(MeetingOptions {
@@ -144,6 +179,12 @@ impl MeetingOptions {
             meeting_chat: text(MEETING_CHAT)?,
             reactions: flag(REACTIONS).unwrap_or(true),
             record_automatically: record_mode == RECORD_ON,
+            admit_from_lobby: offered_text(ADMIT_FROM_LOBBY),
+            phone_bypasses_lobby: offered_flag(PHONE_BYPASS),
+            announce_phone: offered_flag(ANNOUNCE_PHONE),
+            recording_access: offered_text(RECORDING_ACCESS),
+            questions: offered_flag(QUESTIONS),
+            attendance_report: offered_flag(ATTENDANCE_REPORT),
             record_mode,
         })
     }
@@ -162,6 +203,22 @@ impl MeetingOptions {
         list(AUTO_ADMITTED, &self.bypass_lobby, &edited.bypass_lobby);
         list(PRESENTER, &self.presenters, &edited.presenters);
         list(MEETING_CHAT, &self.meeting_chat, &edited.meeting_chat);
+        for (name, before, after) in [
+            (
+                ADMIT_FROM_LOBBY,
+                &self.admit_from_lobby,
+                &edited.admit_from_lobby,
+            ),
+            (
+                RECORDING_ACCESS,
+                &self.recording_access,
+                &edited.recording_access,
+            ),
+        ] {
+            if let (Some(before), Some(after)) = (before, after) {
+                list(name, before, after);
+            }
+        }
         if self.record_automatically != edited.record_automatically {
             let mode = if edited.record_automatically {
                 RECORD_ON
@@ -174,12 +231,30 @@ impl MeetingOptions {
                 value: json!(mode),
             });
         }
-        if self.reactions != edited.reactions {
-            writes.push(OptionWrite {
-                name: REACTIONS,
-                kind: BOOLEAN,
-                value: json!(edited.reactions),
-            });
+        for (name, before, after) in [
+            (REACTIONS, Some(self.reactions), Some(edited.reactions)),
+            (
+                PHONE_BYPASS,
+                self.phone_bypasses_lobby,
+                edited.phone_bypasses_lobby,
+            ),
+            (ANNOUNCE_PHONE, self.announce_phone, edited.announce_phone),
+            (QUESTIONS, self.questions, edited.questions),
+            (
+                ATTENDANCE_REPORT,
+                self.attendance_report,
+                edited.attendance_report,
+            ),
+        ] {
+            if let (Some(before), Some(after)) = (before, after)
+                && before != after
+            {
+                writes.push(OptionWrite {
+                    name,
+                    kind: BOOLEAN,
+                    value: json!(after),
+                });
+            }
         }
         if (self.attendee_mic, self.attendee_camera)
             != (edited.attendee_mic, edited.attendee_camera)
@@ -420,6 +495,50 @@ mod tests {
         );
         assert_eq!(writes[2].value, json!("AutoRecordingAndTranscription"));
         assert_eq!(writes[4].value, json!("DisableVideo"));
+    }
+
+    #[test]
+    fn an_option_teams_does_not_offer_is_neither_shown_nor_written() {
+        let mut body = response();
+        let without = MeetingOptions::from_response(&body).unwrap();
+        assert_eq!(without.admit_from_lobby, None);
+        assert_eq!(without.questions, None);
+
+        let mut locked = option("AttendanceReportEnabled", "Boolean", json!(true));
+        locked["isDisabled"] = json!(true);
+        body["options"].as_array_mut().unwrap().extend([
+            option(
+                "UsersCanAdmitFromLobby",
+                "List",
+                json!("OrganizersAndPresentersOnly"),
+            ),
+            option("YammerQNAEnabled", "Boolean", json!(false)),
+            locked,
+        ]);
+        let options = MeetingOptions::from_response(&body).unwrap();
+        assert_eq!(options.questions, Some(false));
+        assert_eq!(options.attendance_report, None);
+        let edited = MeetingOptions {
+            admit_from_lobby: Some("OrganizerAndCoOrganizersOnly".into()),
+            questions: Some(true),
+            ..options.clone()
+        };
+        let written: Vec<_> = options
+            .changes(&edited)
+            .into_iter()
+            .map(|write| (write.name, write.kind, write.value))
+            .collect();
+        assert_eq!(
+            written,
+            [
+                (
+                    "UsersCanAdmitFromLobby",
+                    "List",
+                    json!("OrganizerAndCoOrganizersOnly")
+                ),
+                ("YammerQNAEnabled", "Boolean", json!(true)),
+            ]
+        );
     }
 
     #[test]

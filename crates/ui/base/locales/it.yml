@@ -1315,6 +1315,9 @@ calls:
   options:
     attendee_camera: Consenti la fotocamera ai partecipanti
     attendee_mic: Consenti il microfono ai partecipanti
+    attendance_report: "Consenti report sui partecipanti"
+    announce_phone: "Annuncia quando le persone che si connettono o abbandonano"
+    admit_from_lobby: "Chi può ammettere dalla sala di attesa"
     bypass_lobby: "Chi può evitare la sala d'attesa"
     chat: Chat della riunione
     choice:
@@ -1324,14 +1327,20 @@ calls:
       "off": Disattivato
       "on": Attivato
       only_me: Solo io
+      organizers_and_co_organizers: "Organizzatori e co-organizzatori"
+      organizers_co_organizers_and_presenters: "Organizzatori, co-organizzatori e relatori"
       people_i_invite: Persone che invito
       people_in_my_org: "Persone nella mia organizzazione"
       people_in_my_org_and_trusted_orgs: Persone della mia organizzazione e di organizzazioni attendibili
       people_in_my_org_no_guests: "Persone della mia organizzazione, esclusi gli ospiti"
+      specific_people: "Persone specifiche"
     loading: Caricamento delle opzioni della riunione...
     presenters: Chi può presentare
+    phone_bypasses_lobby: "Le persone che si connettono tramite telefono possono ignorare la sala di attesa"
     reactions: Consenti reazioni
+    questions: "Consenti Domande e risposte"
     record: Registra automaticamente
+    recording_access: "Chi ha accesso alla registrazione o alla trascrizione"
     saving: Salvataggio in corso...
     title: "Opzioni riunione"
   timer:

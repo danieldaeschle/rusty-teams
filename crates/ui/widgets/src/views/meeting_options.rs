@@ -37,7 +37,11 @@ fn choice_label(choices: &[(&str, &str)], value: &str) -> String {
     choices
         .iter()
         .find(|(wire, _)| *wire == value)
-        .map_or_else(|| value.to_owned(), |(_, label)| choice_text(label))
+        .map(|(_, label)| choice_text(label))
+        .unwrap_or_else(|| match value {
+            "SpecifiedPeople" => choice_text("Specific people"),
+            _ => value.to_owned(),
+        })
 }
 
 fn choice_dropdown(
@@ -57,7 +61,8 @@ fn choice_dropdown(
         .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
             let mut popup = popup.min_w(px(DROPDOWN_WIDTH));
             if !choices.iter().any(|(wire, _)| *wire == current) {
-                popup = popup.item(PopupMenuItem::new(current.clone()).checked(true));
+                popup =
+                    popup.item(PopupMenuItem::new(choice_label(choices, &current)).checked(true));
             }
             for (wire, label) in choices {
                 let edit_options = edit_options.clone();
@@ -106,7 +111,9 @@ pub fn option_row(label: String, control: AnyElement) -> Div {
 }
 
 fn options_fields(edit_options: &EditOptions, options: &MeetingOptions) -> Div {
-    use calling::meeting_options::{BYPASS_CHOICES, CHAT_CHOICES, PRESENTER_CHOICES};
+    use calling::meeting_options::{
+        ADMIT_CHOICES, BYPASS_CHOICES, CHAT_CHOICES, PRESENTER_CHOICES, RECORDING_ACCESS_CHOICES,
+    };
     v_flex()
         .w_full()
         .gap(px(6.))
@@ -120,6 +127,34 @@ fn options_fields(edit_options: &EditOptions, options: &MeetingOptions) -> Div {
                 |options, value| options.bypass_lobby = value.to_owned(),
             ),
         ))
+        .children(options.phone_bypasses_lobby.map(|on| {
+            option_row(
+                tr("calls.options.phone_bypasses_lobby"),
+                switch_field("options-phone-bypass", edit_options, on, |options, on| {
+                    options.phone_bypasses_lobby = Some(on)
+                }),
+            )
+        }))
+        .children(options.admit_from_lobby.as_ref().map(|current| {
+            option_row(
+                tr("calls.options.admit_from_lobby"),
+                choice_dropdown(
+                    "options-admit",
+                    edit_options,
+                    &ADMIT_CHOICES,
+                    current,
+                    |options, value| options.admit_from_lobby = Some(value.to_owned()),
+                ),
+            )
+        }))
+        .children(options.announce_phone.map(|on| {
+            option_row(
+                tr("calls.options.announce_phone"),
+                switch_field("options-announce-phone", edit_options, on, |options, on| {
+                    options.announce_phone = Some(on)
+                }),
+            )
+        }))
         .child(option_row(
             tr("calls.options.presenters"),
             choice_dropdown(
@@ -176,6 +211,37 @@ fn options_fields(edit_options: &EditOptions, options: &MeetingOptions) -> Div {
                 |options, on| options.record_automatically = on,
             ),
         ))
+        .children(options.recording_access.as_ref().map(|current| {
+            option_row(
+                tr("calls.options.recording_access"),
+                choice_dropdown(
+                    "options-recording-access",
+                    edit_options,
+                    &RECORDING_ACCESS_CHOICES,
+                    current,
+                    |options, value| options.recording_access = Some(value.to_owned()),
+                ),
+            )
+        }))
+        .children(options.questions.map(|on| {
+            option_row(
+                tr("calls.options.questions"),
+                switch_field("options-questions", edit_options, on, |options, on| {
+                    options.questions = Some(on)
+                }),
+            )
+        }))
+        .children(options.attendance_report.map(|on| {
+            option_row(
+                tr("calls.options.attendance_report"),
+                switch_field(
+                    "options-attendance-report",
+                    edit_options,
+                    on,
+                    |options, on| options.attendance_report = Some(on),
+                ),
+            )
+        }))
 }
 
 pub fn meeting_options_body(edit_options: &EditOptions, dialog: &OptionsDialog) -> Div {

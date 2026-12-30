@@ -1315,6 +1315,9 @@ calls:
   options:
     attendee_camera: "Katılımcıların kameraya erişimine izin ver"
     attendee_mic: "Katılımcıların mikrofona erişimine izin ver"
+    attendance_report: "Katılım raporuna izin ver"
+    announce_phone: "Arayan kişiler katıldığında veya ayrıldığında duyur"
+    admit_from_lobby: "Lobiden kullanıcı kabul edebilen kişiler"
     bypass_lobby: Lobiyi kimler atlayabilir
     chat: Toplantı sohbeti
     choice:
@@ -1324,14 +1327,20 @@ calls:
       off: Kapalı
       on: Açık
       only_me: Yalnızca ben
+      organizers_and_co_organizers: "Düzenleyiciler ve ortak düzenleyiciler"
+      organizers_co_organizers_and_presenters: "Düzenleyiciler, ortak düzenleyiciler ve sunucular"
       people_i_invite: Davet ettiğim kişiler
       people_in_my_org: Kuruluşumdaki kişiler
       people_in_my_org_and_trusted_orgs: Kuruluşumdaki ve güvenilen kuruluşlardaki kişiler
       people_in_my_org_no_guests: Kuruluşumdaki kişiler, konuklar hariç
+      specific_people: "Belirli kişiler"
     loading: Toplantı seçenekleri yükleniyor...
     presenters: "Sunucu olabilecek kişiler"
+    phone_bypasses_lobby: "Telefonla arayan kişiler lobide beklemez"
     reactions: Tepkilere izin ver
+    questions: "Soru-Cevap için izin ver"
     record: Otomatik kaydet
+    recording_access: "Kayda veya döküme erişimi olan kişiler"
     saving: Kaydediliyor...
     title: Toplantı seçenekleri
   timer:

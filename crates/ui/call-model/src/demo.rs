@@ -1031,6 +1031,12 @@ pub fn demo_options() -> MeetingOptions {
         option("AllowMeetingChat", serde_json::json!("Enabled")),
         option("AllowTeamsMeetingReactions", serde_json::json!(true)),
         option("AutoRecordAndTranscribeMode", serde_json::json!("Off")),
+        option("UsersCanAdmitFromLobby", serde_json::json!("OrganizersAndPresentersOnly")),
+        option("AllowPstnUsersToBypassLobby", serde_json::json!(false)),
+        option("EntryExitAnnouncementsEnabled", serde_json::json!(false)),
+        option("WhoCanAccessTranscriptAndRecording", serde_json::json!("Default")),
+        option("YammerQNAEnabled", serde_json::json!(false)),
+        option("AttendanceReportEnabled", serde_json::json!(true)),
     ]}))
     .expect("the demo options are complete")
 }

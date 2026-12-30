@@ -765,6 +765,7 @@ pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEl
                     .id("options-card")
                     .w(px(DIALOG_WIDTH))
                     .max_w(relative(1.))
+                    .max_h(relative(0.95))
                     .p(px(16.))
                     .gap(px(12.))
                     .rounded(px(12.))
@@ -777,7 +778,14 @@ pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEl
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(tr("calls.options.title")),
                     )
-                    .child(meeting_options_body(&edit_options, dialog))
+                    .child(
+                        div()
+                            .id("options-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(meeting_options_body(&edit_options, dialog)),
+                    )
                     .child(
                         h_flex()
                             .w_full()
