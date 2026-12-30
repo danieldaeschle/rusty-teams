@@ -2265,6 +2265,8 @@ conversation:
     schedule_meeting: "Zaplanuj spotkanie"
   pin:
     fallback: Przypięta wiadomość
+    previous: "Poprzednia przypięta wiadomość"
+    next: "Następna przypięta wiadomość"
     unpin_for_everyone: Odepnij dla wszystkich
     position: "%{position} z %{total}"
   deleted_tombstone: Ta wiadomość została usunięta.

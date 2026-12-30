@@ -2265,6 +2265,8 @@ conversation:
     schedule_meeting: "Planifier une réunion"
   pin:
     fallback: Message épinglé
+    previous: "Message épinglé précédent"
+    next: "Message épinglé suivant"
     unpin_for_everyone: Désépingler pour tout le monde
     position: "%{position} sur %{total}"
   deleted_tombstone: Ce message a été supprimé.

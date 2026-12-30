@@ -2265,6 +2265,8 @@ conversation:
     schedule_meeting: "모임 예약"
   pin:
     fallback: "고정된 메시지"
+    previous: "이전 고정 메시지"
+    next: "다음 고정 메시지"
     unpin_for_everyone: "모든 사용자에 대해 고정 해제"
     position: "%{position}/%{total}"
   deleted_tombstone: "이 메시지가 삭제되었습니다."

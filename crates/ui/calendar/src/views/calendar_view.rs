@@ -2715,6 +2715,7 @@ fn category_item(name: &str, color: Option<Hsla>) -> PopupMenuItem {
             )
             .child(label.clone())
     })
+    .aria_label(name.to_owned())
 }
 
 fn filter_item(

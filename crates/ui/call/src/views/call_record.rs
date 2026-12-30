@@ -90,6 +90,7 @@ fn blocked_items(
 ) -> PopupMenu {
     let label: SharedString = label.into();
     let reason = block.reason(feature);
+    let spoken_label = label.clone();
     let title = PopupMenuItem::element(move |_, _| {
         h_flex()
             .w(px(BLOCKED_WIDTH))
@@ -100,6 +101,7 @@ fn blocked_items(
                 row.child(icon(IconName::Lock, LOCK_SIZE, theme::text_muted()))
             })
     })
+    .aria_label(spoken_label)
     .disabled(true);
     let detail = PopupMenuItem::element(move |_, _| {
         div()
@@ -109,6 +111,7 @@ fn blocked_items(
             .text_color(theme::text_faint())
             .child(reason)
     })
+    .aria_label(reason)
     .disabled(true);
     popup = match icon_name {
         Some(icon_name) => popup

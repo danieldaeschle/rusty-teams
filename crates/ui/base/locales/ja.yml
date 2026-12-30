@@ -1983,6 +1983,8 @@ conversation:
     schedule_meeting: "会議をスケジュール"
   pin:
     fallback: ピン留めしたメッセージ
+    previous: "前のピン留めしたメッセージ"
+    next: "次のピン留めしたメッセージ"
     unpin_for_everyone: "すべてのユーザーのピン留めを外す"
     position: "%{position}/%{total}"
   deleted_tombstone: このメッセージは削除されました。

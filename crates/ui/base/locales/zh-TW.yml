@@ -2265,6 +2265,8 @@ conversation:
     schedule_meeting: "排程會議"
   pin:
     fallback: 已釘選訊息
+    previous: "上一則已釘選訊息"
+    next: "下一則已釘選訊息"
     unpin_for_everyone: 為所有人取消釘選
     position: "%{position} / %{total}"
   deleted_tombstone: "已刪除此訊息。"

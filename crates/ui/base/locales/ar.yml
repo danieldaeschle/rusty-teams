@@ -2265,6 +2265,8 @@ conversation:
     schedule_meeting: "جدولة اجتماع"
   pin:
     fallback: رسالة مثبّتة
+    previous: "الرسالة المثبتة السابقة"
+    next: "الرسالة المثبتة التالية"
     unpin_for_everyone: "إلغاء التثبيت للجميع"
     position: "%{position} من %{total}"
   deleted_tombstone: تم حذف هذه الرسالة.

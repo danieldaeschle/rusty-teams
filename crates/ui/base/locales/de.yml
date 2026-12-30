@@ -2265,6 +2265,8 @@ conversation:
     schedule_meeting: "Besprechung planen"
   pin:
     fallback: Angeheftete Nachricht
+    previous: "Vorherige angeheftete Nachricht"
+    next: "Nächste angeheftete Nachricht"
     unpin_for_everyone: "Für alle loslösen"
     position: "%{position} von %{total}"
   deleted_tombstone: Diese Nachricht wurde gelöscht.

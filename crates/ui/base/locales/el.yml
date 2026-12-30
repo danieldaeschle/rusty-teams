@@ -2265,6 +2265,8 @@ conversation:
     schedule_meeting: "Προγραμματισμός σύσκεψης"
   pin:
     fallback: Καρφιτσωμένο μήνυμα
+    previous: "Προηγούμενο καρφιτσωμένο μήνυμα"
+    next: "Επόμενο καρφιτσωμένο μήνυμα"
     unpin_for_everyone: Ξεκαρφίτσωμα για όλους
     position: "%{position} από %{total}"
   deleted_tombstone: "Αυτό το μήνυμα διαγράφηκε."

@@ -2265,6 +2265,8 @@ conversation:
     schedule_meeting: "Schedule meeting"
   pin:
     fallback: Pinned message
+    previous: "Previous pinned message"
+    next: "Next pinned message"
     unpin_for_everyone: Unpin for everyone
     position: "%{position} of %{total}"
   deleted_tombstone: This message has been deleted.

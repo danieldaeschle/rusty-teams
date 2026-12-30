@@ -518,14 +518,9 @@ impl EventPeek {
             .into_any_element()
     }
 
-    fn change_item(
-        peek: &Entity<Self>,
-        item: PopupMenuItem,
-        chosen: bool,
-        change: EventChange,
-    ) -> PopupMenuItem {
+    fn change_item(peek: &Entity<Self>, item: PopupMenuItem, change: EventChange) -> PopupMenuItem {
         let peek = peek.clone();
-        item.checked(chosen).on_click(move |_, _, cx| {
+        item.on_click(move |_, _, cx| {
             peek.update(cx, |peek, cx| peek.change(change.clone(), cx));
         })
     }
@@ -542,8 +537,7 @@ impl EventPeek {
                 ShowAs::ALL.into_iter().fold(menu, |menu, show_as| {
                     menu.item(Self::change_item(
                         &peek,
-                        PopupMenuItem::new(show_as_label(show_as)),
-                        show_as == current,
+                        PopupMenuItem::new(show_as_label(show_as)).checked(show_as == current),
                         EventChange::ShowAs(show_as),
                     ))
                 })
@@ -570,8 +564,7 @@ impl EventPeek {
                     };
                     menu.item(Self::change_item(
                         &peek,
-                        PopupMenuItem::new(label),
-                        Some(*reminder) == current,
+                        PopupMenuItem::new(label).checked(Some(*reminder) == current),
                         EventChange::Reminder(*reminder),
                     ))
                 })
@@ -609,11 +602,12 @@ impl EventPeek {
                                         .bg(color.unwrap_or_else(theme::text_muted)),
                                 )
                                 .child(label.clone())
-                        });
+                        })
+                        .aria_label(name.clone())
+                        .checked(current.contains(name));
                         menu.item(Self::change_item(
                             &peek,
                             item,
-                            current.contains(name),
                             EventChange::Categories(toggled_category(&current, name)),
                         ))
                     });
@@ -623,7 +617,6 @@ impl EventPeek {
                     menu.separator().item(Self::change_item(
                         &peek,
                         PopupMenuItem::new(tr("calendar.actions.clear_categories")),
-                        false,
                         EventChange::Categories(Vec::new()),
                     ))
                 })

@@ -2265,6 +2265,8 @@ conversation:
     schedule_meeting: "Naplánovať schôdzu"
   pin:
     fallback: Pripnutá správa
+    previous: "Predchádzajúca pripnutá správa"
+    next: "Ďalšia pripnutá správa"
     unpin_for_everyone: "Zrušiť pripnutie pre všetkých"
     position: "%{position} z %{total}"
   deleted_tombstone: Táto správa bola odstránená.

@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use app_base::ui_locale::tr;
+use gpui_kit::base::actions::Cancel;
 use gpui_kit::*;
 
 /// Only the Windows accessibility adapter passes on whether an element is expanded.
@@ -17,6 +18,18 @@ pub trait SpokenControl: StatefulInteractiveElement + Sized {
         self.on_click(move |event, window, cx| act(event, window, cx))
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
                 pressed(&ClickEvent::default(), window, cx)
+            })
+    }
+
+    /// Like `on_press`, for a control inside a row of a menu. A click goes on to the row, which
+    /// closes the menu; a press ends here, so it closes the menu itself.
+    fn on_press_in_menu(self, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        let act = Rc::new(act);
+        let pressed = act.clone();
+        self.on_click(move |_, window, cx| act(window, cx))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                pressed(window, cx);
+                window.dispatch_action(Box::new(Cancel), cx);
             })
     }
 

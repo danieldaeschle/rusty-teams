@@ -948,6 +948,7 @@ impl Render for MeetingForm {
                         let row_name = name.clone();
                         menu.item(
                             PopupMenuItem::element(move |_, _| category_row(&row_name, preset))
+                                .aria_label(name.clone())
                                 .checked(picked.contains(&name))
                                 .on_click(move |_, _, cx| {
                                     form.update(cx, |form, cx| form.toggle_category(&name, cx))
