@@ -386,7 +386,7 @@ settings:
     hide_in_calls_detail: Počas aktívneho hovoru nezobrazovať vyskakovacie upozornenia na správy
     position: "Umiestnenie na obrazovke"
     position_detail: Roh hlavnej obrazovky
-    stay: "Skryť oznámenia po tomto čase"
+    stay: "Zrušiť oznámenia po uplynutí tohto času"
     stay_detail: "Automaticky: 6 sekúnd, zmienky 10"
     stay_automatic: "Automaticky"
     stay_seconds: "%{count} sekúnd"

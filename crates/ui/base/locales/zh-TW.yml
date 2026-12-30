@@ -386,7 +386,7 @@ settings:
     hide_in_calls_detail: 通話進行中不顯示訊息快顯通知
     position: "在畫面上的位置"
     position_detail: 主螢幕的角落
-    stay: "在此時間後關閉通知"
+    stay: "超過此時間後關閉通知"
     stay_detail: "自動：6 秒，提及為 10 秒"
     stay_automatic: "自動"
     stay_seconds: "%{count} 秒"

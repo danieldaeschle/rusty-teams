@@ -386,7 +386,7 @@ settings:
     hide_in_calls_detail: لا رسائل منبثقة أثناء نشاط مكالمة
     position: الموضع على الشاشة
     position_detail: زاوية الشاشة الرئيسية
-    stay: "إخفاء الإشعارات بعد هذه المدة"
+    stay: "تجاهل الإعلامات بعد هذا المقدار من الوقت"
     stay_detail: "تلقائي: 6 ثوانٍ، والإشارات 10"
     stay_automatic: "تلقائي"
     stay_seconds: "عدد الثواني: %{count}"

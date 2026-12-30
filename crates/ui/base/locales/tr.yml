@@ -386,7 +386,7 @@ settings:
     hide_in_calls_detail: Arama sürerken ileti bildirimi gösterilmez
     position: "Ekranda konum"
     position_detail: Ana ekranın köşesi
-    stay: "Bildirimleri bu süreden sonra kapat"
+    stay: "Bu süre sonunda bildirimleri kapat"
     stay_detail: "Otomatik: 6 saniye, bahsetmeler 10"
     stay_automatic: "Otomatik"
     stay_seconds: "%{count} saniye"

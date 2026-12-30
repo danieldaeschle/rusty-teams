@@ -324,7 +324,7 @@ settings:
     hide_in_calls_detail: 通話中はメッセージのトーストを表示しません
     position: 画面上の位置
     position_detail: メイン画面の隅
-    stay: "通知を閉じるまでの時間"
+    stay: "この時間が経過したら通知を破棄する"
     stay_detail: "自動: 6 秒、メンションは 10 秒"
     stay_automatic: "自動"
     stay_seconds: "%{count} 秒"

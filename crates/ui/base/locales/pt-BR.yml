@@ -386,7 +386,7 @@ settings:
     hide_in_calls_detail: Sem notificações de mensagens enquanto uma chamada estiver ativa
     position: Posição na tela
     position_detail: Canto da tela principal
-    stay: "Ocultar notificações após este tempo"
+    stay: "Ignorar as notificações após esse período de tempo"
     stay_detail: "Automático: 6 segundos, 10 para menções"
     stay_automatic: "Automático"
     stay_seconds: "%{count} segundos"

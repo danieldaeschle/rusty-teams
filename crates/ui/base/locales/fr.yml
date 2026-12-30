@@ -388,7 +388,7 @@ settings:
     hide_in_calls_detail: "Pas de notifications de message pendant qu'un appel est actif"
     position: "Position sur l’écran"
     position_detail: "Coin de l'écran principal"
-    stay: "Masquer les notifications après ce délai"
+    stay: "Ignorer les notifications après ce délai"
     stay_detail: "Automatique : 6 secondes, 10 pour les mentions"
     stay_automatic: "Automatique"
     stay_seconds: "%{count} secondes"

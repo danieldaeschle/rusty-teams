@@ -388,7 +388,7 @@ settings:
     hide_in_calls_detail: Keine Nachrichten-Toasts während ein Anruf aktiv ist
     position: Position auf dem Bildschirm
     position_detail: Ecke des Hauptbildschirms
-    stay: "Benachrichtigungen nach dieser Zeit ausblenden"
+    stay: "Benachrichtigungen nach dieser Zeitdauer schließen"
     stay_detail: "Automatisch: 6 Sekunden, Erwähnungen 10"
     stay_automatic: "Automatisch"
     stay_seconds: "%{count} Sekunden"

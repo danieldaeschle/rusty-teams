@@ -386,7 +386,7 @@ settings:
     hide_in_calls_detail: Bez powiadomień o wiadomościach w trakcie połączenia
     position: Położenie na ekranie
     position_detail: Róg ekranu głównego
-    stay: "Ukrywaj powiadomienia po tym czasie"
+    stay: "Odrzuć powiadomienia po upływie tego czasu"
     stay_detail: "Automatycznie: 6 sekund, wzmianki 10"
     stay_automatic: "Automatycznie"
     stay_seconds: "%{count} sekund"
