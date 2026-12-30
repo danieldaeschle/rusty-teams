@@ -1063,6 +1063,7 @@ calls:
     position_top: "上"
     color_black: "黒"
     color_white: "白"
+    color_aqua: "アクア"
     layout_gallery: "ギャラリー"
     layout_speaker: "スピーカー"
     layout_content: "コンテンツにフォーカスを移動"

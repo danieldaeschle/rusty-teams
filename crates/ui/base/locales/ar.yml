@@ -1219,6 +1219,7 @@ calls:
     position_top: "أعلى"
     color_black: "أسود"
     color_white: "أبيض"
+    color_aqua: "أزرق مائي"
     layout_gallery: "معرض"
     layout_speaker: "متحدث"
     layout_content: "التركيز على المحتوى"

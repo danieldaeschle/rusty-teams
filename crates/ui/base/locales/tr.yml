@@ -1219,6 +1219,7 @@ calls:
     position_top: Üst
     color_black: "Siyah"
     color_white: "Beyaz"
+    color_aqua: "Açık deniz mavisi"
     layout_gallery: Galeri
     layout_speaker: Konuşmacı
     layout_content: İçeriğe odaklan

@@ -1219,6 +1219,7 @@ calls:
     position_top: In alto
     color_black: "Nero"
     color_white: "Bianco"
+    color_aqua: "Verde acqua"
     layout_gallery: Raccolta
     layout_speaker: Relatore
     layout_content: "Focus sul contenuto"

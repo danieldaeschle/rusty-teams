@@ -1219,6 +1219,7 @@ calls:
     position_top: "顶部"
     color_black: "黑色"
     color_white: "白色"
+    color_aqua: "水绿色"
     layout_gallery: "画廊模式"
     layout_speaker: "演讲者"
     layout_content: "关注内容"

@@ -1219,6 +1219,7 @@ calls:
     position_top: "Oben"
     color_black: "Schwarz"
     color_white: "Weiss"
+    color_aqua: "Aqua"
     layout_gallery: "Galerie"
     layout_speaker: "Sprecher"
     layout_content: "Fokus auf Inhalte"

@@ -1219,6 +1219,7 @@ calls:
     position_top: "上方"
     color_black: "黑色"
     color_white: "白色"
+    color_aqua: "青色"
     layout_gallery: "圖庫"
     layout_speaker: "演講者"
     layout_content: "內容重點"

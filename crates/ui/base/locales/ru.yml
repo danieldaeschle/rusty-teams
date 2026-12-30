@@ -1219,6 +1219,7 @@ calls:
     position_top: "Вверху"
     color_black: "Черный"
     color_white: "Белый"
+    color_aqua: "Голубой"
     layout_gallery: "Галерея"
     layout_speaker: "Выступающий"
     layout_content: "Фокус на содержимом"

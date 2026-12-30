@@ -5,7 +5,7 @@ use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, px, size};
 use crate::layout_guard::frames::{collect, mount};
 
 #[gpui_kit::test]
-fn a_light_background_turns_the_white_captions_black(cx: &mut TestAppContext) {
+fn the_captions_take_the_picked_colours_and_leave_the_other_one(cx: &mut TestAppContext) {
     let (handle, app) = mount(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1000.), px(800.)));
@@ -21,14 +21,14 @@ fn a_light_background_turns_the_white_captions_black(cx: &mut TestAppContext) {
 
     assert_eq!(
         pick("captions-background-white"),
-        (CaptionColor::Black, CaptionColor::White)
+        (CaptionColor::White, CaptionColor::White)
     );
     assert_eq!(
-        pick("captions-text-yellow"),
-        (CaptionColor::Yellow, CaptionColor::Black)
+        pick("captions-text-red"),
+        (CaptionColor::Red, CaptionColor::White)
     );
     assert_eq!(
         pick("captions-background-blue"),
-        (CaptionColor::Yellow, CaptionColor::Blue)
+        (CaptionColor::Red, CaptionColor::Blue)
     );
 }

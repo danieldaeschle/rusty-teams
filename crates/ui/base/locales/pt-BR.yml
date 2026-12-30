@@ -1219,6 +1219,7 @@ calls:
     position_top: "Parte superior"
     color_black: "Preto"
     color_white: "Branco"
+    color_aqua: "Azul-piscina"
     layout_gallery: "Galeria"
     layout_speaker: "Orador"
     layout_content: "Foco no conteúdo"

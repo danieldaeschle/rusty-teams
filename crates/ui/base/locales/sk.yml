@@ -1219,6 +1219,7 @@ calls:
     position_top: "Hore"
     color_black: "Čierna"
     color_white: "Biela"
+    color_aqua: "Akvamarínová"
     layout_gallery: "Galéria"
     layout_speaker: "Rečník"
     layout_content: "Zamerať sa na obsah"

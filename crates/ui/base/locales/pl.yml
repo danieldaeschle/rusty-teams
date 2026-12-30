@@ -1219,6 +1219,7 @@ calls:
     position_top: "Na górze"
     color_black: "Czarny"
     color_white: "Biały"
+    color_aqua: "Akwamaryna"
     layout_gallery: "Galeria"
     layout_speaker: "Prelegent"
     layout_content: "Skoncentruj się na zawartości"
