@@ -672,6 +672,8 @@ tray:
   up_next: "Następne"
   now: "Teraz"
   back_to_meeting: Wróć do spotkania
+  return: "Powrót"
+  return_to_call: "Wróć do rozmowy z użytkownikiem %{actor}"
   open: Otwórz
   quit: Zakończ
   do_not_disturb: Nie przeszkadzać
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Zauważyliśmy zakończenie wypowiedzi."
     keep_hand: "Trzymaj ją uniesioną"
     five_minutes_left: "Pozostało 5 minut spotkania."
+    spotlighted: "Jesteś uczestnikiem wyróżnionym. Twoje wideo jest wyróżnione dla wszystkich osób na spotkaniu."
+    no_longer_spotlighted: "Nie jesteś już uczestnikiem wyróżnionym"
     hand_position: "Ręka %{position}"
     reconnecting: Ponowne łączenie...
     microphone: Mikrofon
@@ -2298,6 +2302,7 @@ conversation:
     new_chat: "Upuść, aby dołączyć do nowego czatu"
     new_chat_detail: "%{files}. Obrazy trafiają do wiadomości. Pliki można dodać, gdy czat już istnieje."
   notice:
+    message_too_large: "Wiadomość jest za duża, aby ją wysłać."
     add_person: "Najpierw dodaj co najmniej jedną osobę"
     create_failed: "Nie udało się utworzyć czatu."
     delete_failed: "Nie udało się usunąć: %{error}"

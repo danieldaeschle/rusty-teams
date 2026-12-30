@@ -672,6 +672,8 @@ tray:
   up_next: "Als Nächstes"
   now: "Jetzt"
   back_to_meeting: Zurück zur Besprechung
+  return: "Zurück"
+  return_to_call: "Zurück zum Anruf mit %{actor}"
   open: Öffnen
   quit: Beenden
   do_not_disturb: Nicht stören
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Wir haben bemerkt, dass Sie gesprochen haben."
     keep_hand: "Hochhalten"
     five_minutes_left: "Noch 5 Minuten in Ihrer Besprechung."
+    spotlighted: "Sie sind im Spotlight. Ihr Video ist für alle Teilnehmer der Besprechung hervorgehoben."
+    no_longer_spotlighted: "Sie sind nicht mehr im Spotlight"
     hand_position: "Hand %{position}"
     reconnecting: Verbindung wird wiederhergestellt...
     microphone: Mikrofon
@@ -2298,6 +2302,7 @@ conversation:
     new_chat: "Ablegen, um Dateien an den neuen Chat anzuhängen"
     new_chat_detail: "%{files}. Bilder werden in die Nachricht eingefügt. Dateien können hinzugefügt werden, sobald der Chat besteht."
   notice:
+    message_too_large: "Die Nachricht ist zu gross zum Senden."
     add_person: "Fügen Sie zuerst mindestens eine Person hinzu"
     create_failed: "Chat konnte nicht erstellt werden."
     delete_failed: "Löschen fehlgeschlagen: %{error}"

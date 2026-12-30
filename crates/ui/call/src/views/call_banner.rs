@@ -15,6 +15,8 @@ use crate::i18n::{tr, tr_with};
 use crate::theme;
 
 pub const SPEAKER_BANNER_TAG: &str = "call-speaker-banner";
+pub const SPOTLIGHT_STARTED_TAG: &str = "call-spotlight-started";
+pub const SPOTLIGHT_ENDED_TAG: &str = "call-spotlight-ended";
 const HEIGHT: f32 = 40.;
 /// Only counts once the banner has several lines.
 const PADDING_Y: f32 = 4.;
@@ -159,6 +161,24 @@ pub(super) fn speaker_banner(app: &Entity<AppState>, state: &AppState) -> Option
                     app.update(cx, |state, cx| state.toggle_call_speaker(cx))
                 }),
         )
+        .into_any_element()
+    })
+}
+
+pub(super) fn spotlight_banner(model: &CallModel) -> Option<AnyElement> {
+    model.spotlight_alert.shown().map(|started| {
+        let (tag, text) = if started {
+            (SPOTLIGHT_STARTED_TAG, "calls.chrome.spotlighted")
+        } else {
+            (SPOTLIGHT_ENDED_TAG, "calls.chrome.no_longer_spotlighted")
+        };
+        call_banner(
+            "call-spotlight-banner",
+            theme::surface_raised(),
+            theme::text(),
+        )
+        .debug_selector(|| tag.into())
+        .child(banner_text(tr(text)))
         .into_any_element()
     })
 }

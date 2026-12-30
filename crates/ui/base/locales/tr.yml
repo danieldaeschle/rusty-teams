@@ -672,6 +672,8 @@ tray:
   up_next: "Sıradaki"
   now: "Şimdi"
   back_to_meeting: Toplantıya geri dön
+  return: "Geri dön"
+  return_to_call: "%{actor} ile yapılan aramaya dön"
   open: Aç
   quit: Çık
   do_not_disturb: Rahatsız etmeyin
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Konuşmanızı tamamladığınızı fark ettik."
     keep_hand: "Kaldırılmış durumda tut"
     five_minutes_left: "Toplantınızın bitmesine 5 dakika kaldı."
+    spotlighted: "Öne çıkarılıyorsunuz. Videonuz toplantıdaki herkes için vurgulanır."
+    no_longer_spotlighted: "Artık öne çıkarılmıyorsunuz"
     hand_position: El %{position}
     reconnecting: Yeniden bağlanılıyor...
     microphone: Mikrofon
@@ -2298,6 +2302,7 @@ conversation:
     new_chat: "Yeni sohbete eklemek için buraya bırakın"
     new_chat_detail: "%{files}. Resimler iletiye eklenir. Dosyaları sohbet oluşturulduktan sonra ekleyebilirsiniz."
   notice:
+    message_too_large: "İleti göndermek için çok büyük."
     add_person: Önce en az bir kişi ekleyin
     create_failed: Sohbet oluşturulamadı.
     delete_failed: "Silme başarısız oldu: %{error}"

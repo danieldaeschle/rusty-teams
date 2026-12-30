@@ -8653,6 +8653,41 @@ pub(crate) mod frames {
         end_guard_call(&mut visual, &app);
     }
 
+    #[gpui_kit::test]
+    fn the_call_window_says_that_you_are_spotlighted_and_when_it_ends(cx: &mut TestAppContext) {
+        use crate::views::call_banner::{SPOTLIGHT_ENDED_TAG, SPOTLIGHT_STARTED_TAG};
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        // In full screen the line has to show although the toolbar is hidden.
+        let idle = crate::call::fullscreen::CHROME_IDLE + Duration::from_secs(5);
+        for fullscreen in [false, true] {
+            let mut call_window = if fullscreen {
+                fullscreen_call(&mut visual, &app, false, idle)
+            } else {
+                visual.update(|_, cx| app.update(cx, |state, _| state.call = Some(gallery_call())));
+                call_window_context(&mut visual)
+            };
+            let start = Instant::now();
+            let mut shown = |own_spotlight, seconds| {
+                call_window.update(|_, cx| {
+                    app.update(cx, |state, cx| {
+                        state.call.as_mut().unwrap().model.own_spotlight = own_spotlight;
+                        state.check_meeting_alerts(start + Duration::from_secs(seconds), cx);
+                    })
+                });
+                collect(&mut call_window, None);
+                [SPOTLIGHT_STARTED_TAG, SPOTLIGHT_ENDED_TAG]
+                    .map(|tag| call_window.debug_bounds(tag).is_some())
+            };
+            assert_eq!(shown(None, 0), [false, false], "{fullscreen}");
+            assert_eq!(shown(Some(1), 1), [true, false], "{fullscreen}");
+            assert_eq!(shown(Some(1), 20), [false, false], "{fullscreen}");
+            assert_eq!(shown(None, 21), [false, true], "{fullscreen}");
+            assert_eq!(shown(None, 40), [false, false], "{fullscreen}");
+            end_guard_call(&mut visual, &app);
+        }
+    }
+
     /// The chat beside a call is the narrowest place for the card of a finished meeting.
     #[gpui_kit::test]
     fn view_recap_stays_inside_its_card_in_every_language(cx: &mut TestAppContext) {

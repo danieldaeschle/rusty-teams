@@ -672,6 +672,8 @@ tray:
   up_next: "A seguir"
   now: "Agora"
   back_to_meeting: Voltar à reunião
+  return: "Retornar"
+  return_to_call: "Retornar à chamada com %{actor}"
   open: Abrir
   quit: Sair
   do_not_disturb: Não incomodar
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Notamos que você falou."
     keep_hand: "Mantenha-a levantada"
     five_minutes_left: "5 minutos restantes na reunião."
+    spotlighted: "Você está destacado. Seu vídeo está destacado para todos na reunião."
+    no_longer_spotlighted: "Você não está mais destacado"
     hand_position: "Mão %{position}"
     reconnecting: Reconectando...
     microphone: Microfone
@@ -2298,6 +2302,7 @@ conversation:
     new_chat: "Solte para anexar ao novo chat"
     new_chat_detail: "%{files}. Imagens vão na mensagem. Os arquivos podem ser adicionados quando o chat existir."
   notice:
+    message_too_large: "A mensagem é muito grande para ser enviada."
     add_person: "Adicione pelo menos uma pessoa primeiro"
     create_failed: "Não foi possível criar o chat."
     delete_failed: "Falha ao excluir: %{error}"

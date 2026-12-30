@@ -672,6 +672,8 @@ tray:
   up_next: "Up next"
   now: "Now"
   back_to_meeting: Back to meeting
+  return: "Return"
+  return_to_call: "Return to call with %{actor}"
   open: Open
   quit: Quit
   do_not_disturb: Do not disturb
@@ -996,6 +998,8 @@ calls:
     you_spoke: "We noticed you've spoken."
     keep_hand: "Keep it raised"
     five_minutes_left: "5 minutes left in your meeting."
+    spotlighted: "You're spotlighted. Your video is highlighted for everyone in the meeting."
+    no_longer_spotlighted: "You're no longer spotlighted"
     hand_position: "Hand %{position}"
     reconnecting: Reconnecting...
     microphone: Microphone
@@ -2298,6 +2302,7 @@ conversation:
     new_chat: "Drop to attach to the new chat"
     new_chat_detail: "%{files}. Images go into the message. Files can be added once the chat exists."
   notice:
+    message_too_large: "Message is too large to send."
     add_person: "Add at least one person first"
     create_failed: "Couldn't create the chat."
     delete_failed: "Delete failed: %{error}"

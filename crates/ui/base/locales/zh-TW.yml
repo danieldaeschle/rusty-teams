@@ -672,6 +672,8 @@ tray:
   up_next: "接下來"
   now: "現在"
   back_to_meeting: 返回會議
+  return: "返回"
+  return_to_call: "返回至與 %{actor} 的通話"
   open: 開啟
   quit: 結束
   do_not_disturb: 請勿打擾
@@ -996,6 +998,8 @@ calls:
     you_spoke: "您應該已經發言完畢。"
     keep_hand: "維持舉手狀態"
     five_minutes_left: "會議還剩 5 分鐘。"
+    spotlighted: "您已成為焦點。系統會為會議中的每個人醒目提示您的影片。"
+    no_longer_spotlighted: "您已不再是聚焦對象"
     hand_position: "舉手順序 %{position}"
     reconnecting: 重新連線中...
     microphone: 麥克風
@@ -2298,6 +2302,7 @@ conversation:
     new_chat: "拖放以附加至新聊天"
     new_chat_detail: "%{files}。圖片會插入訊息中；聊天建立後即可附加檔案。"
   notice:
+    message_too_large: "郵件太大，無法傳送。"
     add_person: "請先新增至少一位聯絡人"
     create_failed: "無法建立聊天。"
     delete_failed: "刪除失敗：%{error}"
