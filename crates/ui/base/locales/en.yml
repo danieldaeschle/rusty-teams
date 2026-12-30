@@ -833,7 +833,7 @@ calls:
     call_transferred_to: "Call transferred to %{name}"
     hand_raised: "Your hand is raised"
     role_presenter: "You're a presenter. You can share content and facilitate the meeting."
-    role_attendee: "Your role has been changed. You're an attendee now."
+    role_attendee: "Your role has been changed to attendee"
     role_organizer: "Your role has been changed. You're a co-organizer now and can manage the meeting."
     pick_background_picture: "Pick a JPG or PNG picture"
     transfer_failed: The transfer did not go through

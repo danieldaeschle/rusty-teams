@@ -832,8 +832,8 @@ calls:
     call_transferred: Arama aktarıldı
     call_transferred_to: "Arama %{name} kişisine aktarıldı"
     hand_raised: "Eliniz kaldırılır"
-    role_presenter: "Sunucusunuz. İçerik paylaşabilir ve toplantıyı yönlendirebilirsiniz."
-    role_attendee: "Rolünüz değiştirildi. Artık katılımcısınız."
+    role_presenter: "Sunucusunuz. İçerik paylaşabilir ve toplantıya yardımcı olabilirsiniz."
+    role_attendee: "Rolünüz katılımcı olarak değiştirildi"
     role_organizer: "Rolünüz değiştirildi. Artık ortak düzenleyicisiniz ve toplantıyı yönetebilirsiniz."
     pick_background_picture: "JPG veya PNG biçiminde bir resim seçin"
     transfer_failed: Aktarma gerçekleşmedi

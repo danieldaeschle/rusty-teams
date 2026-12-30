@@ -832,8 +832,8 @@ calls:
     call_transferred: Chamada transferida
     call_transferred_to: "Chamada transferida para %{name}"
     hand_raised: "Sua mão é levantada"
-    role_presenter: "Você é apresentador. Pode compartilhar conteúdo e conduzir a reunião."
-    role_attendee: "Sua função foi alterada. Agora você é participante."
+    role_presenter: "Você é um apresentador. Você pode compartilhar conteúdo e facilitar a reunião."
+    role_attendee: "A sua função foi mudada para participante."
     role_organizer: "Sua função foi alterada. Agora você é coorganizador e pode gerenciar a reunião."
     pick_background_picture: "Escolha uma imagem JPG ou PNG"
     transfer_failed: A transferência não foi concluída

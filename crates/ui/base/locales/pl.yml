@@ -832,8 +832,8 @@ calls:
     call_transferred: Połączenie przekazane
     call_transferred_to: "Połączenie przekazane do: %{name}"
     hand_raised: "Twoja dłoń jest podniesiona"
-    role_presenter: "Jesteś prezenterem. Możesz udostępniać zawartość i prowadzić spotkanie."
-    role_attendee: "Twoja rola została zmieniona. Jesteś teraz uczestnikiem."
+    role_presenter: "Jesteś osobą prowadzącą. Możesz udostępniać zawartość i ułatwiać prowadzenie spotkania."
+    role_attendee: "Twoja rola została zmieniona na uczestnika"
     role_organizer: "Twoja rola została zmieniona. Jesteś teraz współorganizatorem i możesz zarządzać spotkaniem."
     pick_background_picture: "Wybierz obraz JPG lub PNG"
     transfer_failed: Przekazanie się nie powiodło
