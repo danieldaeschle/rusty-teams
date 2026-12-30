@@ -556,21 +556,23 @@ pub(crate) static FIRST_CHROME_START: std::sync::Once = std::sync::Once::new();
 
 #[cfg(target_os = "macos")]
 fn start_chrome_first(executable: &Path, headless: bool) {
-    use std::os::unix::ffi::OsStrExt;
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
     let enabled = std::env::var("TEAMS_CHROME_FIRST").as_deref() == Ok("1");
     FIRST_CHROME_START.call_once(|| {
         let Some(bundle) = chrome_bundle(executable, headless, enabled) else {
             return;
         };
-        let Ok(processes) = Command::new("/bin/ps").args(["-x", "-o", "comm="]).output() else {
-            return;
-        };
-        if !processes.status.success()
-            || processes
-                .stdout
-                .split(|&b| b == b'\n')
-                .any(|line| line == executable.as_os_str().as_bytes())
+        let mut system = System::new();
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            ProcessRefreshKind::new().with_exe(UpdateKind::OnlyIfNotSet),
+        );
+        if system.processes().is_empty()
+            || system
+                .processes()
+                .values()
+                .any(|process| process.exe() == Some(executable))
         {
             return;
         }
@@ -611,33 +613,35 @@ fn firefox_bundle(executable: &Path) -> Option<&Path> {
 }
 
 #[cfg(any(test, target_os = "macos"))]
-fn ps_lists_executable(listing: &[u8], executable: &Path) -> bool {
-    let wanted = executable.as_os_str().as_encoded_bytes();
-    let base = executable.file_name().map(|name| name.as_encoded_bytes());
-    listing.split(|&byte| byte == b'\n').any(|line| {
-        let line = trim_ascii(line);
-        if line == wanted || base.is_some_and(|name| line == name) {
+fn process_matches_executable(
+    exe: Option<&Path>,
+    name: &std::ffi::OsStr,
+    executable: &Path,
+) -> bool {
+    let matches_name = |candidate: &std::ffi::OsStr, base: &std::ffi::OsStr| {
+        if candidate == base {
             return true;
         }
-        // Firefox used to exec Contents/MacOS/firefox-bin; `ps` may still list that name.
-        base.is_some_and(|name| {
-            line.len() == name.len() + 4 && line.starts_with(name) && line.ends_with(b"-bin")
-        })
-    })
-}
-
-#[cfg(any(test, target_os = "macos"))]
-fn trim_ascii(bytes: &[u8]) -> &[u8] {
-    let start = bytes
-        .iter()
-        .position(|byte| !byte.is_ascii_whitespace())
-        .unwrap_or(bytes.len());
-    let end = bytes
-        .iter()
-        .rposition(|byte| !byte.is_ascii_whitespace())
-        .map(|index| index + 1)
-        .unwrap_or(start);
-    &bytes[start..end]
+        // Firefox used to exec Contents/MacOS/firefox-bin; the process name may still be that.
+        let base_bytes = base.as_encoded_bytes();
+        let bytes = candidate.as_encoded_bytes();
+        bytes.len() == base_bytes.len() + 4
+            && bytes.starts_with(base_bytes)
+            && bytes.ends_with(b"-bin")
+    };
+    let Some(base) = executable.file_name() else {
+        return exe == Some(executable);
+    };
+    match exe {
+        Some(path) => {
+            path == executable
+                || (path.parent() == executable.parent()
+                    && path
+                        .file_name()
+                        .is_some_and(|file_name| matches_name(file_name, base)))
+        }
+        None => matches_name(name, base),
+    }
 }
 
 // A reused session counts as a start too. Never reopen the personal browser when the
@@ -682,10 +686,17 @@ fn start_firefox_first(executable: &Path) {
 
 #[cfg(target_os = "macos")]
 fn firefox_already_running(executable: &Path) -> bool {
-    let Ok(processes) = Command::new("/bin/ps").args(["-x", "-o", "comm="]).output() else {
-        return false;
-    };
-    processes.status.success() && ps_lists_executable(&processes.stdout, executable)
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        ProcessRefreshKind::new().with_exe(UpdateKind::OnlyIfNotSet),
+    );
+    system
+        .processes()
+        .values()
+        .any(|process| process_matches_executable(process.exe(), process.name(), executable))
 }
 
 #[derive(Clone, Copy)]
@@ -1057,12 +1068,45 @@ mod tests {
     #[test]
     fn firefox_first_sees_an_already_running_personal_browser() {
         let firefox = Path::new("/Applications/Firefox.app/Contents/MacOS/firefox");
-        let listing = b"/sbin/launchd\n/Applications/Firefox.app/Contents/MacOS/firefox\n";
-        assert!(ps_lists_executable(listing, firefox));
-        assert!(ps_lists_executable(b"  firefox  \n", firefox));
-        assert!(ps_lists_executable(b"firefox-bin\n", firefox));
-        assert!(!ps_lists_executable(b"firefox-bin-helper\n", firefox));
-        assert!(!ps_lists_executable(b"", firefox));
+        assert!(process_matches_executable(
+            Some(firefox),
+            std::ffi::OsStr::new("firefox"),
+            firefox,
+        ));
+        assert!(process_matches_executable(
+            Some(Path::new(
+                "/Applications/Firefox.app/Contents/MacOS/firefox-bin"
+            )),
+            std::ffi::OsStr::new("firefox-bin"),
+            firefox,
+        ));
+        assert!(!process_matches_executable(
+            Some(Path::new(
+                "/Applications/Firefox Developer Edition.app/Contents/MacOS/firefox"
+            )),
+            std::ffi::OsStr::new("firefox"),
+            firefox,
+        ));
+        assert!(process_matches_executable(
+            None,
+            std::ffi::OsStr::new("firefox"),
+            firefox,
+        ));
+        assert!(process_matches_executable(
+            None,
+            std::ffi::OsStr::new("firefox-bin"),
+            firefox,
+        ));
+        assert!(!process_matches_executable(
+            None,
+            std::ffi::OsStr::new("firefox-bin-helper"),
+            firefox,
+        ));
+        assert!(!process_matches_executable(
+            None,
+            std::ffi::OsStr::new(""),
+            firefox,
+        ));
     }
 
     struct Owners(Vec<(u16, bool)>);
