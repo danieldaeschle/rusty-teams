@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::joined;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -23,7 +24,8 @@ pub struct MenuRow {
     pub label: String,
     pub meta: Option<String>,
     pub running: bool,
-    pub selected: bool,
+    /// `None` for a row that is no choice.
+    pub selected: Option<bool>,
     pub choose: Choice,
 }
 
@@ -95,11 +97,13 @@ fn menu_from(menu: PopupMenu, parts: &[MenuPart]) -> PopupMenu {
         MenuPart::Row(row) => {
             let choose = row.choose.clone();
             let (label, meta, running) = (row.label.clone(), row.meta.clone(), row.running);
+            let spoken = joined([row.label.clone(), row.meta.clone().unwrap_or_default()]);
             menu.item(
                 PopupMenuItem::element(move |_, _| {
                     select_body(label.clone(), meta.clone(), running, false).w(px(ROW_WIDTH))
                 })
-                .checked(row.selected)
+                .aria_label(spoken)
+                .when_some(row.selected, |item, selected| item.checked(selected))
                 .on_click(move |_, window, cx| choose(window, cx)),
             )
         }

@@ -2,13 +2,22 @@
 //! accounts lives here: one call at a time, the call windows and call sounds of the org that holds
 //! the call, and the chat another process asks for.
 
-use gpui_kit::*;
+use std::path::PathBuf;
+use std::sync::Arc;
 
+use app_base::accounts::{Accounts, Slot, account};
+use app_base::user_activity::UserInput;
+use gpui_kit::*;
+use store::account::Account;
+
+use crate::Arguments;
+use crate::account_session::{AccountSession, OnExit, SessionEvents};
 use crate::app_state::{AppEvent, AppState};
 use crate::loaded_orgs::{GuestSetup, LoadedOrgs, LoadedOrgsEvent};
 use crate::views::shell::{AppShell, OpenTarget, Startup};
 
 struct LoadedAccount {
+    slot: Slot,
     orgs: Entity<LoadedOrgs>,
     _subscription: Subscription,
 }
@@ -17,6 +26,19 @@ struct LoadedAccount {
 pub struct LoadedAccounts {
     accounts: Vec<LoadedAccount>,
     shown: usize,
+    /// Empty when the app runs on one account only.
+    opener: Option<Opener>,
+}
+
+/// What it takes to load one more account while the app runs.
+pub struct Opener {
+    pub list: Accounts,
+    /// `None` in the demo, which keeps no list.
+    pub file: Option<PathBuf>,
+    /// The start flags that count for every account.
+    pub arguments: Arguments,
+    pub user_input: Arc<UserInput>,
+    pub on_exit: OnExit,
 }
 
 pub enum LoadedAccountsEvent {
@@ -39,6 +61,7 @@ pub fn install(home: Entity<AppState>, setup: GuestSetup, cx: &mut App) -> Entit
     let accounts = cx.new(|_| LoadedAccounts {
         accounts: Vec::new(),
         shown: 0,
+        opener: None,
     });
     cx.set_global(LoadedAccountsHandle(accounts.clone()));
     accounts.update(cx, |accounts, cx| accounts.add(home, setup, cx));
@@ -62,6 +85,44 @@ pub fn call_holder(cx: &App) -> Option<Entity<AppState>> {
         .find(|state| state.read(cx).call.is_some())
 }
 
+/// The home org of every account, in the order of the profile menu.
+pub fn homes(cx: &App) -> Vec<Entity<AppState>> {
+    handle(cx).map_or_else(Vec::new, |accounts| {
+        let accounts = &accounts.read(cx).accounts;
+        let home = |account: &LoadedAccount| account.orgs.read(cx).home().clone();
+        accounts.iter().map(home).collect()
+    })
+}
+
+pub fn show_account(home: &Entity<AppState>, cx: &mut App) {
+    let slot = home.read(cx).account.name().map(str::to_owned);
+    if let Some(accounts) = handle(cx) {
+        accounts.update(cx, |accounts, cx| accounts.show_slot(&slot, cx));
+    }
+}
+
+pub fn set_org_on(home: &Entity<AppState>, org: &app_base::orgs::Org, on: bool, cx: &mut App) {
+    let orgs = handle(cx).and_then(|accounts| {
+        let mut accounts = accounts.read(cx).accounts.iter();
+        accounts
+            .find(|account| account.orgs.read(cx).home() == home)
+            .map(|account| account.orgs.clone())
+    });
+    if let Some(orgs) = orgs {
+        orgs.update(cx, |orgs, cx| orgs.set_org_on(org, on, cx));
+    }
+}
+
+pub fn can_add_account(cx: &App) -> bool {
+    handle(cx).is_some_and(|accounts| accounts.read(cx).opener.is_some())
+}
+
+pub fn add_account(cx: &mut App) {
+    if let Some(accounts) = handle(cx) {
+        accounts.update(cx, LoadedAccounts::add_new);
+    }
+}
+
 /// Whether any loaded org has a call, also one on hold or still connecting.
 pub fn any_in_call(cx: &App) -> bool {
     states(cx).iter().any(|state| state.read(cx).in_call())
@@ -76,12 +137,94 @@ impl LoadedAccounts {
     /// Loads an account beside the others. The window shows the first one.
     fn add(&mut self, home: Entity<AppState>, setup: GuestSetup, cx: &mut Context<Self>) {
         let on_screen = self.accounts.is_empty();
+        let slot = setup.account.name().map(str::to_owned);
         let orgs = cx.new(|cx| LoadedOrgs::new(home, setup, on_screen, cx));
         self.accounts.push(LoadedAccount {
+            slot,
             orgs: orgs.clone(),
             _subscription: cx.subscribe(&orgs, Self::on_orgs_event),
         });
         orgs.update(cx, |orgs, cx| orgs.show_start_org(cx));
+        if let Some(center) = crate::views::shell::notification_center(cx) {
+            let home = orgs.read(cx).home().clone();
+            center.update(cx, |center, cx| center.watch_account(&home, cx));
+        }
+    }
+
+    /// Loads the other accounts of the list behind the first one, then shows the one that was
+    /// shown last.
+    pub fn load_others(
+        &mut self,
+        opener: Opener,
+        others: Vec<OpenedAccount>,
+        cx: &mut Context<Self>,
+    ) {
+        for other in others {
+            let (home, guests) = other.begin(cx);
+            self.add(home, guests, cx);
+        }
+        let shown = opener.list.slots()[opener.list.shown_index()].clone();
+        self.opener = Some(opener);
+        self.show_slot(&shown, cx);
+    }
+
+    fn add_new(&mut self, cx: &mut Context<Self>) {
+        let Some(opener) = &mut self.opener else {
+            return;
+        };
+        let Some(slot) = opener.list.next_free(Account::data_local_dir) else {
+            return;
+        };
+        let Ok(account) = account(&slot) else {
+            return;
+        };
+        let opened = AccountSession::open(account, &opener.arguments, opener.on_exit.clone());
+        let mut session = match opened {
+            Ok(session) => session,
+            Err(error) => {
+                let text = app_base::ui_locale::tr_with(
+                    "notice.generic_detail",
+                    &[("detail", &error.without_path().to_string())],
+                );
+                self.shown(cx)
+                    .update(cx, |state, cx| state.raise_notice(text, None, cx));
+                return;
+            }
+        };
+        opener.list.add(slot.clone());
+        let first = self.accounts[0].orgs.read(cx).home();
+        session.share_app_settings(&first.read(cx).store);
+        session.start(&opener.arguments, &opener.user_input);
+        let (home, guests) = OpenedAccount::new(session, false, cx).begin(cx);
+        self.add(home, guests, cx);
+        self.show_slot(&slot, cx);
+    }
+
+    fn show_slot(&mut self, slot: &Slot, cx: &mut Context<Self>) {
+        let Some(account) = self.accounts.iter().find(|account| account.slot == *slot) else {
+            return;
+        };
+        let orgs = account.orgs.clone();
+        self.show(&orgs, cx);
+        cx.emit(LoadedAccountsEvent::Shown { open: None });
+    }
+
+    fn save_list(&mut self, cx: &mut Context<Self>) {
+        let slot = self.accounts[self.shown].slot.clone();
+        let Some(opener) = &mut self.opener else {
+            return;
+        };
+        opener.list.show(slot);
+        let Some(Err(error)) = opener.file.as_deref().map(|file| opener.list.save(file)) else {
+            return;
+        };
+        app_base::diagnostics::record(format!("accounts: not saved: {error}"));
+        let text = app_base::ui_locale::tr_with(
+            "notice.generic_detail",
+            &[("detail", &error.to_string())],
+        );
+        self.shown(cx)
+            .update(cx, |state, cx| state.raise_notice(text, None, cx));
     }
 
     pub fn shown(&self, cx: &App) -> Entity<AppState> {
@@ -121,6 +264,7 @@ impl LoadedAccounts {
             }
             LoadedOrgsEvent::Open(target) => self.open(target, cx),
             LoadedOrgsEvent::Closed(state) => cx.emit(LoadedAccountsEvent::Closed(state.clone())),
+            LoadedOrgsEvent::Account(slot) => self.show_slot(slot, cx),
             LoadedOrgsEvent::Call => self.follow_call(cx),
             LoadedOrgsEvent::HangUpElsewhere(taker) => {
                 for other in self.states(cx).iter().filter(|other| *other != taker) {
@@ -151,6 +295,7 @@ impl LoadedAccounts {
         orgs.update(cx, |orgs, cx| orgs.set_on_screen(true, cx));
         // With no call, call sounds and forwarded links go to the shown account.
         self.follow_call(cx);
+        self.save_list(cx);
         cx.notify();
     }
 
@@ -199,6 +344,47 @@ impl LoadedAccounts {
         // Deferred: it reads the loaded accounts, which are being updated here.
         #[cfg(target_os = "macos")]
         cx.defer(move |cx| crate::mac_terminate::note_calls(&target, cx));
+    }
+}
+
+/// A started session with a state of its own.
+pub struct OpenedAccount {
+    pub home: Entity<AppState>,
+    guests: GuestSetup,
+    events: Option<SessionEvents>,
+}
+
+impl OpenedAccount {
+    pub fn new(session: AccountSession, start_on_channels: bool, cx: &mut App) -> OpenedAccount {
+        let (mode, store) = (session.mode, session.store.clone());
+        let guests = session.guests();
+        let mut events = None;
+        let home = cx.new(|_| {
+            let mut state = AppState::new(store, mode);
+            state.start_on_channels = start_on_channels;
+            events = session.connect(&mut state);
+            // The demo reads no saved pictures: its account folder may be a real one.
+            if !mode.demo {
+                state.saved_pictures = state::saved_pictures::SavedPictures::of(&state.account);
+            }
+            state
+        });
+        OpenedAccount {
+            home,
+            guests,
+            events,
+        }
+    }
+
+    /// From here on the state follows its backend.
+    pub fn begin(self, cx: &mut App) -> (Entity<AppState>, GuestSetup) {
+        if self.home.read(cx).mode.demo {
+            crate::demo::start_session(&self.home, cx);
+        }
+        if let Some(events) = self.events {
+            events.forward(self.home.clone(), cx);
+        }
+        (self.home, self.guests)
     }
 }
 

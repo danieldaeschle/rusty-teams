@@ -312,6 +312,8 @@ impl ConversationView {
             self.leave_composer_place("", None, window, cx);
             self.close_new_post(cx);
             self.restore_subject(None, window, cx);
+            self.pane = ChannelPane::Posts;
+            self.close_storyline();
             self.draft_active = true;
             self.current = None;
             self.clear_pending();

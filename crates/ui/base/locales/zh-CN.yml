@@ -85,9 +85,13 @@ settings:
     browser: "浏览器"
   search:
     no_results: 未找到相关设置
+  accounts:
+    org_in_use: "你正在使用此组织。若要将其关闭，请切换到其他组织。"
+    org_detail: "在组织列表中显示此组织并接收通知"
   nav:
     files: "文件和链接"
     general: 常规
+    accounts: "帐户和组织"
     privacy: "隐私"
     notifications: 通知和活动
     appearance: 外观和辅助功能
@@ -612,6 +616,17 @@ rail:
   calendar: 日历
   calls: 通话
   agents: 智能体
+  other_orgs: "其他帐户和组织中的活动"
+  unread_chats: "未读聊天消息"
+  unread_channels: "团队和频道"
+  switch_org: "切换"
+  pin_org: "固定此组织"
+  unpin_org: "取消固定此组织"
+  pins_full: "已固定最大租户数。取消固定一个以添加另一个。"
+  all_activity: "查看所有活动"
+  caught_up: "你已跟进所有内容!"
+  org_signed_out: "此组织或 Teams 需要你登录才能查看新活动。"
+  current_org: "当前组织"
   shortcut_activity: 打开“活动”
   shortcut_chats: 显示“聊天”
   shortcut_channels: 显示“频道”
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "我们注意到你已发言。"
     keep_hand: "保持举起"
     five_minutes_left: "会议还剩 5 分钟。"
+    spotlighted: "你已被聚焦。将向会议中的每个人突出显示你的视频。"
+    no_longer_spotlighted: "你不再处于聚焦状态"
     hand_position: "举手顺序 %{position}"
     reconnecting: 正在重新连接…
     microphone: 麦克风
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "我所在组织和受信任组织中的人员"
       people_in_my_org_no_guests: "我所在组织的人员（来宾除外）"
       specific_people: "特定人员"
+    facilitator: "Facilitator"
     loading: "正在加载会议选项…"
     no_label: "无"
     label_reason_title: "需要理由"
@@ -1367,6 +1385,8 @@ calls:
     saving: "正在保存…"
     title: "会议选项"
   timer:
+    minutes: "分钟"
+    seconds: "秒"
     menu_item: "计时器"
     start: "开始"
     pause: "暂停"
@@ -1411,6 +1431,8 @@ calls:
     unpin: "取消固定"
     whiteboard: "白板"
   people:
+    camera_on: "摄像头已打开"
+    muted: "已静音"
     guest: "来宾"
     unverified: "未验证"
     admit_all: "全部允许"
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: 查看帐户
   sign_out: "注销"
   switch_account: 切换帐户
+  add_account: "添加其它帐户"
   set_status_message: 设置状态消息
   resume_notifications: 恢复通知
   chat_list: 聊天列表
@@ -2229,6 +2252,7 @@ conversation:
     shared: 共享
     chat: 聊天
     recap: 概括
+    storyline: Storyline
   details:
     open_channel: 打开频道详细信息
     close_channel: 关闭频道详细信息
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "安排会议"
   pin:
     fallback: 已固定的消息
+    previous: "上一条已固定的消息"
+    next: "下一条已固定的消息"
     unpin_for_everyone: 为所有人取消固定
     position: "%{position}/%{total}"
   deleted_tombstone: 此消息已删除。

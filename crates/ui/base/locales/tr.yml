@@ -85,9 +85,13 @@ settings:
     browser: "Tarayıcı"
   search:
     no_results: Ayar bulunamadı
+  accounts:
+    org_in_use: "Şu anda bu kuruluşu kullanıyorsunuz. Kapatmak için başka bir kuruluşa geçin."
+    org_detail: "Bu kuruluşu kuruluş listenizde gösterin ve bildirimleri alın"
   nav:
     files: "Dosyalar ve bağlantılar"
     general: Genel
+    accounts: "Hesaplar ve kuruluşlar"
     privacy: "Gizlilik"
     notifications: Bildirimler ve etkinlik
     appearance: Görünüm ve erişilebilirlik
@@ -612,6 +616,17 @@ rail:
   calendar: Takvim
   calls: Aramalar
   agents: "Aracılar"
+  other_orgs: "Diğer hesaplardaki ve kuruluşlardaki etkinlikler"
+  unread_chats: "Cevapsız sohbet mesajları"
+  unread_channels: "Ekipler ve kanallar"
+  switch_org: "Geçiş Yap"
+  pin_org: "Bu kuruluşu sabitle"
+  unpin_org: "Bu kuruluşun sabitlemesini kaldır"
+  pins_full: "Sabitlenebilecek en fazla kiracı sayısına ulaşıldı. Başka bir tane eklemek için birini kaldırın."
+  all_activity: "Tüm etkinliği gör"
+  caught_up: "Tümünü gördünüz!"
+  org_signed_out: "Bu kuruluş veya Teams yeni etkinliği görmek için oturum açmanızı gerektiriyor."
+  current_org: "Geçerli kuruluş"
   shortcut_activity: Etkinlik'i aç
   shortcut_chats: Sohbetleri göster
   shortcut_channels: Kanalları göster
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "Konuşmanızı tamamladığınızı fark ettik."
     keep_hand: "Kaldırılmış durumda tut"
     five_minutes_left: "Toplantınızın bitmesine 5 dakika kaldı."
+    spotlighted: "Öne çıkarılıyorsunuz. Videonuz toplantıdaki herkes için vurgulanır."
+    no_longer_spotlighted: "Artık öne çıkarılmıyorsunuz"
     hand_position: El %{position}
     reconnecting: Yeniden bağlanılıyor...
     microphone: Mikrofon
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: Kuruluşumdaki ve güvenilen kuruluşlardaki kişiler
       people_in_my_org_no_guests: Kuruluşumdaki kişiler, konuklar hariç
       specific_people: "Belirli kişiler"
+    facilitator: "Facilitator"
     loading: Toplantı seçenekleri yükleniyor...
     no_label: "Hiçbiri"
     label_reason_title: "Gerekçe gerekiyor"
@@ -1367,6 +1385,8 @@ calls:
     saving: Kaydediliyor...
     title: Toplantı seçenekleri
   timer:
+    minutes: "Dakika"
+    seconds: "Saniye"
     menu_item: "Zamanlayıcı"
     start: "Başlat"
     pause: "Duraklat"
@@ -1411,6 +1431,8 @@ calls:
     unpin: Sabitlemeyi kaldır
     whiteboard: Beyaz tahta
   people:
+    camera_on: "Kamera açık"
+    muted: "Sesi kapalı"
     guest: "Konuk"
     unverified: "Doğrulanmamış"
     admit_all: Tümünü kabul et
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: Hesabı görüntüle
   sign_out: Oturumu kapat
   switch_account: Hesap değiştir
+  add_account: "Başka bir hesap ekle"
   set_status_message: Durum iletisi ayarla
   resume_notifications: Bildirimleri sürdür
   chat_list: Sohbet listesi
@@ -2229,6 +2252,7 @@ conversation:
     shared: Paylaşılanlar
     chat: Sohbet
     recap: Özet
+    storyline: Storyline
   details:
     open_channel: Kanal ayrıntılarını aç
     close_channel: Kanal ayrıntılarını kapat
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "Toplantı zamanla"
   pin:
     fallback: Sabitlenmiş ileti
+    previous: "Önceki sabitlenmiş ileti"
+    next: "Sonraki sabitlenmiş ileti"
     unpin_for_everyone: Herkes için sabitlemeyi kaldır
     position: "%{position} / %{total}"
   deleted_tombstone: "Bu mesaj silindi."

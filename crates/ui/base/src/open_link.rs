@@ -1,4 +1,4 @@
-use gpui_kit::App;
+use gpui_kit::{App, Global};
 use percent_encoding::percent_decode_str;
 use url::Url;
 
@@ -256,7 +256,25 @@ pub fn is_openable_url(raw: &str) -> bool {
     openable_url(raw).is_some()
 }
 
+/// Opens web links in the browser of the settings. Set by the shell.
+pub struct WebLinks(pub fn(&str, &mut App));
+
+impl Global for WebLinks {}
+
 pub fn open_url(cx: &mut App, raw: &str) {
+    let web = is_web_link(raw);
+    match cx.try_global::<WebLinks>().filter(|_| web).map(|web| web.0) {
+        Some(open) => open(raw, cx),
+        None => open_with_system(cx, raw),
+    }
+}
+
+pub fn is_web_link(raw: &str) -> bool {
+    Url::parse(raw.trim()).is_ok_and(|url| WEB_SCHEMES.contains(&url.scheme()))
+}
+
+/// Opens the link with the system's own program for it.
+pub fn open_with_system(cx: &mut App, raw: &str) {
     match openable_url(raw) {
         Some(url) => cx.open_url(&url),
         None => crate::diagnostics::record(format!("refused to open a link: {}", scheme_of(raw))),

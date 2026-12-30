@@ -85,9 +85,13 @@ settings:
     browser: "Browser"
   search:
     no_results: No settings found
+  accounts:
+    org_in_use: "You're using this org right now. Switch to another one to turn it off."
+    org_detail: "Show this org in your org list and receive notifications"
   nav:
     files: "Files and links"
     general: General
+    accounts: "Accounts and orgs"
     privacy: "Privacy"
     notifications: Notifications and activity
     appearance: Appearance and accessibility
@@ -612,6 +616,17 @@ rail:
   calendar: Calendar
   calls: Calls
   agents: Agents
+  other_orgs: "Activity in other accounts and orgs"
+  unread_chats: "Unread chat messages"
+  unread_channels: "Teams and channels"
+  switch_org: "Switch"
+  pin_org: "Pin this org"
+  unpin_org: "Unpin this org"
+  pins_full: "Maximum tenants are pinned. Unpin one to add another."
+  all_activity: "See all activity"
+  caught_up: "You're all caught up!"
+  org_signed_out: "This org or Teams needs you to sign in to see new activity."
+  current_org: "Current org"
   shortcut_activity: Open Activity
   shortcut_chats: Show Chats
   shortcut_channels: Show Channels
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "We noticed you've spoken."
     keep_hand: "Keep it raised"
     five_minutes_left: "5 minutes left in your meeting."
+    spotlighted: "You're spotlighted. Your video is highlighted for everyone in the meeting."
+    no_longer_spotlighted: "You're no longer spotlighted"
     hand_position: "Hand %{position}"
     reconnecting: Reconnecting...
     microphone: Microphone
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "People in my org and trusted orgs"
       people_in_my_org_no_guests: "People in my org, no guests"
       specific_people: "Specific people"
+    facilitator: "Facilitator"
     loading: "Loading the meeting options..."
     no_label: "None"
     label_reason_title: "Justification required"
@@ -1367,6 +1385,8 @@ calls:
     saving: "Saving..."
     title: "Meeting options"
   timer:
+    minutes: "Minutes"
+    seconds: "Seconds"
     menu_item: "Timer"
     start: "Start"
     pause: "Pause"
@@ -1411,6 +1431,8 @@ calls:
     unpin: "Unpin"
     whiteboard: "Whiteboard"
   people:
+    camera_on: "Camera on"
+    muted: "Muted"
     guest: "Guest"
     unverified: "Unverified"
     admit_all: "Admit all"
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: View account
   sign_out: "Sign out"
   switch_account: Switch account
+  add_account: "Add another account"
   set_status_message: Set status message
   resume_notifications: Resume notifications
   chat_list: Chat list
@@ -2229,6 +2252,7 @@ conversation:
     shared: Shared
     chat: Chat
     recap: Recap
+    storyline: Storyline
   details:
     open_channel: Open channel details
     close_channel: Close channel details
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "Schedule meeting"
   pin:
     fallback: Pinned message
+    previous: "Previous pinned message"
+    next: "Next pinned message"
     unpin_for_everyone: Unpin for everyone
     position: "%{position} of %{total}"
   deleted_tombstone: This message has been deleted.

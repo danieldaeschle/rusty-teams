@@ -35,7 +35,8 @@ use crate::trouter_events::{
 const ENDPOINT_WAIT: Duration = Duration::from_secs(30);
 const PRESENCE_SUFFIX: &str = "unifiedPresenceService";
 const SEEN_WINDOW: Duration = Duration::from_secs(120);
-const RING_ID_START: u64 = 1;
+/// Counts across the engines of all accounts: one card or notification belongs to one ring.
+static NEXT_RING_ID: AtomicU64 = AtomicU64::new(1);
 /// Extra grace beyond `RING_TIMEOUT` before a ring task cleans itself up if Teams
 /// never delivers an `End` callback and no command drops it.
 const RING_TASK_GRACE: Duration = Duration::from_secs(30);
@@ -234,7 +235,6 @@ pub(crate) struct Inner {
     routes: Mutex<HashMap<String, Route>>,
     rings: Mutex<HashMap<u64, mpsc::UnboundedSender<RingCommand>>>,
     seen: Mutex<HashMap<(String, String), Instant>>,
-    next_ring_id: AtomicU64,
     default_camera: Mutex<DeviceChoice>,
     default_mic: Mutex<MicSettings>,
     runtime: tokio::runtime::Handle,
@@ -612,7 +612,6 @@ impl CallEngine {
             routes: Mutex::default(),
             rings: Mutex::default(),
             seen: Mutex::default(),
-            next_ring_id: AtomicU64::new(RING_ID_START),
             relay: RelayCache::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
@@ -876,7 +875,7 @@ impl CallEngine {
     }
 
     fn start_ring(&self, notification: CallNotification) {
-        let ring_id = self.inner.next_ring_id.fetch_add(1, Ordering::SeqCst);
+        let ring_id = NEXT_RING_ID.fetch_add(1, Ordering::SeqCst);
         let (commands, receiver) = mpsc::unbounded_channel();
         self.inner
             .rings
@@ -1254,7 +1253,6 @@ mod tests {
             routes: Mutex::default(),
             rings: Mutex::default(),
             seen: Mutex::default(),
-            next_ring_id: AtomicU64::new(RING_ID_START),
             relay: RelayCache::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
@@ -1535,7 +1533,7 @@ mod tests {
     async fn ring_wait_loop_times_out_after_stop_without_end_callback() {
         let (engine, mut events) = test_engine_with_events().await;
         let weak = Arc::downgrade(&engine.inner);
-        let ring_id = engine.inner.next_ring_id.fetch_add(1, Ordering::SeqCst);
+        let ring_id = NEXT_RING_ID.fetch_add(1, Ordering::SeqCst);
         let (commands_tx, commands_rx) = mpsc::unbounded_channel();
         engine
             .inner

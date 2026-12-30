@@ -105,6 +105,46 @@ const EVENT_TYPES: &[EventType] = &[
         payload_schema: reaction_changed_payload,
     },
     EventType {
+        name: "teams.message_edited",
+        title: "Message edited",
+        description: "A recent message in an allowed conversation was edited.",
+        kind: "message_edited",
+        conversation_filter: true,
+        payload_schema: message_edited_payload,
+    },
+    EventType {
+        name: "teams.message_deleted",
+        title: "Message deleted",
+        description: "A recent message in an allowed conversation was deleted.",
+        kind: "message_deleted",
+        conversation_filter: true,
+        payload_schema: message_deleted_payload,
+    },
+    EventType {
+        name: "teams.own_message",
+        title: "Own message",
+        description: "The user wrote a message in an allowed conversation, here or in another Teams client.",
+        kind: "own_message",
+        conversation_filter: true,
+        payload_schema: message_payload,
+    },
+    EventType {
+        name: "teams.late_message",
+        title: "Late message",
+        description: "A message that was stored only after a newer one of the same allowed conversation, for example after a lost connection.",
+        kind: "late_message",
+        conversation_filter: true,
+        payload_schema: late_message_payload,
+    },
+    EventType {
+        name: "teams.connection_changed",
+        title: "Connection changed",
+        description: "Live updates from Teams stopped (lost), work again (restored) or some were dropped (messages_missed).",
+        kind: "connection_changed",
+        conversation_filter: false,
+        payload_schema: connection_payload,
+    },
+    EventType {
         name: "teams.free_writing_changed",
         title: "Free writing changed",
         description: "The user granted or ended a review-free writing window.",
@@ -250,6 +290,57 @@ fn reaction_changed_payload() -> Value {
     })
 }
 
+fn message_edited_payload() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "conversation_id": {"type": "string"},
+            "message_id": {"type": "string"},
+            "sender": {"type": ["string", "null"]},
+            "own": {"type": "boolean"},
+            "edited_at": {"type": "string", "format": "date-time"},
+            "preview": {"type": "string"}
+        },
+        "required": ["conversation_id", "message_id", "own", "edited_at", "preview"]
+    })
+}
+
+fn message_deleted_payload() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "conversation_id": {"type": "string"},
+            "message_id": {"type": "string"},
+            "sender": {"type": ["string", "null"]},
+            "own": {"type": "boolean"}
+        },
+        "required": ["conversation_id", "message_id", "own"]
+    })
+}
+
+fn late_message_payload() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "conversation_id": {"type": "string"},
+            "message_id": {"type": "string"},
+            "sender": {"type": ["string", "null"]},
+            "own": {"type": "boolean"},
+            "sent_at": {"type": "string", "format": "date-time"},
+            "preview": {"type": "string"}
+        },
+        "required": ["conversation_id", "message_id", "own", "sent_at", "preview"]
+    })
+}
+
+fn connection_payload() -> Value {
+    json!({
+        "type": "object",
+        "properties": {"state": {"type": "string", "enum": ["lost", "restored", "messages_missed"]}},
+        "required": ["state"]
+    })
+}
+
 fn message_batch_payload() -> Value {
     json!({
         "type": "object",
@@ -298,6 +389,11 @@ fn kind_name(kind: &EventKind) -> &'static str {
         EventKind::ReactionResolved { .. } => "reaction_resolved",
         EventKind::MessageChangeResolved { .. } => "message_change_resolved",
         EventKind::ReactionChanged { .. } => "reaction_changed",
+        EventKind::MessageEdited { .. } => "message_edited",
+        EventKind::MessageDeleted { .. } => "message_deleted",
+        EventKind::OwnMessage { .. } => "own_message",
+        EventKind::LateMessage { .. } => "late_message",
+        EventKind::ConnectionChanged { .. } => "connection_changed",
         EventKind::FreeWritingChanged { .. } => "free_writing_changed",
         EventKind::MeetingResolved { .. } => "meeting_resolved",
         EventKind::ChangeResolved { .. } => "change_resolved",
@@ -330,12 +426,12 @@ fn cursor_key(epoch: &str) -> [u8; 32] {
     Sha256::digest(format!("rusty-teams-events-cursor:{epoch}").as_bytes()).into()
 }
 
-fn epoch_tag(epoch: &str) -> String {
+pub(crate) fn epoch_tag(epoch: &str) -> String {
     let digest = Sha256::digest(epoch.as_bytes());
     URL_SAFE_NO_PAD.encode(&digest[..6])
 }
 
-fn cursor_from_seq(epoch: &str, seq: u64) -> String {
+pub(crate) fn cursor_from_seq(epoch: &str, seq: u64) -> String {
     let nonce = (uuid::Uuid::new_v4().as_u128() & u128::from(u64::MAX)) as u64;
     let key = cursor_key(epoch);
     let mask = Sha256::digest([&key[..], &nonce.to_le_bytes()[..]].concat());
@@ -352,7 +448,7 @@ fn cursor_from_seq(epoch: &str, seq: u64) -> String {
     format!("v1:{}:{}", epoch_tag(epoch), URL_SAFE_NO_PAD.encode(token))
 }
 
-fn parse_cursor(epoch: &str, cursor: &str) -> Result<Option<u64>, ()> {
+pub(crate) fn parse_cursor(epoch: &str, cursor: &str) -> Result<Option<u64>, ()> {
     let Some(rest) = cursor.strip_prefix("v1:") else {
         return Err(());
     };
@@ -504,7 +600,8 @@ pub fn poll_result_for(
         .ok_or_else(not_found)?;
     let conversation_id =
         conversation_argument(params.arguments.as_ref(), event_type.conversation_filter)?;
-    if !hub.events_authorized(conversation_id.as_deref(), !event_type.conversation_filter) {
+    let meeting_events = event_type.kind == "meeting_resolved";
+    if !hub.events_authorized(conversation_id.as_deref(), meeting_events) {
         return Err(forbidden("conversation not allowed"));
     }
     if params.max_events == Some(0) {
@@ -719,6 +816,19 @@ mod tests {
         };
         let (ui, _rx) = tokio::sync::mpsc::unbounded_channel();
         AgentHub::new(store, policy, ui)
+    }
+
+    #[test]
+    fn the_connection_can_be_polled_without_the_right_to_organize_meetings() {
+        let hub = hub();
+        let poll = |cursor: Option<&Value>| {
+            let params = json!({"name": "teams.connection_changed", "cursor": cursor});
+            poll_result_for(&hub, &params, Utc::now(), &[]).unwrap().0
+        };
+        let start = poll(None);
+        hub.connection_changed(crate::LiveConnection::Lost);
+        let polled = poll(Some(&start["cursor"]));
+        assert_eq!(polled["events"][0]["data"], json!({"state": "lost"}));
     }
 
     #[test]

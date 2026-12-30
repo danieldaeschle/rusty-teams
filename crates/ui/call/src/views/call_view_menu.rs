@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::joined;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     h_flex,
@@ -27,6 +28,10 @@ fn layout_item(app: &Entity<AppState>, model: &CallModel, layout: CallLayout) ->
             )
             .opacity(DISABLED_OPACITY)
         })
+        .aria_label(joined([
+            layout.label().to_owned(),
+            tr("calls.view.only_while_sharing"),
+        ]))
     } else {
         PopupMenuItem::new(layout.label())
     };
@@ -145,6 +150,7 @@ pub(super) fn view_items(
                     keys_for_label(FULL_SCREEN_LABEL).unwrap_or_default(),
                 )
             })
+            .aria_label(label_text(FULL_SCREEN_LABEL))
             .checked(fullscreen)
             .on_click(move |_, _, cx| {
                 full_screen_app.update(cx, |state, cx| state.toggle_call_fullscreen(cx))
@@ -156,6 +162,7 @@ pub(super) fn view_button(app: &Entity<AppState>, fullscreen: bool) -> AnyElemen
     let app = app.clone();
     tool_trigger(
         "call-view",
+        tr("calls.chrome.view"),
         tool_face(
             "call-view-face",
             IconName::LayoutGrid,

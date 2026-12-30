@@ -179,6 +179,12 @@ pub enum AppEvent {
         video: bool,
     },
     StatusMessage,
+    /// Live updates were missed since this time, and the chat list was read after it. `quiet`:
+    /// nothing is known to be lost, the messages are only looked for.
+    MissedUpdates {
+        since: DateTime<Utc>,
+        quiet: bool,
+    },
     /// The session is there and `engine` is set.
     EngineReady,
     PersonalSessionChanged,
@@ -210,6 +216,7 @@ pub enum AppEvent {
     CallTone(chatsvc::sounds::CallTone),
     SoundSettings,
     ChatSettings,
+    StorylinePolicy,
     RailOrder,
     FollowedStatus {
         user_id: String,
@@ -354,6 +361,9 @@ pub struct AppState {
     pub(crate) login_ended: bool,
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
+    /// Messages may have been missed, and no read of the chat list has made up for it yet. So at
+    /// the start, until a read with live updates on: before that nobody tells of a new message.
+    behind: bool,
     pub sync_progress: Option<crate::backend::SyncProgress>,
     pub mode: Mode,
     /// Copilot answered that this account may not write with it. Counts only while
@@ -539,6 +549,7 @@ pub struct AppState {
     /// The user ids of the people who come through "Do not disturb".
     pub priority_contacts: std::collections::HashSet<String>,
     pub(crate) priority_contacts_task: Option<Task<()>>,
+    pub storyline_policy: teams_core::StorylinePolicy,
     pub account_sounds: Option<chatsvc::sound_settings::SoundSettings>,
     pub chat_settings: teams_core::ChatSettingsDocument,
     pub markdown_mode: bool,
@@ -724,6 +735,18 @@ impl AppState {
         cx.notify();
     }
 
+    /// Whether the app knows which chats have newer messages: not before the first sync, nor from a
+    /// break of the connection until a sync made up for it.
+    pub fn knows_what_is_new(&self) -> bool {
+        self.last_sync.is_some() && !self.behind
+    }
+
+    fn fall_behind(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.behind, true) {
+            cx.emit(AppEvent::Status);
+        }
+    }
+
     /// Account settings read once at start; read again when the connection comes back after one failed.
     fn refresh_account_settings(&mut self, cx: &mut Context<Self>) {
         if self.skin_tone_saves_in_flight == 0 {
@@ -734,6 +757,7 @@ impl AppState {
         self.refresh_messaging_policy(cx);
         self.refresh_safe_links(cx);
         self.follow_priority_contacts(cx);
+        self.refresh_storyline_policy(cx);
         self.refresh_sound_settings(cx);
         self.refresh_chat_settings(cx);
         self.refresh_app_bar_order(cx);
@@ -941,6 +965,7 @@ impl AppState {
             login_ended: false,
             live: LiveState::Off,
             last_sync: None,
+            behind: true,
             sync_progress: demo_sync_progress(mode.demo),
             mode,
             copilot_refused: false,
@@ -1085,6 +1110,7 @@ impl AppState {
             safe_links: Default::default(),
             priority_contacts: Default::default(),
             priority_contacts_task: None,
+            storyline_policy: teams_core::StorylinePolicy::default(),
             account_sounds: None,
             chat_settings,
             markdown_mode,
@@ -3759,6 +3785,10 @@ impl AppState {
                 self.diagnostics
                     .record(format!("connection: {connection:?}"));
                 let came_online = connection == ConnectionState::Online;
+                self.behind |= !matches!(
+                    connection,
+                    ConnectionState::Online | ConnectionState::Connecting
+                );
                 self.connection = connection;
                 if self.connection == ConnectionState::Online {
                     // The account that signed in works: the next refusal may retry SSO off again.
@@ -3997,6 +4027,13 @@ impl AppState {
             }
             BackendEvent::Typing(event) => self.apply_typing(event, cx),
             BackendEvent::Live(live) => {
+                // Before the comparison: a second message loss in a row is a new gap.
+                if matches!(
+                    live,
+                    LiveState::Reconnecting | LiveState::Failed | LiveState::MessageLoss
+                ) {
+                    self.fall_behind(cx);
+                }
                 if self.live == live {
                     return;
                 }
@@ -4049,6 +4086,9 @@ impl AppState {
                 }
             }
             BackendEvent::OrgMessage(message) => {
+                if !self.orgs.is_on(&message.org) {
+                    return;
+                }
                 self.org_unread
                     .entry(message.org.id.clone())
                     .or_default()
@@ -4056,7 +4096,12 @@ impl AppState {
                 cx.emit(AppEvent::OrgMessage(message));
                 cx.notify();
             }
-            BackendEvent::Synced { at, full } => {
+            BackendEvent::MayHaveMissed => self.fall_behind(cx),
+            BackendEvent::Synced {
+                at,
+                full,
+                closes_gap,
+            } => {
                 if full
                     && !self.mode.demo
                     && !self.mode.read_only
@@ -4076,12 +4121,20 @@ impl AppState {
                 }
                 let first = self.last_sync.is_none();
                 self.last_sync = Some(at);
+                let down = matches!(self.live, LiveState::Reconnecting | LiveState::Failed);
+                let caught_up = closes_gap && !down && std::mem::take(&mut self.behind);
                 if !first {
+                    if caught_up {
+                        cx.emit(AppEvent::Status);
+                    }
                     return;
                 }
                 self.refresh_saved(cx);
                 self.refresh_reminders(cx);
                 cx.emit(AppEvent::Status);
+            }
+            BackendEvent::MissedUpdates { since, quiet } => {
+                cx.emit(AppEvent::MissedUpdates { since, quiet })
             }
             BackendEvent::SyncProgress(progress) => {
                 if self.sync_progress != progress {
@@ -4725,6 +4778,7 @@ impl AppState {
                 Orgs {
                     active: Some(org.id.clone()),
                     list: vec![org],
+                    ..Default::default()
                 }
             }
             _ => Orgs::default(),
@@ -4769,7 +4823,7 @@ mod tests {
         AppEvent, AppState, Mode, Selection, chat_title, forget_pending_receipt, selection_for,
         selection_title,
     };
-    use crate::backend::{BackendEvent, ConnectionState};
+    use crate::backend::{BackendEvent, ConnectionState, LiveState};
     use crate::data::Person;
     use store::Sidebar;
 
@@ -5085,6 +5139,49 @@ mod tests {
         app.read_with(cx, |state, _| {
             assert!(state.directory.avatar("untracked").is_none());
         });
+    }
+
+    #[gpui_kit::test]
+    fn what_is_new_is_known_after_a_sync_with_a_working_connection(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let synced = |closes_gap| BackendEvent::Synced {
+            at: Utc::now(),
+            full: false,
+            closes_gap,
+        };
+        let known = |event: BackendEvent, cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                app.update(cx, |state, cx| {
+                    state.apply(event, cx);
+                    state.knows_what_is_new()
+                })
+            })
+        };
+        assert!(!known(BackendEvent::Live(LiveState::Connecting), cx));
+        assert!(!known(synced(false), cx), "a read before live updates work");
+        assert!(!known(BackendEvent::Live(LiveState::Live), cx));
+        assert!(known(synced(true), cx));
+        for gap in [
+            BackendEvent::Live(LiveState::Reconnecting),
+            BackendEvent::Live(LiveState::Failed),
+            BackendEvent::Live(LiveState::MessageLoss),
+            BackendEvent::Live(LiveState::MessageLoss),
+            BackendEvent::Connection(ConnectionState::Failed("no network".into())),
+            BackendEvent::MayHaveMissed,
+        ] {
+            assert!(!known(gap, cx));
+            assert!(!known(synced(false), cx), "a read from before the gap");
+            assert!(!known(BackendEvent::Live(LiveState::Connecting), cx));
+            assert!(!known(synced(false), cx), "a read while it connects");
+            assert!(!known(BackendEvent::Live(LiveState::Live), cx));
+            assert!(known(synced(true), cx));
+        }
+        assert!(!known(BackendEvent::Live(LiveState::Reconnecting), cx));
+        assert!(
+            !known(synced(true), cx),
+            "it broke off right after the read"
+        );
     }
 
     fn chat(id: &str, title: &str, unread: bool) -> ChatRecord {

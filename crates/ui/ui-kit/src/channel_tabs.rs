@@ -36,6 +36,7 @@ pub enum ChannelPane {
     Posts,
     Shared,
     Recap,
+    Storyline,
 }
 
 pub type SelectPane = Rc<dyn Fn(ChannelPane, &mut App)>;
@@ -252,12 +253,14 @@ pub fn render_tab_bar(
         .into_any_element()
 }
 
-/// Chat, Shared and, for meeting chats with a recording, Recap, then the tabs people added.
-/// `built_in_width` is laid over the tabs that always show.
+/// Chat, Shared and, for meeting chats with a recording or 1:1 chats with Storyline, those
+/// built-in tabs, then the tabs people added. `built_in_width` is laid over the tabs that always
+/// show.
 pub fn render_chat_bar(
     tabs: &[ChannelTabRecord],
     pane: ChannelPane,
     with_recap: bool,
+    with_storyline: bool,
     available_width: f32,
     built_in_width: impl IntoElement,
     actions: &TabBarActions,
@@ -266,6 +269,9 @@ pub fn render_chat_bar(
     let mut built_in = vec![tr("conversation.tab.chat"), tr("conversation.tab.shared")];
     if with_recap {
         built_in.push(tr("conversation.tab.recap"));
+    }
+    if with_storyline {
+        built_in.push(tr("conversation.tab.storyline"));
     }
     let visible = visible_tab_count(&built_in, tabs, available_width);
     let chat = tab_label(
@@ -290,6 +296,7 @@ pub fn render_chat_bar(
     )
     .debug_selector(|| CHAT_SHARED_TAB_TAG.into());
     let recap = with_recap.then(|| {
+        let select = select.clone();
         tab_label(
             "chat-tab-recap".into(),
             &tr("conversation.tab.recap"),
@@ -299,6 +306,16 @@ pub fn render_chat_bar(
         )
         .debug_selector(|| "shell/islands/main/recap-tab".into())
     });
+    let storyline = with_storyline.then(|| {
+        tab_label(
+            "chat-tab-storyline".into(),
+            &tr("conversation.tab.storyline"),
+            pane == ChannelPane::Storyline,
+            false,
+            move |_, cx| select(ChannelPane::Storyline, cx),
+        )
+        .debug_selector(|| "shell/islands/main/storyline-tab".into())
+    });
     header_tab_row()
         .child(
             header_tab_row()
@@ -307,6 +324,7 @@ pub fn render_chat_bar(
                 .child(chat)
                 .child(shared)
                 .children(recap)
+                .children(storyline)
                 .child(built_in_width),
         )
         .children(added_tabs(tabs, visible, actions))

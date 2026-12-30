@@ -61,9 +61,9 @@ pub use models::{
     ChannelLayoutRecord, ChannelLock, ChannelMentions, ChannelNotificationLevel,
     ChannelNotifications, ChannelReadState, ChannelRecord, ChannelTabRecord, ChatPreview,
     ChatRecord, ChatWriting, ConversationHit, DraftRecord, FolderRecord, GifRecord, ImageRecord,
-    MemberRecord, MessageImportance, MessageRecord, OutboxRecord, OutboxState, OutboxTarget,
-    ReadHorizonRecord, RecentScope, ReminderRecord, SavedRecording, SearchHit, Sidebar,
-    SidebarTeam, SyncState, TeamLayoutRecord, TeamRecord, TeamRights, UNKNOWN_USER_NAME,
+    MemberRecord, MessageImportance, MessageRecord, MessageVersion, OutboxRecord, OutboxState,
+    OutboxTarget, ReadHorizonRecord, RecentScope, ReminderRecord, SavedRecording, SearchHit,
+    Sidebar, SidebarTeam, SyncState, TeamLayoutRecord, TeamRecord, TeamRights, UNKNOWN_USER_NAME,
     UNRESOLVED_NAME_PREFIX, is_bot_id, resolved_name,
 };
 pub use search::{HIGHLIGHT_END, HIGHLIGHT_START, MessageScope, is_cjk};

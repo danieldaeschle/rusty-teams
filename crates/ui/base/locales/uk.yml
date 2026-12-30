@@ -85,9 +85,13 @@ settings:
     browser: "Браузер"
   search:
     no_results: Параметрів не знайдено
+  accounts:
+    org_in_use: "Зараз ви використовуєте цю організацію. Щоб вимкнути її, перейдіть до іншої."
+    org_detail: "Відображати цю організацію в списку організації та отримувати сповіщення"
   nav:
     files: "Файли та посилання"
     general: Загальні
+    accounts: "Облікові записи та організації"
     privacy: "Конфіденційність"
     notifications: Сповіщення та дії
     appearance: "Зовнішній вигляд і спеціальні можливості"
@@ -612,6 +616,17 @@ rail:
   calendar: Календар
   calls: Виклики
   agents: Агенти
+  other_orgs: "Дії в інших облікових записах й організаціях"
+  unread_chats: "Непрочитані повідомлення в чаті"
+  unread_channels: "Команди та канали"
+  switch_org: "Перейти"
+  pin_org: "Закріпити цю організацію"
+  unpin_org: "Відкріпити цю організацію"
+  pins_full: "Закріплено максимальну кількість осередків. Відкріпіть один із них, щоб додати інший."
+  all_activity: "Переглянути всі дії"
+  caught_up: "Ви все переглянули!"
+  org_signed_out: "Щоб переглянути нові дії, потрібно ввійти в цю організацію або Teams."
+  current_org: "Поточна організація"
   shortcut_activity: Відкрити «Дії»
   shortcut_chats: Показати чати
   shortcut_channels: Показати канали
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "Ми помітили, що ви говорили."
     keep_hand: "Залишити піднятою"
     five_minutes_left: "На нараді залишилося 5 хвилин."
+    spotlighted: "Ваше відео закріплено. Ваше відео в центрі уваги для всіх учасників наради."
+    no_longer_spotlighted: "Ваше відео більше не закріплено"
     hand_position: "Рука №%{position}"
     reconnecting: Повторне з’єднання...
     microphone: Мікрофон
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Люди з моєї та довірених організацій"
       people_in_my_org_no_guests: "Люди з моєї організації, без гостей"
       specific_people: "Певні учасники"
+    facilitator: "Facilitator"
     loading: "Завантаження параметрів наради..."
     no_label: "Немає"
     label_reason_title: "Потрібне обґрунтування"
@@ -1367,6 +1385,8 @@ calls:
     saving: "Збереження..."
     title: "Параметри наради"
   timer:
+    minutes: "Хвилини"
+    seconds: "Секунди"
     menu_item: "Таймер"
     start: "Почати"
     pause: "Пауза"
@@ -1411,6 +1431,8 @@ calls:
     unpin: "Відкріпити"
     whiteboard: "Дошка"
   people:
+    camera_on: "Камеру ввімкнено"
+    muted: "Мікрофон вимкнено"
     guest: "Гість"
     unverified: "Не перевірено"
     admit_all: "Впустити всіх"
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: Переглянути обліковий запис
   sign_out: "Вийти"
   switch_account: Змінити обліковий запис
+  add_account: "Додати інший обліковий запис"
   set_status_message: Указати опис стану
   resume_notifications: Відновити сповіщення
   chat_list: Список чатів
@@ -2229,6 +2252,7 @@ conversation:
     shared: Спільні
     chat: Чат
     recap: "Зведення"
+    storyline: Storyline
   details:
     open_channel: Відкрити відомості про канал
     close_channel: Закрити відомості про канал
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "Запланувати нараду"
   pin:
     fallback: Закріплене повідомлення
+    previous: "Попереднє закріплене повідомлення"
+    next: "Наступне закріплене повідомлення"
     unpin_for_everyone: Відкріпити для всіх
     position: "%{position} з %{total}"
   deleted_tombstone: Це повідомлення видалено.

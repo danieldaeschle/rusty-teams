@@ -61,7 +61,11 @@ fn pick_menu<T: Copy + PartialEq + 'static>(
         .into_any_element()
 }
 
-pub fn option_picks_view(edit_picks: &EditPicks, picks: &OptionPicks) -> Div {
+pub fn option_picks_view(
+    edit_picks: &EditPicks,
+    picks: &OptionPicks,
+    show_facilitator: bool,
+) -> Div {
     v_flex()
         .w_full()
         .gap(px(6.))
@@ -135,4 +139,16 @@ pub fn option_picks_view(edit_picks: &EditPicks, picks: &OptionPicks) -> Div {
                 |picks, value| picks.record_automatically = value,
             ),
         ))
+        .children(show_facilitator.then(|| {
+            option_row(
+                tr("calls.options.facilitator"),
+                pick_menu(
+                    "pick-facilitator",
+                    edit_picks,
+                    &ON_OFF,
+                    picks.facilitator,
+                    |picks, value| picks.facilitator = value,
+                ),
+            )
+        }))
 }

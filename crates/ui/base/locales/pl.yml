@@ -85,9 +85,13 @@ settings:
     browser: "Przeglądarka"
   search:
     no_results: Nie znaleziono ustawień
+  accounts:
+    org_in_use: "Używasz teraz tej organizacji. Przełącz się na inną, aby ją wyłączyć."
+    org_detail: "Pokaż tę organizację na liście organizacji i otrzymuj powiadomienia"
   nav:
     files: "Pliki i linki"
     general: Ogólne
+    accounts: "Konta i organizacje"
     privacy: "Prywatność"
     notifications: Powiadomienia i aktywność
     appearance: "Wygląd i dostępność"
@@ -612,6 +616,17 @@ rail:
   calendar: Kalendarz
   calls: Połączenia
   agents: Agenci
+  other_orgs: "Aktywność na innych kontach i w innych organizacjach"
+  unread_chats: "Nieprzeczytane wiadomości czatu"
+  unread_channels: "Zespoły i kanały"
+  switch_org: "Przełącz"
+  pin_org: "Przypnij tę organizację"
+  unpin_org: "Odepnij tę organizację"
+  pins_full: "Przypięto maksymalną liczbę dzierżaw. Odepnij jedną, aby dodać kolejną."
+  all_activity: "Zobacz całą aktywność"
+  caught_up: "Jesteś na bieżąco ze wszystkim!"
+  org_signed_out: "Ta organizacja lub aplikacja Teams wymaga zalogowania się, aby zobaczyć nową aktywność."
+  current_org: "Bieżąca organizacja"
   shortcut_activity: Otwórz Aktywność
   shortcut_chats: Pokaż czaty
   shortcut_channels: Pokaż kanały
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "Zauważyliśmy zakończenie wypowiedzi."
     keep_hand: "Trzymaj ją uniesioną"
     five_minutes_left: "Pozostało 5 minut spotkania."
+    spotlighted: "Jesteś uczestnikiem wyróżnionym. Twoje wideo jest wyróżnione dla wszystkich osób na spotkaniu."
+    no_longer_spotlighted: "Nie jesteś już uczestnikiem wyróżnionym"
     hand_position: "Ręka %{position}"
     reconnecting: Ponowne łączenie...
     microphone: Mikrofon
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Osoby z mojej organizacji i zaufanych organizacji"
       people_in_my_org_no_guests: "Osoby z mojej organizacji, bez gości"
       specific_people: "Określone osoby"
+    facilitator: "Facilitator"
     loading: "Wczytywanie opcji spotkania..."
     no_label: "Brak"
     label_reason_title: "Wymagane uzasadnienie"
@@ -1367,6 +1385,8 @@ calls:
     saving: "Zapisywanie..."
     title: "Opcje spotkania"
   timer:
+    minutes: "Minuty"
+    seconds: "Sekundy"
     menu_item: "Czasomierz"
     start: "Rozpocznij"
     pause: "Wstrzymaj"
@@ -1411,6 +1431,8 @@ calls:
     unpin: "Odepnij"
     whiteboard: "Tablica"
   people:
+    camera_on: "Kamera włączona"
+    muted: "Wyciszono"
     guest: "Gość"
     unverified: "Niezweryfikowane"
     admit_all: "Wpuść wszystkich"
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: Wyświetl konto
   sign_out: "Wyloguj się"
   switch_account: Przełącz konto
+  add_account: "Dodaj kolejne konto"
   set_status_message: Ustaw komunikat o stanie
   resume_notifications: Wznów powiadomienia
   chat_list: Lista czatów
@@ -2229,6 +2252,7 @@ conversation:
     shared: Udostępnione
     chat: Czat
     recap: Podsumowanie
+    storyline: Storyline
   details:
     open_channel: Otwórz szczegóły kanału
     close_channel: Zamknij szczegóły kanału
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "Zaplanuj spotkanie"
   pin:
     fallback: Przypięta wiadomość
+    previous: "Poprzednia przypięta wiadomość"
+    next: "Następna przypięta wiadomość"
     unpin_for_everyone: Odepnij dla wszystkich
     position: "%{position} z %{total}"
   deleted_tombstone: Ta wiadomość została usunięta.

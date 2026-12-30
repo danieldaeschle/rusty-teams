@@ -21,6 +21,8 @@ pub enum OpenTarget {
         conversation_id: String,
         message_id: String,
     },
+    /// The Activity tab.
+    Activity,
 }
 
 /// What the window does for an org: show it, or leave it after Microsoft refused its sign-in.
@@ -30,6 +32,10 @@ pub enum OrgRequest {
     Show { org: Org, open: Option<OpenTarget> },
     /// Open the target in the org that knows it.
     Open(OpenTarget),
+    /// Show the account with this name, or the default one.
+    Account(Option<String>),
+    /// Show this org of its account and open the target there, from another account's window.
+    OpenHere(OpenTarget),
     /// Go back to the home org, stop the refused guest org and say so.
     Refused(String),
     /// The guest org removed the account: close it if it is open, and drop it from the list.
@@ -83,12 +89,23 @@ impl AppState {
     }
 
     /// Orgs to offer in the account menu; a single org needs no switcher, like Teams.
-    pub fn switchable_orgs(&self) -> &[Org] {
-        if self.orgs.list.len() > 1 {
-            &self.orgs.list
-        } else {
-            &[]
+    pub fn switchable_orgs(&self) -> Vec<&Org> {
+        let on = |org: &&Org| self.orgs.is_on(org);
+        let orgs: Vec<&Org> = self.orgs.list.iter().filter(on).collect();
+        if orgs.len() > 1 { orgs } else { Vec::new() }
+    }
+
+    /// Takes which orgs of the account are switched off. Only the org the account shows saves it.
+    pub fn take_orgs_off(&mut self, off: Vec<String>, save: bool, cx: &mut Context<Self>) {
+        if self.orgs.off == off {
+            return;
         }
+        self.orgs.off = off;
+        if save {
+            self.save_orgs(&self.orgs);
+        }
+        cx.emit(AppEvent::Status);
+        cx.notify();
     }
 
     /// Chats with new messages in `org`, for the account menu; zero for this state's own org.
@@ -115,7 +132,7 @@ impl AppState {
     /// Whether any org in the switcher needs the user to sign in again.
     pub fn any_org_needs_sign_in(&self) -> bool {
         self.switchable_orgs()
-            .iter()
+            .into_iter()
             .any(|org| self.org_needs_sign_in(org))
     }
 
@@ -128,6 +145,33 @@ impl AppState {
             org: org.clone(),
             open: None,
         }));
+    }
+
+    /// Shows `org` of this account, also from another account's window.
+    pub fn bring_org(&mut self, org: &Org, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::Org(OrgRequest::Show {
+            org: org.clone(),
+            open: None,
+        }));
+    }
+
+    /// Brings this org to the window with its Activity tab, also from another account.
+    pub fn show_activity_here(&mut self, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::Org(OrgRequest::OpenHere(OpenTarget::Activity)));
+    }
+
+    /// Brings this org to the window, also from another account, and opens the message.
+    pub fn show_message_here(
+        &mut self,
+        conversation_id: String,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let target = OpenTarget::Message {
+            conversation_id,
+            message_id,
+        };
+        cx.emit(AppEvent::Org(OrgRequest::OpenHere(target)));
     }
 
     /// Switches the window to `org` and opens the message a notification stands for once the org

@@ -22,8 +22,9 @@ use chatsvc::{
     MessageLanguage, MessageLinks, MessageReminder, MessageWindow, Messages, PinnedMessage, Pins,
     PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
     SafeLinksClient, SafeLinksPolicy, SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote,
-    ThreadActivity, ThreadMembers, TranslateRequest, Translation, TranslationTrigger, Translator,
-    WindowDirection, WorkLocationKind, WorkflowPlace, WorkflowTemplates,
+    StorylinePolicy, ThreadActivity, ThreadMembers, TranslateRequest, Translation,
+    TranslationTrigger, Translator, WindowDirection, WorkLocationKind, WorkflowPlace,
+    WorkflowTemplates,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -64,6 +65,10 @@ pub struct DeltaPage {
 pub struct ChatsPage {
     pub items: Vec<Chat>,
     pub next_link: Option<String>,
+    /// What the first row is sorted by: nothing in the list changed later.
+    pub sorted_from: Option<DateTime<Utc>>,
+    /// Nothing on the pages after this one changed later. Only the chat service says so.
+    pub sorted_down_to: Option<DateTime<Utc>>,
 }
 
 #[allow(async_fn_in_trait)]
@@ -949,6 +954,10 @@ pub trait Remote {
 
     async fn allow_priority_messages(&self) -> Result<bool> {
         Err(Error::Unsupported("messaging policy"))
+    }
+
+    async fn storyline_policy(&self) -> Result<StorylinePolicy> {
+        Err(Error::Unsupported("storyline policy"))
     }
 
     async fn allow_paste_internet_image(&self) -> Result<bool> {
@@ -2473,6 +2482,12 @@ impl Remote for Graph {
             .await?)
     }
 
+    async fn storyline_policy(&self) -> Result<StorylinePolicy> {
+        Ok(LanguageSettingsClient::new(self.session())
+            .read_storyline_policy()
+            .await?)
+    }
+
     async fn allow_paste_internet_image(&self) -> Result<bool> {
         Ok(LanguageSettingsClient::new(self.session())
             .read_allow_paste_internet_image()
@@ -2734,6 +2749,8 @@ impl From<graph::Page<Chat>> for ChatsPage {
         ChatsPage {
             items: page.items,
             next_link: page.next_link,
+            sorted_from: None,
+            sorted_down_to: None,
         }
     }
 }

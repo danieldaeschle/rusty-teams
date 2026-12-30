@@ -1675,6 +1675,11 @@ fn seed_message_actions(state: &mut AppState) {
         tabs.map(|name| demo_tab(RELEASE_CHAT, name, "app", Some("https://apps.example.com/")))
             .into(),
     );
+    state.storyline_policy = teams_core::StorylinePolicy {
+        yammer_enabled: true,
+        storyline_enabled: true,
+        allow_storyline_post: true,
+    };
     let ids: Vec<String> = SAVED_MESSAGES.iter().map(|id| (*id).to_owned()).collect();
     let records = state
         .store

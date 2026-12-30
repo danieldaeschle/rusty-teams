@@ -85,9 +85,13 @@ settings:
     browser: "瀏覽器"
   search:
     no_results: 找不到設定
+  accounts:
+    org_in_use: "您正在使用此組織。若要將其關閉，請切換到其他組織。"
+    org_detail: "在您的組織清單中顯示此組織並接收通知"
   nav:
     files: "檔案與連結"
     general: 一般
+    accounts: "帳戶與組織"
     privacy: "隱私權"
     notifications: "通知與活動"
     appearance: 外觀和協助工具
@@ -612,6 +616,17 @@ rail:
   calendar: 行事曆
   calls: 通話
   agents: 代理程式
+  other_orgs: "其他帳戶和組織中的活動"
+  unread_chats: "未讀取的聊天訊息"
+  unread_channels: "Teams 和頻道"
+  switch_org: "切換"
+  pin_org: "釘選此組織"
+  unpin_org: "取消釘選此組織"
+  pins_full: "已釘選租用戶上限。移除釘選一個以新增另一個。"
+  all_activity: "查看所有活動"
+  caught_up: "您全部完成了!"
+  org_signed_out: "此組織或 Teams 需要您登入才能查看新活動。"
+  current_org: "目前組織"
   shortcut_activity: 開啟最新動態
   shortcut_chats: 顯示聊天
   shortcut_channels: 顯示頻道
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "您應該已經發言完畢。"
     keep_hand: "維持舉手狀態"
     five_minutes_left: "會議還剩 5 分鐘。"
+    spotlighted: "您已成為焦點。系統會為會議中的每個人醒目提示您的影片。"
+    no_longer_spotlighted: "您已不再是聚焦對象"
     hand_position: "舉手順序 %{position}"
     reconnecting: 重新連線中...
     microphone: 麥克風
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "我組織中的人員和信任的組織"
       people_in_my_org_no_guests: "我組織中的人員（不含來賓）"
       specific_people: "特定人員"
+    facilitator: "Facilitator"
     loading: "正在載入會議選項..."
     no_label: "無"
     label_reason_title: "需要理由"
@@ -1367,6 +1385,8 @@ calls:
     saving: "儲存中..."
     title: "會議選項"
   timer:
+    minutes: "分鐘"
+    seconds: "秒"
     menu_item: "計時器"
     start: "開始"
     pause: "暫停"
@@ -1411,6 +1431,8 @@ calls:
     unpin: "取消釘選"
     whiteboard: "白板"
   people:
+    camera_on: "攝影機已開啟"
+    muted: "已靜音"
     guest: "來賓"
     unverified: "未驗證"
     admit_all: "全部准許"
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: 檢視帳戶
   sign_out: "登出"
   switch_account: 切換帳戶
+  add_account: "新增另一個帳戶"
   set_status_message: 設定狀態訊息
   resume_notifications: 恢復通知
   chat_list: 聊天清單
@@ -2229,6 +2252,7 @@ conversation:
     shared: 共用
     chat: 聊天
     recap: 回顧
+    storyline: Storyline
   details:
     open_channel: 開啟頻道詳細資料
     close_channel: 關閉頻道詳細資料
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "排程會議"
   pin:
     fallback: 已釘選訊息
+    previous: "上一則已釘選訊息"
+    next: "下一則已釘選訊息"
     unpin_for_everyone: 為所有人取消釘選
     position: "%{position} / %{total}"
   deleted_tombstone: "已刪除此訊息。"

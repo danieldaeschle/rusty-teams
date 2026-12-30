@@ -99,6 +99,13 @@ impl ColdStartEmailPrompt {
         if email.is_empty() {
             return;
         }
+        // The restart after the lookup would end the call of another account.
+        if self.app.read(cx).call_elsewhere {
+            self.app.update(cx, |state, cx| {
+                state.raise_notice(tr("calls.notice.already_in_call"), None, cx)
+            });
+            return;
+        }
         if cfg!(windows) {
             self.save_os_sso(cx);
         }
@@ -247,6 +254,18 @@ mod tests {
         cx.update(|_, cx| {
             assert!(!prompt.read(cx).checking, "the form takes another email");
             assert_eq!(app.read(cx).cold_start_account_change, None);
+        });
+
+        // A call of another account: the restart would end it.
+        cx.update(|window, cx| {
+            app.update(cx, |state, _| state.call_elsewhere = true);
+            prompt.update(cx, |prompt, cx| {
+                prompt.input.update(cx, |input, cx| {
+                    input.set_value("bob@contoso.example", window, cx)
+                });
+                prompt.submit(window, cx);
+                assert!(!prompt.checking);
+            });
         });
     }
 }

@@ -85,9 +85,13 @@ settings:
     browser: "Navigateur"
   search:
     no_results: Aucun paramètre trouvé
+  accounts:
+    org_in_use: "Vous utilisez cette organisation en ce moment. Passez à une autre pour la désactiver."
+    org_detail: "Affichez cette organisation dans votre liste d’organisations et recevez des notifications"
   nav:
     files: "Fichiers et liens"
     general: Général
+    accounts: "Comptes et organisations"
     privacy: "Confidentialité"
     notifications: Notifications et activité
     appearance: Apparence et accessibilité
@@ -612,6 +616,17 @@ rail:
   calendar: Calendrier
   calls: Appels
   agents: "Assistants"
+  other_orgs: "Activité dans d’autres comptes et d’autres organisations"
+  unread_chats: "Messages de conversation non lus"
+  unread_channels: "Équipes et canaux"
+  switch_org: "Basculer"
+  pin_org: "Épingler cette organisation"
+  unpin_org: "Désépingler cette organisation"
+  pins_full: "Le nombre maximal de locataires est épinglé. Désépinglez-en un pour en ajouter un autre."
+  all_activity: "Afficher toutes les activités"
+  caught_up: "Vous êtes à jour!"
+  org_signed_out: "Cette organisation ou Teams nécessite que vous vous connectiez pour voir la nouvelle activité."
+  current_org: "Organisation actuelle"
   shortcut_activity: Ouvrir Activité
   shortcut_chats: Afficher les conversations
   shortcut_channels: Afficher les canaux
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "Nous avons détecté que vous avez parlé."
     keep_hand: "La garder en l’air"
     five_minutes_left: "Il reste 5 minutes à votre réunion."
+    spotlighted: "Vous êtes mis(e) en évidence. Votre vidéo est mise en surbrillance pour tous les participants à la réunion."
+    no_longer_spotlighted: "Vous n'êtes plus mis(e) en évidence"
     hand_position: "Main %{position}"
     reconnecting: Reconnexion…
     microphone: "Micro"
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Personnes de mon organisation et des organisations de confiance"
       people_in_my_org_no_guests: "Personnes de mon organisation, sans les invités"
       specific_people: "Personnes spécifiques"
+    facilitator: "Facilitator"
     loading: "Chargement des options de la réunion..."
     no_label: "Aucun"
     label_reason_title: "Justification requise"
@@ -1367,6 +1385,8 @@ calls:
     saving: "Enregistrement..."
     title: "Options de la réunion"
   timer:
+    minutes: "Minutes"
+    seconds: "Secondes"
     menu_item: "Minuteur"
     start: "Démarrer"
     pause: "Pause"
@@ -1411,6 +1431,8 @@ calls:
     unpin: "Désépingler"
     whiteboard: "Tableau blanc"
   people:
+    camera_on: "Caméra activée"
+    muted: "Micro coupé"
     guest: "Invité"
     unverified: "Non vérifié"
     admit_all: "Tout admettre"
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: Afficher le compte
   sign_out: "Se déconnecter"
   switch_account: "Changer de compte"
+  add_account: "Ajouter un autre compte"
   set_status_message: "Définir le message de statut"
   resume_notifications: Reprendre les notifications
   chat_list: Liste des conversations
@@ -2229,6 +2252,7 @@ conversation:
     shared: Fichiers
     chat: Conversation
     recap: "Résumé"
+    storyline: Storyline
   details:
     open_channel: Ouvrir les détails du canal
     close_channel: Fermer les détails du canal
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "Planifier une réunion"
   pin:
     fallback: Message épinglé
+    previous: "Message épinglé précédent"
+    next: "Message épinglé suivant"
     unpin_for_everyone: Désépingler pour tout le monde
     position: "%{position} sur %{total}"
   deleted_tombstone: Ce message a été supprimé.

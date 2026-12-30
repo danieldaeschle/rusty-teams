@@ -16,7 +16,7 @@ pub use channel_feed::{
     ChannelFeed, FeedFollow, ThreadState, parse_shared_reply_ids, parse_thread_states,
 };
 pub use folders::{Folder, FolderKind, Folders, parse_folders};
-pub use pinbar::{ChatPinbar, PinnedMessage};
+pub use pinbar::{ChatPinbar, PinnedMessage, entity_tab_link};
 pub use posts::{PINNED_POSTS_PAGE_SIZE, PinnedPostsPage, parse_pinned_posts};
 pub use state::{PinnedChannels, PinnedChats};
 pub use tags::{TagCard, TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTags};

@@ -77,9 +77,13 @@ settings:
     browser: "ブラウザー"
   search:
     no_results: 設定が見つかりません
+  accounts:
+    org_in_use: "現在この組織を使用しています。オフにするには、別の組織に切り替えてください。"
+    org_detail: "この組織を組織リストに表示し、通知を受け取る"
   nav:
     files: "ファイルとリンク"
     general: 全般
+    accounts: "アカウントと組織"
     privacy: "プライバシー"
     notifications: 通知とアクティビティ
     appearance: "表示とアクセシビリティ"
@@ -520,6 +524,17 @@ rail:
   calendar: 予定表
   calls: 通話
   agents: エージェント
+  other_orgs: "他のアカウントと組織でのアクティビティ"
+  unread_chats: "チャットの未読メッセージ"
+  unread_channels: "チームとチャネル"
+  switch_org: "切り替え"
+  pin_org: "この組織をピン留めする"
+  unpin_org: "この組織のピン留めを外す"
+  pins_full: "最大数のテナントがピン留めされています。1 つのピン留めを外して別のテナントを追加してください。"
+  all_activity: "すべてのアクティビティを表示する"
+  caught_up: "未読はありません"
+  org_signed_out: "この組織または Teams では、新しいアクティビティを表示するためにサインインする必要があります。"
+  current_org: "現在の組織"
   shortcut_activity: アクティビティを開く
   shortcut_chats: チャットを表示
   shortcut_channels: チャネルを表示
@@ -882,6 +897,8 @@ calls:
     you_spoke: "あなたが話し終わったことを確認しました。"
     keep_hand: "手を上げたままにする"
     five_minutes_left: "会議の残り時間は 5 分です。"
+    spotlighted: "あなたにスポットライトが設定されました。会議中のすべてのユーザーに対して、ビデオが強調表示されます。"
+    no_longer_spotlighted: "あなたへのスポットライトの設定が解除されました"
     hand_position: "挙手 %{position}"
     reconnecting: 再接続しています...
     microphone: マイク
@@ -1235,6 +1252,8 @@ calls:
     unpin: "ピン留めを外す"
     whiteboard: "ホワイトボード"
   people:
+    camera_on: "カメラ オン"
+    muted: "ミュート中"
     guest: "ゲスト"
     unverified: "未確認"
     admit_all: "全員の参加を許可"
@@ -1627,6 +1646,7 @@ status_menu:
   view_account: アカウントを表示
   sign_out: "サインアウト"
   switch_account: アカウントを切り替える
+  add_account: "別のアカウントを追加"
   set_status_message: ステータス メッセージを設定
   resume_notifications: 通知を再開
   chat_list: チャット リスト
@@ -1988,6 +2008,8 @@ conversation:
     schedule_meeting: "会議をスケジュール"
   pin:
     fallback: ピン留めしたメッセージ
+    previous: "前のピン留めしたメッセージ"
+    next: "次のピン留めしたメッセージ"
     unpin_for_everyone: "すべてのユーザーのピン留めを外す"
     position: "%{position}/%{total}"
   deleted_tombstone: このメッセージは削除されました。

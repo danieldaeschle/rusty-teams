@@ -5,6 +5,7 @@
 //! the [`super::NativeMenu`] API working on every platform.
 
 use crate::root::WindowState;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Context, DismissEvent, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Pixels,
     Point, Render, Subscription, Window, anchored, deferred, div, px,
@@ -86,7 +87,7 @@ fn build_popup(
                         .icon(*icon)
                         .action(action)
                         .disabled(disabled)
-                        .checked(checked),
+                        .when(checked, |item| item.checked(true)),
                 ),
                 NativeMenuItem::Item {
                     label,

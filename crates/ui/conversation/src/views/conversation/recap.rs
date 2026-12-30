@@ -518,11 +518,13 @@ impl ConversationView {
             return None;
         }
         let with_recap = self.has_recap_tab(cx);
+        let with_storyline = self.has_storyline_tab(cx);
         let available = self.room_for_tabs(window, cx);
         Some(render_chat_bar(
             &self.channel_tabs,
             self.pane,
             with_recap,
+            with_storyline,
             available,
             self.header_fit.record_tabs(),
             &self.tab_bar_actions(cx),

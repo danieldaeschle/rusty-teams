@@ -85,9 +85,13 @@ settings:
     browser: "Браузер"
   search:
     no_results: Параметры не найдены
+  accounts:
+    org_in_use: "Сейчас вы используете эту организацию. Чтобы отключить ее, переключитесь на другую."
+    org_detail: "Отображать эту организацию в списке организаций и получать уведомления"
   nav:
     files: "Файлы и ссылки"
     general: Общие
+    accounts: "Учетные записи и организации"
     privacy: "Конфиденциальность"
     notifications: Уведомления и действия
     appearance: Оформление и специальные возможности
@@ -612,6 +616,17 @@ rail:
   calendar: Календарь
   calls: Звонки
   agents: Агенты
+  other_orgs: "Действия в других учетных записях и организациях"
+  unread_chats: "Непрочитанные сообщения чата"
+  unread_channels: "Команды и каналы"
+  switch_org: "Переключить"
+  pin_org: "Закрепить эту организацию"
+  unpin_org: "Открепить эту организацию"
+  pins_full: "Закреплено максимальное число клиентов. Открепите один, чтобы добавить другой."
+  all_activity: "Просмотреть все действия"
+  caught_up: "Больше ничего нет!"
+  org_signed_out: "Для просмотра новых действий этой организации или Teams требуется, чтобы вы выполнили вход."
+  current_org: "Текущая организация"
   shortcut_activity: Открыть «Действия»
   shortcut_chats: Показать чаты
   shortcut_channels: Показать каналы
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "Мы заметили, что вы уже высказались."
     keep_hand: "Оставьте руку поднятой"
     five_minutes_left: "До конца собрания осталось 5 минут."
+    spotlighted: "Ваше видео закреплено. Ваше видео выделено для всех участников собрания."
+    no_longer_spotlighted: "Ваше видео больше не закреплено"
     hand_position: "Рука %{position}"
     reconnecting: Повторное подключение...
     microphone: Микрофон
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Люди из моей организации и доверенных организаций"
       people_in_my_org_no_guests: "Люди из моей организации, без гостей"
       specific_people: "Определенные пользователи"
+    facilitator: "Facilitator"
     loading: "Загрузка параметров собрания..."
     no_label: "Нет"
     label_reason_title: "Требуется обоснование"
@@ -1367,6 +1385,8 @@ calls:
     saving: "Сохранение..."
     title: "Параметры собрания"
   timer:
+    minutes: "Минуты"
+    seconds: "Секунды"
     menu_item: "Таймер"
     start: "Начать"
     pause: "Приостановить"
@@ -1411,6 +1431,8 @@ calls:
     unpin: "Открепить"
     whiteboard: "Доска"
   people:
+    camera_on: "Камера включена"
+    muted: "Микрофон выключен"
     guest: "Гость"
     unverified: "Не проверено"
     admit_all: "Допустить всех"
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: Просмотреть учетную запись
   sign_out: "Выйти"
   switch_account: Сменить учетную запись
+  add_account: "Добавить еще одну учетную запись"
   set_status_message: "Задать подпись к статусу"
   resume_notifications: Возобновить уведомления
   chat_list: Список чатов
@@ -2229,6 +2252,7 @@ conversation:
     shared: Общие
     chat: Чат
     recap: Сводка
+    storyline: Storyline
   details:
     open_channel: Открыть сведения о канале
     close_channel: Закрыть сведения о канале
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "Запланировать собрание"
   pin:
     fallback: Закрепленное сообщение
+    previous: "Предыдущее закрепленное сообщение"
+    next: "Следующее закрепленное сообщение"
     unpin_for_everyone: Открепить для всех
     position: "%{position} из %{total}"
   deleted_tombstone: "Сообщение удалено."

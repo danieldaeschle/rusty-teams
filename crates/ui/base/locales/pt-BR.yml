@@ -85,9 +85,13 @@ settings:
     browser: "Navegador"
   search:
     no_results: Nenhuma configuração encontrada
+  accounts:
+    org_in_use: "Você está usando esta organização agora. Mude para outra para desativá-la."
+    org_detail: "Mostrar esta organização na sua lista da organização e receber notificações"
   nav:
     files: "Arquivos e links"
     general: Geral
+    accounts: "Contas e organizações"
     privacy: "Privacidade"
     notifications: Notificações e atividade
     appearance: Aparência e acessibilidade
@@ -612,6 +616,17 @@ rail:
   calendar: Calendário
   calls: Chamadas
   agents: Agentes
+  other_orgs: "Atividade em outras contas e organizações"
+  unread_chats: "Mensagens de chat não lidas"
+  unread_channels: "Equipes e Canais"
+  switch_org: "Alternar"
+  pin_org: "Fixar esta organização"
+  unpin_org: "Desafixar esta organização"
+  pins_full: "O máximo de locatários está fixado. Desafixe um para adicionar outro."
+  all_activity: "Ver todas as atividades"
+  caught_up: "Você está atualizado!"
+  org_signed_out: "Esta organização ou o Teams precisa que você entre para ver a nova atividade."
+  current_org: "Organização atual"
   shortcut_activity: Abrir Atividade
   shortcut_chats: Mostrar Chats
   shortcut_channels: Mostrar Canais
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "Notamos que você falou."
     keep_hand: "Mantenha-a levantada"
     five_minutes_left: "5 minutos restantes na reunião."
+    spotlighted: "Você está destacado. Seu vídeo está destacado para todos na reunião."
+    no_longer_spotlighted: "Você não está mais destacado"
     hand_position: "Mão %{position}"
     reconnecting: Reconectando...
     microphone: Microfone
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Pessoas na minha organização e em organizações confiáveis"
       people_in_my_org_no_guests: "Pessoas na minha organização, sem convidados"
       specific_people: "Pessoas específicas"
+    facilitator: "Facilitator"
     loading: "Carregando as opções da reunião..."
     no_label: "Nenhum"
     label_reason_title: "Justificativa necessária"
@@ -1367,6 +1385,8 @@ calls:
     saving: "Salvando..."
     title: "Opções de reunião"
   timer:
+    minutes: "Minutos"
+    seconds: "Segundos"
     menu_item: "Temporizador"
     start: "Iniciar"
     pause: "Pausar"
@@ -1411,6 +1431,8 @@ calls:
     unpin: "Desafixar"
     whiteboard: "Quadro de comunicações"
   people:
+    camera_on: "Câmera ligada"
+    muted: "Com mudo"
     guest: "Convidado"
     unverified: "Não verificado"
     admit_all: "Admitir todos"
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: Ver conta
   sign_out: "Sair"
   switch_account: "Alternar conta"
+  add_account: "Adicionar outra conta"
   set_status_message: Definir mensagem de status
   resume_notifications: Retomar notificações
   chat_list: Lista de chats
@@ -2229,6 +2252,7 @@ conversation:
     shared: "Compartilhado"
     chat: "Bater papo"
     recap: "Resumo"
+    storyline: Storyline
   details:
     open_channel: "Abrir os detalhes do canal"
     close_channel: "Fechar os detalhes do canal"
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "Agendar reunião"
   pin:
     fallback: "Mensagem fixada"
+    previous: "Mensagem fixada anterior"
+    next: "Próxima mensagem fixada"
     unpin_for_everyone: "Desafixar para todos"
     position: "%{position} de %{total}"
   deleted_tombstone: "Esta mensagem foi excluída."

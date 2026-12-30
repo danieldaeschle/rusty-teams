@@ -83,6 +83,7 @@ mod scheduled;
 mod send;
 mod shared;
 mod shared_upload;
+mod storyline;
 mod suggested_replies;
 mod thread_pane;
 mod transcript;
@@ -494,6 +495,7 @@ pub struct ConversationView {
     opened_offline: bool,
     pane: ChannelPane,
     recap: recap::RecapState,
+    storyline: storyline::StorylinePane,
     recap_search: Entity<InputState>,
     channel_tabs: Vec<ChannelTabRecord>,
     tab_links: HashMap<String, String>,
@@ -1291,6 +1293,7 @@ impl ConversationView {
             opened_offline: false,
             pane: ChannelPane::Posts,
             recap: recap::RecapState::default(),
+            storyline: storyline::StorylinePane::default(),
             recap_search,
             channel_tabs: Vec::new(),
             tab_links: HashMap::new(),
@@ -1374,6 +1377,7 @@ impl ConversationView {
         }
         if covered {
             self.chat_call = None;
+            self.storyline.clear_shown();
             self.shared.cover_bulk_delete_context();
             self.save_draft_now(cx);
         } else {
@@ -1468,6 +1472,7 @@ impl ConversationView {
                     None => {
                         self.shared.cancel_bulk_delete();
                         self.leave_thread_pane(cx);
+                        self.close_storyline();
                         self.current = None;
                         self.rebuild(true, cx);
                     }
@@ -1507,6 +1512,7 @@ impl ConversationView {
                 self.refresh_shared_after_visibility_change(cx);
             }
             AppEvent::Directory => {
+                self.reload_channel_tabs(cx);
                 self.refresh_reactor_names(cx);
                 cx.notify();
             }
@@ -1532,6 +1538,7 @@ impl ConversationView {
             | AppEvent::MediaViewer { .. }
             | AppEvent::StatusMessage
             | AppEvent::SyncProgress
+            | AppEvent::MissedUpdates { .. }
             | AppEvent::Calendar(_)
             | AppEvent::ShowCalendar { .. }
             | AppEvent::DeviceSettings(_)
@@ -1559,8 +1566,11 @@ impl ConversationView {
                 self.follow_chat_call(cx);
                 cx.notify();
             }
-            AppEvent::Refresh => cx.notify(),
-            AppEvent::Saved | AppEvent::Reminders => cx.notify(),
+            AppEvent::Saved | AppEvent::Reminders | AppEvent::Refresh => cx.notify(),
+            AppEvent::StorylinePolicy => {
+                self.reload_channel_tabs(cx);
+                cx.notify();
+            }
             AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.refresh_rows(cx),
             AppEvent::ChatSettings => {
@@ -2802,6 +2812,7 @@ impl Render for ConversationView {
             );
         }
         let recap_active = self.recap_active();
+        let storyline_active = self.storyline_active();
         // Rows still building or a fetch in flight: placeholders follow, not the empty state.
         let loading = self
             .current
@@ -2833,6 +2844,8 @@ impl Render for ConversationView {
             Some(self.render_shared(cx))
         } else if self.recap_active() {
             Some(self.render_recap(cx))
+        } else if storyline_active {
+            Some(self.render_storyline(window, cx))
         } else if let Some(start) = self.notes_space() {
             Some(notes_space::render_notes_space(
                 &self.app.read(cx).directory,
@@ -2918,7 +2931,7 @@ impl Render for ConversationView {
             )
             .children(bottom_new_post.map(|post| runway(post, comfy)))
             .when(
-                !in_feed && !recap_active && !self.shared_active(),
+                !in_feed && !recap_active && !self.shared_active() && !storyline_active,
                 |column| match (&request, &forward_selection) {
                     _ if hides_request => column,
                     (Some(request), _) => {

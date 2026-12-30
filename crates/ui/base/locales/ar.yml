@@ -85,9 +85,13 @@ settings:
     browser: "المتصفح"
   search:
     no_results: لم يتم العثور على أي إعدادات
+  accounts:
+    org_in_use: "أنت تستخدم هذه المؤسسة الآن. بدّل إلى مؤسسة أخرى لإيقاف تشغيلها."
+    org_detail: "إظهار هذه المؤسسة في قائمة مؤسستك وتلقي الإعلامات"
   nav:
     files: "الملفات والارتباطات"
     general: عام
+    accounts: "الحسابات والمؤسسات"
     privacy: "الخصوصية"
     notifications: "الإعلامات والنشاط"
     appearance: المظهر وإمكانية الوصول
@@ -612,6 +616,17 @@ rail:
   calendar: التقويم
   calls: المكالمات
   agents: الوكلاء
+  other_orgs: "النشاط في حسابات أخرى أو مؤسسات أخرى"
+  unread_chats: "رسائل الدردشة غير المقروءة"
+  unread_channels: "الفرق والقنوات"
+  switch_org: "تبديل"
+  pin_org: "تثبيت هذه المؤسسة"
+  unpin_org: "إزالة تثبيت هذه المؤسسة"
+  pins_full: "تم تثبيت الحد الأقصى للمستأجرين. قم بإلغاء تثبيت أحدها لإضافة آخر."
+  all_activity: "عرض كل الأنشطة"
+  caught_up: "لقد اطلعت على كل شيء هنا!"
+  org_signed_out: "تحتاج هذه المؤسسة أو Teams منك تسجيل الدخول للاطلاع على نشاط جديد."
+  current_org: "المؤسسة الحالية"
   shortcut_activity: فتح النشاط
   shortcut_chats: عرض المحادثات
   shortcut_channels: عرض القنوات
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "لاحظنا أنك انتهيت من التحدث."
     keep_hand: "الاحتفاظ به مرفوع"
     five_minutes_left: "متبقي 5 دقائق في اجتماعك."
+    spotlighted: "يتم تسليط الضوء عليك. الفيديو الخاص بك مميز للجميع في الاجتماع."
+    no_longer_spotlighted: "لم يعد يتم تسليط الضوء عليك"
     hand_position: "اليد رقم %{position}"
     reconnecting: إعادة الاتصال...
     microphone: "الميكروفون"
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "الأشخاص في منظمتي والمنظمات الموثوقة"
       people_in_my_org_no_guests: "الأشخاص في منظمتي، دون الضيوف"
       specific_people: "أشخاص معينون"
+    facilitator: "Facilitator"
     loading: "جارٍ تحميل خيارات الاجتماع..."
     no_label: "بدون"
     label_reason_title: "المبرر مطلوب"
@@ -1367,6 +1385,8 @@ calls:
     saving: "جارٍ الحفظ..."
     title: "خيارات الاجتماع"
   timer:
+    minutes: "الدقائق"
+    seconds: "الثواني"
     menu_item: "المؤقت"
     start: "بدء"
     pause: "إيقاف مؤقت"
@@ -1411,6 +1431,8 @@ calls:
     unpin: "إلغاء التثبيت"
     whiteboard: "لوحة بيضاء"
   people:
+    camera_on: "الكاميرا قيد التشغيل"
+    muted: "مكتوم"
     guest: "ضيف"
     unverified: "لم يتم التحقق منه"
     admit_all: "السماح للجميع"
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: عرض الحساب
   sign_out: "تسجيل الخروج"
   switch_account: تبديل الحساب
+  add_account: "إضافة حساب آخر"
   set_status_message: تعيين رسالة الحالة
   resume_notifications: استئناف الإشعارات
   chat_list: قائمة المحادثات
@@ -2229,6 +2252,7 @@ conversation:
     shared: المشترك
     chat: محادثة
     recap: ملخص
+    storyline: Storyline
   details:
     open_channel: فتح تفاصيل القناة
     close_channel: إغلاق تفاصيل القناة
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "جدولة اجتماع"
   pin:
     fallback: رسالة مثبّتة
+    previous: "الرسالة المثبتة السابقة"
+    next: "الرسالة المثبتة التالية"
     unpin_for_everyone: "إلغاء التثبيت للجميع"
     position: "%{position} من %{total}"
   deleted_tombstone: تم حذف هذه الرسالة.

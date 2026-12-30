@@ -14,6 +14,16 @@ impl Native {
         None
     }
 
+    pub fn open_hosted(
+        _profile: &WebViewProfile,
+        _page_html: String,
+        _window: &Window,
+    ) -> Option<(Native, UnboundedReceiver<String>)> {
+        None
+    }
+
+    pub fn post(&self, _json: String) {}
+
     pub fn place(
         &self,
         _bounds: Bounds<Pixels>,

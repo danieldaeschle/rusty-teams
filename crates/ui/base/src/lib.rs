@@ -1,3 +1,4 @@
+pub mod accounts;
 pub mod app_icon;
 pub mod app_quit;
 pub mod autostart;

@@ -48,7 +48,8 @@ pub enum PopupMenuItem {
         icon: Option<Icon>,
         label: SharedString,
         disabled: bool,
-        checked: bool,
+        /// `None` for a row that is no choice.
+        checked: Option<bool>,
         is_link: bool,
         action: Option<Box<dyn Action>>,
         // For link item
@@ -58,7 +59,8 @@ pub enum PopupMenuItem {
     ElementItem {
         icon: Option<Icon>,
         disabled: bool,
-        checked: bool,
+        /// `None` for a row that is no choice.
+        checked: Option<bool>,
         action: Option<Box<dyn Action>>,
         render: Box<dyn Fn(&mut Window, &mut App) -> AnyElement + 'static>,
         handler: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
@@ -92,7 +94,7 @@ impl PopupMenuItem {
             icon: None,
             label: label.into(),
             disabled: false,
-            checked: false,
+            checked: None,
             action: None,
             is_link: false,
             handler: None,
@@ -109,7 +111,7 @@ impl PopupMenuItem {
         PopupMenuItem::ElementItem {
             icon: None,
             disabled: false,
-            checked: false,
+            checked: None,
             action: None,
             render: Box::new(move |window, cx| builder(window, cx).into_any_element()),
             handler: None,
@@ -203,10 +205,10 @@ impl PopupMenuItem {
     pub fn checked(mut self, checked: bool) -> Self {
         match &mut self {
             PopupMenuItem::Item { checked: c, .. } => {
-                *c = checked;
+                *c = Some(checked);
             }
             PopupMenuItem::ElementItem { checked: c, .. } => {
-                *c = checked;
+                *c = Some(checked);
             }
             _ => {}
         }
@@ -339,7 +341,7 @@ impl PopupMenuItem {
             icon: None,
             label: label.into(),
             disabled: false,
-            checked: false,
+            checked: None,
             action: None,
             is_link: true,
             handler: Some(Rc::new(move |_, _, cx| cx.open_url(&href))),
@@ -372,10 +374,10 @@ impl PopupMenuItem {
     fn has_left_icon(&self, check_side: Side) -> bool {
         match self {
             PopupMenuItem::Item { icon, checked, .. } => {
-                icon.is_some() || (check_side.is_left() && *checked)
+                icon.is_some() || (check_side.is_left() && *checked == Some(true))
             }
             PopupMenuItem::ElementItem { icon, checked, .. } => {
-                icon.is_some() || (check_side.is_left() && *checked)
+                icon.is_some() || (check_side.is_left() && *checked == Some(true))
             }
             PopupMenuItem::Submenu { icon, .. } => icon.is_some(),
             _ => false,
@@ -384,10 +386,16 @@ impl PopupMenuItem {
 
     #[inline]
     fn is_checked(&self) -> bool {
+        self.checked_state() == Some(true)
+    }
+
+    /// Whether a row that is a choice is the chosen one.
+    fn checked_state(&self) -> Option<bool> {
         match self {
-            PopupMenuItem::Item { checked, .. } => *checked,
-            PopupMenuItem::ElementItem { checked, .. } => *checked,
-            _ => false,
+            PopupMenuItem::Item { checked, .. } | PopupMenuItem::ElementItem { checked, .. } => {
+                *checked
+            }
+            _ => None,
         }
     }
 
@@ -804,7 +812,7 @@ impl PopupMenu {
         self.menu_items.push(
             PopupMenuItem::element(builder)
                 .action(action)
-                .checked(checked)
+                .when(checked, |item| item.checked(true))
                 .disabled(disabled),
         );
         self
@@ -909,7 +917,7 @@ impl PopupMenu {
             PopupMenuItem::new(label)
                 .when_some(icon, |item, icon| item.icon(icon))
                 .disabled(disabled)
-                .checked(checked)
+                .when(checked, |item| item.checked(true))
                 .action(action),
         );
         self
@@ -1144,6 +1152,35 @@ impl PopupMenu {
         // For parent AppMenuBar to handle.
         if self.parent_menu.is_none() {
             cx.propagate();
+        }
+    }
+
+    /// Whether the focus is in the submenu of this row. Pointing at the row or selecting it shows
+    /// the submenu too, but leaves the focus here.
+    fn is_in_submenu(&self, ix: usize, window: &Window, cx: &App) -> bool {
+        self.selected_index == Some(ix)
+            && self
+                .active_submenu()
+                .is_some_and(|menu| menu.read(cx).focus_handle.contains_focused(window, cx))
+    }
+
+    /// A screen reader enters or leaves the submenu of this row, like the arrow keys. `None` does
+    /// what is not the case now.
+    fn on_submenu_request(
+        &mut self,
+        ix: usize,
+        enter: Option<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_inside = self.is_in_submenu(ix, window, cx);
+        if enter.unwrap_or(!is_inside) {
+            self.set_selected_index(ix, cx);
+            self._select_submenu(window, cx);
+        } else if is_inside {
+            self._unselect_submenu(window, cx);
+            self.focus_handle.focus(window, cx);
+            cx.notify();
         }
     }
 
@@ -1446,10 +1483,12 @@ impl PopupMenu {
 
                 cx.notify();
             }))
+            .toggled(item.checked_state())
             .when_some(item.a11y_label(), |this, label| this.aria_label(label));
 
         match item {
             PopupMenuItem::Separator => this
+                .silent()
                 .h_auto()
                 .p_0()
                 .my(MENU_DIVIDER_MARGIN_Y)
@@ -1483,7 +1522,7 @@ impl PopupMenu {
                     // highlight under the pointer.
                     .selected(selected && (!inactive || window.last_input_was_keyboard()))
                     .inactive(inactive)
-                    .toggled(item.is_toggled(cx))
+                    .toggled(item.is_toggled(cx).or(item.checked_state()))
                     .when(!disabled, |this| {
                         this.on_click(
                             cx.listener(move |this, _, window, cx| this.on_click(ix, window, cx)),
@@ -1583,6 +1622,12 @@ impl PopupMenu {
             } => this
                 .selected(selected)
                 .disabled(*disabled)
+                .on_fold_request(
+                    self.is_in_submenu(ix, window, cx),
+                    cx.listener(move |this, enter, window, cx| {
+                        this.on_submenu_request(ix, *enter, window, cx)
+                    }),
+                )
                 .items_start()
                 .child(
                     h_flex()

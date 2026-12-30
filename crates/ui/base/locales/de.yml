@@ -85,9 +85,13 @@ settings:
     browser: "Browser"
   search:
     no_results: Keine Einstellungen gefunden
+  accounts:
+    org_in_use: "Sie verwenden diese Organisation gerade. Wechseln Sie zu einer anderen, um sie auszuschalten."
+    org_detail: "Diese Organisation in Ihrer Organisationsliste anzeigen und Benachrichtigungen empfangen"
   nav:
     files: "Dateien und Links"
     general: Allgemein
+    accounts: "Konten und Organisationen"
     privacy: "Datenschutz"
     notifications: "Benachrichtigungen und Aktivitäten"
     appearance: Darstellung und Barrierefreiheit
@@ -612,6 +616,17 @@ rail:
   calendar: Kalender
   calls: Anrufe
   agents: Agents
+  other_orgs: "Aktivitäten in anderen Konten und Organisationen"
+  unread_chats: "Ungelesene Chatnachrichten"
+  unread_channels: "Teams und Kanäle"
+  switch_org: "Wechseln"
+  pin_org: "Diese Organisation anheften"
+  unpin_org: "Diese Organisation lösen"
+  pins_full: "Die maximale Anzahl an Mandanten ist angeheftet. Lösen Sie einen, um einen weiteren hinzuzufügen."
+  all_activity: "Alle Aktivitäten anzeigen"
+  caught_up: "Sie sind auf dem neuesten Stand!"
+  org_signed_out: "Diese Organisation oder Teams erfordert, dass Sie sich anmelden, um neue Aktivitäten anzuzeigen."
+  current_org: "Aktuelle Organisation"
   shortcut_activity: Aktivität öffnen
   shortcut_chats: Chats anzeigen
   shortcut_channels: Kanäle anzeigen
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "Wir haben bemerkt, dass Sie gesprochen haben."
     keep_hand: "Hochhalten"
     five_minutes_left: "Noch 5 Minuten in Ihrer Besprechung."
+    spotlighted: "Sie sind im Spotlight. Ihr Video ist für alle Teilnehmer der Besprechung hervorgehoben."
+    no_longer_spotlighted: "Sie sind nicht mehr im Spotlight"
     hand_position: "Hand %{position}"
     reconnecting: Verbindung wird wiederhergestellt...
     microphone: Mikrofon
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Personen in meiner Organisation und in vertrauenswürdigen Organisationen"
       people_in_my_org_no_guests: "Personen in meiner Organisation, ohne Gäste"
       specific_people: "Bestimmte Personen"
+    facilitator: "Facilitator"
     loading: "Besprechungsoptionen werden geladen..."
     no_label: "Keine"
     label_reason_title: "Begründung erforderlich"
@@ -1367,6 +1385,8 @@ calls:
     saving: "Wird gespeichert..."
     title: "Besprechungsoptionen"
   timer:
+    minutes: "Minuten"
+    seconds: "Sekunden"
     menu_item: "Timer"
     start: "Starten"
     pause: "Anhalten"
@@ -1411,6 +1431,8 @@ calls:
     unpin: "Loslösen"
     whiteboard: "Whiteboard"
   people:
+    camera_on: "Kamera an"
+    muted: "Stummgeschaltet"
     guest: "Gast"
     unverified: "Nicht überprüft"
     admit_all: "Alle zulassen"
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: Konto anzeigen
   sign_out: "Abmelden"
   switch_account: Konto wechseln
+  add_account: "Weiteres Konto hinzufügen"
   set_status_message: Statusmeldung festlegen
   resume_notifications: Benachrichtigungen fortsetzen
   chat_list: Chatliste
@@ -2229,6 +2252,7 @@ conversation:
     shared: Geteilt
     chat: Chat
     recap: Zusammenfassung
+    storyline: Storyline
   details:
     open_channel: Kanaldetails öffnen
     close_channel: Kanaldetails schliessen
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "Besprechung planen"
   pin:
     fallback: Angeheftete Nachricht
+    previous: "Vorherige angeheftete Nachricht"
+    next: "Nächste angeheftete Nachricht"
     unpin_for_everyone: "Für alle loslösen"
     position: "%{position} von %{total}"
   deleted_tombstone: Diese Nachricht wurde gelöscht.

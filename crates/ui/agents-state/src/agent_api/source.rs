@@ -83,6 +83,11 @@ impl AppSource {
         self.engine.get().ok_or(SourceError::NotConnected)
     }
 
+    pub fn chats_changed_since(&self, since: DateTime<Utc>) -> HashSet<String> {
+        let engine = self.engine.get();
+        engine.map_or_else(HashSet::new, |engine| engine.chats_changed_since(since))
+    }
+
     /// The Outlook calendar of the open org. A guest has no mailbox there, so a guest org has none.
     fn calendar_api(&self) -> Result<Calendar, SourceError> {
         let session = self.engine()?.remote().session();
@@ -416,6 +421,15 @@ impl TeamsSource for AppSource {
 
     fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()> {
         Box::pin(async move {
+            // A personal account has no engine.
+            let personal = self.personal.lock().unwrap().clone();
+            if let Some(session) = personal {
+                let store = self.store.clone();
+                return state::personal_sync::load_older_personal(session, store, conversation_id)
+                    .await
+                    .map(drop)
+                    .map_err(|error| SourceError::Failed(error.to_string()));
+            }
             match self.engine()?.load_older(&conversation_id).await {
                 // Teams creates a new chat with its first message.
                 Err(error) if !error.is_missing_thread() => {

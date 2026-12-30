@@ -3,7 +3,7 @@
 use gpui_kit::{AccessibleAction, TestAppContext, VisualTestContext};
 use serde_json::Value;
 
-use super::chat_list_speech_tests::{node, nodes, offers, press, tree};
+use super::chat_list_speech_tests::{change, node, nodes, offers, press, tree};
 use super::message_speech_tests::opened;
 use crate::app_state::Selection;
 use crate::i18n::locale_test_lock;
@@ -15,19 +15,21 @@ fn chat() -> Selection {
 }
 
 /// The buttons and menu entries that say nothing, or can neither be pressed nor say that they are off.
-fn mute_controls(visual: &mut VisualTestContext) -> Vec<Value> {
-    let is_control = |aria: &Value| {
-        let role = aria["role"].as_str().unwrap_or_default();
-        role == "Button" || role.starts_with("MenuItem")
+pub(super) fn mute_controls(visual: &mut VisualTestContext) -> Vec<Value> {
+    let is_pressed = |role: &str| {
+        role.starts_with("MenuItem")
+            || ["Button", "Switch", "CheckBox", "RadioButton"].contains(&role)
     };
-    let is_mute = |aria: &Value| {
+    let is_mute = |aria: &&Value| {
+        let role = aria["role"].as_str().unwrap_or_default();
         let named = aria["label"].as_str().is_some_and(|name| !name.is_empty());
-        !named || (!offers(aria, "Click") && aria["disabled"] != true)
+        let is_chosen = role == "RadioButton" && aria["toggled"] == "True";
+        let usable = offers(aria, "Click") || aria["disabled"] == true || is_chosen;
+        (is_pressed(role) && !(named && usable)) || (role.ends_with("Input") && !named)
     };
     let nodes = tree(visual);
     let controls = nodes.values().map(|node| &node["aria"]);
-    let controls = controls.filter(|aria| is_control(aria) && is_mute(aria));
-    controls.cloned().collect()
+    controls.filter(is_mute).cloned().collect()
 }
 
 fn click(visual: &mut VisualTestContext, name: &str) {
@@ -136,4 +138,71 @@ fn the_emoji_and_the_reactions_can_be_chosen(cx: &mut TestAppContext) {
         window.request_a11y_action_for_test("🎉", AccessibleAction::Click, cx)
     });
     assert_eq!(mine(&mut visual), before + 1);
+}
+
+#[gpui_kit::test]
+fn the_menus_of_the_title_bar_have_no_row_without_a_name(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, chat(), 1280.);
+    let me = app.read_with(&visual, |state, _| state.directory.me.clone().unwrap());
+    let button = node(&mut visual, "Button", &format!("{}, ", me.display_name));
+    click(&mut visual, &text(&button));
+    node(&mut visual, "MenuItem", &format!("{}, ", me.display_name));
+    assert_eq!(mute_controls(&mut visual), Vec::<Value>::new());
+    click(&mut visual, "View account");
+    assert!(
+        nodes(&mut visual, "MenuItem", "").is_empty(),
+        "the menu is closed"
+    );
+
+    click(&mut visual, "Settings and more");
+    node(&mut visual, "MenuItem", "Zoom");
+    assert_eq!(mute_controls(&mut visual), Vec::<Value>::new());
+    assert_eq!(node(&mut visual, "Button", "Reset zoom")["disabled"], true);
+    click(&mut visual, "Zoom in");
+    assert!(node(&mut visual, "Button", "Reset zoom")["disabled"].is_null());
+}
+
+#[gpui_kit::test]
+fn the_banner_of_pinned_messages_is_read_and_its_buttons_can_be_pressed(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, chat(), 1280.);
+    let one = node(&mut visual, "Group", "Pinned, ");
+    let pinned = one["label"].as_str().unwrap().to_owned();
+    assert!(offers(&one, "Click"), "{one}");
+    assert!(nodes(&mut visual, "Button", "Next pinned message").is_empty());
+
+    let second = app.read_with(&visual, |state, _| {
+        let messages = state.store.messages(CHAT, None, 5).unwrap();
+        let pins = state.pinned_messages(CHAT);
+        let other = messages
+            .iter()
+            .find(|one| pins[0].message_id != one.message_id);
+        other.unwrap().message_id.clone()
+    });
+    change(&mut visual, &app, |state, cx| {
+        state.set_pinned(CHAT, &second, true, cx)
+    });
+    let first = node(&mut visual, "Group", "Pinned, ");
+    assert!(
+        first["label"].as_str().unwrap().ends_with(", 1 of 2"),
+        "{first}"
+    );
+    for button in ["Next pinned message", "Previous pinned message"] {
+        click(&mut visual, button);
+        let shown = node(&mut visual, "Group", "Pinned, ");
+        let turned = button.starts_with("Next");
+        let expected = if turned {
+            format!("{pinned}, 2 of 2")
+        } else {
+            text(&first)
+        };
+        assert_eq!(text(&shown), expected, "{button}");
+    }
+    click(&mut visual, "Unpin for everyone");
+    assert_eq!(text(&node(&mut visual, "Group", "Pinned, ")), pinned);
+}
+
+fn text(aria: &Value) -> String {
+    aria["label"].as_str().unwrap_or_default().to_owned()
 }

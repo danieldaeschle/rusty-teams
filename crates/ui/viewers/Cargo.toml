@@ -38,4 +38,5 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 app-desktop.workspace = true
+serde_json.workspace = true
 webview.workspace = true

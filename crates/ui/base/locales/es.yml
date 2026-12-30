@@ -52,9 +52,13 @@ settings:
     browser: "Navegador"
   search:
     no_results: No se han encontrado ajustes
+  accounts:
+    org_in_use: "Está usando esta organización ahora mismo. Cambie a otra para desactivarla."
+    org_detail: "Mostrar esta organización en la lista de organizaciones y recibir notificaciones"
   nav:
     files: "Archivos y vínculos"
     general: General
+    accounts: "Cuentas y organizaciones"
     privacy: "Privacidad"
     notifications: Notificaciones y actividad
     appearance: Apariencia y accesibilidad
@@ -326,6 +330,17 @@ rail:
   calendar: Calendario
   calls: Llamadas
   agents: Agentes
+  other_orgs: "Actividad en otras cuentas y organizaciones"
+  unread_chats: "Mensajes de chat no leídos"
+  unread_channels: "Equipos y canales"
+  switch_org: "Cambiar"
+  pin_org: "Anclar esta organización"
+  unpin_org: "Desanclar esta organización"
+  pins_full: "Se ha alcanzado el número máximo de inquilinos anclados. Desancle uno para agregar otro."
+  all_activity: "Ver toda la actividad"
+  caught_up: "¡Ya está al día!"
+  org_signed_out: "Esta organización o Teams necesita que inicie sesión para ver la nueva actividad."
+  current_org: "Organización actual"
   shortcut_activity: Abrir Actividad
   shortcut_chats: Mostrar chats
   shortcut_channels: Mostrar canales
@@ -566,6 +581,8 @@ calls:
     you_spoke: "Hemos notado que ha hablado."
     keep_hand: "Mantenerla levantada"
     five_minutes_left: "Quedan 5 minutos en la reunión."
+    spotlighted: "Está puesto en primer plano. El vídeo está resaltado para todos los miembros de la reunión."
+    no_longer_spotlighted: "Ya no está puesto en primer plano"
     hand_position: "Mano %{position}"
     reconnecting: Reconectando...
     microphone: Micrófono
@@ -892,6 +909,7 @@ status_menu:
   view_account: Ver cuenta
   sign_out: "Cerrar sesión"
   switch_account: "Cambiar de cuenta"
+  add_account: "Añadir otra cuenta"
   set_status_message: "Definir mensaje de estado"
   resume_notifications: Reanudar notificaciones
   chat_list: Lista de chats

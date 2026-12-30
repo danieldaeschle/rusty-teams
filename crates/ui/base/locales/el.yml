@@ -85,9 +85,13 @@ settings:
     browser: "Πρόγραμμα περιήγησης"
   search:
     no_results: Δεν βρέθηκαν ρυθμίσεις
+  accounts:
+    org_in_use: "Χρησιμοποιείτε αυτόν τον οργανισμό τώρα. Μεταβείτε σε άλλον για να τον απενεργοποιήσετε."
+    org_detail: "Εμφάνιση αυτού του οργανισμού στη λίστα του οργανισμού σας και λήψη ειδοποιήσεων"
   nav:
     files: "Αρχεία και συνδέσεις"
     general: Γενικά
+    accounts: "Λογαριασμοί και οργανισμοί"
     privacy: "Προστασία προσωπικών δεδομένων"
     notifications: Ειδοποιήσεις και δραστηριότητα
     appearance: Εμφάνιση και προσβασιμότητα
@@ -612,6 +616,17 @@ rail:
   calendar: Ημερολόγιο
   calls: Κλήσεις
   agents: "Παράγοντες"
+  other_orgs: "Δραστηριότητα σε άλλους λογαριασμούς και οργανισμούς"
+  unread_chats: "Μη αναγνωσμένα μηνύματα συνομιλίας"
+  unread_channels: "Ομάδες και κανάλια"
+  switch_org: "Εναλλαγή"
+  pin_org: "Καρφίτσωμα αυτού του οργανισμού"
+  unpin_org: "Ξεκαρφίτσωμα αυτού του οργανισμού"
+  pins_full: "Έχει καρφιτσωθεί ο μέγιστος αριθμός μισθωτών. Καταργήστε έναν για να προσθέσετε έναν άλλον."
+  all_activity: "Εμφάνιση όλης της δραστηριότητας"
+  caught_up: "Είστε έτοιμοι!"
+  org_signed_out: "Αυτός ο οργανισμός ή το Teams απαιτεί να εισέλθετε για να δείτε νέα δραστηριότητα."
+  current_org: "Τρέχων οργανισμός"
   shortcut_activity: Άνοιγμα Δραστηριότητας
   shortcut_chats: Εμφάνιση συνομιλιών
   shortcut_channels: Εμφάνιση καναλιών
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "Παρατηρήσαμε ότι ολοκληρώσατε την ομιλία σας."
     keep_hand: "Κρατήστε το ανυψωμένο"
     five_minutes_left: "Απομένουν 5 λεπτά στη σύσκεψή σας."
+    spotlighted: "Είστε σε ανάδειξη. Το βίντεο επισημαίνεται για όλα τα άτομα στη σύσκεψη."
+    no_longer_spotlighted: "Δεν βρίσκεστε πια σε ανάδειξη"
     hand_position: "Χέρι %{position}"
     reconnecting: Επανασύνδεση…
     microphone: Μικρόφωνο
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Άτομα στον οργανισμό μου και σε αξιόπιστους οργανισμούς"
       people_in_my_org_no_guests: "Άτομα στον οργανισμό μου, χωρίς επισκέπτες"
       specific_people: "Συγκεκριμένα άτομα"
+    facilitator: "Facilitator"
     loading: "Φόρτωση επιλογών σύσκεψης…"
     no_label: "Καμία"
     label_reason_title: "Απαιτείται αιτιολόγηση"
@@ -1367,6 +1385,8 @@ calls:
     saving: "Αποθήκευση σε εξέλιξη…"
     title: "Επιλογές σύσκεψης"
   timer:
+    minutes: "Λεπτά"
+    seconds: "Δευτερόλεπτα"
     menu_item: "Χρονοδιακόπτης"
     start: "Έναρξη"
     pause: "Παύση"
@@ -1411,6 +1431,8 @@ calls:
     unpin: "Ξεκαρφίτσωμα"
     whiteboard: "Λευκός πίνακας"
   people:
+    camera_on: "Κάμερα ενεργή"
+    muted: "Σε σίγαση"
     guest: "Επισκέπτης"
     unverified: "Μη επαληθευμένος"
     admit_all: "Αποδοχή εισόδου όλων"
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: Προβολή λογαριασμού
   sign_out: "Αποσύνδεση"
   switch_account: Αλλαγή λογαριασμού
+  add_account: "Προσθήκη άλλου λογαριασμού"
   set_status_message: Ορισμός μηνύματος κατάστασης
   resume_notifications: Συνέχιση ειδοποιήσεων
   chat_list: Λίστα συνομιλιών
@@ -2229,6 +2252,7 @@ conversation:
     shared: Κοινόχρηστα
     chat: Συνομιλία
     recap: "Σύνοψη"
+    storyline: Storyline
   details:
     open_channel: Άνοιγμα λεπτομερειών καναλιού
     close_channel: Κλείσιμο λεπτομερειών καναλιού
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "Προγραμματισμός σύσκεψης"
   pin:
     fallback: Καρφιτσωμένο μήνυμα
+    previous: "Προηγούμενο καρφιτσωμένο μήνυμα"
+    next: "Επόμενο καρφιτσωμένο μήνυμα"
     unpin_for_everyone: Ξεκαρφίτσωμα για όλους
     position: "%{position} από %{total}"
   deleted_tombstone: "Αυτό το μήνυμα διαγράφηκε."

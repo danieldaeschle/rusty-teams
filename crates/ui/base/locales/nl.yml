@@ -41,9 +41,13 @@ settings:
     browser: "Browser"
   search:
     no_results: Geen instellingen gevonden
+  accounts:
+    org_in_use: "U gebruikt deze organisatie nu. Schakel over naar een andere om deze uit te zetten."
+    org_detail: "Deze organisatie weergeven in uw lijst met organisaties en meldingen ontvangen"
   nav:
     files: "Bestanden en koppelingen"
     general: Algemeen
+    accounts: "Accounts en organisaties"
     privacy: "Privacy"
     notifications: "Meldingen en activiteiten"
     appearance: "Vormgeving en toegankelijkheid"
@@ -315,6 +319,17 @@ rail:
   calendar: Agenda
   calls: Gesprekken
   agents: Agents
+  other_orgs: "Activiteit in andere accounts en organisaties"
+  unread_chats: "Ongelezen chatberichten"
+  unread_channels: "Teams en kanalen"
+  switch_org: "Overschakelen"
+  pin_org: "Deze organisatie vastmaken"
+  unpin_org: "Deze organisatie losmaken"
+  pins_full: "Het maximum aantal tenants is vastgemaakt. Ontkoppel er een om een andere toe te voegen."
+  all_activity: "Alle activiteiten bekijken"
+  caught_up: "Je bent helemaal bij!"
+  org_signed_out: "Voor deze organisatie of Teams moet u zich aanmelden om nieuwe activiteiten te zien."
+  current_org: "Huidige organisatie"
   shortcut_activity: Activiteit openen
   shortcut_chats: Chats tonen
   shortcut_channels: Kanalen tonen
@@ -555,6 +570,8 @@ calls:
     you_spoke: "We hebben vastgesteld dat u klaar bent met spreken."
     keep_hand: "Omhoog houden"
     five_minutes_left: "Nog 5 minuten resterend in uw vergadering."
+    spotlighted: "U bent gespotlight. Uw video is gemarkeerd voor iedereen in de vergadering."
+    no_longer_spotlighted: "U bent niet meer gespotlight"
     hand_position: "Hand %{position}"
     reconnecting: Opnieuw verbinden...
     microphone: Microfoon
@@ -881,6 +898,7 @@ status_menu:
   view_account: Account bekijken
   sign_out: "Afmelden"
   switch_account: "Van account wisselen"
+  add_account: "Nog een account toevoegen"
   set_status_message: Statusbericht instellen
   resume_notifications: Meldingen hervatten
   chat_list: Chatlijst

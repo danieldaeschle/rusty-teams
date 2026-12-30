@@ -7,12 +7,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::image_memory::bounded;
+use super::suggestions::{SuggestionList, Suggestions as _};
 use super::widgets::symbol;
 use crate::data::Directory;
 use crate::emoji::Suggestion;
 use crate::emoticons;
 use crate::theme::{self, ElevatedSurface as _};
 use app_ui_kit::emoji::fluent;
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 
 pub const LIMIT: usize = 40;
 const WIDTH: f32 = 300.;
@@ -154,6 +156,19 @@ pub fn glyph_image(glyph: &str, size: f32, directory: &Directory) -> AnyElement 
     }
 }
 
+/// The name of an emoji, and the word that was found when it is another one.
+fn spoken_emoji(found: &Suggestion) -> String {
+    let (name, alias) = match found {
+        Suggestion::BuiltIn(found) => (found.code, found.alias.unwrap_or_default()),
+        Suggestion::Custom { key, .. } => (custom_name(key), ""),
+    };
+    joined([name.replace('_', " "), alias.to_owned()])
+}
+
+fn custom_name(key: &str) -> &str {
+    chatsvc::custom_emoji(key).map_or(key, |emoji| emoji.name)
+}
+
 fn row(
     index: usize,
     found: &Suggestion,
@@ -178,9 +193,7 @@ fn row(
             highlight,
             recent,
         } => (
-            chatsvc::custom_emoji(key)
-                .map(|emoji| emoji.name)
-                .unwrap_or(key.as_str()),
+            custom_name(key),
             None,
             highlight,
             *recent,
@@ -204,6 +217,7 @@ fn row(
         .items_center()
         .rounded(px(6.))
         .cursor_pointer()
+        .suggestion_row(spoken_emoji(found), index, selected)
         .when(selected, |row| {
             row.bg(theme::surface_raised()).child(
                 div()
@@ -290,8 +304,9 @@ pub fn render(
             popup.skin_tone,
             directory,
         )
-        .on_click(move |_, window, cx| on_pick(index, window, cx))
+        .on_press(move |_, window, cx| on_pick(index, window, cx))
     });
+    let spoken = popup.selected().map(spoken_emoji).unwrap_or_default();
     let visible = popup.matches.len().min(VISIBLE_ROWS) as f32;
     let panel = v_flex()
         .id("emoji-popup")
@@ -300,6 +315,12 @@ pub fn render(
         .rounded(px(10.))
         .flyout_surface()
         .occlude()
+        .suggestion_list(SuggestionList {
+            name: tr("fun_picker.tab_emoji"),
+            count: popup.matches.len(),
+            highlighted: Some(popup.highlighted),
+            spoken,
+        })
         .child(
             v_flex()
                 .id("emoji-rows")

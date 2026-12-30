@@ -1167,6 +1167,7 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             .filter_map(|key| participant[*key].as_str())
             .find_map(MeetingRole::parse)
     };
+    let omits_states = !has_endpoints && participant.get("publishedStates").is_none();
     Member {
         mri: mri.to_owned(),
         display_name,
@@ -1227,8 +1228,12 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             stream_summaries(&in_call)
         },
         hand: published_state(participant, &endpoints, RAISE_HANDS),
-        spotlight: published_state(participant, &endpoints, SPOTLIGHT),
-        consented_to_recording: if !has_endpoints && participant.get("publishedStates").is_none() {
+        spotlight: if omits_states {
+            previous.and_then(|member| member.spotlight.clone())
+        } else {
+            published_state(participant, &endpoints, SPOTLIGHT)
+        },
+        consented_to_recording: if omits_states {
             previous.is_some_and(|member| member.consented_to_recording)
         } else {
             published_state(participant, &endpoints, CONSENT_STATE).is_some()
@@ -2379,6 +2384,16 @@ mod tests {
             json!({"8:orgid:a": participant("Ana", 2, "active", false, 201)}),
         ));
         assert_eq!(roster.spotlight_of("8:orgid:a"), None);
+    }
+
+    #[test]
+    fn a_reduced_update_keeps_the_spotlight() {
+        let mut roster = Roster::default();
+        let spotlit = with_spotlight(participant("Ana", 1, "active", false, 201), "sp-1", 1);
+        roster.apply(&delta(json!({"8:orgid:a": spotlit})));
+        let reduced = json!({"version": 2, "state": "active", "details": {"displayName": "Ana"}});
+        roster.apply(&delta(json!({"8:orgid:a": reduced})));
+        assert!(roster.spotlight_of("8:orgid:a").is_some());
     }
 
     #[test]

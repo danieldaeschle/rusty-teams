@@ -975,6 +975,7 @@ impl ConversationView {
 
     pub(super) fn reset_channel_tabs(&mut self, cx: &mut Context<Self>) {
         self.pane = ChannelPane::Posts;
+        self.close_storyline();
         self.tab_links.clear();
         self.shared = SharedState {
             generation: self.shared.generation + 1,
@@ -994,12 +995,34 @@ impl ConversationView {
 
     pub(super) fn reload_channel_tabs(&mut self, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
-        let tabs = match self.current.as_ref().map(|current| &current.selection) {
+        let mut tabs = match self.current.as_ref().map(|current| &current.selection) {
             Some(Selection::Channel(channel_id)) => state.store.channel_tabs(channel_id).ok(),
             Some(Selection::Chat(chat_id)) => state.chat_tabs.get(chat_id).cloned(),
             None => None,
         }
         .unwrap_or_default();
+        if let Some(Selection::Chat(chat_id)) =
+            self.current.as_ref().map(|current| &current.selection)
+        {
+            let show_storyline = state.can_show_storyline_tab(chat_id);
+            #[cfg(not(windows))]
+            if show_storyline
+                && !tabs.iter().any(|tab| {
+                    tab.definition_id
+                        .eq_ignore_ascii_case(state::storyline::STORYLINE_APP_ID)
+                })
+            {
+                tabs.push(ChannelTabRecord {
+                    tab_id: state::storyline::STORYLINE_APP_ID.to_owned(),
+                    name: tr("conversation.tab.storyline"),
+                    definition_id: state::storyline::STORYLINE_APP_ID.to_owned(),
+                    open_url: None,
+                });
+            }
+            if !show_storyline && self.pane == ChannelPane::Storyline {
+                self.select_pane(ChannelPane::Posts, cx);
+            }
+        }
         if tabs != self.channel_tabs {
             self.channel_tabs = tabs;
             cx.notify();
@@ -1065,6 +1088,14 @@ impl ConversationView {
         }
     }
 
+    pub(super) fn has_storyline_tab(&self, cx: &App) -> bool {
+        cfg!(windows)
+            && match self.current.as_ref().map(|current| &current.selection) {
+                Some(Selection::Chat(chat_id)) => self.app.read(cx).can_show_storyline_tab(chat_id),
+                _ => false,
+            }
+    }
+
     /// The tabs beside the title in their order there, counted from 0.
     pub fn open_header_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         let in_chat = self.in_chat();
@@ -1074,6 +1105,9 @@ impl ConversationView {
         let mut built_in = vec![ChannelPane::Posts, ChannelPane::Shared];
         if in_chat && self.has_recap_tab(cx) {
             built_in.push(ChannelPane::Recap);
+        }
+        if in_chat && self.has_storyline_tab(cx) {
+            built_in.push(ChannelPane::Storyline);
         }
         match built_in.get(index) {
             Some(pane) => self.select_pane(*pane, cx),
@@ -1085,6 +1119,13 @@ impl ConversationView {
         let Some(tab) = self.channel_tabs.get(index).cloned() else {
             return;
         };
+        if tab
+            .definition_id
+            .eq_ignore_ascii_case(state::storyline::STORYLINE_APP_ID)
+        {
+            self.open_storyline_in_browser(cx);
+            return;
+        }
         let resolved = self.tab_links.get(&tab.tab_id).map(String::as_str);
         match tab_action(&tab, resolved) {
             TabAction::Browser(url) => app_base::open_link::open_url(cx, &url),
@@ -1155,8 +1196,14 @@ impl ConversationView {
                 self.load_library(cx);
             }
         }
+        if pane != ChannelPane::Storyline {
+            self.close_storyline();
+        }
         if pane == ChannelPane::Recap {
             self.open_recap_pane(cx);
+        }
+        if pane == ChannelPane::Storyline {
+            self.open_storyline_pane(cx);
         }
         cx.notify();
     }

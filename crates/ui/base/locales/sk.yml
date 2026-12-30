@@ -85,9 +85,13 @@ settings:
     browser: "Prehliadač"
   search:
     no_results: Nenašli sa žiadne nastavenia
+  accounts:
+    org_in_use: "Túto organizáciu práve používate. Ak ju chcete vypnúť, prepnite na inú."
+    org_detail: "Zobraziť túto organizáciu v zozname organizácie a prijímať oznámenia"
   nav:
     files: "Súbory a odkazy"
     general: Všeobecné
+    accounts: "Kontá a organizácie"
     privacy: "Ochrana osobných údajov"
     notifications: "Oznámenia a aktivita"
     appearance: Vzhľad a prístupnosť
@@ -612,6 +616,17 @@ rail:
   calendar: Kalendár
   calls: Hovory
   agents: Agenti
+  other_orgs: "Aktivita v iných kontách a organizáciách"
+  unread_chats: "Neprečítané správy v chate"
+  unread_channels: "Tímy a kanály"
+  switch_org: "Prepnúť"
+  pin_org: "Pripnúť túto organizáciu"
+  unpin_org: "Zrušiť pripnutie tejto organizácie"
+  pins_full: "Pripnutý je maximálny počet nájomníkov. Ak chcete pridať ďalšie, zrušte pripnutie jedného."
+  all_activity: "Zobraziť všetky aktivity"
+  caught_up: "Všetko máte vybavené!"
+  org_signed_out: "Ak chcete vidieť novú aktivitu, musíte sa prihlásiť do tejto organizácie alebo aplikácie Teams."
+  current_org: "Aktuálna organizácia"
   shortcut_activity: Otvoriť Aktivitu
   shortcut_chats: Zobraziť chaty
   shortcut_channels: Zobraziť kanály
@@ -998,6 +1013,8 @@ calls:
     you_spoke: "Všimli sme si, že ste hovorili."
     keep_hand: "Hlásiť sa naďalej"
     five_minutes_left: "Zostáva 5 minút schôdze."
+    spotlighted: "Ste v popredí. Vaše video je zvýraznené pre všetkých účastníkov schôdze."
+    no_longer_spotlighted: "Už nie ste v popredí"
     hand_position: "Ruka %{position}"
     reconnecting: Znova sa pripája...
     microphone: Mikrofón
@@ -1350,6 +1367,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Ľudia v mojej organizácii a dôveryhodných organizáciách"
       people_in_my_org_no_guests: "Ľudia v mojej organizácii okrem hostí"
       specific_people: "Konkrétni ľudia"
+    facilitator: "Facilitator"
     loading: "Načítavajú sa možnosti schôdze..."
     no_label: "Žiadne"
     label_reason_title: "Vyžaduje sa zdôvodnenie"
@@ -1367,6 +1385,8 @@ calls:
     saving: "Ukladá sa..."
     title: "Možnosti schôdze"
   timer:
+    minutes: "Minúty"
+    seconds: "Sekundy"
     menu_item: "Časovač"
     start: "Spustiť"
     pause: "Pozastaviť"
@@ -1411,6 +1431,8 @@ calls:
     unpin: "Odopnúť"
     whiteboard: "Tabuľa"
   people:
+    camera_on: "Kamera zapnutá"
+    muted: "Stlmené"
     guest: "Hosť"
     unverified: "Neoverené"
     admit_all: "Pustiť všetkých"
@@ -1852,6 +1874,7 @@ status_menu:
   view_account: Zobraziť účet
   sign_out: "Odhlásiť sa"
   switch_account: Prepnúť účet
+  add_account: "Pridať ďalšie konto"
   set_status_message: "Nastaviť správu o stave"
   resume_notifications: Obnoviť upozornenia
   chat_list: Zoznam chatov
@@ -2229,6 +2252,7 @@ conversation:
     shared: Zdieľané
     chat: "Chatovať"
     recap: "Rekapitulácia"
+    storyline: Storyline
   details:
     open_channel: "Otvoriť podrobnosti o kanáli"
     close_channel: "Zavrieť podrobnosti o kanáli"
@@ -2270,6 +2294,8 @@ conversation:
     schedule_meeting: "Naplánovať schôdzu"
   pin:
     fallback: Pripnutá správa
+    previous: "Predchádzajúca pripnutá správa"
+    next: "Ďalšia pripnutá správa"
     unpin_for_everyone: "Zrušiť pripnutie pre všetkých"
     position: "%{position} z %{total}"
   deleted_tombstone: Táto správa bola odstránená.

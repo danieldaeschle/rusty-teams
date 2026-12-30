@@ -23,6 +23,7 @@ impl ConversationView {
             && !self.draft_active
             && !self.shared_active()
             && !self.recap_active()
+            && !self.storyline_active()
             && self.notes_space().is_none()
     }
 

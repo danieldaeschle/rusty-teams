@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chatsvc::DialogLength;
 use gpui_kit::*;
 use serde_json::json;
-use teams_core::DialogIdentity;
 use tokio::sync::mpsc::UnboundedReceiver;
 use webview::{
     DialogEvent, DialogHandle, DialogMode, DialogSpec, EmbedBounds, EmbedEvent, EmbedSpec,
@@ -13,11 +12,11 @@ use webview::{
 };
 
 use super::sdk::{self, Effect, HostContext, HostPage};
-use super::{UrlDialog, UrlDialogFrame, UrlDialogNext};
+use super::{UrlDialog, UrlDialogFrame, UrlDialogNext, fetch_identity};
 use crate::app_state::AppState;
 use crate::backend::Engine;
 use crate::card_actions::CardTask;
-use crate::{notify, runtime, theme};
+use crate::{notify, theme};
 
 static NEXT_DIALOG: AtomicU64 = AtomicU64::new(1);
 /// The separate window, used when the page cannot be drawn in the main window, sizes
@@ -137,6 +136,7 @@ async fn run(
         session_id: uuid::Uuid::new_v4().to_string(),
         dark: true,
         web_application_resource: dialog.web_application_resource.clone(),
+        tab: None,
     };
     let page_html = HostPage {
         task_url: &dialog.url,
@@ -304,19 +304,6 @@ async fn handle_message(
         Some(effect) => apply(effect, dialog, state, sink, cx).await,
         None => false,
     }
-}
-
-async fn fetch_identity(engine: Option<Arc<Engine>>) -> DialogIdentity {
-    let empty = DialogIdentity {
-        user_id: String::new(),
-        display_name: String::new(),
-        tenant_id: String::new(),
-    };
-    let Some(engine) = engine else {
-        return empty;
-    };
-    let lookup = runtime::spawn(async move { engine.dialog_identity().await.ok() });
-    lookup.await.ok().flatten().unwrap_or(empty)
 }
 
 /// The open dialog: a page in the main window, or the separate window when it cannot be embedded.

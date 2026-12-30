@@ -814,6 +814,7 @@ dependencies = [
  "log",
  "mermaid-rs-renderer",
  "resvg 0.46.0",
+ "serde_json",
  "store",
  "teams-core",
  "tempfile",

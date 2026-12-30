@@ -248,6 +248,10 @@ impl ActivityCenter {
     }
 
     fn on_selection(&mut self, cx: &mut Context<Self>) {
+        // An org behind another one selects its last chat while it loads.
+        if !self.app.read(cx).shown {
+            return;
+        }
         let Some(conversation_id) = self.selected_conversation(cx) else {
             return;
         };
@@ -257,8 +261,7 @@ impl ActivityCenter {
 
     fn on_proposals(&mut self, cx: &mut Context<Self>) {
         // The home org keeps its selection while the window shows a guest org.
-        if self.app.read(cx).shown
-            && let Some(conversation_id) = self.selected_conversation(cx)
+        if let Some(conversation_id) = self.selected_conversation(cx)
             && self.in_foreground(&conversation_id, cx)
         {
             self.mark_proposals_seen(&conversation_id, cx);
@@ -287,7 +290,8 @@ impl ActivityCenter {
     }
 
     fn in_foreground(&self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
-        self.selected_conversation(cx).as_deref() == Some(conversation_id)
+        self.app.read(cx).shown
+            && self.selected_conversation(cx).as_deref() == Some(conversation_id)
             && self
                 .main_window
                 .update(cx, |_, window, _| window.is_window_active())
@@ -480,6 +484,25 @@ mod tests {
             unread_after_a_message(&center, cx),
             ["reaction", "elsewhere"]
         );
+    }
+
+    #[gpui_kit::test]
+    fn an_org_behind_another_one_keeps_its_entries_unread(cx: &mut TestAppContext) {
+        let (center, cx) = center(cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        for (shown, unread) in [(false, 4), (true, 1)] {
+            cx.update(|_, cx| {
+                let app = center.read(cx).app.clone();
+                app.update(cx, |state, cx| {
+                    state.shown = shown;
+                    cx.emit(AppEvent::Messages("open".into()));
+                    cx.emit(AppEvent::Selection);
+                });
+            });
+            let left = center.read_with(cx, |center, _| center.feed().unread_count());
+            assert_eq!(left, unread);
+        }
     }
 
     #[gpui_kit::test]
