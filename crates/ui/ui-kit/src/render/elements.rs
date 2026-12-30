@@ -8,6 +8,7 @@ use super::blocks::{Block, Inline, Script, StyleFlags, TableCell};
 use super::flow_text::{FlowSegment, FlowText};
 use super::hooks::quote_jump;
 use super::selectable::{Pill, SelectableRichText};
+use super::spoken_links::spoken_links;
 use super::syntax::{self, Token};
 use crate::emoji::fluent;
 use crate::scroll_edge::{EdgeTags, edge_lines};
@@ -1805,6 +1806,7 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
             .child(
                 FlowText::new(ElementId::Name(id.into()), inline.text.clone(), segments)
                     .links(inline.links())
+                    .spoken_links(spoken_links(inline))
                     .pills(pills),
             )
             .into_any_element();
@@ -1824,6 +1826,7 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
             )
             .right_to_left(inline.starts_rtl())
             .links(inline.links())
+            .spoken_links(spoken_links(inline))
             .font_overrides(font_overrides)
             .pills(pills)
             .inline_images(inline_images)

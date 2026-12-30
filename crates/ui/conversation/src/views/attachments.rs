@@ -27,8 +27,8 @@ use crate::inline_video;
 use crate::remote_image;
 use crate::render::link_menu::fill_link_menu;
 use crate::render::{
-    Block, TableLayout, render_blocks_in_full, render_blocks_with_images, render_table_with_layout,
-    table_images,
+    Block, TableLayout, has_links, render_blocks_in_full, render_blocks_with_images,
+    render_table_with_layout, table_images,
 };
 use crate::rows::LocalImage;
 use crate::theme;
@@ -502,7 +502,17 @@ fn file_view(
     v_flex()
         .id(ElementId::Name(id.into()))
         .debug_selector(|| FILE_CARD_TAG.into())
-        .button_named(file_label(card))
+        .aria_label(file_label(card))
+        // macOS leaves out what is inside a button.
+        .role(
+            match loop_body
+                .as_ref()
+                .is_some_and(|body| has_links(&body.blocks))
+            {
+                true => Role::Group,
+                false => Role::Button,
+            },
+        )
         .relative()
         .overflow_hidden()
         .w_full()

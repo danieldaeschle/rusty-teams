@@ -12,6 +12,7 @@ mod rtl_input_tests;
 #[cfg(test)]
 mod rtl_tests;
 mod selectable;
+mod spoken_links;
 pub(crate) mod syntax;
 
 pub use blocks::{
@@ -26,3 +27,4 @@ pub use elements::{
 };
 pub use selectable::paint_inline_image;
 pub(crate) use selectable::{paint_inline_frames, round_length};
+pub use spoken_links::has_links;

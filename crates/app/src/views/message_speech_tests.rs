@@ -89,6 +89,10 @@ fn a_meeting_chat_reads_its_events_files_and_voice_messages(cx: &mut TestAppCont
         let button = node(&mut visual, "Button", name);
         assert!(offers(&button, "Click"), "{button}");
     }
+
+    let component = node(&mut visual, "Group", "Loop component");
+    assert!(offers(&component, "Click"), "{component}");
+    node(&mut visual, "Link", "Priya Nair");
 }
 
 #[gpui_kit::test]
@@ -275,6 +279,31 @@ fn the_buttons_of_a_card_are_named_and_can_be_pressed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_links_and_mentions_of_a_message_can_be_pressed(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, Selection::Chat(THREAD_CHAT.into()), 1280.);
+    let body = r#"<p><at id="0">Zoe Example</at> see <a href="https://example.com/a">the <b>new</b> plan</a></p>"#;
+    let mut record = sent(0, body);
+    record.mentions_json =
+        json!([{"user_id": "demo-zoe", "name": "Zoe Example", "id": 0}]).to_string();
+    receive(&mut visual, &app, record);
+
+    change(&mut visual, &app, |state, _| {
+        state
+            .profiles
+            .entry("demo-zoe".to_owned())
+            .or_default()
+            .fetching = true;
+    });
+    let link = node(&mut visual, "Link", "the new plan");
+    assert!(offers(&link, "Click"), "{link}");
+    press(&mut visual, "@Zoe Example", AccessibleAction::Click);
+    let card = visual.debug_bounds("profile-card").expect("a profile card");
+    assert!(card.left() > px(300.), "beside the mention: {card:?}");
+    assert_eq!(nodes(&mut visual, "Dialog", "").len(), 1);
+}
+
+#[gpui_kit::test]
 fn what_can_be_clicked_in_a_card_has_a_name_without_a_title_too(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let toggle = |title: &str| json!({"type": "Action.ToggleVisibility", "title": title, "targetElements": ["other"]});
@@ -293,6 +322,7 @@ fn what_can_be_clicked_in_a_card_has_a_name_without_a_title_too(cx: &mut TestApp
         area(json!([text("Opened by Mara")]), toggle("Open")),
         linked_picture,
         area(json!([text("Vote"), {"type": "ActionSet", "actions": [toggle("Approve")]}]), toggle("Details")),
+        area(json!([text("Read [the guide](https://example.com/guide)")]), toggle("Help")),
     ]});
     let (mut visual, ..) = opened_with_card(cx, card);
     for name in [
@@ -311,8 +341,11 @@ fn what_can_be_clicked_in_a_card_has_a_name_without_a_title_too(cx: &mut TestApp
         assert_eq!(named.count(), 1, "{name}: {found:?}");
     }
     // macOS leaves out what is inside a button.
-    let area = node(&mut visual, "Group", "Details, Vote");
-    assert!(offers(&area, "Click"), "{area}");
+    for name in ["Details, Vote", "Help, Read the guide"] {
+        let area = node(&mut visual, "Group", name);
+        assert!(offers(&area, "Click"), "{area}");
+    }
+    node(&mut visual, "Link", "the guide");
 }
 
 #[gpui_kit::test]

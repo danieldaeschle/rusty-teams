@@ -16,6 +16,7 @@ use super::hooks::{open_link, open_profile_link};
 use super::link_menu::LinkContextMenu;
 use super::link_tooltip::LinkTooltip;
 use super::rich_copy::RichText;
+use super::spoken_links::{LinkControls, SpokenLink};
 use crate::copy_guard::{is_blocked, views_of};
 
 /// No-break space: it stays on the last word's line (GPUI wraps it as glue), and Google Sans Flex has it,
@@ -93,6 +94,7 @@ pub struct SelectableRichText {
     styled_text: StyledText,
     styles: Vec<(Range<usize>, HighlightStyle)>,
     links: Vec<(Range<usize>, String)>,
+    spoken_links: Vec<SpokenLink>,
     pills: Vec<Pill>,
     inline_images: Vec<(Range<usize>, Resource)>,
     emoji_glyphs: Vec<Range<usize>>,
@@ -112,6 +114,7 @@ impl SelectableRichText {
             styles: highlights,
             text,
             links: Vec::new(),
+            spoken_links: Vec::new(),
             pills: Vec::new(),
             inline_images: Vec::new(),
             emoji_glyphs: Vec::new(),
@@ -135,6 +138,11 @@ impl SelectableRichText {
 
     pub fn links(mut self, links: Vec<(Range<usize>, String)>) -> Self {
         self.links = links;
+        self
+    }
+
+    pub(super) fn spoken_links(mut self, links: Vec<SpokenLink>) -> Self {
+        self.spoken_links = links;
         self
     }
 
@@ -443,6 +451,17 @@ pub(super) fn range_lines(text: &str, range: Range<usize>, layout: &TextLayout) 
     }
 }
 
+fn range_areas(text: &str, range: Range<usize>, layout: &TextLayout) -> Vec<Bounds<Pixels>> {
+    let height = layout.line_height();
+    let lines = range_lines(text, range, layout).into_iter();
+    lines
+        .map(|line| {
+            let end = point(line.right, line.top + height);
+            Bounds::from_corners(point(line.left, line.top), end)
+        })
+        .collect()
+}
+
 fn pill_lines(
     text: &str,
     range: Range<usize>,
@@ -573,7 +592,12 @@ impl IntoElement for SelectableRichText {
 
 impl Element for SelectableRichText {
     type RequestLayoutState = Participant;
-    type PrepaintState = (Hitbox, Option<LinkTooltip>, Option<LinkContextMenu>);
+    type PrepaintState = (
+        Hitbox,
+        Option<LinkTooltip>,
+        Option<LinkContextMenu>,
+        LinkControls,
+    );
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -625,7 +649,10 @@ impl Element for SelectableRichText {
         let menu = LinkContextMenu::prepaint(global_id, has_links, window, cx);
         let menu_open = menu.as_ref().is_some_and(LinkContextMenu::is_open);
         let tooltip = LinkTooltip::prepaint(global_id, has_links && !menu_open, window);
-        (hitbox, tooltip, menu)
+        let layout = self.styled_text.layout();
+        let parts_of = |range: &Range<usize>| range_areas(&self.text, range.clone(), layout);
+        let controls = LinkControls::prepaint(&self.spoken_links, parts_of, window, cx);
+        (hitbox, tooltip, menu, controls)
     }
 
     fn paint(
@@ -634,7 +661,7 @@ impl Element for SelectableRichText {
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         participant: &mut Self::RequestLayoutState,
-        (hitbox, tooltip, menu): &mut Self::PrepaintState,
+        (hitbox, tooltip, menu, controls): &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -714,6 +741,7 @@ impl Element for SelectableRichText {
         if self.links.is_empty() {
             return;
         }
+        controls.paint(window, cx);
         let links = Rc::new(std::mem::take(&mut self.links));
         let url_at = move |position| link_at(&layout, &links, position);
         if let Some(tooltip) = tooltip {
