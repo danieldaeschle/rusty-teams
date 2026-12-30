@@ -1522,6 +1522,8 @@ calls:
   record:
     background_color: "Cor do plano de fundo"
     captions_settings: "Configurações de legendas"
+    filter_profanity: "Filtrar palavras ofensivas"
+    height: "Altura"
     label: "Gravar e transcrever"
     position: "Posição"
     show_transcript: "Mostrar transcrição"

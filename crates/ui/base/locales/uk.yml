@@ -1522,6 +1522,8 @@ calls:
   record:
     background_color: "Колір фону"
     captions_settings: "Налаштування субтитрів"
+    filter_profanity: "Фільтрувати ненормативну лексику"
+    height: "Висота"
     label: "Записати та транскрибувати"
     position: "Розташування"
     show_transcript: "Показати стенограму"

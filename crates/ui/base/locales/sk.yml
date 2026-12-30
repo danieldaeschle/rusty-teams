@@ -1522,6 +1522,8 @@ calls:
   record:
     background_color: "Farba pozadia"
     captions_settings: "Nastavenia titulkov"
+    filter_profanity: "Filtrovať vulgárne slová"
+    height: "Výška"
     label: "Zaznamenať a prepísať"
     position: "Poloha"
     show_transcript: "Zobraziť prepis"

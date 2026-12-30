@@ -137,6 +137,14 @@ impl AppState {
         self.chat_settings.sign_language()
     }
 
+    pub fn filters_profanity(&self) -> bool {
+        self.chat_settings.filters_profanity()
+    }
+
+    pub fn save_profanity_filter(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.save_chat_setting(ChatSettingChange::ProfanityFilter(enabled), cx);
+    }
+
     pub fn refresh_chat_settings(&mut self, cx: &mut Context<Self>) {
         let (read, is_personal, read_generations, read_completions) =
             if let Some(engine) = self.engine.clone() {

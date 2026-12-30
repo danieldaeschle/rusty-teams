@@ -1572,6 +1572,7 @@ pub(crate) mod frames {
                                             user_id: "8:orgid:guard-0".into(),
                                             display_name: "Guest 0".into(),
                                             text: "A long guarded sentence that has to wrap inside the panel".into(),
+                                            raw_text: None,
                                             is_final: Some(true),
                                         },
                                         Instant::now(),

@@ -17,6 +17,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::background::BackgroundPick;
 use super::breakout_board::BreakoutBoard;
 use super::bubbles::ChatBubble;
+use super::caption_style::CaptionHeight;
 use super::fullscreen::FullscreenState;
 use super::health::{HealthBanner, HealthState};
 use super::meeting_info::MeetingInfo;
@@ -52,7 +53,6 @@ const MAX_AVATAR: f32 = 96.;
 pub const REACTION_SHOWN: Duration = Duration::from_secs(3);
 const OWN_ECHO_WINDOW: Duration = Duration::from_secs(2);
 pub const CAPTION_SHOWN: Duration = Duration::from_secs(4);
-const CAPTION_LINES: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingRoom {
@@ -328,7 +328,28 @@ pub struct CaptionLine {
     pub row: usize,
     pub speaker: String,
     pub text: String,
+    raw_text: Option<String>,
+    is_final: Option<bool>,
     pub at: Instant,
+}
+
+impl CaptionLine {
+    /// The words with asterisks in place of the profane ones, or as they were said.
+    pub fn words(&self, filter_profanity: bool) -> &str {
+        match &self.raw_text {
+            Some(raw) if !filter_profanity => raw,
+            _ => &self.text,
+        }
+    }
+
+    /// How long the line stays. The final text of an unfinished one can come in a line of its
+    /// own after `CAPTION_SHOWN`, so the unfinished one is gone by then.
+    pub fn shown(&self, height: CaptionHeight) -> Duration {
+        match self.is_final {
+            Some(false) => CAPTION_SHOWN,
+            _ => height.shown(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -829,26 +850,47 @@ impl CallModel {
             row,
             speaker: saved.speaker.clone(),
             text: saved.text.clone(),
+            raw_text: entry.raw_text,
+            is_final: saved.is_final,
             at: saved.updated,
         };
         self.caption_lines.retain(|old| old.row != row);
         let position = self.caption_lines.partition_point(|old| old.row < row);
         self.caption_lines.insert(position, line);
-        if self.caption_lines.len() > CAPTION_LINES {
+        let height = self.view.caption_height;
+        while self.caption_lines.len() > height.captions() {
             // A refreshed earlier row can outlive the row below it.
             let expired = self
                 .caption_lines
                 .iter()
-                .position(|old| at.saturating_duration_since(old.at) >= CAPTION_SHOWN);
-            self.caption_lines.remove(expired.unwrap_or(0));
+                .position(|old| at.saturating_duration_since(old.at) >= old.shown(height));
+            // With room for one line, the person who spoke last has it.
+            let oldest = || {
+                let lines = self.caption_lines.iter().enumerate();
+                let single = height.captions() == 1;
+                lines
+                    .min_by_key(|(index, line)| (single.then_some(line.at), *index))
+                    .map_or(0, |(index, _)| index)
+            };
+            self.caption_lines.remove(expired.unwrap_or_else(oldest));
         }
     }
 
     pub fn visible_captions(&self, now: Instant) -> Vec<&CaptionLine> {
-        self.caption_lines
+        let height = self.view.caption_height;
+        let mut lines: Vec<&CaptionLine> = self
+            .caption_lines
             .iter()
-            .filter(|line| now.saturating_duration_since(line.at) < CAPTION_SHOWN)
-            .collect()
+            .filter(|line| now.saturating_duration_since(line.at) < line.shown(height))
+            .collect();
+        if height.captions() == 1 {
+            return lines
+                .into_iter()
+                .max_by_key(|line| line.at)
+                .into_iter()
+                .collect();
+        }
+        lines.split_off(lines.len().saturating_sub(height.captions()))
     }
 
     pub fn choose_caption_language(&mut self, tag: &str) {
@@ -3015,8 +3057,102 @@ mod tests {
             user_id: "u".into(),
             display_name: speaker.into(),
             text: text.into(),
+            raw_text: None,
             is_final: Some(is_final),
         }
+    }
+
+    #[test]
+    fn the_height_sets_how_many_captions_stand_and_how_long() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let shown = |model: &CallModel, now| -> Vec<String> {
+            let lines = model.visible_captions(now);
+            lines.iter().map(|line| line.text.clone()).collect()
+        };
+        let spoken = |height| {
+            let mut model = meeting_with_me();
+            model.view.caption_height = height;
+            model.apply(CallUpdate::Captions(CaptionState::On));
+            for (index, text) in ["One", "Two", "Three", "Four", "Five", "Six"]
+                .into_iter()
+                .enumerate()
+            {
+                model.note_caption(caption(text, "Ana", text, true), at(index as u64));
+            }
+            model
+        };
+        assert_eq!(shown(&spoken(CaptionHeight::Small), at(5)), ["Six"]);
+        assert_eq!(
+            shown(&spoken(CaptionHeight::Medium), at(5)),
+            ["Five", "Six"]
+        );
+        let mut model = spoken(CaptionHeight::Large);
+        assert_eq!(
+            shown(&model, at(5)),
+            ["Two", "Three", "Four", "Five", "Six"]
+        );
+        assert_eq!(shown(&model, at(19)), ["Five", "Six"]);
+        assert!(shown(&model, at(21)).is_empty());
+        model.view.caption_height = CaptionHeight::Small;
+        assert_eq!(shown(&model, at(5)), ["Six"]);
+        model.note_caption(caption("Seven", "Ana", "Seven", true), at(6));
+        assert_eq!(shown(&model, at(6)), ["Seven"]);
+    }
+
+    #[test]
+    fn the_only_caption_is_of_the_person_who_spoke_last() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut model = meeting_with_me();
+        model.view.caption_height = CaptionHeight::Small;
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        model.note_caption(caption("a", "Ana", "We should", false), at(0));
+        let mut yes = caption("b", "Ben", "Yes", true);
+        yes.user_id = "ben".into();
+        model.note_caption(yes, at(1));
+        assert_eq!(model.visible_captions(at(1))[0].text, "Yes");
+        model.note_caption(caption("a", "Ana", "We should go", false), at(2));
+        let lines = model.visible_captions(at(2));
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "We should go");
+    }
+
+    #[test]
+    fn an_unfinished_caption_is_gone_before_its_late_final_text() {
+        let start = Instant::now();
+        let mut model = meeting_with_me();
+        model.view.caption_height = CaptionHeight::Large;
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        model.note_caption(caption("a", "Ana", "We should", false), start);
+        let late = start + Duration::from_secs(5);
+        model.note_caption(caption("b", "Ana", "We should go.", true), late);
+        let lines = model.visible_captions(late);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "We should go.");
+    }
+
+    #[test]
+    fn a_caption_is_one_line_with_and_without_the_profanity_filter() {
+        let mut model = meeting_with_me();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        let now = Instant::now();
+        let swearing = |id, text: &str, raw: &str, done| CaptionEntry {
+            raw_text: Some(raw.into()),
+            ..caption(id, "Ana", text, done)
+        };
+        model.note_caption(swearing("a", "That is ****", "That is darn", false), now);
+        model.note_caption(
+            swearing("b", "That is **** good.", "That is darn good.", true),
+            now,
+        );
+        model.note_caption(caption("c", "Ana", "No raw words", true), now);
+        let words = |filter| -> Vec<String> {
+            let lines = model.visible_captions(now);
+            lines.iter().map(|line| line.words(filter).into()).collect()
+        };
+        assert_eq!(words(true), ["That is **** good.", "No raw words"]);
+        assert_eq!(words(false), ["That is darn good.", "No raw words"]);
     }
 
     #[test]

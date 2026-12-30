@@ -209,6 +209,14 @@
         }
       }
     },
+    "show profane words in live captions": {
+      "source": "Teams web, `useChangeProfanityFilterEnabled`: `updateUserPreferences` with the category `callAccessibilitySettings` and `profanityFilterEnabled` beside the other fields",
+      "method": "PUT",
+      "path": "v1/users/ME/properties?name=callAccessibilitySettings",
+      "body": {
+        "callAccessibilitySettings": "<string>"
+      }
+    },
     "choose a sound on a personal account": {
       "source": "Teams web, `userPersonalSettings` with `toastSettings.alertSoundType`; a personal account keeps its settings in the same property of its own service",
       "service": "personal",

@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use app_call::views::call_breakout::toggle_breakout_panel;
+use app_call_model::caption_style::{CaptionHeight, CaptionSize};
 use app_call_model::demo::{demo_options, demo_rooms};
 use calling::captions::{CaptionEntry, CaptionIdSource, CaptionState};
 use calling::{CallCommand, CallUpdate, MeetingRole, RaisedHand, Replacement, RosterEntry};
@@ -258,6 +259,41 @@ fn a_transfer_that_is_not_ready_is_reported_as_disabled(cx: &mut TestAppContext)
     assert!(offers(&window.button("Transfer"), "Click"));
 }
 
+#[gpui_kit::test]
+fn on_a_small_stage_the_oldest_captions_are_cut_off(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, organized_meeting(), 700.);
+    window.visual.simulate_resize(size(px(700.), px(360.)));
+    window.apply(CallUpdate::Captions(CaptionState::On));
+    window.change(|call| {
+        call.model.view.caption_height = CaptionHeight::Large;
+        call.model.view.caption_size = CaptionSize::Large;
+        for index in 0..5 {
+            let caption = CaptionEntry {
+                id: format!("line-{index}"),
+                id_source: CaptionIdSource::Utterance,
+                user_id: "8:orgid:mara".into(),
+                display_name: "Mara Lindqvist".into(),
+                text: "A long sentence that needs several lines. ".repeat(4),
+                raw_text: None,
+                is_final: Some(true),
+            };
+            call.model.note_caption(caption, Instant::now());
+        }
+    });
+    tree(&mut window.visual);
+    let mut bounds = |tag| window.visual.debug_bounds(tag).expect(tag);
+    let (header, area) = (
+        bounds("shell/islands/main/call-header"),
+        bounds("call-captions-box"),
+    );
+    let (oldest, newest) = (bounds("call-caption-0"), bounds("call-caption-4"));
+    assert!(area.top() >= header.bottom(), "{area:?} {header:?}");
+    assert!(area.bottom() <= px(360.), "{area:?}");
+    assert!(oldest.top() < area.top(), "{oldest:?} {area:?}");
+    assert!(newest.bottom() <= area.bottom(), "{newest:?} {area:?}");
+}
+
 /// Two elements with one id would panic here, and lose a text in a release build.
 #[gpui_kit::test]
 fn captions_with_the_same_id_are_all_read(cx: &mut TestAppContext) {
@@ -273,6 +309,7 @@ fn captions_with_the_same_id_are_all_read(cx: &mut TestAppContext) {
                 user_id: "8:orgid:mara".into(),
                 display_name: "Mara Lindqvist".into(),
                 text: text.into(),
+                raw_text: None,
                 is_final: Some(true),
             };
             call.model.note_caption(caption, Instant::now());

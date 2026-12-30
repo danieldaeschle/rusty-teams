@@ -1922,7 +1922,7 @@ pub fn render_call_view(
         })
         .children(stage_banners)
         .child(region)
-        .children(captions_overlay(model, now))
+        .children(captions_overlay(model, state.filters_profanity(), now))
         .children(captions_hint_chip(model))
         .children(push_to_talk_chip(call));
     let panels: Vec<AnyElement> = chat

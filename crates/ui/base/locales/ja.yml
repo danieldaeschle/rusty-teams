@@ -1340,6 +1340,8 @@ calls:
   record:
     background_color: "背景の色"
     captions_settings: "キャプションの設定"
+    filter_profanity: "不適切な単語をフィルター処理する"
+    height: "高さ"
     label: "レコーディングと文字起こし"
     position: "位置"
     show_transcript: "トランスクリプトを表示"

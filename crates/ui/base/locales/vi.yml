@@ -1522,6 +1522,8 @@ calls:
   record:
     background_color: "Màu nền"
     captions_settings: "Cài đặt phụ đề"
+    filter_profanity: "Lọc từ thô tục"
+    height: "Chiều cao"
     label: "Ghi âm và chép lại"
     position: "Vị trí"
     show_transcript: "Hiển thị bản chép lời"

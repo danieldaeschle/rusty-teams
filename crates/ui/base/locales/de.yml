@@ -1522,6 +1522,8 @@ calls:
   record:
     background_color: "Hintergrundfarbe"
     captions_settings: "Einstellungen für Untertitel"
+    filter_profanity: "Anstössige Wörter filtern"
+    height: "Höhe"
     label: "Aufzeichnen und transkribieren"
     position: "Position"
     show_transcript: "Transkript anzeigen"

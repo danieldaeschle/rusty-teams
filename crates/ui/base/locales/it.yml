@@ -1522,6 +1522,8 @@ calls:
   record:
     background_color: "Colore di sfondo"
     captions_settings: Impostazioni dei sottotitoli
+    filter_profanity: "Filtra le parole volgari"
+    height: "Altezza"
     label: Registra e trascrivi
     position: Posizione
     show_transcript: Mostra trascrizione

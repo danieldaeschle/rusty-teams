@@ -1522,6 +1522,8 @@ calls:
   record:
     background_color: "배경색"
     captions_settings: "캡션 설정"
+    filter_profanity: "불경한 단어 필터링"
+    height: "높이"
     label: "녹음/녹화 및 기록"
     position: "위치"
     show_transcript: "대화 기록 표시"

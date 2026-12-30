@@ -1522,6 +1522,8 @@ calls:
   record:
     background_color: "Couleur d’arrière-plan"
     captions_settings: "Paramètres des sous-titres"
+    filter_profanity: "Filtrer les mots profanes"
+    height: "Hauteur"
     label: "Enregistrer et transcrire"
     position: "Position"
     show_transcript: "Afficher la transcription"

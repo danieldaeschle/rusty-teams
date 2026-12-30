@@ -57,15 +57,13 @@ const DEMO_FIRST_HANDS: [(usize, u64); 2] = [(2, 1), (0, 2)];
 const DEMO_WAITING: [&str; 3] = ["Anja Vogel", "Matteo Conti", "Hannah Weiss"];
 const CAPTION_WORDS_PER_TICK: usize = 2;
 const CAPTION_HOLD_TICKS: usize = 14;
+const DEMO_PROFANE_WORD: &str = "darn";
 const DEMO_CAPTIONS: [(usize, &str); 4] = [
     (
         0,
         "Thanks everyone for joining, let us start with the release status.",
     ),
-    (
-        1,
-        "The build is green and the new call controls are ready for review.",
-    ),
+    (1, "The build is green again, that darn flaky test is gone."),
     (
         2,
         "Can we admit the two people from the lobby before we begin?",
@@ -1179,13 +1177,15 @@ fn demo_caption(people: &[Person], tick: usize) -> Option<CaptionEntry> {
     let (speaker, text) = DEMO_CAPTIONS[line];
     let words: Vec<&str> = text.split(' ').collect();
     let shown = ((within + 1) * CAPTION_WORDS_PER_TICK).min(words.len());
+    let said = words[..shown].join(" ");
     let (mri, name) = people.get(speaker % people.len().max(1))?;
     Some(CaptionEntry {
         id: format!("demo-caption-{}", tick / (CAPTION_HOLD_TICKS * 2)),
         id_source: calling::captions::CaptionIdSource::Utterance,
         user_id: mri.clone(),
         display_name: name.clone(),
-        text: words[..shown].join(" "),
+        text: said.replace(DEMO_PROFANE_WORD, "****"),
+        raw_text: said.contains(DEMO_PROFANE_WORD).then_some(said),
         is_final: Some(shown == words.len()),
     })
 }
