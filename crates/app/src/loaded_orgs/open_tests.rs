@@ -23,7 +23,7 @@ use crate::loaded_accounts::MainRoot;
 use crate::main_window;
 use crate::org_actions::{OpenTarget, OrgRequest};
 use crate::user_activity::UserInput;
-use crate::views::app_hooks::{PopOutTarget, pop_out};
+use crate::views::app_hooks::{PopOutTarget, UserActive, active_pop_out, pop_out};
 use crate::views::chat_pop_out::{ChatPopOutView, return_to_main_window};
 use crate::views::conversation::ConversationView;
 use crate::views::shell::{Startup, install_globals, notification_center};
@@ -812,6 +812,36 @@ fn the_notes_of_two_orgs_get_a_window_each(cx: &mut TestAppContext) {
         assert!(new_windows(org, cx).is_empty());
         let in_front = window.update(cx, |_, window, _| window.is_window_active());
         assert!(in_front.unwrap(), "its own window comes to the front");
+    }
+}
+
+#[gpui_kit::test]
+fn only_the_chat_window_in_front_is_the_active_one(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    // Nobody uses the computer that runs the test, which Windows and macOS report.
+    let (_sender, active) = tokio::sync::watch::channel(true);
+    cx.update(|cx| cx.set_global(UserActive(active)));
+    let main = cx.update(|cx| main_window::current(cx).unwrap());
+    let (home_notes, _) = pop_out_chat(&running.home, NOTES, cx);
+    let (home_chat, _) = pop_out_chat(&running.home, OPEN_CHAT, cx);
+    let (guest_notes, _) = pop_out_chat(&running.guest, NOTES, cx);
+    // The window in front, and what each org has open in it.
+    let cases = [
+        (home_notes, Some(NOTES), None),
+        (home_chat, Some(OPEN_CHAT), None),
+        (guest_notes, None, Some(NOTES)),
+        (main, None, None),
+    ];
+    for (window, home, guest) in cases {
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        for (org, expected) in [(&running.home, home), (&running.guest, guest)] {
+            let target = cx.update(|cx| active_pop_out(org, cx));
+            let shown = target.map(|target| target.conversation_id);
+            assert_eq!(shown.as_deref(), expected);
+        }
     }
 }
 
