@@ -527,7 +527,7 @@ fn shared_slot_retries_no_adapter_but_caches_disabled_permanently() {
 }
 
 #[test]
-fn linux_factory_reports_reused_on_subsequent_open() {
+fn factory_reports_reused_on_subsequent_open() {
     let Some(first) = gpu() else {
         return;
     };
@@ -579,4 +579,22 @@ fn frame_plan_reuses_bind_groups_across_steady_frames_and_rebuilds_on_change() {
         "steady-state picture frame must reuse cached bind groups"
     );
     assert_eq!(with_pic.data().0, with_pic_2.data().0);
+}
+
+#[test]
+fn a_frame_the_gpu_did_not_write_is_not_taken_for_a_new_one() {
+    let Some(mut gpu) = gpu() else {
+        return;
+    };
+    gpu.compose(&mut frame(), &mask(), None).expect("first");
+    gpu.drop_submission = true;
+    let mut second = frame();
+    let result = gpu.compose(&mut second, &mask(), None);
+    assert!(matches!(result, Err(GpuError::Device(_))), "{result:?}");
+    assert_eq!(
+        second.data(),
+        frame().data(),
+        "the processor gets the raw frame"
+    );
+    assert!(gpu.check().is_err(), "the next camera opens a new device");
 }

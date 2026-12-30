@@ -148,6 +148,7 @@ struct FramePlan {
     planes: [wgpu::Buffer; 3],
     outputs: [wgpu::Buffer; 3],
     output_readback: wgpu::Buffer,
+    stamp: wgpu::Buffer,
     matte_group: wgpu::BindGroup,
     cells_group: wgpu::BindGroup,
     prep_group: wgpu::BindGroup,
@@ -231,8 +232,12 @@ pub struct GpuEffects {
     pool: Pool,
     picture: Option<PictureOnGpu>,
     plan: Option<FramePlan>,
+    frame: u32,
     #[cfg(test)]
     plan_rebuilds: usize,
+    /// The next frame never runs, as when the GPU drops its submission.
+    #[cfg(test)]
+    drop_submission: bool,
     /// Reusable staging buffer for uploading packed `f32` slices without per-frame allocations.
     upload_scratch: Vec<u8>,
     /// Reusable scratch buffers for CPU-side guide downscaling and guided-filter coefficients.
@@ -251,6 +256,12 @@ impl GpuCompositorFactory for WgpuCompositorFactory {
     fn open(&self) -> Result<Box<dyn GpuCompositor>, GpuComposeError> {
         Ok(Box::new(GpuEffects::new()?))
     }
+}
+
+/// Whether the GPU ran the submission that wrote `bytes`. The Metal backend of `wgpu` reports a
+/// failed submission as done, and the buffer then still holds an older frame.
+fn carries_stamp(bytes: &[u8], stamp: [u8; STAMP_SIZE]) -> bool {
+    bytes.ends_with(&stamp)
 }
 
 /// Copies mapped GPU readback bytes into cached host memory.
@@ -347,6 +358,8 @@ unsafe fn copy_from_readback_sse41(source: &[u8], destination: &mut [u8]) {
 const UPLOAD: wgpu::BufferUsages = wgpu::BufferUsages::STORAGE.union(wgpu::BufferUsages::COPY_DST);
 const UNIFORM: wgpu::BufferUsages = wgpu::BufferUsages::UNIFORM.union(wgpu::BufferUsages::COPY_DST);
 const RESULT: wgpu::BufferUsages = wgpu::BufferUsages::STORAGE.union(wgpu::BufferUsages::COPY_SRC);
+/// The number of the frame, copied behind its planes.
+const STAMP_SIZE: usize = 4;
 const READBACK: wgpu::BufferUsages =
     wgpu::BufferUsages::MAP_READ.union(wgpu::BufferUsages::COPY_DST);
 
@@ -581,8 +594,11 @@ impl GpuEffects {
             pool: Pool::default(),
             picture: None,
             plan: None,
+            frame: 0,
             #[cfg(test)]
             plan_rebuilds: 0,
+            #[cfg(test)]
+            drop_submission: false,
             upload_scratch: Vec::new(),
             guide_scratch: GuideScratch::default(),
         })
@@ -860,9 +876,15 @@ impl GpuEffects {
         };
         let dummy = self.pool.get(&self.gpu.device, "dummy", 16, UPLOAD);
         let total = plane_sizes.iter().sum::<usize>();
-        let output_readback = self
+        let output_readback = self.pool.get(
+            &self.gpu.device,
+            "output readback",
+            total + STAMP_SIZE,
+            READBACK,
+        );
+        let stamp = self
             .pool
-            .get(&self.gpu.device, "output readback", total, READBACK);
+            .get(&self.gpu.device, "stamp", STAMP_SIZE, UPLOAD | RESULT);
         let outputs: [wgpu::Buffer; 3] = [
             self.pool
                 .get(&self.gpu.device, "output luma", plane_sizes[0], RESULT),
@@ -1012,6 +1034,7 @@ impl GpuEffects {
             planes,
             outputs,
             output_readback,
+            stamp,
             matte_group,
             cells_group,
             prep_group,
@@ -1229,23 +1252,47 @@ impl GpuEffects {
                 plane_sizes[index] as u64,
             );
         }
+        self.frame = self.frame.wrapping_add(1);
+        let stamp = self.frame.to_le_bytes();
+        (self.gpu.queue).write_buffer(&plan.stamp, 0, &stamp);
+        encoder.copy_buffer_to_buffer(
+            &plan.stamp,
+            0,
+            &plan.output_readback,
+            total as u64,
+            STAMP_SIZE as u64,
+        );
+        #[cfg(test)]
+        if std::mem::take(&mut self.drop_submission) {
+            encoder = self.gpu.device.create_command_encoder(&Default::default());
+        }
         let (luma, blue, red) = buffer.data_mut();
         let result = self.gpu.finish(
             encoder,
             &plan.output_readback,
-            total,
+            total + STAMP_SIZE,
             &mut in_flight,
             |bytes| {
+                if !carries_stamp(bytes, stamp) {
+                    return false;
+                }
                 for (index, plane) in [luma, blue, red].into_iter().enumerate() {
                     copy_from_readback(&bytes[offsets[index]..][..plane_sizes[index]], plane);
                 }
+                true
             },
         );
         if matches!(result, Err(GpuError::Timeout)) {
             self.pool.discard("output readback");
             self.plan = None;
+            // Its upload may be lost with the frame, and no number tells.
+            self.picture = None;
         }
-        result
+        if result? {
+            return Ok(());
+        }
+        self.mark_failed();
+        Err(GpuError::Device("the GPU did not finish the frame".into()))
     }
 }
 
