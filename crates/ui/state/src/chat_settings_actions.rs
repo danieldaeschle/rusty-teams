@@ -190,9 +190,15 @@ impl AppState {
             && !self.mode.demo
             && let Some(session) = self.personal_session.clone()
         {
-            let previous = self.chat_settings.clone();
-            let mut updated = previous.clone();
-            updated.apply(change.clone());
+            let mut updated = self.chat_settings.clone();
+            let (property_key, _) = updated.apply(change.clone());
+            let previous_value = self.chat_settings.property_value(property_key).cloned();
+            let generation = self
+                .personal_chat_setting_generations
+                .entry(property_key)
+                .and_modify(|counter| *counter = counter.wrapping_add(1))
+                .or_insert(1);
+            let generation = *generation;
             self.apply_chat_settings(updated, cx);
             // Live Teams Free web (`teams.live.com/v2/`) keeps messageDensity client-side
             // without sending a PUT to users/ME/properties.
@@ -208,7 +214,18 @@ impl AppState {
                         .map(|_| ())
                         .map_err(Into::into)
                 },
-                move |state, cx| state.apply_chat_settings(previous, cx),
+                move |state, cx| {
+                    if state
+                        .personal_chat_setting_generations
+                        .get(property_key)
+                        .copied()
+                        == Some(generation)
+                    {
+                        let mut restored = state.chat_settings.clone();
+                        restored.restore_property(property_key, previous_value);
+                        state.apply_chat_settings(restored, cx);
+                    }
+                },
                 |_, _| {},
                 cx,
             );

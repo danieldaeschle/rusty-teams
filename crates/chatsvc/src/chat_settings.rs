@@ -371,6 +371,21 @@ impl ChatSettingsDocument {
         }
     }
 
+    pub fn property_value(&self, key: &str) -> Option<&Value> {
+        self.properties.get(key)
+    }
+
+    pub fn restore_property(&mut self, key: &str, value: Option<Value>) {
+        match value {
+            Some(value) => {
+                self.properties.insert(key.to_owned(), value);
+            }
+            None => {
+                self.properties.remove(key);
+            }
+        }
+    }
+
     pub fn settings(&self) -> ChatAccountSettings {
         let defaults = ChatAccountSettings::default();
         let personal = self.json_property(PERSONAL_SETTINGS_KEY);
@@ -1117,6 +1132,18 @@ mod tests {
             from_server_with_density.settings().message_density,
             MessageDensity::Comfy
         );
+    }
+
+    #[test]
+    fn restore_property_reverts_only_the_target_key_and_keeps_message_density() {
+        let mut document = ChatSettingsDocument::default();
+        let previous_receipts = document.property_value(READ_RECEIPTS_KEY).cloned();
+        let (key, _) = document.apply(ChatSettingChange::ReadReceipts(false));
+        document.apply(ChatSettingChange::MessageDensity(MessageDensity::Compact));
+
+        document.restore_property(key, previous_receipts);
+        assert!(document.settings().read_receipts);
+        assert_eq!(document.settings().message_density, MessageDensity::Compact);
     }
 
     #[test]

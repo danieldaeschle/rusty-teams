@@ -303,6 +303,10 @@ pub struct AppState {
     presence_refresh_task: Option<Task<()>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
+    personal_chat_settings_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    skin_tone_save_generation: u64,
+    confirmed_skin_tone: Option<u8>,
+    pub(crate) personal_chat_setting_generations: std::collections::HashMap<&'static str, u64>,
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
     /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
@@ -885,6 +889,10 @@ impl AppState {
             custom_emoji_saved: true,
             presence_refresh_task: None,
             personal_session: None,
+            personal_chat_settings_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+            skin_tone_save_generation: 0,
+            confirmed_skin_tone: None,
+            personal_chat_setting_generations: std::collections::HashMap::new(),
             personal_realtime_started: false,
             personal_realtime_generation: 0,
             personal_activity: None,
@@ -1325,9 +1333,11 @@ impl AppState {
             let mut updated = previous;
             updated.set(section, enabled);
             self.apply_section_settings(updated, cx);
+            let settings_lock = self.personal_chat_settings_lock.clone();
             self.run_chat_action(
                 app_base::ui_locale::tr("state.label.chat_list_setting"),
                 async move {
+                    let _guard = settings_lock.lock().await;
                     let transport = chatsvc::personal::PersonalCookieTransport::new(&session);
                     chatsvc::UserSettings::for_personal(transport)
                         .set_chat_section(section, enabled)
@@ -1342,7 +1352,10 @@ impl AppState {
                     }
                 },
                 move |state, _| {
-                    let _ = teams_core::store_section_settings(&state.store, &updated);
+                    let mut committed =
+                        teams_core::stored_section_settings(&state.store).unwrap_or_default();
+                    committed.set(section, enabled);
+                    let _ = teams_core::store_section_settings(&state.store, &committed);
                 },
                 cx,
             );
@@ -1383,7 +1396,11 @@ impl AppState {
             && !self.mode.demo
             && let Some(session) = self.personal_session.clone()
         {
-            let previous = teams_core::skin_tone(&self.store);
+            if self.confirmed_skin_tone.is_none() {
+                self.confirmed_skin_tone = Some(teams_core::skin_tone(&self.store));
+            }
+            self.skin_tone_save_generation = self.skin_tone_save_generation.wrapping_add(1);
+            let generation = self.skin_tone_save_generation;
             let _ = teams_core::store_account_skin_tone(&self.store, tone);
             self.run_chat_action(
                 app_base::ui_locale::tr("state.label.skin_tone"),
@@ -1395,9 +1412,15 @@ impl AppState {
                         .map_err(Into::into)
                 },
                 move |state, _| {
-                    let _ = teams_core::store_account_skin_tone(&state.store, previous);
+                    if state.skin_tone_save_generation == generation
+                        && let Some(confirmed) = state.confirmed_skin_tone
+                    {
+                        let _ = teams_core::store_account_skin_tone(&state.store, confirmed);
+                    }
                 },
-                |_, _| {},
+                move |state, _| {
+                    state.confirmed_skin_tone = Some(tone);
+                },
                 cx,
             );
             return;
@@ -1405,18 +1428,29 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
-        let previous = teams_core::skin_tone(&self.store);
+        if self.confirmed_skin_tone.is_none() {
+            self.confirmed_skin_tone = Some(teams_core::skin_tone(&self.store));
+        }
+        self.skin_tone_save_generation = self.skin_tone_save_generation.wrapping_add(1);
+        let generation = self.skin_tone_save_generation;
         let _ = teams_core::store_account_skin_tone(&self.store, tone);
         let Some(engine) = engine_or_demo else {
+            self.confirmed_skin_tone = Some(tone);
             return;
         };
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.skin_tone"),
             async move { engine.set_skin_tone(tone).await },
             move |state, _| {
-                let _ = teams_core::store_account_skin_tone(&state.store, previous);
+                if state.skin_tone_save_generation == generation
+                    && let Some(confirmed) = state.confirmed_skin_tone
+                {
+                    let _ = teams_core::store_account_skin_tone(&state.store, confirmed);
+                }
             },
-            |_, _| {},
+            move |state, _| {
+                state.confirmed_skin_tone = Some(tone);
+            },
             cx,
         );
     }
