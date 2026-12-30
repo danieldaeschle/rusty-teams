@@ -1365,6 +1365,8 @@ calls:
     saving: "Enregistrement..."
     title: "Options de la réunion"
   timer:
+    minutes: "Minutes"
+    seconds: "Secondes"
     menu_item: "Minuteur"
     start: "Démarrer"
     pause: "Pause"
@@ -1409,6 +1411,8 @@ calls:
     unpin: "Désépingler"
     whiteboard: "Tableau blanc"
   people:
+    camera_on: "Caméra activée"
+    muted: "Micro coupé"
     guest: "Invité"
     unverified: "Non vérifié"
     admit_all: "Tout admettre"

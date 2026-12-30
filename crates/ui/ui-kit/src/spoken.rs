@@ -3,6 +3,8 @@
 use std::rc::Rc;
 
 use app_base::ui_locale::tr;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// Only the Windows accessibility adapter passes on whether an element is expanded.
@@ -57,9 +59,44 @@ pub trait SpokenControl: StatefulInteractiveElement + Sized {
     fn button_named(self, label: impl Into<SharedString>) -> Self {
         self.role(Role::Button).aria_label(label)
     }
+
+    /// For a button that shows only an icon: its name is also its tooltip.
+    fn icon_button_named(self, label: impl Into<SharedString>) -> Self {
+        let label = label.into();
+        self.button_named(label.clone())
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+    }
+
+    /// For a drawn text that is read as a piece of its own.
+    fn text_reading(self, text: impl Into<SharedString>) -> Self {
+        self.role(Role::Label).aria_value(text)
+    }
+
+    fn heading_reading(self, text: impl Into<SharedString>) -> Self {
+        self.role(Role::Heading).aria_label(text)
+    }
+
+    fn group_named(self, label: impl Into<SharedString>) -> Self {
+        self.role(Role::Group).aria_label(label)
+    }
 }
 
 impl<E: StatefulInteractiveElement> SpokenControl for E {}
+
+/// A drawn text that is read as a piece of its own. Without words there is nothing to read.
+pub fn read_text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    div()
+        .id(id)
+        .when(!text.is_empty(), |drawn| drawn.text_reading(text.clone()))
+        .child(text)
+}
+
+/// A drawn text that a screen reader lists as a heading.
+pub fn read_heading(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    div().id(id).heading_reading(text.clone()).child(text)
+}
 
 /// The parts that say something, with a short pause between them.
 pub fn joined(parts: impl IntoIterator<Item = String>) -> String {

@@ -1365,6 +1365,8 @@ calls:
     saving: Salvataggio in corso...
     title: "Opzioni riunione"
   timer:
+    minutes: "Minuti"
+    seconds: "Secondi"
     menu_item: "Timer"
     start: "Avvia"
     pause: "Sospendi"
@@ -1409,6 +1411,8 @@ calls:
     unpin: Non fissare più
     whiteboard: Lavagna
   people:
+    camera_on: "Fotocamera attiva"
+    muted: "Microfono disattivato"
     guest: "Guest"
     unverified: "Non verificato"
     admit_all: Ammetti tutti

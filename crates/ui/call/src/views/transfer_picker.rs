@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
@@ -141,7 +142,11 @@ impl TransferPicker {
                 let chosen = self.target.as_ref() == Some(candidate);
                 let picked = candidate.clone();
                 h_flex()
-                    .id(ElementId::Name(format!("transfer-target-{index}").into()))
+                    .id(ElementId::Name(
+                        format!("transfer-target-{}-{}", candidate.mri, candidate.chat_id).into(),
+                    ))
+                    .button_named(candidate.name.clone())
+                    .aria_toggled(Toggled::from(chosen))
                     .h(px(ROW_HEIGHT))
                     .flex_none()
                     .px(px(8.))
@@ -171,7 +176,7 @@ impl TransferPicker {
                     .when(chosen, |row| {
                         row.child(icon(IconName::Check, 16., theme::accent_text()))
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         this.choose(picked.clone());
                         cx.notify();
                     }))
@@ -257,6 +262,10 @@ impl Render for TransferPicker {
                     )]
                 }
             });
+        let title = match self.mode {
+            PickerMode::Transfer => tr("transfer.transfer_call"),
+            PickerMode::Invite => tr("transfer.invite_people"),
+        };
         div()
             .id("transfer-layer")
             .absolute()
@@ -280,6 +289,8 @@ impl Render for TransferPicker {
             .child(
                 v_flex()
                     .id("transfer-card")
+                    .role(Role::Dialog)
+                    .aria_label(title.clone())
                     .w(px(CARD_WIDTH))
                     .max_w(relative(1.))
                     .p(px(CARD_PADDING))
@@ -299,10 +310,7 @@ impl Render for TransferPicker {
                                     .flex_1()
                                     .text_size(px(15.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(match self.mode {
-                                        PickerMode::Transfer => tr("transfer.transfer_call"),
-                                        PickerMode::Invite => tr("transfer.invite_people"),
-                                    }),
+                                    .child(title),
                             )
                             .child(
                                 div()
@@ -315,7 +323,8 @@ impl Render for TransferPicker {
                                     .rounded_full()
                                     .cursor_pointer()
                                     .hover(|button| button.bg(theme::row_hover()))
-                                    .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                                    .button_named(tr("common.close"))
+                                    .on_press(cx.listener(|this, _, _, cx| this.close(cx)))
                                     .child(icon(IconName::X, 16., theme::text_muted())),
                             ),
                     )

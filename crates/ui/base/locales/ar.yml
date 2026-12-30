@@ -1365,6 +1365,8 @@ calls:
     saving: "جارٍ الحفظ..."
     title: "خيارات الاجتماع"
   timer:
+    minutes: "الدقائق"
+    seconds: "الثواني"
     menu_item: "المؤقت"
     start: "بدء"
     pause: "إيقاف مؤقت"
@@ -1409,6 +1411,8 @@ calls:
     unpin: "إلغاء التثبيت"
     whiteboard: "لوحة بيضاء"
   people:
+    camera_on: "الكاميرا قيد التشغيل"
+    muted: "مكتوم"
     guest: "ضيف"
     unverified: "لم يتم التحقق منه"
     admit_all: "السماح للجميع"

@@ -1365,6 +1365,8 @@ calls:
     saving: "Zapisywanie..."
     title: "Opcje spotkania"
   timer:
+    minutes: "Minuty"
+    seconds: "Sekundy"
     menu_item: "Czasomierz"
     start: "Rozpocznij"
     pause: "Wstrzymaj"
@@ -1409,6 +1411,8 @@ calls:
     unpin: "Odepnij"
     whiteboard: "Tablica"
   people:
+    camera_on: "Kamera włączona"
+    muted: "Wyciszono"
     guest: "Gość"
     unverified: "Niezweryfikowane"
     admit_all: "Wpuść wszystkich"

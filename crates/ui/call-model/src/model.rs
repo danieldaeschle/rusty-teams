@@ -314,7 +314,8 @@ pub struct Focus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptionLine {
     pub id: String,
-    row: usize,
+    /// The row in the transcript. Unlike the id it never repeats.
+    pub row: usize,
     pub speaker: String,
     pub text: String,
     pub at: Instant,

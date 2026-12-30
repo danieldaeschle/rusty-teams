@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_heading, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -74,52 +75,34 @@ pub fn meeting_info_panel(
                 .overflow_hidden()
                 .gap(px(4.))
                 .child(
-                    div()
+                    read_heading("title", call.model.title.clone())
                         .min_w_0()
                         .truncate()
                         .text_size(theme::text_heading())
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text_strong())
-                        .child(call.model.title.clone()),
+                        .text_color(theme::text_strong()),
                 )
-                .children(schedule_line.map(|line| {
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(theme::text_small())
-                        .text_color(theme::text_muted())
-                        .child(line)
-                }))
+                .children(schedule_line.map(|line| detail_line("time", line)))
                 .children(info.organizer.as_ref().map(|organizer| {
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(theme::text_small())
-                        .text_color(theme::text_muted())
-                        .child(tr_with(
-                            "calls.meeting_info.organizer",
-                            &[("name", organizer.as_str())],
-                        ))
+                    let name = [("name", organizer.as_str())];
+                    let line = tr_with("calls.meeting_info.organizer", &name);
+                    detail_line("organizer", line)
                 }))
-                .children(info.location.as_ref().map(|location| {
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(theme::text_small())
-                        .text_color(theme::text_muted())
-                        .child(location.clone())
-                })),
+                .children(
+                    info.location
+                        .as_ref()
+                        .map(|location| detail_line("location", location.clone())),
+                ),
         )
         .children(copy_button)
         .children(meeting_id)
         .children(dial_in)
         .when(no_join_details, |column| {
             column.child(
-                div()
+                read_text("no-details", tr("calls.meeting_info.no_details"))
                     .min_w_0()
                     .text_size(theme::text_small())
-                    .text_color(theme::text_muted())
-                    .child(tr("calls.meeting_info.no_details")),
+                    .text_color(theme::text_muted()),
             )
         });
 
@@ -153,6 +136,14 @@ fn format_schedule(info: &MeetingInfo) -> Option<String> {
     ))
 }
 
+fn detail_line(id: &'static str, text: String) -> Stateful<Div> {
+    read_text(id, text)
+        .min_w_0()
+        .truncate()
+        .text_size(theme::text_small())
+        .text_color(theme::text_muted())
+}
+
 fn section_card(title: String) -> Div {
     v_flex()
         .w_full()
@@ -163,24 +154,32 @@ fn section_card(title: String) -> Div {
         .rounded(px(8.))
         .bg(theme::surface_raised())
         .child(
-            div()
+            read_heading(title.clone(), title)
                 .min_w_0()
                 .truncate()
                 .text_size(theme::text_small())
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::text_muted())
-                .child(title),
+                .text_color(theme::text_muted()),
         )
 }
 
-fn copyable_field(id: &'static str, label: String, value: String, clipboard_value: String) -> Div {
+fn copyable_field(
+    id: &'static str,
+    label: String,
+    value: String,
+    clipboard_value: String,
+) -> Stateful<Div> {
+    let copy_label = joined([tr("common.copy"), label.clone()]);
     h_flex()
+        .id(SharedString::from(format!("{id}-row")))
         .w_full()
         .min_w_0()
         .gap(px(8.))
         .items_center()
         .child(
             v_flex()
+                .id("value")
+                .text_reading(counted(&label, &value))
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.))
@@ -207,6 +206,7 @@ fn copyable_field(id: &'static str, label: String, value: String, clipboard_valu
                 .ghost()
                 .compact()
                 .icon(IconName::Copy)
+                .accessibility_label(copy_label)
                 .tooltip(tr("common.copy"))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(clipboard_value.clone()));

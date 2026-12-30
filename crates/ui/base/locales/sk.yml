@@ -1365,6 +1365,8 @@ calls:
     saving: "Ukladá sa..."
     title: "Možnosti schôdze"
   timer:
+    minutes: "Minúty"
+    seconds: "Sekundy"
     menu_item: "Časovač"
     start: "Spustiť"
     pause: "Pozastaviť"
@@ -1409,6 +1411,8 @@ calls:
     unpin: "Odopnúť"
     whiteboard: "Tabuľa"
   people:
+    camera_on: "Kamera zapnutá"
+    muted: "Stlmené"
     guest: "Hosť"
     unverified: "Neoverené"
     admit_all: "Pustiť všetkých"

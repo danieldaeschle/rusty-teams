@@ -1365,6 +1365,8 @@ calls:
     saving: "Saving..."
     title: "Meeting options"
   timer:
+    minutes: "Minutes"
+    seconds: "Seconds"
     menu_item: "Timer"
     start: "Start"
     pause: "Pause"
@@ -1409,6 +1411,8 @@ calls:
     unpin: "Unpin"
     whiteboard: "Whiteboard"
   people:
+    camera_on: "Camera on"
+    muted: "Muted"
     guest: "Guest"
     unverified: "Unverified"
     admit_all: "Admit all"

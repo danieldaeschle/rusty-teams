@@ -1365,6 +1365,8 @@ calls:
     saving: "Salvando..."
     title: "Opções de reunião"
   timer:
+    minutes: "Minutos"
+    seconds: "Segundos"
     menu_item: "Temporizador"
     start: "Iniciar"
     pause: "Pausar"
@@ -1409,6 +1411,8 @@ calls:
     unpin: "Desafixar"
     whiteboard: "Quadro de comunicações"
   people:
+    camera_on: "Câmera ligada"
+    muted: "Com mudo"
     guest: "Convidado"
     unverified: "Não verificado"
     admit_all: "Admitir todos"

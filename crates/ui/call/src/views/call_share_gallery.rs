@@ -1,7 +1,8 @@
 use std::time::Instant;
 
+use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -59,8 +60,8 @@ pub(super) fn view_switch_button(
     let windows = windows.clone();
     round_control(id, glyph, theme::surface_raised(), theme::text())
         .size(px(TITLE_BUTTON_SIZE))
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .on_click(move |_, _, cx| {
+        .icon_button_named(tooltip)
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             windows.update(cx, |windows, cx| windows.toggle_speaker_only(cx));
         })
@@ -75,8 +76,8 @@ fn maximize_button(windows: &Entity<CallWindows>) -> Stateful<Div> {
         theme::text(),
     )
     .size(px(TITLE_BUTTON_SIZE))
-    .tooltip(|window, cx| Tooltip::new(tr("calls.gallery.maximize")).build(window, cx))
-    .on_click(move |_, _, cx| {
+    .icon_button_named(tr("calls.gallery.maximize"))
+    .on_press(move |_, _, cx| {
         cx.stop_propagation();
         windows.update(cx, |windows, cx| windows.return_to_call(cx));
     })
@@ -127,14 +128,13 @@ fn divider(overflow: usize) -> Div {
         )
         .when(overflow > 0, |row| {
             row.child(
-                div()
+                read_text("more-people", format!("+{overflow}"))
                     .px(px(8.))
                     .rounded_full()
                     .bg(theme::surface_raised())
                     .text_size(theme::text_caption())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_muted())
-                    .child(format!("+{overflow}")),
+                    .text_color(theme::text_muted()),
             )
         })
 }
