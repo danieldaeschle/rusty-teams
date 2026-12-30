@@ -2289,6 +2289,7 @@ conversation:
     taking_longer: 載入時間比平時久...
     loading_messages: 正在載入訊息...
     external: "外部"
+    external_group_tooltip: "此群組的成員中有些人不屬於貴組織。"
     more_channel: "更多頻道選項"
     more_chat: "其他聊天選項"
     schedule_meeting: "排程會議"

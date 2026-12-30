@@ -281,7 +281,7 @@ impl ConversationView {
         let mut stack: Option<AnyElement> = None;
         let mut rename: Option<AnyElement> = None;
         let mut names_title: Option<Div> = None;
-        let mut external: Option<Div> = None;
+        let mut external: Option<AnyElement> = None;
         let mut header_title = current.title.clone();
         match &current.selection {
             Selection::Chat(chat_id) => {
@@ -350,9 +350,6 @@ impl ConversationView {
                         if is_one_on_one(chat) && !is_notes_chat(chat_id) {
                             stack = Some(add_people_button(&self.app, chat_id));
                         }
-                        if user_id.is_some_and(|id| directory.is_external(id)) {
-                            external = Some(chat_header_actions::external_badge());
-                        }
                     } else {
                         let editable = chat.kind == GROUP_KIND
                             && me.is_some_and(|me| {
@@ -410,6 +407,12 @@ impl ConversationView {
                                 .debug_selector(|| MEMBERS_BUTTON.into()),
                             &self.members_open,
                         ));
+                    }
+                    if app.chat_has_external_member(chat_id) {
+                        external = Some(
+                            chat_header_actions::external_badge(!is_one_on_one(chat))
+                                .into_any_element(),
+                        );
                     }
                 }
             }

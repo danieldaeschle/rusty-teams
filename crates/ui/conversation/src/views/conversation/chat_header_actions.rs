@@ -2,6 +2,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::h_flex;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -325,8 +326,9 @@ pub fn member_count(count: usize) -> Div {
         .child(count.to_string())
 }
 
-pub fn external_badge() -> Div {
+pub fn external_badge(group: bool) -> Stateful<Div> {
     div()
+        .id("chat-external-badge")
         .debug_selector(|| EXTERNAL_BADGE.into())
         .flex_none()
         .ml(px(6.))
@@ -337,6 +339,11 @@ pub fn external_badge() -> Div {
         .line_height(px(18.))
         .text_color(theme::text_soft())
         .child(tr("conversation.header.external"))
+        .when(group, |badge| {
+            badge.tooltip(|window, cx| {
+                Tooltip::new(tr("conversation.header.external_group_tooltip")).build(window, cx)
+            })
+        })
 }
 
 pub const EXTERNAL_BADGE: &str = "chat-header/external";

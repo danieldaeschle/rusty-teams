@@ -2289,6 +2289,7 @@ conversation:
     taking_longer: Her zamankinden uzun sürüyor ...
     loading_messages: İletiler yükleniyor ...
     external: "Dış"
+    external_group_tooltip: "Bu grupta, kuruluşunuzun parçası olmayan üyeler var."
     more_channel: Diğer kanal seçenekleri
     more_chat: Diğer sohbet seçenekleri
     schedule_meeting: "Toplantı zamanla"

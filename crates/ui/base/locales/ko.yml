@@ -2289,6 +2289,7 @@ conversation:
     taking_longer: "평소보다 오래 걸리고 있습니다..."
     loading_messages: "메시지 로드 중..."
     external: "외부"
+    external_group_tooltip: "이 그룹에는 조직에 속하지 않는 구성원이 있습니다."
     more_channel: "더 많은 채널 옵션"
     more_chat: "더 많은 채팅 옵션"
     schedule_meeting: "모임 예약"

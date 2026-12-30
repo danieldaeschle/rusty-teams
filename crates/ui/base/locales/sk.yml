@@ -2289,6 +2289,7 @@ conversation:
     taking_longer: Trvá to dlhšie než zvyčajne ...
     loading_messages: Načítavajú sa správy ...
     external: "Externé"
+    external_group_tooltip: "Táto skupina má členov, ktorí nie sú súčasťou vašej organizácie."
     more_channel: "Ďalšie možnosti kanála"
     more_chat: "Ďalšie možnosti chatu"
     schedule_meeting: "Naplánovať schôdzu"
