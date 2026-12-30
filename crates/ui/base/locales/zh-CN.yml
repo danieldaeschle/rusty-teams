@@ -1089,6 +1089,8 @@ calls:
     search_room: "搜索会议室"
     rooms_failed: "无法加载会议室"
     rooms_none: "未找到会议室"
+    nearby_rooms: "附近的会议室"
+    turn_on_bluetooth: "启用蓝牙以自动检测附近的会议室。"
     room_audio_hint: "你的设备将在无音频的情况下加入，由会议室提供麦克风和扬声器。"
   join_dialog:
     title: 使用会议 ID 加入

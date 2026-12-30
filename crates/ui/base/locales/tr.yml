@@ -1089,6 +1089,8 @@ calls:
     search_room: "Oda arayın"
     rooms_failed: "Odalar yüklenemedi"
     rooms_none: "Oda bulunamadı"
+    nearby_rooms: "Yakınlardaki Odalar"
+    turn_on_bluetooth: "Yakındaki odaları otomatik olarak algılamak için Bluetooth’u etkinleştirin."
     room_audio_hint: "Mikrofon ve hoparlörleri odanın yönetmesi için cihazınız ses olmadan katılacak."
   join_dialog:
     title: "Bir toplantı kimliği ile katılın"

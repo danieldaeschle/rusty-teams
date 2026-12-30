@@ -1089,6 +1089,8 @@ calls:
     search_room: "Nach einem Raum suchen"
     rooms_failed: "Räume konnten nicht geladen werden"
     rooms_none: "Keine Räume gefunden"
+    nearby_rooms: "Räume in der Nähe"
+    turn_on_bluetooth: "Bluetooth aktivieren, um benachbarte Räume automatisch zu erkennen."
     room_audio_hint: "Ihr Gerät tritt ohne Audio bei, damit der Raum Mikrofon und Lautsprecher übernimmt."
   join_dialog:
     title: "Mit einer Besprechungs-ID beitreten"

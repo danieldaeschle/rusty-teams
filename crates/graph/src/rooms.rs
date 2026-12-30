@@ -4,6 +4,7 @@ use session::Scope;
 use crate::User;
 use crate::client::Graph;
 use crate::error::Result;
+use crate::profile::parse_mail;
 use crate::urls;
 
 /// Lists capacity and building too, but many organizations do not grant it to Teams web.
@@ -132,6 +133,15 @@ impl Graph {
             self.get_all::<FoundRoom>(&found, Scope::graph(FIND_ROOMS_SCOPE)),
         );
         pick(places.map(from_places), found.map(from_found))
+    }
+
+    /// The room behind an account.
+    pub async fn room_of(&self, user_id: &str) -> Result<Option<MeetingRoom>> {
+        let user = self
+            .get(&urls::user_mail(user_id), &Scope::graph(FIND_ROOMS_SCOPE))
+            .await?;
+        let name = user["displayName"].as_str().map(str::to_owned);
+        Ok(room(name, parse_mail(&user), None, None))
     }
 
     /// Resolves a room's mailbox address to its directory object id so calling can invite

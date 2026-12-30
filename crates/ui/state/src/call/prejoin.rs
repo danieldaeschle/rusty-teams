@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use calling::call::prejoin::{Attendance, Attendee, RosterSource};
 use calling::camera::{CameraBinding, CameraStart};
+use calling::nearby_rooms::NearbyRoom;
 use calling::running_camera::RunningCamera;
 use calling::{CallCommand, CallSpec, MeetingTarget, MuteCommand, PreparedCall};
 use gpui_kit::Context;
@@ -12,7 +13,7 @@ use tokio::sync::watch;
 use super::BackgroundPick;
 use super::demo::{DemoCall, demo_guests};
 use super::end_screen::join_tone;
-use super::model::CallModel;
+use super::model::{CallModel, PendingRoom};
 use crate::app_state::{AppEvent, AppState};
 
 const OPTIONS_META_KEY: &str = "prejoin_options";
@@ -124,6 +125,8 @@ pub struct JoinOptions {
     pub mic_on: bool,
     pub audio: AudioChoice,
     pub room: Option<graph::MeetingRoom>,
+    /// The chosen room, when it was heard close by.
+    pub nearby_room: Option<NearbyRoom>,
 }
 
 impl Default for JoinOptions {
@@ -133,6 +136,7 @@ impl Default for JoinOptions {
             mic_on: true,
             audio: AudioChoice::Computer,
             room: None,
+            nearby_room: None,
         }
     }
 }
@@ -523,6 +527,7 @@ impl AppState {
             saved.audio = AudioChoice::Computer;
         }
         saved.room = None;
+        saved.nearby_room = None;
         self.join_options = saved;
         options.mic_on = mic.is_on(options.mic_on);
         if self.call.is_some() {
@@ -629,7 +634,11 @@ impl AppState {
             if options.audio == AudioChoice::RoomAudio
                 && let Some(room) = &options.room
             {
-                call.pending_room = Some((room.address.clone(), room.name.clone()));
+                call.pending_room = Some(PendingRoom {
+                    address: room.address.clone(),
+                    name: room.name.clone(),
+                    nearby: options.nearby_room.clone(),
+                });
             }
         }
         if mute_demo {
@@ -648,17 +657,19 @@ impl AppState {
     pub(super) fn invite_room_to_call(
         &mut self,
         call_id: u64,
-        address: String,
-        display_name: String,
+        room: PendingRoom,
         cx: &mut Context<Self>,
     ) {
-        let receiver = self.room_user_id(address.clone());
+        let lookup = (room.nearby.is_none()).then(|| self.room_user_id(room.address.clone()));
         cx.spawn(async move |this, cx| {
-            let user_id = receiver.await.ok().flatten();
+            let user_id = match (lookup, &room.nearby) {
+                (Some(lookup), _) => lookup.await.ok().flatten(),
+                (None, nearby) => nearby.as_ref().map(|nearby| nearby.user_id.clone()),
+            };
             this.update(cx, |state, cx| {
                 if let Some(held) = state.held_call.as_mut().filter(|held| held.id == call_id) {
                     if !held.pending_leave {
-                        held.pending_room = Some((address, display_name));
+                        held.pending_room = Some(room);
                     }
                     return;
                 }
@@ -676,14 +687,14 @@ impl AppState {
                 {
                     // Entered lobby or began reconnecting while lookup was in flight: keep the
                     // room queued so it invites once connected and admitted.
-                    call.pending_room = Some((address, display_name));
+                    call.pending_room = Some(room);
                     return;
                 }
                 let Some(user_id) = user_id else {
                     state.raise_notice(
                         app_base::ui_locale::tr_with(
                             "calls.notice.room_invite_failed",
-                            &[("room", display_name.as_str())],
+                            &[("room", room.name.as_str())],
                         ),
                         None,
                         cx,
@@ -712,14 +723,18 @@ impl AppState {
                 } else {
                     call.model
                         .tiles
-                        .push(super::model::Tile::invited(&mri, &display_name));
+                        .push(super::model::Tile::invited(&mri, &room.name));
                 }
-                let callee = calling::Callee { mri, display_name };
+                let callee = calling::Callee {
+                    mri,
+                    display_name: room.name,
+                };
                 cx.emit(AppEvent::Call);
                 cx.notify();
                 state.send_call_command(CallCommand::Invite {
                     callees: vec![callee],
                     group_thread: None,
+                    room_code: room.nearby.and_then(|nearby| nearby.code),
                 });
             })
             .ok();
@@ -1204,6 +1219,7 @@ mod tests {
             mic_on: false,
             audio: AudioChoice::Computer,
             room: None,
+            nearby_room: None,
         };
         assert_eq!(JoinOptions::from_meta(&options.to_meta()), options);
     }
@@ -1294,8 +1310,10 @@ mod tests {
             assert!(call.model.audio_off);
             assert!(call.model.muted);
             assert_eq!(
-                call.pending_room.as_ref(),
-                Some(&(room.address.clone(), room.name.clone()))
+                call.pending_room
+                    .as_ref()
+                    .map(|room| (&room.address, &room.name)),
+                Some((&room.address, &room.name))
             );
             // Room audio is per-meeting and does not persist into future join defaults.
             assert_eq!(state.join_options.audio, AudioChoice::Computer);
@@ -1327,7 +1345,9 @@ mod tests {
             CallCommand::Invite {
                 callees,
                 group_thread,
+                room_code,
             } => {
+                assert_eq!(*room_code, None);
                 assert!(group_thread.is_none());
                 assert_eq!(callees.len(), 1);
                 assert!(callees[0].mri.starts_with("8:orgid:demo-room-"));

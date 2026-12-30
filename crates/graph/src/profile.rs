@@ -121,7 +121,7 @@ fn schedule_body(mail: &str, now: DateTime<Utc>) -> Value {
     })
 }
 
-fn parse_mail(body: &Value) -> Option<String> {
+pub(crate) fn parse_mail(body: &Value) -> Option<String> {
     ["mail", "userPrincipalName"]
         .iter()
         .filter_map(|key| body.get(key)?.as_str())

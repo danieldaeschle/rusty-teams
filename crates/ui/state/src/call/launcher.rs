@@ -664,6 +664,12 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub async fn room_of(&self, user_id: &str) -> Option<graph::MeetingRoom> {
+        let session = self.ready_engine().await.ok()?.session();
+        let room = graph::Graph::new(session).room_of(user_id).await;
+        room.ok().flatten()
+    }
+
     pub async fn schedules(
         &self,
         addresses: &[String],

@@ -54,6 +54,13 @@ const OWN_ECHO_WINDOW: Duration = Duration::from_secs(2);
 pub const CAPTION_SHOWN: Duration = Duration::from_secs(4);
 const CAPTION_LINES: usize = 2;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingRoom {
+    pub address: String,
+    pub name: String,
+    pub nearby: Option<calling::nearby_rooms::NearbyRoom>,
+}
+
 pub struct ActiveCall {
     pub id: u64,
     pub model: CallModel,
@@ -87,8 +94,8 @@ pub struct ActiveCall {
     pub join_info_copied_at: Option<Instant>,
     pub options_dialog: Option<OptionsDialog>,
     pub meeting_target: Option<MeetingTarget>,
-    /// Room `(address, display_name)` selected on the pre-join screen to invite once connected.
-    pub pending_room: Option<(String, String)>,
+    /// Selected on the pre-join screen, invited once connected.
+    pub pending_room: Option<PendingRoom>,
     pub pending_move: Option<PendingMove>,
     pub pending_leave: bool,
     pub consult: Option<ConsultCall>,

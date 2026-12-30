@@ -51,6 +51,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
     </array>
     <key>NSMicrophoneUsageDescription</key>
     <string>Rusty Teams uses your microphone for calls.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Rusty Teams uses Bluetooth to find meeting rooms close to you.</string>
     <key>NSCameraUsageDescription</key>
     <string>Rusty Teams uses your camera for video calls.</string>
     <key>NSScreenCaptureUsageDescription</key>

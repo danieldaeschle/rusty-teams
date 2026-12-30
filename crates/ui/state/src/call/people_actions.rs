@@ -218,6 +218,7 @@ impl AppState {
             self.send_call_command(CallCommand::Invite {
                 callees: vec![callee],
                 group_thread: None,
+                room_code: None,
             });
             return;
         }
@@ -246,6 +247,7 @@ impl AppState {
                     state.send_call_command(CallCommand::Invite {
                         callees: vec![callee],
                         group_thread: Some(thread_id),
+                        room_code: None,
                     });
                 }
                 _ => {
@@ -521,6 +523,7 @@ mod tests {
         let Some(CallCommand::Invite {
             callees,
             group_thread,
+            ..
         }) = control.try_recv_command()
         else {
             panic!("an invite command");

@@ -95,8 +95,33 @@ fn a_call_says_what_teams_says() {
         }),
     };
     let chat = organizer::group_chat_for("19:group@thread.v2", false);
-    let merge = organizer::add_participants_body(from(), &[invitee], chat, None, &callbacks);
+    let merge = organizer::add_participants_body(from(), &[invitee], chat, None, None, &callbacks);
     check("merge two calls", merge);
+    let room = Invitee {
+        callee: Callee {
+            mri: "8:orgid:room".into(),
+            display_name: "Aurora".into(),
+        },
+        participant_id: "participant-room".into(),
+        replaces: None,
+    };
+    let chat = organizer::group_chat_for("19:meeting@thread.v2", true);
+    let meeting = MeetingTarget {
+        thread_id: "19:meeting@thread.v2".into(),
+        message_id: None,
+        tenant_id: "tenant".into(),
+        organizer_id: "organizer".into(),
+        meeting_data: None,
+    };
+    let invite = organizer::add_participants_body(
+        from(),
+        &[room],
+        chat,
+        Some(&meeting),
+        Some(4660),
+        &callbacks,
+    );
+    check("invite a room close by", invite);
     check("lock the meeting", organizer::lock_body(from(), true, 6));
     check("leave", signaling::leave_body(&me, LeaveReason::Hangup));
     check("leave", signaling::leave_body(&me, LeaveReason::Cancel));

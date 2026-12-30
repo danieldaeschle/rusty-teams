@@ -1089,6 +1089,8 @@ calls:
     search_room: "Recherchez une salle"
     rooms_failed: "Impossible de charger les salles"
     rooms_none: "Aucune salle trouvée"
+    nearby_rooms: "Salles à proximité"
+    turn_on_bluetooth: "Activez le Bluetooth pour détecter automatiquement les salles à proximité."
     room_audio_hint: "Votre appareil rejoindra la réunion sans audio afin que la salle gère le micro et les haut-parleurs."
   join_dialog:
     title: Rejoindre avec un ID de réunion

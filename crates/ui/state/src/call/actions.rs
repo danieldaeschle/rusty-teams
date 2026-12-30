@@ -1281,8 +1281,8 @@ impl AppState {
         let finish_switch = switch_ack && call.model.hold == calling::HoldState::Local;
         drop_stopped_media(call, cx);
         let Some(reason) = call.model.ended_reason().cloned() else {
-            if let Some((address, display_name)) = pending_room {
-                self.invite_room_to_call(call_id, address, display_name, cx);
+            if let Some(room) = pending_room {
+                self.invite_room_to_call(call_id, room, cx);
             }
             self.sync_conversation_start();
             if finish_switch {
@@ -4255,6 +4255,41 @@ mod tests {
             state.apply_call_update(7, bot(Some("8:orgid:a")), cx)
         });
         assert_eq!(shown, CallLayout::Together);
+    }
+
+    #[gpui_kit::test]
+    fn a_room_close_by_is_invited_with_its_code(cx: &mut TestAppContext) {
+        use calling::nearby_rooms::NearbyRoom;
+
+        use crate::call::model::PendingRoom;
+
+        let (app, mut control) = app_with_commands(cx, live_meeting(true), None);
+        let room = PendingRoom {
+            address: "room@example.com".into(),
+            name: "Room".into(),
+            nearby: Some(NearbyRoom {
+                user_id: "room-1".into(),
+                code: Some(4660),
+                signal: -48,
+                beside: true,
+            }),
+        };
+        app.update(cx, |state, cx| {
+            let call = state.call.as_mut().unwrap();
+            call.model.state = calling::CallState::Connected {
+                since: Instant::now(),
+            };
+            state.invite_room_to_call(7, room, cx);
+        });
+        cx.run_until_parked();
+        let Some(CallCommand::Invite {
+            callees, room_code, ..
+        }) = control.try_recv_command()
+        else {
+            panic!("the room is invited");
+        };
+        assert_eq!(callees[0].mri, "8:orgid:room-1");
+        assert_eq!(room_code, Some(4660));
     }
 
     #[gpui_kit::test]

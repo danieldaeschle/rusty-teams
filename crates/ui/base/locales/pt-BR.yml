@@ -1078,6 +1078,8 @@ calls:
     search_room: "Procurar uma sala"
     rooms_failed: "Não foi possível carregar as salas"
     rooms_none: "Nenhuma sala encontrada"
+    nearby_rooms: "Salas Próximas"
+    turn_on_bluetooth: "Ative o Bluetooth para detectar automaticamente as salas próximas."
     room_audio_hint: "Seu dispositivo entrará sem áudio para que a sala use o microfone e os alto-falantes."
     camera_off: Sua câmera está desligada
     default_camera: "Câmera padrão"

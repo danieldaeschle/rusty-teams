@@ -1078,6 +1078,8 @@ calls:
     search_room: "Tìm phòng họp"
     rooms_failed: "Không thể tải danh sách phòng"
     rooms_none: "Không tìm thấy phòng nào"
+    nearby_rooms: "Phòng lân cận"
+    turn_on_bluetooth: "Hãy bật Bluetooth để tự động phát hiện các phòng lân cận."
     room_audio_hint: "Thiết bị của bạn sẽ tham gia không có âm thanh để phòng xử lý micrô và loa."
     camera_off: "Camera của bạn đang tắt"
     default_camera: "Camera mặc định"

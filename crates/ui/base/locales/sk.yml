@@ -1089,6 +1089,8 @@ calls:
     search_room: "Hľadať miestnosť"
     rooms_failed: "Miestnosti sa nepodarilo načítať"
     rooms_none: "Nenašli sa žiadne miestnosti"
+    nearby_rooms: "Miestnosti v blízkosti"
+    turn_on_bluetooth: "Zapnite Bluetooth a automaticky sa vyhľadajú miestnosti v blízkosti."
     room_audio_hint: "Vaše zariadenie sa pripojí bez zvuku, aby mikrofón a reproduktory obsluhovala miestnosť."
   join_dialog:
     title: "Pripojiť sa pomocou ID schôdze"

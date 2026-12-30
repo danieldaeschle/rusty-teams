@@ -1089,6 +1089,8 @@ calls:
     search_room: "Search for a room"
     rooms_failed: "Rooms could not be loaded"
     rooms_none: "No rooms found"
+    nearby_rooms: "Nearby Rooms"
+    turn_on_bluetooth: "Turn on Bluetooth to automatically detect nearby rooms."
     room_audio_hint: "Your device will join without audio so the room handles mic and speakers."
   join_dialog:
     title: Join with a meeting ID

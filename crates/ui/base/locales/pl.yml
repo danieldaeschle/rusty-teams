@@ -1089,6 +1089,8 @@ calls:
     search_room: "Wyszukaj salę"
     rooms_failed: "Nie udało się wczytać sal"
     rooms_none: "Nie znaleziono sal"
+    nearby_rooms: "Pokoje w pobliżu"
+    turn_on_bluetooth: "Włącz funkcję Bluetooth, aby automatycznie wykryć pokoje w pobliżu."
     room_audio_hint: "Twoje urządzenie dołączy bez dźwięku, aby sala obsługiwała mikrofon i głośniki."
   join_dialog:
     title: "Dołącz za pomocą identyfikatora spotkania"

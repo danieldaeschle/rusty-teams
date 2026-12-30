@@ -1089,6 +1089,8 @@ calls:
     search_room: "搜尋會議室"
     rooms_failed: "無法載入會議室"
     rooms_none: "找不到會議室"
+    nearby_rooms: "附近的會議室"
+    turn_on_bluetooth: "開啟藍牙以自動偵測附近的會議室。"
     room_audio_hint: "您的裝置將以無音訊方式加入，由會議室提供麥克風與喇叭。"
   join_dialog:
     title: 使用會議識別碼加入

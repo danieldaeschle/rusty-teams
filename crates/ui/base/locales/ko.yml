@@ -1089,6 +1089,8 @@ calls:
     search_room: "회의실 검색"
     rooms_failed: "회의실을 불러올 수 없습니다"
     rooms_none: "회의실을 찾을 수 없습니다"
+    nearby_rooms: "근처에 있는 방"
+    turn_on_bluetooth: "근처 회의실을 자동으로 감지하려면 Bluetooth를 켜세요."
     room_audio_hint: "회의실에서 마이크와 스피커를 사용하도록 이 기기는 오디오 없이 참가합니다."
   join_dialog:
     title: "모임 ID로 참가"

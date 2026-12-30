@@ -32,4 +32,5 @@ app-viewers.workspace = true
 app-widgets.workspace = true
 calling.workspace = true
 chrono.workspace = true
+futures-util.workspace = true
 gpui-kit.workspace = true

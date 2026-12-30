@@ -1092,6 +1092,7 @@ impl Signaling {
         callees: &[Callee],
         group_thread: Option<&str>,
         meeting: Option<&MeetingTarget>,
+        room_code: Option<u16>,
         callbacks: &CallbackLinks,
     ) -> Result<u16> {
         let invitees: Vec<Invitee> = callees
@@ -1108,6 +1109,7 @@ impl Signaling {
             &invitees,
             group_thread,
             meeting,
+            room_code,
             callbacks,
         )
         .await
@@ -1120,13 +1122,20 @@ impl Signaling {
         invitees: &[Invitee],
         group_thread: Option<&str>,
         meeting: Option<&MeetingTarget>,
+        room_code: Option<u16>,
         callbacks: &CallbackLinks,
     ) -> Result<u16> {
         let group_chat = group_thread.map_or(Value::Null, |thread_id| {
             organizer::group_chat_for(thread_id, meeting.is_some())
         });
-        let body =
-            organizer::add_participants_body(from.wire(), invitees, group_chat, meeting, callbacks);
+        let body = organizer::add_participants_body(
+            from.wire(),
+            invitees,
+            group_chat,
+            meeting,
+            room_code,
+            callbacks,
+        );
         let url = conversation.link(organizer::add_link_name(group_thread.is_some()))?;
         self.send("POST add (invite)", Method::Post, url, Some(body))
             .await
