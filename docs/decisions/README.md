@@ -140,6 +140,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0132](0132-event-watch-goes-on-and-ends.md) | `event watch` goes on from a cursor and can end after an event |
 | [0133](0133-several-accounts-in-one-window.md) | One window for several accounts |
 | [0134](0134-the-storyline-tab-signs-in-to-engage.md) | The Storyline tab signs in to Viva Engage and to nothing else |
+| [0135](0135-camera-background-on-the-gpu-on-macos.md) | The camera background is composed on the GPU on macOS too |
 | [0136](0136-mirrored-interface.md) | The interface is turned around in GPUI, not in every view |
 | [0137](0137-green-screen-falls-back-to-the-model.md) | Without the green screen in the picture, the model finds the person |
 
