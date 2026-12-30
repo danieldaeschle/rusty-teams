@@ -2446,6 +2446,7 @@ composer:
   placeholder: "Tapez un message"
   message_to: "Écrire à %{name}"
   reply_in_thread: "Répondre dans la conversation"
+  enter_hint: "%{key} commence une nouvelle ligne."
   spelling:
     finding_suggestions: Recherche de suggestions…
     no_suggestions: Aucune suggestion

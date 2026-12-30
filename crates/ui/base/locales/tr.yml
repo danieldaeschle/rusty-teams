@@ -2446,6 +2446,7 @@ composer:
   placeholder: Bir ileti yazın
   message_to: "%{name} için ileti"
   reply_in_thread: "Yazışmada yanıtla"
+  enter_hint: "%{key} yeni bir satır başlatır."
   spelling:
     finding_suggestions: "Öneriler aranıyor..."
     no_suggestions: "Öneri yok"

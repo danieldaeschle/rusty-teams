@@ -2446,6 +2446,7 @@ composer:
   placeholder: Napíšte správu
   message_to: "Správa pre %{name}"
   reply_in_thread: Odpovedať vo vlákne
+  enter_hint: "%{key} začne nový riadok."
   spelling:
     finding_suggestions: Vyhľadávajú sa návrhy...
     no_suggestions: Žiadne návrhy

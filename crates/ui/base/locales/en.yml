@@ -2446,6 +2446,7 @@ composer:
   placeholder: Type a message
   message_to: "Message %{name}"
   reply_in_thread: Reply in thread
+  enter_hint: "%{key} starts a new line."
   spelling:
     finding_suggestions: Finding suggestions...
     no_suggestions: No suggestions

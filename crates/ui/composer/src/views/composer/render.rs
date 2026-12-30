@@ -691,6 +691,9 @@ impl Render for Composer {
         } else {
             (20., 0., 16.)
         };
+        let enter_hint = self.render_enter_hint(cx);
+        // The hint takes the place of the space below the box.
+        let bottom = if enter_hint.is_some() { 0. } else { bottom };
         v_flex()
             .w_full()
             .flex_none()
@@ -943,11 +946,7 @@ impl Render for Composer {
                 } else if !action.secondary && this.break_line(action.shift, window, cx) {
                     cx.stop_propagation();
                 } else if enter_starts_line(
-                    enter_behavior(
-                        this.app.read(cx).account_chat_settings().enter_key,
-                        (this.format_bar_open() || this.post_layout())
-                            && !this.app.read(cx).markdown_mode,
-                    ),
+                    this.current_enter_behavior(cx),
                     action.shift,
                     action.secondary,
                 ) {
@@ -1270,5 +1269,6 @@ impl Render for Composer {
                     ),
             )
             .children(self.render_paste_hint())
+            .children(enter_hint)
     }
 }

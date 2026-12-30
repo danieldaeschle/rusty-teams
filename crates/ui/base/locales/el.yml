@@ -2446,6 +2446,7 @@ composer:
   placeholder: Πληκτρολογήστε ένα μήνυμα
   message_to: "Μήνυμα προς %{name}"
   reply_in_thread: Απάντηση στο νήμα
+  enter_hint: "%{key} ξεκινά μια νέα γραμμή."
   spelling:
     finding_suggestions: Αναζήτηση προτάσεων…
     no_suggestions: Δεν υπάρχουν προτάσεις

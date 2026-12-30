@@ -2446,6 +2446,7 @@ composer:
   placeholder: "메시지 입력"
   message_to: "%{name}에게 메시지를 입력하세요."
   reply_in_thread: "스레드에서 회신"
+  enter_hint: "%{key} 키를 누르면 새 줄이 시작됩니다."
   spelling:
     finding_suggestions: "제안 찾는 중..."
     no_suggestions: "제안 없음"

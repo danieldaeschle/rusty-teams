@@ -29,6 +29,7 @@ mod custom_emoji;
 pub mod delivery;
 mod drafts;
 mod emoji_pictures;
+mod enter_hint;
 mod format_menus;
 pub mod link_access;
 mod menu_press;

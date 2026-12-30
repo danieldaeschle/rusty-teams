@@ -2446,6 +2446,7 @@ composer:
   placeholder: Введите сообщение
   message_to: "Сообщение для %{name}"
   reply_in_thread: "Ответить в беседе"
+  enter_hint: "%{key} начинает новую строку."
   spelling:
     finding_suggestions: Поиск подсказок...
     no_suggestions: Нет подсказок

@@ -2446,6 +2446,7 @@ composer:
   placeholder: 輸入訊息
   message_to: "傳送訊息給 %{name}"
   reply_in_thread: "在對話中回覆"
+  enter_hint: "按 %{key} 換行。"
   spelling:
     finding_suggestions: 正在尋找建議...
     no_suggestions: 沒有建議
