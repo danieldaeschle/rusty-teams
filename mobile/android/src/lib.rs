@@ -1,18 +1,18 @@
 //! Experimental Android entrypoint for Rusty Teams Mobile (Part of #791).
 //!
-//! Renders a native GPUI Mobile (Vulkan / wgpu) shell styled with Rusty Teams'
-//! palette and tab layout while we integrate the shared logic crates
-//! (`session`, `chatsvc`, `graph`, `store`, `teams-core`).
+//! Renders a native GPUI Mobile (Vulkan / wgpu) app with:
+//! - Shared core crate linkage (`session`, `chatsvc`, `store`, `teams-core`)
+//! - Demo **Chats list** + tap-to-open **Conversation view** with bubbles
+//! - Interactive **Message composer** backed by `GpuiInputActivity` soft keyboard
+//! - **Activity** feed and **Settings** tabs
 
 #[cfg(target_os = "android")]
 extern crate gpui_mobile;
 
-use gpui::{
-    App, Context, Window, div, prelude::*, px, rgb,
-};
+use gpui::{App, Context, Window, div, prelude::*, px, rgb};
 
 #[cfg(target_os = "android")]
-use gpui::{Application, WindowOptions};
+use gpui::{Application, KeyDownEvent, WindowOptions};
 #[cfg(target_os = "android")]
 use gpui_mobile::android::jni;
 
@@ -23,33 +23,211 @@ enum MobileTab {
     Settings,
 }
 
-impl MobileTab {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Chats => "Chats",
-            Self::Activity => "Activity",
-            Self::Settings => "Settings",
-        }
-    }
+#[derive(Clone)]
+struct DemoMessage {
+    sender: &'static str,
+    text: String,
+    time: &'static str,
+    own: bool,
+}
+
+#[derive(Clone)]
+struct DemoChat {
+    id: &'static str,
+    title: &'static str,
+    initials: &'static str,
+    color: u32,
+    unread: bool,
+    messages: Vec<DemoMessage>,
+}
+
+struct DemoActivity {
+    title: &'static str,
+    detail: &'static str,
+    time: &'static str,
 }
 
 struct MobileShell {
     active_tab: MobileTab,
-    taps: usize,
+    open_chat: Option<usize>,
+    chats: Vec<DemoChat>,
+    activities: Vec<DemoActivity>,
+    draft: String,
+    keyboard_open: bool,
+    core_status: &'static str,
 }
 
 impl MobileShell {
     fn new() -> Self {
+        let _ = std::any::type_name::<teams_core::ChatSection>();
+        let _ = std::any::type_name::<session::Session>();
+        let _ = std::any::type_name::<store::Store>();
+        let _ = std::any::type_name::<chatsvc::Error>();
+
         Self {
             active_tab: MobileTab::Chats,
-            taps: 0,
+            open_chat: None,
+            draft: String::new(),
+            keyboard_open: false,
+            core_status: "session · chatsvc · store · teams-core linked",
+            chats: vec![
+                DemoChat {
+                    id: "release-planning",
+                    title: "Release planning",
+                    initials: "RP",
+                    color: 0xC45C2E,
+                    unread: true,
+                    messages: vec![
+                        DemoMessage {
+                            sender: "Mara Lindqvist",
+                            text: "Android prototype is rendering smoothly on Vulkan!".into(),
+                            time: "1:38 PM",
+                            own: false,
+                        },
+                        DemoMessage {
+                            sender: "You",
+                            text: "Yep! Shared core crates are linked now too.".into(),
+                            time: "1:40 PM",
+                            own: true,
+                        },
+                        DemoMessage {
+                            sender: "Jonas Ortega",
+                            text: "Try tapping the message box below to test the IME.".into(),
+                            time: "1:42 PM",
+                            own: false,
+                        },
+                    ],
+                },
+                DemoChat {
+                    id: "mobile-wg",
+                    title: "Mobile prototype",
+                    initials: "MP",
+                    color: 0x3B6EA5,
+                    unread: true,
+                    messages: vec![DemoMessage {
+                        sender: "Priya Nair",
+                        text: "GpuiInputActivity handles Android InputConnection.".into(),
+                        time: "12:15 PM",
+                        own: false,
+                    }],
+                },
+                DemoChat {
+                    id: "notes",
+                    title: "Saved notes (You)",
+                    initials: "YN",
+                    color: 0x4A7C59,
+                    unread: false,
+                    messages: vec![DemoMessage {
+                        sender: "You",
+                        text: "Next: Microsoft OAuth sign-in & live personal/work sync.".into(),
+                        time: "Yesterday",
+                        own: true,
+                    }],
+                },
+            ],
+            activities: vec![
+                DemoActivity {
+                    title: "Mara Lindqvist mentioned you",
+                    detail: "Release planning · Android prototype is rendering smoothly...",
+                    time: "1:38 PM",
+                },
+                DemoActivity {
+                    title: "Jonas Ortega replied to your message",
+                    detail: "Release planning · Try tapping the message box below...",
+                    time: "1:42 PM",
+                },
+                DemoActivity {
+                    title: "Priya Nair reacted with thumbs up",
+                    detail: "Mobile prototype · Shared Rust crates linked",
+                    time: "12:15 PM",
+                },
+            ],
         }
     }
 
     fn select_tab(&mut self, tab: MobileTab, cx: &mut Context<Self>) {
         self.active_tab = tab;
-        self.taps += 1;
+        if tab != MobileTab::Chats {
+            self.open_chat = None;
+            self.close_keyboard();
+        }
         cx.notify();
+    }
+
+    fn open_chat(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(chat) = self.chats.get_mut(index) {
+            chat.unread = false;
+        }
+        self.open_chat = Some(index);
+        cx.notify();
+    }
+
+    fn close_chat(&mut self, cx: &mut Context<Self>) {
+        self.open_chat = None;
+        self.close_keyboard();
+        cx.notify();
+    }
+
+    fn open_keyboard(&mut self, cx: &mut Context<Self>) {
+        self.keyboard_open = true;
+        #[cfg(target_os = "android")]
+        jni::show_keyboard_android(gpui_mobile::KeyboardType::Default);
+        cx.notify();
+    }
+
+    fn close_keyboard(&mut self) {
+        self.keyboard_open = false;
+        #[cfg(target_os = "android")]
+        jni::hide_keyboard_android();
+    }
+
+    fn send_message(&mut self, cx: &mut Context<Self>) {
+        let text = self.draft.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        if let Some(index) = self.open_chat
+            && let Some(chat) = self.chats.get_mut(index)
+        {
+            chat.messages.push(DemoMessage {
+                sender: "You",
+                text,
+                time: "Now",
+                own: true,
+            });
+            self.draft.clear();
+            cx.notify();
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn handle_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.open_chat.is_none() {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        match key {
+            "backspace" => {
+                self.draft.pop();
+                cx.notify();
+            }
+            "enter" => {
+                self.send_message(cx);
+            }
+            "escape" => {
+                self.close_keyboard();
+                cx.notify();
+            }
+            _ => {
+                if let Some(key_char) = &event.keystroke.key_char {
+                    self.draft.push_str(key_char);
+                    cx.notify();
+                } else if key.chars().count() == 1 {
+                    self.draft.push_str(key);
+                    cx.notify();
+                }
+            }
+        }
     }
 }
 
@@ -80,153 +258,418 @@ fn tab_button(
 
 impl Render for MobileShell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let heading = match self.active_tab {
-            MobileTab::Chats => "Chats",
-            MobileTab::Activity => "Activity",
-            MobileTab::Settings => "Settings",
-        };
-        let detail = match self.active_tab {
-            MobileTab::Chats => {
-                "GPUI Mobile (Vulkan / wgpu) is running natively on Android.\nNext milestone: wire shared session, chatsvc, store, and teams-core crates."
-            }
-            MobileTab::Activity => {
-                "Mentions, replies, and reactions feed will share the existing chatsvc/core pipeline."
-            }
-            MobileTab::Settings => {
-                "Experimental build: android-gpui-v1\nShared Rust core across Windows, Linux, macOS, Android & iOS."
+        let header_title = if let Some(index) = self.open_chat {
+            self.chats[index].title
+        } else {
+            match self.active_tab {
+                MobileTab::Chats => "Chats",
+                MobileTab::Activity => "Activity",
+                MobileTab::Settings => "Settings",
             }
         };
 
-        div()
+        let header = div()
+            .w_full()
+            .pt(px(50.))
+            .pb(px(14.))
+            .px(px(18.))
+            .bg(rgb(0x1F1F22))
             .flex()
-            .flex_col()
-            .size_full()
-            .bg(rgb(0x161618))
-            .text_color(rgb(0xF2F2F5))
-            // Top safe-area + header
+            .flex_row()
+            .items_center()
+            .gap(px(12.))
+            .when(self.open_chat.is_some(), |row| {
+                row.child(
+                    div()
+                        .id("back-button")
+                        .px(px(12.))
+                        .py(px(6.))
+                        .rounded(px(8.))
+                        .bg(rgb(0x2D2D32))
+                        .text_color(rgb(0xF58A4B))
+                        .text_size(px(15.))
+                        .on_click(cx.listener(|this, _, _, cx| this.close_chat(cx)))
+                        .child("‹ Back"),
+                )
+            })
+            .when(self.open_chat.is_none(), |row| {
+                row.child(
+                    div()
+                        .size(px(34.))
+                        .rounded(px(9.))
+                        .bg(rgb(0xD96B2B))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(rgb(0xFFFFFF))
+                        .text_size(px(15.))
+                        .child("RT"),
+                )
+            })
             .child(
                 div()
-                    .w_full()
-                    .pt(px(52.))
-                    .pb(px(16.))
-                    .px(px(20.))
-                    .bg(rgb(0x1F1F22))
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
+                    .flex_col()
                     .child(
                         div()
+                            .text_size(px(20.))
+                            .text_color(rgb(0xF2F2F5))
+                            .child(header_title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(0xF58A4B))
+                            .child("Rusty Teams Mobile · Demo"),
+                    ),
+            );
+
+        let body = if let Some(chat_index) = self.open_chat {
+            let messages = self.chats[chat_index].messages.clone();
+            let draft_display = if self.draft.is_empty() {
+                "Type a message...".to_owned()
+            } else {
+                self.draft.clone()
+            };
+            let draft_color = if self.draft.is_empty() {
+                0x888894
+            } else {
+                0xF2F2F5
+            };
+            let input_border = if self.keyboard_open {
+                0xF58A4B
+            } else {
+                0x35353C
+            };
+
+            div()
+                .flex_1()
+                .w_full()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .child(
+                    div()
+                        .flex_1()
+                        .w_full()
+                        .p(px(16.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .children(messages.into_iter().map(|message| {
+                            let bubble_bg = if message.own { 0x5B3520 } else { 0x26262B };
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .when(message.own, |col| col.items_end())
+                                .when(!message.own, |col| col.items_start())
+                                .child(
+                                    div()
+                                        .max_w(px(300.))
+                                        .px(px(14.))
+                                        .py(px(10.))
+                                        .rounded(px(14.))
+                                        .bg(rgb(bubble_bg))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(4.))
+                                        .child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .text_color(rgb(0xB4B4BE))
+                                                .child(format!(
+                                                    "{} · {}",
+                                                    message.sender, message.time
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(15.))
+                                                .text_color(rgb(0xF5F5F8))
+                                                .child(message.text),
+                                        ),
+                                )
+                        })),
+                )
+                // Message composer bar
+                .child(
+                    div()
+                        .w_full()
+                        .px(px(14.))
+                        .py(px(10.))
+                        .bg(rgb(0x1F1F22))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .id("composer-input")
+                                .flex_1()
+                                .px(px(14.))
+                                .py(px(11.))
+                                .rounded(px(22.))
+                                .bg(rgb(0x28282D))
+                                .border_1()
+                                .border_color(rgb(input_border))
+                                .text_size(px(15.))
+                                .text_color(rgb(draft_color))
+                                .on_click(cx.listener(|this, _, _, cx| this.open_keyboard(cx)))
+                                .child(draft_display),
+                        )
+                        .child(
+                            div()
+                                .id("send-button")
+                                .px(px(16.))
+                                .py(px(11.))
+                                .rounded(px(22.))
+                                .bg(rgb(0xD96B2B))
+                                .text_size(px(14.))
+                                .text_color(rgb(0xFFFFFF))
+                                .on_click(cx.listener(|this, _, _, cx| this.send_message(cx)))
+                                .child("Send"),
+                        ),
+                )
+        } else {
+            match self.active_tab {
+                MobileTab::Chats => div()
+                    .flex_1()
+                    .w_full()
+                    .p(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .children(self.chats.iter().enumerate().map(|(index, chat)| {
+                        let last = chat.messages.last();
+                        let preview = last
+                            .map(|msg| msg.text.clone())
+                            .unwrap_or_else(|| "Start a conversation".to_owned());
+                        let time = last.map(|msg| msg.time).unwrap_or("");
+                        div()
+                            .id(chat.id)
+                            .w_full()
+                            .p(px(14.))
+                            .rounded(px(14.))
+                            .bg(rgb(0x232327))
                             .flex()
-                            .flex_col()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(14.))
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_chat(index, cx)))
                             .child(
                                 div()
-                                    .text_size(px(22.))
-                                    .text_color(rgb(0xF2F2F5))
-                                    .child(format!("Rusty Teams · {heading}")),
+                                    .size(px(44.))
+                                    .rounded(px(22.))
+                                    .bg(rgb(chat.color))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(rgb(0xFFFFFF))
+                                    .text_size(px(15.))
+                                    .child(chat.initials),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_size(px(16.))
+                                                    .text_color(rgb(0xF2F2F5))
+                                                    .child(chat.title),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .text_color(rgb(0x9A9AA6))
+                                                    .child(time),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.))
+                                                    .text_color(rgb(0xB8B8C2))
+                                                    .child(preview),
+                                            )
+                                            .when(chat.unread, |row| {
+                                                row.child(
+                                                    div()
+                                                        .size(px(9.))
+                                                        .rounded(px(5.))
+                                                        .bg(rgb(0xF58A4B)),
+                                                )
+                                            }),
+                                    ),
+                            )
+                    })),
+                MobileTab::Activity => div()
+                    .flex_1()
+                    .w_full()
+                    .p(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .children(self.activities.iter().map(|entry| {
+                        div()
+                            .w_full()
+                            .p(px(14.))
+                            .rounded(px(14.))
+                            .bg(rgb(0x232327))
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(15.))
+                                            .text_color(rgb(0xF2F2F5))
+                                            .child(entry.title),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(rgb(0x9A9AA6))
+                                            .child(entry.time),
+                                    ),
                             )
                             .child(
                                 div()
                                     .text_size(px(13.))
-                                    .text_color(rgb(0xF58A4B))
-                                    .child("Experimental Android · GPUI Mobile"),
-                            ),
-                    ),
-            )
-            // Body content
-            .child(
-                div()
+                                    .text_color(rgb(0xB8B8C2))
+                                    .child(entry.detail),
+                            )
+                    })),
+                MobileTab::Settings => div()
                     .flex_1()
                     .w_full()
-                    .p(px(20.))
+                    .p(px(16.))
                     .flex()
                     .flex_col()
-                    .gap(px(16.))
+                    .gap(px(12.))
                     .child(
                         div()
                             .w_full()
-                            .p(px(18.))
+                            .p(px(16.))
                             .rounded(px(14.))
                             .bg(rgb(0x232327))
                             .flex()
                             .flex_col()
-                            .gap(px(10.))
+                            .gap(px(6.))
                             .child(
                                 div()
-                                    .text_size(px(16.))
+                                    .text_size(px(15.))
                                     .text_color(rgb(0xFFFFFF))
-                                    .child("Shared Architecture Status"),
+                                    .child("Build Info"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(14.))
-                                    .text_color(rgb(0xC8C8D0))
-                                    .child(detail),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .p(px(18.))
-                            .rounded(px(14.))
-                            .bg(rgb(0x232327))
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .text_color(rgb(0xA4A4AE))
-                                    .child(format!(
-                                        "Active tab: {}  ·  Tab switches: {}",
-                                        self.active_tab.label(),
-                                        self.taps
-                                    )),
+                                    .text_size(px(13.))
+                                    .text_color(rgb(0xB8B8C2))
+                                    .child(format!("Milestone: {}", experimental_milestone())),
                             )
                             .child(
                                 div()
                                     .text_size(px(13.))
                                     .text_color(rgb(0x78C890))
-                                    .child("● Vulkan / wgpu surface active"),
+                                    .child(format!("● {}", self.core_status)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(0x9A9AA6))
+                                    .child("SDK 37.2 · Build-Tools 37.0.0 · NDK 30"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .p(px(16.))
+                            .rounded(px(14.))
+                            .bg(rgb(0x232327))
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .text_color(rgb(0xFFFFFF))
+                                    .child("Next Milestone (M7)"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(0xB8B8C2))
+                                    .child("Microsoft OAuth sign-in, live sync, and SQLite persistence."),
                             ),
                     ),
-            )
-            // Bottom navigation bar + safe-area inset
-            .child(
-                div()
-                    .w_full()
-                    .px(px(14.))
-                    .pt(px(10.))
-                    .pb(px(36.))
-                    .bg(rgb(0x1F1F22))
-                    .flex()
-                    .flex_row()
-                    .gap(px(10.))
-                    .child(tab_button(
-                        "Chats",
-                        self.active_tab == MobileTab::Chats,
-                        cx,
-                        MobileTab::Chats,
-                    ))
-                    .child(tab_button(
-                        "Activity",
-                        self.active_tab == MobileTab::Activity,
-                        cx,
-                        MobileTab::Activity,
-                    ))
-                    .child(tab_button(
-                        "Settings",
-                        self.active_tab == MobileTab::Settings,
-                        cx,
-                        MobileTab::Settings,
-                    )),
-            )
+            }
+        };
+
+        let root = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(rgb(0x161618))
+            .text_color(rgb(0xF2F2F5));
+        #[cfg(target_os = "android")]
+        let root = root.on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            this.handle_key_down(event, cx);
+        }));
+
+        root.child(header).child(body).child(
+            div()
+                .w_full()
+                .px(px(14.))
+                .pt(px(10.))
+                .pb(px(34.))
+                .bg(rgb(0x1F1F22))
+                .flex()
+                .flex_row()
+                .gap(px(10.))
+                .child(tab_button(
+                    "Chats",
+                    self.active_tab == MobileTab::Chats,
+                    cx,
+                    MobileTab::Chats,
+                ))
+                .child(tab_button(
+                    "Activity",
+                    self.active_tab == MobileTab::Activity,
+                    cx,
+                    MobileTab::Activity,
+                ))
+                .child(tab_button(
+                    "Settings",
+                    self.active_tab == MobileTab::Settings,
+                    cx,
+                    MobileTab::Settings,
+                )),
+        )
     }
 }
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v1"
+    "android-gpui-v2"
 }
 
 #[cfg(target_os = "android")]
@@ -261,6 +704,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v1");
+        assert_eq!(experimental_milestone(), "android-gpui-v2");
     }
 }

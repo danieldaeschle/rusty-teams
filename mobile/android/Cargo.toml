@@ -5,6 +5,36 @@
 [workspace]
 resolver = "2"
 
+[workspace.package]
+edition = "2024"
+version = "0.12.0"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
+directories = "6"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+percent-encoding = "2"
+regex = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+scraper = "0.23"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "sync", "process"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
+url = "2"
+uuid = { version = "1", default-features = false, features = ["serde", "v4"] }
+
+session = { path = "../../crates/session" }
+store = { path = "../../crates/store" }
+chatsvc = { path = "../../crates/chatsvc" }
+graph = { path = "../../crates/graph" }
+teams-core = { path = "../../crates/core" }
+
 [package]
 name = "rusty-teams-android"
 version = "0.1.0"
@@ -22,16 +52,14 @@ crate-type = ["cdylib", "rlib"]
 gpui = { package = "gpui-pre", version = "=0.3.10", default-features = false }
 gpui-mobile = { package = "gpui-pre-mobile", git = "https://github.com/longbridge/gpui-mobile", default-features = false }
 log = "0.4"
+session.workspace = true
+store.workspace = true
+chatsvc.workspace = true
+teams-core.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
 android-activity = { version = "0.6", features = ["native-activity"] }
-
-# Shared logic crates (to be linked next once `crates/store` excludes zbus on Android):
-# session = { path = "../../crates/session" }
-# chatsvc = { path = "../../crates/chatsvc" }
-# graph = { path = "../../crates/graph" }
-# teams-core = { path = "../../crates/core" }
 
 [profile.release]
 opt-level = "s"
