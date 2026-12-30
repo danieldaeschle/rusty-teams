@@ -2757,7 +2757,7 @@ state:
     turn_off: "Vypnúť oznámenia"
   post_follow:
     follow: "Sledovať vlákno"
-    unfollow: "Prestať sledovať vlákno"
+    unfollow: "Zrušiť sledovanie konverzácie"
     turned_on: "Vlákno sa sleduje"
     turned_off: "Vlákno sa už nesleduje"
     turn_on_failed: "Vlákno sa nepodarilo sledovať"

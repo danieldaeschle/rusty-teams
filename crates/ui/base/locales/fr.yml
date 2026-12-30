@@ -2756,8 +2756,8 @@ state:
   notifications:
     turn_off: "Désactiver les notifications"
   post_follow:
-    follow: "Suivre le fil"
-    unfollow: "Ne plus suivre le fil"
+    follow: "Suivre la conversation"
+    unfollow: "Ne plus suivre la conversation"
     turned_on: "Fil suivi"
     turned_off: "Fil non suivi"
     turn_on_failed: "Impossible de suivre le fil"

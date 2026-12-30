@@ -2756,8 +2756,8 @@ state:
   notifications:
     turn_off: "إيقاف تشغيل الإعلامات"
   post_follow:
-    follow: "متابعة الخيط"
-    unfollow: "إلغاء متابعة الخيط"
+    follow: "متابعة سلسلة رسائل"
+    unfollow: "إلغاء متابعة سلسلة رسائل"
     turned_on: "تمت متابعة الخيط"
     turned_off: "تم إلغاء متابعة الخيط"
     turn_on_failed: "تعذرت متابعة الخيط"

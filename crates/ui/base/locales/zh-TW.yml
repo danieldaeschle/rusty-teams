@@ -2756,8 +2756,8 @@ state:
   notifications:
     turn_off: "關閉通知"
   post_follow:
-    follow: "追蹤討論串"
-    unfollow: "取消追蹤討論串"
+    follow: "追蹤執行緒"
+    unfollow: "取消追蹤執行緒"
     turned_on: "已追蹤討論串"
     turned_off: "已取消追蹤討論串"
     turn_on_failed: "無法追蹤討論串"

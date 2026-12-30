@@ -2756,8 +2756,8 @@ state:
   notifications:
     turn_off: "Desativar notificações"
   post_follow:
-    follow: "Seguir thread"
-    unfollow: "Deixar de seguir thread"
+    follow: "Seguir conversa"
+    unfollow: "Deixar de seguir esta conversa"
     turned_on: "Thread seguido"
     turned_off: "Thread não é mais seguido"
     turn_on_failed: "Não foi possível seguir o thread"

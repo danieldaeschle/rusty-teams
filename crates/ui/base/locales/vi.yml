@@ -2756,8 +2756,8 @@ state:
   notifications:
     turn_off: "Tắt thông báo"
   post_follow:
-    follow: "Theo dõi chuỗi"
-    unfollow: "Bỏ theo dõi chuỗi"
+    follow: "Theo dõi chuỗi chủ đề"
+    unfollow: "Bỏ theo dõi chuỗi chủ đề"
     turned_on: "Đã theo dõi chuỗi"
     turned_off: "Đã bỏ theo dõi chuỗi"
     turn_on_failed: "Không thể theo dõi chuỗi"
