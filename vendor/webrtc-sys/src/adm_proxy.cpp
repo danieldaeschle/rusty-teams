@@ -611,7 +611,10 @@ int32_t AdmProxy::PlayoutDeviceName(uint16_t index,
                                     char name[webrtc::kAdmMaxDeviceNameSize],
                                     char guid[webrtc::kAdmMaxGuidSize]) {
   return WithPlatformAdm<int32_t>(-1, [&](webrtc::AudioDeviceModule& adm) {
-    return adm.PlayoutDeviceName(index, name, guid);
+    const int32_t result = adm.PlayoutDeviceName(index, name, guid);
+    // WebRTC's PulseAudio module leaves a long default name without a NUL.
+    name[webrtc::kAdmMaxDeviceNameSize - 1] = '\0';
+    return result;
   });
 }
 
@@ -619,7 +622,10 @@ int32_t AdmProxy::RecordingDeviceName(uint16_t index,
                                       char name[webrtc::kAdmMaxDeviceNameSize],
                                       char guid[webrtc::kAdmMaxGuidSize]) {
   return WithPlatformAdm<int32_t>(-1, [&](webrtc::AudioDeviceModule& adm) {
-    return adm.RecordingDeviceName(index, name, guid);
+    const int32_t result = adm.RecordingDeviceName(index, name, guid);
+    // WebRTC's PulseAudio module leaves a long default name without a NUL.
+    name[webrtc::kAdmMaxDeviceNameSize - 1] = '\0';
+    return result;
   });
 }
 
