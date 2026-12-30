@@ -832,6 +832,9 @@ calls:
     call_transferred: Hovor bol presmerovaný
     call_transferred_to: "Hovor bol presmerovaný na používateľa %{name}"
     hand_raised: "Vaša ruka je zdvihnutá"
+    role_presenter: "Ste prezentujúci. Môžete zdieľať obsah a viesť schôdzu."
+    role_attendee: "Vaša rola bola zmenená. Teraz ste účastník."
+    role_organizer: "Vaša rola bola zmenená. Teraz ste spoluorganizátor a môžete spravovať schôdzu."
     pick_background_picture: "Vyberte obrázok JPG alebo PNG"
     transfer_failed: Presmerovanie sa nepodarilo
     recording_join_failed: Služba nahrávania sa nemohla pripojiť

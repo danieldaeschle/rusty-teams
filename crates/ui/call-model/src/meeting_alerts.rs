@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use calling::MeetingRole;
 use chrono::{DateTime, Utc};
 
 /// Teams: `FIVE_MINUTES_IN_MILISECONDS`, the notice stays for 20 seconds.
@@ -9,6 +10,7 @@ const END_SHOWN: chrono::Duration = chrono::Duration::seconds(20);
 const HAND_DELAY: Duration = Duration::from_secs(3);
 const HAND_SHOWN: Duration = Duration::from_secs(12);
 const SPOTLIGHT_SHOWN: Duration = HAND_SHOWN;
+const ROLE_SHOWN: Duration = HAND_SHOWN;
 
 /// Says once that the planned end is five minutes away. Whoever joins later than that is not told.
 #[derive(Debug, Clone, Default)]
@@ -114,9 +116,50 @@ impl SpotlightAlert {
     }
 }
 
+/// Says that somebody gave you another role. The role on joining is not told.
+#[derive(Debug, Clone, Default)]
+pub struct RoleAlert {
+    role: Option<MeetingRole>,
+    shown_at: Option<Instant>,
+}
+
+impl RoleAlert {
+    pub fn step(&mut self, role: Option<MeetingRole>, now: Instant) {
+        if role.is_some() && role != self.role {
+            self.shown_at = self.role.map(|_| now);
+            self.role = role;
+        } else if (self.shown_at).is_some_and(|shown| now >= shown + ROLE_SHOWN) {
+            self.shown_at = None;
+        }
+    }
+
+    pub fn shown(&self) -> Option<MeetingRole> {
+        self.role.filter(|_| self.shown_at.is_some())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_role_is_told_but_not_the_first_one() {
+        let start = Instant::now();
+        let mut alert = RoleAlert::default();
+        let mut shown = |role, seconds| {
+            alert.step(role, start + Duration::from_secs(seconds));
+            alert.shown()
+        };
+        let (presenter, attendee) = (Some(MeetingRole::Presenter), Some(MeetingRole::Attendee));
+        assert_eq!(shown(None, 0), None);
+        assert_eq!(shown(presenter, 1), None);
+        assert_eq!(shown(attendee, 2), attendee);
+        assert_eq!(shown(None, 3), attendee);
+        assert_eq!(shown(attendee, 14), None);
+        assert_eq!(shown(None, 15), None);
+        assert_eq!(shown(attendee, 16), None);
+        assert_eq!(shown(presenter, 17), presenter);
+    }
 
     #[test]
     fn the_end_is_told_once_five_minutes_before_and_goes_away() {

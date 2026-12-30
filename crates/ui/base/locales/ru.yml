@@ -832,6 +832,9 @@ calls:
     call_transferred: Звонок переведен
     call_transferred_to: "Звонок переведен: %{name}"
     hand_raised: "Ваша рука поднята"
+    role_presenter: "Вы выступающий. Вы можете делиться материалами и вести собрание."
+    role_attendee: "Ваша роль изменена. Теперь вы участник."
+    role_organizer: "Ваша роль изменена. Теперь вы соорганизатор и можете управлять собранием."
     pick_background_picture: "Выберите изображение JPG или PNG"
     transfer_failed: Перевод не удался
     recording_join_failed: Служба записи не смогла присоединиться

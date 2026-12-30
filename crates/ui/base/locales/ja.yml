@@ -699,6 +699,9 @@ calls:
     role_title: "役割を変更しますか?"
   camera_blocked_by_windows: "Windows がデスクトップ アプリのカメラ使用をブロックしています。Windows の設定の [プライバシーとセキュリティ] > [カメラ] で許可してください。"
   notice:
+    role_presenter: "あなたは発表者です。コンテンツを共有し、会議を進行できます。"
+    role_attendee: "あなたの役割が変更されました。出席者になりました。"
+    role_organizer: "あなたの役割が変更されました。共同開催者として会議を管理できます。"
     not_connected: まだ Teams に接続していません
     already_in_call: "すでに通話中です"
     call_elsewhere: "別の組織ですでに通話中です"

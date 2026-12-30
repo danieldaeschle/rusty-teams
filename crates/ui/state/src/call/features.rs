@@ -411,6 +411,7 @@ impl AppState {
                 model.end_alert.is_shown(),
                 model.hand_alert.is_shown(),
                 model.spotlight_alert.shown(),
+                model.role_alert.shown(),
             )
         };
         let before = shown(model);
@@ -423,6 +424,8 @@ impl AppState {
         let lower = model.hand_alert.step(raised, model.local_speaking, now);
         let spotlit = model.own_spotlight.is_some();
         model.spotlight_alert.step(spotlit, now);
+        let role = model.own_role.filter(|_| model.is_live() && !model.lobby);
+        model.role_alert.step(role, now);
         if shown(model) != before {
             cx.notify();
         }
