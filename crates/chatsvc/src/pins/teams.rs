@@ -65,6 +65,7 @@ pub struct TeamRights {
     pub owner: bool,
     pub add_channel: bool,
     pub add_private_channel: bool,
+    pub add_shared_channel: bool,
     pub edit_channel: bool,
     pub delete_channel: bool,
     pub leave: bool,
@@ -305,7 +306,8 @@ pub fn parse_team_rights(team: &Value) -> TeamRights {
     if flag(team, "channelOnlyMember") == Some(true) {
         return TeamRights::default();
     }
-    let owner = team.get("memberRole").and_then(Value::as_i64) == Some(OWNER_ROLE);
+    let role = team.get("memberRole").and_then(Value::as_i64);
+    let (owner, guest) = (role == Some(OWNER_ROLE), role == Some(GUEST_ROLE));
     // A dynamic team takes its members from a rule, nobody can leave it.
     let dynamic = flag(team, "dynamicMembership") == Some(true);
     if flag(team, "isArchived") == Some(true) {
@@ -320,6 +322,9 @@ pub fn parse_team_rights(team: &Value) -> TeamRights {
         owner,
         add_channel: allowed("createTopic"),
         add_private_channel: allowed("isPrivateChannelCreationEnabled"),
+        add_shared_channel: !guest
+            && allowed("createTopic")
+            && allowed("isSharedChannelCreationEnabled"),
         edit_channel: allowed("updateTopic"),
         delete_channel: allowed("deleteTopic"),
         leave: !dynamic,
@@ -607,14 +612,18 @@ mod tests {
     #[test]
     fn members_get_the_rights_the_team_settings_grant() {
         let settings = json!({"createTopic": true, "isPrivateChannelCreationEnabled": false,
-            "updateTopic": true, "deleteTopic": false, "createIntegration": true});
+            "isSharedChannelCreationEnabled": true, "updateTopic": true, "deleteTopic": false,
+            "createIntegration": true});
         let member = json!({"memberRole": 1, "teamSettings": settings});
+        let guest = json!({"memberRole": 3, "teamSettings": settings});
+        assert!(!parse_team_rights(&guest).add_shared_channel);
         assert_eq!(
             parse_team_rights(&member),
             TeamRights {
                 owner: false,
                 add_channel: true,
                 add_private_channel: false,
+                add_shared_channel: true,
                 edit_channel: true,
                 delete_channel: false,
                 leave: true,

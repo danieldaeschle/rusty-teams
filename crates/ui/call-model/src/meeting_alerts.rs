@@ -9,6 +9,7 @@ const END_SHOWN: chrono::Duration = chrono::Duration::seconds(20);
 const HAND_DELAY: Duration = Duration::from_secs(3);
 const HAND_SHOWN: Duration = Duration::from_secs(12);
 const SPOTLIGHT_SHOWN: Duration = HAND_SHOWN;
+const LOBBY_MUTE_SHOWN: Duration = HAND_SHOWN;
 
 /// Says once that the planned end is five minutes away. Whoever joins later than that is not told.
 #[derive(Debug, Clone, Default)]
@@ -114,6 +115,34 @@ impl SpotlightAlert {
     }
 }
 
+/// The lobby notice, turned off for the rest of the meeting. Says so for a while, with Undo.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LobbyMute {
+    muted: bool,
+    shown_at: Option<Instant>,
+}
+
+impl LobbyMute {
+    pub fn set(&mut self, muted: bool, now: Instant) {
+        self.muted = muted;
+        self.shown_at = muted.then_some(now);
+    }
+
+    pub fn step(&mut self, now: Instant) {
+        if (self.shown_at).is_some_and(|shown| now >= shown + LOBBY_MUTE_SHOWN) {
+            self.shown_at = None;
+        }
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.shown_at.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +187,20 @@ mod tests {
         assert_eq!(shown(true, 62), Some(true));
         assert_eq!(shown(false, 63), Some(false));
         assert_eq!(shown(false, 75), None);
+    }
+
+    #[test]
+    fn a_muted_lobby_stays_muted_after_its_notice() {
+        let start = Instant::now();
+        let mut mute = LobbyMute::default();
+        assert!(!mute.is_muted() && !mute.is_shown());
+        mute.set(true, start);
+        mute.step(start + Duration::from_secs(11));
+        assert!(mute.is_muted() && mute.is_shown());
+        mute.step(start + Duration::from_secs(12));
+        assert!(mute.is_muted() && !mute.is_shown());
+        mute.set(false, start);
+        assert!(!mute.is_muted() && !mute.is_shown());
     }
 
     #[test]

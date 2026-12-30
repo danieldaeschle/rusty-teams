@@ -914,6 +914,7 @@ calls:
     details: "Detalhes da chamada"
     title: Chamadas
     history: Histórico
+    filter_history: "Filtrar por nome ou número"
     speed_dial: Discagem rápida
     speed_dial_empty: Adicione pessoas à discagem rápida para acesso rápido.
     expired: "Registros de histórico de chamadas anteriores indisponíveis. O histórico de chamadas mais antigo foi excluído devido à política de retenção da sua organização."
@@ -1297,6 +1298,7 @@ calls:
     no_missed: "Nenhuma chamada perdida"
     no_incoming: "Nenhuma chamada de entrada"
     no_outgoing: "Nenhuma chamada de saída"
+    no_match: "Nenhuma chamada encontrada"
     audio_computer: "Áudio do computador"
     audio_room: "Áudio da sala"
     audio_none: "Não usar áudio"
@@ -1411,6 +1413,8 @@ calls:
     hide_for_me: "Ocultar para mim"
     hold: "Colocar em espera"
     lobby_view: "Exibir"
+    lobby_mute: "Silenciar notificações"
+    lobby_muted: "As notificações de lobby estão com o mudo ativado para o restante da reunião."
     lobby_many: "%{count} pessoas estão aguardando no lobby"
     lobby_one: "1 pessoa está aguardando no lobby"
     make_attendee: "Tornar participante"
@@ -1950,6 +1954,7 @@ sidebar:
   notify_banner_activity: Banner e atividade
   notify_activity_only: Somente atividade
   notify_off: "Desativado"
+  notify_title: "Configurações de notificação de canal"
   include_thread_replies: "Incluir respostas da conversa"
   filter:
     placeholder: "Filtrar por nome de pessoa ou chat"
@@ -2638,6 +2643,8 @@ composer:
     desc_leavemeeting: "Sair da reunião"
     desc_meetnow: "Iniciar uma reunião rápida"
     desc_mute: "Ativar mudo do chat"
+    desc_notifications_chat: "Gerenciar notificações de chat"
+    desc_notifications_channel: "Gerenciar notificações de canal"
     desc_offline: "Definir seu status como offline"
     desc_participants: "Confira quem está no chat"
     desc_record: "Gravar um clipe de áudio"
@@ -3266,6 +3273,9 @@ channel_dialog:
   edit_title: "Editar canal \"%{channel}\" na equipe \"%{team}\""
   name_placeholder: "Letras, números e espaços são permitidos"
   private: "Privado: Pessoas específicas da equipe têm acesso"
+  shared: "Compartilhado: As pessoas ou equipes em sua organização ou fora da sua organização têm acesso"
+  share_with_team: "Compartilhar este canal com todos na equipe"
+  share_with_team_hint: "Marque esta opção se desejar que todos os membros da equipe vejam e tenham acesso ao canal. Se você não deseja compartilhar o canal com a sua equipe (ou deseja apenas compartilhar com pessoas específicas) desmarque-a."
   standard: "Padrão: Todos na equipe têm acesso"
 chat_menu:
   all_new_messages: "Todas as novas mensagens"
@@ -3474,6 +3484,10 @@ quick_view:
   saved_detail_empty: "Quando você selecionar uma mensagem de chat salva, ela aparecerá aqui."
   unknown_author: "Desconhecido"
   unsave: "Remover dos salvos"
+  saved_chats: "Mensagens de chat"
+  saved_channels: "Postagens de canal"
+  saved_chats_empty: "Você não tem mensagens de chat salvas."
+  saved_channels_empty: "Você não tem mensagens de canal salvas."
 reactions:
   choose_emoji: "Escolher um emoji"
   customize_description: "Clique em uma reação abaixo e escolha um emoji para substituí-la."
@@ -3840,6 +3854,7 @@ team_page:
   change_connectors: "Criar, atualizar e remover conectores"
   delete_messages: "Excluir suas mensagens"
   edit_messages: "Editar suas mensagens"
+  manage_tags: "Criar, editar e excluir tags"
   guest_permissions: "Permissões de convidado"
   guests_about: "Habilitar a criação de canais"
   guests_create_channels: "Permitir que os convidados criem e atualizem canais"
@@ -3850,6 +3865,7 @@ team_page:
   mentions_about: "Escolher quem pode usar menções de @equipe e @canal"
   mention_team: "Mostrar aos membros a opção para @equipe ou @[nome da equipe] (uma notificação será enviada a todos na equipe)"
   mention_channel: "Dê aos membros a opção de usar @channel ou @[nome do canal]. Isso notificará todas as pessoas ingressadas no canal."
+  automatic_tags: "Aplicar marcas de outros aplicativos automaticamente"
   team_code: "Código de equipe"
   team_code_about: "Compartilhe o código para que pessoas possam ingressar na equipe diretamente: você não receberá solicitações de ingresso"
   team_code_guests: "Observação: convidados não poderão ingressar com um código de equipe"

@@ -360,10 +360,19 @@ pub fn substitute(
     (changed && candidate != original).then_some((word_range, candidate))
 }
 
+/// All off in tests: a test types the same text on every Mac, whatever its keyboard settings say.
 #[cfg(target_os = "macos")]
 pub fn system_settings() -> SystemSettings {
     use objc2_app_kit::NSSpellChecker;
 
+    if cfg!(any(test, feature = "test-support")) {
+        return SystemSettings {
+            autocorrect: false,
+            auto_capitalize: false,
+            double_space_period: false,
+            text_replacements: false,
+        };
+    }
     SystemSettings {
         autocorrect: NSSpellChecker::isAutomaticSpellingCorrectionEnabled(),
         auto_capitalize: NSSpellChecker::isAutomaticCapitalizationEnabled(),

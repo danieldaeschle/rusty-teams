@@ -1,4 +1,5 @@
 use crate::i18n::tr;
+use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_text};
 use chrono::{Local, Offset, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -71,12 +72,13 @@ impl Render for MeetingToastView {
             theme::popup_hover(),
             theme::text(),
         )
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             snooze_app.update(cx, |state, cx| state.snooze_meeting_toast(toast_id, cx));
         });
         let dismiss = div()
             .id("meeting-dismiss")
+            .button_named(tr("common.close"))
             .absolute()
             .top(px(CLOSE_INSET))
             .right(px(CLOSE_INSET))
@@ -88,7 +90,7 @@ impl Render for MeetingToastView {
             .cursor_pointer()
             .hover(|button| button.bg(theme::row_hover()))
             .child(icon(IconName::Close, 14., theme::text_muted()))
-            .on_click(move |_, _, cx| {
+            .on_press(move |_, _, cx| {
                 cx.stop_propagation();
                 dismiss_app.update(cx, |state, cx| state.dismiss_meeting_toast(toast_id, cx));
             });
@@ -99,7 +101,7 @@ impl Render for MeetingToastView {
             theme::accent(),
             theme::on_accent(),
         )
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             join_center.update(cx, |center, cx| center.join_meeting_toast(toast_id, cx));
         });
@@ -111,6 +113,7 @@ impl Render for MeetingToastView {
         };
         div()
             .id(("meeting-toast", toast_id))
+            .group_named(subject.clone())
             .size_full()
             .rounded(toast_radius(window))
             .bg(theme::popup())
@@ -139,12 +142,11 @@ impl Render for MeetingToastView {
                                 .pr(px(CLOSE_CLEARANCE))
                                 .gap(px(2.))
                                 .child(
-                                    div()
+                                    read_heading("meeting-subject", subject)
                                         .truncate()
                                         .text_size(px(15.))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme::text())
-                                        .child(subject),
+                                        .text_color(theme::text()),
                                 )
                                 .child(
                                     h_flex()
@@ -161,7 +163,7 @@ impl Render for MeetingToastView {
                                                     .bg(theme::green()),
                                             )
                                         })
-                                        .child(subtitle),
+                                        .child(read_text("meeting-when", subtitle)),
                                 )
                                 .child(buttons),
                         ),

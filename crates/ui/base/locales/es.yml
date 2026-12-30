@@ -539,6 +539,7 @@ calls:
   page:
     title: Llamadas
     history: Historial
+    filter_history: "Filtrar por nombre o número"
     speed_dial: Marcación rápida
     speed_dial_empty: "Agregue personas a la marcación rápida para obtener acceso rápido."
     speed_dial_add: "Agregar a marcación rápida"
@@ -972,6 +973,7 @@ sidebar:
   notify_banner_activity: Banner y actividad
   notify_activity_only: Solo actividad
   notify_off: Desactivado
+  notify_title: "Configuración de notificaciones de canal"
   include_thread_replies: Incluir respuestas del hilo
   filter:
     placeholder: "Filtrar por persona o nombre de chat"
@@ -1301,6 +1303,7 @@ team_page:
   change_connectors: "Crear, actualizar y eliminar conectores"
   delete_messages: "Eliminar sus mensajes"
   edit_messages: "Editar sus mensajes"
+  manage_tags: "Crear, editar y eliminar etiquetas"
   guest_permissions: "Permisos de invitado"
   guests_about: "Habilitar la creación de canales"
   guests_create_channels: "Permitir a los invitados crear y actualizar canales"
@@ -1311,6 +1314,7 @@ team_page:
   mentions_about: "Elegir quién puede usar las menciones de @equipo y @canal"
   mention_team: "Mostrar a los miembros la opción para @equipo o @[nombre de equipo] (se enviará entonces una notificación a todos los miembros del equipo)"
   mention_channel: "Ofrezca a los miembros la opción de usar @canal o @[nombre del canal]. Esto notificará a todas las personas que se hayan unido al canal."
+  automatic_tags: "Aplicar etiquetas automáticamente desde otras aplicaciones"
   team_code: "Código de equipo"
   team_code_about: "Comparta este código para que sea posible unirse al equipo directamente: no recibirá solicitudes para unirse"
   team_code_guests: "Nota: los invitados no serán capaces de unirse con un código de equipo"

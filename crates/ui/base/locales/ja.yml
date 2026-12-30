@@ -808,6 +808,7 @@ calls:
     details: "通話の詳細"
     title: 通話
     history: 履歴
+    filter_history: "名前または番号でフィルター"
     speed_dial: 短縮ダイヤル
     speed_dial_empty: "クイック アクセスのために短縮ダイヤルにユーザーを追加します。"
     expired: "過去の通話履歴レコードは使用できません。組織のアイテム保持ポリシーにより、古い通話履歴が削除されました。"
@@ -1140,6 +1141,7 @@ calls:
     no_missed: "不在着信はありません"
     no_incoming: "着信はありません"
     no_outgoing: "発信はありません"
+    no_match: "通話が見つかりません"
     audio_computer: "コンピューターの音声"
     audio_none: "音声を使用しない"
     reminder_started: "%{clock} - 開始済み"
@@ -1232,6 +1234,8 @@ calls:
     hide_for_me: "自分に対して非表示"
     hold: "保留"
     lobby_view: "表示"
+    lobby_mute: "通知をミュート"
+    lobby_muted: "会議の残りの部分では、ロビー通知がミュートになっています。"
     lobby_many: "%{count} 人がロビーで待機しています"
     lobby_one: "1 人がロビーで待機しています"
     make_attendee: "出席者にする"
@@ -1712,6 +1716,7 @@ sidebar:
   notify_banner_activity: バナーとアクティビティ
   notify_activity_only: アクティビティのみ
   notify_off: "オフ"
+  notify_title: "チャネル通知の設定"
   include_thread_replies: "スレッドの返信を含めます"
   filter:
     placeholder: "ユーザーまたはチャット名でフィルター処理してください"
@@ -2300,6 +2305,8 @@ composer:
     desc_leavemeeting: "会議から退出する"
     desc_meetnow: "簡単な会議を開始します"
     desc_mute: "チャットをミュートにします"
+    desc_notifications_chat: "チャット通知の管理"
+    desc_notifications_channel: "チャネルの通知を管理します"
     desc_offline: "状態をオフラインに設定します"
     desc_participants: "チャットの参加者を表示"
     desc_record: "オーディオ クリップを録音する"
@@ -2880,6 +2887,9 @@ channel_dialog:
   edit_title: "\"%{team}\" チームの \"%{channel}\" チャネルを編集"
   name_placeholder: "文字、数字、スペースを使用できます"
   private: "プライベート: 特定のチーム メンバーがアクセスできます"
+  shared: "共有: 組織内または組織外の人またはチームがアクセスできます"
+  share_with_team: "このチャネルをチームの全員と共有する"
+  share_with_team_hint: "すべてのチーム メンバーにチャネルが表示されて、アクセスが許可されるようにする場合は、これをオンにします。チャネルをチームと共有したくない場合、または特定のユーザーとのみ共有したい場合は、これをオフにします。"
   standard: "標準: チームの全員がアクセスできます"
 chat_menu:
   all_new_messages: "すべての新しいメッセージ"
@@ -3063,6 +3073,10 @@ profile_card:
 quick_view:
   unknown_author: "不明"
   unsave: "保存を解除"
+  saved_chats: "チャット メッセージ"
+  saved_channels: "チャネルの投稿"
+  saved_chats_empty: "保存されたチャット メッセージはありません。"
+  saved_channels_empty: "保存されたチャネル メッセージはありません。"
 reactions:
   choose_emoji: "絵文字を選択する"
   customize_description: "下のリアクションをクリックし、絵文字を選択して置き換えます。"
@@ -3398,6 +3412,7 @@ team_page:
   change_connectors: "コネクタを作成、更新、削除する"
   delete_messages: "メッセージを削除する"
   edit_messages: "メッセージを編集する"
+  manage_tags: "タグを作成、編集、削除する"
   guest_permissions: "ゲストのアクセス許可"
   guests_about: "チャネルの作成を有効にします"
   guests_create_channels: "ゲストにチャネルの作成と更新を許可"
@@ -3408,6 +3423,7 @@ team_page:
   mentions_about: "@チームと @チャネルのメンションを使用できるユーザーを選択します"
   mention_team: "@チームまたは @ を使用してメンションを行うオプションをメンバーに表示する (これによりチームの全員に通知が送信されます)"
   mention_channel: "@チャネルまたは @[チャネル名] を使用してメンションを行うオプションをメンバーに提供します。チャネルに参加したすべてのユーザーに通知します。"
+  automatic_tags: "他のアプリのタグを自動的に適用する"
   team_code: "チーム コード"
   team_code_about: "このコードを共有して、チームに直接参加できます。参加のリクエストは受け取りません"
   team_code_guests: "注: ゲストはチーム コードを使用して参加することはできません"

@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     WindowExt as _,
@@ -109,12 +110,12 @@ fn join_button(
     } else {
         (theme::accent(), theme::on_accent())
     };
-    meeting_button(HEADER_JOIN_TAG, background, foreground)
+    meeting_button(HEADER_JOIN_TAG, tr("common.join"), background, foreground)
         .when(running && !compact, |button| {
             button.child(icon(IconName::Phone, 14., foreground))
         })
         .child(tr("common.join"))
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             app.update(cx, |state, cx| {
                 state.join_chat_meeting(&conversation_id, cx)
             });
@@ -148,8 +149,7 @@ fn join_group_call_button(
     let conversation_id = conversation_id.to_owned();
     let join = h_flex()
         .id(HEADER_JOIN_CALL_TAG)
-        .role(Role::Button)
-        .aria_label(tr("common.join"))
+        .button_named(tr("common.join"))
         .tab_index(0)
         .debug_selector(|| HEADER_JOIN_CALL_TAG.into())
         .h_full()
@@ -163,7 +163,7 @@ fn join_group_call_button(
             button.child(icon(IconName::AudioLines, GLYPH_SIZE, theme::accent()))
         })
         .child(tr("common.join"))
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             app.update(cx, |state, cx| {
                 state.join_chat_meeting(&conversation_id, cx)
             });
@@ -202,6 +202,7 @@ fn back_to_meeting_button(
     let conversation_id = conversation_id.to_owned();
     meeting_button(
         HEADER_BACK_TO_MEETING_TAG,
+        tr("tray.back_to_meeting"),
         theme::accent(),
         theme::on_accent(),
     )
@@ -215,7 +216,7 @@ fn back_to_meeting_button(
             button.child(tr("tray.back_to_meeting"))
         }
     })
-    .on_click(move |_, _, cx| {
+    .on_press(move |_, _, cx| {
         app.update(cx, |state, cx| {
             state.return_to_meeting_of(&conversation_id, cx);
         })
@@ -223,9 +224,15 @@ fn back_to_meeting_button(
     .into_any_element()
 }
 
-fn meeting_button(tag: &'static str, background: Hsla, foreground: Hsla) -> Stateful<Div> {
+fn meeting_button(
+    tag: &'static str,
+    label: String,
+    background: Hsla,
+    foreground: Hsla,
+) -> Stateful<Div> {
     h_flex()
         .id(tag)
+        .button_named(label)
         .debug_selector(|| tag.into())
         .h(px(JOIN_HEIGHT))
         .px(px(14.))

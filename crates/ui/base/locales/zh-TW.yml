@@ -914,6 +914,7 @@ calls:
     details: "通話詳細資料"
     title: 通話
     history: "歷程記錄"
+    filter_history: "以名稱或數字進行篩選"
     speed_dial: 快速撥號
     speed_dial_empty: "將人員新增至快速撥號以快速存取。"
     expired: "無法使用過去的通話記錄。已依照貴組織的保留原則刪除較舊的通話記錄。"
@@ -1297,6 +1298,7 @@ calls:
     no_missed: "沒有未接來電"
     no_incoming: "沒有來電紀錄"
     no_outgoing: "沒有去電紀錄"
+    no_match: "找不到通話"
     audio_computer: "電腦音訊"
     audio_room: "會議室音訊"
     audio_none: "不使用音訊"
@@ -1411,6 +1413,8 @@ calls:
     hide_for_me: "為我隱藏"
     hold: "保留"
     lobby_view: "檢視"
+    lobby_mute: "將通知設為靜音"
+    lobby_muted: "已將其餘會議的大廳通知設為靜音。"
     lobby_many: "有 %{count} 人正在大廳等候"
     lobby_one: "有 1 人正在大廳等候"
     make_attendee: "設為出席者"
@@ -1950,6 +1954,7 @@ sidebar:
   notify_banner_activity: 橫幅與活動
   notify_activity_only: 僅顯示於活動
   notify_off: "關閉"
+  notify_title: "頻道通知設定"
   include_thread_replies: "包含對話回覆"
   filter:
     placeholder: "依人員或聊天室名稱篩選"
@@ -2638,6 +2643,8 @@ composer:
     desc_leavemeeting: "離開會議"
     desc_meetnow: "開始快速會議"
     desc_mute: "將聊天設為靜音"
+    desc_notifications_chat: "管理聊天通知"
+    desc_notifications_channel: "管理頻道通知"
     desc_offline: "將您的狀態設定為離線"
     desc_participants: "查看聊天中的人員"
     desc_record: "錄製音訊剪輯"
@@ -3266,6 +3273,9 @@ channel_dialog:
   edit_title: "編輯「%{team}」團隊的「%{channel}」頻道"
   name_placeholder: "允許使用字母、數字及空格"
   private: "私人：僅限特定團隊成員存取"
+  shared: "已共用: 貴組織內部或外部的人員或團隊有存取權"
+  share_with_team: "與小組中的每個人共用此頻道"
+  share_with_team_hint: "如果您希望所有團隊成員都能看見並存取頻道，請選取此選項。如果您不想與您的團隊共用頻道 (或您只想要與特定人員共用)，請取消選取。"
   standard: "標準：團隊中的所有人皆可存取"
 chat_menu:
   move_failed: "無法變更區段。"
@@ -3473,6 +3483,10 @@ quick_view:
   reminder_completed: "已完成"
   unknown_author: "未知"
   unsave: "取消儲存"
+  saved_chats: "聊天訊息"
+  saved_channels: "頻道文章"
+  saved_chats_empty: "您沒有任何已儲存的聊天訊息。"
+  saved_channels_empty: "您沒有任何已儲存的頻道訊息。"
   saved_detail_empty: "當您選取已儲存的聊天訊息時，它將顯示在這裡。"
 reactions:
   choose_emoji: "選擇表情圖示"
@@ -3840,6 +3854,7 @@ team_page:
   change_connectors: "建立、更新和移除連接器"
   delete_messages: "刪除其訊息"
   edit_messages: "編輯其訊息"
+  manage_tags: "建立、編輯和刪除標記"
   guest_permissions: "來賓權限"
   guests_about: "啟用頻道建立"
   guests_create_channels: "允許來賓建立並更新頻道"
@@ -3850,6 +3865,7 @@ team_page:
   mentions_about: "選擇誰可以使用 @團隊和 @頻道形式的提及"
   mention_team: "顯示成員 @團隊或 @[團隊名稱] 形式的選項 (這會傳送通知給團隊中所有的人)"
   mention_channel: "提供成員 @頻道或 @[頻道名稱] 的選項。這會通知所有已加入該頻道的人。"
+  automatic_tags: "從其他應用程式自動套用標籤"
   team_code: "團隊代碼"
   team_code_about: "分享此代碼，讓人能直接加入團隊 - 您將不會收到加入要求"
   team_code_guests: "備註: 來賓將無法使用團隊代碼來加入"

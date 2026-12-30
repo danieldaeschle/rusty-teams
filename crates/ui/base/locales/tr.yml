@@ -914,6 +914,7 @@ calls:
     details: "Arama ayrıntıları"
     title: Aramalar
     history: Geçmiş
+    filter_history: "Ad veya numaraya göre filtreleyin"
     speed_dial: Hızlı arama
     speed_dial_empty: Hızlı erişim için kişileri hızlı aramaya ekleyin.
     expired: "Geçmiş arama geçmişi kayıtları kullanılamıyor. Kuruluşunuzun bekletme ilkesi nedeniyle eski arama geçmişi silindi."
@@ -1297,6 +1298,7 @@ calls:
     no_missed: Cevapsız arama yok
     no_incoming: Gelen arama yok
     no_outgoing: Giden arama yok
+    no_match: "Arama bulunamadı"
     audio_computer: Bilgisayar sesi
     audio_room: "Oda sesi"
     audio_none: Ses kullanma
@@ -1411,6 +1413,8 @@ calls:
     hide_for_me: Benim için gizle
     hold: Beklet
     lobby_view: "Görüntüle"
+    lobby_mute: "Bildirimlerin sesini kapat"
+    lobby_muted: "Toplantının geri kalanı için lobi bildirimlerinin sesi kapatıldı."
     lobby_many: Lobide %{count} kişi bekliyor
     lobby_one: Lobide 1 kişi bekliyor
     make_attendee: Katılımcı yap
@@ -1950,6 +1954,7 @@ sidebar:
   notify_banner_activity: Başlık ve etkinlik
   notify_activity_only: Yalnızca etkinlik
   notify_off: Kapalı
+  notify_title: "Kanal bildirim ayarları"
   include_thread_replies: "Yazışma yanıtlarını dahil et"
   filter:
     placeholder: Kişi veya sohbet adına göre filtrele
@@ -2638,6 +2643,8 @@ composer:
     desc_leavemeeting: "Toplantıdan ayrıl"
     desc_meetnow: "Hızlı toplantı başlat"
     desc_mute: "Sohbetin sesini kapat"
+    desc_notifications_chat: "Sohbet bildirimlerini yönet"
+    desc_notifications_channel: "Kanal bildirimlerini yönet"
     desc_offline: Durumunuzu çevrimdışı olarak ayarlayın
     desc_participants: "Kimlerin sohbette olduğunu gör"
     desc_record: "Bir ses klibi kaydedin"
@@ -3266,6 +3273,9 @@ channel_dialog:
   edit_title: "\"%{team}\" ekibindeki \"%{channel}\" kanalı için bağlayıcılar"
   name_placeholder: "Harf, sayı ve boşluk kullanabilirsiniz"
   private: "Özel: Belirli ekip arkadaşlarının erişimi var"
+  shared: "Paylaşılan: Kuruluşunuzdaki veya kuruluşunuzun dışındaki kişiler ya da ekipler erişebilir"
+  share_with_team: "Bu kanalı ekipteki herkesle paylaş"
+  share_with_team_hint: "Tüm ekip üyelerinin kanalı görmesini ve kanala erişebilmelerini istiyorsanız bunu işaretleyin. Kanalı ekibinizle paylaşmak istemiyor veya yalnızca belirli kişilerle paylaşmak istiyorsanız bunun işaretini kaldırın."
   standard: "Standart: Ekipteki herkesin erişimi var"
 chat_menu:
   move_failed: "Bölüm değiştirilemedi."
@@ -3473,6 +3483,10 @@ quick_view:
   reminder_completed: "Tamamlandı"
   unknown_author: Bilinmiyor
   unsave: Kaydetmeyi kaldır
+  saved_chats: "Sohbet iletileri"
+  saved_channels: "Kanal gönderileri"
+  saved_chats_empty: "Kaydedilmiş sohbet iletiniz yok."
+  saved_channels_empty: "Kaydedilmiş kanal iletiniz yok."
   saved_detail_empty: "Seçtiğiniz kaydedilmiş sohbet iletisi burada görünür."
 reactions:
   choose_emoji: "Emoji seçin"
@@ -3840,6 +3854,7 @@ team_page:
   change_connectors: "Sekmeleri oluştur, güncelleştir ve kaldır"
   delete_messages: "İletilerini sil"
   edit_messages: "İletilerini düzenle"
+  manage_tags: "Etiket oluştur, düzenle ve sil"
   guest_permissions: "Konuk izinleri"
   guests_about: "Kanal oluşturmayı etkinleştir"
   guests_create_channels: "Konukların kanal oluşturmasına ve bunları güncelleştirmesine izin ver"
@@ -3850,6 +3865,7 @@ team_page:
   mentions_about: "@Ekip ve @kanal bahsetmelerini kimlerin kullanabileceğini belirleyin"
   mention_team: "Üyelere @ekip veya @[ekip adı] bahsetme seçeneğini göster (bu seçenek belirlendiğinde ekipteki tüm kişilere bildirim gönderilir)"
   mention_channel: "Üyelere @kanal veya @[kanal adı] seçeneğini sunun. Bu, kanala katılan herkese bildirim gönderir."
+  automatic_tags: "Diğer uygulamalardan etiketleri otomatik olarak uygula"
   team_code: "Ekip kodu"
   team_code_about: "Bu kodu paylaştığınız kişiler, size katılma isteği gelmeden doğrudan ekibe katılabilir"
   team_code_guests: "Not: konuklar ekip koduyla katılamaz"
