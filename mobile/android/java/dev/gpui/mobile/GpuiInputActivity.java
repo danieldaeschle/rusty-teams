@@ -89,6 +89,8 @@ public class GpuiInputActivity extends NativeActivity {
                 if (payload != null && !payload.isEmpty()) {
                     runSyncJs(buildRequestActionJs(payload, false));
                 }
+            } else if (action == 9) {
+                runSyncJs(buildSyncActivityJs());
             }
             actionHandler.postDelayed(this, 100);
         }
@@ -656,12 +658,37 @@ public class GpuiInputActivity extends NativeActivity {
                 + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
     }
 
+    private String buildSyncActivityJs() {
+        return "(async function(){try{" + skypeHelperJs()
+                + "const t=await __getSkype();"
+                + "const headers={Authentication:'skypetoken='+t,'X-Skypetoken':t,'ms-ic3-product':'tfl','ms-ic3-additional-product':'Sfl'};"
+                + "const url='https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/48%3Anotifications/messages?view=msnp24Equivalent&pageSize=30';"
+                + "const r=await fetch(url,{credentials:'include',headers});"
+                + "if(!r.ok)throw new Error('activity HTTP '+r.status);"
+                + "const data=await r.json();"
+                + "const items=(data.messages||[]).filter(m=>m&&!m.properties?.deletetime).map(m=>{"
+                + "const pr=m.properties||{};let act=pr.activity||{};if(typeof act==='string'){try{act=JSON.parse(act);}catch(e){act={};}}"
+                + "const kind=String(act.activityType||'').replace(/([A-Z])/g,' $1').trim();"
+                + "const who=String(m.imdisplayname||act.sourceUserImDisplayName||'').trim();"
+                + "const topic=String(act.sourceThreadTopic||pr.sourceThreadTopic||'').trim();"
+                + "const body=__stripHtml(act.messagePreview||m.content||'');"
+                + "let title=who&&kind?(who+' · '+kind):(topic||who||kind||'Activity');"
+                + "let detail=body||topic||'';"
+                + "return {title:String(title),detail:String(detail),time:__fmtTime(m.originalarrivaltime||''),unread:!(pr.isRead===true||pr.isRead==='true')};"
+                + "}).filter(x=>x.title||x.detail);"
+                + "RustyBridge.onSyncActivity(JSON.stringify(items));"
+                + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
+    }
+
     private final class RustyBridge {
         @JavascriptInterface public void onSyncChats(String json) {
             nativeOnSyncChats(json);
         }
         @JavascriptInterface public void onSyncMessages(String convId, String json) {
             nativeOnSyncMessages(convId, json);
+        }
+        @JavascriptInterface public void onSyncActivity(String json) {
+            nativeOnSyncActivity(json);
         }
         @JavascriptInterface public void onSendOk(String convId) {
             runSyncJs(buildSyncMessagesJs(convId));
@@ -913,6 +940,7 @@ public class GpuiInputActivity extends NativeActivity {
     private static native String nativeGetSyncArg();
     private static native void nativeOnSyncChats(String json);
     private static native void nativeOnSyncMessages(String convId, String json);
+    private static native void nativeOnSyncActivity(String json);
     private static native void nativeOnSyncError(String message);
     private static native void nativeRequestRefresh();
 }

@@ -72,6 +72,7 @@ const META_ACCOUNT_MODE: &str = "mobile_account_mode";
 const META_ACCOUNT_HOST: &str = "mobile_account_host";
 const META_ACCOUNT_LABEL: &str = "mobile_account_label";
 const META_CACHED_CHATS: &str = "mobile_cached_chats_json";
+const META_CACHED_ACTIVITY: &str = "mobile_cached_activity_json";
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 struct WireChat {
@@ -115,10 +116,23 @@ struct WireMessage {
     attachment: String,
 }
 
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+struct WireActivity {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    detail: String,
+    #[serde(default)]
+    time: String,
+    #[serde(default)]
+    unread: bool,
+}
+
 #[cfg(target_os = "android")]
 enum SyncEvent {
     Chats(String),
     Messages(String, String),
+    Activity(String),
     Error(String),
 }
 
@@ -314,6 +328,22 @@ pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeRequestRefresh(
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSyncActivity(
+    mut env: ::jni::JNIEnv,
+    _class: ::jni::objects::JClass,
+    json: ::jni::objects::JString,
+) {
+    if let Ok(val) = env.get_string(&json) {
+        let s = val.to_string_lossy().into_owned();
+        if let Ok(mut q) = SYNC_EVENTS.lock() {
+            q.push(SyncEvent::Activity(s));
+            SYNC_DIRTY.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSyncError(
     mut env: ::jni::JNIEnv,
     _class: ::jni::objects::JClass,
@@ -388,6 +418,12 @@ impl AssetSource for EmbeddedAssets {
             "icons/close.svg" => Some(include_bytes!(
                 "../../../crates/app/assets/symbols/close.svg"
             )),
+            "icons/mail.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/mail.svg"
+            )),
+            "icons/chevron_right.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/chevron_right.svg"
+            )),
             "icons/logo.png" => Some(include_bytes!(
                 "../../../crates/app/assets/icon/teams-fast-256.png"
             )),
@@ -410,6 +446,8 @@ impl AssetSource for EmbeddedAssets {
             "icons/send.svg".into(),
             "icons/search.svg".into(),
             "icons/close.svg".into(),
+            "icons/mail.svg".into(),
+            "icons/chevron_right.svg".into(),
             "icons/logo.png".into(),
         ])
     }
@@ -515,9 +553,10 @@ fn color_for(key: &str) -> u32 {
 }
 
 struct DemoActivity {
-    title: &'static str,
-    detail: &'static str,
-    time: &'static str,
+    title: String,
+    detail: String,
+    time: String,
+    unread: bool,
 }
 
 struct MobileShell {
@@ -655,6 +694,24 @@ impl MobileShell {
             PENDING_JAVA_ACTION.store(4, Ordering::SeqCst);
         }
 
+        let cached_activity: Vec<DemoActivity> = opened_store
+            .as_ref()
+            .filter(|_| account_label.is_some())
+            .and_then(|s| s.meta(META_CACHED_ACTIVITY).ok().flatten())
+            .and_then(|json| serde_json::from_str::<Vec<WireActivity>>(&json).ok())
+            .map(|items| {
+                items
+                    .into_iter()
+                    .map(|a| DemoActivity {
+                        title: a.title,
+                        detail: a.detail,
+                        time: a.time,
+                        unread: a.unread,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
         Self {
             active_tab: MobileTab::Chats,
             open_chat: None,
@@ -677,7 +734,7 @@ impl MobileShell {
             search_query: String::new(),
             requests_open: false,
             chats: cached_chats.unwrap_or_default(),
-            activities: Vec::new(),
+            activities: cached_activity,
         }
     }
 
@@ -685,7 +742,15 @@ impl MobileShell {
         self.active_tab = tab;
         if tab != MobileTab::Chats {
             self.open_chat = None;
+            self.requests_open = false;
             self.close_keyboard();
+        }
+        if tab == MobileTab::Activity
+            && self.account_mode.as_deref() == Some("personal")
+            && self.account_label.is_some()
+        {
+            #[cfg(target_os = "android")]
+            PENDING_JAVA_ACTION.store(9, Ordering::SeqCst);
         }
         cx.notify();
     }
@@ -819,6 +884,23 @@ impl MobileShell {
                     }
                 }
             }
+            SyncEvent::Activity(json) => {
+                if let Ok(wire) = serde_json::from_str::<Vec<WireActivity>>(&json) {
+                    if let Some(store) = &self.store {
+                        let _ = store.set_meta(META_CACHED_ACTIVITY, &json);
+                    }
+                    self.activities = wire
+                        .into_iter()
+                        .map(|a| DemoActivity {
+                            title: a.title,
+                            detail: a.detail,
+                            time: a.time,
+                            unread: a.unread,
+                        })
+                        .collect();
+                    log::info!("synced {} activity items", self.activities.len());
+                }
+            }
             SyncEvent::Error(msg) => {
                 self.syncing = false;
                 self.sync_error = Some(msg);
@@ -891,11 +973,13 @@ impl MobileShell {
         self.pull_start_y = None;
         self.pull_distance = 0.0;
         self.chats.clear();
+        self.activities.clear();
         if let Some(store) = &self.store {
             let _ = store.set_meta(META_ACCOUNT_MODE, "");
             let _ = store.set_meta(META_ACCOUNT_HOST, "");
             let _ = store.set_meta(META_ACCOUNT_LABEL, "");
             let _ = store.set_meta(META_CACHED_CHATS, "");
+            let _ = store.set_meta(META_CACHED_ACTIVITY, "");
         }
         #[cfg(target_os = "android")]
         PENDING_JAVA_ACTION.store(3, Ordering::SeqCst);
@@ -1893,33 +1977,60 @@ impl Render for MobileShell {
                                 div()
                                     .id("requests-toggle-row")
                                     .w_full()
-                                    .px(px(14.))
+                                    .px(px(12.))
                                     .py(px(10.))
-                                    .rounded(px(12.))
-                                    .bg(rgb(0x28282D))
+                                    .border_b_1()
+                                    .border_color(rgb(0x232328))
                                     .flex()
                                     .flex_row()
                                     .items_center()
-                                    .justify_between()
+                                    .gap(px(12.))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.requests_open = true;
                                         cx.notify();
                                     }))
                                     .child(
                                         div()
-                                            .text_size(px(14.))
+                                            .size(px(36.))
+                                            .flex_none()
+                                            .rounded(px(18.))
+                                            .bg(rgb(0x2E2119))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                svg()
+                                                    .path("icons/mail.svg")
+                                                    .size(px(18.))
+                                                    .text_color(rgb(0xF58A4B)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(px(15.))
                                             .text_color(rgb(0xF2F2F5))
                                             .child("Requests"),
                                     )
                                     .child(
                                         div()
-                                            .px(px(8.))
-                                            .py(px(2.))
-                                            .rounded(px(10.))
-                                            .bg(rgb(0x3A261A))
-                                            .text_size(px(12.))
-                                            .text_color(rgb(0xF58A4B))
+                                            .size(px(22.))
+                                            .flex_none()
+                                            .rounded(px(11.))
+                                            .bg(rgb(0xD96B2B))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(11.))
+                                            .text_color(rgb(0xFFFFFF))
                                             .child(request_count.to_string()),
+                                    )
+                                    .child(
+                                        svg()
+                                            .path("icons/chevron_right.svg")
+                                            .size(px(18.))
+                                            .text_color(rgb(0x7A7A86)),
                                     ),
                             )
                         })
@@ -2025,10 +2136,11 @@ impl Render for MobileShell {
                     .min_h_0()
                     .w_full()
                     .overflow_y_scroll()
-                    .p(px(14.))
+                    .px(px(10.))
+                    .py(px(8.))
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
+                    .gap(px(2.))
                     .when(self.activities.is_empty(), |col| {
                         col.child(
                             div()
@@ -2045,41 +2157,78 @@ impl Render for MobileShell {
                     .children(self.activities.iter().map(|entry| {
                         div()
                             .w_full()
-                            .p(px(14.))
-                            .rounded(px(14.))
-                            .bg(rgb(0x232327))
+                            .px(px(12.))
+                            .py(px(10.))
+                            .border_b_1()
+                            .border_color(rgb(0x232328))
                             .flex()
-                            .flex_col()
-                            .gap(px(4.))
+                            .flex_row()
+                            .items_center()
+                            .gap(px(12.))
                             .child(
                                 div()
+                                    .size(px(36.))
+                                    .flex_none()
+                                    .rounded(px(18.))
+                                    .bg(rgb(if entry.unread { 0x2E2119 } else { 0x232328 }))
                                     .flex()
-                                    .flex_row()
-                                    .justify_between()
-                                    .gap(px(8.))
+                                    .items_center()
+                                    .justify_center()
                                     .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_size(px(15.))
-                                            .text_color(rgb(0xF2F2F5))
-                                            .truncate()
-                                            .child(entry.title),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .text_size(px(12.))
-                                            .text_color(rgb(0x9A9AA6))
-                                            .child(entry.time),
+                                        svg()
+                                            .path(if entry.unread {
+                                                "icons/activity_fill.svg"
+                                            } else {
+                                                "icons/activity.svg"
+                                            })
+                                            .size(px(18.))
+                                            .text_color(rgb(if entry.unread {
+                                                0xF58A4B
+                                            } else {
+                                                0x9A9AA6
+                                            })),
                                     ),
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.))
-                                    .text_color(rgb(0xB8B8C2))
-                                    .truncate()
-                                    .child(entry.detail),
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap(px(8.))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .text_size(px(14.))
+                                                    .text_color(rgb(0xF2F2F5))
+                                                    .truncate()
+                                                    .child(entry.title.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_size(px(11.))
+                                                    .text_color(rgb(0x9A9AA6))
+                                                    .child(entry.time.clone()),
+                                            ),
+                                    )
+                                    .when(!entry.detail.is_empty(), |c| {
+                                        c.child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .text_color(rgb(0xB8B8C2))
+                                                .truncate()
+                                                .child(entry.detail.clone()),
+                                        )
+                                    }),
                             )
                     })),
                 MobileTab::Settings => {
