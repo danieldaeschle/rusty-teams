@@ -2926,7 +2926,7 @@ state:
   restore_failed: "Obnovenie správy zlyhalo. Skúste to znova"
   share_outlook: "Zdieľanie s Outlookom"
   channel:
-    max_pinned_messages: "Dosiahol sa maximálny počet 10 pripnutých správ. Ak chcete pripnúť novú správu, najprv niektorú odopnite."
+    max_pinned_messages: "Bol dosiahnutý maximálny počet pripnutých správ: %{count}. Zrušením pripnutia správy pripnete novú."
     notifications: "Oznámenia kanála"
     pin: "Pripnúť"
     unpin: "Odopnúť"

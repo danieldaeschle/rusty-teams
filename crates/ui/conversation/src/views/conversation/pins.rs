@@ -314,17 +314,6 @@ impl ConversationView {
             return;
         }
         let pin = !self.app.read(cx).is_pinned(&conversation_id, message_id);
-        if pin
-            && self
-                .app
-                .read(cx)
-                .pin_limit_reached(&conversation_id, message_id)
-        {
-            self.app.update(cx, |state, cx| {
-                state.set_pinned(&conversation_id, message_id, true, cx)
-            });
-            return;
-        }
         confirm_post_pin(&self.app, &conversation_id, message_id, pin, window, cx);
     }
 

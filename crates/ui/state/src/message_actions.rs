@@ -113,15 +113,8 @@ fn saved_entry(record: &MessageRecord, is_channel: bool) -> SavedMessage {
     }
 }
 
-pub const MAX_PINNED_MESSAGES: usize = 10;
-
-pub fn pin_limit_notice() -> String {
-    app_base::ui_locale::tr("state.channel.max_pinned_messages")
-}
-
-pub(crate) fn reaches_pin_limit(pinned_count: usize, already_pinned: bool) -> bool {
-    !already_pinned && pinned_count >= MAX_PINNED_MESSAGES
-}
+/// Teams web: `maxNumberOfMultiplePinnedMessages`, for the messages of a chat.
+const MAX_PINNED_MESSAGES: usize = 10;
 
 impl AppState {
     pub fn message_record(&self, conversation_id: &str, message_id: &str) -> Option<MessageRecord> {
@@ -156,13 +149,6 @@ impl AppState {
         self.pinned_messages(chat_id)
             .iter()
             .any(|pin| pin.message_id == message_id)
-    }
-
-    pub fn pin_limit_reached(&self, chat_id: &str, message_id: &str) -> bool {
-        reaches_pin_limit(
-            self.pinned_messages(chat_id).len(),
-            self.is_pinned(chat_id, message_id),
-        )
     }
 
     pub fn refresh_saved(&mut self, cx: &mut Context<Self>) {
@@ -295,11 +281,19 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
-        if pinned && self.pin_limit_reached(chat_id, message_id) {
-            self.raise_notice(pin_limit_notice(), None, cx);
+        let channel = self.channel_name(chat_id).is_some();
+        if pinned
+            && !channel
+            && !self.is_pinned(chat_id, message_id)
+            && self.pinned_messages(chat_id).len() >= MAX_PINNED_MESSAGES
+        {
+            let text = app_base::ui_locale::tr_with(
+                "state.channel.max_pinned_messages",
+                &[("count", &MAX_PINNED_MESSAGES.to_string())],
+            );
+            self.raise_notice(text, None, cx);
             return;
         }
-        let channel = self.channel_name(chat_id).is_some();
         let previous = self.pinned_messages(chat_id).to_vec();
         let parent_id = previous
             .iter()
@@ -577,10 +571,11 @@ fn take_for_window<T>(slot: &mut Option<(WindowId, T)>, window: WindowId) -> Opt
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};
-    use gpui_kit::WindowId;
+    use gpui_kit::{AppContext as _, WindowId};
     use teams_core::SavedMessage;
 
-    use super::{SavedSet, pin_limit_notice, reaches_pin_limit, take_for_window};
+    use super::{MAX_PINNED_MESSAGES, SavedSet, take_for_window};
+    use crate::app_state::{AppState, Mode};
 
     #[test]
     fn viewer_request_goes_only_to_the_window_that_asked() {
@@ -645,15 +640,37 @@ mod tests {
         assert_eq!(set.remove("chat", "m2"), None);
     }
 
-    #[test]
-    fn pin_limit_allows_up_to_ten_and_allows_existing_pins() {
-        assert!(!reaches_pin_limit(9, false));
-        assert!(reaches_pin_limit(10, false));
-        assert!(reaches_pin_limit(11, false));
-        assert!(!reaches_pin_limit(10, true));
-        assert_eq!(
-            pin_limit_notice(),
-            "Max of 10 pinned messages has been reached. Unpin a message to pin a new one."
-        );
+    #[gpui_kit::test]
+    fn an_eleventh_pin_in_a_chat_only_says_so(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        app.update(cx, |state, cx| {
+            let [chat, channel] = ["demo-chat-jonas", "demo-channel-1-1"];
+            assert!(state.channel_name(channel).is_some());
+            for conversation in [chat, channel] {
+                state.pins.insert(conversation.to_owned(), Vec::new());
+                for number in 0..MAX_PINNED_MESSAGES {
+                    state.set_pinned(conversation, &format!("m{number}"), true, cx);
+                }
+            }
+            state.notice = None;
+            state.set_pinned(chat, "one-more", true, cx);
+            assert_eq!(state.pinned_messages(chat).len(), MAX_PINNED_MESSAGES);
+            let notice = state.notice.take().expect("a notice");
+            assert!(notice.text.starts_with("Max of 10 pinned messages"));
+            state.set_pinned(chat, "m0", true, cx);
+            assert!(state.is_pinned(chat, "m0"));
+            state.set_pinned(chat, "m0", false, cx);
+            state.set_pinned(chat, "one-more", true, cx);
+            assert!(state.is_pinned(chat, "one-more"));
+            state.set_pinned(channel, "one-more", true, cx);
+            assert!(state.is_pinned(channel, "one-more"));
+        });
     }
 }

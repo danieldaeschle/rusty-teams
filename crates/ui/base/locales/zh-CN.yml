@@ -2926,7 +2926,7 @@ state:
   restore_failed: "消息恢复失败。请再试一次"
   share_outlook: "共享到 Outlook"
   channel:
-    max_pinned_messages: "已达到最多 10 条置顶消息的上限。请取消置顶一条消息后再置顶新消息。"
+    max_pinned_messages: "已达到固定邮件的最大数目 %{count}。取消固定消息以固定新消息。"
     notifications: "频道通知"
     pin: "固定"
     unpin: "取消固定"

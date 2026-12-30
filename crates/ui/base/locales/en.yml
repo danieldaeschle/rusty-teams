@@ -2961,7 +2961,7 @@ state:
     post_unpinned: "Post unpinned"
     post_pin_failed: "We couldn't pin the post."
     post_unpin_failed: "We couldn't unpin the post."
-    max_pinned_messages: "Max of 10 pinned messages has been reached. Unpin a message to pin a new one."
+    max_pinned_messages: "Max of %{count} pinned messages has been reached. Unpin a message to pin a new one."
     title_fallback: "Channel"
   team_admin:
     create_failed: "We couldn't create the channel."

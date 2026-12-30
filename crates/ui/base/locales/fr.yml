@@ -2926,7 +2926,7 @@ state:
   restore_failed: "Échec de la restauration de message. Merci de réessayer"
   share_outlook: "Partager dans Outlook"
   channel:
-    max_pinned_messages: "Le maximum de 10 messages épinglés a été atteint. Désépinglez un message pour en épingler un nouveau."
+    max_pinned_messages: "Le nombre maximal de %{count} messages épinglés a été atteint. Désépinglez un message pour en épingler un nouveau."
     notifications: "Notifications du canal"
     pin: "Épingler"
     unpin: "Désépingler"
