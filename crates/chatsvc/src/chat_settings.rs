@@ -361,6 +361,31 @@ impl ChatSettingsDocument {
         Value::Object(self.properties.clone()).to_string()
     }
 
+    /// Keeps a locally stored `messageDensity` when a server refresh omits it (e.g. personal Teams Free).
+    pub fn keep_message_density_from(&mut self, existing: &ChatSettingsDocument) {
+        if !self.properties.contains_key(MESSAGE_DENSITY_KEY)
+            && let Some(value) = existing.properties.get(MESSAGE_DENSITY_KEY)
+        {
+            self.properties
+                .insert(MESSAGE_DENSITY_KEY.to_owned(), value.clone());
+        }
+    }
+
+    pub fn property_value(&self, key: &str) -> Option<&Value> {
+        self.properties.get(key)
+    }
+
+    pub fn restore_property(&mut self, key: &str, value: Option<Value>) {
+        match value {
+            Some(value) => {
+                self.properties.insert(key.to_owned(), value);
+            }
+            None => {
+                self.properties.remove(key);
+            }
+        }
+    }
+
     pub fn settings(&self) -> ChatAccountSettings {
         let defaults = ChatAccountSettings::default();
         let personal = self.json_property(PERSONAL_SETTINGS_KEY);
@@ -687,6 +712,14 @@ pub struct ChatSettingsClient<T: MessageTransport = SessionMessageTransport> {
 impl ChatSettingsClient<SessionMessageTransport> {
     pub fn new(session: &Session) -> Self {
         ChatSettingsClient::with_settings(UserSettings::new(session))
+    }
+}
+
+impl ChatSettingsClient<crate::personal::PersonalCookieTransport> {
+    pub fn for_personal(session: &Session) -> Self {
+        ChatSettingsClient::with_settings(UserSettings::for_personal(
+            crate::personal::PersonalCookieTransport::new(session),
+        ))
     }
 }
 
@@ -1038,6 +1071,79 @@ mod tests {
             "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/properties?name=messageDensity"
         );
         assert_eq!(requests[1].body, Some(json!({"messageDensity": "COMPACT"})));
+    }
+
+    #[tokio::test]
+    async fn personal_write_reads_then_puts_consumer_user_properties() {
+        let transport = Canned {
+            answers: Mutex::new(
+                vec![
+                    (200, json!({"readReceiptsEnabled": "true"})),
+                    (200, Value::Null),
+                ]
+                .into(),
+            ),
+            requests: Mutex::new(Vec::new()),
+        };
+        let client = ChatSettingsClient::with_settings(UserSettings::for_personal(&transport));
+        let document = client
+            .write(ChatSettingChange::ReadReceipts(false))
+            .await
+            .unwrap();
+        assert!(!document.settings().read_receipts);
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].method, Method::Get);
+        assert_eq!(
+            requests[0].url,
+            "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/properties"
+        );
+        assert_eq!(requests[1].method, Method::Put);
+        assert_eq!(
+            requests[1].url,
+            "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/properties?name=readReceiptsEnabled"
+        );
+        assert_eq!(
+            requests[1].body,
+            Some(json!({"readReceiptsEnabled": "false"}))
+        );
+    }
+
+    #[test]
+    fn keep_message_density_from_preserves_local_compact_when_server_omits_it() {
+        let mut local = ChatSettingsDocument::default();
+        local.apply(ChatSettingChange::MessageDensity(MessageDensity::Compact));
+
+        let mut from_server = ChatSettingsDocument::from_properties(&json!({
+            "readReceiptsEnabled": "false",
+        }));
+        from_server.keep_message_density_from(&local);
+        assert_eq!(
+            from_server.settings().message_density,
+            MessageDensity::Compact
+        );
+        assert!(!from_server.settings().read_receipts);
+
+        let mut from_server_with_density = ChatSettingsDocument::from_properties(&json!({
+            "messageDensity": "COMFY",
+        }));
+        from_server_with_density.keep_message_density_from(&local);
+        assert_eq!(
+            from_server_with_density.settings().message_density,
+            MessageDensity::Comfy
+        );
+    }
+
+    #[test]
+    fn restore_property_reverts_only_the_target_key_and_keeps_message_density() {
+        let mut document = ChatSettingsDocument::default();
+        let previous_receipts = document.property_value(READ_RECEIPTS_KEY).cloned();
+        let (key, _) = document.apply(ChatSettingChange::ReadReceipts(false));
+        document.apply(ChatSettingChange::MessageDensity(MessageDensity::Compact));
+
+        document.restore_property(key, previous_receipts);
+        assert!(document.settings().read_receipts);
+        assert_eq!(document.settings().message_density, MessageDensity::Compact);
     }
 
     #[test]

@@ -21,7 +21,7 @@ const UNIFIED_APP_FIELD: &str = "hasUserEnabledUnifiedAppForDesktop";
 const MUTED_DEFAULT: bool = false;
 const MEETING_DEFAULT: bool = false;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChatSection {
     Muted,
     Meeting,
@@ -93,11 +93,20 @@ impl UserSettings<SessionMessageTransport> {
 
 impl<T: MessageTransport> UserSettings<T> {
     pub fn with_transport(transport: T, region: &str) -> Self {
+        Self::with_base_url(
+            transport,
+            format!("https://teams.cloud.microsoft/api/chatsvc/{region}/v1/users/ME/properties"),
+        )
+    }
+
+    pub fn for_personal(transport: T) -> Self {
+        Self::with_base_url(transport, crate::personal::CHATSVC_USER_PROPERTIES)
+    }
+
+    pub fn with_base_url(transport: T, base_url: impl Into<String>) -> Self {
         UserSettings {
             transport,
-            base_url: format!(
-                "https://teams.cloud.microsoft/api/chatsvc/{region}/v1/users/ME/properties"
-            ),
+            base_url: base_url.into(),
         }
     }
 
