@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "CONTATTI BLOCCATI"
     app_bar: "BARRA DELLE APP"
+    accessibility: "ACCESSIBILITÀ"
     quick_views: "VISUALIZZAZIONI RAPIDE"
     system: SISTEMA
     browser: BROWSER
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "Comprimi automaticamente la barra dell'app"
     app_bar_auto_collapse_detail: "La barra delle app si comprime dopo la scelta di un'app. Il pulsante del menu in alto a sinistra la apre."
+    sign_language: "Modalità lingua dei segni"
+    sign_language_detail: "Abilita le funzionalità che offrono un'esperienza migliorata agli utenti della lingua dei segni."
+    interpreters: "Gestisci interpreti"
+    interpreters_detail: "Scegli gli interpreti per le riunioni."
     settings_file_read_only: "Il file delle impostazioni %{path} è di sola lettura; le modifiche durano fino al riavvio."
     settings_file_invalid: "Non valido in %{path}, viene usato il valore predefinito: %{keys}"
     settings_file_unreadable: "Impossibile leggere %{path}. Le ultime impostazioni restano in uso finché il file non viene corretto."

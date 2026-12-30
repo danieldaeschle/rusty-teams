@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "BLOKOVANÉ KONTAKTY"
     app_bar: "PANEL APLIKÁCIÍ"
+    accessibility: "PRÍSTUPNOSŤ"
     quick_views: "RÝCHLE ZOBRAZENIA"
     system: SYSTÉM
     browser: PREHLIADAČ
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "Automaticky zbaliť panel aplikácie"
     app_bar_auto_collapse_detail: "Panel aplikácií sa po výbere aplikácie zbalí. Otvorí ho tlačidlo ponuky vľavo hore."
+    sign_language: "Režim posunkového jazyka"
+    sign_language_detail: "Povoľte funkcie, ktoré používateľom posunkovej reči poskytujú vylepšené možnosti."
+    interpreters: "Spravovať tlmočníkov"
+    interpreters_detail: "Vyberte interpretov pre svoje schôdze."
     settings_file_read_only: "Súbor nastavení %{path} je len na čítanie; zmeny platia do reštartu."
     settings_file_invalid: "Neplatné v %{path}, preto platí predvolená hodnota: %{keys}"
     settings_file_unreadable: "%{path} sa nedá prečítať. Kým sa súbor neopraví, platia posledné nastavenia."

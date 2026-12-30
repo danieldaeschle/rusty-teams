@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "ЗАБЛОКОВАНІ КОНТАКТИ"
     app_bar: "ПАНЕЛЬ ПРОГРАМ"
+    accessibility: "СПЕЦІАЛЬНІ МОЖЛИВОСТІ"
     quick_views: "ШВИДКИЙ ПЕРЕГЛЯД"
     system: СИСТЕМА
     browser: БРАУЗЕР
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "Автоматично згортати панель програми"
     app_bar_auto_collapse_detail: "Панель програм згортається після вибору програми. Її відкриває кнопка меню вгорі ліворуч."
+    sign_language: "Режим жестової мови"
+    sign_language_detail: "Увімкніть функції, які забезпечують розширений функціонал для людей, які спілкуються мовою жестів."
+    interpreters: "Керування перекладачами"
+    interpreters_detail: "Виберіть перекладачів для нарад."
     settings_file_read_only: "Файл налаштувань %{path} лише для читання; зміни діють до перезапуску."
     settings_file_invalid: "Недійсне в %{path}, тому діє типове значення: %{keys}"
     settings_file_unreadable: "Не вдалося прочитати %{path}. Поки файл не виправлено, діють останні налаштування."

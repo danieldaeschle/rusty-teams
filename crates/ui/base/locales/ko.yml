@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "차단된 연락처"
     app_bar: "앱 바"
+    accessibility: "접근성"
     quick_views: "빨리 보기"
     system: "시스템"
     browser: "브라우저"
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "앱 바 자동 축소"
     app_bar_auto_collapse_detail: "앱을 선택하면 앱 바가 접힙니다. 왼쪽 위의 메뉴 단추로 앱 바를 엽니다."
+    sign_language: "수화 모드"
+    sign_language_detail: "수화 사용자에게 향상된 환경을 제공하는 기능을 사용하도록 설정합니다."
+    interpreters: "통역사 관리하기"
+    interpreters_detail: "모임에 사용할 인터프리터를 선택하세요."
     settings_file_read_only: "설정 파일 %{path}이(가) 읽기 전용이므로 변경 사항은 다시 시작할 때까지만 유지됩니다."
     settings_file_invalid: "%{path}에서 잘못된 값에는 기본값을 사용합니다: %{keys}"
     settings_file_unreadable: "%{path}을(를) 읽을 수 없습니다. 수정될 때까지 마지막 설정을 사용합니다."

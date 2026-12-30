@@ -405,6 +405,8 @@ pub struct CallModel {
     pub own_limits: AttendeeLimits,
     pub capability: MeetingCapability,
     pub pinned: Option<String>,
+    /// The sign language interpreters this account chose, as MRIs.
+    interpreters: Vec<String>,
     pub fit_choices: HashMap<String, bool>,
     pub captions: CaptionState,
     pub caption_lines: Vec<CaptionLine>,
@@ -495,6 +497,7 @@ impl CallModel {
             own_limits: AttendeeLimits::default(),
             capability: MeetingCapability::default(),
             pinned: None,
+            interpreters: Vec::new(),
             fit_choices: HashMap::new(),
             captions: CaptionState::Off,
             caption_lines: Vec::new(),
@@ -997,6 +1000,30 @@ impl CallModel {
         self.refresh_layout(Instant::now());
     }
 
+    /// Returns whether they changed.
+    pub fn set_interpreters(&mut self, interpreters: Vec<String>) -> bool {
+        let changed = self.interpreters != interpreters;
+        if changed {
+            self.interpreters = interpreters;
+            self.refresh_layout(Instant::now());
+        }
+        changed
+    }
+
+    /// An interpreter can only be followed while their camera is on.
+    fn is_shown_interpreter(&self, tile: &Tile) -> bool {
+        self.kind != CallKind::Direct
+            && tile.has_video
+            && tile.state == TileState::Present
+            && self.interpreters.contains(&tile.mri)
+    }
+
+    fn shown_interpreter(&self) -> Option<&Tile> {
+        self.visible_tiles()
+            .into_iter()
+            .find(|tile| self.is_shown_interpreter(tile))
+    }
+
     pub fn is_fitted(&self, mri: &str) -> bool {
         self.fit_choices
             .get(mri)
@@ -1032,6 +1059,14 @@ impl CallModel {
                 own: own(pinned),
                 spotlight: self.is_spotlighted(pinned),
                 pinned: true,
+            });
+        }
+        if let Some(interpreter) = self.shown_interpreter() {
+            return Some(Focus {
+                mri: interpreter.mri.clone(),
+                own: false,
+                spotlight: interpreter.spotlight.is_some(),
+                pinned: false,
             });
         }
         let remote = self
@@ -1206,6 +1241,7 @@ impl CallModel {
             };
             (
                 !self.is_pinned(&tile.mri),
+                !self.is_shown_interpreter(tile),
                 tile.hand.is_none(),
                 tile.hand.unwrap_or(0),
                 state,
@@ -1231,18 +1267,24 @@ impl CallModel {
     }
 
     pub fn effective_layout(&self) -> CallLayout {
-        match self.view.layout {
-            CallLayout::Content if self.has_content() => CallLayout::Content,
-            CallLayout::Content => match self.view.layout_before_content {
-                CallLayout::Content => CallLayout::Gallery,
-                before => before,
-            },
+        let people = match self.view.layout {
+            CallLayout::Content if self.has_content() => return CallLayout::Content,
+            CallLayout::Content => self.view.layout_before_content,
             layout => layout,
+        };
+        // Only this layout has a large tile.
+        match people {
+            CallLayout::Speaker => CallLayout::Speaker,
+            _ if self.shown_interpreter().is_some() => CallLayout::Speaker,
+            _ => CallLayout::Gallery,
         }
     }
 
-    pub(crate) fn is_prioritized(&self, tile: &Tile) -> bool {
-        self.is_pinned(&tile.mri) || tile.spotlight.is_some() || tile.hand.is_some()
+    pub fn is_prioritized(&self, tile: &Tile) -> bool {
+        self.is_pinned(&tile.mri)
+            || self.is_shown_interpreter(tile)
+            || tile.spotlight.is_some()
+            || tile.hand.is_some()
     }
 
     pub fn hidden_for_no_video(&self, tile: &Tile) -> bool {
@@ -2358,6 +2400,34 @@ mod tests {
         model.toggle_pin("8:orgid:p2");
         let focus = model.speaker_focus().unwrap();
         assert_eq!((focus.mri.as_str(), focus.pinned), ("8:orgid:p2", true));
+    }
+
+    #[test]
+    fn a_chosen_interpreter_stays_large_while_their_camera_is_on() {
+        let mut model = meeting_with_me();
+        let roster = |has_video| {
+            CallUpdate::Roster(vec![
+                entry("8:orgid:a", "Ana", false, false),
+                RosterEntry {
+                    has_video,
+                    ..entry("8:orgid:b", "Bo", false, false)
+                },
+            ])
+        };
+        let large = |model: &CallModel| model.focus().map(|focus| focus.mri);
+        model.apply(roster(true));
+        assert_eq!(large(&model), None);
+        assert_eq!(model.effective_layout(), CallLayout::Gallery);
+        assert!(model.set_interpreters(vec!["8:orgid:b".into()]));
+        assert_eq!(model.effective_layout(), CallLayout::Speaker);
+        assert_eq!(large(&model).as_deref(), Some("8:orgid:b"));
+        assert_eq!(model.layout_members()[0].mri, "8:orgid:b");
+        model.toggle_pin("8:orgid:a");
+        assert_eq!(large(&model).as_deref(), Some("8:orgid:a"));
+        model.toggle_pin("8:orgid:a");
+        model.apply(roster(false));
+        assert_eq!(large(&model), None);
+        assert_eq!(model.effective_layout(), CallLayout::Gallery);
     }
 
     #[test]

@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "已阻止的联系人"
     app_bar: "应用栏"
+    accessibility: "辅助功能"
     quick_views: "快速视图"
     system: 系统
     browser: 浏览器
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "自动折叠应用栏"
     app_bar_auto_collapse_detail: "选择应用后，应用栏会折叠。使用左上角的菜单按钮可将其打开。"
+    sign_language: "手语模式"
+    sign_language_detail: "启用为手语用户提供增强体验的功能。"
+    interpreters: "管理语音同传"
+    interpreters_detail: "请为你的会议选择口译员。"
     settings_file_read_only: "设置文件 %{path} 为只读；此处的更改在重启前有效。"
     settings_file_invalid: "%{path} 中的以下值无效，已使用默认值：%{keys}"
     settings_file_unreadable: "无法读取 %{path}。在文件更正之前，将继续使用上次的设置。"

@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "ENGELLENEN KİŞİLER"
     app_bar: "UYGULAMA ÇUBUĞU"
+    accessibility: "ERİŞİLEBİLİRLİK"
     quick_views: "HIZLI GÖRÜNÜMLER"
     system: SİSTEM
     browser: TARAYICI
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "Uygulama çubuğunu otomatik daralt"
     app_bar_auto_collapse_detail: "Bir uygulama seçtikten sonra uygulama çubuğu daralır. Sol üstteki menü düğmesi çubuğu açar."
+    sign_language: "İşaret dili modu"
+    sign_language_detail: "İşaret dili kullanıcıları için gelişmiş bir deneyim sağlayan özellikleri etkinleştirin."
+    interpreters: "Çevirmenleri yönetin"
+    interpreters_detail: "Lütfen toplantılarınız için çevirmenleri seçin."
     settings_file_read_only: "Ayar dosyası %{path} salt okunur; buradaki değişiklikler yeniden başlatılana kadar geçerlidir."
     settings_file_invalid: "%{path} içinde geçersiz, bu yüzden varsayılan kullanılıyor: %{keys}"
     settings_file_unreadable: "%{path} okunamıyor. Dosya düzeltilene kadar son ayarlar kullanılır."

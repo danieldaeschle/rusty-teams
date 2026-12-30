@@ -123,6 +123,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.appearance.theme"),
             tr("settings.appearance.font"),
             tr("settings.appearance.color_scheme"),
+            tr("settings.appearance.sign_language"),
+            tr("settings.appearance.interpreters"),
         ],
         SettingsSection::Files => vec![
             tr("settings.files.office"),
@@ -571,6 +573,7 @@ mod tests {
                 "settings.appearance.language.title",
                 "settings.appearance.theme",
                 "settings.appearance.color_scheme",
+                "settings.appearance.sign_language",
             ],
             SettingsSection::Files => &[
                 "settings.files.office",
@@ -643,6 +646,8 @@ mod tests {
         );
         let privacy_source = concat!(
             include_str!("privacy.rs"),
+            "\n",
+            include_str!("people_list.rs"),
             "\n",
             include_str!("blocked_contacts.rs"),
         );

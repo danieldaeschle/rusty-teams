@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "ZABLOKOWANE KONTAKTY"
     app_bar: "PASEK APLIKACJI"
+    accessibility: "UŁATWIENIA DOSTĘPU"
     quick_views: "SZYBKIE WIDOKI"
     system: SYSTEM
     browser: PRZEGLĄDARKA
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "Automatycznie zwijaj pasek aplikacji"
     app_bar_auto_collapse_detail: "Pasek aplikacji zwija się po wybraniu aplikacji. Otwiera go przycisk menu w lewym górnym rogu."
+    sign_language: "Tryb języka migowego"
+    sign_language_detail: "Włącz funkcje, które zapewniają lepsze środowisko dla użytkowników języka migowego."
+    interpreters: "Zarządzaj tłumaczami"
+    interpreters_detail: "Wybierz tłumaczy na swoje spotkania."
     settings_file_read_only: "Plik ustawień %{path} jest tylko do odczytu; zmiany działają do ponownego uruchomienia."
     settings_file_invalid: "Nieprawidłowe w %{path}, użyto wartości domyślnej: %{keys}"
     settings_file_unreadable: "Nie można odczytać %{path}. Do czasu poprawienia pliku obowiązują ostatnie ustawienia."

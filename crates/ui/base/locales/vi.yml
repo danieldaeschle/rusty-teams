@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "LIÊN HỆ BỊ CHẶN"
     app_bar: "THANH ỨNG DỤNG"
+    accessibility: "TRỢ NĂNG"
     quick_views: "XEM NHANH"
     system: "HỆ THỐNG"
     browser: "TRÌNH DUYỆT"
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "Tự động thu gọn thanh ứng dụng"
     app_bar_auto_collapse_detail: "Thanh ứng dụng thu gọn sau khi bạn chọn một ứng dụng. Nút menu ở góc trên bên trái sẽ mở thanh này."
+    sign_language: "Chế độ ngôn ngữ ký hiệu"
+    sign_language_detail: "Bật các tính năng mang lại trải nghiệm nâng cao cho người dùng ngôn ngữ ký hiệu."
+    interpreters: "Quản lý phiên dịch viên"
+    interpreters_detail: "Vui lòng chọn phiên dịch viên cho cuộc họp của bạn."
     settings_file_read_only: "Tệp cài đặt %{path} chỉ đọc; các thay đổi sẽ giữ đến khi khởi động lại."
     settings_file_invalid: "Không hợp lệ trong %{path} nên dùng mặc định: %{keys}"
     settings_file_unreadable: "Không thể đọc %{path}. Cài đặt gần nhất vẫn được dùng cho đến khi tệp được sửa."

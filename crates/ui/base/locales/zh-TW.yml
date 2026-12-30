@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "已封鎖的連絡人"
     app_bar: "應用程式列"
+    accessibility: "協助工具"
     quick_views: "快速檢視"
     system: 系統
     browser: 瀏覽器
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "自動摺疊應用程式列"
     app_bar_auto_collapse_detail: "選取應用程式後，應用程式列會摺疊。使用左上角的功能表按鈕可將其開啟。"
+    sign_language: "手語語言模式"
+    sign_language_detail: "啟用可為手語使用者提供增強體驗的功能。"
+    interpreters: "管理口譯員"
+    interpreters_detail: "請為您的會議選擇口譯員。"
     settings_file_read_only: "設定檔 %{path} 為唯讀；此處的變更在重新啟動前有效。"
     settings_file_invalid: "%{path} 中的下列值無效，已使用預設值：%{keys}"
     settings_file_unreadable: "無法讀取 %{path}。在檔案更正之前，會繼續使用上次的設定。"

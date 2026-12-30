@@ -8,6 +8,9 @@ use crate::settings::UserSettings;
 
 const READ_RECEIPTS_KEY: &str = "readReceiptsEnabled";
 const MEETING_REPORT_KEY: &str = "showInMeetingReport";
+const CALL_ACCESSIBILITY_KEY: &str = "callAccessibilitySettings";
+const SIGN_LANGUAGE_FIELD: &str = "accessibilityModeEnabledV2";
+const SIGN_INTERPRETERS_FIELD: &str = "selectedDHHInterpreters";
 const MESSAGE_DENSITY_KEY: &str = "messageDensity";
 const COMPOSE_SETTINGS_KEY: &str = "composeUserSettings";
 const PERSONAL_SETTINGS_KEY: &str = "userPersonalSettings";
@@ -57,7 +60,8 @@ const EVENT_FORWARD_FIELDS: [&str; 4] = [
     "privateMeetingForwardedNotificationWithTwoAttendee",
     "privateMeetingForwardedNotificationWithAttendeeAndTotal",
 ];
-const ACCOUNT_KEYS: [&str; 6] = [
+const ACCOUNT_KEYS: [&str; 7] = [
+    CALL_ACCESSIBILITY_KEY,
     READ_RECEIPTS_KEY,
     MEETING_REPORT_KEY,
     MESSAGE_DENSITY_KEY,
@@ -294,8 +298,21 @@ impl Default for ChatAccountSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Teams' "Sign language mode": in meetings the chosen interpreters stay large.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SignLanguageSettings {
+    pub enabled: bool,
+    /// The MRIs of the interpreters.
+    pub interpreters: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatSettingChange {
+    SignLanguageMode(bool),
+    SignInterpreter {
+        mri: String,
+        chosen: bool,
+    },
     ReadReceipts(bool),
     InAttendanceReports(bool),
     MessageDensity(MessageDensity),
@@ -381,9 +398,46 @@ impl ChatSettingsDocument {
         }
     }
 
+    pub fn sign_language(&self) -> SignLanguageSettings {
+        let accessibility = self.json_property(CALL_ACCESSIBILITY_KEY);
+        SignLanguageSettings {
+            enabled: accessibility
+                .get(SIGN_LANGUAGE_FIELD)
+                .and_then(flag)
+                .unwrap_or_default(),
+            interpreters: accessibility
+                .get(SIGN_INTERPRETERS_FIELD)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|mri| Some(mri.as_str()?.to_owned()))
+                .collect(),
+        }
+    }
+
+    fn with_accessibility(&self, field: &str, value: Value) -> (&'static str, Value) {
+        let mut accessibility = self.json_property(CALL_ACCESSIBILITY_KEY);
+        accessibility.insert(field.to_owned(), value);
+        (
+            CALL_ACCESSIBILITY_KEY,
+            Value::String(Value::Object(accessibility).to_string()),
+        )
+    }
+
     /// Applies the change and returns the property write Teams makes for it: name and value.
     pub fn apply(&mut self, change: ChatSettingChange) -> (&'static str, Value) {
         let (name, value) = match change {
+            ChatSettingChange::SignLanguageMode(enabled) => {
+                self.with_accessibility(SIGN_LANGUAGE_FIELD, json!(enabled))
+            }
+            ChatSettingChange::SignInterpreter { mri, chosen } => {
+                let mut interpreters = self.sign_language().interpreters;
+                interpreters.retain(|other| *other != mri);
+                if chosen {
+                    interpreters.push(mri);
+                }
+                self.with_accessibility(SIGN_INTERPRETERS_FIELD, json!(interpreters))
+            }
             ChatSettingChange::ReadReceipts(enabled) => {
                 (READ_RECEIPTS_KEY, Value::String(enabled.to_string()))
             }
@@ -615,7 +669,9 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
             MEETING_CHAT_FIELD,
             json!(choice.property_value()),
         ),
-        ChatSettingChange::ReadReceipts(_)
+        ChatSettingChange::SignLanguageMode(_)
+        | ChatSettingChange::SignInterpreter { .. }
+        | ChatSettingChange::ReadReceipts(_)
         | ChatSettingChange::InAttendanceReports(_)
         | ChatSettingChange::MessageDensity(_)
         | ChatSettingChange::EnterKey(_)
@@ -748,6 +804,40 @@ mod tests {
             ("showInMeetingReport", json!("false"))
         );
         assert_eq!(document.settings().in_attendance_reports, Some(false));
+    }
+
+    #[test]
+    fn the_interpreters_are_saved_beside_the_other_accessibility_settings() {
+        let mut document = ChatSettingsDocument::from_properties(&json!({
+            "callAccessibilitySettings": "{\"startCaptionsAutomatically\":true}"
+        }));
+        assert_eq!(document.sign_language(), SignLanguageSettings::default());
+        document.apply(ChatSettingChange::SignLanguageMode(true));
+        let interpreter = |mri: &str, chosen| ChatSettingChange::SignInterpreter {
+            mri: mri.into(),
+            chosen,
+        };
+        document.apply(interpreter("8:orgid:a", true));
+        document.apply(interpreter("8:orgid:b", true));
+        document.apply(interpreter("8:orgid:b", true));
+        let (name, value) = document.apply(interpreter("8:orgid:a", false));
+        assert_eq!(name, "callAccessibilitySettings");
+        assert_eq!(
+            parsed(value.as_str().unwrap()),
+            json!({
+                "startCaptionsAutomatically": true,
+                "accessibilityModeEnabledV2": true,
+                "selectedDHHInterpreters": ["8:orgid:b"],
+            })
+        );
+        let reread = ChatSettingsDocument::from_text(&document.to_text());
+        assert_eq!(
+            reread.sign_language(),
+            SignLanguageSettings {
+                enabled: true,
+                interpreters: vec!["8:orgid:b".into()],
+            }
+        );
     }
 
     #[test]

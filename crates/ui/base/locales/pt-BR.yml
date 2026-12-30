@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "CONTATOS BLOQUEADOS"
     app_bar: "BARRA DE APLICATIVOS"
+    accessibility: "ACESSIBILIDADE"
     quick_views: "ACESSO RÁPIDO"
     system: SISTEMA
     browser: NAVEGADOR
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "Recolher automaticamente a barra de aplicativos"
     app_bar_auto_collapse_detail: "A barra de aplicativos é recolhida depois que você seleciona um aplicativo. O botão de menu no canto superior esquerdo a abre."
+    sign_language: "Modo de linguagem de sinais"
+    sign_language_detail: "Habilite recursos que fornecem uma experiência aprimorada para usuários da linguagem de sinais."
+    interpreters: "Gerenciar intérpretes"
+    interpreters_detail: "Escolha os intérpretes para suas reuniões."
     settings_file_read_only: "O arquivo de configurações %{path} é somente leitura; as alterações duram até reiniciar."
     settings_file_invalid: "Inválido em %{path}, por isso o padrão é usado: %{keys}"
     settings_file_unreadable: "Não foi possível ler %{path}. As últimas configurações continuam em uso até o arquivo ser corrigido."

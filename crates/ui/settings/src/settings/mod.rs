@@ -15,6 +15,7 @@ mod help;
 mod mcp;
 mod nav;
 mod notifications;
+mod people_list;
 mod privacy;
 mod regional;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

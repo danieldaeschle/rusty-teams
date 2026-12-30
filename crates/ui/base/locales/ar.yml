@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "جهات الاتصال المحظورة"
     app_bar: "شريط التطبيقات"
+    accessibility: "إمكانية الوصول لذوي الاحتياجات الخاصة"
     quick_views: "عروض سريعة"
     system: النظام
     browser: المتصفح
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "طي شريط التطبيقات تلقائيًا"
     app_bar_auto_collapse_detail: "يُطوى شريط التطبيقات بعد اختيار تطبيق. يفتحه زر القائمة في أعلى اليسار."
+    sign_language: "وضع لغة الإشارة"
+    sign_language_detail: "تمكين الميزات التي توفر تجربة محسنة لمستخدمي لغة الإشارة."
+    interpreters: "إدارة المترجمين"
+    interpreters_detail: "الرجاء اختيار المترجمين لاجتماعاتك."
     settings_file_read_only: "ملف الإعدادات %{path} للقراءة فقط؛ التغييرات هنا تستمر حتى إعادة التشغيل."
     settings_file_invalid: "قيم غير صالحة في %{path}، لذلك تُستخدم القيم الافتراضية: %{keys}"
     settings_file_unreadable: "تتعذر قراءة %{path}. تبقى آخر الإعدادات مستخدمة حتى يتم تصحيح الملف."

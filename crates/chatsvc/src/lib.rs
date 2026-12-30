@@ -110,7 +110,7 @@ pub use chat_requests::{ChatRequests, is_chat_request};
 pub use chat_settings::{
     ActivityAlert, ChatAccountSettings, ChatSettingChange, ChatSettingsClient,
     ChatSettingsDocument, EnterKeyBehavior, MeetingChatNotifications, MessageDensity,
-    NotificationAccountSettings, NotificationPreset, UpArrowBehavior,
+    NotificationAccountSettings, NotificationPreset, SignLanguageSettings, UpArrowBehavior,
 };
 pub use conversations::{ConversationState, Conversations};
 pub use copy_restriction::copy_blocked;

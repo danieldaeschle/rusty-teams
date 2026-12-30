@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "BLOCKED CONTACTS"
     app_bar: "APP BAR"
+    accessibility: "ACCESSIBILITY"
     quick_views: "QUICK VIEWS"
     system: SYSTEM
     browser: BROWSER
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "Auto collapse app bar"
     app_bar_auto_collapse_detail: "The app bar collapses after you select an app. The menu button at the top left opens it."
+    sign_language: "Sign language mode"
+    sign_language_detail: "Enable features that provide an enhanced experience for sign language users."
+    interpreters: "Manage interpreters"
+    interpreters_detail: "Please choose the interpreters for your meetings."
     settings_file_read_only: "Settings file %{path} is read-only; changes here last until restart."
     settings_file_invalid: "Not valid in %{path}, so the default is used: %{keys}"
     settings_file_unreadable: "%{path} cannot be read. The last settings stay in use until it is corrected."

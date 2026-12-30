@@ -166,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "BLOCKIERTE KONTAKTE"
     app_bar: "APP-LEISTE"
+    accessibility: "BARRIEREFREIHEIT"
     quick_views: "SCHNELLANSICHTEN"
     system: SYSTEM
     browser: BROWSER
@@ -406,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "App-Leiste automatisch einklappen"
     app_bar_auto_collapse_detail: "Die App-Leiste klappt ein, nachdem Sie eine App ausgewählt haben. Die Menü-Schaltfläche oben links öffnet sie."
+    sign_language: "Gebärdensprachenmodus"
+    sign_language_detail: "Aktivieren Sie Features, die den Benutzern der Gebärdensprache ein besseres Erlebnis bieten."
+    interpreters: "Dolmetscher verwalten"
+    interpreters_detail: "Bitte wählen Sie die Dolmetscher für Ihre Besprechungen aus."
     settings_file_read_only: "Die Einstellungsdatei %{path} ist schreibgeschützt; Änderungen gelten bis zum Neustart."
     settings_file_invalid: "Ungültig in %{path}, deshalb gilt der Standard: %{keys}"
     settings_file_unreadable: "%{path} kann nicht gelesen werden. Die letzten Einstellungen gelten weiter, bis die Datei korrigiert ist."
