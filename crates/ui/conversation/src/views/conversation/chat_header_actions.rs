@@ -327,51 +327,23 @@ pub fn member_count(count: usize) -> Div {
 }
 
 pub fn external_badge(group: bool) -> Stateful<Div> {
-    let color = theme::text_soft();
-    let fill = theme::background();
-    let badge = div()
+    div()
         .id("chat-external-badge")
         .debug_selector(|| EXTERNAL_BADGE.into())
         .flex_none()
         .ml(px(6.))
         .px(px(6.))
-        .py(px(2.))
         .rounded(px(4.))
-        .bg(fill)
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .text_size(theme::text_label())
-        .line_height(px(20.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color)
-        .child(
-            div()
-                .relative()
-                .size(px(16.))
-                .flex_none()
-                .child(symbol("group_fill", 16., color))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .bottom(px(0.))
-                        .size(px(10.))
-                        .rounded_full()
-                        .bg(fill)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(symbol("info", 10., color)),
-                ),
-        )
-        .child(tr("conversation.header.external"));
-    if group {
-        let label = tr("conversation.header.external_group_tooltip");
-        badge.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-    } else {
-        badge
-    }
+        .bg(theme::row_hover())
+        .text_size(theme::text_caption())
+        .line_height(px(18.))
+        .text_color(theme::text_soft())
+        .child(tr("conversation.header.external"))
+        .when(group, |badge| {
+            badge.tooltip(|window, cx| {
+                Tooltip::new(tr("conversation.header.external_group_tooltip")).build(window, cx)
+            })
+        })
 }
 
 pub const EXTERNAL_BADGE: &str = "chat-header/external";
