@@ -2300,6 +2300,7 @@ conversation:
     new_chat: "Yeni sohbete eklemek için buraya bırakın"
     new_chat_detail: "%{files}. Resimler iletiye eklenir. Dosyaları sohbet oluşturulduktan sonra ekleyebilirsiniz."
   notice:
+    message_too_large: "İleti göndermek için çok büyük."
     add_person: Önce en az bir kişi ekleyin
     create_failed: Sohbet oluşturulamadı.
     delete_failed: "Silme başarısız oldu: %{error}"

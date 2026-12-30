@@ -1164,6 +1164,9 @@ shared_tab:
   share_link_created: "Deelkoppeling gemaakt en gekopieerd."
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
+conversation:
+  notice:
+    message_too_large: "Bericht is te groot voor verzending."
 chat_pop_out:
   close_again: "Het bestand, spraakbericht, de bewerking of het antwoord in dit venster is nog niet verstuurd. Sluit het venster nog een keer om dit te verwijderen."
   new_window: "Openen in nieuw venster"

@@ -2300,6 +2300,7 @@ conversation:
     new_chat: "Upuść, aby dołączyć do nowego czatu"
     new_chat_detail: "%{files}. Obrazy trafiają do wiadomości. Pliki można dodać, gdy czat już istnieje."
   notice:
+    message_too_large: "Wiadomość jest za duża, aby ją wysłać."
     add_person: "Najpierw dodaj co najmniej jedną osobę"
     create_failed: "Nie udało się utworzyć czatu."
     delete_failed: "Nie udało się usunąć: %{error}"

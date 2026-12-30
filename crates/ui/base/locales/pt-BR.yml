@@ -2300,6 +2300,7 @@ conversation:
     new_chat: "Solte para anexar ao novo chat"
     new_chat_detail: "%{files}. Imagens vão na mensagem. Os arquivos podem ser adicionados quando o chat existir."
   notice:
+    message_too_large: "A mensagem é muito grande para ser enviada."
     add_person: "Adicione pelo menos uma pessoa primeiro"
     create_failed: "Não foi possível criar o chat."
     delete_failed: "Falha ao excluir: %{error}"

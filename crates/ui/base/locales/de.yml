@@ -2300,6 +2300,7 @@ conversation:
     new_chat: "Ablegen, um Dateien an den neuen Chat anzuhängen"
     new_chat_detail: "%{files}. Bilder werden in die Nachricht eingefügt. Dateien können hinzugefügt werden, sobald der Chat besteht."
   notice:
+    message_too_large: "Die Nachricht ist zu gross zum Senden."
     add_person: "Fügen Sie zuerst mindestens eine Person hinzu"
     create_failed: "Chat konnte nicht erstellt werden."
     delete_failed: "Löschen fehlgeschlagen: %{error}"

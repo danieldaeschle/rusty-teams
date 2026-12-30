@@ -2300,6 +2300,7 @@ conversation:
     new_chat: "새 채팅에 첨부하려면 여기에 끌어서 놓으세요"
     new_chat_detail: "%{files}. 이미지는 메시지에 삽입됩니다. 파일은 채팅이 만들어진 후에 추가할 수 있습니다."
   notice:
+    message_too_large: "메시지가 너무 커서 보낼 수 없습니다."
     add_person: "먼저 한 명 이상 추가하세요"
     create_failed: "채팅을 만들지 못했습니다."
     delete_failed: "삭제하지 못했습니다: %{error}"

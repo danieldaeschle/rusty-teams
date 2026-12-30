@@ -2300,6 +2300,7 @@ conversation:
     new_chat: "Déposez les fichiers pour les joindre à la nouvelle conversation"
     new_chat_detail: "%{files}. Les images sont insérées dans le message. Les fichiers pourront être ajoutés une fois la conversation créée."
   notice:
+    message_too_large: "Le message est trop volumineux pour être envoyé."
     add_person: "Ajoutez d'abord au moins une personne"
     create_failed: "Impossible de créer la conversation."
     delete_failed: "Échec de la suppression : %{error}"

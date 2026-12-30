@@ -2300,6 +2300,7 @@ conversation:
     new_chat: "أفلت لإرفاق بالمحادثة الجديدة"
     new_chat_detail: "%{files}. تذهب الصور إلى الرسالة. يمكن إضافة الملفات بمجرد إنشاء المحادثة."
   notice:
+    message_too_large: "الرسالة كبيرة جدا بحيث يتعذر إرسالها."
     add_person: "أضف شخصًا واحدًا على الأقل أولًا"
     create_failed: "تعذّر إنشاء المحادثة."
     delete_failed: "فشل الحذف: %{error}"

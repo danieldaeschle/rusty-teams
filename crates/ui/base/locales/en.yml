@@ -2300,6 +2300,7 @@ conversation:
     new_chat: "Drop to attach to the new chat"
     new_chat_detail: "%{files}. Images go into the message. Files can be added once the chat exists."
   notice:
+    message_too_large: "Message is too large to send."
     add_person: "Add at least one person first"
     create_failed: "Couldn't create the chat."
     delete_failed: "Delete failed: %{error}"
