@@ -672,6 +672,8 @@ tray:
   up_next: "Nasleduje"
   now: "Teraz"
   back_to_meeting: Späť na schôdzu
+  return: "Vrátiť sa späť"
+  return_to_call: "Návrat k hovoru s %{actor}"
   open: Otvoriť
   quit: Ukončiť
   do_not_disturb: Nerušiť

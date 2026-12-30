@@ -672,6 +672,8 @@ tray:
   up_next: "Tiếp theo"
   now: "Bây giờ"
   back_to_meeting: "Quay lại cuộc họp"
+  return: "Quay lại"
+  return_to_call: "Quay lại cuộc gọi với %{actor}"
   open: "Mở"
   quit: "Thoát"
   do_not_disturb: "Không làm phiền"

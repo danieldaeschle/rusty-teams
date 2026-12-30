@@ -672,6 +672,8 @@ tray:
   up_next: "التالي"
   now: "الآن"
   back_to_meeting: العودة إلى الاجتماع
+  return: "رجوع"
+  return_to_call: "الرجوع إلى الاتصال مع %{actor}"
   open: فتح
   quit: إنهاء
   do_not_disturb: لا تُزعجني

@@ -672,6 +672,8 @@ tray:
   up_next: "Następne"
   now: "Teraz"
   back_to_meeting: Wróć do spotkania
+  return: "Powrót"
+  return_to_call: "Wróć do rozmowy z użytkownikiem %{actor}"
   open: Otwórz
   quit: Zakończ
   do_not_disturb: Nie przeszkadzać

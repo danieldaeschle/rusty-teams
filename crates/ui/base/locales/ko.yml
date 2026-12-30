@@ -672,6 +672,8 @@ tray:
   up_next: "다음 일정"
   now: "지금"
   back_to_meeting: 모임으로 돌아가기
+  return: "돌아가기"
+  return_to_call: "%{actor} 님과의 통화로 돌아가기"
   open: "열기"
   quit: "끝내기"
   do_not_disturb: "방해 금지"

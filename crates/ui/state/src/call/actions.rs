@@ -3284,7 +3284,7 @@ mod tests {
     use crate::call::background::{BackgroundLibrary, BackgroundPick};
     use crate::call::demo::demo_ring;
     use crate::call::features::room_closed_move;
-    use crate::call::model::BreakoutState;
+    use crate::call::model::{BreakoutState, CallKind};
     use crate::call::{CaptionPosition, CaptionSize, RecordAction, SpeakerLevel, ViewSettings};
     use crate::data::Person;
     use chatsvc::sounds::CallTone;
@@ -5925,6 +5925,11 @@ mod tests {
             state.live_meetings.get_mut(thread).unwrap().message_id = Some("other".into());
             assert_eq!(state.meeting_banner(), Some((None, "Standup".into())));
             state.live_meetings.clear();
+            assert_eq!(state.meeting_banner(), Some((None, "Standup".into())));
+            // A call between two people has no meeting, and its window can be out of sight too.
+            let call = state.call.as_mut().unwrap();
+            call.model.kind = CallKind::Direct;
+            call.meeting_target = None;
             assert_eq!(state.meeting_banner(), Some((None, "Standup".into())));
         });
     }

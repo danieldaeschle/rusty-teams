@@ -578,6 +578,8 @@ tray:
   up_next: "次の予定"
   now: "現在"
   back_to_meeting: 会議に戻る
+  return: "戻る"
+  return_to_call: "%{actor} との通話に戻る"
   open: 開く
   quit: 終了
   do_not_disturb: 応答不可

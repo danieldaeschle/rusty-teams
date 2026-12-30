@@ -19,7 +19,7 @@ use crate::browser_control::BrowserControl;
 use crate::browser_sign_in::BrowserSignInState;
 use crate::call::{ActiveCall, CallLauncher, CallMedia, MissedCall, Rings};
 use crate::card_state::{CardState, TaskDialogState};
-use crate::data::{self, Directory, PresenceKind};
+use crate::data::{self, Directory};
 use crate::forward_selection::ForwardSelection;
 use crate::image_view_gallery::MediaViewerRequest;
 use crate::local_previews::{LocalPreview, load_local_previews};
@@ -4512,7 +4512,7 @@ fn section_change_failed(
         Ok(Ok(())) => false,
         Ok(Err(_)) => {
             log::warn!("section change failed");
-            crate::diagnostics::record("section change: not saved");
+            log.record("section change: not saved");
             true
         }
         Err(_) => true,

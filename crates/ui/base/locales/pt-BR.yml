@@ -672,6 +672,8 @@ tray:
   up_next: "A seguir"
   now: "Agora"
   back_to_meeting: Voltar à reunião
+  return: "Retornar"
+  return_to_call: "Retornar à chamada com %{actor}"
   open: Abrir
   quit: Sair
   do_not_disturb: Não incomodar

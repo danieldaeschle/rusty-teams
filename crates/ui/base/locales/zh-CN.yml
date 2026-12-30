@@ -672,6 +672,8 @@ tray:
   up_next: "接下来"
   now: "现在"
   back_to_meeting: 返回会议
+  return: "返回"
+  return_to_call: "返回到与 %{actor} 的通话"
   open: 打开
   quit: 退出
   do_not_disturb: 请勿打扰

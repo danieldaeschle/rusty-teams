@@ -672,6 +672,8 @@ tray:
   up_next: "Στη συνέχεια"
   now: "Τώρα"
   back_to_meeting: Επιστροφή στη σύσκεψη
+  return: "Επιστροφή"
+  return_to_call: "Επιστροφή στην κλήση με το χρήστη %{actor}"
   open: Άνοιγμα
   quit: Έξοδος
   do_not_disturb: Μην ενοχλείτε

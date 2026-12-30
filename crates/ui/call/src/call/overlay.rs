@@ -373,6 +373,10 @@ impl CallWindows {
 
     pub fn return_to_call(&mut self, cx: &mut Context<Self>) {
         self.mini_hidden_call = None;
+        if self.stage.is_none() && self.call_goes_on(cx) {
+            self.stage_closed_by_user = false;
+            self.sync_stage(cx);
+        }
         self.raise_stage(cx);
         self.app.update(cx, |state, cx| state.show_call(true, cx));
     }
@@ -427,12 +431,26 @@ impl CallWindows {
             (true, Some(stage)) => {
                 if stage.update(cx, |_, _, _| ()).is_err() {
                     self.forget_stage();
+                    // Closing the window leaves the call. A window that went away by itself comes
+                    // back: the call goes on without a way to hang up.
+                    if self.call_goes_on(cx) {
+                        self.app
+                            .read(cx)
+                            .diagnostics
+                            .record("calls: the call window was gone, opening it again");
+                        self.open_stage(cx);
+                        return;
+                    }
                     self.stage_closed_by_user = true;
                     self.stage_closed_call = current_call;
                 }
             }
             (false, None) => {}
         }
+    }
+
+    fn call_goes_on(&self, cx: &App) -> bool {
+        (self.app.read(cx).call.as_ref()).is_some_and(|call| !call.pending_leave)
     }
 
     fn forget_stage(&mut self) {
@@ -1096,6 +1114,46 @@ mod tests {
                 assert!(windows.stage_opening);
             });
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_call_window_that_went_away_by_itself_comes_back(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        // The test call answers from its own network thread.
+        cx.executor().allow_parking();
+        let visual = cx.add_empty_window();
+        let (app, windows) = visual.update(|window, cx| {
+            let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+            let mode = crate::app_state::Mode {
+                demo: true,
+                ..Default::default()
+            };
+            let app = cx.new(|_| AppState::new(store, mode));
+            app.update(cx, |state, cx| state.start_test_call(cx));
+            let windows = cx.new(|cx| CallWindows::new(app.clone(), window, cx));
+            (app, windows)
+        });
+        let sync = |cx: &mut gpui_kit::VisualTestContext| {
+            windows.update(cx, |windows, cx| windows.sync_stage(cx));
+            windows.read_with(cx, |windows, _| windows.stage)
+        };
+        sync(visual);
+        let first = sync(visual).expect("the call window");
+        let close = |stage: gpui_kit::AnyWindowHandle, cx: &mut gpui_kit::VisualTestContext| {
+            stage
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+        };
+        close(first, visual);
+        sync(visual);
+        let second = sync(visual).expect("it opens again");
+        assert_ne!(first, second);
+        app.update(visual, |state, _| {
+            state.call.as_mut().unwrap().pending_leave = true
+        });
+        close(second, visual);
+        sync(visual);
+        assert_eq!(sync(visual), None, "the user hung up with the X");
     }
 
     #[gpui_kit::test]

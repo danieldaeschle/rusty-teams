@@ -380,6 +380,8 @@ tray:
   up_next: "A continuación"
   now: "Ahora"
   back_to_meeting: Volver a la reunión
+  return: "Volver"
+  return_to_call: "Volver a la llamada con %{actor}"
   open: Abrir
   quit: Salir
   do_not_disturb: No molestar

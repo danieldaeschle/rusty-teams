@@ -672,6 +672,8 @@ tray:
   up_next: "Sıradaki"
   now: "Şimdi"
   back_to_meeting: Toplantıya geri dön
+  return: "Geri dön"
+  return_to_call: "%{actor} ile yapılan aramaya dön"
   open: Aç
   quit: Çık
   do_not_disturb: Rahatsız etmeyin

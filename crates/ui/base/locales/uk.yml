@@ -672,6 +672,8 @@ tray:
   up_next: "Далі"
   now: "Зараз"
   back_to_meeting: Повернутися до наради
+  return: "Повернутися"
+  return_to_call: "Повернутися до виклику з контактом %{actor}"
   open: Відкрити
   quit: Вийти
   do_not_disturb: Не турбувати

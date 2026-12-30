@@ -369,6 +369,8 @@ tray:
   up_next: "Hierna"
   now: "Nu"
   back_to_meeting: Terug naar vergadering
+  return: "Terug"
+  return_to_call: "Terug naar gesprek met %{actor}"
   open: Openen
   quit: Afsluiten
   do_not_disturb: Niet storen
