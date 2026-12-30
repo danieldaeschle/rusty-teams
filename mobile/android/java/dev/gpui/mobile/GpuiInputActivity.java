@@ -2,19 +2,25 @@ package dev.gpui.mobile;
 
 import android.app.NativeActivity;
 import android.content.pm.PackageManager;
+import android.graphics.Insets;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
 import android.text.TextWatcher;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 /** NativeActivity with a UI-thread InputConnection for multistage IMEs. */
 public class GpuiInputActivity extends NativeActivity {
@@ -30,6 +36,38 @@ public class GpuiInputActivity extends NativeActivity {
             throw new IllegalStateException(error);
         }
         super.onCreate(state);
+        final float density = Math.max(1f, getResources().getDisplayMetrics().density);
+        View decor = getWindow().getDecorView();
+        decor.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                nativeSetSafeInsets(bars.top / density, bars.bottom / density);
+            } else {
+                nativeSetSafeInsets(
+                        insets.getSystemWindowInsetTop() / density,
+                        insets.getSystemWindowInsetBottom() / density);
+            }
+            return view.onApplyWindowInsets(insets);
+        });
+        decor.requestApplyInsets();
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                    this::handleBackGesture);
+        }
+    }
+
+    private void handleBackGesture() {
+        if (!nativeOnBackPressed()) {
+            moveTaskToBack(true);
+        }
+    }
+
+    @Override public void onBackPressed() {
+        if (!nativeOnBackPressed()) {
+            super.onBackPressed();
+        }
     }
 
     public void gpuiShowKeyboard(int keyboardType, long session) {
@@ -226,4 +264,6 @@ public class GpuiInputActivity extends NativeActivity {
     }
 
     private static native void nativeIme(long session, int kind, String text, int start, int end);
+    private static native boolean nativeOnBackPressed();
+    private static native void nativeSetSafeInsets(float topDp, float bottomDp);
 }

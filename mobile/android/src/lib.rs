@@ -12,10 +12,66 @@
 extern crate gpui_mobile;
 
 use std::borrow::Cow;
+#[cfg(target_os = "android")]
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(target_os = "android")]
+use std::time::Duration;
 
 use gpui::{
     App, AssetSource, Context, Result, SharedString, Window, div, img, prelude::*, px, rgb, svg,
 };
+
+#[cfg(target_os = "android")]
+static CAN_GO_BACK: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "android")]
+static BACK_REQUESTED: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "android")]
+static INSET_TOP_BITS: AtomicU32 = AtomicU32::new(0x4210_0000); // 36.0f32 default
+#[cfg(target_os = "android")]
+static INSET_BOTTOM_BITS: AtomicU32 = AtomicU32::new(0x4180_0000); // 16.0f32 default
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnBackPressed(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+) -> u8 {
+    if CAN_GO_BACK.load(Ordering::SeqCst) {
+        BACK_REQUESTED.store(true, Ordering::SeqCst);
+        1
+    } else {
+        0
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeSetSafeInsets(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+    top_dp: f32,
+    bottom_dp: f32,
+) {
+    if top_dp.is_finite() && top_dp >= 0.0 {
+        INSET_TOP_BITS.store(top_dp.to_bits(), Ordering::SeqCst);
+    }
+    if bottom_dp.is_finite() && bottom_dp >= 0.0 {
+        INSET_BOTTOM_BITS.store(bottom_dp.to_bits(), Ordering::SeqCst);
+    }
+}
+
+fn safe_insets_dp() -> (f32, f32) {
+    #[cfg(target_os = "android")]
+    {
+        let top = f32::from_bits(INSET_TOP_BITS.load(Ordering::SeqCst)).clamp(24.0, 64.0);
+        let bottom = f32::from_bits(INSET_BOTTOM_BITS.load(Ordering::SeqCst)).clamp(0.0, 48.0);
+        (top, bottom)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        (36.0, 16.0)
+    }
+}
 
 #[cfg(target_os = "android")]
 use gpui::{Application, KeyDownEvent, WindowOptions};
@@ -42,6 +98,9 @@ impl AssetSource for EmbeddedAssets {
             "icons/settings.svg" => Some(include_bytes!(
                 "../../../crates/app/assets/symbols/settings.svg"
             )),
+            "icons/back.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/arrow_back.svg"
+            )),
             "icons/logo.png" => Some(include_bytes!(
                 "../../../crates/app/assets/icon/teams-fast-256.png"
             )),
@@ -57,6 +116,7 @@ impl AssetSource for EmbeddedAssets {
             "icons/activity.svg".into(),
             "icons/activity_fill.svg".into(),
             "icons/settings.svg".into(),
+            "icons/back.svg".into(),
             "icons/logo.png".into(),
         ])
     }
@@ -300,13 +360,13 @@ fn tab_button(
     div()
         .id(label)
         .flex_1()
-        .py(px(8.))
+        .py(px(5.))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(4.))
-        .rounded(px(12.))
+        .gap(px(2.))
+        .rounded(px(10.))
         .bg(rgb(bg))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_tab(tab, cx);
@@ -314,14 +374,38 @@ fn tab_button(
         .child(
             svg()
                 .path(tab.icon(selected))
-                .size(px(22.))
+                .size(px(20.))
                 .text_color(rgb(fg)),
         )
-        .child(div().text_size(px(12.)).text_color(rgb(fg)).child(label))
+        .child(div().text_size(px(11.)).text_color(rgb(fg)).child(label))
 }
 
 impl Render for MobileShell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(target_os = "android")]
+        {
+            CAN_GO_BACK.store(
+                self.open_chat.is_some() || self.active_tab != MobileTab::Chats,
+                Ordering::SeqCst,
+            );
+            if BACK_REQUESTED.swap(false, Ordering::SeqCst) {
+                if self.open_chat.is_some() {
+                    self.open_chat = None;
+                    self.close_keyboard();
+                } else if self.active_tab != MobileTab::Chats {
+                    self.active_tab = MobileTab::Chats;
+                }
+            }
+        }
+
+        let (safe_top, safe_bottom) = safe_insets_dp();
+        let viewport_width = f32::from(window.viewport_size().width);
+        let compact = viewport_width > 0.0 && viewport_width < 390.0;
+        let horizontal_pad = if compact { 12.0 } else { 16.0 };
+        let avatar_size = if compact { 42.0 } else { 44.0 };
+        let composer_bottom = (safe_bottom + 8.0).max(16.0);
+        let nav_bottom = (safe_bottom + 4.0).max(10.0);
+
         let header_title = if let Some(index) = self.open_chat {
             self.chats[index].title
         } else {
@@ -334,35 +418,39 @@ impl Render for MobileShell {
 
         let header = div()
             .w_full()
-            .pt(px(50.))
-            .pb(px(14.))
-            .px(px(16.))
+            .pt(px(safe_top + 10.0))
+            .pb(px(12.))
+            .px(px(horizontal_pad))
             .bg(rgb(0x1F1F22))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(12.))
+            .gap(px(10.))
             .when(self.open_chat.is_some(), |row| {
                 let chat_index = self.open_chat.unwrap();
                 let chat = &self.chats[chat_index];
                 row.child(
                     div()
                         .id("back-button")
-                        .px(px(10.))
-                        .py(px(6.))
-                        .flex_none()
-                        .rounded(px(8.))
-                        .bg(rgb(0x2D2D32))
-                        .text_color(rgb(0xF58A4B))
-                        .text_size(px(15.))
-                        .on_click(cx.listener(|this, _, _, cx| this.close_chat(cx)))
-                        .child("‹ Back"),
-                )
-                .child(
-                    div()
                         .size(px(36.))
                         .flex_none()
                         .rounded(px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_click(cx.listener(|this, _, _, cx| this.close_chat(cx)))
+                        .child(
+                            svg()
+                                .path("icons/back.svg")
+                                .size(px(22.))
+                                .text_color(rgb(0xF2F2F5)),
+                        ),
+                )
+                .child(
+                    div()
+                        .size(px(34.))
+                        .flex_none()
+                        .rounded(px(17.))
                         .bg(rgb(chat.color))
                         .flex()
                         .items_center()
@@ -375,9 +463,9 @@ impl Render for MobileShell {
             .when(self.open_chat.is_none(), |row| {
                 row.child(
                     img("icons/logo.png")
-                        .size(px(36.))
+                        .size(px(34.))
                         .flex_none()
-                        .rounded(px(9.)),
+                        .rounded(px(8.)),
                 )
             })
             .child(
@@ -388,14 +476,14 @@ impl Render for MobileShell {
                     .flex_col()
                     .child(
                         div()
-                            .text_size(px(19.))
+                            .text_size(px(18.))
                             .text_color(rgb(0xF2F2F5))
                             .truncate()
                             .child(header_title),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(11.))
                             .text_color(rgb(0xF58A4B))
                             .child("Rusty Teams Mobile · Demo"),
                     ),
@@ -473,9 +561,9 @@ impl Render for MobileShell {
                 .child(
                     div()
                         .w_full()
-                        .px(px(14.))
-                        .pt(px(10.))
-                        .pb(px(34.))
+                        .px(px(horizontal_pad))
+                        .pt(px(8.))
+                        .pb(px(composer_bottom))
                         .bg(rgb(0x1F1F22))
                         .flex()
                         .flex_row()
@@ -538,12 +626,12 @@ impl Render for MobileShell {
                             .items_center()
                             .gap(px(14.))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_chat(index, cx)))
-                            // Crisp circular avatar (never squished!)
+                            // Crisp circular avatar (adapts to compact screens)
                             .child(
                                 div()
-                                    .size(px(46.))
+                                    .size(px(avatar_size))
                                     .flex_none()
-                                    .rounded(px(23.))
+                                    .rounded(px(avatar_size / 2.0))
                                     .bg(rgb(chat.color))
                                     .flex()
                                     .items_center()
@@ -743,13 +831,13 @@ impl Render for MobileShell {
                 page.child(
                     div()
                         .w_full()
-                        .px(px(14.))
-                        .pt(px(8.))
-                        .pb(px(30.))
+                        .px(px(10.))
+                        .pt(px(6.))
+                        .pb(px(nav_bottom))
                         .bg(rgb(0x1F1F22))
                         .flex()
                         .flex_row()
-                        .gap(px(10.))
+                        .gap(px(6.))
                         .child(tab_button(
                             "Chats",
                             self.active_tab == MobileTab::Chats,
@@ -775,7 +863,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v3"
+    "android-gpui-v4"
 }
 
 #[cfg(target_os = "android")]
@@ -799,10 +887,21 @@ fn android_main(app: android_activity::AndroidApp) {
         .with_assets(EmbeddedAssets)
         .run(|cx: &mut App| {
             log::info!("android_main: opening Rusty Teams Mobile window");
-            cx.open_window(WindowOptions::default(), |_, cx| {
-                cx.new(|_| MobileShell::new())
+            let entity = cx.new(|_| MobileShell::new());
+            let back_entity = entity.clone();
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(60))
+                        .await;
+                    if BACK_REQUESTED.load(Ordering::SeqCst) {
+                        let _ = back_entity.update(cx, |_, cx| cx.notify());
+                    }
+                }
             })
-            .expect("failed to open mobile window");
+            .detach();
+            cx.open_window(WindowOptions::default(), |_, _| entity)
+                .expect("failed to open mobile window");
         });
 }
 
@@ -812,6 +911,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v3");
+        assert_eq!(experimental_milestone(), "android-gpui-v4");
     }
 }

@@ -13,6 +13,7 @@
         android:allowBackup="false"
         android:label="Rusty Teams"
         android:icon="@mipmap/ic_launcher"
+        android:enableOnBackInvokedCallback="true"
         android:hasCode="true">
 
         <!-- GpuiInputActivity extends NativeActivity with a UI-thread InputConnection
