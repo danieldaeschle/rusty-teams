@@ -78,6 +78,8 @@ const META_SHOW_TIMESTAMPS: &str = "mobile_show_timestamps";
 const META_SHOW_FAVORITES: &str = "mobile_show_favorites";
 const META_DENSITY: &str = "mobile_density";
 const META_READ_RECEIPTS: &str = "mobile_read_receipts";
+const META_ENTER_TO_SEND: &str = "mobile_enter_to_send";
+const META_ACCENT: &str = "mobile_accent";
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 struct WireChat {
@@ -449,6 +451,12 @@ impl AssetSource for EmbeddedAssets {
             "icons/info.svg" => Some(include_bytes!(
                 "../../../crates/app/assets/symbols/info.svg"
             )),
+            "icons/palette.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/palette.svg"
+            )),
+            "icons/database.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/database.svg"
+            )),
             "icons/logo.png" => Some(include_bytes!(
                 "../../../crates/app/assets/icon/teams-fast-256.png"
             )),
@@ -475,6 +483,8 @@ impl AssetSource for EmbeddedAssets {
             "icons/chevron_right.svg".into(),
             "icons/lock.svg".into(),
             "icons/info.svg".into(),
+            "icons/palette.svg".into(),
+            "icons/database.svg".into(),
             "icons/logo.png".into(),
         ])
     }
@@ -488,10 +498,101 @@ enum ChatFilter {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AccentColor {
+    Copper,
+    Indigo,
+    Emerald,
+    Slate,
+}
+
+impl AccentColor {
+    const ALL: [AccentColor; 4] = [
+        AccentColor::Copper,
+        AccentColor::Indigo,
+        AccentColor::Emerald,
+        AccentColor::Slate,
+    ];
+
+    fn from_key(key: &str) -> Self {
+        match key {
+            "indigo" => AccentColor::Indigo,
+            "emerald" => AccentColor::Emerald,
+            "slate" => AccentColor::Slate,
+            _ => AccentColor::Copper,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            AccentColor::Copper => "copper",
+            AccentColor::Indigo => "indigo",
+            AccentColor::Emerald => "emerald",
+            AccentColor::Slate => "slate",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            AccentColor::Copper => "Copper",
+            AccentColor::Indigo => "Indigo",
+            AccentColor::Emerald => "Emerald",
+            AccentColor::Slate => "Slate",
+        }
+    }
+
+    fn primary(self) -> u32 {
+        match self {
+            AccentColor::Copper => 0xD96B2B,
+            AccentColor::Indigo => 0x5B5FC7,
+            AccentColor::Emerald => 0x2E8B57,
+            AccentColor::Slate => 0x5E6D8A,
+        }
+    }
+
+    fn light(self) -> u32 {
+        match self {
+            AccentColor::Copper => 0xF58A4B,
+            AccentColor::Indigo => 0x9094F0,
+            AccentColor::Emerald => 0x62C48A,
+            AccentColor::Slate => 0x9CB0D4,
+        }
+    }
+
+    fn tint(self) -> u32 {
+        match self {
+            AccentColor::Copper => 0x3A261A,
+            AccentColor::Indigo => 0x232445,
+            AccentColor::Emerald => 0x1A3327,
+            AccentColor::Slate => 0x222938,
+        }
+    }
+
+    fn bubble(self) -> u32 {
+        match self {
+            AccentColor::Copper => 0x4E2E1B,
+            AccentColor::Indigo => 0x2D3066,
+            AccentColor::Emerald => 0x1E4230,
+            AccentColor::Slate => 0x2A3548,
+        }
+    }
+
+    fn bubble_border(self) -> u32 {
+        match self {
+            AccentColor::Copper => 0x6A3D23,
+            AccentColor::Indigo => 0x474B94,
+            AccentColor::Emerald => 0x2E6348,
+            AccentColor::Slate => 0x3E4E69,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SettingsPage {
     Root,
     Chats,
+    Appearance,
     Privacy,
+    Storage,
     About,
 }
 
@@ -633,6 +734,7 @@ struct MobileShell {
     pull_distance: f32,
     chat_filter: ChatFilter,
     search_open: bool,
+    search_anim: f32,
     search_query: String,
     requests_open: bool,
     settings_page: SettingsPage,
@@ -641,6 +743,9 @@ struct MobileShell {
     show_favorites: bool,
     compact_density: bool,
     read_receipts: bool,
+    enter_to_send: bool,
+    accent: AccentColor,
+    cache_notice: Option<String>,
 }
 
 fn chats_from_wire(wire: Vec<WireChat>) -> Vec<DemoChat> {
@@ -790,6 +895,12 @@ impl MobileShell {
             .and_then(|s| s.meta(META_DENSITY).ok().flatten())
             .is_some_and(|v| v == "compact");
         let read_receipts = read_bool(META_READ_RECEIPTS, true);
+        let enter_to_send = read_bool(META_ENTER_TO_SEND, true);
+        let accent = opened_store
+            .as_ref()
+            .and_then(|s| s.meta(META_ACCENT).ok().flatten())
+            .map(|v| AccentColor::from_key(&v))
+            .unwrap_or(AccentColor::Copper);
 
         Self {
             active_tab: MobileTab::Chats,
@@ -810,6 +921,7 @@ impl MobileShell {
             pull_distance: 0.0,
             chat_filter: ChatFilter::All,
             search_open: false,
+            search_anim: 0.0,
             search_query: String::new(),
             requests_open: false,
             settings_page: SettingsPage::Root,
@@ -818,8 +930,62 @@ impl MobileShell {
             show_favorites,
             compact_density,
             read_receipts,
+            enter_to_send,
+            accent,
+            cache_notice: None,
             chats: cached_chats.unwrap_or_default(),
             activities: cached_activity,
+        }
+    }
+
+    fn dismiss_search(&mut self, clear_query: bool, cx: &mut Context<Self>) {
+        if !self.search_open && self.search_anim <= 0.01 {
+            return;
+        }
+        self.search_open = false;
+        if clear_query {
+            self.search_query.clear();
+        }
+        self.close_keyboard();
+        cx.notify();
+    }
+
+    fn tick_search_anim(&mut self) -> bool {
+        let target = if self.search_open { 1.0 } else { 0.0 };
+        let diff = target - self.search_anim;
+        if diff.abs() <= 0.02 {
+            if (self.search_anim - target).abs() > f32::EPSILON {
+                self.search_anim = target;
+                return true;
+            }
+            return false;
+        }
+        // Smooth ease-out step at 60ms ticks (~220-260ms total).
+        let step = (diff.abs() * 0.45).max(0.14);
+        self.search_anim = (self.search_anim + diff.signum() * step).clamp(0.0, 1.0);
+        true
+    }
+
+    fn set_accent(&mut self, accent: AccentColor, cx: &mut Context<Self>) {
+        self.accent = accent;
+        if let Some(store) = &self.store {
+            let _ = store.set_meta(META_ACCENT, accent.key());
+        }
+        cx.notify();
+    }
+
+    fn clear_local_cache(&mut self, cx: &mut Context<Self>) {
+        if let Some(store) = &self.store {
+            let _ = store.set_meta(META_CACHED_CHATS, "");
+            let _ = store.set_meta(META_CACHED_ACTIVITY, "");
+        }
+        self.chats.clear();
+        self.activities.clear();
+        self.cache_notice = Some("Cache cleared · refreshing...".to_owned());
+        if self.account_mode.as_deref() == Some("personal") && self.account_label.is_some() {
+            self.request_sync_chats(cx);
+        } else {
+            cx.notify();
         }
     }
 
@@ -828,6 +994,8 @@ impl MobileShell {
         if tab != MobileTab::Chats {
             self.open_chat = None;
             self.requests_open = false;
+            self.search_open = false;
+            self.search_anim = 0.0;
             self.close_keyboard();
         }
         if tab != MobileTab::Settings {
@@ -851,6 +1019,10 @@ impl MobileShell {
     }
 
     fn open_chat(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.search_open {
+            self.search_open = false;
+            self.close_keyboard();
+        }
         if let Some(chat) = self.chats.get_mut(index) {
             chat.unread = false;
             if chat.is_live {
@@ -1240,7 +1412,16 @@ impl MobileShell {
                     }
                 }
                 ImeAction::Enter => {
-                    self.send_message(cx);
+                    if self.enter_to_send {
+                        self.send_message(cx);
+                    } else {
+                        if !self.composing.is_empty() {
+                            self.draft.push_str(&self.composing);
+                            self.composing.clear();
+                        }
+                        self.draft.push('\n');
+                        cx.notify();
+                    }
                     return;
                 }
             }
@@ -1304,11 +1485,12 @@ fn tab_button(
     label: &'static str,
     selected: bool,
     show_badge: bool,
+    accent: AccentColor,
     cx: &mut Context<MobileShell>,
     tab: MobileTab,
 ) -> impl IntoElement {
-    let pill_bg = if selected { 0x3A261A } else { 0x1A1A1E };
-    let fg = if selected { 0xF58A4B } else { 0x9E9EAA };
+    let pill_bg = if selected { accent.tint() } else { 0x1A1A1E };
+    let fg = if selected { accent.light() } else { 0x9E9EAA };
     div()
         .id(label)
         .flex_1()
@@ -1360,6 +1542,7 @@ impl Render for MobileShell {
         {
             CAN_GO_BACK.store(
                 self.open_chat.is_some()
+                    || self.search_open
                     || self.requests_open
                     || (self.active_tab == MobileTab::Settings
                         && self.settings_page != SettingsPage::Root)
@@ -1370,6 +1553,10 @@ impl Render for MobileShell {
                 if self.open_chat.is_some() {
                     self.open_chat = None;
                     self.call_notice = None;
+                    self.close_keyboard();
+                } else if self.search_open {
+                    self.search_open = false;
+                    self.search_query.clear();
                     self.close_keyboard();
                 } else if self.requests_open {
                     self.requests_open = false;
@@ -1391,6 +1578,7 @@ impl Render for MobileShell {
         let composer_bottom = (safe_bottom.max(ime_bottom) + 8.0).max(16.0);
         let nav_bottom = (safe_bottom + 4.0).max(10.0);
 
+        let accent = self.accent;
         let in_settings_sub =
             self.active_tab == MobileTab::Settings && self.settings_page != SettingsPage::Root;
         let header_title: String = if let Some(index) = self.open_chat {
@@ -1401,7 +1589,9 @@ impl Render for MobileShell {
             match self.settings_page {
                 SettingsPage::Root => "Settings".to_owned(),
                 SettingsPage::Chats => "Chats".to_owned(),
+                SettingsPage::Appearance => "Appearance".to_owned(),
                 SettingsPage::Privacy => "Privacy".to_owned(),
+                SettingsPage::Storage => "Data & Storage".to_owned(),
                 SettingsPage::About => "About".to_owned(),
             }
         } else {
@@ -1412,7 +1602,119 @@ impl Render for MobileShell {
             }
         };
 
-        let header = div()
+        let show_search_header =
+            self.open_chat.is_none() && self.active_tab == MobileTab::Chats && self.search_anim > 0.02;
+        let header = if show_search_header {
+            let t = self.search_anim.clamp(0.0, 1.0);
+            let search_full = format!("{}{}", self.search_query, self.composing);
+            let search_display = if search_full.is_empty() {
+                "Search chats...".to_owned()
+            } else {
+                search_full
+            };
+            let search_text_color = if self.search_query.is_empty() && self.composing.is_empty() {
+                0x888894
+            } else {
+                0xF2F2F5
+            };
+            // Smoothly expand the search input width inside the header.
+            let max_bar_w = (viewport_width - horizontal_pad * 2.0 - 44.0).max(160.0);
+            let anim_bar_w = (max_bar_w * (0.35 + 0.65 * t)).max(96.0);
+            div()
+                .w_full()
+                .pt(px(safe_top + 10.0))
+                .pb(px(11.))
+                .px(px(horizontal_pad))
+                .bg(rgb(0x1A1A1E))
+                .border_b_1()
+                .border_color(rgb(0x26262C))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .gap(px(8.))
+                .opacity(0.3 + 0.7 * t)
+                .child(
+                    div()
+                        .id("search-header-back")
+                        .size(px(36.))
+                        .flex_none()
+                        .rounded(px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.dismiss_search(true, cx);
+                        }))
+                        .child(
+                            svg()
+                                .path("icons/back.svg")
+                                .size(px(22.))
+                                .text_color(rgb(0xF2F2F5)),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("search-header-input")
+                        .w(px(anim_bar_w))
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(38.))
+                        .px(px(12.))
+                        .rounded(px(19.))
+                        .bg(rgb(0x26262C))
+                        .border_1()
+                        .border_color(rgb(accent.light()))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_keyboard(cx)))
+                        .child(
+                            svg()
+                                .path("icons/search.svg")
+                                .size(px(17.))
+                                .flex_none()
+                                .text_color(rgb(accent.light())),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(14.))
+                                .text_color(rgb(search_text_color))
+                                .truncate()
+                                .child(search_display),
+                        )
+                        .child(
+                            div()
+                                .id("search-header-clear")
+                                .size(px(26.))
+                                .flex_none()
+                                .rounded(px(13.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if !this.search_query.is_empty() || !this.composing.is_empty() {
+                                        this.search_query.clear();
+                                        this.composing.clear();
+                                        cx.notify();
+                                    } else {
+                                        this.dismiss_search(false, cx);
+                                    }
+                                }))
+                                .child(
+                                    svg()
+                                        .path("icons/close.svg")
+                                        .size(px(16.))
+                                        .text_color(rgb(0x9A9AA6)),
+                                ),
+                        ),
+                )
+                .into_any_element()
+        } else {
+            div()
             .w_full()
             .pt(px(safe_top + 10.0))
             .pb(px(11.))
@@ -1671,7 +1973,9 @@ impl Render for MobileShell {
                                 ),
                         ),
                 )
-            });
+            })
+            .into_any_element()
+        };
 
         let body = if let Some(chat_index) = self.open_chat {
             let is_request_chat = self.chats[chat_index].request;
@@ -1732,8 +2036,12 @@ impl Render for MobileShell {
                         .flex_col()
                         .gap(px(if self.compact_density { 6. } else { 12. }))
                         .children(messages.into_iter().map(|message| {
-                            let bubble_bg = if message.own { 0x4E2E1B } else { 0x232329 };
-                            let bubble_border = if message.own { 0x6A3D23 } else { 0x2F2F36 };
+                            let bubble_bg = if message.own { accent.bubble() } else { 0x232329 };
+                            let bubble_border = if message.own {
+                                accent.bubble_border()
+                            } else {
+                                0x2F2F36
+                            };
                             let meta_line = if self.show_timestamps && !message.time.is_empty() {
                                 format!("{} · {}", message.sender, message.time)
                             } else {
@@ -1893,7 +2201,7 @@ impl Render for MobileShell {
                                     .size(px(42.))
                                     .flex_none()
                                     .rounded(px(21.))
-                                    .bg(rgb(0xD96B2B))
+                                    .bg(rgb(accent.primary()))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -1950,18 +2258,6 @@ impl Render for MobileShell {
                         .enumerate()
                         .filter(|(_, c)| !c.request && (!show_favorites || !c.favorite) && matches(c))
                         .collect();
-                    let search_full = format!("{}{}", self.search_query, self.composing);
-                    let search_display = if search_full.is_empty() {
-                        "Search chats...".to_owned()
-                    } else {
-                        search_full
-                    };
-                    let search_color = if self.search_query.is_empty() && self.composing.is_empty()
-                    {
-                        0x888894
-                    } else {
-                        0xF2F2F5
-                    };
                     let requests: Vec<(usize, &DemoChat)> = self
                         .chats
                         .iter()
@@ -1977,11 +2273,11 @@ impl Render for MobileShell {
                                 .px(px(12.))
                                 .py(px(5.))
                                 .rounded(px(14.))
-                                .bg(rgb(if selected { 0x3A261A } else { 0x232327 }))
+                                .bg(rgb(if selected { accent.tint() } else { 0x232327 }))
                                 .border_1()
-                                .border_color(rgb(if selected { 0xF58A4B } else { 0x35353C }))
+                                .border_color(rgb(if selected { accent.light() } else { 0x35353C }))
                                 .text_size(px(12.))
-                                .text_color(rgb(if selected { 0xF58A4B } else { 0xB8B8C2 }))
+                                .text_color(rgb(if selected { accent.light() } else { 0xB8B8C2 }))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.chat_filter = filter;
                                     cx.notify();
@@ -2138,7 +2434,10 @@ impl Render for MobileShell {
                         .flex_col()
                         .gap(px(2.))
                         .capture_any_mouse_down(cx.listener(
-                            |this, event: &gpui::MouseDownEvent, _, _| {
+                            |this, event: &gpui::MouseDownEvent, _, cx| {
+                                if this.search_open {
+                                    this.dismiss_search(false, cx);
+                                }
                                 if this.account_label.is_some() && !this.requests_open {
                                     this.pull_start_y = Some(f32::from(event.position.y));
                                     this.pull_distance = 0.0;
@@ -2148,6 +2447,10 @@ impl Render for MobileShell {
                         .on_mouse_move(cx.listener(
                             |this, event: &gpui::MouseMoveEvent, _, cx| {
                                 if let Some(start) = this.pull_start_y {
+                                    let move_abs = (f32::from(event.position.y) - start).abs();
+                                    if move_abs > 10.0 && this.search_open {
+                                        this.dismiss_search(false, cx);
+                                    }
                                     let delta = (f32::from(event.position.y) - start).max(0.0);
                                     if (delta - this.pull_distance).abs() > 4.0 {
                                         this.pull_distance = delta;
@@ -2186,23 +2489,6 @@ impl Render for MobileShell {
                                         .child("No pending chat requests"),
                                 )
                             })
-                        })
-                        .when(!self.requests_open && self.search_open, |col| {
-                            col.child(
-                                div()
-                                    .id("search-input-box")
-                                    .w_full()
-                                    .px(px(12.))
-                                    .py(px(9.))
-                                    .rounded(px(12.))
-                                    .bg(rgb(0x28282D))
-                                    .border_1()
-                                    .border_color(rgb(0xF58A4B))
-                                    .text_size(px(14.))
-                                    .text_color(rgb(search_color))
-                                    .on_click(cx.listener(|this, _, _, cx| this.open_keyboard(cx)))
-                                    .child(search_display),
-                            )
                         })
                         .when(!self.requests_open && signed_in, |col| {
                             col.child(
@@ -2502,7 +2788,7 @@ impl Render for MobileShell {
                             .flex_none()
                             .p(px(3.))
                             .rounded(px(13.))
-                            .bg(rgb(if on { 0xD96B2B } else { 0x3A3A42 }))
+                            .bg(rgb(if on { accent.primary() } else { 0x3A3A42 }))
                             .flex()
                             .flex_row()
                             .items_center()
@@ -2549,7 +2835,7 @@ impl Render for MobileShell {
                                     .size(px(36.))
                                     .flex_none()
                                     .rounded(px(18.))
-                                    .bg(rgb(0x2E2119))
+                                    .bg(rgb(accent.tint()))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -2557,7 +2843,7 @@ impl Render for MobileShell {
                                         svg()
                                             .path(icon)
                                             .size(px(18.))
-                                            .text_color(rgb(0xF58A4B)),
+                                            .text_color(rgb(accent.light())),
                                     ),
                             )
                             .child(
@@ -2822,6 +3108,8 @@ impl Render for MobileShell {
                                         .w_full()
                                         .rounded(px(14.))
                                         .bg(rgb(0x1D1D21))
+                                        .border_1()
+                                        .border_color(rgb(0x28282E))
                                         .overflow_hidden()
                                         .flex()
                                         .flex_col()
@@ -2829,8 +3117,16 @@ impl Render for MobileShell {
                                             "settings-nav-chats",
                                             "icons/chats.svg",
                                             "Chats",
-                                            "Message previews, timestamps, density",
+                                            "Previews, timestamps, density, Enter key",
                                             SettingsPage::Chats,
+                                            cx,
+                                        ))
+                                        .child(nav_row(
+                                            "settings-nav-appearance",
+                                            "icons/palette.svg",
+                                            "Appearance",
+                                            "Accent color theme",
+                                            SettingsPage::Appearance,
                                             cx,
                                         ))
                                         .child(nav_row(
@@ -2840,15 +3136,264 @@ impl Render for MobileShell {
                                             "Read receipts, message requests",
                                             SettingsPage::Privacy,
                                             cx,
+                                        )),
+                                )
+                                .child(section_caption("DATA & APP"))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .rounded(px(14.))
+                                        .bg(rgb(0x1D1D21))
+                                        .border_1()
+                                        .border_color(rgb(0x28282E))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_col()
+                                        .child(nav_row(
+                                            "settings-nav-storage",
+                                            "icons/database.svg",
+                                            "Data & Storage",
+                                            "Manual sync & local SQLite cache",
+                                            SettingsPage::Storage,
+                                            cx,
                                         ))
                                         .child(nav_row(
                                             "settings-nav-about",
                                             "icons/info.svg",
                                             "About",
-                                            "Version, cache & linked crates",
+                                            "Experimental build details & GitHub links",
                                             SettingsPage::About,
                                             cx,
                                         )),
+                                )
+                        }
+                        SettingsPage::Appearance => {
+                            let current_accent = self.accent;
+                            div()
+                                .id("settings-appearance-scroll")
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .overflow_y_scroll()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .child(section_caption("ACCENT COLOR"))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .rounded(px(14.))
+                                        .bg(rgb(0x1D1D21))
+                                        .border_1()
+                                        .border_color(rgb(0x28282E))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_col()
+                                        .children(AccentColor::ALL.into_iter().enumerate().map(
+                                            |(idx, option)| {
+                                                let selected = option == current_accent;
+                                                let is_last = idx + 1 == AccentColor::ALL.len();
+                                                div()
+                                                    .id(option.label())
+                                                    .w_full()
+                                                    .px(px(14.))
+                                                    .py(px(12.))
+                                                    .when(!is_last, |r| {
+                                                        r.border_b_1().border_color(rgb(0x26262C))
+                                                    })
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap(px(12.))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.set_accent(option, cx);
+                                                    }))
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_row()
+                                                            .items_center()
+                                                            .gap(px(12.))
+                                                            .child(
+                                                                div()
+                                                                    .size(px(26.))
+                                                                    .rounded(px(13.))
+                                                                    .bg(rgb(option.primary()))
+                                                                    .border_2()
+                                                                    .border_color(rgb(
+                                                                        if selected {
+                                                                            0xFFFFFF
+                                                                        } else {
+                                                                            0x28282E
+                                                                        },
+                                                                    )),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(15.))
+                                                                    .text_color(rgb(0xF2F2F5))
+                                                                    .child(option.label()),
+                                                            ),
+                                                    )
+                                                    .when(selected, |r| {
+                                                        r.child(
+                                                            div()
+                                                                .px(px(8.))
+                                                                .py(px(3.))
+                                                                .rounded(px(8.))
+                                                                .bg(rgb(option.tint()))
+                                                                .text_size(px(11.))
+                                                                .text_color(rgb(option.light()))
+                                                                .child("Active"),
+                                                        )
+                                                    })
+                                            },
+                                        )),
+                                )
+                        }
+                        SettingsPage::Storage => {
+                            let chat_count = self.chats.len();
+                            let activity_count = self.activities.len();
+                            let notice = self.cache_notice.clone();
+                            div()
+                                .id("settings-storage-scroll")
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .overflow_y_scroll()
+                                .px(px(14.))
+                                .py(px(10.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.))
+                                .child(section_caption("LOCAL CACHE"))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .rounded(px(14.))
+                                        .bg(rgb(0x1D1D21))
+                                        .border_1()
+                                        .border_color(rgb(0x28282E))
+                                        .p(px(14.))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(6.))
+                                        .child(
+                                            div()
+                                                .text_size(px(14.))
+                                                .text_color(rgb(0xF2F2F5))
+                                                .child(format!(
+                                                    "{chat_count} cached chats · {activity_count} activity items"
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .text_color(rgb(if self.store.is_some() {
+                                                    0x78C890
+                                                } else {
+                                                    0xE0B060
+                                                }))
+                                                .child(self.db_status.clone()),
+                                        )
+                                        .when_some(notice, |col, msg| {
+                                            col.child(
+                                                div()
+                                                    .pt(px(4.))
+                                                    .text_size(px(12.))
+                                                    .text_color(rgb(accent.light()))
+                                                    .child(msg),
+                                            )
+                                        }),
+                                )
+                                .child(section_caption("ACTIONS"))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .rounded(px(14.))
+                                        .bg(rgb(0x1D1D21))
+                                        .border_1()
+                                        .border_color(rgb(0x28282E))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .id("storage-sync-now")
+                                                .w_full()
+                                                .px(px(14.))
+                                                .py(px(13.))
+                                                .border_b_1()
+                                                .border_color(rgb(0x26262C))
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_between()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.cache_notice =
+                                                        Some("Syncing chats now...".to_owned());
+                                                    this.request_sync_chats(cx);
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .gap(px(2.))
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(15.))
+                                                                .text_color(rgb(accent.light()))
+                                                                .child("Sync chats now"),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(12.))
+                                                                .text_color(rgb(0x9A9AA6))
+                                                                .child("Fetch latest messages & avatars"),
+                                                        ),
+                                                )
+                                                .child(
+                                                    svg()
+                                                        .path("icons/refresh.svg")
+                                                        .size(px(19.))
+                                                        .text_color(rgb(accent.light())),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("storage-clear-cache")
+                                                .w_full()
+                                                .px(px(14.))
+                                                .py(px(13.))
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_between()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.clear_local_cache(cx);
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .gap(px(2.))
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(15.))
+                                                                .text_color(rgb(0xF2A0A0))
+                                                                .child("Clear cached chats & activity"),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(12.))
+                                                                .text_color(rgb(0x9A9AA6))
+                                                                .child("Keeps your sign-in session active"),
+                                                        ),
+                                                ),
+                                        ),
                                 )
                         }
                         SettingsPage::Chats => {
@@ -2937,13 +3482,13 @@ impl Render for MobileShell {
                                                 .py(px(10.))
                                                 .rounded(px(10.))
                                                 .bg(rgb(if !is_compact {
-                                                    0x3A261A
+                                                    accent.tint()
                                                 } else {
                                                     0x26262C
                                                 }))
                                                 .border_1()
                                                 .border_color(rgb(if !is_compact {
-                                                    0xF58A4B
+                                                    accent.light()
                                                 } else {
                                                     0x35353C
                                                 }))
@@ -2952,7 +3497,7 @@ impl Render for MobileShell {
                                                 .justify_center()
                                                 .text_size(px(14.))
                                                 .text_color(rgb(if !is_compact {
-                                                    0xF58A4B
+                                                    accent.light()
                                                 } else {
                                                     0xB8B8C2
                                                 }))
@@ -2968,13 +3513,13 @@ impl Render for MobileShell {
                                                 .py(px(10.))
                                                 .rounded(px(10.))
                                                 .bg(rgb(if is_compact {
-                                                    0x3A261A
+                                                    accent.tint()
                                                 } else {
                                                     0x26262C
                                                 }))
                                                 .border_1()
                                                 .border_color(rgb(if is_compact {
-                                                    0xF58A4B
+                                                    accent.light()
                                                 } else {
                                                     0x35353C
                                                 }))
@@ -2983,7 +3528,7 @@ impl Render for MobileShell {
                                                 .justify_center()
                                                 .text_size(px(14.))
                                                 .text_color(rgb(if is_compact {
-                                                    0xF58A4B
+                                                    accent.light()
                                                 } else {
                                                     0xB8B8C2
                                                 }))
@@ -2992,6 +3537,30 @@ impl Render for MobileShell {
                                                 }))
                                                 .child("Compact"),
                                         ),
+                                )
+                                .child(section_caption("COMPOSER"))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .rounded(px(14.))
+                                        .bg(rgb(0x1D1D21))
+                                        .border_1()
+                                        .border_color(rgb(0x28282E))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_col()
+                                        .child(toggle_item(
+                                            "toggle-enter-to-send",
+                                            "Enter key sends message",
+                                            "Off inserts a new line instead of sending",
+                                            self.enter_to_send,
+                                            Box::new(|this, cx| {
+                                                let next = !this.enter_to_send;
+                                                this.enter_to_send = next;
+                                                this.set_bool_pref(META_ENTER_TO_SEND, next);
+                                                cx.notify();
+                                            }),
+                                        )),
                                 )
                         }
                         SettingsPage::Privacy => div()
@@ -3333,6 +3902,7 @@ impl Render for MobileShell {
                             "Chats",
                             self.active_tab == MobileTab::Chats,
                             chats_badge,
+                            accent,
                             cx,
                             MobileTab::Chats,
                         ))
@@ -3340,6 +3910,7 @@ impl Render for MobileShell {
                             "Activity",
                             self.active_tab == MobileTab::Activity,
                             activity_badge,
+                            accent,
                             cx,
                             MobileTab::Activity,
                         ))
@@ -3347,6 +3918,7 @@ impl Render for MobileShell {
                             "Settings",
                             self.active_tab == MobileTab::Settings,
                             false,
+                            accent,
                             cx,
                             MobileTab::Settings,
                         )),
@@ -3357,7 +3929,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v15-ux-polish"
+    "android-gpui-v16-header-search"
 }
 
 #[cfg(target_os = "android")]
@@ -3399,6 +3971,11 @@ fn android_main(app: android_activity::AndroidApp) {
                     {
                         let _ = back_entity.update(cx, |_, cx| cx.notify());
                     }
+                    let _ = back_entity.update(cx, |shell, cx| {
+                        if shell.tick_search_anim() {
+                            cx.notify();
+                        }
+                    });
                     if PULL_REFRESH_DIRTY.swap(false, Ordering::SeqCst) {
                         let _ = back_entity.update(cx, |shell, cx| {
                             if shell.open_chat.is_none()
@@ -3469,6 +4046,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v15-ux-polish");
+        assert_eq!(experimental_milestone(), "android-gpui-v16-header-search");
     }
 }
