@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::sidebar_model::unread_conversation_ids;
+use app_ui_kit::spoken::joined;
 #[cfg(target_os = "linux")]
 use chrono::Offset;
 use chrono::{DateTime, Local, Utc};
@@ -54,7 +55,7 @@ use crate::active_locale::ActiveLocale;
 use crate::activity_center::ActivityCenter;
 use crate::agent_api::{self, pending::PendingProposal};
 use crate::agents::{AgentRun, AgentRunsEvent, RunState};
-use crate::app_state::{AppEvent, AppState, selection_for_or_store};
+use crate::app_state::{AppEvent, AppState, MessagesInFront, selection_for_or_store};
 use crate::appearance::AppIcon;
 use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
@@ -1130,9 +1131,11 @@ impl NotificationCenter {
             &state.late_arrivals,
             conversation_id,
         );
+        let arrived = tracker.take_just_arrived();
         for incoming in found {
             self.handle_incoming_from(source, incoming, cx);
         }
+        self.tell_what_is_in_front(source, arrived, cx);
         self.refresh_badge(cx);
     }
 
@@ -1158,9 +1161,11 @@ impl NotificationCenter {
             my_user_id.as_deref(),
             &state.late_arrivals,
         );
+        let arrived = tracker.take_just_arrived();
         for incoming in found {
             self.handle_incoming_from(source, incoming, cx);
         }
+        self.tell_what_is_in_front(source, arrived, cx);
     }
 
     fn environment(&self, conversation_id: &str, cx: &mut Context<Self>) -> Environment {
@@ -1241,13 +1246,8 @@ impl NotificationCenter {
             .sender_id
             .as_ref()
             .is_some_and(|sender| source.read(cx).priority_contacts.contains(sender));
-        if source.read(cx).is_chat_request(&incoming.conversation_id) {
-            incoming.preview = Preview::Text(tr("conversation.request.toast"));
-        }
-        let bubble_text = match incoming.preview.text() {
-            Some(text) => text.replace('\n', " "),
-            None => tr("notify.sent_picture"),
-        };
+        hide_request_text(source, &mut incoming, cx);
+        let bubble_text = one_line(&incoming.preview);
         source.update(cx, |state, cx| {
             state.note_call_chat_message(
                 &incoming.conversation_id,
@@ -1267,6 +1267,33 @@ impl NotificationCenter {
         if waits_for_tag(&self.settings_for(source, cx), &incoming, environment) {
             self.show_if_in_tag(source, with_my_tag(incoming), cx);
         }
+    }
+
+    /// Messages of the conversation in front have no toast: a screen reader says them there.
+    /// Together, because it says things that appear at the same time in any order.
+    fn tell_what_is_in_front(
+        &mut self,
+        source: &Entity<AppState>,
+        mut arrived: Vec<Incoming>,
+        cx: &mut Context<Self>,
+    ) {
+        arrived
+            .retain(|incoming| (self.message_environment(source, incoming, cx)).chat_in_foreground);
+        let Some(newest) = arrived.last() else {
+            return;
+        };
+        let (conversation_id, newest_id) =
+            (newest.conversation_id.clone(), newest.message_id.clone());
+        let lines = arrived.into_iter().map(|mut incoming| {
+            hide_request_text(source, &mut incoming, cx);
+            joined([incoming.sender_name, one_line(&incoming.preview)])
+        });
+        let messages = MessagesInFront {
+            conversation_id,
+            newest_id,
+            words: lines.collect::<Vec<_>>().join("\n"),
+        };
+        source.update(cx, |_, cx| cx.emit(AppEvent::MessagesInFront(messages)));
     }
 
     fn show_incoming(
@@ -4464,6 +4491,19 @@ fn sidebar_unread(sidebar: &Sidebar, id: &str) -> Option<bool> {
                 .find(|channel| channel.id == id)
                 .map(|channel| channel.unread)
         })
+}
+
+fn hide_request_text(source: &Entity<AppState>, incoming: &mut Incoming, cx: &App) {
+    if source.read(cx).is_chat_request(&incoming.conversation_id) {
+        incoming.preview = Preview::Text(tr("conversation.request.toast"));
+    }
+}
+
+fn one_line(preview: &Preview) -> String {
+    match preview.text() {
+        Some(text) => text.replace('\n', " "),
+        None => tr("notify.sent_picture"),
+    }
 }
 
 /// Whether a window of its own that is in front holds the conversation of the message. One of a

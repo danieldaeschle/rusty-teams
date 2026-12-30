@@ -46,6 +46,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let started = Instant::now();
+        self.new_messages.forget_all();
         if self
             .find_panel
             .as_ref()
