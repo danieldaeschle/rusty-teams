@@ -17,10 +17,14 @@ use crate::tools::TeamsTools;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
-    #[error("port {port} is already in use, choose another port in rusty-teams Settings > MCP")]
+    #[error(
+        "port {port} is already in use, choose another port in rusty-teams Settings > MCP and CLI"
+    )]
     PortInUse { port: u16 },
     #[error("cannot start the MCP server on port {port}: {source}")]
     Bind { port: u16, source: std::io::Error },
+    #[error("the access token cannot be read or saved")]
+    NoToken,
 }
 
 pub struct ServerHandle {
@@ -42,6 +46,9 @@ pub async fn start(
     port: u16,
     token: String,
 ) -> Result<ServerHandle, ServerError> {
+    if token.is_empty() {
+        return Err(ServerError::NoToken);
+    }
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await
         .map_err(|source| match source.kind() {
@@ -55,6 +62,7 @@ pub async fn start(
         port: addr.port(),
         token,
         hub: hub.clone(),
+        through_proxy: true,
     };
     let shutdown = CancellationToken::new();
     let mut config = StreamableHttpServerConfig::default()
@@ -62,15 +70,25 @@ pub async fn start(
         .with_allowed_origins(auth.allowed_origins());
     config.cancellation_token = shutdown.child_token();
     config.max_request_body_bytes = MAX_BODY_BYTES;
+    let commands = crate::command::router(hub.clone(), source.clone());
     let service: StreamableHttpService<TeamsTools, LocalSessionManager> =
         StreamableHttpService::new(
             move || Ok(TeamsTools::new(hub.clone(), source.clone())),
             Default::default(),
             config,
         );
+    // The command can also quit the app and change its settings, so it stays on this computer.
+    let on_this_computer = AuthState {
+        through_proxy: false,
+        ..auth.clone()
+    };
+    let commands = Router::new()
+        .nest(crate::command::COMMAND_ROUTE, commands)
+        .layer(from_fn_with_state(on_this_computer, require_auth));
     let router = Router::new()
         .nest_service("/mcp", service)
         .layer(from_fn_with_state(auth, require_auth))
+        .merge(commands)
         .route("/healthz", get(healthz));
     let graceful = shutdown.clone();
     let task = tokio::spawn(async move {

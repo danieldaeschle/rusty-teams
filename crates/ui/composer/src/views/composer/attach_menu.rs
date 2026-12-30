@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use chrono::{DateTime, Utc};
 use gpui_kit::component::fluent::{
     MENU_ICON_LABEL_GAP, MENU_ITEM_GAP, MENU_ITEM_HEIGHT, MENU_ITEM_PADDING_X, MENU_LIST_PADDING,
@@ -15,6 +16,7 @@ use teams_core::{CloudFile, FileKind, FileReference};
 
 use super::cloud_picker::{CloudPicker, CloudPickerEvent};
 use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
+use crate::active_locale::localized_input;
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
@@ -122,6 +124,8 @@ impl Composer {
         let open = self.attach_menu.open;
         div()
             .id("composer-attach")
+            .button_named(tr(BUTTON_LABEL))
+            .aria_expands_on_click(open)
             .debug_selector(|| ATTACH_BUTTON_TAG.into())
             .size(px(COMPOSER_BUTTON_SIZE))
             .flex_none()
@@ -152,6 +156,9 @@ impl Composer {
     fn toggle_attach_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.attach_menu.open {
             self.close_attach_menu(window, cx);
+            return;
+        }
+        if self.menus_at_press.attach {
             return;
         }
         self.attach_menu.open = true;
@@ -203,7 +210,12 @@ impl Composer {
 
     /// Removes file chips, which this chat cannot take, and says why.
     pub(super) fn drop_refused_files(&mut self, cx: &mut Context<Self>) -> bool {
-        let (ids, uploaded) = self.tray.take_files();
+        let (mut ids, mut uploaded) = self.tray.take_files();
+        if let Some(waiting) = &mut self.tray_before_edit {
+            let (waiting_ids, waiting_uploaded) = waiting.take_files();
+            ids.extend(waiting_ids);
+            uploaded.extend(waiting_uploaded);
+        }
         if ids.is_empty() {
             return false;
         }
@@ -226,7 +238,7 @@ impl Composer {
         if let Some(input) = &self.attach_menu.search_input {
             return input.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_PLACEHOLDER)));
+        let input = localized_input(|| tr(SEARCH_PLACEHOLDER), window, cx);
         let subscription =
             cx.subscribe_in(&input, window, |this, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -341,7 +353,8 @@ impl Composer {
             return;
         };
         let task_file = file.clone();
-        let chat = conversation_id.clone();
+        let edited = self.edited_message();
+        let (chat, thread_root) = (conversation_id.clone(), self.draft_thread.clone());
         let receiver =
             runtime::spawn(
                 async move { engine.attach_cloud_file(&conversation_id, &task_file).await },
@@ -349,6 +362,9 @@ impl Composer {
         cx.spawn(async move |this, cx| {
             let attached = receiver.await;
             this.update(cx, |this, cx| {
+                if !this.is_in(&chat, thread_root.as_deref()) || this.edited_message() != edited {
+                    return;
+                }
                 match attached {
                     Ok(Ok(reference)) => this.accept_cloud_file(Some(&chat), file, reference, cx),
                     _ => this.tray.set_notice(tr_with(
@@ -452,6 +468,8 @@ impl Composer {
         };
         let browse = h_flex()
             .id("composer-attach-cloud")
+            .role(Role::MenuItem)
+            .aria_label(tr("composer.attach.cloud_files"))
             .debug_selector(|| "composer/attach/cloud".into())
             .w_full()
             .h(MENU_ITEM_HEIGHT)
@@ -464,13 +482,15 @@ impl Composer {
             .child(symbol("cloud", 16., theme::text_soft()))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .child(tr("composer.attach.cloud_files")),
             )
             .on_click(cx.listener(|this, _, window, cx| this.open_cloud_picker(window, cx)));
         let upload = h_flex()
             .id("composer-attach-upload")
+            .role(Role::MenuItem)
+            .aria_label(tr(UPLOAD_LABEL))
             .w_full()
             .h(MENU_ITEM_HEIGHT)
             .px(MENU_ITEM_PADDING_X)
@@ -482,7 +502,7 @@ impl Composer {
             .child(symbol("upload", 16., theme::text_soft()))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .child(tr(UPLOAD_LABEL)),
             )
@@ -513,7 +533,7 @@ impl Composer {
                     div()
                         .px(px(SIDE_INSET))
                         .pt(px(6.))
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .child(title),
@@ -536,7 +556,7 @@ impl Composer {
         div()
             .px(MENU_ITEM_PADDING_X)
             .py(px(10.))
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_soft())
             .child(text)
             .into_any_element()
@@ -550,8 +570,14 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let picked = file.clone();
+        let opened = file.last_opened.map(|opened| opened_label(opened, now));
         h_flex()
             .id(("composer-attach-file", index))
+            .role(Role::MenuItem)
+            .aria_label(joined([
+                file.name.clone(),
+                opened.clone().unwrap_or_default(),
+            ]))
             .w_full()
             .h(px(ROW_HEIGHT))
             .flex_none()
@@ -568,19 +594,19 @@ impl Composer {
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text())
                             .truncate()
                             .child(file.name.clone()),
                     )
-                    .children(file.last_opened.map(|opened| {
+                    .children(opened.map(|opened| {
                         div()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(theme::text_soft())
-                            .child(opened_label(opened, now))
+                            .child(opened)
                     })),
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_press(cx.listener(move |this, _, window, cx| {
                 this.attach_cloud_file(picked.clone(), window, cx)
             }))
     }

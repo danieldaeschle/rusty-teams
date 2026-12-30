@@ -98,7 +98,7 @@ impl Render for AddPersonForm {
             .gap(px(12.))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text_soft())
                     .child(tr("calendar.view.add_from_directory_hint")),
             )
@@ -112,7 +112,7 @@ impl Render for AddPersonForm {
             .when_some(self.error.clone(), |form, error| {
                 form.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::red_soft())
                         .child(error),
                 )
@@ -151,6 +151,7 @@ pub fn open_add_from_directory(
             .title(tr("calendar.view.add_from_directory"))
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
     window.defer(cx, move |window, cx| {

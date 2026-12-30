@@ -1,4 +1,4 @@
-use calling::{CallCommand, CallHandle, CallSpec, CallUpdate, Callee, VideoKey};
+use calling::{CallCommand, CallHandle, CallSpec, CallUpdate, Callee, HoldState, VideoKey};
 use gpui_kit::*;
 
 use super::demo::{DemoCall, start_demo_call};
@@ -78,12 +78,11 @@ impl AppState {
         let (Some(call), Some(held)) = (self.call.as_mut(), self.held_call.as_ref()) else {
             return;
         };
-        let model = &call.model;
-        let Some(consult) = call
-            .consult
-            .as_mut()
-            .filter(|consult| consult.ready_to_transfer(model))
-        else {
+        if !call.ready_to_transfer() {
+            return;
+        }
+        let replaces = call.replacement.clone();
+        let Some(consult) = call.consult.as_mut() else {
             return;
         };
         consult.transfer = ConsultTransfer::Pending;
@@ -92,7 +91,7 @@ impl AppState {
             held,
             CallCommand::Transfer {
                 target: Callee { mri, display_name },
-                replaces: consult.replacement.clone(),
+                replaces,
             },
         );
         cx.notify();
@@ -102,7 +101,7 @@ impl AppState {
         let (Some(call), Some(held)) = (self.call.as_ref(), self.held_call.as_ref()) else {
             return;
         };
-        if call.consult.is_none() {
+        if call.consult.is_none() || call.merging.is_some() {
             return;
         }
         // Mic settings changed during the consult call reached only that call.
@@ -128,6 +127,12 @@ impl AppState {
             }
             CallUpdate::TransferResult { succeeded } => {
                 self.settle_consult_transfer(succeeded);
+                self.end_consult_without_hold();
+                cx.notify();
+                return;
+            }
+            CallUpdate::ReplacementLink(replacement) => {
+                held.replacement = Some(replacement);
                 cx.notify();
                 return;
             }
@@ -143,7 +148,9 @@ impl AppState {
             }
             other => {
                 let sharer_before = held.model.screen_sharer.clone();
+                let hold_before = held.model.hold;
                 held.model.apply(other);
+                let hold_changed = hold_before != held.model.hold;
                 if held.model.screen_sharer != sharer_before {
                     // `VideoReady` is ignored while held, so the old sharer's
                     // frame may still wait in the hub to be drained on resume.
@@ -151,9 +158,16 @@ impl AppState {
                     held.pictures.forget(&VideoKey::Screen, cx);
                 }
                 super::actions::drop_stopped_media(held, cx);
+                if hold_changed {
+                    self.end_consult_without_hold();
+                }
             }
         }
-        if held.model.ended_reason().is_none() {
+        if self
+            .held_call
+            .as_ref()
+            .is_some_and(|held| held.model.ended_reason().is_none())
+        {
             self.sync_call_presence();
             return;
         }
@@ -170,6 +184,10 @@ impl AppState {
         self.sync_call_presence();
         ended.pictures.clear(cx);
         let consult = self.call.as_mut().and_then(|call| {
+            // The person on hold left that call because the open one took them over.
+            if call.merging.is_some() {
+                call.consult = None;
+            }
             let transferred = call
                 .consult
                 .as_ref()
@@ -193,6 +211,21 @@ impl AppState {
         self.refresh_call_history_after_call(cx);
         cx.emit(AppEvent::Call);
         cx.notify();
+    }
+
+    /// The hold of the first call failed, so that person would hear the consultation. A pending
+    /// transfer still needs the consult call.
+    fn end_consult_without_hold(&self) {
+        let (Some(call), Some(held)) = (self.call.as_ref(), self.held_call.as_ref()) else {
+            return;
+        };
+        let idle = call
+            .consult
+            .as_ref()
+            .is_some_and(|consult| consult.transfer == ConsultTransfer::Idle);
+        if idle && call.merging.is_none() && held.model.hold == HoldState::Active {
+            send_to(call, CallCommand::Hangup);
+        }
     }
 
     fn settle_consult_transfer(&mut self, succeeded: bool) {
@@ -635,5 +668,51 @@ mod tests {
                 assert!(!state.can_transfer_call());
             })
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_hold_of_the_first_call_ends_the_consult(cx: &mut TestAppContext) {
+        let (app, mut held_control, mut consult_control) = consulting(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(HELD_ID, CallUpdate::Hold(HoldState::Local), cx);
+                assert_eq!(consult_control.try_recv_command(), None);
+                state.apply_call_update(HELD_ID, CallUpdate::Hold(HoldState::Active), cx);
+                assert_eq!(
+                    consult_control.try_recv_command(),
+                    Some(CallCommand::Hangup)
+                );
+                state.apply_call_update(CONSULT_ID, ended(), cx);
+                assert_eq!(state.call.as_ref().unwrap().id, HELD_ID);
+                assert!(state.held_call.is_none());
+            })
+        });
+        assert_eq!(
+            held_control.try_recv_command(),
+            Some(CallCommand::SetMicSettings(calling::MicSettings::default()))
+        );
+        assert_eq!(held_control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_hold_ends_the_consult_only_after_a_pending_transfer_fails(cx: &mut TestAppContext) {
+        let (app, _held_control, mut consult_control) = consulting(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(CONSULT_ID, CallUpdate::ReplacementLink(leg()), cx);
+                state.transfer_consulted(cx);
+                state.apply_call_update(HELD_ID, CallUpdate::Hold(HoldState::Active), cx);
+                assert_eq!(consult_control.try_recv_command(), None);
+                state.apply_call_update(
+                    HELD_ID,
+                    CallUpdate::TransferResult { succeeded: false },
+                    cx,
+                );
+            })
+        });
+        assert_eq!(
+            consult_control.try_recv_command(),
+            Some(CallCommand::Hangup)
+        );
     }
 }

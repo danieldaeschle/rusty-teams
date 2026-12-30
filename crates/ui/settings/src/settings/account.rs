@@ -5,7 +5,7 @@ use teams_core::{
 };
 
 use crate::app_state::AppState;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_shortcut};
 use crate::views::settings_rows::{Choice, control_row, select};
 
 pub struct Labeled<T: 'static> {
@@ -108,7 +108,7 @@ pub fn label_of<T: PartialEq + Copy>(options: &[Labeled<T>], current: T) -> Stri
     options
         .iter()
         .find(|option| option.value == current)
-        .map(|option| tr(option.label))
+        .map(|option| tr_shortcut(option.label))
         .unwrap_or_default()
 }
 
@@ -127,7 +127,7 @@ pub fn account_select<T: PartialEq + Copy + 'static>(
         .iter()
         .map(|option| {
             let (app, value) = (app.clone(), option.value);
-            Choice::new(tr(option.label), value == current, move |cx| {
+            Choice::new(tr_shortcut(option.label), value == current, move |cx| {
                 app.update(cx, |state, cx| state.save_chat_setting(change(value), cx))
             })
         })

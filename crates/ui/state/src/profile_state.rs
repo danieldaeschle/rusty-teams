@@ -49,6 +49,21 @@ impl AppState {
         cx.notify();
     }
 
+    /// Opens the source behind a number in the answer of a bot.
+    pub fn open_citation(&mut self, link: &str, anchor: Point<Pixels>, cx: &mut Context<Self>) {
+        let citation =
+            teams_core::citation_of_link(link).and_then(|(conversation, message, number)| {
+                let record = self.store.message(conversation, message).ok()??;
+                let notes =
+                    teams_core::BotNotes::from_attachments(&teams_core::attachments(&record))?;
+                (notes.citations.into_iter()).find(|citation| citation.number == number)
+            });
+        if let Some(citation) = citation {
+            self.citation_request = Some((citation, anchor));
+            cx.emit(AppEvent::Citation);
+        }
+    }
+
     pub fn take_profile_request(&mut self) -> Option<ProfileRequest> {
         self.profile_request.take()
     }
@@ -222,9 +237,19 @@ impl AppState {
     }
 
     pub fn open_chat_with(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        self.with_one_on_one(user_id, cx, |state, chat_id, cx| {
-            state.select(Selection::Chat(chat_id.to_owned()), cx)
+        let times_left = self.times_left;
+        self.with_one_on_one(user_id, cx, move |state, chat_id, cx| {
+            state.show_started_chat(Selection::Chat(chat_id.to_owned()), times_left, cx)
         });
+    }
+
+    /// A chat that is ready only after the user went to another org waits there for them.
+    fn show_started_chat(&mut self, chat: Selection, times_left: usize, cx: &mut Context<Self>) {
+        if self.times_left == times_left {
+            self.show_conversation(chat, cx);
+        } else {
+            self.select(chat, cx);
+        }
     }
 
     /// Teams starts a 1:1 call from the profile card; the 1:1 chat is the call thread.
@@ -295,5 +320,39 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    use crate::app_state::{AppEvent, AppState, Mode, Selection};
+
+    #[gpui_kit::test]
+    fn a_chat_started_in_an_org_the_user_left_does_not_take_them_back(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let chat = |id: &str| Selection::Chat(id.to_owned());
+        let mut asks = cx.events::<AppEvent, _>(&app);
+        let mut asked_to_show = || {
+            std::iter::from_fn(|| asks.try_recv().ok())
+                .any(|event| matches!(event, AppEvent::ShowConversation))
+        };
+        app.update(cx, |state, cx| {
+            state.show_started_chat(chat("ada"), state.times_left, cx)
+        });
+        assert!(asked_to_show());
+
+        app.update(cx, |state, cx| {
+            let asked = state.times_left;
+            state.set_shown(false, cx);
+            state.show_started_chat(chat("ben"), asked, cx);
+            assert!(state.selection == Some(chat("ben")));
+        });
+        assert!(!asked_to_show());
     }
 }

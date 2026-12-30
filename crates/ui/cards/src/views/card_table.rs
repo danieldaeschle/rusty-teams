@@ -34,10 +34,9 @@ pub(super) fn table_view(table: &CardTable, id: &str, context: &CardContext) -> 
                 .children(row.cells.iter().enumerate().map(|(column_index, cell)| {
                     let cell_id = format!("{id}-{row_index}-{column_index}");
                     let body = selectable(
-                        items_view(&cell.items, &cell_id, context, false).into_any_element(),
+                        || items_view(&cell.items, &cell_id, context, false).into_any_element(),
                         cell.select_action.as_ref(),
                         &cell_id,
-                        false,
                         context,
                     );
                     let aligned = v_flex()

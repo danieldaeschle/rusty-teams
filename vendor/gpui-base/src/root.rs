@@ -284,6 +284,12 @@ impl Root {
             cx.propagate();
             return;
         }
+        if let Some(writer) = cx.try_global::<crate::RichCopyWriter>().copied()
+            && let Some(copy) = crate::TextSelection::selected_rich(window, cx)
+        {
+            (writer.0)(copy, cx);
+            return;
+        }
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 }

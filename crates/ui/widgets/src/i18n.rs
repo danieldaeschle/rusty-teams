@@ -1,6 +1,6 @@
-pub use app_base::ui_locale::{tr, tr_args, tr_with};
+pub use app_base::ui_locale::{platform_keys, tr, tr_args, tr_shortcut, tr_with};
 
-/// Serialises tests that set the UI language and keeps that language on the test thread.
+/// Gives a test that reads or sets the UI language a language of its own.
 #[doc(hidden)]
 pub fn locale_test_lock() -> app_base::ui_locale::LocaleTestGuard {
     app_base::ui_locale::locale_test_lock()
@@ -48,8 +48,11 @@ mod tests {
     fn ui_locale_chat_sidebar_and_filters_in_de() {
         let _guard = locale_test_lock();
         apply_locale("de");
-        assert_eq!(tr("sidebar.pinned"), "Angepinnt");
-        assert_eq!(tr("sidebar.filter.no_matches"), "Keine Treffer gefunden.");
+        assert_eq!(tr("sidebar.pinned"), "Angeheftet");
+        assert_eq!(
+            tr("sidebar.filter.no_matches"),
+            "Keine Übereinstimmungen gefunden."
+        );
         assert_eq!(tr("sidebar.pill.meetings"), "Besprechungschats");
     }
 

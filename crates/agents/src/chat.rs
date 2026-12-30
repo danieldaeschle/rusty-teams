@@ -283,6 +283,19 @@ fn models_url(base_url: &str) -> String {
     }
 }
 
+/// A model on this computer, such as Ollama: a company proxy cannot reach it.
+fn is_this_computer(url: &str) -> bool {
+    let host = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    let address = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || address
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
 fn is_opencode_host(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else {
         return false;
@@ -326,13 +339,13 @@ async fn post(
     body: &Value,
     session_id: Option<&str>,
 ) -> Result<Value, String> {
-    let client = client(TURN_TIMEOUT)?;
+    let client = client(TURN_TIMEOUT, &endpoint(profile)?.0)?;
     let request = build_post_request(&client, profile, body, session_id)?;
     read_json(request).await
 }
 
 async fn get(key: &str, url: &str, anthropic: bool) -> Result<Value, String> {
-    let client = client(PROBE_TIMEOUT)?;
+    let client = client(PROBE_TIMEOUT, url)?;
     let request = authorize(client.get(url), key, anthropic);
     read_json(request).await
 }
@@ -367,12 +380,14 @@ fn endpoint(profile: &AgentProfile) -> Result<(String, String, bool, String), St
     }
 }
 
-fn client(timeout: std::time::Duration) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+fn client(timeout: std::time::Duration, url: &str) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
         .user_agent(USER_AGENT)
-        .timeout(timeout)
-        .build()
-        .map_err(|error| error.to_string())
+        .timeout(timeout);
+    if is_this_computer(url) {
+        builder = builder.no_proxy();
+    }
+    builder.build().map_err(|error| error.to_string())
 }
 
 fn authorize(
@@ -514,6 +529,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_model_on_this_computer_is_asked_without_a_proxy() {
+        assert!(is_this_computer("http://127.0.0.1:11434/v1"));
+        assert!(is_this_computer("http://localhost:8080/v1"));
+        assert!(is_this_computer("http://[::1]:8080/v1"));
+        assert!(!is_this_computer("https://api.example.com/v1"));
+    }
+
+    #[test]
     fn openai_text_and_tool_calls_parse() {
         let text = parse_openai(&json!({
             "choices": [{"message": {"content": " hello "}}]
@@ -612,7 +635,7 @@ mod tests {
 
     #[test]
     fn opencode_requests_send_stable_session_header_and_fallback() {
-        let http_client = client(TURN_TIMEOUT).unwrap();
+        let http_client = client(TURN_TIMEOUT, "").unwrap();
         let body = openai_body("sys", &[ChatMessage::user("hi")], &[]);
         for base_url in [
             "https://opencode.ai/zen/go/v1",
@@ -669,7 +692,7 @@ mod tests {
 
     #[test]
     fn non_opencode_hosts_omit_opencode_session_header() {
-        let http_client = client(TURN_TIMEOUT).unwrap();
+        let http_client = client(TURN_TIMEOUT, "").unwrap();
         let body = openai_body("sys", &[ChatMessage::user("hi")], &[]);
         for base_url in [
             "https://api.openai.com/v1",

@@ -10,6 +10,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use state::account_context;
 use teams_core::{ChatSettingChange, TranslationBehavior};
 
 use super::account::{UP_ARROW, account_select};
@@ -60,6 +61,19 @@ fn startup_rows(center: &Entity<NotificationCenter>, cx: &App) -> [Stateful<Div>
     ]
 }
 
+fn teams_links_row(center: &Entity<NotificationCenter>, cx: &App) -> Stateful<Div> {
+    let on = center.read(cx).startup().teams_links;
+    let center = center.clone();
+    toggle_row(
+        "settings-teams-links",
+        tr("settings.general.teams_links"),
+        tr("settings.general.teams_links_detail"),
+        theme::text_muted(),
+        on,
+    )
+    .on_click(move |_, _, cx| center.update(cx, |center, cx| center.set_teams_links(!on, cx)))
+}
+
 pub fn render(
     center: &Entity<NotificationCenter>,
     app: &Entity<AppState>,
@@ -95,12 +109,15 @@ pub fn render(
             ))
         })
         .child(confirm_quit_row(app, cx))
-        .child(ask_where_row(app, cx))
         .when(app.read(cx).mode.capabilities().work_presence, |rows| {
             rows.child(away_after_row(app, cx))
         })
+        .when(cfg!(windows), |rows| {
+            rows.child(teams_links_row(center, cx))
+                .child(os_sso_row(app, cx))
+        })
         .children(external_browser_rows(app, sign_in_browser, cx))
-        .children(install_rows(cx))
+        .children(install_rows(center, cx))
         .children(update_rows(cx))
         .child(caption(tr("settings.caption.compose_box")))
         .child(account_select(
@@ -189,7 +206,7 @@ fn language_chip(label: String, remove: Option<(String, Entity<AppState>)>) -> D
         .items_center()
         .rounded(px(6.))
         .bg(theme::surface_raised())
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::text_strong())
         .child(label)
         .children(remove.map(|(code, app)| {
@@ -251,7 +268,6 @@ fn spellcheck_chips(app: &Entity<AppState>, cx: &App) -> Div {
         .collect();
     h_flex()
         .flex_wrap()
-        .justify_end()
         .gap(px(6.))
         .items_center()
         .children(chips)
@@ -311,23 +327,6 @@ fn reopen_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     })
 }
 
-/// Local database, like the quit question. Teams has it under Files and links.
-fn ask_where_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
-    let store = app.read(cx).store.clone();
-    let enabled = app_base::downloads::load_ask_where(&store);
-    toggle_row(
-        "settings-ask-where-to-save",
-        tr("settings.general.ask_where_to_save"),
-        tr("settings.general.ask_where_to_save_detail"),
-        theme::text_muted(),
-        enabled,
-    )
-    .on_click(move |_, window, _| {
-        app_base::downloads::save_ask_where(&store, !enabled);
-        window.refresh();
-    })
-}
-
 /// Local database, one value per account for every org (ADR 0066). Teams has no such setting;
 /// it always uses five minutes, the default here (#774). Applied at the next sample.
 fn away_after_row(app: &Entity<AppState>, cx: &App) -> Div {
@@ -378,10 +377,10 @@ fn away_after_label(away_after: Option<Duration>) -> String {
 
 /// Linux only: the application menu install and the install question. A packaged app only gets
 /// the Remove of a copy installed before.
-fn install_rows(cx: &App) -> Vec<AnyElement> {
+fn install_rows(center: &Entity<NotificationCenter>, cx: &App) -> Vec<AnyElement> {
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = cx;
+        let _ = (center, cx);
         Vec::new()
     }
     #[cfg(target_os = "linux")]
@@ -390,7 +389,7 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
 
         use crate::i18n::tr_args;
         use crate::linux_install::{self, Installation};
-        use crate::views::settings_rows::{control_row, text_button};
+        use crate::views::settings_rows::{control_group, control_row, text_button};
 
         let with = |key: &str, name: &str, value: String| {
             let mut args = HashMap::new();
@@ -410,7 +409,7 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
             Installation::OtherCopy => with("install.other_copy_detail", "folder", folder),
             Installation::NotInstalled => tr("install.not_installed_detail"),
         };
-        let mut buttons = h_flex().gap(px(8.)).flex_none();
+        let mut buttons = control_group();
         if installation != Installation::Running && !packaged {
             let label = match installation {
                 Installation::OtherCopy => tr("install.replace"),
@@ -422,9 +421,10 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
             );
         }
         if installation != Installation::NotInstalled {
+            let center = center.clone();
             buttons = buttons.child(
                 text_button("settings-install-remove", tr("install.remove"))
-                    .on_click(|_, _, cx| linux_install::remove(cx)),
+                    .on_click(move |_, _, cx| linux_install::remove(&center, cx)),
             );
         }
         let mut rows =
@@ -447,7 +447,7 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
     }
 }
 
-/// Same release check on every OS. Flatpak hides it; the package owns updates.
+/// Same release check on every OS, including single-file Flatpak bundles (notice only).
 fn update_rows(cx: &App) -> Vec<AnyElement> {
     if !crate::linux_update::checks_releases() {
         return Vec::new();
@@ -499,6 +499,25 @@ fn update_rows(cx: &App) -> Vec<AnyElement> {
         )
         .into_any_element(),
     ]
+}
+
+fn os_sso_row(app: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
+    let account = app.read(cx).account.clone();
+    let on = account_context::os_sso_wanted(&account);
+    let app = app.clone();
+    toggle_row(
+        "settings-os-sso",
+        tr("settings.general.os_sso"),
+        tr("settings.general.os_sso_detail"),
+        theme::text_muted(),
+        on,
+    )
+    .on_click(move |_, _, cx| {
+        if let Err(error) = account_context::set_os_sso_wanted(&account, !on) {
+            app_base::diagnostics::record(format!("os sso: choice not saved: {error}"));
+        }
+        app.update(cx, |_, cx| cx.notify());
+    })
 }
 
 fn external_browser_rows(
@@ -667,7 +686,7 @@ fn never_chips(app: &Entity<AppState>, target: &str, cx: &App) -> Div {
             .items_center()
             .rounded(px(6.))
             .bg(theme::surface_raised())
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_strong())
             .child(translation.language_name(code))
             .child(
@@ -700,7 +719,6 @@ fn never_chips(app: &Entity<AppState>, target: &str, cx: &App) -> Div {
         .collect();
     h_flex()
         .flex_wrap()
-        .justify_end()
         .gap(px(6.))
         .items_center()
         .children(chips)
@@ -713,7 +731,7 @@ fn add_language_button(id: &'static str, choices: Vec<Choice>) -> impl IntoEleme
         .h(px(CHIP_HEIGHT))
         .px(px(8.))
         .rounded(px(6.))
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::accent_text())
         .label(format!("+ {}", tr("common.add")))
         .dropdown_menu(move |menu, _, _| {

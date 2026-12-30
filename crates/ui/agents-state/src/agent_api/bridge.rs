@@ -15,13 +15,13 @@ use teams_core::CoreEvent;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::body::body_blocks;
-use super::extras::message_extras;
 use super::image_scale::downscale;
 use super::source::AppSource;
 use super::{AgentApi, ProposalEntry, ProposalPicture, ProposalStatus, Thumbnail};
 use crate::backend::Engine;
 use crate::rows::{has_own_reaction, is_own_reaction, reaction_glyph};
 use crate::runtime;
+use mcp::extras::message_extras;
 
 const PREVIEW_CHARACTERS: usize = 200;
 const NEW_MESSAGE_BATCH: usize = 50;
@@ -65,6 +65,7 @@ pub fn build_pictures(proposal: &Proposal) -> Vec<ProposalPicture> {
         .iter()
         .map(|image| ProposalPicture {
             name: image.name.clone(),
+            path: image.path.clone(),
             bytes: image.bytes.clone(),
             thumbnail: downscale(&image.bytes, THUMBNAIL_EDGE).ok().map(|scaled| {
                 let format = if scaled.mime_type == "image/png" {
@@ -108,8 +109,14 @@ fn entry(
     status: ProposalStatus,
     store: &Store,
 ) -> ProposalEntry {
+    let message_bodies = proposal
+        .messages
+        .iter()
+        .map(|text| Arc::new(body_blocks(text, &proposal.mentions)))
+        .collect();
     ProposalEntry {
         body: Arc::new(body_blocks(&proposal.text, &proposal.mentions)),
+        message_bodies,
         mention_labels: mention_labels(&proposal, store),
         proposal,
         images,
@@ -163,9 +170,15 @@ pub fn apply(
             reactions.remove(&(conversation_id, message_id));
         }
         UiEvent::MeetingProposalsChanged
+        | UiEvent::ChangeProposalsChanged
         | UiEvent::WakeupScheduled(_)
+        | UiEvent::FollowUpScheduled(_)
+        | UiEvent::MessageArrived { .. }
         | UiEvent::RevisionRequested(_)
-        | UiEvent::AgentListening { .. } => {}
+        | UiEvent::AgentListening { .. }
+        | UiEvent::NewChatDrafted(_)
+        | UiEvent::AppAsked { .. }
+        | UiEvent::TypedDraftChanged => {}
     }
 }
 
@@ -465,6 +478,76 @@ fn own_reactions(
         .collect()
 }
 
+/// Tells the agents about the messages after `watermark` and moves it on.
+fn report_new_messages(
+    store: &Store,
+    hub: &AgentHub,
+    conversation_id: &str,
+    watermark: &mut DateTime<Utc>,
+    late: &HashSet<String>,
+    my_id: Option<&str>,
+) {
+    loop {
+        let Ok(messages) = store.messages_after(conversation_id, *watermark, NEW_MESSAGE_BATCH)
+        else {
+            break;
+        };
+        let batch_full = messages.len() == NEW_MESSAGE_BATCH;
+        for message in messages {
+            *watermark = (*watermark).max(message.created_at);
+            if message.deleted || late.contains(&message.message_id) {
+                continue;
+            }
+            let sender_is_me = my_id.is_some() && message.sender_id.as_deref() == my_id;
+            let preview: String = store::plain_text(&message.body_html)
+                .chars()
+                .take(PREVIEW_CHARACTERS)
+                .collect();
+            hub.message_arrived(
+                conversation_id,
+                &message.message_id,
+                sender_is_me,
+                message.created_at,
+                message.sender_name,
+                &preview,
+            );
+        }
+        if !batch_full {
+            break;
+        }
+    }
+}
+
+/// New messages of a personal account. It has no engine to subscribe to: the app says which chat
+/// changed.
+pub struct PersonalMessages {
+    started_at: DateTime<Utc>,
+    watermarks: HashMap<String, DateTime<Utc>>,
+}
+
+impl PersonalMessages {
+    pub fn from_now() -> Self {
+        PersonalMessages {
+            started_at: Utc::now() - CLOCK_SKEW_ALLOWANCE,
+            watermarks: HashMap::new(),
+        }
+    }
+
+    pub fn chat_changed(
+        &mut self,
+        store: &Store,
+        hub: &AgentHub,
+        chat_id: &str,
+        my_id: Option<&str>,
+    ) {
+        let watermark = self
+            .watermarks
+            .entry(chat_id.to_owned())
+            .or_insert(self.started_at);
+        report_new_messages(store, hub, chat_id, watermark, &HashSet::new(), my_id);
+    }
+}
+
 pub fn spawn_message_bridge(engine: Arc<Engine>, hub: Arc<AgentHub>, source: Arc<AppSource>) {
     let started_at = Utc::now() - CLOCK_SKEW_ALLOWANCE;
     let watch: Arc<SharedWatch> = Arc::default();
@@ -543,36 +626,14 @@ pub fn spawn_message_bridge(engine: Arc<Engine>, hub: Arc<AgentHub>, source: Arc
                 .entry(conversation_id.clone())
                 .or_insert(started_at);
             let late = stored_late.remove(&conversation_id).unwrap_or_default();
-            loop {
-                let Ok(messages) =
-                    store.messages_after(&conversation_id, *watermark, NEW_MESSAGE_BATCH)
-                else {
-                    break;
-                };
-                let batch_full = messages.len() == NEW_MESSAGE_BATCH;
-                for message in messages {
-                    *watermark = (*watermark).max(message.created_at);
-                    if message.deleted || late.contains(&message.message_id) {
-                        continue;
-                    }
-                    let sender_is_me = my_id.is_some() && message.sender_id == my_id;
-                    let preview: String = store::plain_text(&message.body_html)
-                        .chars()
-                        .take(PREVIEW_CHARACTERS)
-                        .collect();
-                    hub.message_arrived(
-                        &conversation_id,
-                        &message.message_id,
-                        sender_is_me,
-                        message.created_at,
-                        message.sender_name,
-                        &preview,
-                    );
-                }
-                if !batch_full {
-                    break;
-                }
-            }
+            report_new_messages(
+                &store,
+                &hub,
+                &conversation_id,
+                watermark,
+                &late,
+                my_id.as_deref(),
+            );
             let (watch, hub, store, conversation_id) = (
                 watch.clone(),
                 hub.clone(),
@@ -671,6 +732,31 @@ mod tests {
             .unwrap();
         store.upsert_messages(&[message("old", ME, &[])]).unwrap();
         store
+    }
+
+    #[test]
+    fn a_personal_chat_tells_the_agents_about_each_new_message_once() {
+        let store = seeded_store();
+        let hub = hub_with(&store);
+        let mut personal = super::PersonalMessages::from_now();
+        let arrived = |hub: &AgentHub| {
+            (events(hub).iter())
+                .filter(|kind| matches!(kind, EventKind::NewMessage { .. }))
+                .count()
+        };
+        personal.chat_changed(&store, &hub, CONVERSATION, Some(ME));
+        assert_eq!(
+            arrived(&hub),
+            0,
+            "what was there before the start is not new"
+        );
+
+        let mut fresh = message("fresh", "someone", &[]);
+        fresh.created_at = Utc::now();
+        store.upsert_messages(&[fresh]).unwrap();
+        personal.chat_changed(&store, &hub, CONVERSATION, Some(ME));
+        personal.chat_changed(&store, &hub, CONVERSATION, Some(ME));
+        assert_eq!(arrived(&hub), 1);
     }
 
     #[test]

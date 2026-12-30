@@ -1,7 +1,10 @@
+use std::collections::HashMap;
+use std::ops::Range;
 use std::time::Duration;
 
+use crate::active_locale::localized_input;
 use crate::i18n::tr;
-use chrono::{Local, NaiveDate};
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
@@ -10,7 +13,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use store::Store;
+use store::{MessageRecord, Store};
 use teams_core::substrate_search::{QueryRequest, QueryResults, QueryScope, SearchSession};
 
 use super::widgets::icon;
@@ -19,11 +22,12 @@ use crate::find_in_chat::{
     DateRange, FindFilters, FindHit, Sender, date_label, empty_hint, find_in_channel, find_in_chat,
     from_label, from_local, from_record, from_server, group_by_month, has_attachment_label,
     load_error, loading, mentions_label, merge, no_results_channel, no_results_chat,
-    no_results_with_filters, same_user, step_index,
+    no_results_with_filters, same_user, sender_of, step_index,
 };
 use crate::format;
 use crate::runtime;
 use crate::theme;
+use app_ui_kit::date_filter::DateFilter;
 
 pub const FIND_PANEL_TAG: &str = "shell/islands/main/find";
 pub const FIND_DIVIDER_TAG: &str = "shell/islands/main/find/divider-side";
@@ -36,6 +40,7 @@ const INPUT_HEIGHT: f32 = 32.;
 const CHIP_HEIGHT: f32 = 24.;
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(200);
 const LOCAL_LIMIT: usize = 100;
+const POST_SEARCH_LIMIT: usize = 5000;
 const FILTER_SCAN_LIMIT: usize = 500;
 const SENDER_SCAN_LIMIT: usize = 200;
 
@@ -53,14 +58,39 @@ enum Status {
     Failed,
 }
 
+/// What Teams found for the current search.
+enum ServerHits {
+    Waiting,
+    Found(Vec<FindHit>),
+    Failed,
+}
+
+/// An open post with its replies, the only place a search in it looks at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FindPost {
+    pub root_id: String,
+    /// The channel has the Threads layout, which calls a post a thread.
+    pub is_thread: bool,
+}
+
+impl FindPost {
+    fn holds(&self, hit: &FindHit) -> bool {
+        hit.message_id == self.root_id || hit.root_message_id.as_ref() == Some(&self.root_id)
+    }
+}
+
 pub struct FindPanel {
     app: Entity<AppState>,
     selection: Selection,
+    post: Option<FindPost>,
     input: Entity<InputState>,
     query: String,
     filters: FindFilters,
     senders: Vec<Sender>,
     local_hits: Vec<FindHit>,
+    /// Pending local search, cleared when the results arrive.
+    local_search: Option<Task<()>>,
+    server_hits: ServerHits,
     hits: Vec<FindHit>,
     status: Status,
     generation: u64,
@@ -76,21 +106,29 @@ impl FindPanel {
     pub fn new(
         app: Entity<AppState>,
         selection: Selection,
+        post: Option<FindPost>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let title = panel_title(&selection);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(title));
+        let searched = (selection.clone(), post.clone());
+        let input = localized_input(
+            move || panel_title(&searched.0, searched.1.as_ref()),
+            window,
+            cx,
+        );
         let subscription = cx.subscribe_in(&input, window, Self::on_input);
         let senders = senders_of(app.read(cx), selection.conversation_id());
         FindPanel {
             app,
             selection,
+            post,
             input,
             query: String::new(),
             filters: FindFilters::default(),
             senders,
             local_hits: Vec::new(),
+            local_search: None,
+            server_hits: ServerHits::Found(Vec::new()),
             hits: Vec::new(),
             status: Status::Idle,
             generation: 0,
@@ -103,6 +141,10 @@ impl FindPanel {
 
     pub fn selection(&self) -> &Selection {
         &self.selection
+    }
+
+    pub fn post(&self) -> Option<&FindPost> {
+        self.post.as_ref()
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -154,6 +196,8 @@ impl FindPanel {
 
     fn schedule_search(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
+        // Hits of the text before would come back while the new search waits.
+        self.local_search = None;
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SEARCH_DEBOUNCE).await;
@@ -169,9 +213,11 @@ impl FindPanel {
 
     fn run_search(&mut self, cx: &mut Context<Self>) {
         self.current_index = None;
+        self.local_search = None;
+        self.hits.clear();
+        self.local_hits.clear();
+        self.server_hits = ServerHits::Found(Vec::new());
         if self.query.is_empty() && !self.filters.is_active() {
-            self.local_hits.clear();
-            self.hits.clear();
             self.status = Status::Idle;
             cx.notify();
             return;
@@ -186,21 +232,44 @@ impl FindPanel {
         };
         let (today, offset) = today_and_offset();
         let conversation_id = self.selection.conversation_id().to_owned();
-        let local: Vec<FindHit> =
-            local_hits(&store, &conversation_id, &self.query, my_id.as_deref())
+        let sent = self.filters.date.map(|range| range.times(today));
+        // A single letter can match most of the stored messages, which takes seconds.
+        let (query, filters) = (self.query.clone(), self.filters.clone());
+        let post = self.post.clone();
+        let search = cx.background_spawn(async move {
+            let found = match &post {
+                Some(post) => post_hits(
+                    &store,
+                    &conversation_id,
+                    post,
+                    &query,
+                    sent,
+                    my_id.as_deref(),
+                ),
+                None => local_hits(&store, &conversation_id, &query, sent, my_id.as_deref()),
+            };
+            found
                 .into_iter()
-                .filter(|hit| self.filters.admits(hit, today, offset))
-                .collect();
-        self.local_hits = local;
-        self.hits = merge(self.local_hits.clone(), Vec::new());
+                .filter(|hit| filters.admits(hit, today, offset))
+                .collect::<Vec<FindHit>>()
+        });
+        self.local_search = Some(cx.spawn(async move |this, cx| {
+            let hits = search.await;
+            this.update(cx, |panel, cx| {
+                panel.local_search = None;
+                panel.local_hits = hits;
+                panel.show_hits(cx);
+            })
+            .ok();
+        }));
+        self.status = Status::Loading;
+        cx.notify();
         let Some(engine) = engine else {
-            self.status = Status::Ready;
-            cx.notify();
             return;
         };
-        self.status = Status::Loading;
+        self.server_hits = ServerHits::Waiting;
         let request = QueryRequest::new(self.query.clone(), QueryScope::Messages)
-            .with_filters(self.filters.server_filters(&self.selection));
+            .with_filters(self.filters.server_filters(&self.selection, today));
         let search_session = self.search_session.clone();
         let generation = self.generation;
         let receiver =
@@ -210,16 +279,18 @@ impl FindPanel {
                 Ok(Ok(results)) => Some(results),
                 _ => None,
             };
-            this.update(cx, |panel, cx| panel.apply_server(generation, results, cx))
-                .ok();
+            this.update(cx, |panel, cx| {
+                panel.apply_server(generation, today, results, cx)
+            })
+            .ok();
         })
         .detach();
-        cx.notify();
     }
 
     fn apply_server(
         &mut self,
         generation: u64,
+        today: NaiveDate,
         results: Option<QueryResults>,
         cx: &mut Context<Self>,
     ) {
@@ -227,15 +298,11 @@ impl FindPanel {
             return;
         }
         let Some(results) = results else {
-            self.status = if self.hits.is_empty() {
-                Status::Failed
-            } else {
-                Status::Ready
-            };
-            cx.notify();
+            self.server_hits = ServerHits::Failed;
+            self.show_hits(cx);
             return;
         };
-        let (today, offset) = today_and_offset();
+        let offset = app_base::format::Zone::Local;
         let conversation_id = self.selection.conversation_id();
         let server: Vec<FindHit> = results
             .messages
@@ -243,8 +310,19 @@ impl FindPanel {
             .iter()
             .filter(|message| message.conversation_id == conversation_id)
             .filter_map(from_server)
+            .filter(|hit| self.post.as_ref().is_none_or(|post| post.holds(hit)))
             .filter(|hit| self.filters.admits(hit, today, offset))
             .collect();
+        self.server_hits = ServerHits::Found(server);
+        self.show_hits(cx);
+    }
+
+    /// Local and server results can arrive in either order.
+    fn show_hits(&mut self, cx: &mut Context<Self>) {
+        let server = match &self.server_hits {
+            ServerHits::Found(hits) => hits.clone(),
+            ServerHits::Waiting | ServerHits::Failed => Vec::new(),
+        };
         let current = self
             .current_index
             .and_then(|index| self.hits.get(index))
@@ -255,7 +333,12 @@ impl FindPanel {
                 .iter()
                 .position(|hit| hit.message_id == message_id)
         });
-        self.status = Status::Ready;
+        self.status = match self.server_hits {
+            _ if self.local_search.is_some() => Status::Loading,
+            ServerHits::Waiting => Status::Loading,
+            ServerHits::Failed if self.hits.is_empty() => Status::Failed,
+            ServerHits::Failed | ServerHits::Found(_) => Status::Ready,
+        };
         cx.notify();
     }
 
@@ -271,7 +354,7 @@ impl FindPanel {
                 div()
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(panel_title(&self.selection)),
+                    .child(panel_title(&self.selection, self.post.as_ref())),
             )
             .child(
                 div()
@@ -366,21 +449,13 @@ impl FindPanel {
     fn date_chip(&self, panel: WeakEntity<FindPanel>) -> impl IntoElement {
         let selected = self.filters.date;
         let label = selected.map_or_else(date_label, DateRange::label);
-        chip_button("find-date", label, selected.is_some()).dropdown_menu(move |menu, _, _| {
-            DateRange::ALL.into_iter().fold(menu, |menu, range| {
-                let checked = selected == Some(range);
-                let panel = panel.clone();
-                menu.item(PopupMenuItem::new(range.label()).checked(checked).on_click(
-                    move |_, _, cx| {
-                        let pick = (!checked).then_some(range);
-                        panel
-                            .update(cx, |panel, cx| {
-                                panel.update_filters(|filters| filters.date = pick, cx)
-                            })
-                            .ok();
-                    },
-                ))
-            })
+        let chip = chip_button("find-date", label, selected.is_some());
+        DateFilter::new(chip, selected, move |range, _, cx| {
+            panel
+                .update(cx, |panel, cx| {
+                    panel.update_filters(|filters| filters.date = range, cx)
+                })
+                .ok();
         })
     }
 
@@ -401,7 +476,7 @@ impl FindPanel {
             .items_center()
             .rounded_full()
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .when(selected, |chip| {
                 chip.bg(theme::accent()).text_color(theme::on_accent())
             })
@@ -421,12 +496,17 @@ impl FindPanel {
             } else {
                 match self.selection {
                     Selection::Chat(_) => no_results_chat(),
-                    Selection::Channel(_) => no_results_channel(),
+                    Selection::Channel(_) => match &self.post {
+                        Some(post) if post.is_thread => tr("state.find.no_results_thread"),
+                        Some(_) => tr("state.find.no_results_post"),
+                        None => no_results_channel(),
+                    },
                 }
             }
         };
         match self.status {
-            Status::Idle => Some(empty_hint()),
+            // The hint names the whole chat.
+            Status::Idle => self.post.is_none().then(empty_hint),
             Status::Failed => Some(load_error()),
             Status::Loading if self.hits.is_empty() => Some(loading()),
             Status::Ready if self.hits.is_empty() => Some(no_results()),
@@ -442,7 +522,7 @@ impl FindPanel {
                 div()
                     .px(px(SIDE_INSET))
                     .py(px(8.))
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .child(message),
             );
@@ -454,7 +534,7 @@ impl FindPanel {
                     .px(px(SIDE_INSET))
                     .pt(px(12.))
                     .pb(px(4.))
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_muted())
                     .child(group.label),
@@ -484,7 +564,7 @@ impl FindPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let current = self.current_index == Some(index);
-        let marks: Vec<(std::ops::Range<usize>, HighlightStyle)> = hit
+        let marks: Vec<(Range<usize>, HighlightStyle)> = hit
             .highlights
             .iter()
             .filter(|range| is_valid_highlight_range(&hit.text, range))
@@ -512,7 +592,7 @@ impl FindPanel {
             .child(
                 h_flex()
                     .gap(px(8.))
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .child(
                         div()
                             .flex_1()
@@ -531,7 +611,7 @@ impl FindPanel {
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text_soft())
                     .line_clamp(2)
                     .text_ellipsis()
@@ -573,7 +653,7 @@ impl Render for FindPanel {
     }
 }
 
-fn is_valid_highlight_range(text: &str, range: &std::ops::Range<usize>) -> bool {
+fn is_valid_highlight_range(text: &str, range: &Range<usize>) -> bool {
     range.start <= range.end && text.get(range.clone()).is_some()
 }
 
@@ -585,7 +665,7 @@ fn chip_button(id: &'static str, label: String, selected: bool) -> Button {
         .dropdown_caret(true)
         .rounded(px(CHIP_HEIGHT / 2.))
         .h(px(CHIP_HEIGHT))
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .when(selected, |chip| {
             chip.bg(theme::accent()).text_color(theme::on_accent())
         })
@@ -595,10 +675,12 @@ fn chip_button(id: &'static str, label: String, selected: bool) -> Button {
         })
 }
 
-fn panel_title(selection: &Selection) -> String {
-    match selection {
-        Selection::Chat(_) => find_in_chat(),
-        Selection::Channel(_) => find_in_channel(),
+pub fn panel_title(selection: &Selection, post: Option<&FindPost>) -> String {
+    match (selection, post) {
+        (_, Some(post)) if post.is_thread => tr("state.find.find_in_thread"),
+        (_, Some(_)) => tr("state.find.find_in_post"),
+        (Selection::Chat(_), None) => find_in_chat(),
+        (Selection::Channel(_), None) => find_in_channel(),
     }
 }
 
@@ -610,11 +692,13 @@ fn local_hits(
     store: &Store,
     conversation_id: &str,
     query: &str,
+    sent: Option<Range<DateTime<Utc>>>,
     my_id: Option<&str>,
 ) -> Vec<FindHit> {
     if query.is_empty() {
+        let before = sent.map(|sent| sent.end);
         return store
-            .messages(conversation_id, None, FILTER_SCAN_LIMIT)
+            .messages(conversation_id, before, FILTER_SCAN_LIMIT)
             .unwrap_or_default()
             .iter()
             .filter(|record| !record.deleted)
@@ -622,7 +706,7 @@ fn local_hits(
             .collect();
     }
     let found = store
-        .search_messages(query, Some(conversation_id), LOCAL_LIMIT)
+        .search_messages_sent(query, Some(conversation_id), sent, LOCAL_LIMIT)
         .unwrap_or_default();
     let message_ids: Vec<String> = found.iter().map(|hit| hit.message_id.clone()).collect();
     let records = store
@@ -631,6 +715,42 @@ fn local_hits(
     found
         .iter()
         .map(|hit| from_local(hit, records.get(&hit.message_id), my_id))
+        .collect()
+}
+
+/// The hits in one post: a search of the whole channel may leave some of them behind its limit.
+fn post_hits(
+    store: &Store,
+    conversation_id: &str,
+    post: &FindPost,
+    query: &str,
+    sent: Option<Range<DateTime<Utc>>>,
+    my_id: Option<&str>,
+) -> Vec<FindHit> {
+    if query.is_empty() {
+        return store
+            .thread_messages(conversation_id, &post.root_id)
+            .unwrap_or_default()
+            .iter()
+            .filter(|record| !record.deleted)
+            .map(|record| from_record(record, my_id))
+            .collect();
+    }
+    let found = store
+        .search_messages_sent(query, Some(conversation_id), sent, POST_SEARCH_LIMIT)
+        .unwrap_or_default();
+    let records: HashMap<String, MessageRecord> = store
+        .thread_messages(conversation_id, &post.root_id)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|record| (record.message_id.clone(), record))
+        .collect();
+    found
+        .iter()
+        .filter_map(|hit| {
+            let record = records.get(&hit.message_id)?;
+            Some(from_local(hit, Some(record), my_id))
+        })
         .collect()
 }
 
@@ -659,7 +779,7 @@ fn senders_of(state: &AppState, conversation_id: &str) -> Vec<Sender> {
         .iter()
         .find(|chat| chat.id == conversation_id)
     {
-        for member in &chat.members {
+        for member in chat.members.iter().chain(&chat.bots) {
             if let Some(user_id) = &member.user_id {
                 push(user_id, &member.display_name);
             }
@@ -672,8 +792,8 @@ fn senders_of(state: &AppState, conversation_id: &str) -> Vec<Sender> {
         .iter()
         .rev()
     {
-        if let (Some(user_id), Some(name)) = (&record.sender_id, &record.sender_name) {
-            push(user_id, name);
+        if let (Some(user_id), Some(name)) = (sender_of(record), &record.sender_name) {
+            push(&user_id, name);
         }
     }
     senders.sort_by_cached_key(|sender| store::name_sort_key(&sender.name));
@@ -684,12 +804,16 @@ fn senders_of(state: &AppState, conversation_id: &str) -> Vec<Sender> {
 mod tests {
     use std::sync::Arc;
 
-    use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+    use gpui_kit::{
+        AnyWindowHandle, AppContext as _, Bounds, Entity, Focusable as _, Pixels, TestAppContext,
+        VisualTestContext, WindowOptions,
+    };
     use store::Store;
     use teams_core::substrate_search::{QueryResults, SearchMessage};
 
-    use super::{FindPanel, FindPanelEvent};
+    use super::{FILTER_SCAN_LIMIT, FIND_PANEL_TAG, FindPanel, FindPanelEvent, FindPost, Status};
     use crate::app_state::{AppState, Selection};
+    use app_ui_kit::search_filters::DateRange;
 
     #[gpui_kit::test]
     fn find_in_channel_shows_cached_and_older_server_posts_for_a_number(cx: &mut TestAppContext) {
@@ -709,7 +833,9 @@ mod tests {
         let panel = cx.update(|cx| {
             let app = cx.new(|_| AppState::new(store, Default::default()));
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| FindPanel::new(app, Selection::Channel(channel.into()), window, cx))
+                cx.new(|cx| {
+                    FindPanel::new(app, Selection::Channel(channel.into()), None, window, cx)
+                })
             })
             .unwrap()
             .1
@@ -718,6 +844,9 @@ mod tests {
         panel.update(cx, |panel, cx| {
             panel.query = "48217".into();
             panel.run_search(cx);
+        });
+        cx.run_until_parked();
+        panel.update(cx, |panel, cx| {
             assert_eq!(panel.hits.len(), 1);
             let post = |thread: &str, id: &str| SearchMessage {
                 conversation_id: thread.into(),
@@ -735,7 +864,12 @@ mod tests {
                 },
                 post("19:other@thread.tacv2", "unrelated"),
             ];
-            panel.apply_server(panel.generation, Some(results), cx);
+            panel.apply_server(
+                panel.generation,
+                chrono::Local::now().date_naive(),
+                Some(results),
+                cx,
+            );
             assert_eq!(panel.hits.len(), 2);
             assert_eq!(panel.hits[0].message_id, "recent");
             assert_eq!(panel.hits[1].message_id, "older");
@@ -749,6 +883,233 @@ mod tests {
         assert_eq!(jump.selection, Selection::Channel(channel.into()));
         assert_eq!(jump.message_id, "older");
         assert_eq!(jump.root_message_id.as_deref(), Some("root"));
+    }
+
+    #[gpui_kit::test]
+    fn a_date_reaches_posts_behind_many_newer_ones(cx: &mut TestAppContext) {
+        let (_, panel) = open_panel(cx);
+        let day = days_ago(40).with_timezone(&chrono::Local).date_naive();
+        for query in ["", "release"] {
+            panel.update(cx, |panel, cx| {
+                panel.query = query.into();
+                panel.filters.date = Some(DateRange::Between(day, day));
+                panel.run_search(cx);
+            });
+            cx.run_until_parked();
+            panel.update(cx, |panel, _| assert_eq!(found(panel), ["old"], "{query}"));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_search_in_a_post_finds_only_the_post_and_its_replies(cx: &mut TestAppContext) {
+        let (_, panel) = open_panel(cx);
+        let reply = |id: &str, root: &str| store::MessageRecord {
+            conversation_id: CHANNEL.into(),
+            message_id: id.into(),
+            reply_to_id: Some(root.into()),
+            body_html: "<p>Release</p>".into(),
+            created_at: days_ago(1),
+            ..Default::default()
+        };
+        for query in ["", "release"] {
+            panel.update(cx, |panel, cx| {
+                let store = &panel.app.read(cx).store;
+                store
+                    .upsert_messages(&[reply("mine", "old"), reply("theirs", "new-1")])
+                    .unwrap();
+                panel.post = Some(FindPost {
+                    root_id: "old".into(),
+                    is_thread: false,
+                });
+                panel.query = query.into();
+                panel.filters.date = Some(DateRange::Between(
+                    days_ago(50).with_timezone(&chrono::Local).date_naive(),
+                    chrono::Local::now().date_naive(),
+                ));
+                panel.run_search(cx);
+            });
+            cx.run_until_parked();
+            panel.update(cx, |panel, cx| {
+                assert_eq!(found(panel), ["mine", "old"], "{query}");
+                let from_teams = |id: &str, root: &str| SearchMessage {
+                    conversation_id: CHANNEL.into(),
+                    message_id: id.into(),
+                    root_message_id: Some(root.into()),
+                    sent_at: Some(days_ago(2)),
+                    ..Default::default()
+                };
+                let mut results = QueryResults::default();
+                results.messages.items = vec![
+                    from_teams("not-stored", "old"),
+                    from_teams("other", "new-1"),
+                ];
+                let today = chrono::Local::now().date_naive();
+                panel.apply_server(panel.generation, today, Some(results), cx);
+                assert_eq!(found(panel), ["mine", "not-stored", "old"], "{query}");
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_changed_search_drops_the_one_before(cx: &mut TestAppContext) {
+        let (_, panel) = open_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.query = "release".into();
+            panel.run_search(cx);
+            panel.query = "releases of".into();
+            panel.schedule_search(cx);
+        });
+        cx.run_until_parked();
+        panel.update(cx, |panel, _| assert!(panel.hits.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_of_teams_before_the_stored_hits_joins_them(cx: &mut TestAppContext) {
+        let (_, panel) = open_panel(cx);
+        let day = days_ago(40).with_timezone(&chrono::Local).date_naive();
+        for answered in [true, false] {
+            panel.update(cx, |panel, cx| {
+                panel.query = "release".into();
+                panel.filters.date = Some(DateRange::Between(day, day));
+                panel.run_search(cx);
+                let mut results = QueryResults::default();
+                results.messages.items = vec![SearchMessage {
+                    conversation_id: CHANNEL.into(),
+                    message_id: "server".into(),
+                    sent_at: Some(days_ago(40) + chrono::Duration::milliseconds(1)),
+                    ..Default::default()
+                }];
+                let results = answered.then_some(results);
+                panel.apply_server(panel.generation, day, results, cx);
+                assert_eq!(panel.status, Status::Loading);
+            });
+            cx.run_until_parked();
+            panel.update(cx, |panel, _| {
+                let expected: &[&str] = if answered {
+                    &["server", "old"]
+                } else {
+                    &["old"]
+                };
+                assert_eq!(found(panel), expected);
+                assert_eq!(panel.status, Status::Ready);
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_after_midnight_keeps_the_day_of_the_search(cx: &mut TestAppContext) {
+        let (_, panel) = open_panel(cx);
+        let sent_at = days_ago(1);
+        let day_of_search = sent_at.with_timezone(&chrono::Local).date_naive();
+        let mut results = QueryResults::default();
+        results.messages.items = vec![SearchMessage {
+            conversation_id: CHANNEL.into(),
+            message_id: "late".into(),
+            sent_at: Some(sent_at),
+            ..Default::default()
+        }];
+        panel.update(cx, |panel, cx| {
+            panel.filters.date = Some(DateRange::Today);
+            panel.apply_server(panel.generation, day_of_search, Some(results), cx);
+            assert_eq!(found(panel), ["late"]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn own_dates_come_from_the_date_chip(cx: &mut TestAppContext) {
+        let (window, panel) = open_panel(cx);
+        let mut cx = VisualTestContext::from_window(window, cx);
+        let today = chrono::Local::now().date_naive();
+        cx.update(|window, cx| {
+            window.activate_window();
+            panel.update(cx, |panel, cx| panel.focus(window, cx));
+        });
+        let choices = [
+            (
+                vec!["date-filter/from".into(), day_tag(today), APPLY.into()],
+                true,
+            ),
+            (vec!["date-filter/clear".into()], false),
+        ];
+        for (clicks, applied) in choices {
+            click("date-filter/chip", &mut cx);
+            for tag in clicks {
+                click(&tag, &mut cx);
+            }
+            cx.update(|window, cx| {
+                let panel = panel.read(cx);
+                let range = applied.then_some(DateRange::Between(today, today));
+                assert_eq!(panel.filters.date, range);
+                assert!(panel.input.focus_handle(cx).is_focused(window));
+            });
+        }
+        click("date-filter/chip", &mut cx);
+        cx.simulate_keystrokes("escape");
+        assert!(bounds_of(APPLY, &mut cx).is_none());
+        let still_there = bounds_of(FIND_PANEL_TAG, &mut cx).is_some();
+        assert!(still_there, "escape closes the popover only");
+    }
+
+    const CHANNEL: &str = "19:reviews@thread.tacv2";
+    const APPLY: &str = "date-filter/apply";
+
+    fn day_tag(day: chrono::NaiveDate) -> String {
+        format!("date-filter-day-{day}")
+    }
+
+    fn found(panel: &FindPanel) -> Vec<&str> {
+        let hits = panel.hits.iter();
+        hits.map(|hit| hit.message_id.as_str()).collect()
+    }
+
+    fn click(tag: &str, cx: &mut VisualTestContext) {
+        let bounds = bounds_of(tag, cx).expect(tag);
+        cx.simulate_click(bounds.center(), Default::default());
+    }
+
+    /// Two frames: a popover shows up one after its chip.
+    fn bounds_of(tag: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update(|window, _| window.refresh());
+        }
+        cx.run_until_parked();
+        cx.debug_bounds(tag.to_owned().leak())
+    }
+
+    fn days_ago(days: i64) -> chrono::DateTime<chrono::Utc> {
+        chrono::Utc::now() - chrono::Duration::days(days)
+    }
+
+    /// On a channel with one old post and more new ones than one scan reads.
+    fn open_panel(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<FindPanel>) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::views::attachment_tray::add_channel(&store, CHANNEL);
+        let post = |id: String, days| store::MessageRecord {
+            conversation_id: CHANNEL.into(),
+            message_id: id,
+            body_html: "<p>Release</p>".into(),
+            created_at: days_ago(days),
+            ..Default::default()
+        };
+        let mut posts: Vec<_> = (0..=FILTER_SCAN_LIMIT)
+            .map(|index| post(format!("new-{index}"), 0))
+            .collect();
+        posts.push(post("old".into(), 40));
+        store.upsert_messages(&posts).unwrap();
+        cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, Default::default()));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    FindPanel::new(app, Selection::Channel(CHANNEL.into()), None, window, cx)
+                })
+            })
+            .unwrap()
+        })
     }
 
     #[test]

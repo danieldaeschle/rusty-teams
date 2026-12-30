@@ -9,9 +9,10 @@ use crate::appearance::{FontChoice, ThemeChoice};
 use crate::i18n::tr;
 use crate::theme::{self, Palette, Shade};
 use crate::views::settings_rows::{
-    Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled,
+    Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled, toggle_row,
 };
 use app_base::ui_locale::LocalePreference;
+use teams_core::ChatSettingChange;
 
 const TILE_WIDTH: f32 = 168.;
 const TILE_PADDING: f32 = 8.;
@@ -31,6 +32,7 @@ fn language_label(pref: LocalePreference) -> String {
 
 pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     let current = active_appearance::current(cx);
+    let (bar_app, auto_collapse) = (app.clone(), app.read(cx).app_bar_auto_collapse);
     let locale_pref = active_locale::current_preference(cx);
     let mut preferences = vec![LocalePreference::Auto];
     preferences.extend(
@@ -107,6 +109,25 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             font_choices,
         ),
     );
+    let file_notice = active_appearance::file_state(cx).and_then(|state| {
+        let path = state.path?.display().to_string();
+        let keys = state.invalid_keys.join(", ");
+        let text = if state.parse_error.is_some() {
+            "settings.appearance.settings_file_unreadable"
+        } else if !keys.is_empty() {
+            "settings.appearance.settings_file_invalid"
+        } else if state.read_only {
+            "settings.appearance.settings_file_read_only"
+        } else {
+            return None;
+        };
+        Some(crate::i18n::tr_with(
+            text,
+            &[("path", &path), ("keys", &keys)],
+        ))
+    });
+    let sign_language = app.read(cx).sign_language().enabled;
+    let sign_app = app.clone();
     v_flex()
         .w_full()
         .child(caption(&tr("settings.caption.language")))
@@ -124,6 +145,16 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .child(caption(tr("settings.caption.regional_format")))
         .children(super::regional::rows(app, cx))
         .child(caption(tr("settings.caption.theme")))
+        .when_some(file_notice, |page, notice| {
+            page.child(
+                div()
+                    .px(px(ROW_INSET))
+                    .pb(px(8.))
+                    .text_size(theme::text_label())
+                    .text_color(theme::text_muted())
+                    .child(notice),
+            )
+        })
         .child(control_row(
             tr("settings.appearance.theme"),
             theme_detail,
@@ -141,6 +172,36 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             scheme_detail,
             scheme_tiles,
         ))
+        .child(caption(tr("settings.caption.app_bar")))
+        .child(
+            toggle_row(
+                "settings-app-bar-auto-collapse",
+                tr("settings.appearance.app_bar_auto_collapse"),
+                tr("settings.appearance.app_bar_auto_collapse_detail"),
+                theme::text_muted(),
+                auto_collapse,
+            )
+            .on_click(move |_, _, cx| {
+                bar_app.update(cx, |state, cx| {
+                    state.set_app_bar_auto_collapse(!auto_collapse, cx)
+                })
+            }),
+        )
+        .child(caption(tr("settings.caption.accessibility")))
+        .child(
+            toggle_row(
+                "settings-sign-language",
+                tr("settings.appearance.sign_language"),
+                tr("settings.appearance.sign_language_detail"),
+                theme::text_muted(),
+                sign_language,
+            )
+            .on_click(move |_, _, cx| {
+                sign_app.update(cx, |state, cx| {
+                    state.save_chat_setting(ChatSettingChange::SignLanguageMode(!sign_language), cx)
+                })
+            }),
+        )
 }
 
 fn choice_group(
@@ -184,7 +245,7 @@ fn tile(id: SharedString, label: &'static str, selected: bool, preview: Div) -> 
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .line_height(px(20.))
                         .text_color(theme::text())
                         .child(label),

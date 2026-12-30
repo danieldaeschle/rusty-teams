@@ -45,7 +45,10 @@ pub fn toast_height(model: &ToastModel, preview_lines: usize) -> f32 {
     match model.reply {
         ReplyState::Sent | ReplyState::Failed => CONFIRM_HEIGHT,
         ReplyState::Open => base + REPLY_SPACING + SEND_BUTTON + REPLY_FIELD_FRAME + REPLY_HINT_ROW,
-        ReplyState::Closed => base + ACTION_ROW_SPACING + ACTION_BUTTON,
+        ReplyState::Closed if model.has_message_buttons() => {
+            base + ACTION_ROW_SPACING + ACTION_BUTTON
+        }
+        ReplyState::Closed => base,
     }
 }
 
@@ -184,6 +187,7 @@ mod tests {
             id: 1,
             conversation_id: "a".into(),
             message_id: "m".into(),
+            message_at: None,
             kind: ChatKind::Direct,
             chat_title: "T".into(),
             sender_id: None,
@@ -194,6 +198,10 @@ mod tests {
             timer: ToastTimer::new(std::time::Instant::now(), false),
             reply: ReplyState::Closed,
             reply_text: String::new(),
+            reply_attempt: 0,
+            reply_origin: None,
+            answering: None,
+            reaction: Default::default(),
             hovered: false,
             time: String::new(),
             queued: false,
@@ -201,7 +209,10 @@ mod tests {
             fade: super::super::stack::Fade::shown(std::time::Instant::now()),
             agent: None,
             status_change: false,
+            event: None,
+            reminder: false,
             urgent: false,
+            os_sound: false,
             org: None,
             source: None,
         };
@@ -209,6 +220,9 @@ mod tests {
         assert_eq!(toast_height(&model("Hi"), 2), 130.);
         assert_eq!(toast_height(&model("Hi"), 5), 130.);
         assert_eq!(toast_height(&model("Hi"), 0), 112.);
+        let mut without_buttons = model("Hi");
+        without_buttons.status_change = true;
+        assert_eq!(toast_height(&without_buttons, 2), 98.);
         let mut agent = model("Hi");
         agent.agent = Some(super::super::stack::AgentToast {
             kind: super::super::stack::AgentToastKind::Proposal {

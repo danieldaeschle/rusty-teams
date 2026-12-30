@@ -55,6 +55,15 @@ impl ModelSpec {
     }
 
     pub fn input(&self, frame: &mut I420Buffer) -> Vec<f32> {
+        let mut rgba = Vec::new();
+        self.input_with_scratch(frame, &mut rgba)
+    }
+
+    pub(crate) fn input_with_scratch(
+        &self,
+        frame: &mut I420Buffer,
+        rgba: &mut Vec<u8>,
+    ) -> Vec<f32> {
         let (width, height) = (self.width as u32, self.height as u32);
         let scaled = if (frame.width(), frame.height()) == (width, height) {
             None
@@ -64,7 +73,7 @@ impl ModelSpec {
         let source = scaled.as_ref().unwrap_or(&*frame);
         let (stride_y, stride_u, stride_v) = source.strides();
         let (plane_y, plane_u, plane_v) = source.data();
-        let mut rgba = vec![0u8; self.width * self.height * CHANNELS];
+        rgba.resize(self.width * self.height * CHANNELS, 0);
         i420_to_abgr(
             plane_y,
             stride_y,
@@ -72,12 +81,12 @@ impl ModelSpec {
             stride_u,
             plane_v,
             stride_v,
-            &mut rgba,
+            rgba,
             width * CHANNELS as u32,
             width as i32,
             height as i32,
         );
-        self.input_from_rgba(&rgba)
+        self.input_from_rgba(rgba)
     }
 
     pub(crate) fn input_from_rgba(&self, rgba: &[u8]) -> Vec<f32> {

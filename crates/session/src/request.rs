@@ -214,9 +214,36 @@ pub struct ApiResponse {
     pub retry_after: Option<String>,
 }
 
+const MAILBOX_REFUSAL: &str = "Office365 backend request";
+/// In the claims of a 401 that asks for a sign-in under a Conditional Access policy.
+const POLICY_CLAIM: &str = "capolids";
+
+/// A Conditional Access policy of the organization refuses this token. A newer one can pass when
+/// the policy came after it, else only another sign-in helps.
+pub fn is_policy_refusal(status: u16, body: &Value) -> bool {
+    status == 401 && body.to_string().contains(POLICY_CLAIM)
+}
+
 impl ApiResponse {
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
+    }
+
+    /// Teams took the token, but the Exchange server behind it did not answer. Every mailbox on an
+    /// organization's own Exchange server gets this, so a new token changes nothing.
+    pub fn is_mailbox_refusal(&self) -> bool {
+        self.status == 401
+            && self.body["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(MAILBOX_REFUSAL))
+    }
+
+    pub(crate) fn asks_for_a_new_token(&self) -> bool {
+        self.status == 401 && !self.is_mailbox_refusal()
+    }
+
+    pub(crate) fn asks_for_a_reload(&self) -> bool {
+        self.asks_for_a_new_token() && !is_policy_refusal(self.status, &self.body)
     }
 }
 

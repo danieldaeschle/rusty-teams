@@ -1,8 +1,6 @@
 use std::time::{Duration, Instant};
 
-use calling::camera::{
-    CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraHotplug, DEFAULT_CAMERA_LABEL, list_cameras,
-};
+use calling::camera::{CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraHotplug, list_cameras};
 use calling::devices::{DeviceLists, list_devices, shared_factory};
 use calling::{CameraEffects, DeviceChoice, DeviceEntry, MicSettings, camera_entries};
 use gpui_kit::component::{h_flex, v_flex};
@@ -11,6 +9,7 @@ use gpui_kit::*;
 
 use crate::app_state::AppState;
 use crate::call::CameraPreview;
+use crate::call::device_name::device_name;
 use crate::call::second_ringer::{SecondRinger, ringer_from_entry};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
@@ -77,7 +76,7 @@ fn label_of(entries: &[DeviceEntry], choice: &DeviceChoice, fallback: &str) -> S
     entries
         .iter()
         .find(|entry| &entry.choice == choice)
-        .map_or_else(|| fallback.to_owned(), |entry| entry.label.clone())
+        .map_or_else(|| fallback.to_owned(), device_name)
 }
 
 pub struct DevicesView {
@@ -118,8 +117,9 @@ impl DevicesView {
             loop {
                 cx.background_executor().timer(FPS_TICK).await;
                 let ticked = this.update(cx, |view, cx| {
-                    view.preview.tick(Instant::now());
-                    cx.notify();
+                    if !view.preview_blocked && view.preview.tick(Instant::now()) {
+                        cx.notify();
+                    }
                 });
                 if ticked.is_err() {
                     break;
@@ -283,7 +283,10 @@ impl DevicesView {
         match self.preview.failure() {
             Some(reason) => tr_with(
                 "calls.prejoin.camera_failed",
-                &[("detail", reason.as_str())],
+                &[(
+                    "detail",
+                    app_base::ui_locale::camera_failure(&reason).as_str(),
+                )],
             ),
             None if self.preview.background_failed() => {
                 tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE)
@@ -310,7 +313,7 @@ impl DevicesView {
                 .into_iter()
                 .map(|entry| {
                     let (app, choice) = (self.app.clone(), entry.choice.clone());
-                    Choice::new(entry.label, &entry.choice == current, move |cx| {
+                    Choice::new(device_name(&entry), &entry.choice == current, move |cx| {
                         let choice = choice.clone();
                         app.update(cx, |state, cx| {
                             if output {
@@ -332,7 +335,7 @@ impl DevicesView {
         let microphone_label = label_of(&inputs, &input, &tr("calls.prejoin.default_device"));
         let music_view = view.clone();
         let call_app = self.app.clone();
-        vec![
+        let mut rows = vec![
             control_row(
                 tr("calls.prejoin.speaker"),
                 "",
@@ -358,6 +361,7 @@ impl DevicesView {
             ringer_row.into_any_element(),
             self.auto_gain_row(mic, cx).into_any_element(),
             self.noise_suppression_row(mic, cx).into_any_element(),
+            self.incoming_noise_row(cx).into_any_element(),
             toggle_row(
                 "music-mode-row",
                 tr("calls.chrome.music_mode"),
@@ -385,7 +389,41 @@ impl DevicesView {
                 ),
             )
             .into_any_element(),
-        ]
+        ];
+        if cfg!(windows) {
+            let before_test_call = rows.len() - 1;
+            rows.insert(
+                before_test_call,
+                self.headset_buttons_row(cx).into_any_element(),
+            );
+        }
+        rows
+    }
+
+    fn headset_buttons_row(&self, cx: &App) -> Stateful<Div> {
+        let app = self.app.clone();
+        let on = app.read(cx).headset_buttons;
+        toggle_row(
+            "settings-headset-buttons",
+            tr("settings.devices.headset_buttons"),
+            tr("settings.devices.headset_buttons_detail"),
+            theme::text_muted(),
+            on,
+        )
+        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_headset_buttons(!on, cx)))
+    }
+
+    fn incoming_noise_row(&self, cx: &App) -> Stateful<Div> {
+        let app = self.app.clone();
+        let on = app.read(cx).incoming_noise;
+        toggle_row(
+            "settings-incoming-noise",
+            tr("settings.devices.incoming_noise"),
+            tr("settings.devices.incoming_noise_detail"),
+            theme::text_muted(),
+            on,
+        )
+        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_incoming_noise(!on, cx)))
     }
 
     fn second_ringer_row(&self, outputs: &[DeviceEntry], cx: &App) -> Div {
@@ -474,17 +512,19 @@ impl DevicesView {
 
     fn camera_block(&self, cx: &mut Context<Self>) -> Div {
         let view = cx.entity();
-        let camera_label = label_of(&self.cameras, &self.camera, DEFAULT_CAMERA_LABEL);
+        let camera_label = label_of(
+            &self.cameras,
+            &self.camera,
+            &tr("calls.prejoin.default_camera"),
+        );
         let camera_choices = self
             .cameras
             .iter()
             .map(|entry| {
                 let (view, choice) = (view.clone(), entry.choice.clone());
-                Choice::new(
-                    entry.label.clone(),
-                    entry.choice == self.camera,
-                    move |cx| view.update(cx, |view, cx| view.select_camera(choice.clone(), cx)),
-                )
+                Choice::new(device_name(entry), entry.choice == self.camera, move |cx| {
+                    view.update(cx, |view, cx| view.select_camera(choice.clone(), cx))
+                })
             })
             .collect();
         let state = self.app.read(cx);
@@ -537,7 +577,7 @@ impl DevicesView {
             .child(
                 div()
                     .px(px(crate::views::settings_rows::ROW_INSET))
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .child(self.preview_status()),
             )
@@ -642,7 +682,7 @@ fn ringer_options(outputs: &[DeviceEntry], chosen: Option<SecondRinger>) -> Vec<
 
 fn device_label(text: String) -> Div {
     div()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::text_muted())
         .child(text)
 }

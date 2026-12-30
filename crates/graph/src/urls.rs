@@ -115,18 +115,23 @@ fn user_chat_message_action(
 
 pub const CHAT_FILES_FOLDER: &str = "Microsoft Teams Chat Files";
 
-pub fn chat_files_upload_session(file_name: &str) -> String {
+pub fn chat_files_upload_session(file_name: &str, number: usize) -> String {
     format!(
-        "{GRAPH}/v1.0/me/drive/root:/{}/{}:/createUploadSession",
-        segment(CHAT_FILES_FOLDER),
-        segment(file_name)
+        "{}:/createUploadSession",
+        chat_files_item(file_name, number)
     )
 }
 
-pub fn chat_files_item(file_name: &str) -> String {
+/// The first file of a name lies in the folder of the chat files, further ones in "1", "2" and
+/// so on below it, so each keeps its name.
+pub fn chat_files_item(file_name: &str, number: usize) -> String {
+    let folder = segment(CHAT_FILES_FOLDER);
+    let folder = match number {
+        0 => folder,
+        _ => format!("{folder}/{number}"),
+    };
     format!(
-        "{GRAPH}/v1.0/me/drive/root:/{}/{}",
-        segment(CHAT_FILES_FOLDER),
+        "{GRAPH}/v1.0/me/drive/root:/{folder}/{}",
         segment(file_name)
     )
 }
@@ -146,6 +151,14 @@ pub fn folder_upload_session(drive_id: &str, folder_id: &str, file_name: &str) -
         segment(drive_id),
         segment(folder_id),
         segment(file_name)
+    )
+}
+
+pub fn drive_item_upload_session(drive_id: &str, item_id: &str) -> String {
+    format!(
+        "{GRAPH}/v1.0/drives/{}/items/{}/createUploadSession",
+        segment(drive_id),
+        segment(item_id),
     )
 }
 
@@ -194,6 +207,13 @@ pub fn folder_children(drive_id: &str, folder_id: &str) -> String {
     )
 }
 
+pub fn folder_children_with_colors(drive_id: &str, folder_id: &str) -> String {
+    format!(
+        "{}&$expand=listItem($expand=fields($select=_ColorHex))",
+        folder_children(drive_id, folder_id),
+    )
+}
+
 pub fn folder_create(drive_id: &str, folder_id: &str) -> String {
     format!(
         "{GRAPH}/v1.0/drives/{}/items/{}/children",
@@ -208,6 +228,31 @@ pub fn drive_item(drive_id: &str, item_id: &str) -> String {
         segment(drive_id),
         segment(item_id)
     )
+}
+
+pub fn drive_item_for_color(drive_id: &str, item_id: &str) -> String {
+    format!(
+        "{}?$select=id,name,eTag,folder,webUrl,parentReference,sharepointIds",
+        drive_item(drive_id, item_id)
+    )
+}
+
+pub fn drive_item_copy(drive_id: &str, item_id: &str) -> String {
+    format!("{}/copy", drive_item(drive_id, item_id))
+}
+
+pub fn drive_item_versions(drive_id: &str, item_id: &str) -> String {
+    format!("{}/versions", drive_item(drive_id, item_id))
+}
+
+pub fn drive_item_version(drive_id: &str, item_id: &str, version_id: &str) -> String {
+    let versions = drive_item_versions(drive_id, item_id);
+    format!("{versions}/{}", segment(version_id))
+}
+
+pub fn drive_item_version_restore(drive_id: &str, item_id: &str, version_id: &str) -> String {
+    let version = drive_item_version(drive_id, item_id, version_id);
+    format!("{version}/restoreVersion")
 }
 
 pub fn recent_drive_items(top: usize) -> String {
@@ -237,6 +282,16 @@ pub fn shared_drive_item(share_id: &str) -> String {
     format!("{GRAPH}/v1.0/shares/{}/driveItem", segment(share_id))
 }
 
+/// Graph converts Loop components of up to 2 MB, and redirects to the result.
+pub fn shared_drive_item_as_html(share_id: &str) -> String {
+    format!("{}/content?format=html", shared_drive_item(share_id))
+}
+
+/// What a sharing link lets people do.
+pub fn share_permission(share_id: &str) -> String {
+    format!("{GRAPH}/v1.0/shares/{}/permission", segment(share_id))
+}
+
 pub fn drive_item_invite(drive_id: &str, item_id: &str) -> String {
     format!(
         "{GRAPH}/v1.0/drives/{}/items/{}/invite",
@@ -257,6 +312,13 @@ pub fn joined_teams() -> String {
     format!("{GRAPH}/v1.0/me/joinedTeams?$select=id,displayName")
 }
 
+pub fn team_visibility(team_id: &str) -> String {
+    format!(
+        "{GRAPH}/v1.0/teams/{}?$select=id,visibility",
+        segment(team_id)
+    )
+}
+
 pub fn team_tags(team_id: &str) -> String {
     // List teamworkTags supports $filter and $top, but not $select.
     format!("{GRAPH}/v1.0/teams/{}/tags", segment(team_id))
@@ -267,6 +329,15 @@ pub fn channels(team_id: &str) -> String {
         "{GRAPH}/v1.0/teams/{}/channels?$select=id,displayName,membershipType",
         segment(team_id)
     )
+}
+
+/// The teams the user is in, and those that only host a shared channel the user is in.
+pub fn associated_teams() -> String {
+    format!("{GRAPH}/v1.0/me/teamwork/associatedTeams")
+}
+
+pub fn incoming_channels(team_id: &str) -> String {
+    format!("{GRAPH}/v1.0/teams/{}/incomingChannels", segment(team_id))
 }
 
 pub fn channel_description(team_id: &str, channel_id: &str) -> String {
@@ -403,14 +474,33 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_file_whose_name_is_taken_keeps_it_in_a_folder_of_its_own() {
+        let folder =
+            "https://graph.microsoft.com/v1.0/me/drive/root:/Microsoft%20Teams%20Chat%20Files";
+        assert_eq!(chat_files_item("a b.txt", 0), format!("{folder}/a%20b.txt"));
+        assert_eq!(
+            chat_files_item("a b.txt", 2),
+            format!("{folder}/2/a%20b.txt")
+        );
+        assert_eq!(
+            chat_files_upload_session("a b.txt", 2),
+            format!("{folder}/2/a%20b.txt:/createUploadSession")
+        );
+    }
+
+    #[test]
     fn upload_session_urls_encode_the_file_name() {
         assert_eq!(
-            chat_files_upload_session("Q3 plan (1).docx"),
+            chat_files_upload_session("Q3 plan (1).docx", 0),
             "https://graph.microsoft.com/v1.0/me/drive/root:/Microsoft%20Teams%20Chat%20Files/Q3%20plan%20%281%29.docx:/createUploadSession"
         );
         assert_eq!(
             folder_upload_session("b!d", "01F", "a.pdf"),
             "https://graph.microsoft.com/v1.0/drives/b%21d/items/01F:/a.pdf:/createUploadSession"
+        );
+        assert_eq!(
+            drive_item_upload_session("b!d", "01F"),
+            "https://graph.microsoft.com/v1.0/drives/b%21d/items/01F/createUploadSession"
         );
     }
 

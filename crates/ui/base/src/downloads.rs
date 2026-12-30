@@ -7,6 +7,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ui_locale::{tr, tr_with};
 
+pub mod folder_zip;
+#[cfg(windows)]
+mod private_archive_windows;
+
 const FALLBACK_FILE_NAME: &str = "file";
 const PART_SUFFIX: &str = ".part";
 // Unix counts bytes; Windows counts UTF-16 code units.
@@ -17,6 +21,8 @@ const ASK_KEY: &str = "ask_where_to_save_files";
 const DEMO_CONTENT: &[u8] = b"Rusty Teams demo file\n";
 /// Finished entries kept in memory and in the saved history; active downloads are never pruned.
 pub const MAX_HISTORY_ENTRIES: usize = 50;
+/// Keep a batch within the number of completed items the downloads list retains.
+pub const MAX_BULK_DOWNLOAD_FILES: usize = MAX_HISTORY_ENTRIES;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadState {
@@ -130,6 +136,11 @@ pub fn click_action(state: Option<&DownloadState>) -> ClickAction {
         Some(DownloadState::Saved(path)) => ClickAction::Reveal(path.clone()),
         Some(DownloadState::Saving(_)) => ClickAction::Ignore,
     }
+}
+
+/// A bulk action must not discard a previously successful download's history.
+pub fn bulk_download_should_start(state: Option<&DownloadState>) -> bool {
+    matches!(state, None | Some(DownloadState::Failed(_)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,6 +386,9 @@ pub fn safe_file_name(name: &str) -> String {
         FALLBACK_FILE_NAME.to_owned()
     } else if is_reserved_windows_name(trimmed) {
         format!("_{trimmed}")
+    } else if let Some(rest) = trimmed.strip_prefix('.') {
+        // The sender names the file: a hidden one can be a shell's or program's settings.
+        format!("_{rest}")
     } else {
         trimmed.to_owned()
     }
@@ -496,23 +510,17 @@ fn numbered_raw_os_name(file_name: &OsStr, number: usize) -> OsString {
 }
 
 pub fn pick_downloads_directory(download: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
-    download.or(home).unwrap_or_else(std::env::temp_dir)
-}
-
-// Linux without ~/.config/user-dirs.dirs reports no download dir, though ~/Downloads exists.
-fn home_downloads(home: &Path) -> Option<PathBuf> {
-    Some(home.join("Downloads")).filter(|folder| folder.is_dir())
+    download
+        .or_else(|| home.map(|home| home.join("Downloads")))
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 pub fn downloads_directory() -> PathBuf {
     let directories = directories::UserDirs::new();
     pick_downloads_directory(
-        directories.as_ref().and_then(|directories| {
-            directories
-                .download_dir()
-                .map(Path::to_path_buf)
-                .or_else(|| home_downloads(directories.home_dir()))
-        }),
+        directories
+            .as_ref()
+            .and_then(|directories| directories.download_dir().map(Path::to_path_buf)),
         directories
             .as_ref()
             .map(|directories| directories.home_dir().to_path_buf()),
@@ -717,10 +725,109 @@ fn file_identity(path: &Path) -> Option<FileIdentity> {
     }
 }
 
+/// The original directory chosen for a batch. Keep the directory handle alive so a
+/// removed directory's identity cannot be recycled while failed entries can be retried.
+#[derive(Debug, Clone)]
+pub struct BulkDestination {
+    directory: PathBuf,
+    identity: FileIdentity,
+    #[cfg(any(unix, windows))]
+    _handle: std::sync::Arc<std::fs::File>,
+}
+
+#[cfg(unix)]
+fn open_bulk_directory(path: &Path) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    // Open only an identity/search handle, not a directory listing. A directory
+    // can allow creating files while denying permission to list its contents.
+    #[cfg(target_os = "linux")]
+    let flags = libc::O_PATH | libc::O_DIRECTORY;
+    #[cfg(target_os = "macos")]
+    let flags = libc::O_SEARCH;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let flags = OPEN_NONBLOCK;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags)
+        .open(path)
+        .ok()?;
+    file.metadata().ok()?.is_dir().then_some(file)
+}
+
+#[cfg(windows)]
+fn open_bulk_directory(path: &Path) -> Option<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_FLAG_BACKUP_SEMANTICS opens a directory; allow normal directory operations.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0x0000_0007)
+        .custom_flags(0x0200_0000)
+        .open(path)
+        .ok()?;
+    file.metadata().ok()?.is_dir().then_some(file)
+}
+
+#[cfg(unix)]
+fn directory_handle_identity(file: &std::fs::File) -> Option<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata().ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn directory_handle_identity(file: &std::fs::File) -> Option<FileIdentity> {
+    file_identity_of(file)
+}
+
+impl BulkDestination {
+    pub fn confirm(directory: &Path) -> Option<Self> {
+        #[cfg(any(unix, windows))]
+        {
+            let handle = open_bulk_directory(directory)?;
+            Some(Self {
+                directory: directory.to_path_buf(),
+                identity: directory_handle_identity(&handle)?,
+                _handle: std::sync::Arc::new(handle),
+            })
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = directory;
+            None
+        }
+    }
+
+    pub fn matches(&self, target: &Path) -> bool {
+        if target_directory(target) != self.directory {
+            return false;
+        }
+        #[cfg(any(unix, windows))]
+        {
+            open_bulk_directory(&self.directory)
+                .and_then(|handle| directory_handle_identity(&handle))
+                .as_ref()
+                == Some(&self.identity)
+        }
+        #[cfg(not(any(unix, windows)))]
+        false
+    }
+
+    fn check(&self, target: &Path) -> std::io::Result<()> {
+        if self.matches(target) {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(tr("shared_tab.bulk_retry_session")))
+        }
+    }
+}
+
 pub struct PartFile {
     file: tempfile::NamedTempFile,
     target: PathBuf,
     replacement: Option<Replacement>,
+    bulk_destination: Option<BulkDestination>,
+    #[cfg(windows)]
+    private_archive: bool,
 }
 
 /// The name the save dialog proposes: the first one in `directory` that is not taken.
@@ -730,6 +837,32 @@ pub fn free_name(directory: &Path, file_name: &str) -> String {
         .map(|number| numbered_name(&file_name, number))
         .find(|name| !directory.join(name).exists())
         .expect("the numbering never runs out")
+}
+
+/// Choose distinct safe targets in selection order without creating files.
+/// PartFile still claims a free name at completion to handle filesystem races.
+pub fn bulk_targets<'a>(
+    directory: &Path,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Vec<PathBuf> {
+    let mut reserved = std::collections::HashSet::new();
+    names
+        .into_iter()
+        .map(|name| {
+            let safe = safe_file_name(name);
+            let candidate = (0usize..)
+                .map(|number| numbered_name(&safe, number))
+                .find(|candidate| {
+                    // Be conservative even on case-sensitive filesystems. A dangling
+                    // symlink is taken too; PartFile will additionally protect the final claim.
+                    !reserved.contains(&candidate.to_lowercase())
+                        && std::fs::symlink_metadata(directory.join(candidate)).is_err()
+                })
+                .expect("the numbering never runs out");
+            reserved.insert(candidate.to_lowercase());
+            directory.join(candidate)
+        })
+        .collect()
 }
 
 fn target_directory(path: &Path) -> &Path {
@@ -745,11 +878,24 @@ impl PartFile {
     /// the same file that is still there (the user confirmed replacing it); otherwise it claims a
     /// free name. Dropping it unfinished deletes it.
     pub fn create_at(target: &Path, replacement: Option<Replacement>) -> std::io::Result<Self> {
+        Self::create_inner(target, replacement, None, false)
+    }
+
+    fn create_inner(
+        target: &Path,
+        replacement: Option<Replacement>,
+        bulk_destination: Option<BulkDestination>,
+        private_archive: bool,
+    ) -> std::io::Result<Self> {
         target
             .file_name()
             .ok_or_else(|| std::io::Error::other("the target has no file name"))?;
         let directory = target_directory(target);
-        std::fs::create_dir_all(directory)?;
+        if let Some(destination) = &bulk_destination {
+            destination.check(target)?;
+        } else {
+            std::fs::create_dir_all(directory)?;
+        }
         // tempfile passes both paths straight to Win32. Use the extended form of the
         // directory for staging, so even a long parent path can be published.
         #[cfg(windows)]
@@ -762,14 +908,64 @@ impl PartFile {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            builder.permissions(std::fs::Permissions::from_mode(0o666));
+            builder.permissions(std::fs::Permissions::from_mode(if private_archive {
+                0o600
+            } else {
+                0o666
+            }));
         }
+        #[cfg(not(any(unix, windows)))]
+        let _ = private_archive;
+        #[cfg(windows)]
+        let (file, private_archive) = match private_archive
+            .then(|| private_archive_windows::create(&builder, directory))
+            .transpose()?
+            .flatten()
+        {
+            Some(file) => (file, true),
+            None => (builder.tempfile_in(directory)?, false),
+        };
+        #[cfg(not(windows))]
         let file = builder.tempfile_in(directory)?;
+        if let Some(destination) = &bulk_destination {
+            destination.check(target)?;
+        }
         Ok(PartFile {
             file,
             target: target.to_path_buf(),
             replacement,
+            bulk_destination,
+            #[cfg(windows)]
+            private_archive,
         })
+    }
+
+    /// A batch must still target the directory approved by the user.
+    pub fn create_bulk(target: &Path, destination: BulkDestination) -> std::io::Result<Self> {
+        Self::create_inner(target, None, Some(destination), false)
+    }
+
+    // Archive staging may combine sensitive documents. Create with private
+    // access from the start on Unix and Windows; keep it after publication.
+    fn create_private_archive(
+        target: &Path,
+        destination: BulkDestination,
+    ) -> std::io::Result<Self> {
+        Self::create_inner(target, None, Some(destination), true)
+    }
+
+    #[cfg(windows)]
+    fn check_private_archive(&self) -> std::io::Result<()> {
+        if !self.private_archive {
+            return Ok(());
+        }
+        private_archive_windows::check(self.file.as_file())?;
+        if file_identity_of(self.file.as_file())
+            .is_none_or(|id| file_identity(self.file.path()) != Some(id))
+        {
+            return Err(std::io::Error::other("the archive staging file changed"));
+        }
+        Ok(())
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
@@ -789,13 +985,36 @@ impl PartFile {
     }
 
     pub fn finish_from(self, source_url: Option<&str>) -> std::io::Result<PathBuf> {
-        self.finish_with_mark(|path| mark_internet(path, source_url))
+        self.finish_with_mark(false, |path| mark_internet(path, source_url))
+    }
+
+    /// Bulk saves never replace anything, even when another process writes a
+    /// chosen name while the download is finishing.
+    pub fn finish_bulk_from(self, source_url: Option<&str>) -> std::io::Result<PathBuf> {
+        self.finish_with_mark(true, |path| mark_internet(path, source_url))
     }
 
     fn finish_with_mark(
-        mut self,
+        self,
+        no_clobber: bool,
         mark: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> std::io::Result<PathBuf> {
+        self.finish_with_mark_guarded(no_clobber, mark, None, || Ok(()))
+    }
+
+    fn finish_with_mark_guarded(
+        mut self,
+        no_clobber: bool,
+        mark: impl FnOnce(&Path) -> std::io::Result<()>,
+        max_names: Option<usize>,
+        mut check: impl FnMut() -> std::io::Result<()>,
+    ) -> std::io::Result<PathBuf> {
+        check()?;
+        if let Some(destination) = &self.bulk_destination {
+            destination.check(&self.target)?;
+        }
+        #[cfg(windows)]
+        self.check_private_archive()?;
         self.file.flush()?;
         if let Err(error) = mark(self.file.path()) {
             crate::diagnostics::record(&format!(
@@ -816,7 +1035,8 @@ impl PartFile {
         let target = extended_target.as_path();
         #[cfg(not(windows))]
         let target = self.target.as_path();
-        if let Some(replacement) = &self.replacement
+        if !no_clobber
+            && let Some(replacement) = &self.replacement
             && file_identity(target).as_ref() == Some(&replacement.identity)
         {
             // MoveFileEx cannot replace a file while another handle to it is open, so release the
@@ -828,8 +1048,32 @@ impl PartFile {
         }
         let file_name = target.file_name().unwrap();
         for number in 0usize.. {
+            if max_names.is_some_and(|max| number >= max) {
+                return Err(std::io::Error::other(
+                    "no available archive name within limit",
+                ));
+            }
+            check()?;
             let numbered = numbered_os_name(file_name, number);
             let candidate = target.with_file_name(&numbered);
+            if no_clobber {
+                if let Some(destination) = &self.bulk_destination {
+                    destination.check(&self.target)?;
+                }
+                // Use the tempfile no-replace primitive instead of creating a
+                // placeholder and then doing an unconditional overwrite.
+                #[cfg(windows)]
+                self.check_private_archive()?;
+                check()?;
+                match self.file.persist_noclobber(&candidate) {
+                    Ok(_) => return Ok(self.target.with_file_name(numbered)),
+                    Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        self.file = error.file;
+                        continue;
+                    }
+                    Err(error) => return Err(error.error),
+                }
+            }
             // Close the claim file before persist: Windows cannot replace an open file.
             match std::fs::OpenOptions::new()
                 .write(true)
@@ -913,9 +1157,87 @@ pub fn write_demo_file(
     part.finish()
 }
 
+pub fn write_demo_bulk_file(
+    target: &Path,
+    destination: BulkDestination,
+) -> std::io::Result<PathBuf> {
+    let mut part = PartFile::create_bulk(target, destination)?;
+    part.write(DEMO_CONTENT)?;
+    part.finish_bulk_from(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn bulk_destination_allows_writable_searchable_non_listable_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let approved = root.path().join("upload-only");
+        std::fs::create_dir(&approved).unwrap();
+        std::fs::set_permissions(&approved, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let target = approved.join("report.txt");
+        let outcome = (|| {
+            let destination = BulkDestination::confirm(&approved)
+                .ok_or_else(|| std::io::Error::other("could not identify the directory"))?;
+            let mut part = PartFile::create_bulk(&target, destination)?;
+            part.write(b"synthetic content")?;
+            part.finish_bulk_from(None)
+        })();
+        // Restore listing permission even on an error so the temporary tree can be cleaned.
+        std::fs::set_permissions(&approved, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(outcome.unwrap(), target);
+        assert_eq!(std::fs::read(&target).unwrap(), b"synthetic content");
+    }
+
+    #[test]
+    fn bulk_destination_refuses_a_replaced_or_missing_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let approved = root.path().join("approved");
+        std::fs::create_dir(&approved).unwrap();
+        let target = approved.join("report.txt");
+        let destination = BulkDestination::confirm(&approved).unwrap();
+        assert!(destination.matches(&target));
+        std::fs::rename(&approved, root.path().join("old")).unwrap();
+        assert!(!destination.matches(&target));
+        assert!(PartFile::create_bulk(&target, destination.clone()).is_err());
+        assert!(!approved.exists());
+        std::fs::create_dir(&approved).unwrap();
+        assert!(!destination.matches(&target));
+        assert!(PartFile::create_bulk(&target, destination).is_err());
+        assert!(std::fs::read_dir(&approved).unwrap().next().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bulk_destination_refuses_publication_after_staging_in_a_moved_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let approved = root.path().join("approved");
+        let moved = root.path().join("moved");
+        std::fs::create_dir(&approved).unwrap();
+        let target = approved.join("report.txt");
+        let mut part =
+            PartFile::create_bulk(&target, BulkDestination::confirm(&approved).unwrap()).unwrap();
+        part.write(b"synthetic content").unwrap();
+        std::fs::rename(&approved, &moved).unwrap();
+        std::fs::create_dir(&approved).unwrap();
+        assert!(part.finish_bulk_from(None).is_err());
+        assert!(std::fs::read_dir(&approved).unwrap().next().is_none());
+        assert!(!moved.join("report.txt").exists());
+        // NamedTempFile's path-based cleanup cannot find a partial moved with its parent.
+        // Do not mistake an orphaned partial in the original directory for a completed save.
+        for entry in std::fs::read_dir(&moved).unwrap() {
+            assert!(
+                entry
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext == "part")
+            );
+        }
+    }
 
     #[test]
     fn unsupported_internet_metadata_does_not_discard_a_download() {
@@ -924,7 +1246,7 @@ mod tests {
         let mut part = PartFile::create_at(&target, None).unwrap();
         part.write(b"download").unwrap();
         let path = part
-            .finish_with_mark(|_| {
+            .finish_with_mark(false, |_| {
                 Err(std::io::Error::new(
                     std::io::ErrorKind::Unsupported,
                     "metadata unsupported",
@@ -992,7 +1314,7 @@ mod tests {
         assert_eq!(free_name(directory.path(), "plan.pdf"), "plan (1).pdf");
         std::fs::write(directory.path().join("plan (1).pdf"), b"").unwrap();
         assert_eq!(free_name(directory.path(), "plan.pdf"), "plan (2).pdf");
-        assert_eq!(free_name(directory.path(), "../x.pdf"), ".._x.pdf");
+        assert_eq!(free_name(directory.path(), "../x.pdf"), "_._x.pdf");
     }
 
     #[test]
@@ -1042,23 +1364,16 @@ mod tests {
 
     #[test]
     fn file_names_lose_path_parts_and_reserved_characters() {
-        assert_eq!(safe_file_name("../a/b.pdf"), ".._a_b.pdf");
+        assert_eq!(safe_file_name("../a/b.pdf"), "_._a_b.pdf");
         assert_eq!(safe_file_name("q: 1?.txt"), "q_ 1_.txt");
         assert_eq!(safe_file_name("  "), "file");
         assert_eq!(safe_file_name("..."), "file");
+        assert_eq!(safe_file_name(".zshenv"), "_zshenv");
+        assert_eq!(safe_file_name("\u{200b} .zshenv"), "_zshenv");
     }
 
     #[test]
-    fn home_downloads_needs_an_existing_folder() {
-        let directory = tempfile::tempdir().unwrap();
-        let home = directory.path();
-        assert_eq!(home_downloads(home), None);
-        std::fs::create_dir(home.join("Downloads")).unwrap();
-        assert_eq!(home_downloads(home), Some(home.join("Downloads")));
-    }
-
-    #[test]
-    fn downloads_directory_falls_back_to_home_then_temp() {
+    fn downloads_directory_falls_back_to_a_folder_in_home_then_temp() {
         let download = Some(PathBuf::from("/dl"));
         let home = Some(PathBuf::from("/home/me"));
         assert_eq!(
@@ -1067,7 +1382,7 @@ mod tests {
         );
         assert_eq!(
             pick_downloads_directory(None, home),
-            PathBuf::from("/home/me")
+            PathBuf::from("/home/me/Downloads")
         );
         assert_eq!(pick_downloads_directory(None, None), std::env::temp_dir());
     }
@@ -1313,6 +1628,72 @@ mod tests {
             explorer_select_argument(Path::new("C:\\Users\\me\\Downloads\\a b.pdf")),
             "/select,\"C:\\Users\\me\\Downloads\\a b.pdf\""
         );
+    }
+
+    #[test]
+    fn bulk_selection_skips_saved_and_running_downloads() {
+        assert!(bulk_download_should_start(None));
+        assert!(bulk_download_should_start(Some(&DownloadState::Failed(
+            "offline".into()
+        ))));
+        assert!(!bulk_download_should_start(Some(&DownloadState::Saving(0))));
+        assert!(!bulk_download_should_start(Some(&DownloadState::Saved(
+            PathBuf::from("existing.txt")
+        ))));
+    }
+
+    #[test]
+    fn bulk_publication_preserves_preexisting_and_concurrent_targets() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("report.txt");
+        let mut first = PartFile::create_at(&target, None).unwrap();
+        let mut second = PartFile::create_at(&target, None).unwrap();
+        first.write(b"one").unwrap();
+        second.write(b"two").unwrap();
+        std::fs::write(&target, b"existing").unwrap();
+        let first_path = first.finish_bulk_from(None).unwrap();
+        let second_path = second.finish_bulk_from(None).unwrap();
+        assert_eq!(first_path, directory.path().join("report (1).txt"));
+        assert_eq!(second_path, directory.path().join("report (2).txt"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"existing");
+        assert_eq!(std::fs::read(first_path).unwrap(), b"one");
+        assert_eq!(std::fs::read(second_path).unwrap(), b"two");
+        assert_eq!(part_files(directory.path()), 0);
+    }
+
+    #[test]
+    fn bulk_targets_are_distinct_safe_and_never_choose_existing_names() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("Report.pdf"), b"original").unwrap();
+        let paths = bulk_targets(
+            directory.path(),
+            [
+                "Report.pdf",
+                "Report.pdf",
+                "report (1).pdf",
+                "../bad.txt",
+                "CON",
+            ],
+        );
+        assert_eq!(paths[0], directory.path().join("Report (1).pdf"));
+        assert_eq!(paths[1], directory.path().join("Report (2).pdf"));
+        for path in &paths {
+            assert_eq!(path.parent(), Some(directory.path()));
+        }
+        assert_eq!(
+            paths
+                .iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().to_lowercase())
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            paths.len()
+        );
+        assert_eq!(paths[4], directory.path().join("_CON"));
+        assert_eq!(
+            std::fs::read(directory.path().join("Report.pdf")).unwrap(),
+            b"original"
+        );
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
     #[test]

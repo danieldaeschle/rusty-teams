@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -12,7 +13,6 @@ use crate::i18n::{tr, tr_with};
 use crate::theme;
 
 const COLLAPSED_LINES: usize = 10;
-const CODE_TEXT_SIZE: f32 = 12.5;
 const CODE_LINE_HEIGHT: f32 = 1.45;
 const CODE_RADIUS: f32 = 6.;
 const CODE_PADDING: f32 = 8.;
@@ -51,6 +51,12 @@ pub(super) fn code_block_view(
     } else {
         lines.len().min(COLLAPSED_LINES)
     };
+    context.tell(|told| told.extend(lines.iter().take(shown).map(|(line, _)| line.to_string())));
+    let fold_label = if expanded {
+        tr("card.collapse")
+    } else {
+        tr_with("card.expand_lines", &[("hidden", &hidden.to_string())])
+    };
     let last_number = block.start_line + lines.len().saturating_sub(1);
     let gutter_width = last_number.to_string().len() as f32 * GUTTER_DIGIT_WIDTH;
     let code = block.code.clone();
@@ -71,7 +77,7 @@ pub(super) fn code_block_view(
                 .py(px(HEADER_PADDING_Y))
                 .border_b_1()
                 .border_color(theme::code_header_border())
-                .text_size(px(11.5))
+                .text_size(theme::text_caption())
                 .text_color(theme::text_muted())
                 .child(block.language.clone().unwrap_or_default())
                 .child(
@@ -82,8 +88,12 @@ pub(super) fn code_block_view(
                         .rounded(px(4.))
                         .hover(|button| button.bg(theme::row_hover()))
                         .tooltip(|window, cx| Tooltip::new(tr("card.copy_code")).build(window, cx))
-                        .on_click(move |_, _, cx| {
+                        .button_named(tr("card.copy_code"))
+                        .on_press(move |_, _, cx| {
                             cx.stop_propagation();
+                            if app_ui_kit::copy_guard::refused(cx) {
+                                return;
+                            }
                             cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
                         })
                         .child(icon(IconName::Copy, COPY_ICON_SIZE, theme::text_muted())),
@@ -94,7 +104,7 @@ pub(super) fn code_block_view(
                 .w_full()
                 .p(px(CODE_PADDING))
                 .font_family(context.cx.theme().mono_font_family.clone())
-                .text_size(px(CODE_TEXT_SIZE))
+                .text_size(theme::text_small())
                 .line_height(relative(CODE_LINE_HEIGHT))
                 .children(lines.iter().take(shown).enumerate().map(
                     |(offset, (line, line_highlights))| {
@@ -138,19 +148,16 @@ pub(super) fn code_block_view(
                     .py(px(HEADER_PADDING_Y))
                     .border_t_1()
                     .border_color(theme::code_header_border())
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::accent_text())
                     .cursor_pointer()
                     .hover(|footer| footer.bg(theme::row_hover()))
-                    .on_click(move |_, _, cx| {
+                    .button_named(fold_label.clone())
+                    .on_press(move |_, _, cx| {
                         cx.stop_propagation();
                         toggle(cx)
                     })
-                    .child(if expanded {
-                        tr("card.collapse")
-                    } else {
-                        tr_with("card.expand_lines", &[("hidden", &hidden.to_string())])
-                    }),
+                    .child(fold_label),
             )
         })
         .into_any_element()

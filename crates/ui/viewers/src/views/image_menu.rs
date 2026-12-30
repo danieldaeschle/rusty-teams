@@ -15,6 +15,9 @@ use crate::image_clipboard::ClipboardImage;
 pub type ImageShare = Rc<dyn Fn(&mut App)>;
 
 pub fn copy_image_file(path: PathBuf, cx: &mut App) {
+    if app_ui_kit::copy_guard::refused(cx) {
+        return;
+    }
     cx.spawn(async move |cx| {
         let image = cx
             .background_spawn(async move {
@@ -147,6 +150,9 @@ fn card_png(image: &RenderImage) -> std::io::Result<Vec<u8>> {
 }
 
 fn copy_card_image(image: Arc<RenderImage>, cx: &mut App) {
+    if app_ui_kit::copy_guard::refused(cx) {
+        return;
+    }
     cx.spawn(async move |cx| {
         let result = cx
             .background_spawn(async move {

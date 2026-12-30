@@ -17,6 +17,8 @@ pub(crate) struct FakeFolders {
     pub(crate) settings: ChatSectionSettings,
     pub(crate) folders_fail: bool,
     pub(crate) layout_fail: bool,
+    pub(crate) copy_blocks: Vec<(String, bool)>,
+    pub(crate) change_fail_after_apply: std::sync::atomic::AtomicBool,
     pub(crate) team_order: Mutex<Option<Vec<(String, i64)>>>,
     pub(crate) calls: Mutex<Vec<String>>,
     /// Held by a folder read from its snapshot until the test releases it, so the answer is
@@ -43,7 +45,9 @@ impl FakeFolders {
             kind,
             expanded: true,
             sort_type: None,
+            unread_only: false,
             conversation_ids: ids(items),
+            emoji: None,
         };
         Arc::new(FakeFolders {
             state: Mutex::new(vec![
@@ -56,6 +60,8 @@ impl FakeFolders {
             settings: ChatSectionSettings::default(),
             folders_fail: false,
             layout_fail: false,
+            copy_blocks: Vec::new(),
+            change_fail_after_apply: std::sync::atomic::AtomicBool::new(false),
             team_order: Mutex::new(Some(Vec::new())),
             calls: Mutex::new(Vec::new()),
             slow_read: Mutex::new(None),
@@ -88,7 +94,7 @@ impl FolderSource for FakeFolders {
         Box::pin(async { Ok(self.channels.clone()) })
     }
 
-    fn team_layout(&self) -> BoxFuture<'_, Result<Vec<TeamLayoutRecord>>> {
+    fn team_layout(&self) -> BoxFuture<'_, Result<teams_core::TeamLayoutAnswer>> {
         Box::pin(async {
             if self.layout_fail {
                 return Err(Error::Folders("layout down".to_owned()));
@@ -97,7 +103,7 @@ impl FolderSource for FakeFolders {
             if let Some(release) = release {
                 let _ = release.await;
             }
-            Ok(self.layout.clone())
+            Ok((self.layout.clone(), self.copy_blocks.clone()))
         })
     }
 
@@ -230,20 +236,31 @@ impl FolderSource for FakeFolders {
             self.calls.lock().unwrap().push(format!("{change:?}"));
             let mut state = self.state.lock().unwrap();
             match change {
-                FolderChange::Create { name } => state.push(ChatFolder {
+                FolderChange::Create { name, emoji } => state.push(ChatFolder {
                     id: name.clone(),
                     name,
                     kind: FolderKind::UserCreated,
                     expanded: true,
                     sort_type: None,
+                    unread_only: false,
                     conversation_ids: Vec::new(),
+                    emoji,
                 }),
-                FolderChange::Rename { folder_id, name } => {
-                    state
+                FolderChange::Rename {
+                    folder_id,
+                    name,
+                    emoji,
+                } => {
+                    let folder = state
                         .iter_mut()
                         .find(|folder| folder.id == folder_id)
-                        .unwrap()
-                        .name = name;
+                        .unwrap();
+                    if let Some(name) = name {
+                        folder.name = name;
+                    }
+                    if let Some(emoji) = emoji {
+                        folder.emoji = emoji;
+                    }
                 }
                 FolderChange::Delete { folder_id } => state.retain(|folder| folder.id != folder_id),
                 FolderChange::Move {
@@ -267,6 +284,22 @@ impl FolderSource for FakeFolders {
                         .unwrap()
                         .sort_type = Some(sort.server_value().to_owned());
                 }
+                FolderChange::View {
+                    folder_id,
+                    unread_only,
+                } => {
+                    state
+                        .iter_mut()
+                        .find(|folder| folder.id == folder_id)
+                        .unwrap()
+                        .unread_only = unread_only;
+                }
+            }
+            if self
+                .change_fail_after_apply
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(Error::Folders("write failed after apply".to_owned()));
             }
             Ok(state.clone())
         })
@@ -345,6 +378,39 @@ impl FolderSource for FakeFolders {
         })
     }
 
+    fn create_team<'a>(
+        &'a self,
+        team: chatsvc::NewTeam<'a>,
+    ) -> BoxFuture<'a, Result<chatsvc::CreateTeamOutcome>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(format!(
+                "create team {} '{}' {:?} {}",
+                team.name, team.description, team.privacy, team.check_name
+            ));
+            Ok(chatsvc::CreateTeamOutcome::Created {
+                team_thread_id: "19:new@thread.tacv2".into(),
+                group_id: Some("alpha".into()),
+            })
+        })
+    }
+
+    fn set_channel_layout<'a>(
+        &'a self,
+        channel: chatsvc::ExistingChannel<'a>,
+        threaded: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(format!(
+                "layout {} {} {threaded}",
+                channel.team_thread_id, channel.channel_id
+            ));
+            if self.layout.is_empty() {
+                return Err(Error::Unsupported("unconfirmed"));
+            }
+            Ok(())
+        })
+    }
+
     fn update_channel<'a>(
         &'a self,
         channel: chatsvc::ExistingChannel<'a>,
@@ -357,7 +423,7 @@ impl FolderSource for FakeFolders {
                 channel.team_thread_id,
                 channel.channel_id,
                 channel.substrate_group_id,
-                edit.name,
+                edit.name.unwrap_or_default(),
                 edit.description
             ));
             Ok(())
@@ -375,6 +441,64 @@ impl FolderSource for FakeFolders {
                 channel.team_thread_id, channel.channel_id
             ));
             Ok(())
+        })
+    }
+
+    fn linked_folders<'a>(
+        &'a self,
+        _channel_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<chatsvc::LinkedFolder>>> {
+        Box::pin(async move {
+            Ok(["Class Materials", "Gone"]
+                .map(|title| chatsvc::LinkedFolder {
+                    title: title.to_owned(),
+                    web_url: format!("https://contoso.sharepoint.com/sites/Biology/{title}"),
+                })
+                .to_vec())
+        })
+    }
+
+    fn change_team<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        change: &'a chatsvc::TeamChange,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let call = format!("change {team_thread_id} {group_id} {change:?}");
+            self.calls.lock().unwrap().push(call);
+            Ok(())
+        })
+    }
+
+    fn set_team_picture<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        jpeg: &'a [u8],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let call = format!("picture {team_thread_id} {group_id} {}", jpeg.len());
+            self.calls.lock().unwrap().push(call);
+            Ok(())
+        })
+    }
+
+    fn leave_team<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<chatsvc::LeaveTeamOutcome>> {
+        Box::pin(async move {
+            let mut calls = self.calls.lock().unwrap();
+            let refused = !calls.iter().any(|call| call.starts_with("leave"));
+            calls.push(format!("leave {team_thread_id} {group_id} {my_user_id}"));
+            Ok(if refused {
+                chatsvc::LeaveTeamOutcome::LastOwner
+            } else {
+                chatsvc::LeaveTeamOutcome::Left
+            })
         })
     }
 }
@@ -455,19 +579,29 @@ async fn folder_create_rename_move_and_delete_update_the_cache() {
     engine
         .change_folders(FolderChange::Create {
             name: "todo".into(),
+            emoji: Some("launch".into()),
         })
         .await
         .unwrap();
     assert_eq!(names(&engine), ["fav", "work", "todo"]);
+    assert_eq!(
+        engine.chat_folders().unwrap()[2].emoji.as_deref(),
+        Some("launch")
+    );
     assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
 
     engine
         .change_folders(FolderChange::Rename {
             folder_id: "todo".into(),
-            name: "later".into(),
+            name: Some("later".into()),
+            emoji: Some(Some("star".into())),
         })
         .await
         .unwrap();
+    assert_eq!(
+        engine.chat_folders().unwrap()[2].emoji.as_deref(),
+        Some("star")
+    );
     engine
         .change_folders(FolderChange::Move {
             folder_id: "todo".into(),
@@ -553,6 +687,7 @@ async fn a_section_created_during_a_slow_folder_read_survives_it() {
         engine
             .change_folders(FolderChange::Create {
                 name: "todo".into(),
+                emoji: None,
             })
             .await
             .unwrap();
@@ -571,6 +706,8 @@ fn alpha_layout(secret_hidden: bool) -> Vec<TeamLayoutRecord> {
     let channel = |channel_id: &str, general: bool, hidden: bool| ChannelLayoutRecord {
         substrate_group_id: None,
         threaded: false,
+        external_members: false,
+        access: Default::default(),
         channel_id: channel_id.into(),
         general,
         hidden,
@@ -587,6 +724,7 @@ fn alpha_layout(secret_hidden: bool) -> Vec<TeamLayoutRecord> {
         notifications: Default::default(),
     };
     vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
@@ -649,12 +787,15 @@ async fn a_new_channel_reads_the_team_layout_again_after_an_overlapping_hide() {
     ];
     let mut source = FakeFolders::new();
     Arc::get_mut(&mut source).unwrap().layout = vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
             threaded: false,
+            external_members: false,
+            access: Default::default(),
             channel_id: CHANNEL.into(),
             general: false,
             hidden: true,
@@ -721,12 +862,15 @@ async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
     ];
     let mut source = FakeFolders::new();
     Arc::get_mut(&mut source).unwrap().layout = vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
             threaded: false,
+            external_members: false,
+            access: Default::default(),
             channel_id: CHANNEL.into(),
             general: false,
             hidden: false,
@@ -774,12 +918,15 @@ async fn a_new_channel_layout_waits_for_a_hide_that_overlapped_its_read() {
     ];
     let mut source = FakeFolders::new();
     Arc::get_mut(&mut source).unwrap().layout = vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
             threaded: false,
+            external_members: false,
+            access: Default::default(),
             channel_id: CHANNEL.into(),
             general: false,
             hidden: false,
@@ -937,6 +1084,44 @@ async fn a_section_collapsed_during_a_slow_folder_read_stays_collapsed() {
     assert!(!work.expanded);
 }
 #[tokio::test]
+async fn a_partial_write_recovery_is_not_overwritten_by_an_older_refresh() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_folders().await.unwrap();
+    let names = |engine: &SyncEngine<_>| -> Vec<String> {
+        engine
+            .chat_folders()
+            .unwrap()
+            .into_iter()
+            .map(|folder| folder.name)
+            .collect()
+    };
+
+    source
+        .change_fail_after_apply
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (release, held) = tokio::sync::oneshot::channel();
+    *source.slow_read.lock().unwrap() = Some(held);
+    let stale_refresh = engine.refresh_folders();
+    let change = async {
+        let error = engine
+            .change_folders(FolderChange::Rename {
+                folder_id: "work".into(),
+                name: Some("Renamed".into()),
+                emoji: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Folders(_)), "{error}");
+        release.send(()).unwrap();
+    };
+    let (refreshed, ()) = tokio::join!(stale_refresh, change);
+    refreshed.unwrap();
+    assert_eq!(names(&engine), ["fav", "Renamed"]);
+}
+
+#[tokio::test]
 async fn folders_refresh_move_and_remove_go_through_the_source_and_cache() {
     let fake = Arc::new(Fake::default());
     let source = FakeFolders::new();
@@ -1026,13 +1211,17 @@ async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
     let mut source = FakeFolders::new();
     let source_mut = Arc::get_mut(&mut source).unwrap();
     source_mut.folders_fail = true;
+    source_mut.copy_blocks = vec![("19:held".into(), true), ("19:free".into(), false)];
     source_mut.layout = vec![TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: "alpha".into(),
         hidden: false,
         channels: vec![ChannelLayoutRecord {
             substrate_group_id: None,
             threaded: false,
+            external_members: false,
+            access: Default::default(),
             channel_id: "alpha-general".into(),
             general: true,
             hidden: false,
@@ -1049,6 +1238,8 @@ async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
 
     let error = engine.refresh_folders().await.unwrap_err();
 
+    assert!(teams_core::copy_blocked(engine.store(), "19:held"));
+    assert!(!teams_core::copy_blocked(engine.store(), "19:free"));
     assert!(error.to_string().contains("folders down"));
     assert_eq!(
         engine.store().channel_tabs("alpha-general").unwrap().len(),
@@ -1140,4 +1331,100 @@ async fn folders_without_a_source_are_unsupported() {
         engine.move_to_folder("a", "b", None).await,
         Err(Error::Unsupported(_))
     ));
+}
+
+#[tokio::test]
+async fn channel_layout_refresh_repairs_missing_metadata_without_writing() {
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    let mut layout = alpha_layout(false);
+    layout[0].rights.edit_channel = true;
+    Arc::get_mut(&mut source).unwrap().layout = layout.clone();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    store_alpha_team(&engine);
+    let store = engine.store();
+    let mut channel = store.channel(SECRET).unwrap().unwrap();
+    channel.membership_type = Some("standard".into());
+    store.upsert_channels(&[channel]).unwrap();
+    layout[0].channels[0].general = false;
+    store.replace_team_layout(&layout).unwrap();
+    assert_eq!(store.editable_channel_layout(SECRET).unwrap(), None);
+    engine.refresh_channel_layout(SECRET).await.unwrap();
+    assert_eq!(
+        store.editable_channel_layout(SECRET).unwrap(),
+        Some((GENERAL.to_owned(), false))
+    );
+    assert!(
+        !source
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| call.starts_with("layout "))
+    );
+}
+
+#[tokio::test]
+async fn channel_layout_requires_rights_and_confirmation() {
+    for confirmed in [false, true] {
+        let fake = Arc::new(Fake::default());
+        let mut source = FakeFolders::new();
+        let mut layout = alpha_layout(false);
+        if confirmed {
+            Arc::get_mut(&mut source).unwrap().layout = layout.clone();
+        }
+        let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+        store_alpha_team(&engine);
+        let store = engine.store();
+        store.replace_team_layout(&layout).unwrap();
+        assert!(engine.set_channel_layout(SECRET, true).await.is_err());
+        layout[0].rights.edit_channel = true;
+        store.replace_team_layout(&layout).unwrap();
+        assert!(engine.set_channel_layout(GENERAL, true).await.is_err());
+        let mut channel = store.channel(SECRET).unwrap().unwrap();
+        for kind in [
+            None,
+            Some("private"),
+            Some("shared"),
+            Some("other"),
+            Some("standard"),
+        ] {
+            channel.membership_type = kind.map(str::to_owned);
+            store.upsert_channels(&[channel.clone()]).unwrap();
+            if kind != Some("standard") {
+                assert!(engine.set_channel_layout(SECRET, true).await.is_err());
+            }
+        }
+        assert!(source.calls.lock().unwrap().is_empty());
+        let mut events = engine.subscribe();
+        assert_eq!(
+            engine.set_channel_layout(SECRET, true).await.is_ok(),
+            confirmed
+        );
+        if confirmed {
+            assert_eq!(
+                events.try_recv().unwrap(),
+                CoreEvent::ChannelLayoutChanged {
+                    channel_id: SECRET.to_owned()
+                }
+            );
+        }
+        assert!(events.try_recv().is_err());
+        assert!(
+            !store
+                .save_confirmed_channel_layout("other", SECRET, !confirmed)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .save_confirmed_channel_layout(GENERAL, "missing", true)
+                .unwrap()
+        );
+        assert_eq!(store.channel_threaded(SECRET).unwrap(), confirmed);
+        assert_eq!(store.channel(SECRET).unwrap().unwrap().name, channel.name);
+        assert_eq!(
+            *source.calls.lock().unwrap(),
+            [format!("layout {GENERAL} {SECRET} true")]
+        );
+    }
 }

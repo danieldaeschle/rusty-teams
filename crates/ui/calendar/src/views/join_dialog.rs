@@ -23,7 +23,9 @@ struct JoinForm {
 
 impl JoinForm {
     fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let meeting_id = cx.new(|cx| InputState::new(window, cx).placeholder("123 456 789 012"));
+        let meeting_id = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr("calls.join_dialog.meeting_id_placeholder"))
+        });
         let passcode = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr("calls.join_dialog.passcode_placeholder"))
         });
@@ -124,6 +126,8 @@ pub fn open_join_with_id(state: Entity<AppState>, window: &mut Window, cx: &mut 
             .title(tr("calls.join_dialog.title"))
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
+            // The field's Enter submits, and what is missing keeps the dialog open.
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
     window.defer(cx, move |window, cx| {

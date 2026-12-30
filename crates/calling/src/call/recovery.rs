@@ -85,6 +85,8 @@ pub(super) struct Recovery {
     // one more opportunity to supply a full list, independently of leg repair.
     roster_due: Option<Instant>,
     want_snapshot: bool,
+    /// Until the last refresh of a reconnect answered: a missed mute may still come.
+    pub(super) reconnecting: bool,
     report_delta: bool,
     request: Option<BoxFuture<'static, Refresh>>,
     retries: usize,
@@ -103,6 +105,7 @@ impl Recovery {
     pub(super) fn reconnect(&mut self, meeting: bool) {
         self.schedule();
         self.want_snapshot = meeting;
+        self.reconnecting = true;
         self.report_delta = meeting;
     }
 
@@ -230,6 +233,7 @@ impl Recovery {
         }
         if result.failed {
             if result.roster_only {
+                self.reconnecting = false;
                 record("roster retry failed");
                 return None;
             }
@@ -258,6 +262,7 @@ impl Recovery {
         } else {
             record("no roster snapshot");
         }
+        self.reconnecting &= self.due.is_some() || self.roster_due.is_some();
         result.snapshot
     }
 }
@@ -468,12 +473,15 @@ mod tests {
         recovery.due = None;
         recovery.finish(empty(), |_| {});
         assert!(recovery.roster_due.is_none());
+        assert!(!recovery.reconnecting);
         recovery.reconnect(true);
         recovery.due = None;
         recovery.finish(empty(), |_| {});
+        assert!(recovery.reconnecting, "the roster is asked for again");
         assert!(recovery.roster_due.take().is_some());
         recovery.finish(empty(), |_| {});
         assert!(recovery.roster_due.is_none());
+        assert!(!recovery.reconnecting);
         recovery.reconnect(true);
         recovery.due = None;
         recovery.finish(empty(), |_| {});

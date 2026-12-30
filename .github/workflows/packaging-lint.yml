@@ -49,5 +49,8 @@ jobs:
       - name: Installer desktop launcher
         run: bash packaging/linux/install-launcher-test.sh
 
+      - name: Installer signature check
+        run: bash packaging/linux/install-signature-test.sh
+
       - name: Verified AppImage inputs
         run: bash packaging/linux/verified-download-test.sh

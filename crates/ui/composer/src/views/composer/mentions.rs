@@ -14,6 +14,8 @@ use super::slash::{HEADER_HEIGHT, label};
 
 use super::super::add_people_dialog::{open_add_people, open_add_person};
 use super::super::avatar::{bot_avatar, person_avatar, square_avatar};
+use super::super::new_chat::Pick;
+use super::super::share_contact_dialog::open_share_contact;
 use super::super::widgets::symbol;
 use crate::card_state::BotIdentity;
 use crate::data::Directory;
@@ -29,6 +31,8 @@ use teams_core::{MentionCandidate, OBJECT_MARK};
 const GROUP_KIND: &str = "group";
 /// The "Add someone" row stays in view below them.
 const VISIBLE_CANDIDATES: usize = 6;
+/// Japanese and Chinese input methods type the full-width sign.
+const AT_SIGNS: [char; 2] = ['@', '＠'];
 
 pub fn active_mention(
     text: &str,
@@ -39,7 +43,7 @@ pub fn active_mention(
         return None;
     }
     let before = &text[..cursor];
-    let at = before.rfind('@')?;
+    let at = before.rfind(AT_SIGNS)?;
     if before[..at]
         .chars()
         .next_back()
@@ -47,7 +51,7 @@ pub fn active_mention(
     {
         return None;
     }
-    let query = &before[at + 1..];
+    let query = before[at..].trim_start_matches(AT_SIGNS);
     let rejected = query.contains('\n')
         || query.starts_with(char::is_whitespace)
         || query.ends_with(char::is_whitespace)
@@ -62,11 +66,12 @@ pub fn active_mention(
 fn candidate_subtitle(candidate: &MentionCandidate) -> String {
     match candidate {
         MentionCandidate::Person(person) => {
-            let detail = person
-                .job_title
-                .clone()
-                .filter(|title| !title.trim().is_empty())
-                .or_else(|| person.mail.clone())
+            // Teams shows the address; it tells people with the same name apart.
+            let detail = [&person.mail, &person.job_title]
+                .into_iter()
+                .flatten()
+                .find(|text| !text.trim().is_empty())
+                .cloned()
                 .unwrap_or_default();
             if !candidate.is_not_in_chat() {
                 return detail;
@@ -102,6 +107,8 @@ fn candidate_avatar(candidate: &MentionCandidate, directory: &Directory) -> AnyE
             .filter(|url| !chatsvc::is_ams_object_url(url))
         {
             Some(url) => bot_avatar(
+                directory,
+                Some(&chatsvc::bot_mri(bot_id)),
                 &BotIdentity {
                     name: name.to_owned(),
                     icon_url: Some(url),
@@ -127,18 +134,53 @@ fn symbol_avatar(symbol_name: &str, size: f32, radius: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// A background refresh of the same query keeps the row the user highlighted.
-fn kept_highlight(
-    previous: Option<&MentionCandidate>,
-    candidates: &[MentionCandidate],
-) -> Option<usize> {
-    match previous {
-        None => Some(0),
-        Some(previous) => candidates.iter().position(|candidate| {
-            std::mem::discriminant(candidate) == std::mem::discriminant(previous)
-                && candidate_key(candidate) == candidate_key(previous)
-        }),
+fn is_everyone(candidate: &MentionCandidate) -> bool {
+    matches!(candidate, MentionCandidate::Everyone { .. })
+}
+
+fn is_bare_at(query: &str) -> bool {
+    query.trim().trim_start_matches('@').trim().is_empty()
+}
+
+/// An edit offers no Everyone. Nor does a query with a space that found nobody: that is a
+/// sentence. The picker then closes, except in a group with its "Add someone" row.
+fn drop_unwanted_everyone(candidates: &mut Vec<MentionCandidate>, query: &str, editing: bool) {
+    let sentence = query.contains(char::is_whitespace) && candidates.iter().all(is_everyone);
+    if editing || sentence {
+        candidates.retain(|candidate| !is_everyone(candidate));
     }
+}
+
+fn name_starts_with(candidate: &MentionCandidate, query: &str) -> bool {
+    let name = candidate.display_name().to_lowercase();
+    !is_bare_at(query) && name.starts_with(&query.to_lowercase())
+}
+
+/// The row Enter picks. Everyone is the last row, so it comes first only when nobody else is
+/// listed, and then its name must be the one being typed. `None` lets Enter send the text.
+fn preselected_row(candidates: &[MentionCandidate], query: &str) -> Option<usize> {
+    let first = candidates.first()?;
+    (!is_everyone(first) || name_starts_with(first, query)).then_some(0)
+}
+
+/// A background refresh of the same query keeps the row the user highlighted, but not Everyone
+/// once somebody new is listed: the user could not see them when picking it.
+fn kept_highlight(
+    highlighted: Option<usize>,
+    before: &[MentionCandidate],
+    after: &[MentionCandidate],
+    query: &str,
+) -> Option<usize> {
+    let Some(previous) = highlighted.and_then(|row| before.get(row)) else {
+        return preselected_row(after, query);
+    };
+    if is_everyone(previous) && after.iter().any(|row| !before.contains(row)) {
+        return None;
+    }
+    after.iter().position(|candidate| {
+        std::mem::discriminant(candidate) == std::mem::discriminant(previous)
+            && candidate_key(candidate) == candidate_key(previous)
+    })
 }
 
 fn candidate_key(candidate: &MentionCandidate) -> &str {
@@ -150,6 +192,21 @@ fn candidate_key(candidate: &MentionCandidate) -> &str {
         MentionCandidate::Tag { tag_id, .. } => tag_id,
         MentionCandidate::Bot { bot_id, .. } => bot_id,
     }
+}
+
+/// What this app puts beside the plain text on the clipboard.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Copied {
+    pub(super) lines: Vec<teams_core::DraftLine>,
+    pub(super) mentions: Vec<CopiedMention>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct CopiedMention {
+    label: String,
+    /// How often the same text stands before it in what was copied.
+    earlier: usize,
+    mention: teams_core::MentionInput,
 }
 
 impl Composer {
@@ -353,34 +410,35 @@ impl Composer {
         if unchanged {
             return;
         }
-        let (mut candidates, add_someone) = self
+        let (mut candidates, add_someone, share_contact) = self
             .popup
             .take()
-            .map(|popup| (popup.candidates, popup.add_someone))
+            .map(|popup| (popup.candidates, popup.add_someone, popup.share_contact))
             .unwrap_or_default();
         // Enter before the lookup answers must not pick someone the new text rules out,
         // nor keep channel, team, or tag rows once the query is back to bare `@`.
-        let bare_at = query.trim().trim_start_matches('@').trim().is_empty();
+        let bare_at = is_bare_at(&query);
         candidates.retain(|candidate| {
-            candidate.matches(&query)
-                && !(bare_at
-                    && matches!(
-                        candidate,
-                        MentionCandidate::Channel { .. }
-                            | MentionCandidate::Team { .. }
-                            | MentionCandidate::Tag { .. }
-                    ))
+            is_everyone(candidate)
+                || candidate.matches(&query)
+                    && !(bare_at
+                        && matches!(
+                            candidate,
+                            MentionCandidate::Channel { .. }
+                                | MentionCandidate::Team { .. }
+                                | MentionCandidate::Tag { .. }
+                        ))
         });
+        drop_unwanted_everyone(&mut candidates, &query, self.editing.is_some());
         self.popup = Some(MentionPopup {
             range,
             query: query.clone(),
-            // Nor everyone, when the text only happens to fit that word.
-            highlighted: candidates
-                .first()
-                .is_some_and(|candidate| !matches!(candidate, MentionCandidate::Everyone { .. }))
-                .then_some(0),
+            // Nor Everyone: the lookup may still find the person meant.
+            highlighted: preselected_row(&candidates, &query)
+                .filter(|row| !is_everyone(&candidates[*row])),
             candidates,
             add_someone,
+            share_contact,
             moved: false,
             displaced: false,
             scroll: ScrollHandle::new(),
@@ -413,6 +471,19 @@ impl Composer {
             return;
         }
         let Some(engine) = engine else {
+            // A personal account has no engine; its chats name their members.
+            let state = self.app.read(cx);
+            if state.personal_session.is_none() {
+                return;
+            }
+            let store = state.store.clone();
+            let candidates = teams_core::stored_mention_candidates(
+                &store,
+                &conversation_id,
+                &query,
+                MENTION_LIMIT,
+            );
+            self.apply_candidates(&query, candidates.unwrap_or_default(), keep_selection, cx);
             return;
         };
         // The picker shows the known agents now; a changed list asks again for the query open then,
@@ -472,11 +543,13 @@ impl Composer {
     pub(super) fn apply_candidates(
         &mut self,
         query: &str,
-        candidates: Vec<MentionCandidate>,
+        mut candidates: Vec<MentionCandidate>,
         keep_selection: bool,
         cx: &mut Context<Self>,
     ) {
+        drop_unwanted_everyone(&mut candidates, query, self.editing.is_some());
         let add_someone = self.can_add_someone(cx);
+        let share_contact = self.can_share_contact(cx);
         let Some(popup) = self.popup.as_mut().filter(|popup| popup.query == query) else {
             return;
         };
@@ -492,23 +565,29 @@ impl Composer {
             })
             .collect();
         // A late answer must not move the highlight off the row the user picked by key.
-        let on_add_row = popup.highlighted == Some(popup.candidates.len());
+        let on_action = popup.highlighted.and_then(|row| popup.action_at(row));
         let keep_selection = keep_selection || popup.moved;
         let had_selection = popup.highlighted.is_some() || popup.displaced;
-        popup.highlighted = if on_add_row && add_someone {
-            Some(candidates.len())
-        } else if candidates.is_empty() || (keep_selection && popup.displaced) {
+        popup.add_someone = add_someone;
+        popup.share_contact = share_contact;
+        let action_row = on_action.and_then(|action| {
+            popup
+                .actions()
+                .iter()
+                .position(|offered| *offered == action)
+        });
+        popup.highlighted = if let Some(index) = action_row {
+            Some(candidates.len() + index)
+        } else if keep_selection && popup.displaced {
             None
         } else if keep_selection {
-            let previous = popup.highlighted.and_then(|row| popup.candidates.get(row));
-            kept_highlight(previous, &candidates)
+            kept_highlight(popup.highlighted, &popup.candidates, &candidates, query)
         } else {
-            Some(0)
+            preselected_row(&candidates, query)
         };
         // A late result must not turn Enter into a different mention or a send.
         popup.displaced = keep_selection && had_selection && popup.highlighted.is_none();
         popup.candidates = candidates;
-        popup.add_someone = add_someone;
         popup.scroll_to_highlighted();
         if !bot_avatars.is_empty() {
             self.app
@@ -516,6 +595,82 @@ impl Composer {
         }
         cx.notify();
     }
+    /// Everywhere in a work account, as in Teams, but not in the notes chat, which has nobody else.
+    fn can_share_contact(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        self.editing.is_none()
+            && (state.mode.demo || state.engine.is_some())
+            && self.conversation_id.as_deref() != Some(teams_core::NOTES_CHAT_ID)
+    }
+
+    /// Opens the people field for "Share someone's contact info" and puts the picks where the
+    /// typed name was.
+    fn share_contact(
+        &mut self,
+        range: Range<usize>,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.input
+            .update(cx, |state, cx| state.unmark_text(window, cx));
+        let typed = self
+            .input
+            .read(cx)
+            .value()
+            .get(range.clone())
+            .map(str::to_owned);
+        let composer = cx.weak_entity();
+        let on_share = move |picks: Vec<Pick>, window: &mut Window, cx: &mut App| {
+            composer
+                .update(cx, |composer, cx| {
+                    let now = composer.input.read(cx).value();
+                    let unchanged = typed.is_some() && now.get(range.clone()) == typed.as_deref();
+                    let caret = composer.input.read(cx).cursor();
+                    let range = if unchanged {
+                        range.clone()
+                    } else {
+                        caret..caret
+                    };
+                    composer.insert_contacts(range, &picks, window, cx);
+                })
+                .ok();
+        };
+        open_share_contact(&self.app, query, on_share, window, cx);
+    }
+
+    pub(super) fn insert_contacts(
+        &mut self,
+        mut range: Range<usize>,
+        picks: &[Pick],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for pick in picks {
+            self.mention_counter += 1;
+            let token_id = format!("contact-{}-{}", self.mention_counter, pick.user_id);
+            self.mention_inputs.insert(
+                token_id.clone(),
+                teams_core::MentionInput::contact(&pick.user_id, &pick.name),
+            );
+            // The text needs the `@` to be found again; the name alone shows that nobody is
+            // mentioned.
+            let token =
+                InlineToken::new(token_id, format!("@{}", pick.name)).with_label(pick.name.clone());
+            range = self.input.update(cx, |state, cx| {
+                if state
+                    .replace_range_with_token(range.clone(), token, window, cx)
+                    .is_ok()
+                {
+                    state.insert(" ", window, cx);
+                }
+                state.cursor()..state.cursor()
+            });
+        }
+        self.focus(window, cx);
+        cx.notify();
+    }
+
     /// Group chats only, for their members, like "Add people" in the member list.
     fn can_add_someone(&self, cx: &App) -> bool {
         let state = self.app.read(cx);
@@ -531,6 +686,68 @@ impl Composer {
                     .any(|member| member.user_id.as_deref() == Some(me.user_id.as_str()))
         })
     }
+    /// The mentions that lie completely in the selection.
+    pub(super) fn copied_mentions(&self, selection: Range<usize>, cx: &App) -> Vec<CopiedMention> {
+        let state = self.input.read(cx);
+        let text = self.draft.text();
+        (state.tokens().iter())
+            .filter_map(|span| {
+                let range = span.range();
+                let mention = self.mention_inputs.get(span.token().id().as_ref())?;
+                if range.start < selection.start || range.end > selection.end {
+                    return None;
+                }
+                let label = span.token().text().to_string();
+                let before = text.get(selection.start..range.start)?;
+                Some(CopiedMention {
+                    earlier: before.matches(label.as_str()).count(),
+                    label,
+                    mention: mention.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Makes the names in the pasted text mentions again.
+    pub(super) fn place_copied_mentions(
+        &mut self,
+        pasted: Range<usize>,
+        mentions: Vec<CopiedMention>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for copied in mentions {
+            let text = self.draft.text().get(pasted.clone()).unwrap_or_default();
+            let Some((at, _)) = text.match_indices(&copied.label).nth(copied.earlier) else {
+                continue;
+            };
+            let start = pasted.start + at;
+            let range = start..start + copied.label.len();
+            self.mention_counter += 1;
+            let token_id = format!("mention-{}", self.mention_counter);
+            let mut token = InlineToken::new(token_id.clone(), copied.label);
+            match copied.mention.target {
+                teams_core::MentionTarget::User { .. } => token = token.display_as_text(),
+                teams_core::MentionTarget::Contact { .. } => {
+                    token = token.with_label(copied.mention.text.clone())
+                }
+                _ => {}
+            }
+            let placed = self.input.update(cx, |state, cx| {
+                state
+                    .replace_range_with_token(range, token, window, cx)
+                    .is_ok()
+            });
+            if placed {
+                self.mention_inputs.insert(token_id, copied.mention);
+            }
+        }
+        self.input.update(cx, |state, cx| {
+            state.set_selected_range(pasted.end..pasted.end, cx)
+        });
+        self.refresh_style(cx);
+    }
+
     pub(super) fn accept_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(popup) = self.popup.take() else {
             return;
@@ -540,13 +757,17 @@ impl Composer {
             return;
         };
         let Some(candidate) = popup.candidates.get(row) else {
-            if popup.add_someone
-                && let Some(chat_id) = self.conversation_id.clone()
-            {
-                // An open IME composition would replace its text again after the dialog.
-                self.input
-                    .update(cx, |state, cx| state.unmark_text(window, cx));
-                open_add_people(&self.app, &chat_id, false, window, cx);
+            match (popup.action_at(row), self.conversation_id.clone()) {
+                (Some(MentionAction::AddSomeone), Some(chat_id)) => {
+                    // An open IME composition would replace its text again after the dialog.
+                    self.input
+                        .update(cx, |state, cx| state.unmark_text(window, cx));
+                    open_add_people(&self.app, &chat_id, false, window, cx);
+                }
+                (Some(MentionAction::ShareContact), _) => {
+                    self.share_contact(popup.range, &popup.query, window, cx);
+                }
+                _ => {}
             }
             cx.notify();
             return;
@@ -616,13 +837,14 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let popup = self.popup.as_ref().filter(|popup| popup.row_count() > 0)?;
-        let at_sign = popup.range.start..popup.range.start + 1;
+        let at_sign = popup.range.start..popup.range.end - popup.query.len();
         let anchor = self.input.read(cx).range_to_bounds(&at_sign);
         if anchor.is_none() {
             window.request_animation_frame();
         }
         let visible_rows = popup.candidates.len().min(VISIBLE_CANDIDATES) as f32;
-        let add_row_count = f32::from(u8::from(popup.add_someone));
+        let actions = popup.actions();
+        let add_row_count = actions.len() as f32;
         let popup_height =
             HEADER_HEIGHT + (visible_rows + add_row_count) * POPUP_ROW_HEIGHT + 2. * POPUP_PADDING;
         let directory = &self.app.read(cx).directory;
@@ -633,15 +855,15 @@ impl Composer {
                 candidate_subtitle(candidate),
             )
         });
-        let add_someone = popup.add_someone.then(|| {
-            (
-                symbol_avatar("person_add", 28., 14.),
-                tr("composer.mention.add_someone"),
-                String::new(),
-            )
+        let action_rows = actions.iter().map(|action| {
+            let (icon, text) = match action {
+                MentionAction::AddSomeone => ("person_add", "composer.mention.add_someone"),
+                MentionAction::ShareContact => ("person", "composer.mention.share_contact"),
+            };
+            (symbol_avatar(icon, 28., 14.), tr(text), String::new())
         });
         let mut rows: Vec<_> = people
-            .chain(add_someone)
+            .chain(action_rows)
             .enumerate()
             .map(|(index, (avatar, name, subtitle))| {
                 h_flex()
@@ -666,7 +888,7 @@ impl Composer {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(13.5))
+                                    .text_size(theme::text_label())
                                     .text_color(theme::text())
                                     .child(name),
                             )
@@ -674,7 +896,7 @@ impl Composer {
                                 column.child(
                                     div()
                                         .truncate()
-                                        .text_size(px(12.))
+                                        .text_size(theme::text_small())
                                         .text_color(theme::text_muted())
                                         .child(subtitle),
                                 )
@@ -688,7 +910,7 @@ impl Composer {
                     }))
             })
             .collect();
-        let add_row = popup.add_someone.then(|| rows.pop()).flatten();
+        let action_rows = rows.split_off(popup.candidates.len());
         let panel = v_flex()
             .id("mention-popup")
             .debug_selector(|| MENTION_POPUP_TAG.into())
@@ -719,7 +941,7 @@ impl Composer {
                         .vertical_scrollbar(&popup.scroll),
                 )
             })
-            .children(add_row);
+            .children(action_rows);
         let Some(anchor) = anchor else {
             return Some(
                 div()
@@ -759,7 +981,8 @@ impl Composer {
 
 #[cfg(test)]
 mod tests {
-    use super::{MentionCandidate, kept_highlight};
+    use super::{MentionCandidate, drop_unwanted_everyone, kept_highlight, preselected_row};
+    use teams_core::{PersonCandidate, PersonSource};
 
     fn bot(id: &str) -> MentionCandidate {
         MentionCandidate::Bot {
@@ -779,16 +1002,97 @@ mod tests {
 
     #[test]
     fn a_refreshed_list_keeps_the_highlighted_row_where_it_moved() {
-        let before = [bot("wiki"), everyone()];
-        let after = [bot("helper"), bot("wiki"), everyone()];
-        assert_eq!(kept_highlight(before.get(1), &after), Some(2));
+        let before = [bot("notes"), bot("wiki"), everyone()];
+        let after = [bot("helper"), bot("notes"), bot("wiki"), everyone()];
+        assert_eq!(kept_highlight(Some(1), &before, &after, ""), Some(2));
+    }
+
+    #[test]
+    fn a_highlighted_everyone_stays_only_while_nobody_new_is_listed() {
+        let ryan = || person("Ryan", PersonSource::NotInChat);
+        let ada = || person("Ada", PersonSource::Member);
+        for (before, after, kept) in [
+            (vec![everyone()], vec![everyone()], Some(0)),
+            (vec![everyone()], vec![ryan(), everyone()], None),
+            (vec![ada(), everyone()], vec![everyone()], Some(0)),
+            (vec![ada(), everyone()], vec![ada(), everyone()], Some(1)),
+            (
+                vec![ada(), everyone()],
+                vec![ada(), ryan(), everyone()],
+                None,
+            ),
+            (vec![ada(), everyone()], vec![ryan(), everyone()], None),
+        ] {
+            let row = Some(before.len() - 1);
+            assert_eq!(
+                kept_highlight(row, &before, &after, "ry"),
+                kept,
+                "{after:?}"
+            );
+        }
+    }
+
+    fn person(name: &str, source: PersonSource) -> MentionCandidate {
+        MentionCandidate::Person(PersonCandidate {
+            user_id: name.into(),
+            display_name: name.into(),
+            mail: None,
+            job_title: None,
+            source,
+        })
+    }
+
+    #[test]
+    fn enter_picks_everyone_only_when_its_name_is_typed_and_nobody_else_is_listed() {
+        let member = || person("Eva", PersonSource::Member);
+        let outsider = || person("Evan", PersonSource::NotInChat);
+        for (rows, query, picked) in [
+            (vec![], "ev", None),
+            (vec![everyone()], "", None),
+            (vec![everyone()], "nobody", None),
+            (vec![everyone()], "ev", Some(0)),
+            (vec![everyone()], "EVERYONE", Some(0)),
+            (vec![everyone()], "ry", None),
+            (vec![everyone()], "one", None),
+            (
+                vec![person("Ryan", PersonSource::NotInChat), everyone()],
+                "ry",
+                Some(0),
+            ),
+            (vec![member(), everyone()], "", Some(0)),
+            (vec![member(), everyone()], "ev", Some(0)),
+            (vec![bot("evolve"), everyone()], "ev", Some(0)),
+            (vec![outsider(), everyone()], "evan", Some(0)),
+            (vec![outsider(), everyone()], "ev", Some(0)),
+            (vec![member(), outsider(), everyone()], "ev", Some(0)),
+        ] {
+            assert_eq!(preselected_row(&rows, query), picked, "{query:?} {rows:?}");
+        }
+    }
+
+    #[test]
+    fn everyone_leaves_an_edit_and_a_sentence_that_finds_nobody() {
+        let eva = || person("Eva Example", PersonSource::Member);
+        for (rows, query, editing, left) in [
+            (vec![everyone()], "", false, 1),
+            (vec![everyone()], "nobody", false, 1),
+            (vec![everyone()], "5 pm", false, 0),
+            (vec![eva(), everyone()], "eva ex", false, 2),
+            (vec![eva(), everyone()], "eva ex", true, 1),
+            (vec![everyone()], "ev", true, 0),
+        ] {
+            let mut rows = rows;
+            drop_unwanted_everyone(&mut rows, query, editing);
+            assert_eq!(rows.len(), left, "{query:?} editing: {editing}");
+        }
     }
 
     #[test]
     fn a_displaced_mention_does_not_select_a_different_recipient() {
         let before = [bot("wiki"), bot("helper")];
         let after = [bot("wiki")];
-        assert_eq!(kept_highlight(before.get(1), &after), None);
-        assert_eq!(kept_highlight(None, &after), Some(0));
+        assert_eq!(kept_highlight(Some(1), &before, &after, ""), None);
+        assert_eq!(kept_highlight(None, &before, &after, ""), Some(0));
+        assert_eq!(kept_highlight(None, &before, &[everyone()], "nobody"), None);
     }
 }

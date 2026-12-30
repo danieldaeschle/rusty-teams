@@ -32,103 +32,142 @@ Clippy_Traffic	Clippy	Clippy_Traffic.gif	Traffic
 Clippy_What	Clippy	Clippy_What.gif	What
 Clippy_WriteLetter	Clippy	Clippy_WriteLetter.gif	Write Letter
 Clippy_Yeah	Clippy	Clippy_Yeah.gif	Yeah
-OfficeDrama_SoCool	OfficeDrama	OfficeDrama_SoCool_New.png	So Cool
-OfficeDrama_Hahaha	OfficeDrama	OfficeDrama_Hahaha.png	Hahaha
-OfficeDrama_Hey	OfficeDrama	OfficeDrama_Hey.png	Hey
-OfficeDrama_Interesting	OfficeDrama	OfficeDrama_Interesting.png	Interesting
-OfficeDrama_Grrr	OfficeDrama	OfficeDrama_Grrr.png	Grrr
-OfficeDrama_TellMeMore	OfficeDrama	OfficeDrama_TellMeMore.png	Tell Me More
-OfficeDrama_Oops	OfficeDrama	OfficeDrama_Oops.png	Oops
-OfficeDrama_Yes	OfficeDrama	OfficeDrama_Yes.png	Yes
-OfficeDrama_OhYeah	OfficeDrama	OfficeDrama_OhYeah.png	Oh Yeah
-OfficeDrama_GotThis	OfficeDrama	OfficeDrama_GotThis.png	Got This
-OfficeDrama_Coffee	OfficeDrama	OfficeDrama_Coffee.png	Coffee
-OfficeDrama_NotAgain	OfficeDrama	OfficeDrama_NotAgain.png	Not Again
-OfficeDrama_Hmm	OfficeDrama	OfficeDrama_Hmm.png	Hmm
-OfficeDrama_DonutShame	OfficeDrama	OfficeDrama_DonutShame.png	Donut Shame
-OfficeDrama_Swell	OfficeDrama	OfficeDrama_Swell.png	Swell
-OfficeDrama_Eew	OfficeDrama	OfficeDrama_Eew.png	Eew
-OfficeDrama_Meeting	OfficeDrama	OfficeDrama_Meeting.png	Meeting
-OfficeDrama_Horrified	OfficeDrama	OfficeDrama_Horrified.png	Horrified
-OfficeDrama_Beautiful	OfficeDrama	OfficeDrama_Beautiful.png	Beautiful
-OfficeDrama_HighFive	OfficeDrama	OfficeDrama_HighFive.png	High Five
-OfficeDrama_CantThink	OfficeDrama	OfficeDrama_CantThink.png	Cant Think
-OfficeDrama_CutFeature	OfficeDrama	OfficeDrama_CutFeature.png	Cut Feature
-OfficeDrama_Plan	OfficeDrama	OfficeDrama_Plan.png	Plan
-OfficeDrama_Stapler	OfficeDrama	OfficeDrama_Stapler.png	Stapler
-OfficeDrama_Retirement	OfficeDrama	OfficeDrama_Retirement.png	Retirement
-OfficeDrama_ForgotSave	OfficeDrama	OfficeDrama_ForgotSave.png	Forgot Save
-OfficeDrama_DontLike	OfficeDrama	OfficeDrama_DontLike.png	Dont Like
-OfficeDrama_Cough	OfficeDrama	OfficeDrama_Cough.png	Cough
-Designers_Bigger	Designers	Designers_Bigger.png	Bigger
-Designers_Client_Taste	Designers	Designers_Client_Taste.png	Client Taste
-Designers_Cmyk_Or_Rgb	Designers	Designers_Cmyk_Or_Rgb.png	Cmyk Or Rgb
-Designers_Creative	Designers	Designers_Creative.png	Creative
-Designers_Design_Formal	Designers	Designers_Design_Formal.png	Design Formal
-Designers_Everyones_A_Critic	Designers	Designers_Everyones_A_Critic.png	Everyones A Critic
-Designers_Everyones_A_Designer	Designers	Designers_Everyones_A_Designer.png	Everyones A Designer
-Designers_Final	Designers	Designers_Final.png	Final
-Designers_Fix	Designers	Designers_Fix.png	Fix
-Designers_Focus	Designers	Designers_Focus.png	Focus
-Designers_Hotkey_Problems	Designers	Designers_Hotkey_Problems.png	Hotkey Problems
-Designers_I_Dont_Get_It	Designers	Designers_I_Dont_Get_It.png	I Dont Get It
-Designers_Just_A_Crit	Designers	Designers_Just_A_Crit.png	Just A Crit
-Designers_Layers_Flattened	Designers	Designers_Layers_Flattened.png	Layers Flattened
-Designers_Make_It_Cool	Designers	Designers_Make_It_Cool.png	Make It Cool
-Designers_My_Design	Designers	Designers_My_Design.png	My Design
-Designers_Need_More_Screen	Designers	Designers_Need_More_Screen.png	Need More Screen
-Designers_Negative_Space	Designers	Designers_Negative_Space.png	Negative Space
-Designers_Not_Green	Designers	Designers_Not_Green.png	Not Green
-Designers_Pixel_Perfect	Designers	Designers_Pixel_Perfect.png	Pixel Perfect
-Designers_Raise_Resolution	Designers	Designers_Raise_Resolution.png	Raise Resolution
-Designers_Simple	Designers	Designers_Simple.png	Simple
-Designers_Snap_To_Grid	Designers	Designers_Snap_To_Grid.png	Snap To Grid
-Designers_Think_Outside_The_Box	Designers	Designers_Think_Outside_The_Box.png	Think Outside The Box
-Designers_Work_For_Exposure	Designers	Designers_Work_For_Exposure.png	Work For Exposure
-Devs_500	Devs	Devs_500_Internal_Error.png	500
-Devs_Approved	Devs	Devs_Approved.png	Approved
-Devs_Big_Data	Devs	Devs_Big_Data.png	Big Data
-Devs_Broke_the_Build	Devs	Devs_Broke_the_Build.png	Broke the Build
-Devs_Bugs_Bugs_Bugs	Devs	Devs_Bugs_Bugs_Bugs.png	Bugs Bugs Bugs
-Devs_Multiplying	Devs	Devs_Bugs_Multiplying.png	Multiplying
-Devs_Can_You_Review	Devs	Devs_Can_You_Review.png	Can You Review
-Devs_Cloud	Devs	Devs_Cloud.png	Cloud
-Devs_Done	Devs	Devs_Done.png	Done
-Devs_Hacked	Devs	Devs_Hacked.png	Hacked
-Devs_Make_It_Better	Devs	Devs_Make_It_Better.png	Make It Better
-Devs_Merge_Conflict	Devs	Devs_Merge_Conflict.png	Merge Conflict
-Devs_No_Repro	Devs	Devs_No_repro.png	No Repro
-Devs_Not_A_Bug	Devs	Devs_Not_A_Bug.png	Not A Bug
-Devs_PR_Out	Devs	Devs_PR_Out.png	PR Out
-Devs_Smash	Devs	Devs_Smash.png	Smash
-Devs_Test_Fail	Devs	Devs_Test_Fail.png	Test Fail
-Devs_Uncodable	Devs	Devs_Uncodable.png	Uncodable
-Devs_Waiting_For_Compile	Devs	Devs_Waiting_For_Compile.png	Waiting For Compile
-Devs_Works_On_My_Machine	Devs	Devs_Works_On_My_Machine.png	Works On My Machine
-Legal_Another_Six	Legal	Legal_Another_Six.png	Another Six
-Legal_Billing_Code	Legal	Legal_Billing_Code.png	Billing Code
-Legal_Disbarred	Legal	Legal_Disbarred.png	Disbarred
-Legal_Doc_Review	Legal	Legal_Doc_Review.png	Doc Review
-Legal_Doctor	Legal	Legal_Doctor.png	Doctor
-Legal_Fair_Use	Legal	Legal_Fair_Use.png	Fair Use
-Legal_Fine_Print	Legal	Legal_Fine_Print.png	Fine Print
-Legal_Force_Majeure	Legal	Legal_Force_Majeure.png	Force Majeure
-Legal_Legalese	Legal	Legal_Legalese.png	Legalese
-Legal_NDA	Legal	Legal_NDA.png	NDA
-Legal_Non_Sequitur	Legal	Legal_Non_Sequitur.png	Non Sequitur
-Legal_Notary	Legal	Legal_Notary.png	Notary
-Legal_Objection	Legal	Legal_Objection.png	Objection
-Legal_Overruled	Legal	Legal_Overruled.png	Overruled
-Legal_Plead_The_Fifth	Legal	Legal_Plead_The_Fifth.png	Plead The Fifth
-Legal_Research_Time	Legal	Legal_Research_Time.png	Research Time
-Legal_Rule_11	Legal	Legal_Rule_11.png	Rule 11
-Legal_Shark	Legal	Legal_Shark.png	Shark
-Legal_Sign	Legal	Legal_Sign.png	Sign
-Legal_Socratic_Method	Legal	Legal_Socratic_Method.png	Socratic Method
-Legal_Sustained	Legal	Legal_Sustained.png	Sustained
-Legal_Transcribe	Legal	Legal_Transcribe.png	Transcribe
-Legal_We_Got_Sued	Legal	Legal_We_Got_Sued.png	We Got Sued
-Legal_We_Need_A_Specialist	Legal	Legal_We_Need_A_Specialist.png	We Need A Specialist
+OfficeDrama_SoCool	OfficeDrama	OfficeDrama_SoCool_New.png	So Cool	OfficeDrama_SoCool_New_Template.png	20,28,136,216	#000000	THAT'S SO COOL
+OfficeDrama_Hahaha	OfficeDrama	OfficeDrama_Hahaha.png	Hahaha	OfficeDrama_Hahaha_Template.png	16,16,120,200	#000000	LOL
+OfficeDrama_Hey	OfficeDrama	OfficeDrama_Hey.png	Hey	OfficeDrama_Hey_Template.png	16,24,134,178	#000000	HEY!
+OfficeDrama_Interesting	OfficeDrama	OfficeDrama_Interesting.png	Interesting	OfficeDrama_Interesting_Template.png	204,14,322,144	#000000	INTERESTING…
+OfficeDrama_Grrr	OfficeDrama	OfficeDrama_Grrr.png	Grrr	OfficeDrama_Grrr_Template.png	176,22,302,148	#000000	GRRR!
+OfficeDrama_TellMeMore	OfficeDrama	OfficeDrama_TellMeMore.png	Tell Me More	OfficeDrama_TellMeMore_Template.png	158,16,316,142	#000000	TELL ME MORE...
+OfficeDrama_Oops	OfficeDrama	OfficeDrama_Oops.png	Oops	OfficeDrama_Oops_Template.png	20,16,200,100	#000000	OOPS, MY BAD...
+OfficeDrama_Yes	OfficeDrama	OfficeDrama_Yes.png	Yes	OfficeDrama_Yes_Template.png	16,172,156,240	#000000	YES!
+OfficeDrama_OhYeah	OfficeDrama	OfficeDrama_OhYeah.png	Oh Yeah	OfficeDrama_OhYeah_Template.png	158,16,316,118	#000000	OH YEAH!
+OfficeDrama_GotThis	OfficeDrama	OfficeDrama_GotThis.png	Got This	OfficeDrama_GotThis_Template.png	136,16,320,62	#000000	WE GOT THIS
+OfficeDrama_Coffee	OfficeDrama	OfficeDrama_Coffee.png	Coffee	OfficeDrama_Coffee_Template.png	172,16,316,144	#000000	NEVER ENOUGH COFFEE
+OfficeDrama_NotAgain	OfficeDrama	OfficeDrama_NotAgain.png	Not Again	OfficeDrama_NotAgain_Template.png	182,18,316,140	#000000	NOT AGAIN
+OfficeDrama_Hmm	OfficeDrama	OfficeDrama_Hmm.png	Hmm	OfficeDrama_Hmm_Template.png	18,20,144,138	#000000	HMM…
+OfficeDrama_DonutShame	OfficeDrama	OfficeDrama_DonutShame.png	Donut Shame	OfficeDrama_DonutShame_Template.png	16,16,164,153	#000000	*SHAME*
+OfficeDrama_Swell	OfficeDrama	OfficeDrama_Swell.png	Swell	OfficeDrama_Swell_Template.png	128,16,316,100	#000000	GEE, THAT'S SWELL!
+OfficeDrama_Eew	OfficeDrama	OfficeDrama_Eew.png	Eew	OfficeDrama_Eew_Template.png	16,16,113,228	#000000	*EEW*
+OfficeDrama_Meeting	OfficeDrama	OfficeDrama_Meeting.png	Meeting	OfficeDrama_Meeting_Template.png	139,16,302,126	#000000	MEETING? WHAT MEETING?!
+OfficeDrama_Horrified	OfficeDrama	OfficeDrama_Horrified.png	Horrified	OfficeDrama_Horrified_Template.png	16,16,136,153	#000000	*GASP*
+OfficeDrama_Beautiful	OfficeDrama	OfficeDrama_Beautiful.png	Beautiful	OfficeDrama_Beautiful_Template.png	20,18,132,218	#000000	IT’S SO BEAUTIFUL
+OfficeDrama_HighFive	OfficeDrama	OfficeDrama_HighFive.png	High Five	OfficeDrama_HighFive_Template.png	30,170,308,223	#000000	HIGH FIVE!
+OfficeDrama_CantThink	OfficeDrama	OfficeDrama_CantThink.png	Cant Think	OfficeDrama_CantThink_Template.png	36,10,320,42	#000000	CAN’T… THINK…
+OfficeDrama_CutFeature	OfficeDrama	OfficeDrama_CutFeature.png	Cut Feature	OfficeDrama_CutFeature_Template.png	124,13,320,130	#000000	M-MY FEATURE WAS CUT!
+OfficeDrama_Plan	OfficeDrama	OfficeDrama_Plan.png	Plan	OfficeDrama_Plan_Template.png	18,16,144,152	#000000	IT’S A PLAN
+OfficeDrama_Stapler	OfficeDrama	OfficeDrama_Stapler.png	Stapler	OfficeDrama_Stapler_Template.png	38,18,322,48	#000000	WHERE’S MY STAPLER
+OfficeDrama_Retirement	OfficeDrama	OfficeDrama_Retirement.png	Retirement	OfficeDrama_Retirement_Template.png	146,18,316,144	#000000	RETIREMENT. NOW.
+OfficeDrama_ForgotSave	OfficeDrama	OfficeDrama_ForgotSave.png	Forgot Save	OfficeDrama_ForgotSave_Template.png	176,18,318,148	#000000	I… I FORGOT TO SAVE
+OfficeDrama_DontLike	OfficeDrama	OfficeDrama_DontLike.png	Dont Like	OfficeDrama_DontLike_Template.png	16,16,190,160	#000000	I DON'T LIKE THE LOOK OF IT...
+OfficeDrama_Cough	OfficeDrama	OfficeDrama_Cough.png	Cough	OfficeDrama_Cough_Template.png	192,16,316,130	#000000	*COUGH*
+SuccessKid	Meme	SuccessKid.png	SuccessKid	SuccessKid-template.png			
+grumpycat	Meme	grumpycat.png	grumpycat	grumpycat-template.png			
+doge	Meme	doge.png	doge	doge-template.png			
+FamilyGuyExcited	Meme	FamilyGuy_Excited.png	Family Guy - Peter Happy	FamilyGuyExcited_template.png			
+OfficeSpaceWouldBeGreat	Meme	OfficeSpaceWouldBeGreat.png	Office Space - That'd be Great	OfficeSpaceWouldBeGreat_template.png			
+BusinessCat	Meme	BusinessCat.png	Business Cat	BusinessCat_template.jpg			
+FamilyGuyPBJTime	Meme	FamilyGuy_PBJTime.png	Family Guy - Peanut Butter Jelly Time	FamilyGuy_PBJTime_template.png			
+OfficeSpaceInterview	Meme	OfficeSpaceInterview.png	Office Space - Interview	OfficeSpaceInterview_template.png			
+Memes-01	Meme	Memes-01.png	Giraffe - laurenepbath/Getty Images	Memes-01.png			
+FamilyGuyBrianThinks	Meme	FamilyGuy_BrianThinks.png	Office Space - Brian and Stewie	FamilyGuy_BrianThinks_template.jpg			
+OfficeSpaceLookOut	Meme	OfficeSpaceLookOut.png	Office Space - Milton	OfficeSpaceLookOut_template.png			
+Memes-02	Meme	Memes-02.png	Gorilla - ac productions/Getty Images	Memes-02.png			
+Memes-03	Meme	Memes-03.png	Super kid - laurenspolding/laurenspolding/Getty Images	Memes-03.png			
+Memes-04	Meme	Memes-04.png	Scorecards - Dave and Les Jacobs/Dave and Les Jacobs/Getty Images	Memes-04.png			
+Memes-05	Meme	Memes-05.png	Orangutan - Dirk Freder/Dirk Freder/Getty Images	Memes-05.png			
+Memes-06	Meme	Memes-06.png	Daredevil kid - Andrew Rich/Andrew Rich/Getty Images	Memes-06.png			
+Memes-07	Meme	Memes-07.png	Fashion Dog  - Lee Towndrow/Getty Images	Memes-07.png			
+Memes-08	Meme	Memes-08.png	Brainy bark - retales botijero/retales botijero/Getty Images	Memes-08.png			
+Memes-09	Meme	Memes-09.png	Yelling man - photovideostock/photovideostock/Getty Images	Memes-09.png			
+Memes-10	Meme	Memes-10.png	Gentleman baby  - Annette Bunch/Annette Bunch/Getty Images	Memes-10.png			
+Memes-11	Meme	Memes-11.png	Sad paper bag mask - Andrew Rich/Getty Images	Memes-11.png			
+Memes-12	Meme	Memes-12.png	Smiling cat - JTSiemer/JTSiemer/Getty Images	Memes-12.png			
+Memes-13	Meme	Memes-13.png	Grumpy man with arms crossed - Matthew P. Wicks/Getty Images	Memes-13.png			
+Memes-14	Meme	Memes-14.png	Athetic kid - Andrew Rich/Getty Images	Memes-14.png			
+Memes-15	Meme	Memes-15.png	Man with two thumbs up - Guido Mieth/Getty Images	Memes-15.png			
+Memes-16	Meme	Memes-16.png	Missed the dartboard - Larry Washburn/Larry Washburn/Getty Images	Memes-16.png			
+Memes-17	Meme	Memes-17.png	Kid covering eyes - SimplyMui Photography/Getty Images	Memes-17.png			
+Memes-18	Meme	Memes-18.png	Lazy koala - Jade and Bertrand Maitre/Getty Images	Memes-18.png			
+Memes-19	Meme	Memes-19.png	Crazy cat - saulgranda/Getty Images	Memes-19.png			
+Memes-20	Meme	Memes-20.png	Princess pup - retales botijero/retales botijero/Getty Images	Memes-20.png			
+Memes-21	Meme	Memes-21.png	Rocket man - DNY59/Getty Images	Memes-21.png			
+Memes-22	Meme	Memes-22.png	Tin hat - Andrew Rich/Andrew Rich/Getty Images	Memes-22.png			
+Memes-23	Meme	Memes-23.png	Super squad - Andrew Rich/Andrew Rich/Getty Images	Memes-23.png			
+Memes-24	Meme	Memes-24.png	Celebration man - Dahl, Per/Dahl, Per/Getty Images	Memes-24.png			
+Memes-25	Meme	Memes-25.png	Tech guru - Rubberball/Rubberball/Duston Todd/Getty Images	Memes-25.png			
+Memes-26	Meme	Memes-26.png	Surprised baby - PhotoAlto/Ale Ventura/PhotoAlto/Ale Ventura/Getty Images	Memes-26.png			
+Memes-27	Meme	Memes-27.png	Successful woman - Jose Luis Pelaez Inc/Jose Luis Pelaez Inc/Getty Images	Memes-27.png			
+Designers_Bigger	Designers	Designers_Bigger.png	Bigger	Designers_Bigger_template.png	4,32,175,218	#cb4653	Make it bigger
+Designers_Client_Taste	Designers	Designers_Client_Taste.png	Client Taste	Designers_Client_Taste_template.png	192,24,361,237	#cb4653	CLIENT TASTE
+Designers_Cmyk_Or_Rgb	Designers	Designers_Cmyk_Or_Rgb.png	Cmyk Or Rgb	Designers_Cmyk_Or_Rgb_template.png	42,4,333,75	#cb4653	CMYK OR RGB
+Designers_Creative	Designers	Designers_Creative.png	Creative	Designers_Creative_template.png	55,12,320,99	#cb4653	CREATE!
+Designers_Design_Formal	Designers	Designers_Design_Formal.png	Design Formal	Designers_Design_Formal_template.png	157,37,364,213	#cb4653	DESIGN FORMAL
+Designers_Everyones_A_Critic	Designers	Designers_Everyones_A_Critic.png	Everyones A Critic	Designers_Everyones_A_Critic_template.png	226,24,368,229	#cb4653	EVERYONE'S A CRITIC
+Designers_Everyones_A_Designer	Designers	Designers_Everyones_A_Designer.png	Everyones A Designer	Designers_Everyones_A_Designer_template.png	120,9,357,112	#cb4653	EVERYONE'S A DESIGNER
+Designers_Final	Designers	Designers_Final.png	Final	Designers_Final_template.png	119,11,370,145	#cb4653	FINALFINALFINAL FINALV2.AI
+Designers_Fix	Designers	Designers_Fix.png	Fix	Designers_Fix_template.png	31,8,364,73	#cb4653	I CAN FIX IT
+Designers_Focus	Designers	Designers_Focus.png	Focus	Designers_Focus_template.png	2,87,151,235	#cb4653	FOCUS!
+Designers_Hotkey_Problems	Designers	Designers_Hotkey_Problems.png	Hotkey Problems	Designers_Hotkey_Problems_template.png	39,11,336,65	#cb4653	HOTKEY PROBLEMS
+Designers_I_Dont_Get_It	Designers	Designers_I_Dont_Get_It.png	I Dont Get It	Designers_I_Dont_Get_It_template.png	42,12,333,67	#cb4653	I DON'T GET IT
+Designers_Just_A_Crit	Designers	Designers_Just_A_Crit.png	Just A Crit	Designers_Just_A_Crit_template.png	166,12,363,205	#cb4653	JUST A CRIT...
+Designers_Layers_Flattened	Designers	Designers_Layers_Flattened.png	Layers Flattened	Designers_Layers_Flattened_template.png	79,2,296,145	#cb4653	LAYERS FLATTENED
+Designers_Make_It_Cool	Designers	Designers_Make_It_Cool.png	Make It Cool	Designers_Make_It_Cool_template.png	191,6,318,245	#cb4653	MAKE IT COOL
+Designers_My_Design	Designers	Designers_My_Design.png	My Design	Designers_My_Design_template.png	7,8,365,69	#cb4653	DON'T TOUCH MY DESIGN
+Designers_Need_More_Screen	Designers	Designers_Need_More_Screen.png	Need More Screen	Designers_Need_More_Screen_template.png	29,4,346,68	#cb4653	NEED MORE SCREEN
+Designers_Negative_Space	Designers	Designers_Negative_Space.png	Negative Space	Designers_Negative_Space_template.png	125,104,294,197	#cb4653	NEGATIVE SPACE
+Designers_Not_Green	Designers	Designers_Not_Green.png	Not Green	Designers_Not_Green_template.png	3,9,203,243	#cb4653	NOT GREEN, 2DBA2D
+Designers_Pixel_Perfect	Designers	Designers_Pixel_Perfect.png	Pixel Perfect	Designers_Pixel_Perfect_template.png	214,36,368,226	#cb4653	PIXEL PERFECT
+Designers_Raise_Resolution	Designers	Designers_Raise_Resolution.png	Raise Resolution	Designers_Raise_Resolution_template.png	13,16,187,240	#cb4653	RAISE RESOLUTION
+Designers_Simple	Designers	Designers_Simple.png	Simple	Designers_Simple_template.png	170,43,365,225	#cb4653	SIMPLE... YOU TRY IT
+Designers_Snap_To_Grid	Designers	Designers_Snap_To_Grid.png	Snap To Grid	Designers_Snap_To_Grid_template.png	199,47,361,242	#cb4653	SNAP TO GRID
+Designers_Think_Outside_The_Box	Designers	Designers_Think_Outside_The_Box.png	Think Outside The Box	Designers_Think_Outside_The_Box_template.png	176,8,363,243	#cb4653	THINK OUTSIDE THE BOX
+Designers_Work_For_Exposure	Designers	Designers_Work_For_Exposure.png	Work For Exposure	Designers_Work_For_Exposure_template.png	5,31,253,239	#cb4653	WORK FOR EXPOSURE
+Devs_500	Devs	Devs_500_Internal_Error.png	500	Devs_500_Internal_Error_template.png	8,10,360,103	#ed6950	500 INTERNAL ERROR
+Devs_Approved	Devs	Devs_Approved.png	Approved	Devs_Approved_template.png	163,54,370,180	#ed6950	APPROVED!
+Devs_Big_Data	Devs	Devs_Big_Data.png	Big Data	Devs_Big_Data_template.png	220,35,365,217	#ed6950	BIG DATA
+Devs_Broke_the_Build	Devs	Devs_Broke_the_Build.png	Broke the Build	Devs_Broke_the_Build_template.png	32,21,220,224	#ed6950	BROKE THE BUILD
+Devs_Bugs_Bugs_Bugs	Devs	Devs_Bugs_Bugs_Bugs.png	Bugs Bugs Bugs	Devs_Bugs_Bugs_Bugs_template.png	81,7,294,241	#ed6950	BUGS BUGS BUGS
+Devs_Multiplying	Devs	Devs_Bugs_Multiplying.png	Multiplying	Devs_Bugs_Multiplying_template.png	188,69,365,248	#ed6950	BUGS MULTIPLYING
+Devs_Can_You_Review	Devs	Devs_Can_You_Review.png	Can You Review	Devs_Can_You_Review_template.png	5,27,241,130	#ed6950	CAN YOU REVIEW THIS?
+Devs_Cloud	Devs	Devs_Cloud.png	Cloud	Devs_Cloud_template.png	65,145,310,240	#ed6950	THE CLOUD
+Devs_Done	Devs	Devs_Done.png	Done	Devs_Done_template.png	3,5,165,246	#ed6950	DONE
+Devs_Hacked	Devs	Devs_Hacked.png	Hacked	Devs_Hacked_template.png	32,2,356,61	#ed6950	HACKED
+Devs_Make_It_Better	Devs	Devs_Make_It_Better.png	Make It Better	Devs_Make_It_Better_template.png	121,13,360,148	#ed6950	MAKE IT BETTER
+Devs_Merge_Conflict	Devs	Devs_Merge_Conflict.png	Merge Conflict	Devs_Merge_Conflict_template.png	139,7,365,123	#ed6950	MERGE CONFLICT
+Devs_No_Repro	Devs	Devs_No_repro.png	No Repro	Devs_No_Repro_template.png	180,55,365,198	#ed6950	NO REPRO
+Devs_Not_A_Bug	Devs	Devs_Not_A_Bug.png	Not A Bug	Devs_Not_A_Bug_template.png	3,20,191,239	#ed6950	IT'S NOT A BUG IT'S A FEATURE
+Devs_PR_Out	Devs	Devs_PR_Out.png	PR Out	Devs_PR_Out_template.png	16,16,200,222	#ed6950	PR OUT
+Devs_Smash	Devs	Devs_Smash.png	Smash	Devs_Smash_template.png	30,7,337,66	#ed6950	SMASH
+Devs_Test_Fail	Devs	Devs_Test_Fail.png	Test Fail	Devs_Test_Fail_template.png	190,25,370,194	#ed6950	TEST FAIL
+Devs_Uncodable	Devs	Devs_Uncodable.png	Uncodable	Devs_Uncodable_template.png	171,8,351,243	#ed6950	THIS IS UNCODABLE
+Devs_Waiting_For_Compile	Devs	Devs_Waiting_For_Compile.png	Waiting For Compile	Devs_Waiting_For_Compile_template.png	97,5,361,90	#ed6950	WAITING FOR COMPILE
+Devs_Works_On_My_Machine	Devs	Devs_Works_On_My_Machine.png	Works On My Machine	Devs_Works_On_My_Machine_template.png	165,11,365,135	#ed6950	WORKS ON MY MACHINE
+Devs_404	Devs	Devs_404.png	Devs 404	Devs_404_template.png	155,11,350,231	#ed6950	404 ERROR NOT FOUND
+Devs_Computer_Masters	Devs	Devs_Computer_Masters.png	Devs Computer Masters	Devs_Computer_Masters_template.png	53,6,322,56	#ed6950	MASTER!
+Legal_Another_Six	Legal	Legal_Another_Six.png	Another Six	Legal_Another_Six_template.png	42,3,333,97	#417b84	ANOTHER 6 MINUTES
+Legal_Billing_Code	Legal	Legal_Billing_Code.png	Billing Code	Legal_Billing_Code_template.png	181,75,368,198	#417b84	BILLING CODE?
+Legal_Disbarred	Legal	Legal_Disbarred.png	Disbarred	Legal_Disbarred_template.png	3,33,205,177	#417b84	DISBARRED
+Legal_Doc_Review	Legal	Legal_Doc_Review.png	Doc Review	Legal_Doc_Review_template.png	67,2,308,103	#417b84	DOC REVIEW
+Legal_Doctor	Legal	Legal_Doctor.png	Doctor	Legal_Doctor_template.png	183,79,367,219	#417b84	I'M A DOCTOR
+Legal_Fair_Use	Legal	Legal_Fair_Use.png	Fair Use	Legal_Fair_Use_template.png	9,18,191,239	#417b84	IS THIS FAIR USE
+Legal_Fine_Print	Legal	Legal_Fine_Print.png	Fine Print	Legal_Fine_Print_template.png	98,21,277,83	#417b84	CHECK THE FINE PRINT
+Legal_Force_Majeure	Legal	Legal_Force_Majeure.png	Force Majeure	Legal_Force_Majeure_template.png	153,128,366,248	#417b84	FORCE MAJEURE
+Legal_Legalese	Legal	Legal_Legalese.png	Legalese	Legal_Legalese_template.png	129,145,370,227	#417b84	LEGALESE
+Legal_NDA	Legal	Legal_NDA.png	NDA	Legal_NDA_template.png	209,50,375,225	#417b84	SHHHH, IT'S NDA
+Legal_Non_Sequitur	Legal	Legal_Non_Sequitur.png	Non Sequitur	Legal_Non_Sequitur_template.png	4,5,273,118	#417b84	NON SEQUITUR
+Legal_Notary	Legal	Legal_Notary.png	Notary	Legal_Notary_template.png	7,62,165,227	#417b84	I NEED A NOTARY!
+Legal_Objection	Legal	Legal_Objection.png	Objection	Legal_Objection_template.png	192,121,370,248	#417b84	OBJECTION!
+Legal_Overruled	Legal	Legal_Overruled.png	Overruled	Legal_Overruled_template.png	4,78,168,225	#417b84	OVERRULLED
+Legal_Plead_The_Fifth	Legal	Legal_Plead_The_Fifth.png	Plead The Fifth	Legal_Plead_The_Fifth_template.png	14,29,182,233	#417b84	PLEAD THE FIFTH
+Legal_Research_Time	Legal	Legal_Research_Time.png	Research Time	Legal_Research_Time_template.png	146,52,369,194	#417b84	RESEARCH TIME
+Legal_Rule_11	Legal	Legal_Rule_11.png	Rule 11	Legal_Rule_11_template.png	7,118,253,241	#417b84	RULE 11
+Legal_Shark	Legal	Legal_Shark.png	Shark	Legal_Shark_template.png	15,18,154,235	#417b84	ARE YOU DONE YET?
+Legal_Sign	Legal	Legal_Sign.png	Sign	Legal_Sign_template.png	14,30,180,232	#417b84	DID YOU SIGN?
+Legal_Socratic_Method	Legal	Legal_Socratic_Method.png	Socratic Method	Legal_Socratic_Method_template.png	62,4,313,79	#417b84	SOCRATIC METHOD
+Legal_Sustained	Legal	Legal_Sustained.png	Sustained	Legal_Sustained_template.png	2,83,172,227	#417b84	SUSTAINED
+Legal_Transcribe	Legal	Legal_Transcribe.png	Transcribe	Legal_Transcribe_template.png	0,3,259,99	#417b84	TIME TO TRANSCRIBE
+Legal_We_Got_Sued	Legal	Legal_We_Got_Sued.png	We Got Sued	Legal_We_Got_Sued_template.png	157,7,366,113	#417b84	WE GOT SUED
+Legal_We_Need_A_Specialist	Legal	Legal_We_Need_A_Specialist.png	We Need A Specialist	Legal_We_Need_A_Specialist_template.png	43,2,333,80	#417b84	WE NEED A SPECIALIST
 WordArt_Amazing	WordArt	WordArt_Amazing.png	Amazing
 WordArt_Awesome	WordArt	WordArt_Awesome.png	Awesome
 WordArt_BRB	WordArt	WordArt_BRB.png	BRB

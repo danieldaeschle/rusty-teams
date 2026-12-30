@@ -2,21 +2,18 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
-use store::OutboxTarget;
 use teams_core::ScheduledDraft;
 use uuid::Uuid;
 
 use super::{ConversationView, HoverSlot, ViewMode};
 use crate::backend::Engine;
 use crate::notice::{short_error, truncated};
-use crate::outbox::{deliver, new_outbox_id, outbox_record};
 use crate::rows::MessageRow;
 use crate::runtime;
-use crate::scheduled::{conversation_of, thread_root_of};
 use crate::scheduled_rows::{
     draft_id_of, draft_key, scheduled_feed_rows, scheduled_outgoing, scheduled_rows,
 };
-use crate::views::composer::{EditPreview, Outgoing};
+use crate::views::composer::{Composer, EditPreview, Outgoing, ReplyPreview};
 
 use crate::views::message_actions::Action;
 use crate::views::message_row::{DeliveryActions, RowAction};
@@ -26,9 +23,18 @@ use std::sync::Arc;
 
 const EXCERPT_CHARS: usize = 140;
 
+enum Changed {
+    Updated(ScheduledDraft),
+    Deleted,
+}
+
 #[derive(Clone)]
 pub(super) enum ScheduledAction {
-    Update(String),
+    Update {
+        html: String,
+        mentions: Vec<teams_core::MentionInput>,
+        replies: Vec<ReplyPreview>,
+    },
     SendNow,
     Delete,
 }
@@ -44,13 +50,65 @@ pub(super) struct ScheduledRowActions {
     pub hovered: HoverChange,
 }
 
-fn demo_draft(inner_thread_id: &str, html: &str, send_at: DateTime<Utc>) -> ScheduledDraft {
+/// Teams takes no draft without a body, also when it only has files.
+fn scheduled_html(outgoing: &Outgoing) -> String {
+    let html = outgoing.html();
+    if html.is_empty() {
+        "<p></p>".to_owned()
+    } else {
+        html
+    }
+}
+
+fn demo_content(
+    html: &str,
+    mentions: &[teams_core::MentionInput],
+    replies: &[ReplyPreview],
+    files: &[teams_core::FileReference],
+) -> (String, serde_json::Value) {
+    let quote_html: String = replies
+        .iter()
+        .map(|reply| {
+            teams_core::quote_html(&teams_core::QuoteInfo {
+                message_id: reply.message_id.clone(),
+                preview: reply.excerpt.clone(),
+                sender_name: (!reply.author.is_empty()).then(|| reply.author.clone()),
+            })
+        })
+        .collect();
+    let (body, mut properties) =
+        teams_core::compose_content_with_files(html, mentions, Default::default(), files)
+            .map_or_else(
+                || (html.to_owned(), serde_json::json!({})),
+                |content| (content.html, content.properties),
+            );
+    if !replies.is_empty() {
+        let qtd: Vec<_> = replies
+            .iter()
+            .map(|reply| serde_json::json!({"messageId": reply.message_id}))
+            .collect();
+        properties["qtdMsgs"] =
+            serde_json::Value::String(serde_json::Value::Array(qtd).to_string());
+    }
+    (format!("{quote_html}{body}"), properties)
+}
+
+fn demo_draft(
+    inner_thread_id: &str,
+    html: &str,
+    mentions: &[teams_core::MentionInput],
+    replies: &[ReplyPreview],
+    files: &[teams_core::FileReference],
+    send_at: DateTime<Utc>,
+) -> ScheduledDraft {
+    let (html, properties) = demo_content(html, mentions, replies, files);
     ScheduledDraft {
         id: Uuid::new_v4().to_string(),
         client_message_id: Uuid::new_v4().to_string(),
         inner_thread_id: inner_thread_id.to_owned(),
         send_at,
-        html: html.to_owned(),
+        html,
+        properties,
         delivery_state: None,
     }
 }
@@ -123,51 +181,141 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(inner_thread_id), Some(conversation_id)) =
-            (self.scheduled_thread_id(), self.conversation_id())
-        else {
-            return;
-        };
-        if self.in_feed() && self.has_subject(cx) {
-            self.notice = Some(crate::i18n::tr("conversation.notice.schedule_post_subject"));
-            self.composer
-                .update(cx, |composer, cx| composer.fail_schedule(cx));
-            cx.notify();
-            return;
-        }
-        let html = outgoing.html();
-        if self.app.read(cx).mode.demo {
-            let draft = demo_draft(&inner_thread_id, &html, send_at);
-            self.app
-                .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
-            self.finish_scheduling(&conversation_id, None, window, cx);
-            return;
-        }
-        let Some(engine) = self.scheduled_engine(cx) else {
-            self.composer
-                .update(cx, |composer, cx| composer.fail_schedule(cx));
+        let Some(inner_thread_id) = self.scheduled_thread_id() else {
             return;
         };
         let thread_root_id = match self.current.as_ref().map(|current| &current.mode) {
             Some(ViewMode::Thread(root_id)) => Some(root_id.clone()),
             _ => None,
         };
+        let composer = self.composer.clone();
+        self.schedule_with_target(
+            inner_thread_id,
+            thread_root_id,
+            outgoing,
+            send_at,
+            composer,
+            false,
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn schedule_in_thread(
+        &mut self,
+        root_id: String,
+        outgoing: Outgoing,
+        send_at: DateTime<Utc>,
+        composer: Entity<Composer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let inner_thread_id = format!("{conversation_id};messageid={root_id}");
+        self.schedule_with_target(
+            inner_thread_id,
+            Some(root_id),
+            outgoing,
+            send_at,
+            composer,
+            true,
+            window,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn schedule_with_target(
+        &mut self,
+        inner_thread_id: String,
+        thread_root_id: Option<String>,
+        outgoing: Outgoing,
+        send_at: DateTime<Utc>,
+        composer: Entity<Composer>,
+        inline_reply: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        if !inline_reply && self.in_feed() && self.has_subject(cx) {
+            self.notice = Some(crate::i18n::tr("conversation.notice.schedule_post_subject"));
+            composer.update(cx, |composer, cx| composer.fail_schedule(cx));
+            cx.notify();
+            return;
+        }
+        let html = scheduled_html(&outgoing);
+        let images = outgoing.extras().images;
+        let to_edit = outgoing.files_to_edit();
+        let mentions = outgoing.mentions;
+        let replies = outgoing.replies;
+        let files: Vec<teams_core::FileReference> = (outgoing.files.into_iter())
+            .map(|file| file.reference)
+            .collect();
+        if self.app.read(cx).mode.demo {
+            let draft = demo_draft(
+                &inner_thread_id,
+                &html,
+                &mentions,
+                &replies,
+                &files,
+                send_at,
+            );
+            self.app
+                .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
+            self.finish_scheduling(&conversation_id, None, &composer, inline_reply, window, cx);
+            return;
+        }
+        let Some(engine) = self.scheduled_engine(cx) else {
+            composer.update(cx, |composer, cx| composer.fail_schedule(cx));
+            return;
+        };
+        let quoted_ids: Vec<String> = replies.into_iter().map(|reply| reply.message_id).collect();
         let target = conversation_id.clone();
         let receiver = runtime::spawn(async move {
             engine
-                .schedule_message_with_rekey(&target, thread_root_id.as_deref(), &html, send_at)
+                .schedule_message_with_extras(
+                    &target,
+                    thread_root_id.as_deref(),
+                    &html,
+                    &mentions,
+                    teams_core::ScheduledExtras {
+                        quoted_ids: &quoted_ids,
+                        files: &files,
+                        images: &images,
+                    },
+                    send_at,
+                )
                 .await
         });
+        let app = self.app.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = receiver.await;
+            if let Ok(Ok((_, recovered))) = &result {
+                let chat = recovered
+                    .as_ref()
+                    .map_or(&conversation_id, |chat| &chat.conversation_id)
+                    .clone();
+                app.update(cx, |state, cx| state.give_edit_access(chat, to_edit, cx));
+            }
             this.update_in(cx, |this, window, cx| match result {
                 Ok(Ok((draft, recovered))) => {
                     this.app
                         .update(cx, |state, cx| state.scheduled_upserted(draft, cx));
-                    this.finish_scheduling(&conversation_id, recovered.as_ref(), window, cx);
+                    this.finish_scheduling(
+                        &conversation_id,
+                        recovered.as_ref(),
+                        &composer,
+                        inline_reply,
+                        window,
+                        cx,
+                    );
                 }
-                Ok(Err(error)) => this.fail_scheduling(&short_error(&error), cx),
-                Err(error) => this.fail_scheduling(&short_error(&error), cx),
+                Ok(Err(error)) => this.fail_scheduling(&composer, &short_error(&error), cx),
+                Err(error) => this.fail_scheduling(&composer, &short_error(&error), cx),
             })
             .ok();
         })
@@ -178,30 +326,39 @@ impl ConversationView {
         &mut self,
         conversation_id: &str,
         recovered: Option<&teams_core::RecoveredChat>,
+        composer: &Entity<Composer>,
+        inline_reply: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.notice = None;
-        self.composer.update(cx, |composer, cx| {
+        composer.update(cx, |composer, cx| {
             composer.finish_schedule(conversation_id, recovered, window, cx)
         });
-        if self.in_feed() {
+        if inline_reply {
+            self.end_reply_editor(composer, cx);
+        } else if self.in_feed() && !self.composer.read(cx).has_live_content(cx) {
+            // A reply scheduled from a thread leaves the unfinished post on screen alone.
             self.close_new_post(cx);
         }
         self.rebuild(false, cx);
-        if !self.feed_newest_first(cx) {
+        if !inline_reply && !self.feed_newest_first(cx) {
             self.scroller
                 .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         }
     }
 
-    fn fail_scheduling(&mut self, error: &str, cx: &mut Context<Self>) {
+    fn fail_scheduling(
+        &mut self,
+        composer: &Entity<Composer>,
+        error: &str,
+        cx: &mut Context<Self>,
+    ) {
         self.notice = Some(crate::i18n::tr_with(
             "conversation.notice.schedule_failed",
             &[("error", error)],
         ));
-        self.composer
-            .update(cx, |composer, cx| composer.fail_schedule(cx));
+        composer.update(cx, |composer, cx| composer.fail_schedule(cx));
         cx.notify();
     }
 
@@ -217,7 +374,7 @@ impl ConversationView {
         else {
             return;
         };
-        let mut outgoing = scheduled_outgoing(&draft.html);
+        let mut outgoing = scheduled_outgoing(&draft);
         let excerpt = outgoing
             .text()
             .lines()
@@ -262,7 +419,11 @@ impl ConversationView {
         }
         self.change_scheduled(
             &edit.message_id.clone(),
-            ScheduledAction::Update(outgoing.html()),
+            ScheduledAction::Update {
+                html: scheduled_html(&outgoing),
+                mentions: outgoing.mentions,
+                replies: outgoing.replies,
+            },
             window,
             cx,
         );
@@ -321,12 +482,26 @@ impl ConversationView {
         let (call_draft, call_action) = (draft.clone(), action.clone());
         let receiver = runtime::spawn(async move {
             match call_action {
-                ScheduledAction::Update(html) => {
-                    engine.update_scheduled(&call_draft, &html).await.map(Some)
+                ScheduledAction::Update {
+                    html,
+                    mentions,
+                    replies,
+                } => {
+                    let quoted_ids: Vec<String> =
+                        replies.into_iter().map(|reply| reply.message_id).collect();
+                    engine
+                        .update_scheduled_with_quotes(&call_draft, &html, &mentions, &quoted_ids)
+                        .await
+                        .map(Changed::Updated)
                 }
-                ScheduledAction::SendNow | ScheduledAction::Delete => {
-                    engine.cancel_scheduled(&call_draft.id).await.map(|_| None)
-                }
+                ScheduledAction::SendNow => engine
+                    .send_scheduled_as_stored(&call_draft)
+                    .await
+                    .map(|()| Changed::Deleted),
+                ScheduledAction::Delete => engine
+                    .cancel_scheduled(&call_draft.id)
+                    .await
+                    .map(|_| Changed::Deleted),
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -334,12 +509,12 @@ impl ConversationView {
             this.update_in(cx, |this, _, cx| {
                 this.scheduled_in_flight.remove(&draft.id);
                 match result {
-                    Ok(Ok(Some(updated))) => {
+                    Ok(Ok(Changed::Updated(updated))) => {
                         this.app
                             .update(cx, |state, cx| state.scheduled_upserted(updated, cx));
                         this.rebuild(false, cx);
                     }
-                    Ok(Ok(None)) => this.apply_scheduled_change(&draft, &action, cx),
+                    Ok(Ok(Changed::Deleted)) => this.apply_scheduled_change(&draft, &action, cx),
                     _ => {
                         this.scheduled_failure = Some(ScheduledFailure {
                             draft_id: draft.id.clone(),
@@ -361,91 +536,29 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            ScheduledAction::Update(html) => {
+            ScheduledAction::Update {
+                html,
+                mentions,
+                replies,
+            } => {
+                let (mut html, mut properties) = demo_content(html, mentions, replies, &[]);
+                html.push_str(&teams_core::scheduled_pictures(&draft.html));
+                if let Some(files) = draft.properties.get("files") {
+                    properties["files"] = files.clone();
+                }
                 let updated = ScheduledDraft {
-                    html: html.clone(),
+                    html,
+                    properties,
                     ..draft.clone()
                 };
                 self.app
                     .update(cx, |state, cx| state.scheduled_upserted(updated, cx));
             }
-            ScheduledAction::Delete => self
+            ScheduledAction::SendNow | ScheduledAction::Delete => self
                 .app
                 .update(cx, |state, cx| state.scheduled_removed(&draft.id, cx)),
-            ScheduledAction::SendNow => {
-                self.app
-                    .update(cx, |state, cx| state.scheduled_removed(&draft.id, cx));
-                self.deliver_now(draft, cx);
-            }
         }
         self.rebuild(false, cx);
-    }
-
-    fn deliver_now(&mut self, draft: &ScheduledDraft, cx: &mut Context<Self>) {
-        let state = self.app.read(cx);
-        let (Some(engine), store) = (state.engine.clone(), state.store.clone()) else {
-            return;
-        };
-        if state.mode.demo {
-            return;
-        }
-        let conversation_id = conversation_of(&draft.inner_thread_id).to_owned();
-        let thread_root_id = thread_root_of(&draft.inner_thread_id).map(str::to_owned);
-        let target = match (&thread_root_id, store.channel(&conversation_id)) {
-            (Some(_), _) => OutboxTarget::Thread,
-            (None, Ok(Some(_))) => OutboxTarget::Post,
-            (None, _) => OutboxTarget::Flat,
-        };
-        let outgoing = scheduled_outgoing(&draft.html);
-        let outbox_id = new_outbox_id();
-        self.app
-            .update(cx, |state, _| state.begin_outbox_compose(outbox_id.clone()));
-        if let Some(record) = outbox_record(
-            &outbox_id,
-            &conversation_id,
-            target,
-            thread_root_id.as_deref(),
-            &outgoing,
-            Utc::now(),
-        ) {
-            store.put_outbox(&record).ok();
-        }
-        let app = self.app.clone();
-        app.update(cx, |state, cx| {
-            state.outbox_changed(conversation_id.clone(), cx)
-        });
-        let delivery_target = conversation_id.clone();
-        let receiver = runtime::spawn(async move {
-            deliver(
-                &engine,
-                &delivery_target,
-                target,
-                thread_root_id.as_deref(),
-                &outgoing,
-            )
-            .await
-        });
-        cx.spawn(async move |_, cx| {
-            let failure = match receiver.await {
-                Ok(Ok(_)) => None,
-                Ok(Err(error)) => Some(short_error(&error)),
-                Err(error) => Some(short_error(&error)),
-            };
-            let conversation_id = store
-                .outbox_conversation(&outbox_id)
-                .ok()
-                .flatten()
-                .unwrap_or(conversation_id);
-            match failure {
-                None => store.delete_outbox(&outbox_id).ok(),
-                Some(error) => store.mark_outbox_failed(&outbox_id, &error).ok(),
-            };
-            app.update(cx, |state, cx| {
-                state.outbox_changed(conversation_id, cx);
-                state.end_outbox_compose(&outbox_id, false, cx);
-            });
-        })
-        .detach();
     }
 
     pub(super) fn scheduled_row_actions(

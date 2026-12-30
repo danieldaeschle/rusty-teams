@@ -7,7 +7,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ConversationView;
+use super::chat_header_actions::CHAT_HEADER_COPILOT_TAG;
+use crate::active_locale::localized_input;
 use crate::agents::message_context;
+use crate::agents::provider_keys::with_api_key;
 use crate::app_state::Selection;
 use crate::i18n::{tr, tr_with};
 use crate::render::{layout_card_blocks, render_blocks};
@@ -78,13 +81,22 @@ impl ConversationView {
         }
     }
 
+    /// An open pane keeps its button, so an answer about the licence never takes a chat away.
+    pub(super) fn copilot_offered(&self, cx: &App) -> bool {
+        self.copilot_chat_id().is_some()
+            && (self.copilot.open || crate::agents::writer_available(self.app.read(cx), cx))
+    }
+
     pub(super) fn copilot_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.copilot_chat_id()?;
+        if !self.copilot_offered(cx) {
+            return None;
+        }
         let open = self.copilot.open;
         let local = crate::agents::local_writer(cx).is_some();
         let label = self.copilot_label(cx);
         Some(
             Button::new("copilot-toggle")
+                .debug_selector(|| CHAT_HEADER_COPILOT_TAG.into())
                 .child(identity_mark(local, LOGO_BUTTON, theme::text_muted()))
                 .ghost()
                 .size(px(BUTTON_SIZE))
@@ -99,11 +111,14 @@ impl ConversationView {
     pub(super) fn toggle_copilot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.copilot.open = !self.copilot.open;
         if self.copilot.open && self.copilot.input.is_none() {
-            let placeholder = tr_with(
-                "conversation.copilot.message_to",
-                &[("name", writer_display_name(cx).as_str())],
-            );
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            let name = writer_display_name(cx);
+            let placeholder = move || {
+                tr_with(
+                    "conversation.copilot.message_to",
+                    &[("name", name.as_str())],
+                )
+            };
+            let input = localized_input(placeholder, window, cx);
             let subscription = cx.subscribe_in(
                 &input,
                 window,
@@ -122,6 +137,7 @@ impl ConversationView {
         }
         if self.copilot.open {
             self.channel_details_open = false;
+            self.close_thread_pane(None, cx);
             self.find_panel = None;
             self.find_subscription = None;
             if let Some(input) = &self.copilot.input {
@@ -129,6 +145,10 @@ impl ConversationView {
             }
         }
         cx.notify();
+    }
+
+    pub(super) fn copilot_open(&self) -> bool {
+        self.copilot.open
     }
 
     pub(super) fn close_copilot(&mut self) {
@@ -161,13 +181,18 @@ impl ConversationView {
         let failed = failed_answer(&writer_display_name(cx));
         if let Some(profile) = crate::agents::local_writer(cx) {
             let state = self.app.read(cx);
+            if teams_core::copy_blocked(&state.store, &chat_id) {
+                let refusal = Err(tr("message_menu.copy_blocked"));
+                self.settle_copilot(generation, index, refusal, cx);
+                return;
+            }
             let chat = message_context::chat_title(state, &chat_id);
             let thread = message_context::recent_thread(state, &chat_id);
             let user = message_context::ask_prompt(&chat, &thread, &prompt);
-            let receiver =
-                runtime::spawn(
-                    async move { agents::complete_text(&profile, ASK_SYSTEM, &user).await },
-                );
+            let receiver = runtime::spawn(async move {
+                let profile = with_api_key(profile).await?;
+                agents::complete_text(&profile, ASK_SYSTEM, &user).await
+            });
             cx.spawn(async move |this, cx| {
                 let answer = match receiver.await {
                     Ok(Ok(text)) => Ok(text),
@@ -275,7 +300,7 @@ impl ConversationView {
                             .py(px(10.))
                             .rounded(px(CHIP_RADIUS))
                             .bg(theme::surface_raised())
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
                             .cursor_pointer()
@@ -432,7 +457,7 @@ fn prompt_bubble(prompt: &str) -> Div {
             .py(px(6.))
             .rounded(px(BUBBLE_RADIUS))
             .bg(theme::row_hover())
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .text_color(theme::text())
             .child(prompt.to_owned()),
     )
@@ -441,12 +466,12 @@ fn prompt_bubble(prompt: &str) -> Div {
 fn answer_view(index: usize, answer: &CopilotAnswer, working: &str, cx: &App) -> AnyElement {
     match answer {
         CopilotAnswer::Waiting => div()
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .text_color(theme::text_muted())
             .child(working.to_owned())
             .into_any_element(),
         CopilotAnswer::Failed(error) => div()
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .text_color(theme::red())
             .child(error.clone())
             .into_any_element(),
@@ -454,7 +479,7 @@ fn answer_view(index: usize, answer: &CopilotAnswer, working: &str, cx: &App) ->
             let spans = teams_core::html_to_spans(&teams_core::markdown_to_html(text));
             div()
                 .w_full()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .child(render_blocks(
                     &layout_card_blocks(&spans),
                     &format!("copilot-answer-{index}"),

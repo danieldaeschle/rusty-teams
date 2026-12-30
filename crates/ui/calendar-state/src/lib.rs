@@ -23,9 +23,10 @@ pub mod settings;
 mod test_support;
 pub mod week;
 
+use app_base::diagnostics::SessionDiagnostics;
 #[cfg(test)]
 use app_base::regional;
-use app_base::{diagnostics, runtime};
+use app_base::runtime;
 use state::{
     app_state, backend, caldav_credentials, caldav_sync, call, demo, external_browser,
     google_calendar_sync, google_oauth_client, notice,
@@ -45,6 +46,7 @@ pub struct CalendarState {
     app: WeakEntity<AppState>,
     store: Arc<Store>,
     account: Account,
+    diagnostics: SessionDiagnostics,
     mode: Mode,
     calendar_event_peek_request: Option<CalendarEvent>,
     /// Authorize URL while Google OAuth waits on the loopback redirect.
@@ -107,10 +109,21 @@ pub fn calendar(app: &Entity<AppState>, cx: &mut App) -> Entity<CalendarState> {
 }
 
 impl CalendarState {
+    pub fn app(&self) -> Option<Entity<AppState>> {
+        self.app.upgrade()
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.mode.read_only
+    }
+
     fn new(app: &Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let requests = cx.subscribe(app, |this, _, event: &AppEvent, cx| match event {
             AppEvent::EngineReady => this.on_session(cx),
             AppEvent::Calendar(request) => this.on_request(*request, cx),
+            AppEvent::ShowCalendar { calendar_id, shown } => {
+                this.show_other_outlook_calendar(calendar_id, *shown, cx)
+            }
             _ => {}
         });
         let state = app.read(cx);
@@ -121,6 +134,7 @@ impl CalendarState {
             app: app.downgrade(),
             store,
             account,
+            diagnostics: state.diagnostics.clone(),
             mode,
             calendar_event_peek_request: None,
             google_connect_pending: None,
@@ -168,9 +182,12 @@ impl CalendarState {
                     self.load_mailbox_settings(cx);
                 }
             }
-            CalendarRequest::AgendaPolled => self.refresh_visible_calendar(cx),
+            CalendarRequest::AgendaPolled => {
+                self.drop_deleted_events(cx);
+                self.refresh_visible_calendar(cx);
+            }
             CalendarRequest::Refresh => self.reload_opened_range(cx),
-            CalendarRequest::WeekStart => self.reanchor_calendar(cx),
+            CalendarRequest::WeekStart => self.reanchor_calendar(&self.calendar_dates(), cx),
             CalendarRequest::Open => self.open_calendar(cx),
             CalendarRequest::Close => self.close_calendar(),
             CalendarRequest::DropPeekTarget => self.calendar_week.drop_peek_target(),

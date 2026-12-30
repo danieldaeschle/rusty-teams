@@ -8,6 +8,7 @@ use gpui_kit::*;
 pub mod custom;
 mod omarchy;
 mod schemes;
+mod type_scale;
 pub mod watch;
 
 pub use schemes::{
@@ -15,6 +16,10 @@ pub use schemes::{
     active_palette as palette, active_scheme as scheme, active_shade as shade, default_scheme,
     palettes, scheme_by_id, schemes, set_active_scheme, set_active_shade, set_thread_scheme,
     set_thread_shade,
+};
+
+pub use type_scale::{
+    TEXT_SMALL, text_body, text_caption, text_heading, text_label, text_small, text_title,
 };
 
 const FONT_FAMILY: &str = "Google Sans Flex";
@@ -173,36 +178,44 @@ fn elevation_tokens() -> ElevationTokens {
     let flyout = Elevation {
         fill: color(palette().popup),
         hover: color(palette().popup_hover),
-        shadow: elevation::shadow16(),
+        shadow: flyout_shadow(),
     };
     let nested_flyout = Elevation {
         fill: color(palette().popup_nested),
         hover: color(palette().popup_nested_hover),
-        shadow: elevation::shadow16(),
+        shadow: flyout_shadow(),
     };
     ElevationTokens {
         flyouts: vec![flyout.clone(), nested_flyout],
         dialog: Elevation {
-            shadow: elevation::shadow64(),
+            shadow: dialog_shadow(),
             ..flyout.clone()
         },
         toast: Elevation {
-            shadow: elevation::shadow8(),
+            shadow: toast_shadow(),
             ..flyout
         },
     }
 }
 
+/// Surfaces are all black in the high contrast theme, so a line has to show where one ends.
+fn outlined(mut shadow: Vec<BoxShadow>) -> Vec<BoxShadow> {
+    if shade() == Shade::HighContrast {
+        shadow.push(BoxShadow::new(px(0.), px(0.), border_strong()).spread_radius(px(1.)));
+    }
+    shadow
+}
+
 pub fn flyout_shadow() -> Vec<BoxShadow> {
-    elevation::shadow16()
+    outlined(elevation::shadow16())
 }
 
 pub fn dialog_shadow() -> Vec<BoxShadow> {
-    elevation::shadow64()
+    outlined(elevation::shadow64())
 }
 
 pub fn toast_shadow() -> Vec<BoxShadow> {
-    elevation::shadow8()
+    outlined(elevation::shadow8())
 }
 
 pub fn popup_nested() -> Hsla {
@@ -210,6 +223,14 @@ pub fn popup_nested() -> Hsla {
 }
 
 pub trait ElevatedSurface: Styled + Sized {
+    /// A line around an area, in the high contrast theme only.
+    fn contrast_outline(self) -> Self {
+        match shade() {
+            Shade::HighContrast => self.shadow(outlined(Vec::new())),
+            Shade::Dark | Shade::Light => self,
+        }
+    }
+
     fn flyout_surface(self) -> Self {
         self.bg(popup()).shadow(flyout_shadow())
     }
@@ -447,6 +468,16 @@ pub fn calendar_color(index: usize) -> Hsla {
         0 => accent(),
         index => avatar_color(index - 1),
     }
+}
+
+/// Outline of the Join button of a running group call: purple to blue like Teams, plain in high
+/// contrast.
+pub fn running_call_outline() -> Background {
+    let (from, to) = match shade() {
+        Shade::HighContrast => (text(), text()),
+        Shade::Dark | Shade::Light => (color(0x8B5CF6), color(0x2F80ED)),
+    };
+    linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.))
 }
 
 /// Outlook's category presets in order (`preset0` Red .. `preset24` DarkCranberry).

@@ -122,6 +122,7 @@ mod tests {
             subject: subject.map(str::to_owned),
             call_event_json: None,
             importance: Default::default(),
+            shared_in_main: false,
         }
     }
 

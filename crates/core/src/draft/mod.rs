@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::markdown::escape_html;
 use crate::table::{TABLE_MARK, Table};
+pub use shortcuts::is_explicit_plain_fence;
 
 pub const MAX_DEPTH: u8 = 2;
 pub const MAX_HEADING: u8 = 3;
@@ -447,6 +448,7 @@ use edits::Journal;
 pub use edits::{changed_span, map_offset, reverse_edits};
 pub use html::has_markdown;
 use html::hex_color;
+pub(crate) use html::sent_html;
 pub(crate) use marks::range_within;
 pub use paste_colors::{FONT_COLORS, HIGHLIGHT_COLORS};
 pub use shortcuts::link_url;

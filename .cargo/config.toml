@@ -15,6 +15,11 @@ linker = "clang"
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 runner = "scripts/linux-runner.sh"
 
+[target.aarch64-unknown-linux-gnu]
+linker = "clang"
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+runner = "scripts/linux-runner.sh"
+
 # macOS 14 is the minimum: screen and window sharing use ScreenCaptureKit's
 # SCContentSharingPicker (macOS 14+). Ignored by other targets; an exported
 # MACOSX_DEPLOYMENT_TARGET still wins. scripts/build-macos.sh exports the same

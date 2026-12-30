@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use libwebrtc::native::yuv_helper::i420_to_abgr;
+use libwebrtc::native::yuv_helper::i420_to_argb;
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _};
 
 use crate::mask::Mask;
@@ -21,7 +21,7 @@ use super::LadderSegmenter;
 #[cfg(target_os = "macos")]
 use crate::blur::MaskInference;
 #[cfg(target_os = "macos")]
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// A mask may take this long and still leave a frame at 30 fps.
 const BUDGET: Duration = Duration::from_millis(15);
@@ -29,12 +29,11 @@ const WINDOW: usize = 20;
 const FAILURES_BEFORE_OFF: u32 = 3;
 /// Vision's mask is finer than the frame needs; a wider picture only costs time.
 const MAX_WIDTH: u32 = 512;
-const JPEG_QUALITY: u8 = 85;
 
 /// The Vision quality levels we use, best mask first. `accurate` is left out:
 /// it is meant for photos, not for a live frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Quality {
+pub enum Quality {
     Balanced,
     Fast,
 }
@@ -47,7 +46,7 @@ impl Quality {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Quality::Balanced => "vision-balanced",
             Quality::Fast => "vision-fast",
@@ -137,45 +136,41 @@ impl Policy {
 
 /// Whether the mask covers anyone. An empty mask is not a person, and the
 /// model gets to answer for it: the room must never show through.
-fn has_person(mask: &Mask) -> bool {
+pub fn has_person(mask: &Mask) -> bool {
     mask.values.iter().any(|&value| value >= 0.5)
 }
 
-/// The frame as a JPEG, the image format the Vision request reads, scaled down
-/// to `MAX_WIDTH` because the mask is finer than the frame needs.
-fn jpeg_of_frame(frame: &I420Buffer) -> Vec<u8> {
-    let (width, height) = (frame.width(), frame.height());
-    let scaled = (width > MAX_WIDTH).then(|| {
-        let height = (u64::from(height) * u64::from(MAX_WIDTH) / u64::from(width)) as u32;
-        frame.scale(MAX_WIDTH as i32, (height.max(2) & !1) as i32)
-    });
+/// The size Vision gets the frame in: scaled down to `MAX_WIDTH`, because the mask is finer than
+/// the frame needs.
+fn request_size(width: u32, height: u32) -> (u32, u32) {
+    if width <= MAX_WIDTH {
+        return (width, height);
+    }
+    let height = (u64::from(height) * u64::from(MAX_WIDTH) / u64::from(width)) as u32;
+    (MAX_WIDTH, height.max(2) & !1)
+}
+
+/// Writes the frame in its `request_size` as B,G,R,A into rows of `row_bytes`.
+fn write_bgra(frame: &I420Buffer, row_bytes: usize, bytes: &mut [u8]) {
+    let size = request_size(frame.width(), frame.height());
+    let scaled = (size != (frame.width(), frame.height()))
+        .then(|| frame.scale(size.0 as i32, size.1 as i32));
     let source = scaled.as_ref().unwrap_or(frame);
-    let (width, height) = (source.width(), source.height());
     let (stride_y, stride_u, stride_v) = source.strides();
     let (plane_y, plane_u, plane_v) = source.data();
-    let mut rgba = vec![0u8; (width * height * 4) as usize];
-    i420_to_abgr(
+    // ARGB is B,G,R,A in memory on little-endian.
+    i420_to_argb(
         plane_y,
         stride_y,
         plane_u,
         stride_u,
         plane_v,
         stride_v,
-        &mut rgba,
-        width * 4,
-        width as i32,
-        height as i32,
+        bytes,
+        row_bytes as u32,
+        size.0 as i32,
+        size.1 as i32,
     );
-    // ABGR is R,G,B,A in memory on little-endian: drop the alpha.
-    let rgb: Vec<u8> = rgba
-        .chunks_exact(4)
-        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
-        .collect();
-    let mut jpeg = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
-        .encode(&rgb, width, height, image::ExtendedColorType::Rgb8)
-        .expect("a camera frame encodes as JPEG in memory");
-    jpeg
 }
 
 fn rows_fit(width: usize, height: usize, row_bytes: usize, length: usize) -> bool {
@@ -283,21 +278,36 @@ impl MaskInference for VisionSegmenter {
     }
 }
 
+/// One Vision quality alone, without the step-down and without the model behind it, so a
+/// measurement shows what Vision does. A mask that holds nobody is returned as it is.
+#[cfg(target_os = "macos")]
+pub struct FixedVision(pub Quality);
+
+#[cfg(target_os = "macos")]
+impl MaskInference for FixedVision {
+    fn infer(&mut self, frame: I420Buffer) -> Result<Mask> {
+        apple::mask(&frame, self.0)
+            .map_err(|error| Error::Webrtc(format!("segmentation: apple vision: {error}")))
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod apple {
     use std::ffi::c_void;
 
-    use libwebrtc::video_frame::I420Buffer;
+    use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _};
     use objc2::msg_send;
     use objc2::rc::{Allocated, Retained, autoreleasepool};
     use objc2::runtime::{AnyClass, AnyObject, Bool};
     use objc2_foundation::NSString;
 
-    use super::{Quality, mask_from_bytes};
+    use super::{Quality, mask_from_bytes, request_size, write_bgra};
     use crate::mask::Mask;
 
     /// `kCVPixelFormatType_OneComponent8` from CoreVideo.
     const MASK_FORMAT_ONE_COMPONENT_8: u32 = 0x4C30_3038;
+    /// `kCVPixelFormatType_32BGRA`.
+    const FRAME_FORMAT_BGRA: u32 = 0x4247_5241;
     /// `kCVPixelBufferLock_ReadOnly`.
     const LOCK_READ_ONLY: u64 = 1;
 
@@ -308,6 +318,15 @@ mod apple {
 
     #[link(name = "CoreVideo", kind = "framework")]
     unsafe extern "C" {
+        fn CVPixelBufferCreate(
+            allocator: *const c_void,
+            width: usize,
+            height: usize,
+            format: u32,
+            attributes: *const c_void,
+            pixel_buffer: *mut *mut c_void,
+        ) -> i32;
+        fn CVPixelBufferRelease(pixel_buffer: *mut c_void);
         fn CVPixelBufferLockBaseAddress(pixel_buffer: *mut c_void, flags: u64) -> i32;
         fn CVPixelBufferUnlockBaseAddress(pixel_buffer: *mut c_void, flags: u64) -> i32;
         fn CVPixelBufferGetBaseAddress(pixel_buffer: *mut c_void) -> *mut c_void;
@@ -330,49 +349,100 @@ mod apple {
         }
     }
 
-    /// One person mask from Vision. Runs inside one autorelease pool: every
-    /// object below is freed when it ends, also on the error paths.
-    pub(super) fn mask(frame: &I420Buffer, quality: Quality) -> Result<Mask, String> {
-        let jpeg = super::jpeg_of_frame(frame);
-        autoreleasepool(|_| {
-            let data: Retained<AnyObject> = unsafe {
-                msg_send![
-                    class(c"NSData")?,
-                    dataWithBytes: jpeg.as_ptr().cast::<c_void>(),
-                    length: jpeg.len()
-                ]
+    /// The frame as Vision reads it without decoding anything.
+    struct FrameBuffer(*mut c_void);
+
+    impl FrameBuffer {
+        fn new(frame: &I420Buffer) -> Result<FrameBuffer, String> {
+            let (width, height) = request_size(frame.width(), frame.height());
+            let mut pixels = std::ptr::null_mut();
+            let status = unsafe {
+                CVPixelBufferCreate(
+                    std::ptr::null(),
+                    width as usize,
+                    height as usize,
+                    FRAME_FORMAT_BGRA,
+                    std::ptr::null(),
+                    &mut pixels,
+                )
             };
-            let request: Allocated<AnyObject> =
-                unsafe { msg_send![class(c"VNGeneratePersonSegmentationRequest")?, alloc] };
-            let request: Option<Retained<AnyObject>> = unsafe { msg_send![request, init] };
-            let request = request.ok_or("the vision request did not initialize")?;
-            unsafe {
-                let _: () = msg_send![&request, setQualityLevel: level(quality)];
-                let _: () = msg_send![&request, setOutputPixelFormat: MASK_FORMAT_ONE_COMPONENT_8];
+            if status != 0 || pixels.is_null() {
+                return Err(format!("no buffer for the frame, error {status}"));
             }
-            let requests: Retained<AnyObject> =
-                unsafe { msg_send![class(c"NSArray")?, arrayWithObject: &*request] };
-            let handler: Allocated<AnyObject> =
-                unsafe { msg_send![class(c"VNImageRequestHandler")?, alloc] };
-            let options: Option<&AnyObject> = None;
-            let handler: Option<Retained<AnyObject>> =
-                unsafe { msg_send![handler, initWithData: &*data, options: options] };
-            let handler = handler.ok_or("the vision handler did not initialize")?;
-            let mut error: *mut AnyObject = std::ptr::null_mut();
-            // BOOL is a C bool only on arm64; Bool reads both.
-            let succeeded: Bool =
-                unsafe { msg_send![&handler, performRequests: &*requests, error: &mut error] };
-            if !succeeded.as_bool() {
-                return Err(error_message(error));
+            let buffer = FrameBuffer(pixels);
+            if unsafe { CVPixelBufferLockBaseAddress(pixels, 0) } != 0 {
+                return Err("the frame buffer cannot be written".to_owned());
             }
-            let results: Option<Retained<AnyObject>> = unsafe { msg_send![&request, results] };
-            let observation: Option<Retained<AnyObject>> =
-                results.and_then(|results| unsafe { msg_send![&results, firstObject] });
-            let observation = observation.ok_or("vision found no person mask")?;
-            // CVPixelBufferRef is a CF pointer, not an object.
-            let pixel_buffer: *mut c_void = unsafe { msg_send![&observation, pixelBuffer] };
-            read_mask(pixel_buffer)
+            let base = unsafe { CVPixelBufferGetBaseAddress(pixels) }.cast::<u8>();
+            let row_bytes = unsafe { CVPixelBufferGetBytesPerRow(pixels) };
+            let written = !base.is_null();
+            if written {
+                // Every row has `row_bytes`, and nobody else has the buffer yet.
+                let bytes =
+                    unsafe { std::slice::from_raw_parts_mut(base, row_bytes * height as usize) };
+                write_bgra(frame, row_bytes, bytes);
+            }
+            unsafe { CVPixelBufferUnlockBaseAddress(pixels, 0) };
+            written
+                .then_some(buffer)
+                .ok_or_else(|| "the frame buffer has no pixels".to_owned())
+        }
+    }
+
+    impl Drop for FrameBuffer {
+        fn drop(&mut self) {
+            unsafe { CVPixelBufferRelease(self.0) };
+        }
+    }
+
+    /// One person mask from Vision. Runs inside one autorelease pool: every object below is freed
+    /// when it ends, also on the error paths.
+    pub(super) fn mask(frame: &I420Buffer, quality: Quality) -> Result<Mask, String> {
+        // A new request for every frame: a kept one is not faster, and its fast masks change with
+        // the frames before.
+        autoreleasepool(|_| {
+            let request = new_request(quality)?;
+            perform(&request, frame)
         })
+    }
+
+    fn new_request(quality: Quality) -> Result<Retained<AnyObject>, String> {
+        let request: Allocated<AnyObject> =
+            unsafe { msg_send![class(c"VNGeneratePersonSegmentationRequest")?, alloc] };
+        let request: Option<Retained<AnyObject>> = unsafe { msg_send![request, init] };
+        let request = request.ok_or("the vision request did not initialize")?;
+        unsafe {
+            let _: () = msg_send![&request, setQualityLevel: level(quality)];
+            let _: () = msg_send![&request, setOutputPixelFormat: MASK_FORMAT_ONE_COMPONENT_8];
+        }
+        Ok(request)
+    }
+
+    fn perform(request: &AnyObject, frame: &I420Buffer) -> Result<Mask, String> {
+        let buffer = FrameBuffer::new(frame)?;
+        let requests: Retained<AnyObject> =
+            unsafe { msg_send![class(c"NSArray")?, arrayWithObject: request] };
+        let options: Retained<AnyObject> =
+            unsafe { msg_send![class(c"NSDictionary")?, dictionary] };
+        let handler: Allocated<AnyObject> =
+            unsafe { msg_send![class(c"VNImageRequestHandler")?, alloc] };
+        let handler: Option<Retained<AnyObject>> =
+            unsafe { msg_send![handler, initWithCVPixelBuffer: buffer.0, options: &*options] };
+        let handler = handler.ok_or("the vision handler did not initialize")?;
+        let mut error: *mut AnyObject = std::ptr::null_mut();
+        // BOOL is a C bool only on arm64; Bool reads both.
+        let succeeded: Bool =
+            unsafe { msg_send![&handler, performRequests: &*requests, error: &mut error] };
+        if !succeeded.as_bool() {
+            return Err(error_message(error));
+        }
+        let results: Option<Retained<AnyObject>> = unsafe { msg_send![request, results] };
+        let observation: Option<Retained<AnyObject>> =
+            results.and_then(|results| unsafe { msg_send![&results, firstObject] });
+        let observation = observation.ok_or("vision found no person mask")?;
+        // CVPixelBufferRef is a CF pointer, not an object.
+        let pixel_buffer: *mut c_void = unsafe { msg_send![&observation, pixelBuffer] };
+        read_mask(pixel_buffer)
     }
 
     fn error_message(error: *mut AnyObject) -> String {
@@ -520,30 +590,50 @@ mod tests {
         assert_eq!(policy.quality(), Some(Quality::Balanced));
     }
 
-    fn frame_of(width: u32, height: u32) -> I420Buffer {
-        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-        for index in 0..width * height {
-            rgba.extend_from_slice(&[(index % width) as u8, (index / width) as u8, 64, 255]);
+    /// Another colour in every quarter, as R,G,B.
+    fn colour_at(x: u32, y: u32, (width, height): (u32, u32)) -> [u8; 3] {
+        match (x < width / 2, y < height / 2) {
+            (true, true) => [200, 40, 90],
+            (false, true) => [30, 120, 60],
+            (true, false) => [90, 90, 200],
+            (false, false) => [240, 220, 30],
         }
-        crate::camera::i420_from_rgba(&rgba, width, height)
     }
 
     #[test]
-    fn a_frame_becomes_a_jpeg_at_its_own_size_or_at_the_cap() {
-        for (width, height) in [(160u32, 90u32), (1024, 576)] {
-            let jpeg = jpeg_of_frame(&frame_of(width, height));
-            assert_eq!(&jpeg[..2], [0xFF, 0xD8], "JPEG start");
-            let decoded = image::load_from_memory(&jpeg).unwrap();
-            let expected = if width > MAX_WIDTH {
-                (MAX_WIDTH, (height * MAX_WIDTH / width) & !1)
-            } else {
-                (width, height)
-            };
-            assert_eq!(
-                (decoded.width(), decoded.height()),
-                expected,
-                "{width}x{height}"
-            );
+    fn a_frame_is_written_at_its_own_size_or_at_the_cap() {
+        for (size, expected) in [
+            ((160, 90), (160, 90)),
+            ((161, 91), (161, 91)),
+            ((1024, 576), (512, 288)),
+            ((1023, 577), (512, 288)),
+        ] {
+            let (width, height) = size;
+            assert_eq!(request_size(width, height), expected);
+            let rgba: Vec<u8> = (0..width * height)
+                .flat_map(|index| {
+                    let [red, green, blue] = colour_at(index % width, index / width, size);
+                    [red, green, blue, 255]
+                })
+                .collect();
+            let frame = crate::camera::i420_from_rgba(&rgba, width, height);
+            let row_bytes = expected.0 as usize * 4 + 64;
+            let mut bytes = vec![7u8; row_bytes * expected.1 as usize];
+            write_bgra(&frame, row_bytes, &mut bytes);
+            for (y, row) in (0u32..).zip(bytes.chunks_exact(row_bytes)) {
+                let (pixels, padding) = row.split_at(expected.0 as usize * 4);
+                assert!(padding.iter().all(|&byte| byte == 7), "the padding stays");
+                for (x, pixel) in (0u32..).zip(pixels.chunks_exact(4)) {
+                    // Scaling and chroma mix the colours where the quarters meet.
+                    if x.abs_diff(expected.0 / 2) < 4 || y.abs_diff(expected.1 / 2) < 4 {
+                        continue;
+                    }
+                    let [red, green, blue] = colour_at(x, y, expected);
+                    for (written, wanted) in pixel.iter().zip([blue, green, red, 255]) {
+                        assert!(written.abs_diff(wanted) <= 4, "{size:?} {x},{y}: {pixel:?}");
+                    }
+                }
+            }
         }
     }
 

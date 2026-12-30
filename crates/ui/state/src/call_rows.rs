@@ -37,9 +37,10 @@ pub struct RecordingCard {
     pub thumbnail: Option<ImageRef>,
     pub transcript: bool,
     pub expires_in_days: Option<i64>,
+    pub organizer_id: Option<String>,
 }
 
-/// The card Teams puts under the "Meeting ended" line of a meeting with a recording.
+/// The card Teams puts under the "Meeting ended" or "Call ended" line of one with a recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecapCard {
     pub title: String,
@@ -96,6 +97,10 @@ impl CallNames<'_> {
             .or_else(|| self.names.get(user_id?).cloned())
     }
 
+    pub(crate) fn roster_line(&self, event: &RosterEvent) -> String {
+        roster_text(event, |user_id, given| self.roster_name(user_id, given))
+    }
+
     fn roster_name(&self, user_id: Option<&str>, given: Option<&str>) -> String {
         if user_id.is_some() && user_id == self.my_user_id {
             return app_base::ui_locale::tr("common.you");
@@ -122,7 +127,7 @@ pub fn roster_card(
         extra_participants: 0,
         notice: CallNotice {
             stamp: notice_stamp(created_at, clock),
-            text: roster_text(event, |user_id, given| names.roster_name(user_id, given)),
+            text: names.roster_line(event),
             emphasis: None,
         },
         recap: None,
@@ -263,7 +268,7 @@ impl CallTimeline {
         ended_at: DateTime<Utc>,
         clock: &CallClock,
     ) -> Option<RecapCard> {
-        if ended.phase != CallPhase::Ended || ended.call_type != CallType::Meeting {
+        if ended.phase != CallPhase::Ended {
             return None;
         }
         let saved = self.saved.get(&ended.call_id)?;
@@ -288,6 +293,12 @@ impl CallTimeline {
             .title
             .clone()
             .filter(|title| !title.trim().is_empty())
+            .map(|title| match ended.call_type {
+                CallType::Meeting => title,
+                CallType::Call => {
+                    app_base::ui_locale::tr_with("state.call.recap_call_with", &[("name", &title)])
+                }
+            })
             .or_else(|| saved.event.recording.as_ref()?.title())
             .unwrap_or_else(|| app_base::ui_locale::tr("state.call.meeting"));
         Some(RecapCard {
@@ -385,6 +396,7 @@ fn recording_card(
         }),
         transcript,
         expires_in_days: meeting.expiry_days.get(message_id).copied(),
+        organizer_id: recording.organizer_id.clone(),
     })
 }
 
@@ -469,6 +481,25 @@ fn roster_text(
                 &[("initiator", &initiator), ("app", &app)],
             )
         }
+        RosterChange::AppRemoved => {
+            let app = event
+                .app_name
+                .clone()
+                .unwrap_or_else(|| tr("state.roster.unnamed_app"));
+            tr_with(
+                "state.roster.removed",
+                &[("initiator", &initiator), ("targets", &app)],
+            )
+        }
+        RosterChange::MessagePinned => tr_with("state.roster.pinned", &[("initiator", &initiator)]),
+        RosterChange::MessageUnpinned => {
+            tr_with("state.roster.unpinned", &[("initiator", &initiator)])
+        }
+        RosterChange::PictureChanged => {
+            tr_with("state.roster.picture_changed", &[("initiator", &initiator)])
+        }
+        RosterChange::RetentionDeleted => tr("state.roster.retention_deleted"),
+        RosterChange::EarlierHidden => tr("state.roster.earlier_hidden"),
         RosterChange::Added => {
             let args = [
                 ("initiator", initiator.as_str()),
@@ -710,6 +741,7 @@ mod tests {
             participant_ids: Vec::new(),
             participant_names: Vec::new(),
             recording: None,
+            huddle: false,
         }
     }
 
@@ -867,6 +899,38 @@ mod tests {
             notice_line(shown.last().unwrap()),
             "Recording has been saved to Vera Organizer's OneDrive and will expire in 56 days."
         );
+    }
+
+    #[test]
+    fn a_recorded_call_carries_the_recap_card_too() {
+        let events: Vec<CallEvent> = fixture_records()
+            .iter()
+            .filter_map(teams_core::call_event)
+            .map(|event| CallEvent {
+                call_type: CallType::Call,
+                ..event
+            })
+            .collect();
+        let records = fixture_records();
+        let shown: Vec<Option<CallEvent>> = events.iter().cloned().map(Some).collect();
+        let timeline = CallTimeline::with_records(&shown, &records.iter().collect::<Vec<_>>());
+        let meeting = MeetingInfo {
+            title: Some("Mara Lindqvist".to_owned()),
+            ..MeetingInfo::default()
+        };
+        let clock = CallClock {
+            offset: FixedOffset::east_opt(0).unwrap().into(),
+            today: NaiveDate::from_ymd_opt(2026, 10, 30).unwrap(),
+            meeting: &meeting,
+        };
+        let recaps: Vec<RecapCard> = events
+            .iter()
+            .zip(&records)
+            .filter_map(|(event, record)| timeline.recap(event, record.created_at, &clock))
+            .collect();
+        assert_eq!(recaps.len(), 1);
+        assert_eq!(recaps[0].title, "Call with Mara Lindqvist");
+        assert!(recaps[0].recording.url.is_some());
     }
 
     #[test]

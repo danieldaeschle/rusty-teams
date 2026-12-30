@@ -8,6 +8,8 @@ const HIDE_TIMER_META_KEY: &str = "call_hide_timer";
 const CAPTION_SIZE_META_KEY: &str = "call_caption_size";
 const CAPTION_POSITION_META_KEY: &str = "call_caption_position";
 const SIDE_PANEL_WIDTH_META_KEY: &str = "call_side_panel_width";
+const SHARE_AS_LIST_META_KEY: &str = "call_share_as_list";
+const SHARE_PREVIEW_SMALL_META_KEY: &str = "call_share_preview_small";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CallLayout {
@@ -55,6 +57,9 @@ pub struct ViewSettings {
     pub caption_position: CaptionPosition,
     /// Width the user dragged the side panels to, in whole pixels.
     pub side_panel_width: u32,
+    /// The share panel lists the windows without pictures.
+    pub share_as_list: bool,
+    pub share_preview_small: bool,
 }
 
 impl Default for ViewSettings {
@@ -69,6 +74,8 @@ impl Default for ViewSettings {
             caption_size: CaptionSize::Medium,
             caption_position: CaptionPosition::Bottom,
             side_panel_width: SIDE_PANEL_WIDTH as u32,
+            share_as_list: false,
+            share_preview_small: false,
         }
     }
 }
@@ -112,6 +119,8 @@ impl ViewSettings {
                 .map_or(SIDE_PANEL_WIDTH as u32, |width| {
                     width.max(SIDE_PANEL_WIDTH as u32)
                 }),
+            share_as_list: flag(SHARE_AS_LIST_META_KEY, false),
+            share_preview_small: flag(SHARE_PREVIEW_SMALL_META_KEY, false),
             ..ViewSettings::default()
         }
     }
@@ -133,6 +142,12 @@ impl ViewSettings {
             SIDE_PANEL_WIDTH_META_KEY,
             &self.side_panel_width.to_string(),
         );
+        for (key, on) in [
+            (SHARE_AS_LIST_META_KEY, self.share_as_list),
+            (SHARE_PREVIEW_SMALL_META_KEY, self.share_preview_small),
+        ] {
+            let _ = store.set_meta(key, if on { "1" } else { "0" });
+        }
     }
 
     pub fn choose(&mut self, layout: CallLayout) {
@@ -173,6 +188,8 @@ mod tests {
         settings.caption_size = CaptionSize::Large;
         settings.caption_position = CaptionPosition::Top;
         settings.side_panel_width = 480;
+        settings.share_as_list = true;
+        settings.share_preview_small = true;
         settings.save(&store);
         let loaded = ViewSettings::load(&store);
         assert_eq!(loaded.layout, CallLayout::Speaker);

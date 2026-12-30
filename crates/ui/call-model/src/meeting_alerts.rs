@@ -1,0 +1,170 @@
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+
+/// Teams: `FIVE_MINUTES_IN_MILISECONDS`, the notice stays for 20 seconds.
+const END_LEAD: chrono::Duration = chrono::Duration::minutes(5);
+const END_SHOWN: chrono::Duration = chrono::Duration::seconds(20);
+/// Teams: `lowerHandUfdDelayInMs`, and 12 seconds for a notice of this kind.
+const HAND_DELAY: Duration = Duration::from_secs(3);
+const HAND_SHOWN: Duration = Duration::from_secs(12);
+
+/// Says once that the planned end is five minutes away. Whoever joins later than that is not told.
+#[derive(Debug, Clone, Default)]
+pub struct EndAlert {
+    armed: Option<DateTime<Utc>>,
+    shown_at: Option<DateTime<Utc>>,
+}
+
+impl EndAlert {
+    pub fn step(&mut self, end: Option<DateTime<Utc>>, now: DateTime<Utc>) {
+        if self.shown_at.is_some_and(|shown| now >= shown + END_SHOWN) {
+            self.shown_at = None;
+        }
+        match end {
+            Some(end) if now < end - END_LEAD => self.armed = Some(end),
+            Some(end) if self.armed == Some(end) => {
+                self.armed = None;
+                self.shown_at = (now < end).then_some(now);
+            }
+            _ => self.armed = None,
+        }
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.shown_at.is_some()
+    }
+
+    pub fn close(&mut self) {
+        self.shown_at = None;
+    }
+}
+
+/// Lowers the own raised hand some seconds after its owner spoke, unless they keep it raised.
+#[derive(Debug, Clone, Default)]
+pub struct HandAlert {
+    was_speaking: bool,
+    due: Option<Instant>,
+    shown_at: Option<Instant>,
+    done: bool,
+}
+
+impl HandAlert {
+    /// True when the hand goes down now.
+    pub fn step(&mut self, raised: bool, speaking: bool, now: Instant) -> bool {
+        let was_speaking = std::mem::replace(&mut self.was_speaking, speaking);
+        let started = speaking && !was_speaking;
+        if !raised {
+            *self = HandAlert {
+                was_speaking: speaking,
+                ..Default::default()
+            };
+            return false;
+        }
+        if let Some(shown) = self.shown_at {
+            let over = now >= shown + HAND_SHOWN;
+            if over {
+                self.shown_at = None;
+            }
+            return over;
+        }
+        if self.done {
+            return false;
+        }
+        if started {
+            self.due = Some(now + HAND_DELAY);
+        }
+        if self.due.is_some_and(|due| now >= due) {
+            self.done = true;
+            self.shown_at = Some(now);
+        }
+        false
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.shown_at.is_some()
+    }
+
+    pub fn keep_raised(&mut self) {
+        self.shown_at = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_end_is_told_once_five_minutes_before_and_goes_away() {
+        let end = DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::hours(1);
+        let before = |seconds| end - chrono::Duration::seconds(seconds);
+        let mut alert = EndAlert::default();
+        let mut shown_at = |seconds| {
+            alert.step(Some(end), before(seconds));
+            alert.is_shown()
+        };
+        assert!(!shown_at(301));
+        assert!(shown_at(300));
+        assert!(shown_at(281));
+        assert!(!shown_at(280));
+        assert!(!shown_at(200));
+
+        let mut late = EndAlert::default();
+        late.step(Some(end), before(200));
+        assert!(!late.is_shown());
+        let mut unknown = EndAlert::default();
+        unknown.step(None, before(300));
+        assert!(!unknown.is_shown());
+    }
+
+    #[test]
+    fn a_meeting_that_got_longer_is_told_at_its_new_end() {
+        let end = DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::hours(1);
+        let later = end + chrono::Duration::minutes(30);
+        let mut alert = EndAlert::default();
+        alert.step(Some(end), end - chrono::Duration::minutes(6));
+        alert.step(Some(later), end - chrono::Duration::minutes(5));
+        assert!(!alert.is_shown());
+        alert.step(Some(later), later - chrono::Duration::minutes(5));
+        assert!(alert.is_shown());
+    }
+
+    #[test]
+    fn a_hand_goes_down_after_its_owner_spoke() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut alert = HandAlert::default();
+        // Talking while raising the hand is not yet the turn.
+        assert!(!alert.step(false, true, at(0)));
+        assert!(!alert.step(true, true, at(10)));
+        assert!(!alert.is_shown());
+        alert.step(true, false, at(11));
+        alert.step(true, true, at(12));
+        alert.step(true, false, at(14));
+        assert!(!alert.is_shown());
+        alert.step(true, false, at(15));
+        assert!(alert.is_shown());
+        assert!(!alert.step(true, false, at(26)));
+        assert!(alert.step(true, false, at(27)));
+    }
+
+    #[test]
+    fn a_hand_kept_raised_is_not_asked_about_again() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut alert = HandAlert::default();
+        let speak = |alert: &mut HandAlert, from| {
+            alert.step(true, false, at(from));
+            alert.step(true, true, at(from + 1));
+            alert.step(true, true, at(from + 4));
+        };
+        speak(&mut alert, 0);
+        alert.keep_raised();
+        assert!(!alert.step(true, true, at(60)));
+        speak(&mut alert, 70);
+        assert!(!alert.is_shown());
+        alert.step(false, false, at(80));
+        speak(&mut alert, 90);
+        assert!(alert.is_shown());
+    }
+}

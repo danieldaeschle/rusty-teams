@@ -1,6 +1,7 @@
 use crate::views::image_memory::bounded;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use chrono::Local;
 use gpui_kit::base::GlobalState;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -10,8 +11,9 @@ use gpui_kit::*;
 
 use super::avatar::{person_avatar, person_avatar_filling};
 use super::reaction_picker::PickHandler;
+use super::spoken;
 use crate::data::Directory;
-use crate::emoticons::emoji_presentation;
+use crate::emoticons::{picture, reaction_label};
 use crate::reaction_model::{
     ReactionEntry, ReactionTab, Reactor, chip_tooltip, reaction_entries, reaction_tabs,
     reaction_time_label, shows_faces,
@@ -26,12 +28,6 @@ const ENTRY_EMOJI_SIZE: f32 = 17.;
 const PILL_TEXT_SIZE: f32 = 12.;
 const PILL_GAP: f32 = 3.;
 const MINE_TINT: f32 = 0.35;
-const MINE_RING: f32 = 1.5;
-const MINE_RING_ALPHA: f32 = 0.7;
-// Emoji fonts draw their glyphs below the centre of the line box: measured 0.5-1 px (Noto Color
-// Emoji) and 1-2 px (Segoe UI Emoji) at 14 px. A line box shorter by twice the lift raises the
-// baseline by the lift.
-const EMOJI_LIFT: f32 = 0.07;
 const FACE_SIZE: f32 = 18.;
 const FACE_RING: f32 = 1.;
 const FACE_OVERLAP: f32 = 6.;
@@ -84,14 +80,7 @@ fn faces_width(count: usize) -> f32 {
 
 fn reaction_emoji(glyph: &str, label: &str, size: f32, directory: &Directory) -> AnyElement {
     let Some(image) = custom_emoji_image(glyph) else {
-        return div()
-            .flex_none()
-            .h(px(size))
-            .text_size(px(size))
-            .font_family(theme::EMOJI_FONT_FAMILY)
-            .line_height(px(size - 2. * (size * EMOJI_LIFT).round()))
-            .child(emoji_presentation(label))
-            .into_any_element();
+        return reaction_label(label, size).into_any_element();
     };
     match directory.image(&image.url) {
         Some(entry) => img(bounded(entry.path.clone()))
@@ -101,11 +90,37 @@ fn reaction_emoji(glyph: &str, label: &str, size: f32, directory: &Directory) ->
             .size(px(size))
             .object_fit(ObjectFit::Contain)
             .flex_none()
+            // A file that is in and cannot be read.
+            .with_fallback({
+                let name = image.alt.clone().unwrap_or_default();
+                move || emoji_name(name.clone())
+            })
             .into_any_element(),
         None if directory.image_failed(&image.url) => div()
             .child(image.alt.unwrap_or_default())
             .into_any_element(),
         None => div().size(px(size)).flex_none().into_any_element(),
+    }
+}
+
+fn emoji_name(name: String) -> AnyElement {
+    div()
+        .w_full()
+        .truncate()
+        .text_size(theme::text_caption())
+        .child(name)
+        .into_any_element()
+}
+
+/// A reaction in the message bar or a customize slot: the picture of an org emoji, its name when
+/// that failed, or the emoji.
+pub(super) fn quick_reaction(glyph: &str, size: f32, directory: &Directory) -> AnyElement {
+    match chatsvc::custom_emoji(glyph) {
+        Some(emoji) if directory.image_failed(&emoji.image_url()) => {
+            emoji_name(emoji.name.to_owned())
+        }
+        Some(_) => reaction_emoji(glyph, glyph, size, directory),
+        None => picture(glyph, size).into_any_element(),
     }
 }
 
@@ -138,7 +153,6 @@ fn pill_content(chip: &ReactionChip, background: Hsla, directory: &Directory) ->
 
 fn pill(
     chip: &ReactionChip,
-    index: usize,
     own: bool,
     directory: &Directory,
     react: Option<PickHandler>,
@@ -159,9 +173,9 @@ fn pill(
     } else {
         (theme::border_strong(), theme::text_soft())
     };
-    let ring = if chip.mine { MINE_RING } else { 0. };
     let glyph = chip.click_glyph.clone();
     let tooltip_text = chip_tooltip(chip);
+    let (spoken, pressed) = (spoken::reaction_label(chip), chip.mine);
     let toggle = controls.map(|controls| {
         let is_open = controls
             .popover
@@ -176,23 +190,19 @@ fn pill(
     });
     h_flex()
         .id(ElementId::Name(
-            format!("reaction-{index}-{}", chip.reaction_type).into(),
+            format!("reaction-{}", chip.reaction_type).into(),
         ))
         .h(px(PILL_HEIGHT))
         .flex_none()
-        .pl(px(5. - ring))
+        .pl(px(5.))
         .pr(px(if shows_faces(chip.reactors.len()) {
-            2. - ring
+            2.
         } else {
-            8. - ring
+            8.
         }))
         .items_center()
         .rounded(px(PILL_HEIGHT / 2.))
         .bg(background)
-        .when(chip.mine, |pill| {
-            pill.border(px(MINE_RING))
-                .border_color(theme::accent().opacity(MINE_RING_ALPHA))
-        })
         .text_size(px(PILL_TEXT_SIZE))
         .line_height(px(PILL_HEIGHT))
         .text_color(foreground)
@@ -210,10 +220,12 @@ fn pill(
         })
         .when_some(react, |pill, react| {
             pill.cursor_pointer()
+                .button_named(spoken)
+                .aria_toggled(pressed.into())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                     GlobalState::suppress_text_selection(cx)
                 })
-                .on_click(move |_, window, cx| {
+                .on_press(move |_, window, cx| {
                     cx.stop_propagation();
                     react(&glyph, window, cx);
                 })
@@ -237,7 +249,7 @@ fn tab_button(
         .items_center()
         .rounded(px(7.))
         .cursor_pointer()
-        .text_size(px(12.5))
+        .text_size(theme::text_small())
         .text_color(if active {
             theme::text()
         } else {
@@ -275,7 +287,7 @@ fn entry_row(entry: &ReactionEntry, directory: &Directory) -> Div {
                 .min_w_0()
                 .child(
                     div()
-                        .text_size(px(13.5))
+                        .text_size(theme::text_label())
                         .text_color(theme::text())
                         .truncate()
                         .child(entry.reactor.display_name()),
@@ -287,7 +299,7 @@ fn entry_row(entry: &ReactionEntry, directory: &Directory) -> Div {
                         .map(|time| reaction_time_label(time, &Local::now()))
                         .map(|time| {
                             div()
-                                .text_size(px(11.5))
+                                .text_size(theme::text_caption())
                                 .text_color(theme::text_muted())
                                 .child(time)
                         }),
@@ -356,7 +368,6 @@ fn popover(
 
 pub fn reaction_pills(
     chips: &[ReactionChip],
-    index: usize,
     own: bool,
     directory: &Directory,
     react: Option<PickHandler>,
@@ -372,7 +383,7 @@ pub fn reaction_pills(
             div()
                 .relative()
                 .flex_none()
-                .child(pill(chip, index, own, directory, react.clone(), controls))
+                .child(pill(chip, own, directory, react.clone(), controls))
                 .when_some(open_here, |wrapper, (controls, state)| {
                     wrapper.child(popover(chips, state.tab.as_deref(), directory, controls))
                 })

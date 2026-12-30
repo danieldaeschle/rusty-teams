@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use chatsvc::sounds::RingtoneCallType;
 use chatsvc::{
     CallbackReplier, Confirmed, InstanceNames, Liveness, Realtime, RealtimeConfig, RealtimeEvent,
     StatusEvent, TrouterCallback, TrouterEndpoint,
@@ -155,9 +156,11 @@ pub struct IncomingRing {
     pub ring_id: u64,
     pub caller: Caller,
     pub thread_id: Option<String>,
+    pub message_id: Option<String>,
     pub video: bool,
     pub is_group: bool,
     pub subject: Option<String>,
+    pub call_type: RingtoneCallType,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -174,7 +177,11 @@ pub enum EngineEvent {
 }
 
 enum RingCommand {
-    Accept(AcceptMode, oneshot::Sender<Option<CallHandle>>),
+    Accept {
+        mode: AcceptMode,
+        concurrent: bool,
+        answer: oneshot::Sender<Option<CallHandle>>,
+    },
     Decline,
     Drop,
 }
@@ -220,7 +227,7 @@ pub(crate) struct Inner {
     pub(crate) identity: SelfIdentity,
     pub(crate) gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) relay: RelayCache,
-    conversation_service_url: String,
+    pub(crate) conversation_service_url: String,
     endpoint: CallbackEndpoint,
     liveness: Liveness,
     realtime_retry: Option<Arc<tokio::sync::Notify>>,
@@ -239,6 +246,14 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
+    /// The callbacks of a personal call arrive through its page, which must not navigate from the
+    /// first ring to the end of the call. A work call has a socket of its own.
+    pub(crate) fn hold_page(&self) -> Option<session::TabHold> {
+        self.config
+            .personal
+            .then(|| self.session.hold_tab(session::App::Personal))
+    }
+
     pub(crate) fn endpoint(&self) -> TrouterEndpoint {
         self.endpoint.announced.borrow().clone()
     }
@@ -615,6 +630,10 @@ impl CallEngine {
         self.inner.session.clone()
     }
 
+    pub fn user_id(&self) -> &str {
+        &self.inner.identity.object_id
+    }
+
     pub fn start_call(&self, spec: CallSpec) -> CallHandle {
         self.start_call_with(spec, false, false)
     }
@@ -659,7 +678,12 @@ impl CallEngine {
         prepared
     }
 
-    pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {
+    pub async fn accept_ring(
+        &self,
+        ring_id: u64,
+        mode: AcceptMode,
+        concurrent: bool,
+    ) -> Option<CallHandle> {
         let commands = self
             .inner
             .rings
@@ -668,7 +692,13 @@ impl CallEngine {
             .get(&ring_id)
             .cloned()?;
         let (answer, handle) = oneshot::channel();
-        commands.send(RingCommand::Accept(mode, answer)).ok()?;
+        commands
+            .send(RingCommand::Accept {
+                mode,
+                concurrent,
+                answer,
+            })
+            .ok()?;
         handle.await.ok().flatten()
     }
 
@@ -842,6 +872,10 @@ impl CallEngine {
         if self.inner.already_seen(&notification) {
             return;
         }
+        self.start_ring(notification);
+    }
+
+    fn start_ring(&self, notification: CallNotification) {
         let ring_id = self.inner.next_ring_id.fetch_add(1, Ordering::SeqCst);
         let (commands, receiver) = mpsc::unbounded_channel();
         self.inner
@@ -849,7 +883,13 @@ impl CallEngine {
             .lock()
             .expect("rings lock")
             .insert(ring_id, commands);
-        tokio::spawn(ring_task(self.clone(), notification, ring_id, receiver));
+        // Held here, not in the task: the page could move before the task runs.
+        let page_stays = self.inner.hold_page();
+        let engine = self.clone();
+        tokio::spawn(async move {
+            let _page_stays = page_stays;
+            ring_task(engine, notification, ring_id, receiver).await;
+        });
     }
 }
 
@@ -912,13 +952,17 @@ async fn ring_task(
     {
         timeline.record("ringing progress failed", error.to_string());
     }
+    let (thread_id, message_id) =
+        incoming_group_chat(attached.conversation.as_ref(), &notification);
     inner.emit(EngineEvent::Incoming(IncomingRing {
         ring_id,
         caller: notification.caller.clone(),
-        thread_id: notification.thread_id.clone(),
+        thread_id,
+        message_id,
         video: notification.video,
         is_group: notification.is_multi_party,
         subject: notification.subject.clone(),
+        call_type: notification.call_type,
     }));
     ring_wait_loop(
         engine,
@@ -935,6 +979,22 @@ async fn ring_task(
         RING_TIMEOUT + RING_TASK_GRACE,
     )
     .await;
+}
+
+fn incoming_group_chat(
+    conversation: Option<&crate::signaling::Conversation>,
+    notification: &CallNotification,
+) -> (Option<String>, Option<String>) {
+    let notification_thread = notification
+        .thread_id
+        .as_deref()
+        .filter(|thread| notification.is_multi_party || thread.trim() != notification.caller.mri);
+    crate::signaling::merge_group_chat(
+        conversation.and_then(|conversation| conversation.chat_thread.as_deref()),
+        conversation.and_then(|conversation| conversation.chat_message_id.as_deref()),
+        notification_thread,
+        notification.message_id.as_deref(),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -967,7 +1027,7 @@ async fn ring_wait_loop(
         tokio::select! {
             biased;
             command = commands.recv() => match command {
-                Some(RingCommand::Accept(_, answer)) if answer.is_closed() => {
+                Some(RingCommand::Accept { answer, .. }) if answer.is_closed() => {
                     if let Some(call_leg) = attached.links.get("callLeg")
                         && let Err(error) = signaling.decline(call_leg).await
                     {
@@ -975,7 +1035,7 @@ async fn ring_wait_loop(
                     }
                     break;
                 }
-                Some(RingCommand::Accept(accept, answer)) => {
+                Some(RingCommand::Accept { mode: accept, concurrent, answer }) => {
                     let (handle, control) = call_channel();
                     let incoming = IncomingCall {
                         callback_changes,
@@ -988,8 +1048,11 @@ async fn ring_wait_loop(
                     };
                     let _ = answer.send(Some(handle));
                     inner.rings.lock().expect("rings lock").remove(&ring_id);
-                    let options = inner.call_options();
+                    let mut options = inner.call_options();
+                    options.concurrent = concurrent;
+                    let page_stays = inner.hold_page();
                     tokio::spawn(async move {
+                        let _page_stays = page_stays;
                         let _ = engine.run(Plan::Incoming(Box::new(incoming)), options, control).await;
                     });
                     return;
@@ -1128,9 +1191,16 @@ mod tests {
         assert!(calling_realtime_config(true, calling_instance_names()).outlast_refused_login);
     }
 
-    struct DummyTransport;
+    #[derive(Default)]
+    struct DummyTransport {
+        holds: Mutex<Vec<(session::App, bool)>>,
+    }
 
     impl session::Transport for DummyTransport {
+        fn hold(&self, app: session::App, held: bool) {
+            self.holds.lock().unwrap().push((app, held));
+        }
+
         fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
             Box::pin(async { Ok(()) })
         }
@@ -1160,7 +1230,7 @@ mod tests {
     }
 
     async fn test_engine_with_events() -> (CallEngine, mpsc::UnboundedReceiver<EngineEvent>) {
-        let transport: Arc<dyn session::Transport> = Arc::new(DummyTransport);
+        let transport: Arc<dyn session::Transport> = Arc::new(DummyTransport::default());
         let session = Session::with_transport(transport.clone(), session::SessionConfig::default())
             .await
             .expect("dummy session");
@@ -1213,7 +1283,9 @@ mod tests {
             is_multi_party: false,
             subject: None,
             thread_id: None,
+            message_id: None,
             video: false,
+            call_type: RingtoneCallType::Regular,
         }
     }
 
@@ -1411,6 +1483,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_personal_call_keeps_its_page_from_the_ring_to_the_end() {
+        for personal in [true, false] {
+            let transport = Arc::new(DummyTransport::default());
+            let (mut engine, _events) = test_engine_with_events().await;
+            let inner = Arc::get_mut(&mut engine.inner).expect("only one engine");
+            inner.config.personal = personal;
+            inner.session =
+                Session::with_transport(transport.clone(), session::SessionConfig::default())
+                    .await
+                    .unwrap();
+            let holds = || transport.holds.lock().unwrap().clone();
+            let held = (session::App::Personal, true);
+            let released = (session::App::Personal, false);
+
+            // Without an attach link the ring ends at once.
+            let mut notification = dummy_notification();
+            notification.links = Default::default();
+            engine.start_ring(notification);
+            assert_eq!(!holds().is_empty(), personal, "before the ring's task ran");
+            let ended = || engine.inner.rings.lock().unwrap().is_empty();
+            while !ended() || holds().len() % 2 == 1 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            let ring = if personal {
+                vec![held, released]
+            } else {
+                vec![]
+            };
+            assert_eq!(holds(), ring);
+
+            let (handle, control) = call_channel();
+            handle.commands.send(crate::CallCommand::Hangup).unwrap();
+            let _ = engine
+                .run(
+                    Plan::Outgoing(CallSpec::Echo),
+                    CallOptions::default(),
+                    control,
+                )
+                .await;
+            let call = if personal {
+                vec![held, released, held, released]
+            } else {
+                vec![]
+            };
+            assert_eq!(holds(), call);
+        }
+    }
+
+    #[tokio::test]
     async fn ring_wait_loop_times_out_after_stop_without_end_callback() {
         let (engine, mut events) = test_engine_with_events().await;
         let weak = Arc::downgrade(&engine.inner);
@@ -1463,5 +1584,72 @@ mod tests {
             weak.upgrade().is_none(),
             "Inner should be dropped once the timed-out ring task exits"
         );
+    }
+
+    #[test]
+    fn group_chat_merge_keeps_thread_and_message_paired() {
+        use crate::signaling::merge_group_chat;
+        // Attach answer supplies a separate meeting chat: must not inherit the push's channel post id.
+        assert_eq!(
+            merge_group_chat(
+                Some("19:meeting_sep@thread.v2"),
+                None,
+                Some("19:channel@thread.tacv2"),
+                Some("1735100000000"),
+            ),
+            (Some("19:meeting_sep@thread.v2".into()), None)
+        );
+        // Same channel thread in attach and push: falls back to push messageId when attach lacks one.
+        assert_eq!(
+            merge_group_chat(
+                Some("19:channel@thread.tacv2"),
+                Some("0"),
+                Some("19:channel@thread.tacv2"),
+                Some("1735100000000"),
+            ),
+            (
+                Some("19:channel@thread.tacv2".into()),
+                Some("1735100000000".into()),
+            )
+        );
+        // Attach conversation carries both threadId and messageId.
+        assert_eq!(
+            merge_group_chat(
+                Some("19:channel@thread.tacv2"),
+                Some("1735200000000"),
+                Some("19:channel@thread.tacv2"),
+                Some("1735100000000"),
+            ),
+            (
+                Some("19:channel@thread.tacv2".into()),
+                Some("1735200000000".into()),
+            )
+        );
+        // Missing attach conversation falls back to push thread + message (rejecting zero/whitespace).
+        assert_eq!(
+            merge_group_chat(
+                None,
+                None,
+                Some(" 19:channel@thread.tacv2 "),
+                Some(" 1735100000000 "),
+            ),
+            (
+                Some("19:channel@thread.tacv2".into()),
+                Some("1735100000000".into()),
+            )
+        );
+        assert_eq!(
+            merge_group_chat(None, None, Some("19:channel@thread.tacv2"), Some("0")),
+            (Some("19:channel@thread.tacv2".into()), None)
+        );
+        assert_eq!(
+            merge_group_chat(None, None, None, Some("1735100000000")),
+            (None, None)
+        );
+
+        // One-to-one ring whose push repeats caller MRI as threadId must not emit caller MRI.
+        let mut direct_ring = dummy_notification();
+        direct_ring.thread_id = Some(direct_ring.caller.mri.clone());
+        assert_eq!(incoming_group_chat(None, &direct_ring), (None, None));
     }
 }

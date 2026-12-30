@@ -2,12 +2,14 @@ use crate::i18n::tr;
 use crate::views::image_memory::preview as scaled_preview;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{LinkPreview, first_public_link};
+use teams_core::{LinkPreview, first_draft_link};
 
+use super::composer::link_access::DraftLinkAccess;
 use super::widgets::icon;
 use crate::app_state::AppHandle;
 use crate::data::Directory;
@@ -21,7 +23,7 @@ const THUMB_MIN_HEIGHT: f32 = 48.;
 const THUMB_MAX_HEIGHT: f32 = 112.;
 const THUMB_RADIUS: f32 = 6.;
 const CLOSE_SIZE: f32 = 28.;
-const JOIN_CHIP_HEIGHT: f32 = 24.;
+const JOIN_CHIP_HEIGHT: f32 = 28.;
 
 pub type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -95,6 +97,7 @@ pub fn link_preview_card(
     let url = preview.url.clone();
     let open_url = url.clone();
     let title = preview.title.clone().unwrap_or_else(|| preview.domain());
+    let spoken_title = preview.title.clone().unwrap_or_default();
     let close_button = close.map(|close| {
         div()
             .id(ElementId::Name(format!("{id}-close").into()))
@@ -110,7 +113,8 @@ pub fn link_preview_card(
             .hover(|button| button.bg(theme::popup_hover()))
             .child(icon(IconName::Close, 14., theme::text_muted()))
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, window, cx| {
+            .button_named(tr("common.close"))
+            .on_press(move |_, window, cx| {
                 cx.stop_propagation();
                 close(window, cx);
             })
@@ -139,29 +143,30 @@ pub fn link_preview_card(
                     div()
                         .line_clamp(2)
                         .text_ellipsis()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
-                        .child(title),
+                        .child(title.clone()),
                 )
                 .children(preview.description.clone().map(|description| {
                     div()
                         .line_clamp(2)
                         .text_ellipsis()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(description)
                 }))
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .text_color(theme::text_muted())
                         .child(preview.domain()),
                 ),
         )
         .children(close_button)
-        .on_click(move |_, _, cx| app_ui_kit::render::hooks::open_link(&open_url, cx));
+        .button_named(joined([spoken_title, preview.domain()]))
+        .on_press(move |_, _, cx| app_ui_kit::render::hooks::open_link(&open_url, cx));
     app_ui_kit::render::link_menu::with_link_menu(card, url)
 }
 
@@ -176,14 +181,15 @@ pub fn meeting_join_chip(id: String, url: String) -> AnyElement {
         .items_center()
         .rounded_full()
         .bg(theme::accent())
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::on_accent())
         .cursor_pointer()
         .hover(|chip| chip.opacity(0.85))
         .child(icon(IconName::Video, 13., theme::on_accent()))
         .child(tr("common.join"))
-        .on_click(move |_, _, cx| {
+        .button_named(tr("common.join"))
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             let Some(handle) = cx.try_global::<AppHandle>() else {
                 return;
@@ -201,6 +207,7 @@ pub struct ComposeLink {
     dismissed: Option<String>,
     pub meeting: Option<String>,
     pub lookup: Option<Task<()>>,
+    pub access: DraftLinkAccess,
 }
 
 impl ComposeLink {
@@ -256,18 +263,7 @@ impl ComposeLink {
 }
 
 pub fn draft_link(draft: &teams_core::Draft) -> Option<String> {
-    first_public_link(&draft.to_html()).or_else(|| {
-        draft
-            .plain_text()
-            .split_whitespace()
-            .map(|word| word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']))
-            .find(|word| {
-                let lower = word.to_ascii_lowercase();
-                (lower.starts_with("http://") || lower.starts_with("https://"))
-                    && teams_core::is_public_link(word)
-            })
-            .map(str::to_owned)
-    })
+    first_draft_link(&draft.to_html())
 }
 
 #[cfg(test)]

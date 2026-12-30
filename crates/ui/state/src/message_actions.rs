@@ -8,10 +8,10 @@ use teams_core::{PinnedMessage, SavedMessage};
 use crate::app_state::{AppEvent, AppState, Selection, selection_for};
 use crate::channel_menu::{post_pin_failure, post_pin_notice};
 use crate::format;
-use crate::forward_selection::FORWARD_SELECTION_LIMIT;
+use crate::forward_selection::{FORWARD_IMAGE_LIMIT, FORWARD_SELECTION_LIMIT, image_limit_reason};
 use crate::image_view_gallery::{MediaViewerRequest, VideoClipRequest, ViewerRequest};
 use crate::notice::short_error;
-use crate::rows::{message_text, reply_excerpt};
+use crate::rows::{ReadBy, message_text, read_by, reply_excerpt};
 use crate::runtime;
 
 #[derive(Default)]
@@ -70,6 +70,23 @@ pub struct ForwardItem {
     pub text: String,
 }
 
+/// The recording of a meeting, sent as a link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedRecap {
+    pub url: String,
+    pub title: String,
+    pub date_line: String,
+    /// Only the owner of the recording can let more people see it.
+    pub can_grant: bool,
+}
+
+/// What the dialog with the "To" field sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForwardRequest {
+    Messages(ForwardSource),
+    Recap(SharedRecap),
+}
+
 impl ForwardSource {
     pub fn message_ids(&self) -> Vec<String> {
         self.messages
@@ -103,6 +120,18 @@ impl AppState {
             .ok()?
             .remove(message_id)
             .filter(|record| !record.deleted)
+    }
+
+    /// Teams names nobody while the own read receipts are off.
+    pub fn message_read_by(&self, chat_id: &str, message_id: &str) -> Option<ReadBy> {
+        if self.mode.demo {
+            return crate::demo::read_by(chat_id);
+        }
+        let engine = self.engine.as_ref()?;
+        self.account_chat_settings()
+            .read_receipts
+            .then(|| read_by(engine.receipt_state(chat_id, message_id)))
+            .flatten()
     }
 
     pub fn is_saved(&self, conversation_id: &str, message_id: &str) -> bool {
@@ -215,11 +244,14 @@ impl AppState {
         };
         let chat_id = chat_id.to_owned();
         let requested_id = chat_id.clone();
-        let receiver = runtime::spawn(async move { engine.chat_pins(&requested_id).await });
+        let receiver = runtime::spawn(async move { engine.pinbar(&requested_id).await });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(pins)) = receiver.await {
-                this.update(cx, |state, cx| state.store_pins(&chat_id, pins, cx))
-                    .ok();
+            if let Ok(Ok(bar)) = receiver.await {
+                this.update(cx, |state, cx| {
+                    state.chat_tabs.insert(chat_id.clone(), bar.tabs);
+                    state.store_pins(&chat_id, bar.messages, cx)
+                })
+                .ok();
             }
         })
         .detach();
@@ -384,17 +416,23 @@ impl AppState {
             self.raise_notice(app_base::ui_locale::tr("state.read_only.forward"), None, cx);
             return;
         }
+        let me = self.directory.me.as_ref().map(|me| me.user_id.as_str());
         let mut records: Vec<MessageRecord> = message_ids
             .iter()
             .filter_map(|message_id| self.message_record(conversation_id, message_id))
+            .filter(|record| !teams_core::hides_content(record, me))
             .collect();
         if records.is_empty() {
             return;
         }
         records.sort_by_key(|record| record.created_at);
         records.truncate(FORWARD_SELECTION_LIMIT);
+        if records.iter().map(image_count).sum::<usize>() > FORWARD_IMAGE_LIMIT {
+            self.raise_notice(image_limit_reason(), None, cx);
+            return;
+        }
         let now = Local::now();
-        self.forward_request = Some(ForwardSource {
+        self.forward_request = Some(ForwardRequest::Messages(ForwardSource {
             conversation_id: records[0].conversation_id.clone(),
             messages: records
                 .iter()
@@ -408,7 +446,13 @@ impl AppState {
                     text: message_text(record),
                 })
                 .collect(),
-        });
+        }));
+        cx.emit(AppEvent::Forward);
+        cx.notify();
+    }
+
+    pub fn request_recap_share(&mut self, recap: SharedRecap, cx: &mut Context<Self>) {
+        self.forward_request = Some(ForwardRequest::Recap(recap));
         cx.emit(AppEvent::Forward);
         cx.notify();
     }
@@ -448,13 +492,13 @@ impl AppState {
         take_for_window(&mut self.media_viewer_request, window)
     }
 
-    pub fn take_forward_request(&mut self) -> Option<ForwardSource> {
+    pub fn take_forward_request(&mut self) -> Option<ForwardRequest> {
         self.forward_request.take()
     }
 
     pub fn forward_locally(
         &mut self,
-        source: &ForwardSource,
+        request: &ForwardRequest,
         target: &Selection,
         comment: &str,
         cx: &mut Context<Self>,
@@ -465,8 +509,15 @@ impl AppState {
         let Some(chat) = self.sidebar.chats.iter().find(|chat| &chat.id == chat_id) else {
             return;
         };
-        let (chat, record) =
-            crate::demo::forwarded_message(chat, source, comment, chrono::Utc::now());
+        let now = chrono::Utc::now();
+        let (chat, record) = match request {
+            ForwardRequest::Messages(source) => {
+                crate::demo::forwarded_message(chat, source, comment, now)
+            }
+            ForwardRequest::Recap(recap) => {
+                crate::demo::shared_recap_message(chat, recap, comment, now)
+            }
+        };
         let _ = self.store.upsert_chats(&[chat]);
         let _ = self.store.upsert_messages(&[record]);
         self.reload_sidebar(cx);
@@ -484,6 +535,11 @@ impl AppState {
         };
         self.mark_chat_unread_from(chat_id, Some(record.created_at), cx);
     }
+}
+
+/// Teams refuses to forward more than [`FORWARD_IMAGE_LIMIT`] pictures at once.
+fn image_count(record: &MessageRecord) -> usize {
+    teams_core::images(record).len()
 }
 
 fn forward_time(time: DateTime<Utc>, now: DateTime<Local>) -> String {

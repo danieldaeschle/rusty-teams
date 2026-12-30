@@ -371,6 +371,13 @@ pub(super) async fn promote_escalation(
             }
         }
     }
+    // The mixer answered the offer the stop waited for. It takes a description, not an offer.
+    if !s.local_video.sharing()
+        && s.negotiator.path() == MediaPath::Mixer
+        && take_share_stop_retry(&mut s.deferred_changes, another_offer_pending)
+    {
+        commands::tell_mixer_share(s, timeline);
+    }
     if start_camera {
         s.start_camera_pending = false;
         control.defer(CallCommand::SetCamera(true));
@@ -469,8 +476,10 @@ pub(super) async fn promote_escalation(
             remember_call_leg(live, Some(&url));
         }
         if let Some(track) = pending.remote_audio {
-            track.set_enabled(s.playout_enabled());
+            track.set_enabled(s.hears_others(control));
             s.remote_audio = Some(track.clone());
+            live.record_tasks
+                .push(tokio::spawn(crate::voice_meter::listen(track.clone())));
             if options.record_remote {
                 live.record_tasks.push(tokio::spawn(record_track(
                     track,
@@ -480,6 +489,11 @@ pub(super) async fn promote_escalation(
             }
         }
         let old = std::mem::replace(&mut s.current, pending.session);
+        s.voice_bitrate = Default::default();
+        s.out_level = Default::default();
+        s.in_level = Default::default();
+        s.tick_out_level = Default::default();
+        s.tick_in_level = Default::default();
         old.peer.close();
         s.restart_requested = false;
         s.restart_attempted = false;
@@ -493,16 +507,24 @@ pub(super) async fn promote_escalation(
         {
             timeline.record("computer sound not carried over", error.to_string());
         }
+        s.remote_audio_inactive = pending.remote_audio_inactive;
+        if pending.offered.is_some() || pending.answered.is_some() {
+            // Escalating a 1:1 call to a conference mixer drops any prior direct remote hold.
+            s.remote_hold = false;
+            commands::settle_direct_hold(s, control);
+        }
         // A microphone that is not live yet starts in `settle_microphone`, with this new peer.
         if s.remote_audio.is_some()
             && s.playout_enabled()
             && (s.software_audio.is_some() || !s.mic.pending())
         {
+            let on_hold = s.direct_hold(control);
             sync_software_audio(
                 &s.factory,
                 options,
                 &s.input,
                 s.muted || s.local_hold,
+                on_hold,
                 s.remote_audio.clone(),
                 &s.current.peer,
                 &s.track,
@@ -522,6 +544,7 @@ pub(super) async fn promote_escalation(
         {
             timeline.record("microphone track not carried over", error.to_string());
         }
+        mic_start::silence_sent_audio(s, live, control);
         s.offered = pending.offered;
         let answered = pending.answered;
         if let Some(mid) = s.direct_video_mid.take() {
@@ -705,6 +728,8 @@ pub(super) async fn on_callback(
                     .await
                     .inspect_err(|error| timeline.record("answer rejected", error.to_string()))?;
                     s.remote_set = true;
+                    s.remote_audio_inactive = is_audio_inactive(&acceptance.sdp);
+                    mic_start::silence_sent_audio(s, live, control);
                     s.media_links.extend(acceptance.links.clone());
                     if s.layout == Layout::Conference {
                         negotiate_video(
@@ -990,6 +1015,7 @@ pub(super) async fn on_callback(
                         if !answer.from_mixer {
                             s.local_video.forget_stopped_share_line();
                         }
+                        s.remote_audio_inactive = is_audio_inactive(&answer.sdp);
                         match pending.change {
                             Change::Hold { .. } | Change::Resume if s.is_meeting => {
                                 let held = matches!(pending.change, Change::Hold { .. });
@@ -997,19 +1023,34 @@ pub(super) async fn on_callback(
                                     commands::set_meeting_media_hold(
                                         s, false, options, live, control, timeline,
                                     );
+                                } else {
+                                    mic_start::silence_sent_audio(s, live, control);
                                 }
                             }
                             Change::Hold { .. } | Change::Resume => {
-                                s.local_hold = matches!(pending.change, Change::Hold { .. });
+                                s.direct_hold_answered(matches!(
+                                    pending.change,
+                                    Change::Hold { .. }
+                                ));
+                                if !s.local_hold {
+                                    // An inactive offer during our hold may only have mirrored it.
+                                    s.remote_hold = is_hold(&answer.sdp).unwrap_or(false);
+                                }
+                                // The accepted offer had the camera off.
+                                s.camera_stop_untold &= !s.local_hold;
                                 // A mute that came while the answer was on its way counts.
                                 mic_start::silence_sent_audio(s, live, control);
-                                control.send(CallUpdate::Hold(HoldState::from_flags(
-                                    s.local_hold,
-                                    s.remote_hold,
-                                )));
+                                // Before the requests below, which can take a while.
+                                commands::settle_direct_hold(s, control);
                             }
-                            Change::Camera(on) => control.send(CallUpdate::Camera(on)),
-                            Change::Share(_) | Change::IceRestart => {}
+                            // A hold may have stopped the camera since the offer.
+                            Change::Camera(on) => {
+                                control.send(CallUpdate::Camera(on && s.local_video.camera_on()));
+                                mic_start::silence_sent_audio(s, live, control);
+                            }
+                            Change::Share(_) | Change::IceRestart => {
+                                mic_start::silence_sent_audio(s, live, control);
+                            }
                         }
                         if share_stopped && !answer.from_mixer && s.local_video.share_sending() {
                             commands::offer_share_stop(s, timeline).await;
@@ -1088,6 +1129,7 @@ pub(super) async fn on_callback(
                     Ok(()) => {
                         if let Some(pending) = s.next.as_mut() {
                             pending.leg_links.extend(answer.links.clone());
+                            pending.remote_audio_inactive = is_audio_inactive(&answer.sdp);
                             // Until promotion the original can still recover. Keep its
                             // video subscriptions and renegotiation URL intact.
                             if pending.recovery {
@@ -1212,7 +1254,6 @@ pub(super) async fn on_callback(
                         );
                     }
                     let camera_track = s.local_video.camera_track();
-                    let share_track = s.local_video.share_track();
                     match answer_on_new_peer(
                         &s.factory,
                         &s.grant,
@@ -1222,7 +1263,6 @@ pub(super) async fn on_callback(
                         s.is_meeting && s.signaling_hold(),
                         s.local_video.camera_on(),
                         s.local_video.camera_on().then_some(&camera_track),
-                        s.local_video.share_live().then_some(&share_track),
                     )
                     .await
                     {
@@ -1265,6 +1305,9 @@ pub(super) async fn on_callback(
                                         recovery_answer: None,
                                         connected: false,
                                         retargeted: false,
+                                        remote_audio_inactive: is_audio_inactive(
+                                            &renegotiation.sdp,
+                                        ),
                                     });
                                     Ok(())
                                 }
@@ -1344,6 +1387,8 @@ pub(super) async fn on_callback(
                         .as_ref()
                         .and_then(|pending| pending.answered.as_ref())
                         .map(|answered| answered.remote.plan());
+                    // The new peer gets the screen from `set_lines` when it takes over.
+                    let keep_screen_off = on_pending && s.direct_hold(control);
                     let was_sending_share = !on_pending
                         && s.layout == Layout::OneToOne
                         && s.local_video.share_sending();
@@ -1357,7 +1402,7 @@ pub(super) async fn on_callback(
                             .share_live()
                             .then(|| s.local_video.share_mid())
                             .flatten(),
-                        s.local_video.share_live().then_some(&share_track),
+                        (s.local_video.share_live() && !keep_screen_off).then_some(&share_track),
                         s.local_video.camera_on(),
                         gathered,
                         keep_slots,
@@ -1369,6 +1414,13 @@ pub(super) async fn on_callback(
                         Ok(answered) => {
                             timeline.record_sdp("local answer", &answered.answer_sdp);
                             let held = is_hold(&renegotiation.sdp).unwrap_or(false);
+                            let incoming_audio_inactive = is_audio_inactive(&renegotiation.sdp);
+                            if !on_pending && incoming_audio_inactive {
+                                // Silence before awaiting the answer POST so no RTP leaks while
+                                // libwebrtc keeps the send stream locally `sendrecv`.
+                                s.remote_audio_inactive = true;
+                                mic_start::silence_sent_audio(s, live, control);
+                            }
                             let remote_shares = answered.receiving_share_mid.is_some();
                             let our_start_waits = s
                                 .glare_resend
@@ -1477,17 +1529,19 @@ pub(super) async fn on_callback(
                                 );
                             } else if s.layout == Layout::OneToOne {
                                 s.local_video.forget_stopped_share_line();
-                                if s.glare_resend
-                                    .as_ref()
-                                    .is_some_and(|retry| retry.change == Change::Share(false))
-                                    && !s.local_video.has_share_line()
+                                if !s.local_video.has_share_line()
                                     && !s.local_video.share_sending()
                                     && sent.is_ok()
                                 {
-                                    s.glare_resend = None;
+                                    // Our answer already told them that we do not present.
+                                    s.glare_resend
+                                        .take_if(|retry| retry.change == Change::Share(false));
+                                    s.deferred_changes
+                                        .retain(|change| *change != Change::Share(false));
                                 }
                                 if let Err(error) = adopt_negotiated_share(
                                     &s.current.peer,
+                                    &s.factory,
                                     &answered.remote,
                                     &mut s.local_video,
                                 ) {
@@ -1553,12 +1607,20 @@ pub(super) async fn on_callback(
                                     control.send(CallUpdate::VideoStopped(key));
                                 }
                             }
-                            if !s.is_meeting && held != s.remote_hold {
-                                s.remote_hold = held;
-                                control.send(CallUpdate::Hold(HoldState::from_flags(
-                                    s.local_hold,
-                                    s.remote_hold,
-                                )));
+                            if on_pending {
+                                if sent.is_ok()
+                                    && let Some(pending) = s.next.as_mut()
+                                {
+                                    pending.remote_audio_inactive = incoming_audio_inactive;
+                                }
+                            } else {
+                                if !s.is_meeting {
+                                    s.remote_hold = held;
+                                }
+                                if sent.is_ok() || incoming_audio_inactive {
+                                    s.remote_audio_inactive = incoming_audio_inactive;
+                                    mic_start::silence_sent_audio(s, live, control);
+                                }
                             }
                             sent.map(|_| ())
                         }
@@ -1613,6 +1675,8 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::RosterUpdate(body)) => {
+            let in_roster_before =
+                (s.roster.members().iter()).any(|member| member.mri == s.own_mri);
             let server_muted_before = s.muted
                 && s.roster
                     .members()
@@ -1633,6 +1697,7 @@ pub(super) async fn on_callback(
                     timeline.record("roster", line);
                 }
                 control.send(CallUpdate::Roster(entries));
+                follow_roster_consent(s, live, control, timeline);
                 let own_server_muted = s
                     .roster
                     .members()
@@ -1640,11 +1705,17 @@ pub(super) async fn on_callback(
                     .any(|member| member.mri == s.own_mri && member.server_muted);
                 let decision = sync_server_mute(own_server_muted, s.muted, s.server_mute_cleared);
                 s.server_mute_cleared = decision.cleared;
+                if own_server_muted && !server_muted_before {
+                    s.consent.forget_microphone();
+                }
                 if decision.silence_without_signal
                     && let Some(audio) = live.audio.as_ref()
                 {
                     silence_for_server_mute(audio, s.software_audio.as_ref(), control);
                     s.muted = true;
+                    if in_roster_before {
+                        control.send(CallUpdate::Notice(MUTED_BY_SOMEONE_NOTICE.into()));
+                    }
                 } else if s.muted && own_server_muted && !server_muted_before {
                     // An organizer mute supersedes the system switch even if
                     // the microphone is already silent in a parked meeting.
@@ -1693,6 +1764,7 @@ pub(super) async fn on_callback(
                         ShareEnd::Takeover(reason),
                     );
                 }
+                announced_shares::follow(s, options, live, control, timeline);
                 send_receive_change(control, s.video.reselect(&s.roster));
                 if let Some(replacement) = s.roster.transfer_replacement(&s.own_mri)
                     && s.sent_replacement.as_ref() != Some(&replacement)
@@ -1716,6 +1788,16 @@ pub(super) async fn on_callback(
                 if audio_only != s.recording_audio_only {
                     s.recording_audio_only = audio_only;
                     control.send(CallUpdate::RecordingAudioOnly(audio_only));
+                }
+                let spoken_language = s
+                    .roster
+                    .caption_bot()
+                    .and_then(|bot| bot.spoken_language.clone());
+                if let Some(language) =
+                    spoken_language.filter(|language| s.spoken_language.as_ref() != Some(language))
+                {
+                    s.spoken_language = Some(language.clone());
+                    control.send(CallUpdate::SpokenLanguage(language));
                 }
                 if s.caption_flow.wanted() {
                     run_bot_steps(
@@ -1752,9 +1834,19 @@ pub(super) async fn on_callback(
                 }
             }
         }
+        Ok(CallEvent::AddParticipantSuccess(_)) if s.merge_pending && !s.bot_pending => {
+            s.merge_pending = false;
+            timeline.record("merge calls", "done");
+            control.send(CallUpdate::MergeResult { succeeded: true });
+        }
         Ok(CallEvent::AddParticipantFailure(body)) => {
             let bot_add = s.bot_pending;
             s.bot_pending = false;
+            if !bot_add && std::mem::take(&mut s.merge_pending) {
+                timeline.record("merge calls failed", outcome_summary(&body));
+                control.send(CallUpdate::MergeResult { succeeded: false });
+                return Ok(DriveStep::Next);
+            }
             if !bot_add
                 && s.callee_gate
                     .callees_failed(failed_participant_count(&body))
@@ -1782,9 +1874,12 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::ConversationUpdate(body)) => {
-            apply_conversation_update(s, live, control, &body);
+            apply_conversation_update(s, live, control, timeline, &body);
         }
         Ok(CallEvent::LocalParticipantUpdate(body)) => {
+            if let Some(open) = breakout::open_rooms(&body) {
+                control.send(CallUpdate::OpenBreakoutRooms(open));
+            }
             let moved = s
                 .room_watcher
                 .apply(breakout::room_assignment(&body))
@@ -1803,33 +1898,10 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::ContentShareUpdate(body)) => {
-            let parsed = whiteboard::content_share(&body);
-            let conference_share_live =
-                s.layout == Layout::Conference && s.local_video.share_live();
-            if s.share_takeover.on_content_share_update(
-                parsed.as_ref(),
-                &s.own_mri,
-                conference_share_live,
-                s.local_hold || s.hold_asked(),
-            ) {
-                commands::stop_mixer_share(
-                    s,
-                    options,
-                    live,
-                    control,
-                    timeline,
-                    ShareEnd::Takeover(ShareStolenReason::RemoteContentShare),
-                );
-            }
-            if whiteboard::apply_content_share_update(&mut s.content_share, &body) {
-                control.send(CallUpdate::Whiteboard(s.content_share.clone()));
-            }
+            announced_shares::on_update(s, options, live, control, timeline, &body);
         }
         Ok(CallEvent::ContentShareEnd(body)) => {
-            s.share_takeover.on_content_share_ended(&body);
-            if whiteboard::apply_content_share_end(&mut s.content_share, &body) {
-                control.send(CallUpdate::Whiteboard(None));
-            }
+            announced_shares::on_end(s, options, live, control, timeline, &body);
         }
         Ok(CallEvent::Transfer(event)) => match event {
             TransferEvent::Accepted => timeline.record("transfer accepted", "by the target"),
@@ -2074,6 +2146,19 @@ pub(super) async fn on_callback(
                 control.send(CallUpdate::Notice(notice.to_owned()));
             }
         }
+        Ok(CallEvent::UpdateMeetingStatesStatus(body)) => {
+            match s.meeting_timer.handle_status_response(&body) {
+                TimerStatusOutcome::Ignored | TimerStatusOutcome::Confirmed(None) => {}
+                TimerStatusOutcome::Confirmed(Some(state)) => {
+                    control.send(CallUpdate::MeetingTimer(state));
+                }
+                TimerStatusOutcome::Failed { rolled_back } => {
+                    timeline.record("meeting timer rejected", body.to_string());
+                    control.send(CallUpdate::MeetingTimer(rolled_back));
+                    control.send(CallUpdate::Notice(MEETING_TIMER_FAILED_NOTICE.into()));
+                }
+            }
+        }
         Ok(_) => {}
         Err(error) => {
             timeline.record("callback not understood", error.to_string());
@@ -2083,24 +2168,65 @@ pub(super) async fn on_callback(
     Ok(DriveStep::Stay)
 }
 
+/// The user can have consented before a rejoin or on another device.
+fn follow_roster_consent(
+    s: &mut DriveState,
+    live: &Live,
+    control: &CallControl,
+    timeline: &Timeline,
+) {
+    let consented = s.roster.consented_to_recording(&s.own_mri);
+    if let Some(required) = s.recording_status.follow_roster_consent(consented) {
+        require_consent(s, live, control, timeline, required);
+    }
+}
+
+fn require_consent(
+    s: &mut DriveState,
+    live: &Live,
+    control: &CallControl,
+    timeline: &Timeline,
+    required: bool,
+) {
+    if required {
+        consent::ask(s, live, control, timeline);
+    } else {
+        consent::withdraw(s, control, timeline);
+    }
+}
+
 /// Meeting state from a conversationUpdate, or from the conversation answer at join: Teams runs
 /// both through one handler, so a consent that is already required stops media from the start.
 pub(super) fn apply_conversation_update(
     s: &mut DriveState,
     live: &Live,
     control: &CallControl,
+    timeline: &Timeline,
     body: &serde_json::Value,
 ) {
-    if let Some(thread) = chat_thread_id(body)
-        && s.meeting_chat.as_ref() != Some(&thread)
-    {
-        control.send(CallUpdate::MeetingChat(thread.clone()));
-        s.meeting_chat = Some(thread);
+    if let Some((thread, message_id)) = chat_group(body) {
+        if s.meeting_chat.as_ref() != Some(&thread) {
+            control.send(CallUpdate::MeetingChat(thread.clone()));
+            s.meeting_chat = Some(thread.clone());
+            s.meeting_chat_post = None;
+        }
+        if let Some(message_id) = message_id {
+            let next_post = (thread.clone(), message_id.clone());
+            if s.meeting_chat_post.as_ref() != Some(&next_post) {
+                control.send(CallUpdate::MeetingChatPost {
+                    thread_id: thread,
+                    message_id,
+                });
+                s.meeting_chat_post = Some(next_post);
+            }
+        }
     }
     if s.capability.apply(body) {
         control.send(CallUpdate::Capability(s.capability));
     }
+    follow_roster_consent(s, live, control, timeline);
     let change = s.recording_status.apply(body);
+    s.capture_notice.observe(change, std::time::Instant::now());
     if let Some(on) = change.recording {
         control.send(CallUpdate::Recording(on));
         if on {
@@ -2116,20 +2242,10 @@ pub(super) fn apply_conversation_update(
         }
     }
     if let Some(required) = change.consent_required {
-        s.consent_pending = required;
-        control.send(CallUpdate::ConsentRequired(required));
-        if required {
-            // A camera queued to start once media connects would only be refused later.
-            s.start_camera_pending = false;
-            withhold_media(
-                &mut s.muted,
-                live.audio.as_ref().expect("audio set in prepare"),
-                s.software_audio.as_ref(),
-                &s.remote,
-                &mut s.local_video,
-                control,
-            );
-        }
+        require_consent(s, live, control, timeline, required);
+    }
+    if let Some(timer) = s.meeting_timer.apply(body) {
+        control.send(CallUpdate::MeetingTimer(timer));
     }
     if !s.main_meeting_sent
         && let Some(main) = breakout::main_meeting_target(body)
@@ -2178,8 +2294,12 @@ pub(super) async fn on_peer_event(
     event: PeerEvent,
 ) -> Result<DriveStep> {
     match event {
+        PeerEvent::RelayError(error) => timeline.record("relay not usable", error),
         PeerEvent::Ice(ice_state) => {
             timeline.record("ICE state", format!("{ice_state:?}"));
+            if ice_state == IceConnectionState::Checking {
+                record_slow_connection(s.current.peer.clone(), timeline.clone());
+            }
             if ice_state == IceConnectionState::Connected && report.ice_connected_ms.is_none() {
                 report.ice_connected_ms = Some(timeline.elapsed_ms());
             }
@@ -2233,14 +2353,20 @@ pub(super) async fn on_peer_event(
         }
         PeerEvent::Track(remote_track) => {
             timeline.record("remote audio track", "receiving");
-            remote_track.set_enabled(s.playout_enabled());
+            remote_track.set_enabled(s.hears_others(control));
             let had_far_end = s.remote_audio.replace(remote_track.clone()).is_some();
+            live.record_tasks
+                .push(tokio::spawn(crate::voice_meter::listen(
+                    remote_track.clone(),
+                )));
             if !had_far_end && s.software_audio.is_some() && s.playout_enabled() {
+                let on_hold = s.direct_hold(control);
                 sync_software_audio(
                     &s.factory,
                     options,
                     &s.input,
                     s.muted || s.local_hold,
+                    on_hold,
                     s.remote_audio.clone(),
                     &s.current.peer,
                     &s.track,
@@ -2284,6 +2410,16 @@ pub(super) async fn on_peer_event(
                         control.send(CallUpdate::Captions(CaptionState::On));
                     }
                     control.send(CallUpdate::Caption(named_caption(entry, &s.roster)));
+                }
+                for detection in parse_language_detections(&message.payload) {
+                    let started_by = s
+                        .roster
+                        .caption_bot()
+                        .and_then(|bot| bot.transcript_by.as_deref());
+                    control.send(CallUpdate::LanguageDetected {
+                        detection,
+                        transcript_is_mine: started_by == Some(s.own_mri.as_str()),
+                    });
                 }
             }
         }
@@ -2483,7 +2619,7 @@ pub(super) async fn on_next_peer(
         }
         PeerEvent::Track(remote_track) => {
             timeline.record("remote audio track", "receiving (new peer)");
-            remote_track.set_enabled(s.playout_enabled());
+            remote_track.set_enabled(s.hears_others(control));
             if let Some(pending) = s.next.as_mut() {
                 pending.remote_audio = Some(remote_track);
             }

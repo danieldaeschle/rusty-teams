@@ -14,6 +14,9 @@ chrono-tz = "0.10"
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui-pre-wgpu = { version = "0.3.8", features = ["test-support"] }
+
 [dependencies]
 app-base.workspace = true
 calling.workspace = true
@@ -28,4 +31,5 @@ session.workspace = true
 store.workspace = true
 teams-core.workspace = true
 tokio.workspace = true
+uuid.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }

@@ -45,7 +45,7 @@ fn enter_in_a_quote_adds_a_quote_line_and_enter_on_the_empty_one_leaves() {
     assert_eq!(draft.lines(), [LineKind::Quote, LineKind::Text]);
     assert_eq!(cursor, 4);
     assert_eq!(enter(&mut draft, cursor, false), None);
-    assert_eq!(draft.to_html(), "<blockquote>abc</blockquote>");
+    assert_eq!(draft.to_html(), "<blockquote><p>abc</p></blockquote>");
 }
 
 #[test]
@@ -94,6 +94,39 @@ fn down_at_the_end_of_a_closing_quote_opens_a_text_line_below() {
     assert_eq!(draft.leave_quote_at_end(3), Some(4));
     assert_eq!(draft.lines(), [LineKind::Quote, LineKind::Text]);
     assert_eq!(Draft::plain("x").leave_quote_at_end(1), None);
+}
+
+#[test]
+fn down_on_the_last_line_of_a_trailing_code_block_opens_a_text_line_below() {
+    let rust_code = LineKind::Code(Some("rust".into()));
+    let mut draft = Draft::from_lines(&[
+        draft_line(rust_code.clone(), "let a = 1;"),
+        draft_line(rust_code.clone(), "let b = 2;"),
+    ]);
+    // Cursor on an earlier line stays inside the code block.
+    assert_eq!(draft.leave_code_block_at_end(3), None);
+    // Cursor in the middle of the last line opens a text line below and moves there.
+    let end = draft.text().len();
+    let mid = end - 3;
+    assert_eq!(draft.leave_code_block_at_end(mid), Some(end + 1));
+    assert_eq!(
+        draft.lines(),
+        [rust_code.clone(), rust_code.clone(), LineKind::Text]
+    );
+    assert_eq!(draft.text(), "\u{fff9}let a = 1;\nlet b = 2;\n");
+
+    // Once a text line follows the code block, Down does not append another.
+    assert_eq!(draft.leave_code_block_at_end(end), None);
+    assert_eq!(Draft::plain("x").leave_code_block_at_end(1), None);
+
+    // Cursor at the end of a single-line code block also opens a text line below.
+    let mut single = Draft::from_lines(&[draft_line(LineKind::Code(None), "abc")]);
+    let single_end = single.text().len();
+    assert_eq!(
+        single.leave_code_block_at_end(single_end),
+        Some(single_end + 1)
+    );
+    assert_eq!(single.lines(), [LineKind::Code(None), LineKind::Text]);
 }
 
 #[test]
@@ -159,8 +192,7 @@ fn a_table_is_sent_as_teams_html_between_the_text() {
     draft.apply_edit(&text, end + 5, None);
     assert_eq!(
         draft.trimmed().to_html(),
-        "before<figure class=\"table\"><table class=\"copy-paste-table\"><tbody>\
-         <tr><td>a</td><td>b</td></tr></tbody></table></figure>after"
+        "<p>before</p><figure class=\"table\"><table class=\"copy-paste-table\"><tbody><tr><td>a</td><td>b</td></tr></tbody></table></figure><p>after</p>"
     );
     assert_eq!(draft.plain_text(), "before\na\tb\nafter");
     assert!(
@@ -321,7 +353,7 @@ fn pasted_markdown_becomes_headings_lists_quotes_code_and_tables() {
     assert!(html.starts_with("<h1>Title</h1>"), "{html}");
     assert!(html.contains("<b>bold</b>, <i>it</i>, <s>gone</s>, <code>code</code>"));
     assert!(html.contains("<a href=\"https://x.de\">docs</a>"));
-    assert!(html.contains("<blockquote>quoted</blockquote>"));
+    assert!(html.contains("<blockquote><p>quoted</p></blockquote>"));
     assert!(html.contains("<pre class=\"language-rust skipProofing\" spellcheck=\"false\"><code>fn x() {}</code></pre>"));
     assert!(
         html.ends_with("<td><b>1</b></td><td>2</td></tr></tbody></table></figure>"),
@@ -549,8 +581,7 @@ fn font_colour_and_highlight_send_teams_spans() {
     draft.set_highlight(8..14, Some(0xFDD472));
     assert_eq!(
         draft.to_html(),
-        "<span style=\"color:#B6424C;\">red</span> and \
-         <span style=\"background-color:#FDD472;\">marked</span>"
+        "<p><span style=\"color:#B6424C;\">red</span> and <span style=\"background-color:#FDD472;\">marked</span></p>"
     );
     draft.set_color(1..3, Some(0x1E53A3));
     assert_eq!(draft.color_in(0..1, &MarkKind::Color(0)), Some(0xB6424C));
@@ -666,7 +697,7 @@ fn a_rule_is_its_own_line_sent_as_hr() {
         draft.lines(),
         [LineKind::Text, LineKind::Rule, LineKind::Text]
     );
-    assert_eq!(draft.trimmed().to_html(), "a<hr>");
+    assert_eq!(draft.trimmed().to_html(), "<p>a</p><hr>");
     assert_eq!(draft.plain_text(), "a\n\n");
     assert_eq!(draft.backspace_at_start(cursor), Some(2));
     assert_eq!(draft.text(), "a\n");
@@ -691,7 +722,7 @@ fn received_rules_come_back_as_rule_lines() {
         draft.lines(),
         [LineKind::Text, LineKind::Rule, LineKind::Text]
     );
-    assert_eq!(draft.to_html(), "a<hr>b");
+    assert_eq!(draft.to_html(), "<p>a</p><hr><p>b</p>");
 }
 
 #[test]
@@ -699,7 +730,7 @@ fn paragraph_style_sets_and_clears_headings() {
     let mut draft = Draft::plain("title\nbody");
     draft.set_heading(0..0, Some(2));
     assert_eq!(draft.heading_at(0), Some(2));
-    assert_eq!(draft.to_html(), "<h2>title</h2>body");
+    assert_eq!(draft.to_html(), "<h2>title</h2><p>body</p>");
     draft.set_heading(0..8, Some(1));
     assert_eq!(draft.lines(), [LineKind::Heading(1), LineKind::Heading(1)]);
     draft.set_heading(0..0, None);
@@ -759,7 +790,7 @@ fn a_google_docs_paste_is_not_all_bold() {
     let pasted = Draft::from_pasted_html(html).unwrap();
     assert_eq!(
         pasted.draft().to_html(),
-        "Plain words and <a href=\"https://example.com\">a link</a>"
+        "<p>Plain words and <a href=\"https://example.com\">a link</a></p>"
     );
 }
 
@@ -811,7 +842,7 @@ fn pasted_paragraph_and_link_styles_end_with_their_elements() {
     assert_eq!(draft.text(), "title\n\nlink plain");
     assert_eq!(
         draft.to_html(),
-        "<b>title</b><br><br><a href=\"https://example.com\"><i><u>link</u></i></a> plain"
+        "<p><b>title</b></p><p>&nbsp;</p><p><a href=\"https://example.com\"><i><u>link</u></i></a> plain</p>"
     );
 }
 
@@ -823,7 +854,7 @@ fn browser_paste_keeps_blank_lines_without_copying_the_page_theme() {
     );
     assert_eq!(
         draft.to_html(),
-        "<i>a</i><br><br><a href=\"https://example.com\"><u>b</u></a>"
+        "<p><i>a</i></p><p>&nbsp;</p><p><a href=\"https://example.com\"><u>b</u></a></p>"
     );
 }
 
@@ -866,7 +897,7 @@ fn word_list_paragraphs_paste_as_nested_lists_without_marker_text() {
     assert_eq!(draft.text(), "3. Parent\n◦ Child\nDetail\n4. Next\nEnd");
     assert_eq!(
         draft.to_html(),
-        "<ol start=\"3\"><li><b>Parent</b><ul><li>Child<br>Detail</li></ul></li><li>Next</li></ol>End"
+        "<ol start=\"3\"><li><b>Parent</b><ul><li>Child<br>Detail</li></ul></li><li>Next</li></ol><p>End</p>"
     );
 }
 
@@ -879,7 +910,7 @@ fn word_list_class_with_a_marker_does_not_capture_ordinary_paragraphs() {
     );
     assert_eq!(
         draft.to_html(),
-        "<ul><li>One</li><li>Two</li></ul>1. Text<br>• Text"
+        "<ul><li>One</li><li>Two</li></ul><p>1. Text</p><p>• Text</p>"
     );
 }
 
@@ -889,7 +920,7 @@ fn styled_spans_keep_their_formats_like_in_teams() {
     let draft = Draft::from_pasted_html(html).unwrap().draft().clone();
     assert_eq!(
         draft.to_html(),
-        "<b>bold</b> <i>it</i> <u>u</u> <s>s</s> plain"
+        "<p><b>bold</b> <i>it</i> <u>u</u> <s>s</s> plain</p>"
     );
 }
 
@@ -1092,7 +1123,7 @@ fn a_pasted_quote_keeps_its_spaced_intro_and_nested_list_inside() {
     );
     assert_eq!(
         draft.to_html(),
-        "<blockquote>Intro<p>&nbsp;</p><ul><li>Alpha<ul><li>Beta</li></ul></li></ul></blockquote>"
+        "<blockquote><p>Intro</p><p>&nbsp;</p><ul><li>Alpha<ul><li>Beta</li></ul></li></ul></blockquote>"
     );
     assert_round_trip(&draft);
 }
@@ -1104,7 +1135,7 @@ fn a_quote_that_starts_with_a_list_has_no_empty_line_before_it() {
     assert_eq!(draft.lines(), [quoted_bullet(0), LineKind::Text]);
     assert_eq!(
         draft.to_html(),
-        "<blockquote><ul><li><b>a</b></li></ul></blockquote>b"
+        "<blockquote><ul><li><b>a</b></li></ul></blockquote><p>b</p>"
     );
 }
 
@@ -1116,7 +1147,7 @@ fn spaced_paragraphs_keep_a_blank_line_up_to_the_next_block() {
     assert_eq!(draft.text(), "a\n\nb\n\n1. one");
     assert_eq!(
         draft.to_html(),
-        "<b>a</b><br><br>b<p>&nbsp;</p><ol><li>one</li></ol>"
+        "<p><b>a</b></p><p>&nbsp;</p><p>b</p><p>&nbsp;</p><ol><li>one</li></ol>"
     );
     assert_round_trip(&draft);
 }
@@ -1233,7 +1264,7 @@ fn blank_lines_next_to_blocks_are_sent_as_empty_paragraphs() {
     ]);
     assert_eq!(
         after.to_html(),
-        "<blockquote>q</blockquote><p>&nbsp;</p>x<p>&nbsp;</p><ul><li>y</li></ul>"
+        "<blockquote><p>q</p></blockquote><p>&nbsp;</p><p>x</p><p>&nbsp;</p><ul><li>y</li></ul>"
     );
     assert_round_trip(&after);
 
@@ -1242,7 +1273,7 @@ fn blank_lines_next_to_blocks_are_sent_as_empty_paragraphs() {
         draft_line(LineKind::Text, ""),
         draft_line(LineKind::Text, "b"),
     ]);
-    assert_eq!(inline.to_html(), "a<br><br>b");
+    assert_eq!(inline.to_html(), "<p>a</p><p>&nbsp;</p><p>b</p>");
 }
 
 #[test]
@@ -1303,7 +1334,10 @@ fn backspace_joins_a_continuation_and_lifts_a_quoted_item_into_the_quote() {
     lifted.backspace_at_start(after_marker).unwrap();
     assert_eq!(lifted.text(), "q\na");
     assert_eq!(lifted.lines(), [LineKind::Quote, LineKind::Quote]);
-    assert_eq!(lifted.to_html(), "<blockquote>q<br>a</blockquote>");
+    assert_eq!(
+        lifted.to_html(),
+        "<blockquote><p>q</p><p>a</p></blockquote>"
+    );
 
     let mut orphaned = Draft::from_lines(&[
         draft_line(LineKind::Text, "p"),
@@ -1551,18 +1585,18 @@ fn structured_paste_keeps_paragraph_gaps_numbered_continuations_and_quoted_lists
     assert_eq!(
         sent,
         concat!(
-            "Intro with <code>tag</code>.<p>&nbsp;</p>",
+            "<p>Intro with <code>tag</code>.</p><p>&nbsp;</p>",
             "<ol>",
             "<li><a href=\"https://example.com/1\"><b>Item 1</b></a><b> summary</b><br>First detail line.</li>",
             "<li><a href=\"https://example.com/2\"><b>Item 2</b></a><b> summary</b><br>Second detail line.</li>",
             "</ol>",
-            "First follow-up paragraph.<br><br>",
-            "Second follow-up paragraph.<br><br>",
-            "<b>Draft A:</b><p>&nbsp;</p>",
-            "<blockquote>Quote intro A.<p>&nbsp;</p><ul><li><b>Point:</b> details<ul><li>Sub A</li><li>Sub B</li></ul></li><li><b>End:</b> summary</li></ul></blockquote>",
-            "<b>Draft B:</b><p>&nbsp;</p>",
-            "<blockquote>Quote intro B.<p>&nbsp;</p><ul><li>Only item</li></ul></blockquote>",
-            "Closing line."
+            "<p>First follow-up paragraph.</p><p>&nbsp;</p>",
+            "<p>Second follow-up paragraph.</p><p>&nbsp;</p>",
+            "<p><b>Draft A:</b></p><p>&nbsp;</p>",
+            "<blockquote><p>Quote intro A.</p><p>&nbsp;</p><ul><li><b>Point:</b> details<ul><li>Sub A</li><li>Sub B</li></ul></li><li><b>End:</b> summary</li></ul></blockquote>",
+            "<p><b>Draft B:</b></p><p>&nbsp;</p>",
+            "<blockquote><p>Quote intro B.</p><p>&nbsp;</p><ul><li>Only item</li></ul></blockquote>",
+            "<p>Closing line.</p>"
         )
     );
     assert_round_trip(&draft);
@@ -1735,6 +1769,11 @@ fn merged_cells_leave_the_other_cells_in_their_columns() {
             "<tr><td rowspan=2>a</td><td>b</td><td rowspan=2>c</td><td>d</td></tr>\
              <tr><td>e</td><td>f</td></tr>",
             vec![vec!["a", "b", "c", "d"], vec!["", "e", "", "f"]],
+        ),
+        (
+            "<tbody><tr><td rowspan=0>a</td><td>b</td></tr><tr><td>c</td></tr><tr><td>d</td></tr></tbody>\
+             <tbody><tr><td>e</td><td>f</td></tr></tbody>",
+            vec![vec!["a", "b"], vec!["", "c"], vec!["", "d"], vec!["e", "f"]],
         ),
         (
             "<tr><td colspan=0 rowspan=x>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr>",

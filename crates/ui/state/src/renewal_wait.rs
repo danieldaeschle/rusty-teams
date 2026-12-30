@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::backend::ConnectionState;
+use app_base::diagnostics::SessionDiagnostics;
 
 /// How long Teams web gets to renew an expired session before the app asks to sign in.
 pub const WAIT: Duration = Duration::from_secs(2 * 60);
@@ -79,9 +80,17 @@ impl Expiry {
 #[derive(Debug, Default)]
 pub struct RenewalWait {
     expiry: Mutex<Expiry>,
+    log: SessionDiagnostics,
 }
 
 impl RenewalWait {
+    pub fn new(log: SessionDiagnostics) -> Self {
+        RenewalWait {
+            log,
+            ..RenewalWait::default()
+        }
+    }
+
     /// `Connecting` while Teams may still renew the session, then `LoginRequired`.
     pub fn expired(&self) -> ConnectionState {
         self.expired_by("")
@@ -95,7 +104,7 @@ impl RenewalWait {
         };
         let (state, line) = expiry.expired(Instant::now(), reason);
         if let Some(line) = line {
-            crate::diagnostics::record(line);
+            self.log.record(line);
         }
         state
     }
@@ -112,7 +121,7 @@ impl RenewalWait {
         let (state, line) = expiry.expired(Instant::now(), "");
         drop(expiry);
         if let Some(line) = line {
-            crate::diagnostics::record(line);
+            self.log.record(line);
         }
         state
     }
@@ -148,7 +157,7 @@ impl RenewalWait {
             .ok()
             .and_then(|mut expiry| expiry.renewed(Instant::now()));
         if let Some(line) = line {
-            crate::diagnostics::record(line);
+            self.log.record(line);
         }
     }
 }

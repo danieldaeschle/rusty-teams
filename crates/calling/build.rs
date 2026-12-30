@@ -2,8 +2,25 @@ use std::io::Write as _;
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(embedded_onnxruntime)");
+    println!("cargo::rustc-check-cfg=cfg(pipewire_camera_c)");
     println!("cargo::rerun-if-env-changed=CALLING_ONNXRUNTIME_DLL");
     println!("cargo::rerun-if-env-changed=CALLING_ONNXRUNTIME_SO");
+    println!("cargo::rerun-if-changed=src/pipewire_camera.c");
+
+    #[cfg(target_os = "linux")]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+        && let Ok(lib) = pkg_config::Config::new()
+            .cargo_metadata(false)
+            .probe("libpipewire-0.3")
+    {
+        let mut build = cc::Build::new();
+        build.file("src/pipewire_camera.c");
+        for path in lib.include_paths {
+            build.include(path);
+        }
+        build.compile("rt_pipewire_camera");
+        println!("cargo::rustc-cfg=pipewire_camera_c");
+    }
     let (env_var, output_name) = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("windows") => ("CALLING_ONNXRUNTIME_DLL", "onnxruntime.dll.deflate"),
         Ok("linux") => ("CALLING_ONNXRUNTIME_SO", "libonnxruntime.so.deflate"),

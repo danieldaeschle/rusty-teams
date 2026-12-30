@@ -14,11 +14,13 @@ impl ConversationView {
     /// Runs once this frame has placed the rows, so a new row, a scroll, an activated window and
     /// a changed feed need no check of their own: each of them paints.
     pub(super) fn mark_activity_after_paint(&self, cx: &mut Context<Self>) {
-        self.post_message_bounds.borrow_mut().clear();
         let this = cx.weak_entity();
         cx.defer(move |cx| {
-            this.update(cx, |this, cx| this.mark_activity_on_screen(cx))
-                .ok();
+            this.update(cx, |this, cx| {
+                this.discard_unused_rows(cx);
+                this.mark_activity_on_screen(cx);
+            })
+            .ok();
         });
     }
 
@@ -156,6 +158,8 @@ mod tests {
         cx: &mut TestAppContext,
     ) -> Fixture {
         cx.update(gpui_kit::init);
+        // The engine answers from the network thread.
+        cx.executor().allow_parking();
         let store = Arc::new(Store::open_in_memory().unwrap());
         store.upsert_messages(&messages).unwrap();
         let app = cx.new(|_| {
@@ -174,7 +178,13 @@ mod tests {
                     activity = Some(cx.new(|cx| ActivityCenter::new(app.clone(), window, cx)));
                     cx.new(|cx| {
                         if popped_out {
-                            ConversationView::popped_out(app.clone(), conversation, window, cx)
+                            ConversationView::popped_out(
+                                app.clone(),
+                                conversation,
+                                None,
+                                window,
+                                cx,
+                            )
                         } else {
                             ConversationView::new(app.clone(), window, cx)
                         }
@@ -187,7 +197,9 @@ mod tests {
         cx.update(|cx| {
             cx.set_global(TestActivity(app.clone(), activity.clone()));
             cx.set_global(AppHooks {
-                pop_out_chat: |_, _, _| {},
+                raise_meeting: |_, _| {},
+                pop_out: |_, _, _| {},
+                active_pop_out: |_, _| None,
                 main_window: |_| None,
                 loaded_orgs: |_| Vec::new(),
                 activity_for: |state, cx| {
@@ -302,6 +314,13 @@ mod tests {
     fn a_long_post_shows_only_the_messages_whose_end_is_in_view(cx: &mut TestAppContext) {
         let channel = open_channel_with_long_post(cx);
         channel.activate_window(cx);
+        channel.view.update(cx, |view, cx| {
+            for reply in ["first-reply", "last-reply"] {
+                view.post_folds.open(reply);
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
         channel.view.update(cx, |view, cx| {
             view.scroller
                 .update(cx, |scroller, cx| scroller.scroll_to_end(cx))

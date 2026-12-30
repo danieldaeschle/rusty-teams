@@ -165,22 +165,8 @@ fn day_choices(today: NaiveDate) -> Vec<DayChoice> {
         .collect()
 }
 
-pub fn parse_time(text: &str) -> Option<NaiveTime> {
-    let (hours, minutes) = text.trim().split_once(':')?;
-    let well_formed = (1..=2).contains(&hours.len())
-        && minutes.len() == 2
-        && hours
-            .chars()
-            .chain(minutes.chars())
-            .all(|digit| digit.is_ascii_digit());
-    if !well_formed {
-        return None;
-    }
-    NaiveTime::from_hms_opt(hours.parse().ok()?, minutes.parse().ok()?, 0)
-}
-
-pub fn custom_time(day: NaiveDate, text: &str) -> Option<DateTime<Local>> {
-    local_at(day, parse_time(text)?)
+pub fn custom_time(day: NaiveDate, time: NaiveTime) -> Option<DateTime<Local>> {
+    local_at(day, time)
 }
 
 fn default_custom_slot(now: DateTime<Local>) -> (i64, NaiveTime) {
@@ -190,16 +176,6 @@ fn default_custom_slot(now: DateTime<Local>) -> (i64, NaiveTime) {
     let day_index = i64::from(next / (24 * 60));
     let time = NaiveTime::from_hms_opt(next / 60 % 24, next % 60, 0).unwrap_or_default();
     (day_index, time)
-}
-
-pub fn step_time(time: NaiveTime, steps: i32) -> NaiveTime {
-    let minutes = (time.hour() * 60 + time.minute()) as i32 + steps * TIME_STEP_MINUTES;
-    let wrapped = minutes.rem_euclid(24 * 60) as u32;
-    NaiveTime::from_hms_opt(wrapped / 60, wrapped % 60, 0).unwrap_or_default()
-}
-
-pub fn format_time(time: NaiveTime) -> String {
-    time.format("%H:%M").to_string()
 }
 
 pub fn describe(at: DateTime<Local>, now: DateTime<Local>) -> String {
@@ -325,21 +301,11 @@ mod tests {
     }
 
     #[test]
-    fn typed_times_accept_any_minute_and_reject_garbage() {
-        let day = at(9, 0, 0).date_naive();
-        assert_eq!(custom_time(day, "9:07"), Some(at(9, 9, 7)));
-        assert_eq!(custom_time(day, " 09:45 "), Some(at(9, 9, 45)));
-        assert_eq!(custom_time(day, "23:59"), Some(at(9, 23, 59)));
-        for text in ["", "9", "24:00", "9:60", "9:5", "ab:cd", "9:30pm", "123:00"] {
-            assert_eq!(parse_time(text), None, "{text}");
-        }
-    }
-
-    #[test]
     fn the_default_custom_time_is_the_next_quarter_hour() {
-        assert_eq!(format_time(default_custom_slot(at(9, 10, 0)).1), "10:15");
-        assert_eq!(format_time(default_custom_slot(at(9, 10, 14)).1), "10:15");
-        assert_eq!(format_time(default_custom_slot(at(9, 23, 50)).1), "00:00");
+        let clock = |time: NaiveTime| time.format("%H:%M").to_string();
+        assert_eq!(clock(default_custom_slot(at(9, 10, 0)).1), "10:15");
+        assert_eq!(clock(default_custom_slot(at(9, 10, 14)).1), "10:15");
+        assert_eq!(clock(default_custom_slot(at(9, 23, 50)).1), "00:00");
     }
 
     #[test]
@@ -348,7 +314,7 @@ mod tests {
         for (minute, expected_minutes_ahead) in [(44, 1), (45, 15), (59, 1)] {
             let now = evening.with_minute(minute).unwrap();
             let (choices, time) = CustomDates::new(now);
-            let chosen = custom_time(choices.selected, &format_time(time)).unwrap();
+            let chosen = custom_time(choices.selected, time).unwrap();
             assert_eq!(validate(chosen, now), Ok(()), "minute {minute}: {chosen}");
             assert_eq!(chosen, now + Duration::minutes(expected_minutes_ahead));
         }
@@ -361,7 +327,7 @@ mod tests {
         let midnight = opened + Duration::minutes(10);
 
         let (choices, time) = CustomDates::new(opened);
-        let chosen = custom_time(choices.selected, &format_time(time)).unwrap();
+        let chosen = custom_time(choices.selected, time).unwrap();
         assert_eq!(chosen, midnight);
         assert_eq!(validate(chosen, after_midnight), Err(ScheduleError::Past));
 
@@ -369,17 +335,11 @@ mod tests {
         let mut choices = choices;
         let later = choices.days()[2].date;
         choices.selected = later;
-        let chosen = custom_time(choices.selected, "09:00").unwrap();
+        let chosen =
+            custom_time(choices.selected, NaiveTime::from_hms_opt(9, 0, 0).unwrap()).unwrap();
         assert_eq!(chosen.date_naive(), later);
         assert_eq!(validate(chosen, after_midnight), Ok(()));
         assert_eq!(choices.days()[0].date, opened.date_naive());
-    }
-
-    #[test]
-    fn stepping_moves_by_quarter_hours_and_wraps() {
-        let time = NaiveTime::from_hms_opt(23, 55, 0).unwrap();
-        assert_eq!(format_time(step_time(time, 1)), "00:10");
-        assert_eq!(format_time(step_time(time, -2)), "23:25");
     }
 
     #[test]

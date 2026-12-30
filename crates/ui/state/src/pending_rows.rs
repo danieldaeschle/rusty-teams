@@ -6,17 +6,21 @@ use crate::render::{Block, layout_message_blocks};
 use crate::rows::{Delivery, LocalImage, MessageRow, Receipt, Series};
 
 fn pending_blocks(outgoing: &Outgoing) -> Vec<Block> {
-    let quote = outgoing.reply.as_ref().map(|reply| {
-        teams_core::quote_html(&QuoteInfo {
-            message_id: reply.message_id.clone(),
-            preview: reply.excerpt.clone(),
-            sender_name: Some(reply.author.clone()),
+    let quotes: String = outgoing
+        .replies
+        .iter()
+        .map(|reply| {
+            teams_core::quote_html(&QuoteInfo {
+                message_id: reply.message_id.clone(),
+                preview: reply.excerpt.clone(),
+                sender_name: Some(reply.author.clone()),
+            })
         })
-    });
-    if quote.is_none() && outgoing.draft.is_blank() && outgoing.images.is_empty() {
+        .collect();
+    if quotes.is_empty() && outgoing.draft.is_blank() && outgoing.images.is_empty() {
         return Vec::new();
     }
-    let html = quote.unwrap_or_default() + &outgoing.html();
+    let html = quotes + &outgoing.html();
     layout_message_blocks(&teams_core::html_to_spans(&html))
 }
 
@@ -38,14 +42,17 @@ pub fn pending_row(
         series: Series::default(),
         time: app_base::format::clock_label(&created_at.with_timezone(&Local)),
         day_header: None,
+        group_day: None,
         blocks: pending_blocks(outgoing),
-        jumbo: (outgoing.reply.is_none()
+        mentions_me: false,
+        jumbo: (outgoing.replies.is_empty()
             && outgoing.images.is_empty()
             && outgoing.files.is_empty())
         .then(|| teams_core::jumbo_emoji(&outgoing.html()))
         .flatten(),
         edited: false,
         deleted: false,
+        expired: false,
         reactions: Vec::new(),
         images: outgoing
             .images
@@ -67,6 +74,9 @@ pub fn pending_row(
             })
             .collect(),
         sent_previews: Vec::new(),
+        voice_notes: Vec::new(),
+        thread: None,
+        replied_in: None,
         adaptive_cards: Vec::new(),
         link_preview: outgoing.link_preview.clone(),
         meeting_link: teams_core::meeting_link_in_html(&outgoing.html()),
@@ -91,6 +101,8 @@ pub fn pending_row(
         receipt_label: None,
         own: true,
         forwarded: false,
+        bot_notes: None,
+        policy_mark: None,
         translation: None,
         call: None,
     }
@@ -110,16 +122,19 @@ mod tests {
             draft: Draft::plain("agreed"),
             subject: None,
             mentions: Vec::new(),
-            reply: Some(ReplyPreview {
-                message_id: "message-1".to_owned(),
-                author: "Grace".to_owned(),
-                excerpt: "earlier".to_owned(),
-            }),
+            replies: ["message-1", "message-2"]
+                .map(|id| ReplyPreview {
+                    message_id: id.to_owned(),
+                    author: "Grace".to_owned(),
+                    excerpt: "earlier".to_owned(),
+                })
+                .to_vec(),
             edit: None,
             images: Vec::new(),
             files: Vec::new(),
             link_preview: None,
             importance: Default::default(),
+            share_in_main: false,
         };
         let row = pending_row(
             "key".to_owned(),
@@ -129,7 +144,9 @@ mod tests {
             &outgoing,
             Delivery::Sending,
         );
-        assert!(matches!(row.blocks.first(), Some(Block::Reply { .. })));
-        assert_eq!(row.blocks.len(), 2);
+        assert!(matches!(
+            row.blocks[..],
+            [Block::Reply { .. }, Block::Reply { .. }, _]
+        ));
     }
 }

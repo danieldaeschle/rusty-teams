@@ -16,14 +16,24 @@ const COMMAND_MODE: &str = "transcription";
 const CLOSED_CAPTIONS: &str = "closedCaptions";
 const RECOGNITION_RESULTS: &str = "recognitionResults";
 const TEXT_TRACKS: &str = "textTracks";
+const LANGUAGE_MISMATCH: &str = "LanguageMismatch";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CaptionIdSource {
+    Utterance,
+    Result,
+    Speaker,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CaptionEntry {
     pub id: String,
+    pub id_source: CaptionIdSource,
     pub user_id: String,
     pub display_name: String,
     pub text: String,
-    pub is_final: bool,
+    /// Missing finality does not establish that this is a partial result.
+    pub is_final: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +56,7 @@ pub fn parse_caption_message(payload: &[u8]) -> Vec<CaptionEntry> {
         .filter_map(entry_from)
         // A speaker ID is only a fallback. Repeated words without an utterance
         // ID could be separate captions.
-        .filter(|entry| entry.id == entry.user_id || seen.insert(entry.clone()))
+        .filter(|entry| entry.id_source == CaptionIdSource::Speaker || seen.insert(entry.clone()))
         .collect()
 }
 
@@ -59,16 +69,25 @@ fn entry_from(item: &Value) -> Option<CaptionEntry> {
         return None;
     }
     let user_id = item["userId"].as_str().unwrap_or_default().to_owned();
-    let id = item["utteranceId"]
-        .as_str()
-        .or_else(|| item["id"].as_str())
-        .map_or_else(|| user_id.clone(), str::to_owned);
+    let identifier = |value: &Value| match value {
+        Value::String(id) if !id.trim().is_empty() => Some(id.clone()),
+        Value::Number(id) => Some(id.to_string()),
+        _ => None,
+    };
+    let (id, id_source) = if let Some(id) = identifier(&item["utteranceId"]) {
+        (id, CaptionIdSource::Utterance)
+    } else if let Some(id) = identifier(&item["id"]) {
+        (id, CaptionIdSource::Result)
+    } else {
+        (user_id.clone(), CaptionIdSource::Speaker)
+    };
     Some(CaptionEntry {
         id,
+        id_source,
         user_id,
         display_name: item["displayName"].as_str().unwrap_or_default().to_owned(),
         text: text.to_owned(),
-        is_final: item["isFinal"].as_bool().unwrap_or(false),
+        is_final: item["isFinal"].as_bool(),
     })
 }
 
@@ -159,20 +178,162 @@ pub fn command_body(
     })
 }
 
-pub const SPOKEN_LANGUAGES: [(&str, &str); 12] = [
-    ("en-US", "English (US)"),
-    ("en-GB", "English (UK)"),
-    ("de-DE", "German"),
-    ("fr-FR", "French"),
-    ("es-ES", "Spanish"),
-    ("it-IT", "Italian"),
-    ("nl-NL", "Dutch"),
-    ("pt-BR", "Portuguese (Brazil)"),
-    ("ja-JP", "Japanese"),
-    ("zh-CN", "Chinese (Simplified)"),
-    ("sv-SE", "Swedish"),
-    ("pl-PL", "Polish"),
+/// `spokenLanguages` of Teams web: tag, name in that language, name in English. The first entry of a language stands for it without a region.
+pub const SPOKEN_LANGUAGES: [(&str, &str, &str); 57] = [
+    ("en-US", "English (US)", "English (US)"),
+    ("en-GB", "English (UK)", "English (UK)"),
+    ("en-AU", "English (Australia)", "English (Australia)"),
+    ("en-CA", "English (Canada)", "English (Canada)"),
+    ("en-IN", "English (India)", "English (India)"),
+    ("en-NZ", "English (New Zealand)", "English (New Zealand)"),
+    ("sq-AL", "Shqip", "Albanian"),
+    ("ar-SA", "العربية (السعودية)", "Arabic (Saudi Arabia)"),
+    (
+        "ar-AE",
+        "العربية (الإمارات)",
+        "Arabic (United Arab Emirates)",
+    ),
+    ("bg-BG", "Български", "Bulgarian"),
+    ("ca-ES", "Català", "Catalan"),
+    ("zh-CN", "中文 (简体)", "Chinese (Simplified)"),
+    ("zh-TW", "中文 (台灣)", "Chinese (Traditional, Taiwan)"),
+    ("zh-HK", "中文 (香港)", "Chinese (Cantonese, Hong Kong)"),
+    ("hr-HR", "Hrvatski", "Croatian"),
+    ("cs-CZ", "Čeština", "Czech"),
+    ("da-DK", "Dansk", "Danish"),
+    ("nl-NL", "Nederlands", "Dutch"),
+    ("nl-BE", "Nederlands (België)", "Dutch (Belgium)"),
+    ("et-EE", "Eesti", "Estonian"),
+    ("fil-PH", "Filipino", "Filipino"),
+    ("fi-FI", "Suomi", "Finnish"),
+    ("fr-FR", "Français", "French"),
+    ("fr-CA", "Français (Canada)", "French (Canada)"),
+    ("de-DE", "Deutsch", "German"),
+    ("de-CH", "Deutsch (Schweiz)", "German (Switzerland)"),
+    ("el-GR", "Ελληνικά", "Greek"),
+    ("he-IL", "עברית", "Hebrew"),
+    ("hi-IN", "हिन्दी", "Hindi"),
+    ("hu-HU", "Magyar", "Hungarian"),
+    ("is-IS", "Íslenska", "Icelandic"),
+    ("id-ID", "Bahasa Indonesia", "Indonesian"),
+    ("it-IT", "Italiano", "Italian"),
+    ("ja-JP", "日本語", "Japanese"),
+    ("kk-KZ", "Қазақ тілі", "Kazakh"),
+    ("ko-KR", "한국어", "Korean"),
+    ("lv-LV", "Latviešu", "Latvian"),
+    ("lt-LT", "Lietuvių", "Lithuanian"),
+    ("ms-MY", "Bahasa Melayu", "Malay"),
+    ("mt-MT", "Malti", "Maltese"),
+    ("nb-NO", "Norsk bokmål", "Norwegian"),
+    ("pl-PL", "Polski", "Polish"),
+    ("pt-BR", "Português (Brasil)", "Portuguese (Brazil)"),
+    ("pt-PT", "Português (Portugal)", "Portuguese (Portugal)"),
+    ("ro-RO", "Română", "Romanian"),
+    ("ru-RU", "Русский", "Russian"),
+    ("sr-RS", "Српски", "Serbian"),
+    ("sk-SK", "Slovenčina", "Slovak"),
+    ("sl-SI", "Slovenščina", "Slovenian"),
+    ("es-ES", "Español", "Spanish"),
+    ("es-MX", "Español (México)", "Spanish (Mexico)"),
+    ("sv-SE", "Svenska", "Swedish"),
+    ("th-TH", "ไทย", "Thai"),
+    ("tr-TR", "Türkçe", "Turkish"),
+    ("uk-UA", "Українська", "Ukrainian"),
+    ("vi-VN", "Tiếng Việt", "Vietnamese"),
+    ("cy-GB", "Cymraeg", "Welsh"),
 ];
+
+/// The listed tag for a language tag in any case, by its language alone when the region is not
+/// listed.
+pub fn spoken_language(tag: &str) -> Option<&'static str> {
+    let tags = || SPOKEN_LANGUAGES.iter().map(|(listed, ..)| *listed);
+    let language = |tag: &str| tag.split(['-', '_']).next().map(str::to_ascii_lowercase);
+    tags()
+        .find(|listed| listed.eq_ignore_ascii_case(&tag.replace('_', "-")))
+        .or_else(|| tags().find(|listed| language(listed) == language(tag)))
+}
+
+/// The recorder heard another language than the one it transcribes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageDetection {
+    /// A language without its region, as the recorder names it: "de".
+    pub detected: String,
+    pub current: String,
+}
+
+pub fn parse_language_detections(payload: &[u8]) -> Vec<LanguageDetection> {
+    let Ok(message) = serde_json::from_slice::<Value>(payload) else {
+        return Vec::new();
+    };
+    message["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|event| event["type"].as_str() == Some(LANGUAGE_MISMATCH))
+        .filter_map(|event| {
+            Some(LanguageDetection {
+                detected: event["detectedLanguage"].as_str()?.to_owned(),
+                current: event["currentLanguage"].as_str()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// `languageLocaleMappings` of Teams web: Cantonese has a name of its own there.
+const CANTONESE: &str = "zhh";
+const CANTONESE_TAG: &str = "zh-HK";
+
+/// `codeSwitchSupportedLanguages` of Teams web: English words are normal in these.
+const MIXED_WITH_ENGLISH: [&str; 4] = ["ja-JP", "zh-CN", "zh-TW", "zh-HK"];
+
+fn language_part(tag: &str) -> String {
+    let language = tag.split(['-', '_']).next().unwrap_or_default();
+    language.to_ascii_lowercase()
+}
+
+impl LanguageDetection {
+    fn tags(&self) -> impl Iterator<Item = &'static str> {
+        let detected = self.detected.to_ascii_lowercase();
+        SPOKEN_LANGUAGES
+            .iter()
+            .map(|(tag, ..)| *tag)
+            .filter(move |tag| match *tag {
+                CANTONESE_TAG => detected == CANTONESE,
+                _ => language_part(tag) == detected,
+            })
+    }
+
+    pub fn differs(&self) -> bool {
+        self.tags().next().is_some()
+            && !self.current.eq_ignore_ascii_case(&self.detected)
+            && !self
+                .tags()
+                .any(|tag| tag.eq_ignore_ascii_case(&self.current))
+    }
+
+    /// The language to change to. Like Teams, only one the user is `known` to speak: picked before,
+    /// or the one of the app.
+    pub fn offered(&self, known: &[String]) -> Option<&'static str> {
+        let detected = self.detected.to_ascii_lowercase();
+        let mixed = detected == "en"
+            && MIXED_WITH_ENGLISH
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(&self.current));
+        if mixed || !self.differs() {
+            return None;
+        }
+        let language = if detected == CANTONESE {
+            "zh"
+        } else {
+            &detected
+        };
+        known.iter().find(|tag| language_part(tag) == language)?;
+        known
+            .iter()
+            .find_map(|known| self.tags().find(|tag| tag.eq_ignore_ascii_case(known)))
+            .or_else(|| self.tags().next())
+    }
+}
 
 pub fn language_body(
     own_mri: &str,
@@ -218,6 +379,14 @@ impl CaptionFlow {
         if !wanted {
             self.reported = false;
         }
+    }
+
+    /// Also when an earlier start of this client still runs, such as the transcription a recording
+    /// is added to.
+    pub fn start_anew(&mut self) {
+        self.started = false;
+        self.reported = false;
+        self.wanted = true;
     }
 
     pub fn stop(&mut self) {
@@ -286,7 +455,32 @@ mod tests {
             active,
             recording: false,
             audio_only: false,
+            spoken_language: None,
+            recording_by: None,
+            transcript_by: None,
         }
+    }
+
+    #[test]
+    fn a_recording_starts_beside_a_transcription_of_this_client() {
+        let mut flow = CaptionFlow::default();
+        let active: fn(&CaptionBot) -> bool = |bot| bot.recording;
+        flow.start_anew();
+        let present = bot(true, true);
+        assert_eq!(
+            flow.next_for(Some(&present), active),
+            CaptionStep::Start,
+            "the transcription"
+        );
+        assert_eq!(flow.next_for(Some(&present), active), CaptionStep::Wait);
+        flow.start_anew();
+        assert_eq!(
+            flow.next_for(Some(&present), active),
+            CaptionStep::Start,
+            "the recording"
+        );
+        flow.stop();
+        assert_eq!(flow.next_for(Some(&present), active), CaptionStep::Stop);
     }
 
     #[test]
@@ -302,15 +496,32 @@ mod tests {
             entries[0],
             CaptionEntry {
                 id: "u1".into(),
+                id_source: CaptionIdSource::Result,
                 user_id: "8:orgid:ana".into(),
                 display_name: "Ana".into(),
                 text: "Hello there".into(),
-                is_final: false
+                is_final: Some(false)
             }
         );
         assert_eq!(entries[1].id, "u3");
-        assert!(entries[1].is_final);
+        assert_eq!(entries[1].is_final, Some(true));
         assert_eq!(entries[1].display_name, "");
+    }
+
+    #[test]
+    fn caption_updates_prefer_a_numeric_utterance_over_changing_result_ids() {
+        let entries = parse_caption_message(
+            br#"{"textTracks":[
+            {"id":"a","utteranceId":42,"text":"Hello"},
+            {"id":"b","utteranceId":42,"text":"Hello there"},
+            {"id":43,"utteranceId":"","text":"Next"}
+        ]}"#,
+        );
+        assert_eq!(entries[0].id_source, CaptionIdSource::Utterance);
+        assert_eq!(entries[0].id, "42");
+        assert_eq!(entries[1].id, entries[0].id);
+        assert_eq!(entries[2].id, "43");
+        assert_eq!(entries[2].id_source, CaptionIdSource::Result);
     }
 
     #[test]
@@ -330,7 +541,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["first", "second", "first"]
         );
-        assert!(entries[2].is_final);
+        assert_eq!(entries[2].is_final, Some(true));
     }
 
     #[test]
@@ -417,6 +628,36 @@ mod tests {
         assert_eq!(start["timestamp"], stop["timestamp"]);
     }
 
+    fn heard(detected: &str, current: &str) -> super::LanguageDetection {
+        let message = json!({"events": [
+            {"type": "ParticipantJoined", "userId": "8:orgid:a"},
+            {"type": "LanguageMismatch", "userId": "8:orgid:a", "detectedLanguage": detected, "currentLanguage": current},
+        ]});
+        let mut found = super::parse_language_detections(message.to_string().as_bytes());
+        assert_eq!(found.len(), 1);
+        found.remove(0)
+    }
+
+    #[test]
+    fn another_language_than_the_transcript_is_offered_to_who_speaks_it() {
+        let known = |tags: &[&str]| tags.iter().map(|tag| tag.to_string()).collect::<Vec<_>>();
+        let offered =
+            |detected, current, tags: &[&str]| heard(detected, current).offered(&known(tags));
+        assert_eq!(offered("de", "en-us", &["de"]), Some("de-DE"));
+        assert_eq!(
+            offered("de", "en-us", &["fr-FR", "de-CH", "de"]),
+            Some("de-CH")
+        );
+        assert_eq!(offered("de", "en-us", &["en"]), None);
+        assert_eq!(offered("de", "de-ch", &["de"]), None);
+        assert_eq!(offered("xx", "en-us", &["xx"]), None);
+        assert_eq!(offered("en", "ja-jp", &["en"]), None);
+        assert_eq!(offered("zhh", "zh-cn", &["zh-TW"]), Some("zh-HK"));
+        assert!(!heard("de", "de-DE").differs());
+        assert!(!heard("de", "de").differs());
+        assert!(heard("zh", "zh-hk").differs());
+    }
+
     #[test]
     fn the_language_command_sets_a_lower_case_spoken_language() {
         let body = language_body("8:orgid:me", "leg-1", "2026-10-10T08:44:12.705Z", "de-DE");
@@ -436,9 +677,25 @@ mod tests {
         assert!(
             SPOKEN_LANGUAGES
                 .iter()
-                .all(|(tag, label)| tag.len() == 5 && tag.contains('-') && !label.is_empty())
+                .all(|(tag, name, english)| tag.contains('-')
+                    && !name.is_empty()
+                    && !english.is_empty())
         );
-        assert!(SPOKEN_LANGUAGES.iter().any(|(tag, _)| *tag == "en-US"));
+        assert!(SPOKEN_LANGUAGES.iter().any(|(tag, ..)| *tag == "en-US"));
+    }
+
+    #[test]
+    fn a_language_tag_finds_its_listed_language() {
+        for (tag, listed) in [
+            ("pt-br", Some("pt-BR")),
+            ("de_CH", Some("de-CH")),
+            ("de", Some("de-DE")),
+            ("en-IE", Some("en-US")),
+            ("eo", None),
+            ("", None),
+        ] {
+            assert_eq!(super::spoken_language(tag), listed, "{tag}");
+        }
     }
 
     #[test]

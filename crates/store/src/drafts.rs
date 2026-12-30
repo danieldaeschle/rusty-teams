@@ -74,6 +74,18 @@ impl Store {
             .transpose()
     }
 
+    /// When the draft was saved, in milliseconds: tells two drafts apart without their pictures.
+    pub fn draft_saved_at(&self, conversation_id: &str) -> Result<Option<i64>> {
+        let connection = self.read()?;
+        Ok(connection
+            .query_row(
+                "SELECT updated_at FROM drafts WHERE conversation_id = ?1",
+                [conversation_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn delete_draft(&self, conversation_id: &str) -> Result<()> {
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;

@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, Size, h_flex, v_flex};
@@ -8,6 +9,7 @@ use crate::banner_image::prepare_banner_image;
 use teams_core::{AnnouncementBanner, BannerBackground};
 
 use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer, ComposerEvent};
+use crate::active_locale::localized_input;
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme;
@@ -44,6 +46,9 @@ const POST_LABEL: &str = "composer.post.post";
 const AUTHOR_AVATAR: f32 = 24.;
 const CARD_INSET: f32 = 12.;
 const SUBJECT_SIZE: f32 = 18.;
+const CHAT_SUBJECT_SIZE: f32 = 15.;
+const CHAT_SUBJECT_INSET: f32 = 8.;
+pub const CHAT_SUBJECT_TAG: &str = "composer/chat-subject";
 const SUBJECT_LINE: f32 = 1.4;
 const INPUT_TEXT_SCALE: f32 = 0.875;
 const SUBJECT_INSET: f32 = 8.;
@@ -52,6 +57,8 @@ const SUBHEADING_GAP: f32 = 8.;
 
 pub(super) struct AnnouncementDraft {
     pub(super) headline: Entity<InputState>,
+    #[cfg(target_os = "macos")]
+    previous_headline: String,
     color: &'static str,
     image: Option<String>,
     _changes: Subscription,
@@ -94,9 +101,77 @@ impl Composer {
             self.announcement = None;
         }
         if changed {
+            #[cfg(target_os = "macos")]
+            {
+                self.previous_subject = self
+                    .post_subject
+                    .as_ref()
+                    .map(|input| input.read(cx).value().to_string())
+                    .unwrap_or_default();
+            }
             self.schedule_draft_save(cx);
             cx.notify();
         }
+    }
+
+    /// Gives the composer of a Threads channel its subject line. It is not the post card: the line
+    /// shows under the format bar, or while it holds text, and there is no announcement.
+    pub fn set_chat_subject(
+        &mut self,
+        subject: Option<Entity<InputState>>,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = self.chat_subject.as_ref().map(Entity::entity_id)
+            != subject.as_ref().map(Entity::entity_id);
+        self.chat_subject = subject;
+        if changed {
+            #[cfg(target_os = "macos")]
+            {
+                // What is there already was not typed just now.
+                self.previous_subject = self
+                    .subject_input()
+                    .map(|subject| subject.read(cx).value().to_string())
+                    .unwrap_or_default();
+            }
+            cx.notify();
+        }
+    }
+
+    /// The chat subject belongs to a new post and to the edit of a post, not to the edit of a reply.
+    fn edits_post_or_nothing(&self) -> bool {
+        self.editing.as_ref().is_none_or(|edit| edit.post)
+    }
+
+    /// Whether the subject line is the one of the message in the box: of the post card, or of the
+    /// chat composer of a Threads channel.
+    pub(super) fn subject_applies(&self) -> bool {
+        self.post_layout() || (self.chat_subject.is_some() && self.edits_post_or_nothing())
+    }
+
+    /// Whether this is the chat composer of a Threads channel, with a subject line to offer.
+    pub fn has_chat_subject(&self) -> bool {
+        self.chat_subject.is_some()
+    }
+
+    /// The input that holds the subject, of the post card or of the chat composer.
+    fn subject_input(&self) -> Option<&Entity<InputState>> {
+        self.post_subject.as_ref().or(self.chat_subject.as_ref())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn apply_macos_subject_typing_aid(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(subject) = self.subject_input().cloned() else {
+            return;
+        };
+        let app = self.app.clone();
+        let mut previous = std::mem::take(&mut self.previous_subject);
+        super::spelling::apply_macos_input_typing_aid(&subject, &mut previous, &app, window, cx);
+        self.previous_subject = previous;
+    }
+
+    /// `Some` while a loaded post draft still waits for its card.
+    pub fn take_restored_subject(&mut self) -> Option<Option<String>> {
+        self.restored_subject.take()
     }
 
     pub(super) fn post_layout(&self) -> bool {
@@ -109,7 +184,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(input) = &self.post_subject {
+        if let Some(input) = self.subject_input() {
             input.update(cx, |input, cx| {
                 input.set_value(subject.to_owned(), window, cx)
             });
@@ -133,7 +208,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.post_subject.is_none() {
+        if self.subject_input().is_none() {
             return;
         }
         let Some(edit) = self.editing.as_mut().filter(|edit| !edit.post) else {
@@ -149,17 +224,70 @@ impl Composer {
     }
 
     pub(super) fn post_subject_text(&self, cx: &App) -> Option<String> {
-        let subject = self.post_subject.as_ref().filter(|_| self.post_layout())?;
+        let subject = if self.post_layout() {
+            self.post_subject.as_ref()
+        } else {
+            // An edit of a reply leaves the title of the post alone, as in a thread.
+            self.chat_subject
+                .as_ref()
+                .filter(|_| self.edits_post_or_nothing())
+        }?;
         let text = subject.read(cx).value().trim().to_owned();
         (!text.is_empty()).then_some(text)
     }
 
+    /// The subject line of the chat composer: under the open format bar, and as long as it has text.
+    pub(super) fn render_chat_subject(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let subject = self.chat_subject.as_ref().filter(|_| !self.post_layout())?;
+        // The subject of a post that is being edited is always there to change.
+        let editing_post = self.editing.as_ref().is_some_and(|edit| edit.post);
+        // Markdown mode hides the format bar and its button, so the bar cannot reveal the line there.
+        let bar_shown = self.format_bar_open() && !self.app.read(cx).markdown_mode;
+        if !self.edits_post_or_nothing()
+            || !(editing_post || bar_shown || !subject.read(cx).value().trim().is_empty())
+        {
+            return None;
+        }
+        Some(
+            v_flex()
+                .w_full()
+                .child(
+                    div()
+                        .debug_selector(|| CHAT_SUBJECT_TAG.into())
+                        .w_full()
+                        .px(px(CHAT_SUBJECT_INSET))
+                        .py(px(4.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(
+                            Input::new(subject)
+                                .appearance(false)
+                                .bordered(false)
+                                .h(px(CHAT_SUBJECT_SIZE * SUBJECT_LINE))
+                                .line_height(px(CHAT_SUBJECT_SIZE * SUBJECT_LINE))
+                                .with_size(Size::Size(px(CHAT_SUBJECT_SIZE / INPUT_TEXT_SCALE))),
+                        ),
+                )
+                .child(div().w_full().h(px(1.)).bg(theme::border())),
+        )
+    }
+
     /// Saves the draft with its post subject and banner before the post card closes.
-    pub fn leave_conversation(&mut self, next_conversation_id: &str, cx: &mut Context<Self>) {
-        if self.conversation_id.as_deref() != Some(next_conversation_id) {
+    pub fn leave_conversation(
+        &mut self,
+        next_conversation_id: &str,
+        next_thread_root: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_in(next_conversation_id, next_thread_root) {
             self.save_draft_now(cx);
+            let carry = self.carry_images_into.as_deref() == Some(next_conversation_id);
+            self.leave_place(carry, cx);
             self.conversation_id = None;
         }
+    }
+
+    pub fn has_announcement(&self) -> bool {
+        self.announcement.is_some()
     }
 
     pub fn has_headline(&self, cx: &App) -> bool {
@@ -200,6 +328,10 @@ impl Composer {
                         draft.image = Some(path.clone());
                     }
                     let title = banner.title.clone();
+                    #[cfg(target_os = "macos")]
+                    {
+                        draft.previous_headline = title.clone();
+                    }
                     draft
                         .headline
                         .update(cx, |input, cx| input.set_value(title, window, cx));
@@ -235,15 +367,41 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let headline =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr(HEADLINE_PLACEHOLDER)));
-        let changes = cx.subscribe(&headline, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.schedule_draft_save(cx);
-            }
-        });
+        let headline = localized_input(|| tr(HEADLINE_PLACEHOLDER), window, cx);
+        let changes = cx.subscribe_in(
+            &headline,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    #[cfg(target_os = "macos")]
+                    if let Some((headline, mut previous, app)) =
+                        this.announcement.as_mut().map(|draft| {
+                            (
+                                draft.headline.clone(),
+                                std::mem::take(&mut draft.previous_headline),
+                                this.app.clone(),
+                            )
+                        })
+                    {
+                        super::spelling::apply_macos_input_typing_aid(
+                            &headline,
+                            &mut previous,
+                            &app,
+                            window,
+                            cx,
+                        );
+                        if let Some(draft) = this.announcement.as_mut() {
+                            draft.previous_headline = previous;
+                        }
+                    }
+                    this.schedule_draft_save(cx);
+                }
+            },
+        );
         self.announcement = Some(AnnouncementDraft {
             headline,
+            #[cfg(target_os = "macos")]
+            previous_headline: String::new(),
             color,
             image: None,
             _changes: changes,
@@ -364,19 +522,22 @@ impl Composer {
                 .items_center()
                 .rounded(px(10.))
                 .bg(theme::surface_raised())
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .child(audience_hint(*count))
         })
     }
 
-    pub fn sync_subject_placeholder(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let placeholder = if self.announcement.is_some() {
+    pub fn subject_placeholder(&self) -> String {
+        if self.announcement.is_some() {
             tr(SUBHEADING_PLACEHOLDER)
         } else {
             tr(SUBJECT_PLACEHOLDER)
-        };
-        self.set_subject_placeholder(placeholder, window, cx);
+        }
+    }
+
+    pub fn sync_subject_placeholder(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_subject_placeholder(self.subject_placeholder(), window, cx);
     }
 
     fn set_subject_placeholder(
@@ -385,7 +546,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(subject) = &self.post_subject {
+        if let Some(subject) = self.subject_input() {
             subject.update(cx, |input, cx| {
                 input.set_placeholder(placeholder, window, cx)
             });
@@ -403,6 +564,8 @@ impl Composer {
         Some(
             div()
                 .id("composer-post-announcement")
+                .button_named(tr(ANNOUNCEMENT_TOOLTIP))
+                .aria_toggled(active.into())
                 .debug_selector(|| POST_ANNOUNCEMENT_TOGGLE_TAG.into())
                 .size(px(COMPOSER_BUTTON_SIZE))
                 .flex_none()
@@ -443,6 +606,8 @@ impl Composer {
                 let selected = color == draft.color && draft.image.is_none();
                 div()
                     .id(ElementId::Name(format!("composer-banner-{color}").into()))
+                    .button_named(color_label(color))
+                    .aria_toggled(selected.into())
                     .size(px(SWATCH_SIZE))
                     .rounded_full()
                     .border(px(SWATCH_RING))
@@ -467,6 +632,8 @@ impl Composer {
                 let selected = draft.image.is_some();
                 div()
                     .id("composer-banner-image")
+                    .button_named(tr(BANNER_IMAGE_TOOLTIP))
+                    .aria_toggled(selected.into())
                     .size(px(SWATCH_SIZE))
                     .flex()
                     .items_center()
@@ -499,6 +666,7 @@ impl Composer {
                                     .appearance(false)
                                     .bordered(false)
                                     .text_center()
+                                    .placeholder_color(white().opacity(0.8))
                                     .h(px(HEADLINE_SIZE * HEADLINE_LINE))
                                     .line_height(px(HEADLINE_SIZE * HEADLINE_LINE))
                                     .with_size(Size::Size(px(HEADLINE_SIZE / INPUT_TEXT_SCALE))),
@@ -524,7 +692,7 @@ impl Composer {
                 ))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
                         .child(me.display_name.clone()),
@@ -532,6 +700,7 @@ impl Composer {
         });
         let close = div()
             .id("composer-post-close")
+            .button_named(tr("common.close"))
             .size(px(28.))
             .flex_none()
             .flex()
@@ -605,6 +774,8 @@ impl Composer {
             .child(
                 div()
                     .id("composer-post-send")
+                    .button_named(tr(POST_LABEL))
+                    .aria_disabled(!can_send)
                     .debug_selector(|| POST_CARD_SEND_TAG.into())
                     .h(px(COMPOSER_BUTTON_SIZE))
                     .px(px(14.))
@@ -612,7 +783,7 @@ impl Composer {
                     .items_center()
                     .rounded(px(6.))
                     .bg(theme::accent())
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::on_accent())
                     .child(tr(POST_LABEL))

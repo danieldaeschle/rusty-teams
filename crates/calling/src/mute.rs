@@ -53,6 +53,32 @@ pub fn sync_server_mute(server_muted: bool, muted: bool, cleared: bool) -> Serve
     }
 }
 
+/// Teams web: `isSpeakingInputLevel` and `speakingWhileMutedDetectionWindow` (3 s).
+const SPEAKING_LEVEL: f64 = 0.1;
+const SPEAKING_WINDOW_TICKS: u32 = 15;
+const SPEAKING_TICKS: u32 = 5;
+
+/// Notices a voice at the muted microphone, once per mute, from a level every 200 ms.
+#[derive(Debug, Default)]
+pub struct SpeakingWhileMuted {
+    loud_ticks: u32,
+    told: bool,
+}
+
+impl SpeakingWhileMuted {
+    pub fn starts(&mut self, muted: bool, level: f64) -> bool {
+        if !muted {
+            *self = Self::default();
+            return false;
+        }
+        self.loud_ticks = (self.loud_ticks << 1 | u32::from(level > SPEAKING_LEVEL))
+            & ((1 << SPEAKING_WINDOW_TICKS) - 1);
+        let starts = !self.told && self.loud_ticks.count_ones() >= SPEAKING_TICKS;
+        self.told |= starts;
+        starts
+    }
+}
+
 impl MuteEffect {
     pub fn for_muted(muted: bool) -> Self {
         MuteEffect {
@@ -78,6 +104,21 @@ mod tests {
         assert!(!MuteCommand::Unmute.target(true));
         assert!(MuteCommand::Toggle.target(false));
         assert!(!MuteCommand::Toggle.target(true));
+    }
+
+    #[test]
+    fn a_voice_at_the_muted_microphone_is_told_once_per_mute() {
+        let mut speaking = SpeakingWhileMuted::default();
+        let told = |speaking: &mut SpeakingWhileMuted, muted, level, ticks| {
+            (0..ticks).filter(|_| speaking.starts(muted, level)).count()
+        };
+        assert_eq!(told(&mut speaking, false, 0.5, 20), 0);
+        assert_eq!(told(&mut speaking, true, 0.5, 4), 0, "a cough");
+        assert_eq!(told(&mut speaking, true, 0.0, 15), 0);
+        assert_eq!(told(&mut speaking, true, 0.5, 4), 0);
+        assert_eq!(told(&mut speaking, true, 0.5, 50), 1);
+        assert_eq!(told(&mut speaking, false, 0.5, 1), 0);
+        assert_eq!(told(&mut speaking, true, 0.5, 50), 1);
     }
 
     #[test]

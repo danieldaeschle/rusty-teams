@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
@@ -85,6 +85,93 @@ impl ActivitySnapshot {
     pub fn mark_all_read(&mut self, now_ms: i64) {
         self.horizons.bookmark_ms = self.horizons.bookmark_ms.max(now_ms);
     }
+
+    /// The write gives the item a new version on the server, past the Mark all as read bookmark.
+    pub fn mark_unread(&mut self, message_id: &str) {
+        let bookmark_ms = self.horizons.bookmark_ms;
+        if let Some(item) = self
+            .items
+            .iter_mut()
+            .find(|item| item.message_id == message_id)
+        {
+            item.read_flag = false;
+            item.version_ms = item.version_ms.max(bookmark_ms + 1);
+        }
+    }
+}
+
+/// What was marked here and the server's list may not show yet: a fetch can start before the
+/// write lands.
+#[derive(Debug, Default)]
+pub struct PendingActivityMarks {
+    read: HashSet<String>,
+    unread: HashSet<String>,
+    removed: HashSet<String>,
+    all_read_ms: Option<i64>,
+}
+
+impl PendingActivityMarks {
+    pub fn read(&mut self, message_id: &str) {
+        self.unread.remove(message_id);
+        self.read.insert(message_id.to_owned());
+    }
+
+    pub fn unread(&mut self, message_id: &str) {
+        self.read.remove(message_id);
+        self.unread.insert(message_id.to_owned());
+    }
+
+    pub fn removed(&mut self, message_id: &str) {
+        self.removed.insert(message_id.to_owned());
+    }
+
+    pub fn all_read(&mut self, now_ms: i64) {
+        self.unread.clear();
+        self.all_read_ms = self.all_read_ms.max(Some(now_ms));
+    }
+
+    /// The write was refused.
+    pub fn forget(&mut self, message_id: &str) {
+        self.read.remove(message_id);
+        self.unread.remove(message_id);
+        self.removed.remove(message_id);
+    }
+
+    pub fn forget_all_read(&mut self) {
+        self.all_read_ms = None;
+    }
+
+    /// For a list from the server: drops the marks it already shows and puts the others on it.
+    pub fn settle(&mut self, snapshot: &mut ActivitySnapshot) {
+        let shows = |message_id: &String, read: bool| {
+            snapshot
+                .items
+                .iter()
+                .any(|item| item.message_id == *message_id && snapshot.is_read(item) == read)
+        };
+        self.read.retain(|message_id| shows(message_id, false));
+        self.unread.retain(|message_id| shows(message_id, true));
+        self.all_read_ms = self
+            .all_read_ms
+            .filter(|marked_ms| snapshot.horizons.bookmark_ms < *marked_ms);
+        self.apply(snapshot);
+    }
+
+    /// For the stored list, which proves nothing about the server's.
+    pub fn apply(&self, snapshot: &mut ActivitySnapshot) {
+        for message_id in &self.read {
+            snapshot.mark_read(message_id);
+        }
+        if let Some(marked_ms) = self.all_read_ms {
+            snapshot.mark_all_read(marked_ms);
+        }
+        for message_id in &self.unread {
+            snapshot.mark_unread(message_id);
+        }
+        snapshot
+            .items
+            .retain(|item| !self.removed.contains(&item.message_id));
+    }
 }
 
 pub struct ActivityFeed<T: MessageTransport = SessionMessageTransport> {
@@ -100,12 +187,20 @@ impl ActivityFeed<SessionMessageTransport> {
 
 impl<T: MessageTransport> ActivityFeed<T> {
     pub fn with_transport(transport: T, region: &str) -> Self {
-        ActivityFeed {
+        Self::with_conversation_url(
             transport,
-            conversation_url: format!(
+            format!(
                 "https://teams.cloud.microsoft/api/chatsvc/{region}/v1/users/ME/conversations/{}",
                 encode(ACTIVITY_FEED_ID)
             ),
+        )
+    }
+
+    /// Targets an explicit `48:notifications` conversation URL (for example consumer `teams.live.com`).
+    pub fn with_conversation_url(transport: T, conversation_url: String) -> Self {
+        ActivityFeed {
+            transport,
+            conversation_url,
         }
     }
 
@@ -121,7 +216,10 @@ impl<T: MessageTransport> ActivityFeed<T> {
             .transport
             .send(Request::get(&self.conversation_url))
             .await?;
-        ensure_success(&answer)?;
+        // An account that never had an activity has no such conversation yet, only an empty list.
+        if answer.status != 404 {
+            ensure_success(&answer)?;
+        }
         let horizons = parse_horizons(&answer.body);
         let mut items = Vec::new();
         let mut next_url = Some(self.first_page_url());
@@ -137,7 +235,8 @@ impl<T: MessageTransport> ActivityFeed<T> {
                 .pointer("/_metadata/backwardLink")
                 .and_then(Value::as_str)
                 .filter(|link| !link.is_empty() && *link != url)
-                .map(str::to_owned);
+                .and_then(|link| backward_page_url(&self.conversation_url, link))
+                .filter(|next| *next != url);
         }
         items.sort_by_key(|item| std::cmp::Reverse(item.timestamp_ms));
         Ok(ActivitySnapshot { items, horizons })
@@ -145,12 +244,31 @@ impl<T: MessageTransport> ActivityFeed<T> {
 
     /// Teams `markReadStatus`: the `isread` property on the activity message.
     pub async fn mark_read(&self, message_id: &str) -> Result<()> {
+        self.put_read(message_id, true).await
+    }
+
+    pub async fn mark_unread(&self, message_id: &str) -> Result<()> {
+        self.put_read(message_id, false).await
+    }
+
+    /// Teams deletes the activity's message from the feed conversation.
+    pub async fn remove(&self, message_id: &str) -> Result<()> {
+        let url = format!(
+            "{}/messages/{}?behavior=softDelete",
+            self.conversation_url,
+            encode(message_id)
+        );
+        let answer = self.transport.send(Request::delete(&url)).await?;
+        ensure_success(&answer)
+    }
+
+    async fn put_read(&self, message_id: &str, read: bool) -> Result<()> {
         let url = format!(
             "{}/messages/{}/properties?name={READ_PROPERTY}",
             self.conversation_url,
             encode(message_id)
         );
-        let body = json!({ READ_PROPERTY: "true" });
+        let body = json!({ READ_PROPERTY: read.to_string() });
         let answer = self
             .transport
             .send(Request::with_body(Method::Put, url, body))
@@ -325,6 +443,26 @@ fn timestamp_ms(value: &Value) -> Option<i64> {
         }),
         _ => None,
     }
+}
+
+/// Keeps pagination on `conversation_url` when a server echoes a different host in `backwardLink`.
+/// Rejects non-HTTPS, credentialed, or port-mismatched links and cross-host links with no query.
+fn backward_page_url(conversation_url: &str, backward_link: &str) -> Option<String> {
+    let parsed = url::Url::parse(backward_link).ok()?;
+    let base = url::Url::parse(conversation_url).ok()?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port() != base.port()
+    {
+        return None;
+    }
+    if parsed.host_str() == base.host_str() {
+        return Some(backward_link.to_owned());
+    }
+    let query = parsed.query().filter(|query| !query.is_empty())?;
+    let trimmed_base = conversation_url.trim_end_matches('/');
+    Some(format!("{trimmed_base}/messages?{query}"))
 }
 
 #[cfg(test)]
@@ -504,6 +642,30 @@ mod tests {
         assert!(!snapshot.counts_for_bell(&item(350, true)));
     }
 
+    #[test]
+    fn backward_page_url_enforces_https_and_rewrites_cross_host_queries() {
+        let base = "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/48%3Anotifications";
+        assert_eq!(
+            backward_page_url(base, "https://teams.live.com/next?startTime=2").as_deref(),
+            Some("https://teams.live.com/next?startTime=2")
+        );
+        assert_eq!(
+            backward_page_url(base, "https://msgapi.teams.live.com/next?startTime=2").as_deref(),
+            Some(
+                "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/48%3Anotifications/messages?startTime=2"
+            )
+        );
+        assert_eq!(backward_page_url(base, "https://evil.example/next"), None);
+        assert_eq!(
+            backward_page_url(base, "http://teams.live.com/next?startTime=2"),
+            None
+        );
+        assert_eq!(
+            backward_page_url(base, "https://user:pass@teams.live.com/next?startTime=2"),
+            None
+        );
+    }
+
     #[tokio::test]
     async fn snapshot_reads_the_horizons_then_pages_backward() {
         let transport = Canned::new(vec![
@@ -511,7 +673,7 @@ mod tests {
             (
                 200,
                 json!({"messages": [message("a", 10, json!({"activityType": "mention", "activityTimestamp": "10"}), "true")],
-                       "_metadata": {"backwardLink": "https://next"}}),
+                       "_metadata": {"backwardLink": "https://teams.cloud.microsoft/next?page=2"}}),
             ),
             (
                 200,
@@ -536,8 +698,18 @@ mod tests {
                 "{BASE}/messages?view=msnp24Equivalent|supportsMessageProperties&pageSize=200&startTime=1"
             )
         );
-        assert_eq!(requests[2].url, "https://next");
+        assert_eq!(requests[2].url, "https://teams.cloud.microsoft/next?page=2");
         assert_eq!(requests.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn an_account_without_any_activity_has_an_empty_feed() {
+        let transport = Canned::new(vec![
+            (404, json!({"errorCode": 404})),
+            (200, json!({"messages": []})),
+        ]);
+        let feed = ActivityFeed::with_transport(&transport, "emea");
+        assert_eq!(feed.snapshot().await.unwrap(), ActivitySnapshot::default());
     }
 
     #[tokio::test]
@@ -580,5 +752,82 @@ mod tests {
         snapshot.items[0].read_flag = false;
         snapshot.mark_all_read(60);
         assert!(snapshot.is_read(&snapshot.items[0]));
+    }
+
+    fn listed(message_id: &str, version_ms: i64, read_flag: bool) -> ActivityItem {
+        ActivityItem {
+            message_id: message_id.into(),
+            timestamp_ms: version_ms,
+            version_ms,
+            read_flag,
+            ..ActivityItem::default()
+        }
+    }
+
+    fn list(items: Vec<ActivityItem>, bookmark_ms: i64) -> ActivitySnapshot {
+        ActivitySnapshot {
+            items,
+            horizons: ActivityHorizons {
+                seen_ms: 0,
+                bookmark_ms,
+            },
+        }
+    }
+
+    #[test]
+    fn a_mark_stays_until_the_server_shows_it() {
+        let mut marks = PendingActivityMarks::default();
+        marks.read("1");
+        let mut stored = list(vec![listed("1", 20, false)], 0);
+        marks.apply(&mut stored);
+        marks.apply(&mut stored);
+        assert!(stored.is_read(&stored.items[0]));
+        let mut stale = list(vec![listed("1", 20, false)], 0);
+        marks.settle(&mut stale);
+        assert!(stale.is_read(&stale.items[0]));
+        marks.settle(&mut list(vec![listed("1", 20, true)], 0));
+        let mut unread_elsewhere = list(vec![listed("1", 30, false)], 0);
+        marks.settle(&mut unread_elsewhere);
+        assert!(!unread_elsewhere.is_read(&unread_elsewhere.items[0]));
+    }
+
+    #[test]
+    fn all_read_stays_until_the_bookmark_moves() {
+        let mut marks = PendingActivityMarks::default();
+        marks.all_read(50);
+        let mut stale = list(vec![listed("1", 20, false)], 0);
+        marks.settle(&mut stale);
+        assert_eq!(stale.horizons.bookmark_ms, 50);
+        marks.settle(&mut list(Vec::new(), 60));
+        let mut later = list(Vec::new(), 10);
+        marks.settle(&mut later);
+        assert_eq!(later.horizons.bookmark_ms, 10);
+    }
+
+    #[test]
+    fn an_entry_marked_unread_is_unread_after_mark_all_as_read() {
+        let mut marks = PendingActivityMarks::default();
+        marks.all_read(50);
+        marks.unread("1");
+        let mut stale = list(vec![listed("1", 20, true), listed("2", 20, false)], 0);
+        marks.settle(&mut stale);
+        assert!(!stale.is_read(&stale.items[0]));
+        assert!(stale.is_read(&stale.items[1]));
+        marks.read("1");
+        marks.apply(&mut stale);
+        assert!(stale.is_read(&stale.items[0]));
+    }
+
+    #[test]
+    fn a_removed_entry_does_not_come_back_with_an_older_list() {
+        let mut marks = PendingActivityMarks::default();
+        marks.removed("1");
+        let mut stale = list(vec![listed("1", 20, false), listed("2", 20, false)], 0);
+        marks.settle(&mut stale);
+        assert_eq!(stale.items.len(), 1);
+        marks.forget("1");
+        let mut refused = list(vec![listed("1", 20, false)], 0);
+        marks.settle(&mut refused);
+        assert_eq!(refused.items.len(), 1);
     }
 }

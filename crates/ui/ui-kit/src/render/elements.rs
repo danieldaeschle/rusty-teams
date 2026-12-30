@@ -48,7 +48,86 @@ pub fn render_blocks(blocks: &[Block], id: &str, own: bool, cx: &App) -> AnyElem
 /// For a small area that scrolls the blocks itself and must not hide any of them: code wraps and
 /// takes its full height, and a wide table marks that it goes on.
 pub fn render_blocks_in_full(blocks: &[Block], id: &str, cx: &App) -> AnyElement {
-    render_block_list(blocks, id, false, 0, 6., None, true, cx, &|_, _| None)
+    render_block_list(
+        blocks,
+        id,
+        false,
+        ListDepth::default(),
+        6.,
+        None,
+        true,
+        cx,
+        &|_, _| None,
+    )
+}
+
+/// How many lists a block is inside of.
+#[derive(Clone, Copy, Default)]
+struct ListDepth {
+    lists: usize,
+    ordered: usize,
+}
+
+impl ListDepth {
+    fn inside(self, ordered: bool) -> Self {
+        ListDepth {
+            lists: self.lists + 1,
+            ordered: self.ordered + usize::from(ordered),
+        }
+    }
+}
+
+/// Teams' message styles: `ol ol` counts in letters, `ol ol ol` in roman numerals.
+fn item_number(number: u32, ordered_depth: usize) -> String {
+    match ordered_depth {
+        0 => number.to_string(),
+        1 => lower_latin(number),
+        _ => lower_roman(number),
+    }
+}
+
+fn lower_latin(number: u32) -> String {
+    let mut letters = Vec::new();
+    let mut rest = number;
+    while rest > 0 {
+        rest -= 1;
+        letters.push(char::from(b'a' + (rest % 26) as u8));
+        rest /= 26;
+    }
+    if letters.is_empty() {
+        return number.to_string();
+    }
+    letters.iter().rev().collect()
+}
+
+fn lower_roman(number: u32) -> String {
+    const NUMERALS: [(u32, &str); 13] = [
+        (1000, "m"),
+        (900, "cm"),
+        (500, "d"),
+        (400, "cd"),
+        (100, "c"),
+        (90, "xc"),
+        (50, "l"),
+        (40, "xl"),
+        (10, "x"),
+        (9, "ix"),
+        (5, "v"),
+        (4, "iv"),
+        (1, "i"),
+    ];
+    if !(1..4000).contains(&number) {
+        return number.to_string();
+    }
+    let mut rest = number;
+    let mut text = String::new();
+    for (value, numeral) in NUMERALS {
+        while rest >= value {
+            text.push_str(numeral);
+            rest -= value;
+        }
+    }
+    text
 }
 
 type ImageView<'a> = dyn Fn(&str, &str) -> Option<AnyElement> + 'a;
@@ -62,7 +141,17 @@ pub fn render_blocks_with_images(
     cx: &App,
     image: &ImageView<'_>,
 ) -> AnyElement {
-    render_block_list(blocks, id, own, 0, 6., trailing_room, false, cx, image)
+    render_block_list(
+        blocks,
+        id,
+        own,
+        ListDepth::default(),
+        6.,
+        trailing_room,
+        false,
+        cx,
+        image,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -70,7 +159,7 @@ fn render_block_list(
     blocks: &[Block],
     id: &str,
     own: bool,
-    depth: usize,
+    depth: ListDepth,
     gap: f32,
     trailing_room: Option<usize>,
     in_full: bool,
@@ -102,7 +191,7 @@ fn render_block(
     block: &Block,
     id: String,
     own: bool,
-    depth: usize,
+    depth: ListDepth,
     trailing_room: Option<usize>,
     in_full: bool,
     cx: &App,
@@ -149,7 +238,7 @@ fn render_block(
             .border_color(theme::accent())
             .rounded_r(px(4.))
             .bg(theme::quote_fill())
-            .text_size(px(12.5))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
             .child(render_block_list(
                 children, &id, own, depth, 6., None, in_full, cx, image,
@@ -184,7 +273,7 @@ fn render_block(
                 item,
                 &format!("{id}-{index}"),
                 own,
-                depth + 1,
+                depth.inside(*ordered),
                 LIST_GAP,
                 trailing_room.filter(|_| index + 1 == items.len()),
                 in_full,
@@ -242,7 +331,7 @@ fn render_code(
         .bg(theme::code_surface())
         .text_color(theme::text_strong())
         .font_family(code_font(cx))
-        .text_size(px(12.5))
+        .text_size(theme::text_small())
         .line_height(relative(1.5))
         .child(code_header(
             {
@@ -389,8 +478,8 @@ pub fn highlight_styles(
         .collect()
 }
 
-/// Code row text size and line height, the same as the chat's code blocks.
-const CODE_ROW_TEXT: f32 = 12.5;
+/// Code row text size and line height, the same as the chat's code blocks (`theme::text_small`).
+const CODE_ROW_TEXT: f32 = theme::TEXT_SMALL;
 const CODE_ROW_LINE: f32 = 1.5;
 /// The height of one unwrapped code row.
 pub const CODE_ROW_HEIGHT: f32 = CODE_ROW_TEXT * CODE_ROW_LINE;
@@ -538,7 +627,7 @@ fn render_code_line(code: &str, id: String, own: bool, cx: &App) -> AnyElement {
                 .border_1()
                 .border_color(theme::code_frame())
                 .font_family(code_font(cx))
-                .text_size(px(12.5))
+                .text_size(theme::text_small())
                 .line_height(relative(1.5))
                 .text_color(code_text(own))
                 .child(
@@ -586,7 +675,7 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
         .justify_between()
         .items_center()
         .font_family(theme::font_family())
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .text_color(muted)
         .child(language.to_owned())
         .child(
@@ -607,6 +696,9 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
                     .build(window, cx)
                 })
                 .on_click(move |_, _, cx| {
+                    if crate::copy_guard::refused(cx) {
+                        return;
+                    }
                     cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
                     show_copied(copy_id.clone(), cx);
                 })
@@ -697,11 +789,12 @@ fn render_list(
     start: u32,
     items: &[Vec<Block>],
     own: bool,
-    depth: usize,
+    depth: ListDepth,
     render_item: impl Fn(usize, &[Block]) -> AnyElement,
 ) -> AnyElement {
     let last_number = start as usize + items.len().saturating_sub(1);
-    let marker_width = if ordered && last_number >= 10 {
+    let marker_width = if ordered && (last_number >= 10 || (depth.ordered > 1 && last_number >= 3))
+    {
         WIDE_MARKER_WIDTH
     } else {
         MARKER_WIDTH
@@ -715,10 +808,13 @@ fn render_list(
         .w_full()
         .gap(px(LIST_GAP))
         .children(items.iter().enumerate().map(|(index, item)| {
-            let marker = if ordered {
-                format!("{}.", start as usize + index)
+            let own_checkbox = !ordered && item.first().is_some_and(Block::starts_with_checkbox);
+            let marker = if own_checkbox {
+                String::new()
+            } else if ordered {
+                format!("{}.", item_number(start + index as u32, depth.ordered))
             } else {
-                BULLETS[depth.min(BULLETS.len() - 1)].to_owned()
+                BULLETS[depth.lists.min(BULLETS.len() - 1)].to_owned()
             };
             let rtl = item.first().is_some_and(Block::starts_rtl);
             h_flex()
@@ -728,7 +824,7 @@ fn render_list(
                 .child(
                     div()
                         .flex_none()
-                        .w(px(marker_width))
+                        .w(px(if own_checkbox { 0. } else { marker_width }))
                         .when(rtl && !ordered, |marker| marker.text_right())
                         .when(rtl && ordered, |marker| marker.pl(px(4.)))
                         .when(!rtl && ordered, |marker| marker.pr(px(4.)).text_right())
@@ -738,6 +834,20 @@ fn render_list(
                 .child(div().flex_1().min_w_0().child(render_item(index, item)))
         }))
         .into_any_element()
+}
+
+/// Precomputed column measurements for a `Block::Table`, allowing bubble-width sizing and table
+/// rendering in the same pass to share one text-measurement pass instead of measuring twice.
+#[derive(Debug, Clone)]
+pub struct TableLayout {
+    widths: Vec<ColumnWidth>,
+    preferred: f32,
+}
+
+impl TableLayout {
+    pub fn preferred_width(&self) -> f32 {
+        self.preferred
+    }
 }
 
 /// `image` draws an image of a cell and gives its width; cells without a drawn image show only
@@ -751,6 +861,23 @@ pub fn render_table(
     cx: &App,
     image: &dyn Fn(&str) -> Option<(AnyElement, f32)>,
 ) -> AnyElement {
+    render_table_with_layout(header, rows, id, own, in_full, None, cx, image)
+}
+
+/// Like [`render_table`], reusing `precomputed` column widths from [`measure_table`] when
+/// present. Callers passing `Some(layout)` must measure with the same cell image widths that
+/// `image` returns for the same rows.
+#[allow(clippy::too_many_arguments)]
+pub fn render_table_with_layout(
+    header: bool,
+    rows: &[Vec<TableCell>],
+    id: &str,
+    own: bool,
+    in_full: bool,
+    precomputed: Option<&TableLayout>,
+    cx: &App,
+    image: &dyn Fn(&str) -> Option<(AnyElement, f32)>,
+) -> AnyElement {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut images: Vec<Vec<Vec<(AnyElement, f32)>>> = rows
         .iter()
@@ -760,16 +887,23 @@ pub fn render_table(
                 .collect()
         })
         .collect();
-    let image_widths: Vec<Vec<f32>> = images
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|cell| cell.iter().map(|(_, width)| *width).fold(0., f32::max))
-                .collect()
-        })
-        .collect();
-    let widths = table_column_widths(header, rows, columns, &image_widths, cx);
-    let shrink = shrink_factors(&widths);
+    let computed_widths;
+    let widths: &[ColumnWidth] = match precomputed.filter(|layout| layout.widths.len() == columns) {
+        Some(layout) => &layout.widths,
+        None => {
+            let image_widths: Vec<Vec<f32>> = images
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|cell| cell.iter().map(|(_, width)| *width).fold(0., f32::max))
+                        .collect()
+                })
+                .collect();
+            computed_widths = table_column_widths(header, rows, columns, &image_widths, cx);
+            &computed_widths
+        }
+    };
+    let shrink = shrink_factors(widths);
     // The table asks for the width of every column's longest line, so the message grows with it
     // up to its widest; a narrower message shrinks the columns as `ColumnWidth::shrink_weight` says.
     // Below every column's floor it stops shrinking and scrolls sideways, as in a browser.
@@ -779,7 +913,7 @@ pub fn render_table(
         .sum::<f32>()
         + 1.;
     let table = v_flex()
-        .w(px(table_width(&widths)))
+        .w(px(table_width(widths)))
         .max_w_full()
         .min_w(px(min_width))
         .border_t_1()
@@ -797,21 +931,41 @@ pub fn render_table(
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
                 })
-                .children(widths.iter().enumerate().map(|(column, width)| {
+                .children(widths.iter().enumerate().filter_map(|(column, _)| {
+                    let place = row.get(column).map(|cell| cell.place).unwrap_or_default();
+                    let end = (column + place.columns()).min(widths.len());
+                    let (over, shrink) = (&widths[column..end], &shrink[column..end]);
+                    if over.is_empty() {
+                        return None;
+                    }
+                    let basis = over
+                        .iter()
+                        .map(|width| width.preferred + CELL_EDGE)
+                        .sum::<f32>();
+                    // Gives up as much room as the columns it covers do together.
+                    let given_up: f32 = over
+                        .iter()
+                        .zip(shrink)
+                        .map(|(width, shrink)| width.preferred * shrink)
+                        .sum();
+                    let shrink = match over {
+                        [_] => shrink[0],
+                        _ => given_up / (basis - CELL_EDGE).max(1.),
+                    };
                     let cell = div()
-                        .flex_basis(px(width.preferred + CELL_EDGE))
-                        .flex_shrink(shrink[column])
-                        .min_w(px(width.floor() + CELL_EDGE))
+                        .flex_basis(px(basis))
+                        .flex_shrink(shrink)
+                        .min_w(px(over.iter().map(|width| width.floor() + CELL_EDGE).sum()))
                         .px(px(CELL_PADDING_X))
                         .py(px(4.))
                         .border_r_1()
-                        .border_b_1()
+                        .when(!place.open(), |cell| cell.border_b_1())
                         .border_color(theme::border_strong());
                     let cell_images = row_images
                         .get_mut(column)
                         .map(std::mem::take)
                         .unwrap_or_default();
-                    match row.get(column) {
+                    Some(match row.get(column) {
                         Some(content) => cell
                             .when(content.align == Align::Center, |cell| cell.text_center())
                             .when(content.align == Align::Right, |cell| cell.text_right())
@@ -828,7 +982,7 @@ pub fn render_table(
                                 ))
                             }),
                         None => cell,
-                    }
+                    })
                 }))
         }));
     TableScroll {
@@ -893,13 +1047,14 @@ impl RenderOnce for TableScroll {
     }
 }
 
-/// The width a table asks for: every column at its longest line, plus the borders.
-pub fn table_preferred_width(
+/// Measures a table's columns once so callers can size the containing bubble and reuse the
+/// column widths in [`render_table_with_layout`].
+pub fn measure_table(
     header: bool,
     rows: &[Vec<TableCell>],
     cx: &App,
     image_width: &dyn Fn(&str) -> Option<f32>,
-) -> f32 {
+) -> TableLayout {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let image_widths: Vec<Vec<f32>> = rows
         .iter()
@@ -914,13 +1069,19 @@ pub fn table_preferred_width(
                 .collect()
         })
         .collect();
-    table_width(&table_column_widths(
-        header,
-        rows,
-        columns,
-        &image_widths,
-        cx,
-    ))
+    let widths = table_column_widths(header, rows, columns, &image_widths, cx);
+    let preferred = table_width(&widths);
+    TableLayout { widths, preferred }
+}
+
+/// The width a table asks for: every column at its longest line, plus the borders.
+pub fn table_preferred_width(
+    header: bool,
+    rows: &[Vec<TableCell>],
+    cx: &App,
+    image_width: &dyn Fn(&str) -> Option<f32>,
+) -> f32 {
+    measure_table(header, rows, cx, image_width).preferred_width()
 }
 
 fn table_width(widths: &[ColumnWidth]) -> f32 {
@@ -994,6 +1155,7 @@ fn table_column_widths(
     for (row, widths) in rows.iter().zip(image_widths) {
         row.len().hash(&mut hasher);
         for (cell, width) in row.iter().zip(widths) {
+            cell.place.columns().hash(&mut hasher);
             cell.inline.text.hash(&mut hasher);
             for segment in &cell.inline.segments {
                 (segment.range.clone(), segment.emoji.is_some()).hash(&mut hasher);
@@ -1055,6 +1217,7 @@ fn column_widths(
     advances: &mut dyn FnMut(&TableCell, usize) -> Vec<(char, f32)>,
 ) -> Vec<ColumnWidth> {
     let mut widths = vec![ColumnWidth::default(); columns];
+    let mut wide = Vec::new();
     for (row_index, row) in rows.iter().enumerate() {
         for (column, cell) in row.iter().enumerate() {
             let (mut preferred, mut min) = line_and_word_width(&advances(cell, row_index));
@@ -1067,10 +1230,23 @@ fn column_widths(
                 preferred = preferred.max(image);
                 min = min.max(image.min(IMAGE_CELL_MIN));
             }
+            if cell.place.columns() > 1 {
+                wide.push((column, cell.place.columns(), preferred));
+                continue;
+            }
             let known = &mut widths[column];
             known.preferred = known.preferred.max(preferred);
             known.min = known.min.max(min);
         }
+    }
+    // A merged cell that needs more room than its columns have widens them evenly.
+    for (column, count, preferred) in wide {
+        let end = (column + count).min(widths.len());
+        let over = &mut widths[column..end];
+        let edges = CELL_EDGE * over.len().saturating_sub(1) as f32;
+        let has = over.iter().map(|width| width.preferred).sum::<f32>() + edges;
+        let more = (preferred - has).max(0.) / over.len().max(1) as f32;
+        over.iter_mut().for_each(|width| width.preferred += more);
     }
     widths
 }
@@ -1117,6 +1293,9 @@ fn is_word_char(c: char) -> bool {
         || matches!(c, '\u{00C0}'..='\u{00FF}')
         || matches!(c, '\u{0100}'..='\u{017F}')
         || matches!(c, '\u{0180}'..='\u{024F}')
+        || matches!(c, '\u{0370}'..='\u{03FF}')
+        || matches!(c, '\u{1F00}'..='\u{1FFF}')
+        || matches!(c, '\u{00B7}')
         || matches!(c, '\u{0400}'..='\u{04FF}')
         || matches!(c, '\u{1E00}'..='\u{1EFF}')
         || matches!(c, '\u{0300}'..='\u{036F}')
@@ -1222,7 +1401,7 @@ const VARIATION_SELECTOR: char = '\u{fe0f}';
 /// a fallback face such as an installed Segoe UI Emoji (COLR) would draw without color.
 pub fn emoji_glyph_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     use unicode_segmentation::UnicodeSegmentation as _;
-    if text.is_ascii() {
+    if text.is_ascii() || !text.chars().any(may_show_as_emoji) {
         return Vec::new();
     }
     let mut ranges = keycap_ranges(text);
@@ -1243,6 +1422,19 @@ pub fn emoji_glyph_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     ranges.extend(glyphs);
     ranges.sort_by_key(|range| range.start);
     ranges
+}
+
+/// Whether text with this character can hold an emoji at all. Splitting text into graphemes is slow
+/// and runs for every text in every frame; most letters outside ASCII, dashes and quotes rule it out.
+fn may_show_as_emoji(character: char) -> bool {
+    const FIRST_SYMBOL: char = '\u{203c}';
+    match character {
+        '\u{a9}' | '\u{ae}' | '\u{3030}' | '\u{303d}' | KEYCAP => true,
+        _ if character < FIRST_SYMBOL => false,
+        // Chinese, Japanese and Korean text with its punctuation and full-width forms.
+        '\u{3000}'..='\u{31ff}' | '\u{3400}'..='\u{d7ff}' | '\u{ff00}'..='\u{ffef}' => false,
+        _ => true,
+    }
 }
 
 /// A one-line label whose emoji take the color emoji font. The parent keeps the same weight and
@@ -1271,6 +1463,17 @@ pub fn emoji_text(text: impl Into<SharedString>) -> StyledText {
     }
     styled
         .with_highlights(splits)
+        .with_font_family_overrides(families)
+}
+
+/// [`emoji_text`] with marks of its own, such as the words found in a search result.
+pub fn emoji_text_with(
+    text: String,
+    highlights: Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>,
+) -> StyledText {
+    let (highlights, families) = code_emoji_fonts(&text, highlights);
+    StyledText::new(text)
+        .with_highlights(highlights)
         .with_font_family_overrides(families)
 }
 
@@ -1718,6 +1921,11 @@ fn highlight_for(style: StyleFlags, own: bool) -> HighlightStyle {
     } else {
         theme::accent_text()
     };
+    let accent = if style.mention_of_me {
+        theme::red_soft()
+    } else {
+        accent
+    };
     if style.mention {
         highlight.font_weight = Some(FontWeight::BOLD);
         highlight.color = Some(accent);
@@ -1800,7 +2008,24 @@ mod tests {
         line_and_word_width, readable, shrink_factors, split_highlights,
     };
     use crate::render::TableCell;
-    use crate::render::blocks::{EMOJI_PLACEHOLDER, Inline, Segment, StyleFlags};
+    use crate::render::blocks::{EMOJI_PLACEHOLDER, Inline, InlineEmoji, Segment, StyleFlags};
+
+    #[test]
+    fn my_name_is_red_also_inside_a_link() {
+        let color = |mention_of_me, link| {
+            let style = StyleFlags {
+                mention: true,
+                mention_of_me,
+                link,
+                ..StyleFlags::default()
+            };
+            super::highlight_for(style, false).color
+        };
+        for link in [false, true] {
+            assert_eq!(color(true, link), Some(theme::red_soft()));
+            assert_eq!(color(false, link), Some(theme::accent_text()));
+        }
+    }
 
     #[test]
     fn wrapped_code_keeps_blank_lines_with_the_line_after_them() {
@@ -1906,7 +2131,10 @@ mod tests {
                 ..StyleFlags::default()
             },
             link: None,
-            emoji: Some("https://example.invalid/e.png".into()),
+            emoji: Some(InlineEmoji {
+                url: "https://example.invalid/e.png".into(),
+                words: "🙂".into(),
+            }),
         });
         let glyphs = emoji_glyphs(&inline);
         let overrides = inline_font_overrides(&inline, &glyphs, "Mono".into(), "Emoji".into());
@@ -1941,7 +2169,10 @@ mod tests {
             range: start..inline.text.len(),
             style: StyleFlags::default(),
             link: None,
-            emoji: Some("https://example.invalid/e.png".into()),
+            emoji: Some(InlineEmoji {
+                url: "https://example.invalid/e.png".into(),
+                words: "🙂".into(),
+            }),
         });
         // The skin tone joins the picture's emoji to one grapheme that is longer than the picture.
         inline.text.push('\u{1F3FD}');
@@ -2040,12 +2271,14 @@ mod tests {
         assert_eq!(line_and_word_width(&tens("ab cdef?")).1, 51.);
         assert_eq!(line_and_word_width(&tens("好world")).1, 61.);
         assert_eq!(line_and_word_width(&tens("ab (cd)")).1, 41.);
+        assert_eq!(line_and_word_width(&tens("Κοινή χρήση")).1, 61.);
         assert_eq!(line_and_word_width(&[]), (0., 0.));
     }
 
     #[test]
     fn a_column_takes_its_widest_cell_and_an_image_its_width() {
         let cell = |text: &str| TableCell {
+            place: Default::default(),
             inline: crate::render::blocks::Inline::plain(text),
             images: Vec::new(),
             align: Default::default(),
@@ -2095,6 +2328,31 @@ mod tests {
         let ratio = taken[1] / taken[0];
         assert!((ratio - 200. / 20.).abs() < 1e-3, "{ratio}");
         assert!(taken[2] < taken[0], "a column without slack barely shrinks");
+    }
+
+    #[test]
+    fn no_emoji_starts_with_a_character_that_rules_emoji_out() {
+        let ruled_out: Vec<char> = super::emoji_starts()
+            .iter()
+            .copied()
+            .filter(|start| !start.is_ascii() && !super::may_show_as_emoji(*start))
+            .collect();
+        assert!(ruled_out.is_empty(), "{ruled_out:?}");
+        for flag in [
+            "🇮🇹",
+            "🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+            "1\u{20e3}",
+        ] {
+            assert_eq!(super::emoji_glyph_ranges(flag), [0..flag.len()], "{flag}");
+        }
+        for text in [
+            "Grüße, „Zoë“ – naïve…",
+            "Привет",
+            "日本語、テキスト。（全角）",
+            "안녕하세요",
+        ] {
+            assert!(!text.chars().any(super::may_show_as_emoji), "{text}");
+        }
     }
 
     #[test]

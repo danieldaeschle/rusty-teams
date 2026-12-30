@@ -170,7 +170,9 @@ pub(super) fn progress_bar_view(bar: &CardProgressBar, id: &str) -> AnyElement {
                     .bg(fill)
                     .with_animation(
                         ElementId::Name(format!("{id}-pulse").into()),
-                        Animation::new(INDETERMINATE_PERIOD).repeat(),
+                        Animation::new(INDETERMINATE_PERIOD)
+                            .repeat()
+                            .with_max_fps(CARD_PROGRESS_BAR_FPS),
                         |segment, delta| {
                             let travel = 1. + INDETERMINATE_WIDTH;
                             segment.left(relative(
@@ -182,6 +184,9 @@ pub(super) fn progress_bar_view(bar: &CardProgressBar, id: &str) -> AnyElement {
             .into_any_element(),
     }
 }
+
+const CARD_PROGRESS_BAR_FPS: f32 = 20.;
+const CARD_RING_FPS: f32 = 12.;
 
 fn ring_pixels(size: RingSize) -> f32 {
     match size {
@@ -196,12 +201,14 @@ pub(super) fn progress_ring_view(ring: &CardProgressRing, id: &str) -> AnyElemen
     let pixels = ring_pixels(ring.size);
     let spinner = icon(IconName::Loader, pixels, theme::accent_text()).with_animation(
         ElementId::Name(format!("{id}-spin").into()),
-        Animation::new(RING_PERIOD).repeat(),
+        Animation::new(RING_PERIOD)
+            .repeat()
+            .with_max_fps(CARD_RING_FPS),
         |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
     );
     let label = ring.label.clone().map(|label| {
         div()
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .text_color(theme::text_soft())
             .child(label)
     });
@@ -260,14 +267,14 @@ pub(super) fn compound_button_view(
                 .min_w(px(0.))
                 .child(
                     div()
-                        .text_size(px(13.5))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
                         .child(button.title.clone()),
                 )
                 .children(button.description.clone().map(|description| {
                     div()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(description)
                 })),
@@ -281,16 +288,23 @@ pub(super) fn compound_button_view(
                 .items_center()
                 .rounded_full()
                 .bg(theme::badge_muted())
-                .text_size(px(11.))
+                .text_size(theme::text_caption())
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme::text_strong())
                 .child(badge)
         }));
+    let words = [
+        Some(&button.title),
+        button.description.as_ref(),
+        button.badge.as_ref(),
+    ];
     selectable(
-        face.into_any_element(),
+        || {
+            context.tell(|lines| lines.extend(words.into_iter().flatten().cloned()));
+            face.into_any_element()
+        },
         button.select_action.as_ref(),
         id,
-        false,
         context,
     )
 }

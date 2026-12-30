@@ -31,11 +31,33 @@ impl<P: Clone + PartialEq> NavHistory<P> {
         self.entries.get(self.cursor)
     }
 
+    pub fn current_entry(&self) -> Option<(usize, &P)> {
+        Some((self.cursor, self.current()?))
+    }
+
     pub fn can_go(&self, direction: Direction) -> bool {
         match direction {
             Direction::Back => self.cursor > 0,
             Direction::Forward => self.cursor + 1 < self.entries.len(),
         }
+    }
+
+    /// The places in `direction` with their index, the nearest first.
+    pub fn places(&self, direction: Direction) -> Vec<(usize, &P)> {
+        let entries = self.entries.iter().enumerate();
+        match direction {
+            Direction::Back => entries.take(self.cursor).rev().collect(),
+            Direction::Forward => entries.skip(self.cursor + 1).collect(),
+        }
+    }
+
+    /// Goes to `place` at `index`, unless the history changed since the index was read.
+    pub fn jump(&mut self, index: usize, place: &P) -> bool {
+        let there = self.entries.get(index) == Some(place);
+        if there {
+            self.cursor = index;
+        }
+        there
     }
 
     /// The user opened `place`.
@@ -113,6 +135,21 @@ mod tests {
         assert_eq!(history.step(Direction::Back, |_| true), None);
         assert_eq!(history.step(Direction::Forward, |_| true), Some("b"));
         assert_eq!(history.current(), Some(&"b"));
+    }
+
+    #[test]
+    fn a_jump_goes_over_several_places() {
+        let mut history = visited(&["a", "b", "c", "d"]);
+        assert_eq!(
+            history.places(Direction::Back),
+            [(2, &"c"), (1, &"b"), (0, &"a")]
+        );
+        assert!(history.jump(1, &"b"));
+        assert_eq!(history.places(Direction::Back), [(0, &"a")]);
+        assert_eq!(history.places(Direction::Forward), [(2, &"c"), (3, &"d")]);
+        history.visit("e");
+        assert!(!history.jump(3, &"d"), "the menu was older than the visit");
+        assert_eq!(history.current(), Some(&"e"));
     }
 
     #[test]

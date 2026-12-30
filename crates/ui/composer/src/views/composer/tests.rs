@@ -78,6 +78,25 @@ fn at_sign_opens_a_mention_query() {
 }
 
 #[test]
+fn a_full_width_at_sign_opens_a_mention_query() {
+    for (text, expected) in [
+        ("＠", Some((0, ""))),
+        ("＠田中", Some((0, "田中"))),
+        ("hi ＠Ma", Some((3, "Ma"))),
+        ("よろしく　＠田中", Some((15, "田中"))),
+        ("@Mara ＠田中", Some((6, "田中"))),
+        ("a＠b", None),
+        ("＠田中 ", None),
+    ] {
+        assert_eq!(
+            active_mention(text, text.len(), &[]),
+            expected.map(|(start, query)| (start..text.len(), query.to_owned())),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn at_sign_right_after_an_image_opens_a_mention_query() {
     let text = format!("{}@Ma", teams_core::OBJECT_MARK);
     let image = 0..teams_core::OBJECT_MARK.len_utf8();
@@ -132,18 +151,20 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
         subject: None,
         mentions: Vec::new(),
         link_preview: None,
-        reply: None,
+        replies: Vec::new(),
         edit: None,
         images: vec![OutgoingImage::Inline(InlineImage {
             name: "pasted-image.png".into(),
             image: Arc::new(Image::from_bytes(ImageFormat::Png, vec![1, 2, 3])),
             dimensions: Some((1, 1)),
+            alt: None,
         })],
         files: vec![OutgoingFile {
             name: "plan.pdf".into(),
             size: 9,
             kind: FileKind::Pdf,
             uploaded: None,
+            access: None,
             reference: teams_core::FileReference {
                 attachment_id: "guid".into(),
                 content_url: "https://files.example/plan.pdf".into(),
@@ -151,6 +172,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
             },
         }],
         importance: Default::default(),
+        share_in_main: false,
     };
     let extras = outgoing.extras();
     assert_eq!(extras.images[0].content_type, "image/png");
@@ -168,6 +190,7 @@ fn placed_image(width: u32) -> crate::outgoing::OutgoingImage {
         name: "pasted-image.png".into(),
         image: Arc::new(Image::from_bytes(ImageFormat::Png, vec![width as u8])),
         dimensions: Some((width, width)),
+        alt: None,
     })
 }
 
@@ -191,11 +214,12 @@ fn outgoing_with(
         subject: None,
         mentions: Vec::new(),
         link_preview: None,
-        reply: None,
+        replies: Vec::new(),
         edit: None,
         images,
         files: Vec::new(),
         importance: Default::default(),
+        share_in_main: false,
     }
 }
 
@@ -204,7 +228,7 @@ fn an_image_is_placed_in_the_html_where_its_mark_sits() {
     let outgoing = outgoing_with("a \u{FFFC} b", vec![placed_image(2)]);
     assert_eq!(
         outgoing.html(),
-        "a <img src=\"../hostedContents/1/$value\"> b"
+        "<p>a <img src=\"../hostedContents/1/$value\"> b</p>"
     );
     assert_eq!(outgoing.text(), "a b");
 }
@@ -214,7 +238,7 @@ fn images_keep_the_order_of_their_marks() {
     let outgoing = outgoing_with("\u{FFFC}x\u{FFFC}", vec![placed_image(2), placed_image(4)]);
     assert_eq!(
         outgoing.html(),
-        "<img src=\"../hostedContents/1/$value\">x<img src=\"../hostedContents/2/$value\">"
+        "<p><img src=\"../hostedContents/1/$value\">x<img src=\"../hostedContents/2/$value\"></p>"
     );
 }
 
@@ -226,7 +250,7 @@ fn gifs_sit_in_place_and_only_uploaded_images_are_numbered() {
     );
     assert_eq!(
         outgoing.html(),
-        "<img src=\"../hostedContents/1/$value\">a<img src=\"https://media0.giphy.com/media/a/giphy.gif\" width=\"200\" height=\"100\" alt=\"Wave\" itemtype=\"http://schema.skype.com/Giphy\">b<img src=\"../hostedContents/2/$value\">"
+        "<p><img src=\"../hostedContents/1/$value\">a<img src=\"https://media0.giphy.com/media/a/giphy.gif\" width=\"200\" height=\"100\" alt=\"Wave\" itemtype=\"http://schema.skype.com/Giphy\">b<img src=\"../hostedContents/2/$value\"></p>"
     );
     assert_eq!(outgoing.extras().images.len(), 2);
 }
@@ -258,7 +282,7 @@ fn a_sticker_carries_the_sticker_itemtype() {
 
 #[test]
 fn a_mark_without_an_image_leaves_no_trace() {
-    assert_eq!(outgoing_with("a\u{FFFC}b", Vec::new()).html(), "ab");
+    assert_eq!(outgoing_with("a\u{FFFC}b", Vec::new()).html(), "<p>ab</p>");
 }
 
 #[test]
@@ -377,29 +401,122 @@ mod keys {
     }
 
     #[gpui_kit::test]
-    fn copilot_leaves_the_composer_once_it_refused_the_account(cx: &mut TestAppContext) {
+    fn a_voice_message_that_was_not_sent_waits_in_its_own_chat(cx: &mut TestAppContext) {
+        use crate::views::composer::voice::Voice;
+        let clip = std::sync::Arc::new(state::voice_messages::VoiceClip {
+            bytes: vec![1],
+            seconds: 3,
+        });
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("a", window, cx);
+                composer.voice = Some(Voice::Kept(clip.clone()));
+                composer.leave_conversation("b", None, cx);
+                composer.set_conversation("b", window, cx);
+                assert!(composer.voice.is_none());
+                composer.leave_conversation("a", None, cx);
+                composer.set_conversation("a", window, cx);
+                assert!(matches!(composer.voice, Some(Voice::Kept(_))));
+                composer.rekey_conversation("a", "new", false, cx);
+                composer.set_conversation("b", window, cx);
+                composer.rekey_conversation("new", "a", false, cx);
+                composer.set_conversation("a", window, cx);
+                assert!(matches!(composer.voice, Some(Voice::Kept(_))));
+                composer.rekey_conversation("a", "new", true, cx);
+                assert_eq!(composer.conversation_id.as_deref(), Some("new"));
+                composer.rekey_conversation("new", "a", true, cx);
+                composer.voice = Some(Voice::Sending);
+                let turn = composer.voice_turn;
+                composer.set_conversation("b", window, cx);
+                assert!(composer.voice.is_none());
+                composer.voice_answered("a", turn, Some(clip.clone()));
+                assert!(composer.voice.is_none());
+                for _ in 0..2 {
+                    composer.set_conversation("a", window, cx);
+                    assert!(matches!(composer.voice, Some(Voice::Kept(_))));
+                    composer.set_conversation("b", window, cx);
+                    assert!(composer.voice.is_none());
+                }
+                assert!(!composer.has_voice_clip(cx), "its chat is gone");
+                composer.app.update(cx, |state, _| {
+                    state.sidebar.chats = vec![store::ChatRecord {
+                        id: "a".into(),
+                        ..Default::default()
+                    }]
+                });
+                assert!(composer.has_voice_clip(cx));
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_new_chat_id_does_not_leave_a_voice_message_on_sending(cx: &mut TestAppContext) {
+        use crate::views::composer::voice::Voice;
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("old", window, cx);
+                composer.voice = Some(Voice::Sending);
+                composer.rekey_conversation("old", "new", false, cx);
+                composer.voice_answered("old", composer.voice_turn, None);
+                assert!(composer.voice.is_none());
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn write_with_is_in_the_composer_only_when_somebody_can_answer(cx: &mut TestAppContext) {
+        use crate::agents::fixtures::write_with_test_agent;
+        use crate::app_state::TestAccount;
+
         let (handle, composer) = demo_composer(cx);
+        cx.update(|cx| crate::agents::install(composer.read(cx).app.clone(), cx));
         let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
-        let mut offered = |refused: bool, demo: bool| {
+        let mut offered = |own_agent: bool, change: &dyn Fn(&mut AppState)| {
             visual.update(|window, cx| {
+                write_with_test_agent(own_agent, cx);
                 composer.update(cx, |composer, cx| {
                     composer.app.update(cx, |state, _| {
-                        state.mode.demo = demo;
+                        state.mode.demo = false;
                         state.engine = Some(crate::app_state::test_engine(state.store.clone()));
-                        state.copilot_refused = refused;
                         state.sidebar.chats = vec![store::ChatRecord {
                             id: "chat".into(),
                             ..Default::default()
                         }];
+                        change(state);
                     });
                     composer.set_conversation("chat", window, cx);
                     composer.rewrite_available(cx)
                 })
             })
         };
-        assert!(offered(false, false));
-        assert!(!offered(true, false));
-        assert!(offered(true, true));
+        for account in [TestAccount::Work, TestAccount::Guest, TestAccount::Personal] {
+            for licence in [None, Some(true), Some(false)] {
+                for refused in [false, true] {
+                    let at = format!("{account:?}, licence {licence:?}, refused {refused}");
+                    let set = |state: &mut AppState| {
+                        state.set_test_account(account);
+                        // A personal account never gets an engine.
+                        if account == TestAccount::Personal {
+                            state.engine = None;
+                        }
+                        state.copilot_licence = licence;
+                        state.copilot_refused = refused;
+                    };
+                    let copilot = account == TestAccount::Work && licence.unwrap_or(!refused);
+                    assert_eq!(offered(false, &set), copilot, "{at}");
+                    assert!(offered(true, &set), "own agent, {at}");
+                    let demo = |state: &mut AppState| {
+                        set(state);
+                        state.mode.demo = true;
+                    };
+                    assert!(offered(false, &demo), "demo, {at}");
+                }
+            }
+        }
     }
 
     #[gpui_kit::test]
@@ -600,7 +717,7 @@ mod keys {
         assert_eq!(outgoing.images.len(), 1);
         assert_eq!(
             outgoing.html(),
-            "a<img src=\"../hostedContents/1/$value\">b"
+            "<p>a<img src=\"../hostedContents/1/$value\">b</p>"
         );
         let composer = typist.composer.clone();
         assert!(!typist.cx.update(|cx| composer.read(cx).tray.has_chips()));
@@ -628,8 +745,143 @@ mod keys {
         typist.type_text(" (@Aditya)");
         let outgoing = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, "@Aditya and <at id=\"0\">Aditya</at> (@Aditya)");
+        assert_eq!(
+            html,
+            "<p>@Aditya and <at id=\"0\">Aditya</at> (@Aditya)</p>"
+        );
         assert_eq!(mentions[0].target, stored.mentions[0].target);
+    }
+
+    #[gpui_kit::test]
+    fn a_rewritten_text_keeps_the_mentions_it_still_names(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let draft = app_widgets::views::proposal_parts::sample_entry(
+            "@Ann ask @Ann Lee and @Bo",
+            &[("u1", "Ann"), ("u2", "Ann Lee"), ("u3", "Bo")],
+            &[],
+        );
+        let cases = [
+            (
+                "@Bo, **please** ask @Ann Lee. Thanks, @Ann!",
+                "<p>@Bo, <b>please</b> ask @Ann Lee. Thanks, @Ann!</p>",
+                vec![("u3", "Bo"), ("u2", "Ann Lee"), ("u1", "Ann")],
+            ),
+            (
+                "@Ann, please ask Ann Lee.",
+                "<p>@Ann, please ask Ann Lee.</p>",
+                vec![("u1", "Ann")],
+            ),
+            (
+                "@Ann Lee, please check. Thanks, @Ann Lee and @Ann",
+                "<p>@Ann Lee, please check. Thanks, @Ann Lee and @Ann</p>",
+                vec![("u2", "Ann Lee"), ("u2", "Ann Lee"), ("u1", "Ann")],
+            ),
+            ("Please ask.", "<p>Please ask.</p>", vec![]),
+        ];
+        for (answer, html, named) in cases {
+            load(&mut typist, &draft);
+            let composer = typist.composer.clone();
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.ask_about_the_draft(cx);
+                    composer.answer_arrives(answer, window, cx)
+                })
+            });
+            let outgoing = typist.outgoing();
+            assert_eq!(outgoing.html(), html);
+            let (_, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+            let targets: Vec<_> = mentions.into_iter().map(|mention| mention.target).collect();
+            let expected: Vec<_> = named
+                .into_iter()
+                .map(|(id, name)| teams_core::MentionInput::user(id, name).target)
+                .collect();
+            assert_eq!(targets, expected, "{answer}");
+        }
+
+        // Changed while the answer was on its way: what was typed stays, as in Teams.
+        load(&mut typist, &draft);
+        let composer = typist.composer.clone();
+        typist
+            .act(|window, cx| composer.update(cx, |composer, cx| composer.ask_about_the_draft(cx)));
+        typist.type_text(" More");
+        let typed = typist.value();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.answer_arrives("@Bo, please check.", window, cx)
+            })
+        });
+        assert_eq!(typist.value(), typed);
+    }
+
+    #[gpui_kit::test]
+    fn the_answer_takes_the_place_of_the_draft_and_can_be_undone(cx: &mut TestAppContext) {
+        use super::super::rewrite::{
+            REWRITE_BUTTON_TAG, REWRITE_PANEL_TAG, REWRITE_REDO_TAG, REWRITE_UNDO_TAG,
+        };
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.conversation_id = Some("chat".to_owned());
+            composer.app.update(cx, |app, _| {
+                app.sidebar.chats = vec![store::ChatRecord {
+                    id: "chat".into(),
+                    ..Default::default()
+                }];
+            });
+            let draft = teams_core::Draft::from_markdown("the first text");
+            composer.load_draft(draft, "the first text".into(), window, cx);
+            composer.open_rewrite(window, cx);
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_some());
+        assert!(
+            visual.debug_bounds(REWRITE_BUTTON_TAG).is_none(),
+            "the row hides the other buttons"
+        );
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.ask_about_the_draft(cx);
+            composer.answer_arrives("The better text.", window, cx);
+        });
+        visual.run_until_parked();
+        let text = |visual: &mut gpui_kit::VisualTestContext| {
+            composer.read_with(visual, |composer, cx| {
+                composer.input.read(cx).value().to_string()
+            })
+        };
+        assert_eq!(text(&mut visual), "The better text.");
+        for (tag, expected) in [
+            (REWRITE_UNDO_TAG, "the first text"),
+            (REWRITE_REDO_TAG, "The better text."),
+        ] {
+            let button = visual.debug_bounds(tag).expect(tag);
+            visual.simulate_click(button.center(), Default::default());
+            visual.run_until_parked();
+            assert_eq!(text(&mut visual), expected);
+        }
+        let subject = composer.update_in(&mut visual, |_, window, cx| {
+            cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx))
+        });
+        for post in [Some(subject), None] {
+            composer.update(&mut visual, |composer, cx| {
+                composer.set_post_layout(post, cx)
+            });
+            visual.run_until_parked();
+            assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_some());
+        }
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.submit_current(window, cx)
+        });
+        visual.run_until_parked();
+        assert_eq!(text(&mut visual), "");
+        assert!(
+            visual.debug_bounds(REWRITE_PANEL_TAG).is_none(),
+            "a sent text does not come back with undo"
+        );
+        composer.update_in(&mut visual, |composer, window, cx| {
+            use gpui_kit::Focusable as _;
+            assert!(composer.input.focus_handle(cx).is_focused(window));
+        });
     }
 
     #[gpui_kit::test]
@@ -652,7 +904,7 @@ mod keys {
         assert_eq!(typist.value(), "@Aditya Kumar Swami");
         let outgoing = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, "<at id=\"0\">Aditya Kumar Swami</at>");
+        assert_eq!(html, "<p><at id=\"0\">Aditya Kumar Swami</at></p>");
         assert_eq!(
             mentions[0].target,
             teams_core::MentionInput::user("u1", "Aditya").target
@@ -684,7 +936,7 @@ mod keys {
 
         let outgoing = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, "<at id=\"0\">Ada</at>");
+        assert_eq!(html, "<p><at id=\"0\">Ada</at></p>");
         assert_eq!(
             mentions[0].target,
             teams_core::MentionInput::user("u1", "Ada").target
@@ -720,7 +972,7 @@ mod keys {
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(
             html,
-            r#"word<img src="../hostedContents/1/$value">@Ada Example and <at id="0">Ada Example</at>"#
+            r#"<p>word<img src="../hostedContents/1/$value">@Ada Example and <at id="0">Ada Example</at></p>"#
         );
         assert_eq!(mentions.len(), 1);
         assert_eq!(
@@ -749,7 +1001,7 @@ mod keys {
         assert_eq!(typist.value(), "\u{fffc}\u{fffc}@Ada Example");
         let outgoing = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, r#"<at id="0">Ada Example</at>"#);
+        assert_eq!(html, r#"<p><at id="0">Ada Example</at></p>"#);
         assert_eq!(mentions.len(), 1);
         assert_eq!(
             mentions[0].target,
@@ -774,7 +1026,7 @@ mod keys {
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(
             html,
-            r#"<img src="../hostedContents/1/$value"><at id="0">Ada Example</at> and <at id="1">Bo</at>"#
+            r#"<p><img src="../hostedContents/1/$value"><at id="0">Ada Example</at> and <at id="1">Bo</at></p>"#
         );
         assert_eq!(mentions.len(), 2);
         assert_eq!(
@@ -784,6 +1036,29 @@ mod keys {
         assert_eq!(
             mentions[1].target,
             teams_core::MentionInput::user("u2", "Bo").target
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_cut_mention_is_a_mention_again_after_pasting(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let entry = app_widgets::views::proposal_parts::sample_entry(
+            "Hi @Ada Example please",
+            &[("u1", "Ada Example")],
+            &[],
+        );
+        load(&mut typist, &entry);
+        typist.press("secondary-a");
+        typist.press("secondary-x");
+        assert_eq!(typist.value(), "");
+        typist.press("secondary-v");
+        assert_eq!(typist.value(), "Hi @Ada Example please");
+        typist.press("secondary-v");
+        let mentions = typist.outgoing().mentions;
+        assert_eq!(mentions.len(), 2);
+        assert_eq!(
+            mentions[1].target,
+            teams_core::MentionInput::user("u1", "Ada Example").target
         );
     }
 
@@ -804,7 +1079,7 @@ mod keys {
         typist.press("secondary-b");
         let stored = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&stored.html(), &stored.mentions);
-        assert_eq!(html, r#"<b><at id="0">Ada Marie</at></b>"#);
+        assert_eq!(html, r#"<p><b><at id="0">Ada Marie</at></b></p>"#);
         assert_eq!(mentions.len(), 1);
         let composer = typist.composer.clone();
         typist.act(|window, cx| {
@@ -835,6 +1110,48 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_mention_with_letters_right_after_it_is_sent_restored_and_rewritten(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".to_owned())
+            })
+        });
+        let sent = |typist: &mut Typist| {
+            let outgoing = typist.outgoing();
+            let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+            assert_eq!(mentions.len(), 1, "{html}");
+            html
+        };
+        typist.type_text("@Mara");
+        typist.press("tab");
+        typist.press("backspace");
+        typist.type_text("s plan");
+        let expected = r#"<p><at id="0">Mara</at>s plan</p>"#;
+        assert_eq!(sent(&mut typist), expected);
+
+        let outgoing = typist.outgoing();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&outgoing, window, cx))
+        });
+        assert_eq!(sent(&mut typist), expected);
+
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.ask_about_the_draft(cx);
+                composer.answer_arrives("This is @Maras plan.", window, cx)
+            })
+        });
+        assert_eq!(
+            sent(&mut typist),
+            r#"<p>This is <at id="0">Mara</at>s plan.</p>"#
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_mention_picked_right_after_an_image_is_sent_and_restored(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();
@@ -856,7 +1173,7 @@ mod keys {
         let (html, _) = teams_core::apply_mentions(&shortened.html(), &shortened.mentions);
         assert_eq!(
             html,
-            "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara</at>"
+            "<p>hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara</at></p>"
         );
         typist.press("secondary-z");
         assert_eq!(typist.value(), "hello\u{FFFC} @Mara Lindqvist ");
@@ -872,7 +1189,7 @@ mod keys {
         let (html, _) = teams_core::apply_mentions(&restored.html(), &restored.mentions);
         assert_eq!(
             html,
-            "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara Lindqvist</at>"
+            "<p>hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara Lindqvist</at></p>"
         );
         typist.press("end");
         typist.press("backspace");
@@ -881,7 +1198,7 @@ mod keys {
         let (html, mentions) = teams_core::apply_mentions(&shortened.html(), &shortened.mentions);
         assert_eq!(
             html,
-            "hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara</at>"
+            "<p>hello<img src=\"../hostedContents/1/$value\"> <at id=\"0\">Mara</at></p>"
         );
         assert_eq!(mentions[0].target, restored.mentions[0].target);
     }
@@ -947,6 +1264,131 @@ mod keys {
         assert!(caret_is_visible(&mut typist));
     }
 
+    fn picture_ranges(typist: &mut Typist<'_>) -> Vec<std::ops::Range<usize>> {
+        let composer = typist.composer.clone();
+        typist.cx.update(|cx| {
+            let state = composer.read(cx).input.read(cx);
+            let spans = state.tokens().iter();
+            spans
+                .filter(|span| span.token().id().starts_with("emoji:"))
+                .map(|span| span.range())
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn emoji_show_their_picture_and_stay_text(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("ok ");
+        typist.act(|window, cx| window.input("👍🏽", cx));
+        typist.type_text("!");
+        let emoji = 3..3 + "👍🏽".len();
+        assert_eq!(picture_ranges(&mut typist), std::slice::from_ref(&emoji));
+        assert_eq!(typist.value(), "ok 👍🏽!");
+        assert_eq!(typist.draft().text(), "ok 👍🏽!");
+
+        typist.press("left backspace");
+        assert_eq!(typist.value(), "ok !", "one key takes the whole emoji");
+        typist.press("secondary-z");
+        assert_eq!(typist.value(), "ok 👍🏽!");
+        assert_eq!(picture_ranges(&mut typist), [emoji]);
+        typist.type_text("x");
+        assert_eq!(typist.value().matches("👍🏽").count(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn emoji_from_a_smiley_or_a_paste_show_their_picture(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text(":) ");
+        assert_eq!(picture_ranges(&mut typist).len(), 1);
+        typist.press("secondary-z");
+        assert_eq!(
+            typist.value(),
+            ":) ",
+            "undo still brings the typed smiley back"
+        );
+        assert!(picture_ranges(&mut typist).is_empty());
+
+        typist.press("secondary-a");
+        typist.act(|window, cx| window.input("🎉🎉 1 # done", cx));
+        assert_eq!(picture_ranges(&mut typist), [0..4, 4..8]);
+        typist.press("secondary-a");
+        typist.act(|window, cx| window.input(&"🎉".repeat(300), cx));
+        assert!(picture_ranges(&mut typist).is_empty(), "a wall stays text");
+        typist.press("secondary-a");
+        typist.act(|window, cx| window.input(&"🎉".repeat(200), cx));
+        assert_eq!(picture_ranges(&mut typist).len(), 200);
+        typist.act(|window, cx| window.input("🎉", cx));
+        assert!(picture_ranges(&mut typist).is_empty(), "also once it grows");
+    }
+
+    #[gpui_kit::test]
+    fn emoji_in_a_table_cell_show_their_picture_but_not_as_code(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        insert_table(&mut typist, 1, 2);
+        typist.type_text("a");
+        typist.act(|window, cx| window.input("🎉", cx));
+        let shown = |typist: &mut Typist<'_>| {
+            let composer = typist.composer.clone();
+            typist.cx.update(|cx| {
+                let composer = composer.read(cx);
+                (
+                    composer.shows_emoji_pictures(cx),
+                    composer.outgoing(cx).unwrap().html().contains("🎉"),
+                )
+            })
+        };
+        assert_eq!(shown(&mut typist), (true, true));
+        typist.press("secondary-a");
+        let composer = typist.composer.clone();
+        typist.act(move |window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.toggle_mark(teams_core::MarkKind::Code, window, cx)
+            })
+        });
+        assert_eq!(shown(&mut typist), (false, true));
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_follows_the_emoji_and_its_format(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.act(|window, cx| window.input("👍", cx));
+        typist.act(|window, cx| window.input("🏽", cx));
+        assert_eq!(typist.value(), "👍🏽");
+        assert_eq!(picture_ranges(&mut typist), [0..8]);
+
+        typist.press("secondary-a");
+        let composer = typist.composer.clone();
+        let toggle_code = |typist: &mut Typist<'_>| {
+            let composer = composer.clone();
+            typist.act(move |window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.toggle_mark(teams_core::MarkKind::Code, window, cx)
+                })
+            });
+        };
+        toggle_code(&mut typist);
+        assert!(picture_ranges(&mut typist).is_empty());
+        toggle_code(&mut typist);
+        assert_eq!(picture_ranges(&mut typist), [0..8]);
+    }
+
+    #[gpui_kit::test]
+    fn emoji_in_code_and_in_a_mention_have_no_picture(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("`");
+        typist.act(|window, cx| window.input("a🎉b", cx));
+        typist.type_text("` ");
+        assert!(typist.draft().in_code(2));
+        assert!(picture_ranges(&mut typist).is_empty());
+
+        let entry =
+            app_widgets::views::proposal_parts::sample_entry("@Ada 🎉", &[("u1", "Ada 🎉")], &[]);
+        load(&mut typist, &entry);
+        assert!(picture_ranges(&mut typist).is_empty());
+        assert_eq!(typist.outgoing().mentions.len(), 1);
+    }
+
     #[gpui_kit::test]
     fn deleting_the_token_drops_the_image_and_undo_brings_it_back(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -958,7 +1400,7 @@ mod keys {
         assert!(image_tokens(&mut typist).is_empty());
         let outgoing = typist.outgoing();
         assert!(outgoing.images.is_empty());
-        assert_eq!(outgoing.html(), "ab");
+        assert_eq!(outgoing.html(), "<p>ab</p>");
         typist.press("secondary-z");
         assert_eq!(typist.value(), "a\u{FFFC}b");
         assert_eq!(image_tokens(&mut typist), vec![(1..4, true)]);
@@ -1015,7 +1457,7 @@ mod keys {
         assert_eq!(dimensions, [Some((4, 4)), Some((2, 2))]);
         assert_eq!(
             outgoing.html(),
-            "<img src=\"../hostedContents/1/$value\">x<img src=\"../hostedContents/2/$value\">y"
+            "<p><img src=\"../hostedContents/1/$value\">x<img src=\"../hostedContents/2/$value\">y</p>"
         );
     }
 
@@ -1060,7 +1502,7 @@ mod keys {
         assert!(
             outgoing
                 .html()
-                .starts_with("<img src=\"https://media0.giphy.com/")
+                .starts_with("<p><img src=\"https://media0.giphy.com/")
         );
         assert!(outgoing.extras().images.is_empty());
         typist.press("secondary-z");
@@ -1078,11 +1520,11 @@ mod keys {
         assert_eq!(outgoing.text(), "hi :team-party: there");
         assert!(!outgoing.has_attachments());
         let html = outgoing.html();
-        assert!(html.starts_with("hi <span contenteditable=\"false\"><img alt=\"team-party\""));
+        assert!(html.starts_with("<p>hi <span contenteditable=\"false\"><img alt=\"team-party\""));
         assert!(html.contains("itemid=\"team-party;demo-party\""));
         assert!(html.contains("itemtype=\"http://schema.skype.com/CustomEmoji\""));
         assert!(html.contains("/objects/demo-party/views/imgt2_anim"));
-        assert!(html.ends_with("width:20px;height:20px;\"></span> there"));
+        assert!(html.ends_with("width:20px;height:20px;\"></span> there</p>"));
         let composer = typist.composer.clone();
         typist.act(|window, cx| {
             composer.update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
@@ -1167,9 +1609,9 @@ mod keys {
         let outgoing = typist.outgoing();
         assert_eq!(outgoing.text(), "hi :team-wave: bye");
         let html = outgoing.html();
-        assert!(html.starts_with("<b>hi</b> <span"));
+        assert!(html.starts_with("<p><b>hi</b> <span"));
         assert!(html.contains("itemid=\"team-wave;demo-wave\""));
-        assert!(html.ends_with("</span> <i>bye</i>"));
+        assert!(html.ends_with("</span> <i>bye</i></p>"));
     }
 
     #[gpui_kit::test]
@@ -1308,7 +1750,7 @@ mod keys {
         typist.type_text(":team-coffee:");
         assert!(typist.outgoing().html().contains("team-coffee;demo-coffee"));
         typist.press("backspace");
-        assert_eq!(typist.outgoing().html(), ":team-coffee:");
+        assert_eq!(typist.outgoing().html(), "<p>:team-coffee:</p>");
         typist.type_text(" :unknown-emoji: :thumbsup:");
         assert_eq!(typist.outgoing().text(), ":team-coffee: :unknown-emoji: 👍");
     }
@@ -1338,6 +1780,62 @@ mod keys {
                 .update(|cx| composer.read(cx).emoji_popup.is_none())
         );
         assert_eq!(typist.value(), ":daumen");
+    }
+
+    #[gpui_kit::test]
+    fn the_placeholder_follows_the_language_in_every_place(cx: &mut TestAppContext) {
+        use app_base::ui_locale::{LocalePreference, tr};
+
+        let _guard = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        typist.type_text("half a message");
+        let composer = typist.composer.clone();
+        let mut shown_in = |language| {
+            let mut shown = String::new();
+            typist.act(|_, cx| {
+                let store = composer.read(cx).app.read(cx).store.clone();
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+            });
+            typist.act(|window, cx| {
+                let input = composer.read(cx).input.read(cx);
+                shown = input.presentation().placeholder().to_string();
+                assert_eq!(input.value().as_ref(), "half a message");
+                composer.update(cx, |composer, cx| {
+                    composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx)
+                });
+            });
+            shown
+        };
+        assert_eq!(shown_in("de"), "Nachricht eingeben");
+        // From here on it is the reply box of a post.
+        assert_eq!(shown_in("en"), "Reply in thread");
+        assert_eq!(shown_in("de"), "Im Thread antworten");
+        shown_in("en");
+    }
+
+    #[gpui_kit::test]
+    fn an_open_announcement_follows_the_language(cx: &mut TestAppContext) {
+        use app_base::ui_locale::{LocalePreference, tr};
+
+        let _guard = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.toggle_announcement(window, cx));
+        });
+        for language in ["de", "en"] {
+            typist.act(|_, cx| {
+                let store = composer.read(cx).app.read(cx).store.clone();
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+            });
+            typist.act(|_, cx| {
+                let headline = &composer.read(cx).announcement.as_ref().unwrap().headline;
+                let shown = headline.read(cx).presentation().placeholder().to_string();
+                assert_eq!(shown, tr("composer.post.headline"));
+                let subject = composer.read(cx).subject_placeholder();
+                assert_eq!(subject, tr("composer.post.subheading"));
+            });
+        }
     }
 
     #[gpui_kit::test]
@@ -1376,6 +1874,68 @@ mod keys {
         );
         typist.press("backspace");
         assert_eq!(typist.value(), "");
+    }
+
+    #[gpui_kit::test]
+    fn the_gif_command_opens_the_picker_and_escape_closes_it(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let picker = typist
+            .cx
+            .update(|cx| typist.composer.read(cx).fun_picker.clone());
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("a", window, cx);
+                // The demo answers a GIF search from another thread, which the test does not allow.
+                composer.app.update(cx, |state, _| state.mode.demo = false);
+                composer.focus(window, cx);
+            });
+            window.render_frame(cx);
+        });
+        typist.type_text("/gif");
+        typist.press("enter");
+        assert_eq!(typist.value(), "");
+        typist.act(|window, cx| window.render_frame(cx));
+        assert!(typist.cx.update(|cx| picker.read(cx).is_open(cx)));
+        typist.press("escape");
+        typist.act(|window, cx| window.render_frame(cx));
+        assert!(!typist.cx.update(|cx| picker.read(cx).is_open(cx)));
+        typist.type_text("again");
+        assert_eq!(typist.value(), "again");
+    }
+
+    #[gpui_kit::test]
+    fn keys_make_lists_mark_as_important_and_show_the_commands(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.show_commands(window, cx))
+        });
+        assert_eq!(typist.value(), "/");
+        assert!(
+            typist
+                .cx
+                .update(|cx| composer.read(cx).slash_popup.is_some())
+        );
+        typist.press("backspace");
+        typist.type_text("one");
+        typist.press("secondary-shift-7");
+        assert!(typist.outgoing().html().contains("<ol>"));
+        typist.press("secondary-shift-8");
+        assert!(typist.outgoing().html().contains("<ul>"));
+        let importance = |typist: &mut Typist| {
+            typist
+                .cx
+                .update(|cx| typist.composer.read(cx).sendable_importance(cx))
+        };
+        // Debug builds give the key itself to the inspector of gpui-component.
+        let toggle = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+            window.dispatch_action(Box::new(crate::views::actions::ToggleImportant), cx)
+        };
+        typist.act(toggle);
+        assert_eq!(importance(&mut typist), store::MessageImportance::High);
+        typist.act(toggle);
+        assert_eq!(importance(&mut typist), store::MessageImportance::Normal);
     }
 
     #[gpui_kit::test]
@@ -1462,7 +2022,236 @@ mod keys {
         assert_eq!(image_tokens(&mut typist), vec![(1..4, true)]);
         let again = typist.outgoing();
         assert_eq!(again.images, outgoing.images);
-        assert_eq!(again.html(), "x<img src=\"../hostedContents/1/$value\">y");
+        assert_eq!(
+            again.html(),
+            "<p>x<img src=\"../hostedContents/1/$value\">y</p>"
+        );
+    }
+
+    fn come_back(typist: &mut Typist<'_>) {
+        typist
+            .cx
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        typist.cx.run_until_parked();
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                assert!(!composer.has_unsaved_draft());
+                composer.reload_stored_draft(window, cx);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_link_card_stays_as_it_is_when_the_text_is_the_same(cx: &mut TestAppContext) {
+        const LINK: &str = "https://example.com/plan";
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                composer.set_text(LINK, window, cx);
+                composer.link.reset();
+                composer.link.observe(Some(LINK.into()), false);
+                composer.schedule_draft_save(cx);
+            });
+        });
+        let has_card_later = |typist: &mut Typist<'_>| {
+            come_back(typist);
+            assert_eq!(typist.value(), LINK);
+            let composer = typist.composer.clone();
+            typist
+                .cx
+                .update(|cx| composer.read(cx).link.shown().is_some())
+        };
+        assert!(!has_card_later(&mut typist));
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.finish_link_preview(LINK, crate::demo::link_preview(LINK), cx);
+            });
+        });
+        assert!(
+            has_card_later(&mut typist),
+            "it arrived after the text was stored"
+        );
+        typist.act(|_, cx| composer.update(cx, |composer, _| composer.link.dismiss()));
+        assert!(!has_card_later(&mut typist));
+
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.link.observe(None, true);
+                composer.link.observe(Some(LINK.into()), false);
+                composer.finish_link_preview(LINK, crate::demo::link_preview(LINK), cx);
+            });
+        });
+        assert!(has_card_later(&mut typist));
+        store.delete_draft("chat").unwrap();
+        come_back(&mut typist);
+        assert_eq!(typist.value(), "");
+        cx.update(|cx| assert!(composer.read(cx).link.shown().is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn an_important_draft_stays_important(cx: &mut TestAppContext) {
+        use store::MessageImportance::{High, Normal};
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let open = |typist: &mut Typist<'_>, chat: &str| {
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.leave_conversation(chat, None, cx);
+                    composer.set_conversation(chat, window, cx);
+                });
+            });
+        };
+        open(&mut typist, "chat");
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_text("plan", window, cx);
+                composer.choose_importance(High, window, cx);
+            });
+        });
+        open(&mut typist, "other");
+        typist.type_text("lunch");
+        assert_eq!(typist.outgoing().importance, Normal);
+        open(&mut typist, "chat");
+        assert_eq!(typist.outgoing().importance, High);
+        come_back(&mut typist);
+        assert_eq!(typist.outgoing().importance, High);
+    }
+
+    #[gpui_kit::test]
+    fn only_a_changed_draft_replaces_a_newer_one(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("old plan", window, cx);
+                composer.save_draft_now(cx);
+            });
+        });
+        let mut newer = typist.outgoing();
+        newer.draft = teams_core::Draft::from_markdown("new plan");
+        let stored = crate::stored_outgoing::encode(&newer).unwrap();
+        let mut record = store.draft("chat").unwrap().unwrap();
+        record.payload = stored.payload;
+        record.updated_at += chrono::Duration::seconds(1);
+        store.save_draft(&record).unwrap();
+        let text_after_save = |typist: &mut Typist<'_>| {
+            typist.act(|_, cx| {
+                composer.update(cx, |composer, cx| composer.save_draft_now(cx));
+            });
+            let record = store.draft("chat").unwrap().unwrap();
+            let draft = crate::stored_outgoing::decode(&record.payload, &record.images);
+            draft.unwrap().text().to_owned()
+        };
+        assert_eq!(text_after_save(&mut typist), "new plan");
+        typist.type_text("!");
+        assert_eq!(text_after_save(&mut typist), "old plan!");
+    }
+
+    #[gpui_kit::test]
+    fn only_an_unchanged_editor_takes_a_newer_draft(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("old plan", window, cx);
+                composer.save_draft_now(cx);
+            });
+        });
+        let mut other = typist.outgoing();
+        let mut stored_elsewhere = |text: &str| {
+            other.draft = teams_core::Draft::from_markdown(text);
+            let stored = crate::stored_outgoing::encode(&other).unwrap();
+            let mut record = store.draft("chat").unwrap().unwrap();
+            record.payload = stored.payload;
+            record.updated_at += chrono::Duration::seconds(1);
+            store.save_draft(&record).unwrap();
+        };
+        let focus = |typist: &mut Typist<'_>| {
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| composer.take_newer_draft(window, cx));
+            });
+            typist.value()
+        };
+        stored_elsewhere("new plan");
+        assert_eq!(focus(&mut typist), "new plan");
+
+        // Text that came here without a save, as from a new chat, is not replaced.
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.set_text("mine", window, cx));
+        });
+        stored_elsewhere("newer plan");
+        assert_eq!(focus(&mut typist), "mine");
+    }
+
+    #[gpui_kit::test]
+    fn storing_all_text_leaves_an_unchanged_draft_alone(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        let mut store_text = |text: Option<&str>| {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.set_conversation("chat", window, cx);
+                    if let Some(text) = text {
+                        composer.set_text(text, window, cx);
+                    }
+                    assert!(composer.store_all_text(cx));
+                });
+            });
+            store.draft_saved_at("chat").unwrap()
+        };
+        assert_eq!(store_text(None), None);
+        let first = store_text(Some("plan"));
+        assert!(first.is_some());
+        assert_eq!(store_text(None), first);
+        assert_ne!(store_text(Some("other plan")), first);
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_removed_here_leaves_the_stored_draft(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("plan", window, cx);
+                composer.schedule_draft_save(cx);
+            });
+        });
+        come_back(&mut typist);
+        let with_picture = super::outgoing_with("plan\u{FFFC}", vec![super::placed_image(3)]);
+        let stored = crate::stored_outgoing::encode(&with_picture).unwrap();
+        let store = typist
+            .cx
+            .update(|cx| composer.read(cx).app.read(cx).store.clone());
+        let mut record = store.draft("chat").unwrap().unwrap();
+        (record.payload, record.images) = (stored.payload, stored.images);
+        store.save_draft(&record).unwrap();
+        come_back(&mut typist);
+        assert_eq!(typist.outgoing().images.len(), 1);
+
+        typist.press("ctrl-end backspace");
+        come_back(&mut typist);
+        assert!(store.draft("chat").unwrap().unwrap().images.is_empty());
     }
 
     fn load(
@@ -1529,7 +2318,7 @@ mod keys {
         let mut typist = shortened_after_literal(cx);
         let stored = encode(&typist.outgoing()).unwrap();
         let restored = decode(&stored.payload, &stored.images).unwrap();
-        let expected = r#"@Mara asked <at id="0">Mara</at>"#;
+        let expected = r#"<p>@Mara asked <at id="0">Mara</at></p>"#;
         assert_eq!(
             teams_core::apply_mentions(&restored.html(), &restored.mentions).0,
             expected
@@ -1570,7 +2359,7 @@ mod keys {
         let outgoing = typist.outgoing();
         assert_eq!(
             teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions).0,
-            r#"<at id="0">Mara</at>"#
+            r#"<p><at id="0">Mara</at></p>"#
         );
     }
 
@@ -1592,7 +2381,22 @@ mod keys {
         assert_eq!(typist.value(), "@Mara asked @Mara hello");
         let outgoing = typist.outgoing();
         let (html, _) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, r#"@Mara asked <at id="0">Mara</at> hello"#);
+        assert_eq!(html, r#"<p>@Mara asked <at id="0">Mara</at> hello</p>"#);
+    }
+
+    #[gpui_kit::test]
+    fn emoji_codes_of_a_proposal_load_as_emoji(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.load_proposal("done :team-party: :smile:", &[], Vec::new(), window, cx);
+                assert_eq!(composer.input.read(cx).tokens().len(), 2);
+            });
+        });
+        let html = typist.outgoing().html();
+        assert!(html.contains("itemid=\"team-party;demo-party\""), "{html}");
+        assert!(!html.contains(":smile:"), "{html}");
     }
 
     #[gpui_kit::test]
@@ -1716,7 +2520,7 @@ mod keys {
         let outgoing = typist.outgoing();
         assert_eq!(outgoing.mentions[0].target, original.mentions[0].target);
         let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-        assert_eq!(html, r#"Hi <at id="0">Mara</at>"#);
+        assert_eq!(html, r#"<p>Hi <at id="0">Mara</at></p>"#);
         assert_eq!(placed.len(), 1);
 
         typist.press("backspace");
@@ -1742,7 +2546,7 @@ mod keys {
         };
         typist.act(|_, cx| {
             composer.update(cx, |composer, cx| {
-                composer.set_reply(Some(reply.clone()), cx)
+                assert!(composer.add_reply(reply.clone(), cx));
             });
         });
         load(&mut typist, &entry);
@@ -1757,8 +2561,30 @@ mod keys {
             outgoing.mentions[0].target,
             teams_core::MentionInput::user("u1", "Ada Example").target
         );
-        assert_eq!(outgoing.reply, Some(reply));
-        assert!(outgoing.html().starts_with("Thanks @Ada Example"));
+        assert_eq!(outgoing.replies, [reply]);
+        assert!(outgoing.html().starts_with("<p>Thanks @Ada Example"));
+    }
+
+    #[gpui_kit::test]
+    fn a_message_quotes_up_to_five_others_in_the_order_they_were_added(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let reply = |index: usize| super::super::ReplyPreview {
+            message_id: format!("m{index}"),
+            author: "Bo".into(),
+            excerpt: "question".into(),
+        };
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                for index in 1..=5 {
+                    assert!(composer.add_reply(reply(index), cx));
+                }
+                assert!(!composer.add_reply(reply(6), cx));
+                assert!(composer.add_reply(reply(2), cx), "already quoted");
+                composer.retain_replies(|id| id != "m3", cx);
+                assert_eq!(composer.replies, [reply(1), reply(2), reply(4), reply(5)]);
+            });
+        });
     }
 
     #[gpui_kit::test]
@@ -2232,7 +3058,7 @@ two https://c.d"
         assert!(typist.draft().marks().is_empty());
         typist.press("end ctrl-i");
         typist.type_text("!");
-        assert_eq!(typist.outgoing().html(), "hello<i>!</i>");
+        assert_eq!(typist.outgoing().html(), "<p>hello<i>!</i></p>");
     }
 
     #[gpui_kit::test]
@@ -2240,9 +3066,9 @@ two https://c.d"
         let mut typist = typist(cx);
         typist.type_text("x2");
         typist.press("shift-left ctrl-shift-=");
-        assert_eq!(typist.outgoing().html(), "x<sup>2</sup>");
+        assert_eq!(typist.outgoing().html(), "<p>x<sup>2</sup></p>");
         typist.press("ctrl-=");
-        assert_eq!(typist.outgoing().html(), "x<sub>2</sub>");
+        assert_eq!(typist.outgoing().html(), "<p>x<sub>2</sub></p>");
     }
 
     #[gpui_kit::test]
@@ -2286,7 +3112,7 @@ two https://c.d"
         );
         assert_eq!(
             typist.outgoing().html(),
-            "big <span style=\"font-size:xx-small;\">small</span>"
+            "<p>big <span style=\"font-size:xx-small;\">small</span></p>"
         );
     }
 
@@ -2397,7 +3223,7 @@ two https://c.d"
         );
         assert_eq!(
             typist.outgoing().html(),
-            "see <a href=\"https://example.com\">docs</a>"
+            "<p>see <a href=\"https://example.com\">docs</a></p>"
         );
     }
 
@@ -2487,7 +3313,7 @@ two https://c.d"
         );
         assert_eq!(
             draft.to_html(),
-            "x<pre class=\"language-dart skipProofing\" spellcheck=\"false\"><code>a<br>b</code></pre>"
+            "<p>x</p><pre class=\"language-dart skipProofing\" spellcheck=\"false\"><code>a<br>b</code></pre>"
         );
     }
 
@@ -2731,7 +3557,10 @@ two https://c.d"
         typist.press("shift-enter");
         typist.type_text("more");
         let outgoing = typist.outgoing();
-        assert_eq!(outgoing.html(), "<blockquote>quoted<br>more</blockquote>");
+        assert_eq!(
+            outgoing.html(),
+            "<blockquote><p>quoted</p><p>more</p></blockquote>"
+        );
         assert_eq!(outgoing.text(), "quoted\nmore");
     }
 
@@ -2746,7 +3575,7 @@ two https://c.d"
         assert_eq!(typist.value(), "quoted\nmore\nafter");
         assert_eq!(
             typist.outgoing().html(),
-            "<blockquote>quoted<br>more</blockquote>after"
+            "<blockquote><p>quoted</p><p>more</p></blockquote><p>after</p>"
         );
     }
 
@@ -2759,7 +3588,7 @@ two https://c.d"
         typist.type_text("after");
         assert_eq!(
             typist.outgoing().html(),
-            "<blockquote>quoted</blockquote>after"
+            "<blockquote><p>quoted</p></blockquote><p>after</p>"
         );
     }
 
@@ -2771,7 +3600,7 @@ two https://c.d"
         typist.type_text("after");
         assert_eq!(
             typist.outgoing().html(),
-            "<blockquote>quoted</blockquote>after"
+            "<blockquote><p>quoted</p></blockquote><p>after</p>"
         );
     }
 
@@ -2786,7 +3615,7 @@ two https://c.d"
         typist.type_text("after");
         assert_eq!(
             typist.outgoing().html(),
-            "<blockquote>quoted!</blockquote>after"
+            "<blockquote><p>quoted!</p></blockquote><p>after</p>"
         );
     }
 
@@ -2798,6 +3627,31 @@ two https://c.d"
             });
             window.render_frame(cx);
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_first_word_of_an_ime_counts_before_it_is_committed(cx: &mut TestAppContext) {
+        use gpui_kit::EntityInputHandler as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let started = |typist: &Typist<'_>| {
+            let composer = composer.clone();
+            typist
+                .cx
+                .read(|cx| composer.read(cx).has_uncommitted_start(cx))
+        };
+        assert!(!started(&typist));
+        typist.act(|window, cx| {
+            let input = composer.read(cx).input.clone();
+            input.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, "ka", None, window, cx)
+            });
+        });
+        assert!(started(&typist));
+        typist.press("backspace");
+        typist.press("backspace");
+        assert!(!started(&typist));
     }
 
     #[gpui_kit::test]
@@ -2869,7 +3723,7 @@ two https://c.d"
         assert!(everybody.len() > 1);
         mark(&mut typist, "m");
         mark(&mut typist, "ma");
-        assert_eq!(names(&mut typist), ["Mara Lindqvist"]);
+        assert_eq!(names(&mut typist), ["Mara Lindqvist", "Everyone"]);
         mark(&mut typist, "");
         assert_eq!(names(&mut typist), everybody);
 
@@ -2880,6 +3734,13 @@ two https://c.d"
         assert_eq!(typist.value(), "@Mara Lindqvist ");
         assert_eq!(typist.draft().text(), "@Mara Lindqvist ");
         assert_eq!(typist.outgoing().mentions.len(), 1);
+
+        mark(&mut typist, "＠ma");
+        assert_eq!(names(&mut typist), ["Mara Lindqvist", "Everyone"]);
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.accept_mention(window, cx))
+        });
+        assert_eq!(typist.value(), "@Mara Lindqvist @Mara Lindqvist ");
     }
 
     #[gpui_kit::test]
@@ -2924,6 +3785,61 @@ two https://c.d"
         assert!(open, "a group offers to add them");
         assert_eq!(typist.value(), before, "the typed text stays");
         assert!(typist.outgoing().mentions.is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn sharing_contact_info_names_people_without_mentioning_them(cx: &mut TestAppContext) {
+        use gpui_kit::component::WindowExt as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.conversation_id = Some("demo-chat-mara".into());
+                composer.app.update(cx, |state, _| {
+                    crate::demo::seed(&state.store);
+                    state.directory.me = crate::data::me(&state.store);
+                })
+            })
+        });
+        typist.type_text("ask @zzz");
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let popup = composer.popup.as_mut().expect("an open picker");
+                assert_eq!(popup.actions(), [super::super::MentionAction::ShareContact]);
+                assert_eq!(popup.highlighted, None, "Enter still sends");
+                popup.highlighted = Some(popup.candidates.len());
+                composer.accept_mention(window, cx);
+            });
+            assert!(window.has_active_dialog(cx));
+            window.close_dialog(cx);
+            composer.update(cx, |composer, cx| {
+                let pick = |id: &str, name: &str| crate::views::new_chat::Pick {
+                    user_id: id.into(),
+                    name: name.into(),
+                    mail: None,
+                    aliases: Vec::new(),
+                    organization: None,
+                };
+                let picks = [pick("ada", "Ada Example"), pick("bo", "Bo Sample")];
+                composer.insert_contacts(4..8, &picks, window, cx);
+            });
+        });
+        let outgoing = typist.outgoing();
+        assert_eq!(outgoing.text(), "ask @Ada Example @Bo Sample");
+        let targets: Vec<_> = outgoing.mentions.iter().map(|it| &it.target).collect();
+        let contact = |id: &str| teams_core::MentionTarget::Contact { user_id: id.into() };
+        assert_eq!(targets, [&contact("ada"), &contact("bo")]);
+        let content =
+            teams_core::compose_content(&outgoing.html(), &outgoing.mentions, Default::default())
+                .unwrap();
+        assert!(!content.html.contains('@'), "{}", content.html);
+        assert!(
+            content.properties["mentions"]
+                .as_str()
+                .unwrap()
+                .contains("share-contact")
+        );
     }
 
     #[gpui_kit::test]
@@ -2993,8 +3909,10 @@ two https://c.d"
         });
 
         open_in(&mut typist, "demo-chat-release", "@zzz");
-        assert_eq!(popup(&mut typist), (0, true, None));
-        let takes_enter = typist.cx.update(|cx| composer.read(cx).popup_takes_enter());
+        assert_eq!(popup(&mut typist), (1, true, None), "Everyone only");
+        let takes_enter = typist
+            .cx
+            .update(|cx| composer.read(cx).popup_row_is_highlighted());
         assert!(!takes_enter, "Enter sends while nobody matches");
 
         typist.act(|window, cx| {
@@ -3003,7 +3921,7 @@ two https://c.d"
         assert!(!dialog_open(&mut typist));
 
         open_in(&mut typist, "demo-chat-release", "z");
-        typist.press("down");
+        typist.press("down down");
         typist.act(|_, cx| {
             composer.update(cx, |composer, cx| {
                 composer.apply_candidates("zzzz", Vec::new(), false, cx)
@@ -3017,6 +3935,187 @@ two https://c.d"
         typist.press("enter");
         assert!(dialog_open(&mut typist));
         assert_eq!(typist.value(), "@zzzz", "the typed text stays");
+    }
+
+    /// The names in the picker after typing `text`, and the one Enter would pick.
+    fn picker_after(
+        typist: &mut Typist<'_>,
+        conversation: &str,
+        text: &str,
+    ) -> (Vec<String>, Option<String>) {
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer
+                    .input
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                composer.close_popup();
+                composer.conversation_id = Some(conversation.to_owned());
+            })
+        });
+        typist.type_text(text);
+        typist.cx.update(|cx| {
+            let Some(popup) = composer.read(cx).popup.as_ref() else {
+                return Default::default();
+            };
+            let names: Vec<String> = popup
+                .candidates
+                .iter()
+                .map(|candidate| candidate.display_name().to_owned())
+                .collect();
+            let picked = popup.highlighted.and_then(|row| names.get(row).cloned());
+            (names, picked)
+        })
+    }
+
+    const GROUP: &str = "demo-chat-release";
+    const MEETING: &str = "demo-chat-meeting-standup";
+
+    #[gpui_kit::test]
+    fn everyone_ends_the_picker_of_group_and_meeting_chats_only(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        for chat in [GROUP, MEETING] {
+            for (text, picked) in [
+                ("@", Some("Mara Lindqvist")),
+                ("@mara", Some("Mara Lindqvist")),
+                ("@mara li", Some("Mara Lindqvist")),
+                ("@ev", Some("Everyone")),
+                ("@one", None),
+                ("@nobody", None),
+            ] {
+                let (names, row) = picker_after(&mut typist, chat, text);
+                assert_eq!(
+                    names.last().map(String::as_str),
+                    Some("Everyone"),
+                    "{chat} {text}"
+                );
+                assert_eq!(row.as_deref(), picked, "{chat} {text}");
+            }
+            for text in ["@5 pm let's", "@nobody x", "@ x", "a@ev"] {
+                let (names, _) = picker_after(&mut typist, chat, text);
+                assert!(names.is_empty(), "{chat} {text}: {names:?}");
+            }
+        }
+        for conversation in ["demo-chat-mara", "demo-channel-1-1"] {
+            for text in ["@", "@mara", "@ev", "@nobody"] {
+                let (names, _) = picker_after(&mut typist, conversation, text);
+                assert!(
+                    !names.contains(&"Everyone".to_owned()),
+                    "{conversation} {text}"
+                );
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_offers_people_but_not_everyone(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.editing = Some(super::super::EditPreview {
+                    message_id: "own-message".into(),
+                    excerpt: String::new(),
+                    scheduled: None,
+                    post: false,
+                })
+            })
+        });
+        for chat in [GROUP, MEETING] {
+            let (names, _) = picker_after(&mut typist, chat, "@mara");
+            assert_eq!(names, ["Mara Lindqvist"], "{chat}");
+            for text in ["@ev", "@nobody"] {
+                assert!(picker_after(&mut typist, chat, text).0.is_empty(), "{text}");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn enter_beside_an_unpicked_everyone_sends_and_an_arrow_key_reaches_it(
+        cx: &mut TestAppContext,
+    ) {
+        for chat in [GROUP, MEETING] {
+            let mut typist = typist(cx);
+            let composer = typist.composer.clone();
+            picker_after(&mut typist, chat, "@nobody");
+            assert!(
+                !typist
+                    .cx
+                    .update(|cx| composer.read(cx).popup_row_is_highlighted())
+            );
+            typist.press("enter");
+            assert_eq!(typist.value(), "", "the text was sent as typed");
+
+            picker_after(&mut typist, chat, "@nobody");
+            typist.press("down enter");
+            let mentions = typist.outgoing().mentions;
+            assert!(matches!(
+                &mentions[..],
+                [teams_core::MentionInput { target: teams_core::MentionTarget::Everyone { chat_id }, .. }]
+                    if chat_id == chat
+            ));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn up_moves_the_caret_unless_a_row_is_highlighted(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        for (word, moves_caret) in [("@oncall", true), ("@ev", false), ("@mara", false)] {
+            picker_after(&mut typist, GROUP, "");
+            typist.type_text("first line");
+            typist.press("shift-enter");
+            typist.type_text(word);
+            typist.press("up");
+            assert_eq!(
+                cursor(&mut typist) <= "first line".len(),
+                moves_caret,
+                "{word}"
+            );
+        }
+
+        for word in ["@oncall", "@nobody"] {
+            picker_after(&mut typist, GROUP, "");
+            typist.type_text("first line");
+            typist.press("shift-enter");
+            typist.type_text(word);
+            typist.press("up down");
+            assert!(cursor(&mut typist) > "first line".len(), "{word}");
+        }
+        picker_after(&mut typist, GROUP, "@oncall");
+        typist.press("down up enter");
+        assert_eq!(typist.outgoing().mentions.len(), 1, "Up stays in the list");
+    }
+
+    #[gpui_kit::test]
+    fn enter_after_down_picks_everyone_only_if_the_answer_adds_nobody(cx: &mut TestAppContext) {
+        let everyone = || teams_core::MentionCandidate::Everyone {
+            chat_id: GROUP.into(),
+        };
+        let ryan = || {
+            teams_core::MentionCandidate::Person(teams_core::PersonCandidate {
+                user_id: "ryan".into(),
+                display_name: "Ryan Example".into(),
+                mail: None,
+                job_title: None,
+                source: teams_core::PersonSource::NotInChat,
+            })
+        };
+        for (answer, mentions) in [(vec![everyone()], 1), (vec![ryan(), everyone()], 0)] {
+            let mut typist = typist(cx);
+            let composer = typist.composer.clone();
+            picker_after(&mut typist, GROUP, "@ry");
+            typist.press("down");
+            typist.act(|_, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.apply_candidates("ry", answer, false, cx)
+                })
+            });
+            typist.press("enter");
+            assert_eq!(typist.outgoing().mentions.len(), mentions);
+            if mentions == 0 {
+                assert_eq!(typist.value(), "@ry", "neither picked nor sent");
+            }
+        }
     }
 
     #[gpui_kit::test]
@@ -3242,15 +4341,48 @@ two https://c.d"
         typist.type_text("after");
         assert_eq!(
             typist.outgoing().html(),
-            "before<figure class=\"table\"><table class=\"copy-paste-table\"><tbody>\
-             <tr><td>a</td><td>b</td></tr><tr><td>c</td><td>&nbsp;</td></tr>\
-             </tbody></table></figure>after"
+            "<p>before</p><figure class=\"table\"><table class=\"copy-paste-table\"><tbody><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>&nbsp;</td></tr></tbody></table></figure><p>after</p>"
         );
     }
 
     fn format_bar_open(typist: &mut Typist<'_>) -> bool {
         let composer = typist.composer.clone();
         typist.cx.update(|cx| composer.read(cx).format_bar_open())
+    }
+
+    #[gpui_kit::test]
+    fn the_chat_subject_shows_with_the_format_bar_that_is_shown_not_one_that_is_only_set(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::component::input::InputState;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let app = typist.cx.update(|cx| composer.read(cx).app.clone());
+        typist.act(|window, cx| {
+            let subject = cx.new(|cx| InputState::new(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.set_chat_subject(Some(subject), cx);
+                composer.set_format_bar(false, cx);
+            });
+        });
+        let shown = |typist: &mut Typist<'_>| {
+            let composer = typist.composer.clone();
+            typist.cx.update(|cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.render_chat_subject(cx).is_some()
+                })
+            })
+        };
+        // The bar is closed: the empty line stays out of the way.
+        assert!(!shown(&mut typist));
+        typist.act(|_, cx| composer.update(cx, |composer, cx| composer.set_format_bar(true, cx)));
+        assert!(shown(&mut typist));
+        // Markdown mode hides the bar, so a bar that is only set must not reveal the line.
+        typist.act(|_, cx| app.update(cx, |state, _| state.markdown_mode = true));
+        assert!(!shown(&mut typist));
+        typist.act(|_, cx| app.update(cx, |state, _| state.markdown_mode = false));
+        assert!(shown(&mut typist));
     }
 
     #[gpui_kit::test]
@@ -3283,7 +4415,7 @@ two https://c.d"
         let mut typist = typist(cx);
         typist.type_text("gone");
         typist.press("secondary-a ctrl-alt-x");
-        assert_eq!(typist.outgoing().html(), "<s>gone</s>");
+        assert_eq!(typist.outgoing().html(), "<p><s>gone</s></p>");
         assert!(!format_bar_open(&mut typist));
     }
 
@@ -3672,7 +4804,7 @@ two https://c.d"
     #[gpui_kit::test]
     fn a_markdown_mode_edit_without_changes_keeps_bold(cx: &mut TestAppContext) {
         let html = saved_markdown_edit(cx, "<b>bold</b> word", "");
-        assert_eq!(html, "<b>bold</b> word");
+        assert_eq!(html, "<p><b>bold</b> word</p>");
     }
 
     #[gpui_kit::test]
@@ -3684,7 +4816,7 @@ two https://c.d"
         );
         assert_eq!(
             html,
-            "<b>bold</b> <i>soft</i> <s>old</s> <code>run</code> words"
+            "<p><b>bold</b> <i>soft</i> <s>old</s> <code>run</code> words</p>"
         );
     }
 
@@ -3692,13 +4824,13 @@ two https://c.d"
     fn a_markdown_mode_edit_keeps_links(cx: &mut TestAppContext) {
         let sent = r#"<a href="https://example.com">site</a> word"#;
         let html = saved_markdown_edit(cx, sent, "s");
-        assert_eq!(html, format!("{sent}s"));
+        assert_eq!(html, format!("<p>{sent}s</p>"));
     }
 
     #[gpui_kit::test]
     fn a_markdown_mode_edit_keeps_markers_inside_inline_code(cx: &mut TestAppContext) {
         let html = saved_markdown_edit(cx, "<code>**kwargs**</code> word", "s");
-        assert_eq!(html, "<code>**kwargs**</code> words");
+        assert_eq!(html, "<p><code>**kwargs**</code> words</p>");
     }
 
     #[gpui_kit::test]
@@ -3710,7 +4842,7 @@ two https://c.d"
     #[gpui_kit::test]
     fn a_markdown_mode_edit_keeps_quotes(cx: &mut TestAppContext) {
         let html = saved_markdown_edit(cx, "<blockquote>quote</blockquote>", "s");
-        assert_eq!(html, "<blockquote>quotes</blockquote>");
+        assert_eq!(html, "<blockquote><p>quotes</p></blockquote>");
     }
 
     #[gpui_kit::test]
@@ -3755,7 +4887,10 @@ two https://c.d"
                 "before\n```\nafter".to_owned(),
             ));
         typist.press("secondary-v");
-        assert_eq!(typist.outgoing().html(), "before<br>```<br>after");
+        assert_eq!(
+            typist.outgoing().html(),
+            "<p>before</p><p>```</p><p>after</p>"
+        );
     }
 
     #[gpui_kit::test]
@@ -3772,7 +4907,7 @@ two https://c.d"
         let outgoing = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(mentions.len(), 1);
-        assert_eq!(html, r#"<b>bold</b> <at id="0">Mara Lindqvist</at>"#);
+        assert_eq!(html, r#"<p><b>bold</b> <at id="0">Mara Lindqvist</at></p>"#);
     }
 
     #[gpui_kit::test]
@@ -3784,7 +4919,7 @@ two https://c.d"
         assert_eq!(outgoing.images.len(), 1);
         assert_eq!(
             outgoing.html(),
-            r#"<b>bold</b> <img src="../hostedContents/1/$value">"#
+            r#"<p><b>bold</b> <img src="../hostedContents/1/$value"></p>"#
         );
     }
 
@@ -3793,14 +4928,14 @@ two https://c.d"
         let html = saved_markdown_edit(cx, "<b>bold</b> word", " _new_ [l](https://example.com) x");
         assert_eq!(
             html,
-            r#"<b>bold</b> word <i>new</i> <a href="https://example.com">l</a> x"#
+            r#"<p><b>bold</b> word <i>new</i> <a href="https://example.com">l</a> x</p>"#
         );
     }
 
     #[gpui_kit::test]
     fn a_markdown_mode_edit_keeps_literal_markers_in_bold(cx: &mut TestAppContext) {
         let html = saved_markdown_edit(cx, "<b>a **literal** b</b>", " _new_");
-        assert_eq!(html, "<b>a **literal** b <i>new</i></b>");
+        assert_eq!(html, "<p><b>a **literal** b <i>new</i></b></p>");
     }
 
     #[gpui_kit::test]
@@ -3831,7 +4966,7 @@ two https://c.d"
         assert_eq!(mentions.len(), 1);
         assert_eq!(
             html,
-            r#"<b>**literal**</b> hi <at id="0">Mara Lindqvist</at>"#
+            r#"<p><b>**literal**</b> hi <at id="0">Mara Lindqvist</at></p>"#
         );
     }
 
@@ -3847,7 +4982,7 @@ two https://c.d"
         typist.type_text("```**b**");
         let html = typist.outgoing().html();
         assert!(
-            html.ends_with("<code>**a**</code></pre><b>b</b>"),
+            html.ends_with("<code>**a**</code></pre><p><b>b</b></p>"),
             "{html:?}"
         );
     }
@@ -3867,7 +5002,7 @@ two https://c.d"
         let outgoing = typist.outgoing();
         let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(mentions.len(), 1);
-        assert_eq!(html, r#"<i>hi</i> <at id="0">Mara Lindqvist</at>"#);
+        assert_eq!(html, r#"<p><i>hi</i> <at id="0">Mara Lindqvist</at></p>"#);
     }
 
     #[gpui_kit::test]
@@ -3893,6 +5028,90 @@ two https://c.d"
         assert!(!typist.draft().lines()[0].is_table());
         let html = typist.outgoing().html();
         assert!(html.contains('A') && html.contains('1'), "{html}");
+    }
+
+    /// Pastes a clipboard that has HTML and nothing else, as PowerShell's `Set-Clipboard -AsHtml`
+    /// leaves it.
+    fn paste_only_html(typist: &mut Typist, html: &str) {
+        press_with_only_html(typist, "secondary-v", html);
+    }
+
+    fn press_with_only_html(typist: &mut Typist, keys: &str, html: &str) {
+        use crate::views::composer::upload::TEST_CLIPBOARD_HTML;
+
+        TEST_CLIPBOARD_HTML.with(|slot| *slot.borrow_mut() = Some(html.to_owned()));
+        typist.press(keys);
+        TEST_CLIPBOARD_HTML.with(|slot| slot.borrow_mut().take());
+    }
+
+    #[gpui_kit::test]
+    fn a_clipboard_with_only_html_is_pasted_with_its_formatting(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        assert!(typist.cx.read_from_clipboard().is_none());
+        paste_only_html(&mut typist, "<b>Hello</b>, <i>World</i>!");
+        assert_eq!(typist.value(), "Hello, World!");
+        let html = typist.outgoing().html();
+        assert!(html.contains("<b>Hello</b>"), "{html}");
+
+        for html in [
+            "<p>Bye</p>",
+            "<span style=\"color: red\">Bye</span>",
+            "<b>B\u{fffc}ye</b>",
+            "<b>B&#xfffc;y&#xfffb;e</b>",
+        ] {
+            typist.press("secondary-a");
+            paste_only_html(&mut typist, html);
+            assert_eq!(typist.value(), "Bye");
+        }
+
+        let row = "<tr><td>one</td><td>two</td></tr>".repeat(1001);
+        typist.press("secondary-a");
+        paste_only_html(&mut typist, &format!("<table>{row}</table>"));
+        assert!(typist.value().starts_with("one"), "too large for a table");
+
+        let long = "<td>a</td>".repeat(10_000);
+        let short = "<tr><td>b</td></tr>".repeat(9_999);
+        typist.press("secondary-a");
+        paste_only_html(
+            &mut typist,
+            &format!("<table><tr>{long}</tr>{short}</table>"),
+        );
+        assert!(typist.value().ends_with("b\nb"), "one row is far longer");
+    }
+
+    #[gpui_kit::test]
+    fn only_html_becomes_plain_text_where_no_formatting_goes(cx: &mut TestAppContext) {
+        let mut code = typist(cx);
+        code.type_text("```");
+        paste_only_html(&mut code, "<b>let</b> x;");
+        let html = code.outgoing().html();
+        assert!(html.contains("let x;"), "{html}");
+
+        let mut table = typist(cx);
+        insert_table(&mut table, 1, 2);
+        table.type_text("a");
+        paste_only_html(&mut table, "<i>pasted</i>");
+        let html = table.outgoing().html();
+        assert!(html.contains("<td>apasted</td>"), "{html}");
+
+        let mut plain = typist(cx);
+        press_with_only_html(&mut plain, "secondary-shift-v", "<b>Hello</b>");
+        assert_eq!(plain.value(), "Hello");
+        assert!(!plain.outgoing().html().contains("<b>"));
+
+        let mut markdown = markdown_typist(cx);
+        paste_only_html(&mut markdown, "<b>Hello</b>");
+        assert_eq!(markdown.value(), "Hello");
+        assert!(!markdown.outgoing().html().contains("<b>"));
+    }
+
+    #[gpui_kit::test]
+    fn pasting_an_empty_clipboard_keeps_the_selected_text(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("stay");
+        typist.press("secondary-a");
+        typist.press("secondary-v");
+        assert_eq!(typist.value(), "stay");
     }
 
     #[gpui_kit::test]
@@ -4093,11 +5312,7 @@ two https://c.d"
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
         assert_eq!(
             typist.outgoing().html(),
-            "<b>Created</b><ul><li>Agent: <code>AI__MCP__DEV</code></li></ul>\
-             <figure class=\"table\"><table class=\"copy-paste-table\"><thead>\
-             <tr><th>Check</th><th>Result</th></tr></thead><tbody>\
-             <tr><td>Sync</td><td>Ran <code>SV__X</code></td></tr>\
-             </tbody></table></figure>"
+            "<p><b>Created</b></p><ul><li>Agent: <code>AI__MCP__DEV</code></li></ul><figure class=\"table\"><table class=\"copy-paste-table\"><thead><tr><th>Check</th><th>Result</th></tr></thead><tbody><tr><td>Sync</td><td>Ran <code>SV__X</code></td></tr></tbody></table></figure>"
         );
     }
 
@@ -4122,7 +5337,7 @@ two https://c.d"
         assert_eq!(outgoing.images.len(), 1);
         assert_eq!(
             outgoing.html(),
-            "x<b>see</b> <img src=\"../hostedContents/1/$value\">!y"
+            "<p>x<b>see</b> <img src=\"../hostedContents/1/$value\">!y</p>"
         );
     }
 
@@ -4204,41 +5419,232 @@ two https://c.d"
         });
     }
 
-    #[gpui_kit::test]
-    fn attachments_are_dropped_when_the_conversation_changes(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        let store = Arc::new(Store::open_in_memory().unwrap());
-        let mode = Mode {
-            demo: true,
-            read_only: false,
-            demo_sync: None,
-            ..Default::default()
+    fn attach(composer: &mut Composer, file_name: &str, cx: &mut gpui_kit::Context<Composer>) {
+        let file = mcp::ProposalFile {
+            name: file_name.into(),
+            path: None,
+            bytes: b"plan".to_vec().into(),
         };
-        let (handle, composer) = cx.update(|cx| {
-            let app = cx.new(|_| AppState::new(store, mode));
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Composer::new(app, window, cx))
-            })
-            .unwrap()
+        composer.add_proposal_files(&[file], cx);
+    }
+
+    fn attached(composer: &Composer) -> Vec<&str> {
+        let items = composer.tray.items().iter();
+        items.map(|item| item.name.as_str()).collect()
+    }
+
+    fn list_chats(composer: &Composer, ids: &[&str], cx: &mut gpui_kit::App) {
+        let chats = ids.iter().map(|id| store::ChatRecord {
+            id: (*id).to_owned(),
+            ..Default::default()
         });
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("plan.pdf");
-        std::fs::write(&path, b"%PDF-1.7").unwrap();
-        cx.update_window(handle, |_, window, cx| {
-            composer.update(cx, |composer, cx| {
-                composer.set_conversation("demo-chat", window, cx);
-                composer.add_paths(vec![path], window, cx);
-            });
-        })
-        .unwrap();
+        let chats = chats.collect();
+        composer
+            .app
+            .update(cx, |state, _| state.sidebar.chats = chats);
+    }
+
+    fn finish_uploads(cx: &mut TestAppContext) {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(30));
         cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn an_attached_file_waits_in_its_chat(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {
             composer.update(cx, |composer, cx| {
-                composer.set_conversation("other-chat", window, cx)
+                list_chats(composer, &["chat", "other"], cx);
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("the plan", window, cx);
+                attach(composer, "plan.pdf", cx);
+                assert!(composer.tray.blocks_send(), "still uploading");
+                composer.set_conversation("other", window, cx);
+                assert!(attached(composer).is_empty());
+                assert!(!composer.can_send(cx));
+                assert!(composer.has_files_elsewhere(cx));
+                attach(composer, "other.pdf", cx);
+                composer.set_conversation("", window, cx);
+                assert!(attached(composer).is_empty(), "not in New chat either");
             });
         })
         .unwrap();
-        cx.update(|cx| assert!(composer.read(cx).tray.items().is_empty()));
+        finish_uploads(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                assert_eq!(attached(composer), ["plan.pdf"]);
+                assert!(composer.can_send(cx), "the upload went on meanwhile");
+                assert_eq!(composer.current_draft(cx).text(), "the plan");
+                composer.submit_current(window, cx);
+                composer.set_conversation("other", window, cx);
+                assert_eq!(attached(composer), ["other.pdf"]);
+                composer.set_conversation("chat", window, cx);
+                assert!(attached(composer).is_empty(), "it was sent");
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_attached_file_waits_during_an_edit_and_follows_a_new_chat_id(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                list_chats(composer, &["chat", "other", "new"], cx);
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("a sent message", window, cx);
+                let mut sent = composer.unsent(cx).unwrap();
+                sent.edit = Some(super::super::EditPreview {
+                    message_id: "1".into(),
+                    excerpt: String::new(),
+                    scheduled: None,
+                    post: false,
+                });
+                composer.set_text("", window, cx);
+                attach(composer, "plan.pdf", cx);
+                composer.begin_edit(sent, window, cx);
+                composer.set_conversation("other", window, cx);
+                composer.rekey_conversation("chat", "new", false, cx);
+                composer.set_conversation("chat", window, cx);
+                assert!(attached(composer).is_empty());
+                composer.set_conversation("new", window, cx);
+                assert_eq!(attached(composer), ["plan.pdf"]);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_file_added_to_an_edit_does_not_join_the_waiting_ones(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                list_chats(composer, &["chat", "other"], cx);
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("a sent message", window, cx);
+                let mut sent = composer.unsent(cx).unwrap();
+                sent.edit = Some(super::super::EditPreview {
+                    message_id: "1".into(),
+                    excerpt: String::new(),
+                    scheduled: None,
+                    post: false,
+                });
+                composer.set_text("", window, cx);
+                attach(composer, "draft.pdf", cx);
+                composer.begin_edit(sent, window, cx);
+                attach(composer, "edit.pdf", cx);
+                assert_eq!(attached(composer), ["edit.pdf"]);
+                assert!(composer.has_files_elsewhere(cx));
+                composer.leave_conversation("other", None, cx);
+                composer.set_conversation("other", window, cx);
+                composer.set_conversation("chat", window, cx);
+                assert_eq!(attached(composer), ["draft.pdf"]);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_file_scheduled_while_another_chat_is_open_does_not_come_back(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                list_chats(composer, &["chat", "other"], cx);
+                composer.set_conversation("chat", window, cx);
+                attach(composer, "plan.pdf", cx);
+            });
+        })
+        .unwrap();
+        finish_uploads(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                begin_scheduling(composer, cx);
+                attach(composer, "later.pdf", cx);
+                composer.set_conversation("other", window, cx);
+                composer.finish_schedule("chat", None, window, cx);
+                composer.set_conversation("chat", window, cx);
+                assert_eq!(attached(composer), ["later.pdf"]);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn other_recipients_take_no_file_that_waited_in_a_chat(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                list_chats(composer, &["bob"], cx);
+                composer.set_conversation("bob", window, cx);
+                attach(composer, "for bob.pdf", cx);
+                composer.set_conversation("", window, cx);
+                composer.carry_images_into("bob".to_owned());
+                composer.set_conversation("bob", window, cx);
+                attach(composer, "new.pdf", cx);
+                composer.tray.set_notice("not shared".into());
+                composer.carry_images_into(String::new());
+                composer.set_conversation("", window, cx);
+                assert!(attached(composer).is_empty());
+                composer.set_conversation("bob", window, cx);
+                assert_eq!(attached(composer), ["for bob.pdf"]);
+                assert_eq!(composer.tray.notice(), Some("not shared"));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn no_file_waits_in_a_deleted_chat(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                list_chats(composer, &["left", "deleted"], cx);
+                composer.set_conversation("left", window, cx);
+                attach(composer, "a.pdf", cx);
+                composer.set_conversation("deleted", window, cx);
+                attach(composer, "b.pdf", cx);
+                assert!(composer.has_files_elsewhere(cx));
+                list_chats(composer, &[], cx);
+                composer.set_conversation("other", window, cx);
+                assert!(!composer.has_files_elsewhere(cx));
+                composer.set_conversation("deleted", window, cx);
+                assert!(attached(composer).is_empty());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_file_waiting_in_a_chat_that_turned_external_is_refused_there(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                list_chats(composer, &["mixed"], cx);
+                composer.set_conversation("mixed", window, cx);
+                attach(composer, "plan.pdf", cx);
+                composer.set_conversation("other", window, cx);
+                composer.app.update(cx, |app, _| {
+                    app.sidebar.chats = vec![store::ChatRecord {
+                        id: "mixed".into(),
+                        members: vec![store::MemberRecord {
+                            user_id: Some("ann".into()),
+                            display_name: "Ann".into(),
+                        }],
+                        ..Default::default()
+                    }];
+                    app.directory.external.insert("ann".into(), None);
+                });
+                composer.set_conversation("mixed", window, cx);
+                assert!(attached(composer).is_empty());
+                assert_eq!(
+                    composer.tray.notice(),
+                    Some(crate::i18n::tr("attachments.files_external").as_str())
+                );
+            });
+        })
+        .unwrap();
     }
 
     fn demo_composer(
@@ -4293,19 +5699,23 @@ two https://c.d"
         let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
         assert_eq!(
             html,
-            r#"@Mara Lindqvist asked <at id="0">Mara Lindqvist</at>"#
+            r#"<p>@Mara Lindqvist asked <at id="0">Mara Lindqvist</at></p>"#
         );
         assert_eq!(placed.len(), 1);
     }
 
     #[gpui_kit::test]
-    fn editing_keeps_the_attachments_and_hides_them_from_the_edit(cx: &mut TestAppContext) {
+    fn an_edit_takes_its_own_attachments_and_gives_those_of_the_draft_back(
+        cx: &mut TestAppContext,
+    ) {
         use super::super::{EditPreview, Outgoing};
 
         let (handle, composer) = demo_composer(cx);
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("plan.pdf");
         std::fs::write(&path, b"%PDF-1.7").unwrap();
+        let added = directory.path().join("added.txt");
+        std::fs::write(&added, b"new").unwrap();
         cx.update_window(handle, |_, window, cx| {
             composer.update(cx, |composer, cx| {
                 composer.set_conversation("demo-chat", window, cx);
@@ -4325,7 +5735,7 @@ two https://c.d"
                     subject: None,
                     mentions: Vec::new(),
                     link_preview: None,
-                    reply: None,
+                    replies: Vec::new(),
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "old".into(),
@@ -4335,6 +5745,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.set_text("half reply", window, cx);
                 composer.begin_edit(draft, window, cx);
@@ -4343,13 +5754,31 @@ two https://c.d"
         .unwrap();
         cx.update(|cx| {
             let composer = composer.read(cx);
-            assert_eq!(composer.tray.items().len(), 1);
+            assert!(composer.tray.items().is_empty());
             let outgoing = composer.outgoing(cx).unwrap();
             assert!(outgoing.files.is_empty());
             assert_eq!(outgoing.text(), "old");
         });
         cx.update_window(handle, |_, window, cx| {
-            composer.update(cx, |composer, cx| composer.cancel_edit(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.add_paths(vec![added.clone()], window, cx)
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.choose_importance(store::MessageImportance::High, window, cx);
+                let outgoing = composer.outgoing(cx).unwrap();
+                let names: Vec<_> = outgoing.files.iter().map(|file| &file.name).collect();
+                assert_eq!(names, ["added.txt"]);
+                assert_eq!(outgoing.importance, store::MessageImportance::High);
+                composer.cancel_edit(window, cx);
+                assert_eq!(composer.importance, store::MessageImportance::Normal);
+            });
         })
         .unwrap();
         cx.update(|cx| {
@@ -4358,6 +5787,24 @@ two https://c.d"
             assert!(composer.can_send(cx));
             assert_eq!(composer.outgoing(cx).unwrap().text(), "half reply");
         });
+    }
+
+    #[gpui_kit::test]
+    fn enter_in_a_channel_post_starts_a_new_line(cx: &mut TestAppContext) {
+        use gpui_kit::component::input::InputState;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            let subject = cx.new(|cx| InputState::new(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.set_post_layout(Some(subject), cx)
+            });
+        });
+        typist.type_text("Dear all,");
+        typist.press("enter");
+        typist.type_text("hello");
+        assert_eq!(typist.value(), "Dear all,\nhello");
     }
 
     #[gpui_kit::test]
@@ -4379,7 +5826,7 @@ two https://c.d"
                     subject: Some("Release plan".into()),
                     mentions: Vec::new(),
                     link_preview: None,
-                    reply: None,
+                    replies: Vec::new(),
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "old body".into(),
@@ -4389,6 +5836,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.begin_edit(draft, window, cx);
             });
@@ -4430,7 +5878,7 @@ two https://c.d"
                     subject: None,
                     mentions: Vec::new(),
                     link_preview: None,
-                    reply: None,
+                    replies: Vec::new(),
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "old body".into(),
@@ -4440,6 +5888,7 @@ two https://c.d"
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.begin_edit(draft, window, cx);
                 composer.edit_as_post(Some("Release plan"), window, cx);
@@ -4499,6 +5948,82 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_quote_removed_while_scheduling_keeps_the_message(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat", window, cx);
+                composer.set_text("later", window, cx);
+                let quote = crate::outgoing::ReplyPreview {
+                    message_id: "1".into(),
+                    author: "Ada".into(),
+                    excerpt: "question".into(),
+                };
+                composer.add_reply(quote, cx);
+                let content = super::super::schedule::scheduled_content(&composer.compose(cx));
+                composer.scheduling = Some(content.clone());
+                composer.retain_replies(|_| false, cx);
+                composer.finish_schedule("chat", None, window, cx);
+                assert_eq!(composer.current_draft(cx).text(), "later");
+
+                composer.scheduling = Some((content.0, Vec::new(), Vec::new()));
+                composer.finish_schedule("chat", None, window, cx);
+                assert!(composer.current_draft(cx).is_blank());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_scheduled_message_with_files_needs_no_text(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        let file = teams_core::FileReference {
+            attachment_id: "f1".into(),
+            content_url: "https://contoso.sharepoint.com/plan.docx".into(),
+            name: "plan.docx".into(),
+        };
+        for (files, sendable) in [(vec![file], true), (Vec::new(), false)] {
+            let content = teams_core::compose_content_with_files(
+                "<p>see attached</p>",
+                &[],
+                Default::default(),
+                &files,
+            )
+            .unwrap();
+            let send_at = chrono::Utc::now() + chrono::Duration::hours(1);
+            let draft = teams_core::ScheduledDraft {
+                id: "later".into(),
+                client_message_id: "client".into(),
+                inner_thread_id: "chat".into(),
+                send_at,
+                html: content.html,
+                properties: content.properties,
+                delivery_state: None,
+            };
+            cx.update_window(handle, |_, window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.set_conversation("chat", window, cx);
+                    let mut outgoing = crate::scheduled_rows::scheduled_outgoing(&draft);
+                    outgoing.edit = Some(super::super::EditPreview {
+                        message_id: draft.id.clone(),
+                        excerpt: String::new(),
+                        scheduled: Some(send_at),
+                        post: false,
+                    });
+                    composer
+                        .app
+                        .update(cx, |state, _| state.scheduled = vec![draft]);
+                    composer.begin_edit(outgoing, window, cx);
+                    composer.set_text("", window, cx);
+                    assert_eq!(composer.can_send(cx), sendable);
+                    composer.cancel_edit(window, cx);
+                });
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
     fn scheduling_clears_the_rekeyed_message_but_keeps_the_target_draft(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {
@@ -4507,7 +6032,9 @@ two https://c.d"
                 composer.set_text("keep this", window, cx);
                 composer.set_conversation("old", window, cx);
                 composer.set_text("later", window, cx);
-                composer.scheduling = Some(composer.compose(cx).html());
+                composer.scheduling = Some(super::super::schedule::scheduled_content(
+                    &composer.compose(cx),
+                ));
                 composer.scheduling_for = Some("old".into());
                 let store = composer.app.read(cx).store.clone();
                 let recovered = teams_core::RecoveredChat {
@@ -4526,6 +6053,221 @@ two https://c.d"
                     store.draft("new").unwrap().unwrap().preview,
                     "keep this and more"
                 );
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_can_be_scheduled_in_a_channel_but_not_in_a_chat(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        let (handle, composer) = demo_composer(cx);
+        let (chat, channel, notes) = (
+            "demo-chat-release",
+            "demo-channel-1-1",
+            teams_core::NOTES_CHAT_ID,
+        );
+        let cases = [
+            (chat, None, None),
+            (chat, Some("root"), Some("blocked_chat_thread")),
+            (channel, None, None),
+            (channel, Some("root"), None),
+            (notes, None, Some("blocked_notes")),
+            (notes, Some("root"), Some("blocked_notes")),
+            ("", None, Some("blocked_new_chat")),
+        ];
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                crate::demo::seed(&composer.app.read(cx).store);
+                for (conversation, thread, blocker) in cases {
+                    composer.set_conversation_thread(conversation, thread, window, cx);
+                    composer.set_text("later", window, cx);
+                    let blocker =
+                        blocker.map(|key| crate::i18n::tr(&format!("composer.schedule.{key}")));
+                    assert_eq!(
+                        composer.schedule_blocker(cx),
+                        blocker,
+                        "{conversation:?} {thread:?}"
+                    );
+                }
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_sharepoint_link_says_who_cannot_open_it_until_they_may(cx: &mut TestAppContext) {
+        const LINK: &str = "https://contoso.sharepoint.com/:w:/s/team/plan";
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                crate::demo::seed(&composer.app.read(cx).store);
+                let text = |composer: &Composer| composer.link.access.text();
+                for (conversation, written, shown) in [
+                    ("demo-chat-release", LINK, true),
+                    ("demo-chat-release", "https://example.com/plan", false),
+                    ("demo-channel-1-1", LINK, false),
+                ] {
+                    composer.set_conversation_thread(conversation, None, window, cx);
+                    composer.set_text(written, window, cx);
+                    assert_eq!(text(composer).is_some(), shown, "{conversation} {written}");
+                }
+                composer.set_conversation_thread("demo-chat-release", None, window, cx);
+                composer.set_text(LINK, window, cx);
+                composer.grant_link_access(teams_core::ShareRole::Read, cx);
+                assert_eq!(text(composer), None);
+                composer.set_text(&format!("https://example.com and {LINK}"), window, cx);
+                assert_eq!(text(composer), None);
+                composer.set_text("", window, cx);
+                composer.set_text(LINK, window, cx);
+                assert!(text(composer).is_some());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_scheduled_in_one_thread_leaves_the_drafts_of_the_others(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                composer.set_conversation("channel", window, cx);
+                composer.set_text("new post", window, cx);
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                composer.set_text("same words", window, cx);
+                begin_scheduling(composer, cx);
+                // A stored draft leaves the files of the message out.
+                composer.scheduling.as_mut().unwrap().2 = vec!["f1".into()];
+                composer.set_conversation_thread("channel", Some("b"), window, cx);
+                composer.set_text("same words", window, cx);
+
+                composer.finish_schedule("channel", None, window, cx);
+                assert_eq!(composer.current_draft(cx).text(), "same words");
+                assert!(store.draft("channel;messageid=a").unwrap().is_none());
+                assert_eq!(store.draft("channel").unwrap().unwrap().preview, "new post");
+            });
+        })
+        .unwrap();
+    }
+
+    fn begin_scheduling(composer: &mut Composer, cx: &gpui_kit::App) {
+        composer.scheduling = Some(super::super::schedule::scheduled_content(
+            &composer.compose(cx),
+        ));
+        composer.scheduling_for = composer.conversation_id.clone();
+        composer.scheduling_thread = composer.draft_thread.clone();
+    }
+
+    #[gpui_kit::test]
+    fn text_typed_after_scheduling_survives_a_move_to_another_thread(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                composer.set_text("later", window, cx);
+                begin_scheduling(composer, cx);
+                composer.set_text("later and more", window, cx);
+                composer.set_conversation_thread("channel", Some("b"), window, cx);
+                composer.finish_schedule("channel", None, window, cx);
+                let kept = store.draft("channel;messageid=a").unwrap().unwrap();
+                assert_eq!(kept.preview, "later and more");
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_subject_added_after_scheduling_keeps_the_post_draft(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                let subject = cx.new(|cx| super::super::InputState::new(window, cx));
+                composer.set_post_layout(Some(subject.clone()), cx);
+                composer.set_conversation("channel", window, cx);
+                composer.set_text("later", window, cx);
+                begin_scheduling(composer, cx);
+                subject.update(cx, |input, cx| input.set_value("Plan", window, cx));
+                composer.leave_conversation("other", None, cx);
+                composer.set_conversation("other", window, cx);
+                composer.finish_schedule("channel", None, window, cx);
+                assert!(store.draft("channel").unwrap().is_some());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_box_without_changes_leaves_the_draft_of_another_window(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                let key = "channel;messageid=a";
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                composer.set_text("typed in the call pane", window, cx);
+                composer.save_draft_now(cx);
+                let written = store.draft(key).unwrap().unwrap();
+                store.delete_draft(key).unwrap();
+                composer.set_conversation("channel", window, cx);
+                let other_window_writes = || {
+                    store
+                        .save_draft(&store::DraftRecord {
+                            updated_at: chrono::Utc::now(),
+                            ..written.clone()
+                        })
+                        .unwrap()
+                };
+                let preview = || store.draft(key).unwrap().map(|draft| draft.preview);
+                let theirs = Some("typed in the call pane".to_owned());
+
+                // Never touched.
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                other_window_writes();
+                composer.set_conversation("channel", window, cx);
+                assert_eq!(preview(), theirs);
+
+                // Emptied, and that is stored already.
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                composer.set_text("mine", window, cx);
+                composer.save_draft_now(cx);
+                composer.set_text("", window, cx);
+                composer.save_draft_now(cx);
+                assert_eq!(preview(), None);
+                other_window_writes();
+                composer.set_conversation("channel", window, cx);
+                assert_eq!(preview(), theirs);
+
+                // Loaded with text that the other window sends meanwhile.
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                composer.set_text("mine", window, cx);
+                composer.set_conversation("channel", window, cx);
+                composer.set_conversation_thread("channel", Some("a"), window, cx);
+                assert_eq!(composer.current_draft(cx).text(), "mine");
+                store.delete_draft(key).unwrap();
+                composer.set_conversation("channel", window, cx);
+                assert_eq!(preview(), None);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_draft_cleared_just_before_a_rekey_stays_cleared(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let store = composer.app.read(cx).store.clone();
+                composer.set_conversation("old", window, cx);
+                composer.set_text("saved", window, cx);
+                composer.save_draft_now(cx);
+                composer.set_text("", window, cx);
+                composer.schedule_draft_save(cx);
+                let kept = store.rekey_chat("old", "new").unwrap();
+                composer.rekey_conversation("old", "new", kept, cx);
+                assert!(store.draft("new").unwrap().is_none());
             });
         })
         .unwrap();
@@ -4632,7 +6374,7 @@ two https://c.d"
                 composer.toggle_announcement(window, cx);
                 let headline = composer.announcement.as_ref().unwrap().headline.clone();
                 headline.update(cx, |input, cx| input.set_value("Release 43", window, cx));
-                composer.leave_conversation("channel-b", cx);
+                composer.leave_conversation("channel-b", None, cx);
                 composer.set_post_layout(None, cx);
                 composer.set_conversation("channel-b", window, cx);
                 composer.set_conversation("channel-a", window, cx);
@@ -4810,13 +6552,13 @@ two https://c.d"
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
         assert_eq!(
             typist.outgoing().html(),
-            "<b>bold</b><img src=\"../hostedContents/1/$value\">plain",
+            "<p><b>bold</b><img src=\"../hostedContents/1/$value\">plain</p>",
             "image immediately following <b>bold</b> must not be wrapped inside <b>"
         );
     }
 
     #[gpui_kit::test]
-    fn an_image_only_paste_while_editing_pastes_its_text(cx: &mut TestAppContext) {
+    fn an_image_only_paste_into_a_scheduled_message_pastes_its_text(cx: &mut TestAppContext) {
         use super::super::{EditPreview, Outgoing};
 
         let mut typist = typist(cx);
@@ -4829,16 +6571,17 @@ two https://c.d"
                     subject: None,
                     mentions: Vec::new(),
                     link_preview: None,
-                    reply: None,
+                    replies: Vec::new(),
                     edit: Some(EditPreview {
                         message_id: "m1".into(),
                         excerpt: "keep this".into(),
-                        scheduled: None,
+                        scheduled: Some(chrono::Utc::now()),
                         post: false,
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
                     importance: Default::default(),
+                    share_in_main: false,
                 };
                 composer.begin_edit(draft, window, cx);
             });
@@ -4857,7 +6600,7 @@ two https://c.d"
         assert_eq!(
             typist.value(),
             "logo",
-            "pasting an image-only HTML snippet while editing (where images cannot be added) wiped the selection to {:?} instead of keeping or falling back to plain text",
+            "pasting an image-only HTML snippet while editing a scheduled message (where images cannot be added) wiped the selection to {:?} instead of keeping or falling back to plain text",
             typist.value()
         );
     }
@@ -4941,6 +6684,342 @@ two https://c.d"
         composer.read_with(&visual, |composer, cx| {
             assert_eq!(composer.destination(cx), Destination::ExternalChat);
         });
+    }
+
+    /// The message box at the bottom of the window, as in a chat, or at its top, as in a channel.
+    struct Placed {
+        composer: gpui_kit::Entity<Composer>,
+        bottom: bool,
+    }
+
+    impl gpui_kit::Render for Placed {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{ParentElement as _, Styled as _, prelude::FluentBuilder as _};
+
+            gpui_kit::div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .when(self.bottom, |page| page.justify_end())
+                .child(self.composer.clone())
+        }
+    }
+
+    fn placed_composer(
+        bottom: bool,
+        cx: &mut TestAppContext,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<Composer>) {
+        let (_, composer) = demo_composer(cx);
+        let (handle, host) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let app = composer.read(cx).app.clone();
+                let composer = cx.new(|cx| Composer::new(app, window, cx));
+                cx.new(|_| Placed { composer, bottom })
+            })
+            .unwrap()
+        });
+        let composer = cx.read(|cx| host.read(cx).composer.clone());
+        (handle, composer)
+    }
+
+    const FORMAT_MENUS: [&str; 5] = [
+        "composer/format-Highlight",
+        "composer/format-FontColor",
+        "composer/format-FontSize",
+        "composer/format-ParagraphStyle",
+        "composer/format-Table",
+    ];
+
+    /// Clicks a button and tells which menus are open afterwards.
+    fn click_menu_button(
+        composer: &gpui_kit::Entity<Composer>,
+        visual: &mut gpui_kit::VisualTestContext,
+        tag: &'static str,
+    ) -> super::super::menu_press::OpenMenus {
+        visual.update(|window, cx| window.render_frame(cx));
+        let button = visual.debug_bounds(tag).unwrap_or_else(|| panic!("{tag}"));
+        visual.simulate_click(button.center(), Default::default());
+        visual.run_until_parked();
+        composer.read_with(visual, |composer, _| composer.open_menus())
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_on_its_button_closes_a_menu(cx: &mut TestAppContext) {
+        use super::super::attach_menu::ATTACH_BUTTON_TAG;
+        use super::super::menu_press::OpenMenus;
+        use super::super::plus_menu::COMPOSER_PLUS_TAG;
+        use super::super::rewrite::ADJUST_CHIP_TAG;
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.conversation_id = Some("chat".to_owned());
+            composer.app.update(cx, |app, _| {
+                app.sidebar.chats = vec![store::ChatRecord {
+                    id: "chat".into(),
+                    ..Default::default()
+                }];
+            });
+            composer.set_format_bar(true, cx);
+        });
+        let other_menus = [COMPOSER_PLUS_TAG, ATTACH_BUTTON_TAG];
+        // The Copilot row hides the other buttons, so its menu comes last.
+        let tags = other_menus.into_iter().chain(FORMAT_MENUS);
+        for tag in tags.chain([ADJUST_CHIP_TAG]) {
+            if tag == ADJUST_CHIP_TAG {
+                composer.update_in(&mut visual, |composer, window, cx| {
+                    composer.open_rewrite(window, cx)
+                });
+            }
+            for _ in 0..2 {
+                let opened = click_menu_button(&composer, &mut visual, tag);
+                assert_ne!(opened, OpenMenus::default(), "{tag} opens");
+                let closed = click_menu_button(&composer, &mut visual, tag);
+                assert_eq!(closed, OpenMenus::default(), "{tag} closes");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_format_menu_leaves_its_button_free_at_the_top_of_a_window(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let (handle, composer) = placed_composer(false, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.set_format_bar(true, cx)
+        });
+        for tag in FORMAT_MENUS {
+            let opened = click_menu_button(&composer, &mut visual, tag);
+            assert_ne!(opened, OpenMenus::default(), "{tag} opens");
+            let closed = click_menu_button(&composer, &mut visual, tag);
+            assert_eq!(closed, OpenMenus::default(), "{tag} closes");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_click_on_another_button_moves_to_its_menu(cx: &mut TestAppContext) {
+        use super::super::format_menus::FormatPopup;
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.set_format_bar(true, cx)
+        });
+        for (tag, popup) in [
+            ("composer/format-Highlight", FormatPopup::Highlight),
+            ("composer/format-FontColor", FormatPopup::FontColor),
+            ("composer/format-Highlight", FormatPopup::Highlight),
+        ] {
+            let open = click_menu_button(&composer, &mut visual, tag);
+            assert_eq!(open.format_popup, Some(popup));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_menu_within_more_options_closes_first(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.set_format_bar(true, cx)
+        });
+        for height in [900., 650., 600.] {
+            visual.simulate_resize(gpui_kit::size(gpui_kit::px(420.), gpui_kit::px(height)));
+            let mut click = |tag| click_menu_button(&composer, &mut visual, tag);
+            assert!(click("composer/format-More").format_overflow);
+            // The first and the last row with a menu.
+            for tag in ["composer/format-ParagraphStyle", "composer/format-Table"] {
+                let opened = click(tag);
+                assert!(
+                    opened.format_popup.is_some() || opened.table_picker,
+                    "{tag} opens at {height}"
+                );
+                let after = click(tag);
+                assert!(
+                    after.format_popup.is_none() && !after.table_picker && after.format_overflow,
+                    "{tag} closes at {height}"
+                );
+            }
+            assert_eq!(click("composer/format-More"), OpenMenus::default());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_the_emoji_window_and_keeps_the_edit(cx: &mut TestAppContext) {
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(gpui_kit::size(gpui_kit::px(700.), gpui_kit::px(900.)));
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.set_text("a sent message", window, cx);
+            let mut sent = composer.unsent(cx).unwrap();
+            sent.edit = Some(super::super::EditPreview {
+                message_id: "1".into(),
+                excerpt: String::new(),
+                scheduled: None,
+                post: false,
+            });
+            composer.begin_edit(sent, window, cx);
+        });
+        visual.update(|window, cx| window.render_frame(cx));
+        let picker = composer.read_with(&visual, |composer, _| composer.fun_picker.clone());
+        click_menu_button(&composer, &mut visual, "composer/fun");
+        assert!(visual.update(|_, cx| picker.read(cx).is_open(cx)));
+        for editing in [true, false] {
+            visual.simulate_keystrokes("escape");
+            assert!(!visual.update(|_, cx| picker.read(cx).is_open(cx)));
+            let edit = composer.read_with(&visual, |composer, _| composer.editing.is_some());
+            assert_eq!(edit, editing);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_one_format_menu_after_the_other(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(gpui_kit::size(gpui_kit::px(420.), gpui_kit::px(900.)));
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.set_format_bar(true, cx);
+            composer.focus(window, cx);
+        });
+        click_menu_button(&composer, &mut visual, "composer/format-More");
+        click_menu_button(&composer, &mut visual, "composer/format-ParagraphStyle");
+        visual.simulate_keystrokes("escape");
+        let open = composer.read_with(&visual, |composer, _| composer.open_menus());
+        assert!(open.format_popup.is_none() && open.format_overflow);
+        visual.simulate_keystrokes("escape");
+        let open = composer.read_with(&visual, |composer, _| composer.open_menus());
+        assert_eq!(open, OpenMenus::default());
+    }
+
+    /// A table menu left behind unseen would take the next Enter and delete a column.
+    #[gpui_kit::test]
+    fn escape_closes_a_table_menu_before_the_more_options_around_it(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+        use super::super::table::{TableLineMenu, TableMenu};
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update_in(&mut visual, |composer, window, cx| {
+            composer.set_format_bar(true, cx);
+            composer.focus(window, cx);
+            composer.format_overflow = true;
+            composer.table_menu = Some(TableMenu::new(TableLineMenu::Remove));
+        });
+        visual.update(|window, cx| window.render_frame(cx));
+        visual.simulate_keystrokes("escape");
+        let open = composer.read_with(&visual, |composer, _| composer.open_menus());
+        assert!(open.table_menu.is_none() && open.format_overflow);
+        visual.simulate_keystrokes("escape");
+        let open = composer.read_with(&visual, |composer, _| composer.open_menus());
+        assert_eq!(open, OpenMenus::default());
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_on_the_link_button_closes_its_field(cx: &mut TestAppContext) {
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, cx| {
+            composer.set_format_bar(true, cx)
+        });
+        for open in [true, false, true] {
+            click_menu_button(&composer, &mut visual, "composer/format-Link");
+            let shown = composer.read_with(&visual, |composer, _| composer.link_editor.is_some());
+            assert_eq!(shown, open);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_closes_the_language_menu_of_a_code_block(cx: &mut TestAppContext) {
+        use super::super::code_language::CODE_LANGUAGE_TAG;
+        use super::super::menu_press::OpenMenus;
+
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        typist.type_text("a");
+        let composer = typist.composer.clone();
+        let mut visual = gpui_kit::VisualTestContext::from_window(typist.handle, typist.cx);
+        let opened = click_menu_button(&composer, &mut visual, CODE_LANGUAGE_TAG);
+        assert_eq!(opened.code_language, Some(0));
+        let closed = click_menu_button(&composer, &mut visual, CODE_LANGUAGE_TAG);
+        assert_eq!(closed, OpenMenus::default());
+    }
+
+    #[gpui_kit::test]
+    fn a_format_menu_without_its_toolbar_takes_no_escape(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("hello");
+        let composer = typist.composer.clone();
+        for (selected, closes) in [(0..5, true), (5..5, false)] {
+            typist.act(|_, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer
+                        .input
+                        .update(cx, |input, cx| input.set_selected_range(selected, cx));
+                    composer.format_popup = Some(super::super::format_menus::FormatPopup::FontSize);
+                    assert_eq!(composer.close_format_menu(cx), closes);
+                    assert!(composer.format_popup.is_none());
+                })
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_closes_the_table_menus_of_the_format_bar(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        insert_table(&mut typist, 2, 2);
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_format_bar(true, cx);
+                composer.focus_table_line(0, true, window, cx)
+            });
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(typist.handle, typist.cx);
+        visual.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
+        for tag in [
+            "composer/format-TableInsertLine",
+            "composer/format-TableRemoveLine",
+        ] {
+            let opened = click_menu_button(&composer, &mut visual, tag);
+            assert!(opened.table_menu.is_some(), "{tag} opens");
+            let closed = click_menu_button(&composer, &mut visual, tag);
+            assert_eq!(closed, OpenMenus::default(), "{tag} closes");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_second_click_closes_the_remove_menu_of_a_table(cx: &mut TestAppContext) {
+        use super::super::menu_press::OpenMenus;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        insert_table(&mut typist, 2, 2);
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.focus_table_line(0, true, window, cx)
+            });
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(typist.handle, typist.cx);
+        let tag = "composer/table-remove";
+        assert!(
+            click_menu_button(&composer, &mut visual, tag)
+                .table_menu
+                .is_some()
+        );
+        assert_eq!(
+            click_menu_button(&composer, &mut visual, tag),
+            OpenMenus::default()
+        );
     }
 
     #[gpui_kit::test]
@@ -5193,7 +7272,7 @@ two https://c.d"
             subject: None,
             mentions: Vec::new(),
             link_preview: None,
-            reply: None,
+            replies: Vec::new(),
             edit: Some(EditPreview {
                 message_id: "m1".into(),
                 excerpt: "original message".into(),
@@ -5203,6 +7282,7 @@ two https://c.d"
             images: Vec::new(),
             files: Vec::new(),
             importance: Default::default(),
+            share_in_main: false,
         };
         let item = gpui_kit::ClipboardItem::new_string("pasted".to_owned());
         super::super::upload::TEST_CLIPBOARD_HTML.with(|html| {
@@ -5322,6 +7402,206 @@ two https://c.d"
             let style = composer.pending_style.as_ref().expect("bold still on");
             assert_eq!(style.at, composer.input.read(cx).cursor());
         });
+    }
+
+    #[gpui_kit::test]
+    fn down_in_a_wrapped_code_line_goes_through_its_rows_first(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("```");
+        typist.type_text(&"word ".repeat(80));
+        let caret = |typist: &mut Typist| {
+            typist.cx.update(|cx| {
+                let composer = composer.read(cx);
+                (composer.selection(cx).start, composer.draft.lines().len())
+            })
+        };
+        let (end, _) = caret(&mut typist);
+        typist.press("up");
+        typist.press("up");
+        let (above, _) = caret(&mut typist);
+        assert!(above < end);
+        typist.press("down");
+        let (between, lines) = caret(&mut typist);
+        assert!(above < between && between < end);
+        assert_eq!(lines, 1);
+        typist.press("down");
+        assert_eq!(caret(&mut typist).1, 1);
+        typist.press("down");
+        assert_eq!(caret(&mut typist).1, 2);
+    }
+
+    #[gpui_kit::test]
+    fn down_on_the_last_line_of_a_code_block_opens_a_line_below(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("```");
+        typist.type_text("first");
+        typist.press("shift-enter");
+        typist.type_text("second");
+        typist.press("up");
+        typist.press("down");
+        typist.cx.update(|cx| {
+            assert_eq!(
+                composer.read(cx).draft.lines(),
+                [
+                    teams_core::LineKind::Code(None),
+                    teams_core::LineKind::Code(None)
+                ]
+            );
+        });
+        typist.press("left");
+        typist.press("down");
+        typist.cx.update(|cx| {
+            assert_eq!(
+                composer.read(cx).draft.lines(),
+                [
+                    teams_core::LineKind::Code(None),
+                    teams_core::LineKind::Code(None),
+                    teams_core::LineKind::Text
+                ]
+            );
+        });
+        typist.type_text("after");
+        let html = typist.outgoing().html();
+        assert!(
+            html.ends_with("<code>first<br>second</code></pre><p>after</p>"),
+            "{html:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_code_block_recognises_its_language_from_its_code(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        typist.type_text("fn main() {");
+        typist.press("shift-enter");
+        typist.type_text("    let mut x = 1;");
+        typist.press("shift-enter");
+        typist.type_text("    println!(\"{x}\");");
+        typist.press("shift-enter");
+        typist.type_text("}");
+        assert!(
+            typist
+                .draft()
+                .lines()
+                .iter()
+                .all(|kind| *kind == teams_core::LineKind::Code(Some("rust".into())))
+        );
+        let html = typist.outgoing().html();
+        assert!(html.contains(r#"class="language-rust"#), "{html:?}");
+    }
+
+    #[gpui_kit::test]
+    fn a_user_chosen_code_language_wins_over_auto_detection(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("```");
+        typist.type_text("fn main() { let mut x = 1; println!(\"{x}\"); }");
+        assert_eq!(
+            typist.draft().lines(),
+            [teams_core::LineKind::Code(Some("rust".into()))]
+        );
+
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.choose_code_language(0, "python", window, cx);
+            });
+        });
+        typist.type_text(" // more rust");
+        assert_eq!(
+            typist.draft().lines(),
+            [teams_core::LineKind::Code(Some("python".into()))]
+        );
+
+        // Undo then redo preserves the manual choice over auto-detection.
+        typist.press("secondary-z");
+        typist.press("secondary-y");
+        assert_eq!(
+            typist.draft().lines(),
+            [teams_core::LineKind::Code(Some("python".into()))]
+        );
+
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.choose_code_language(0, teams_core::PLAIN_LANGUAGE, window, cx);
+            });
+        });
+        typist.type_text(" pub fn extra() {}");
+        assert_eq!(typist.draft().lines(), [teams_core::LineKind::Code(None)]);
+    }
+
+    #[gpui_kit::test]
+    fn a_loaded_draft_keeps_a_chosen_language_and_detects_the_rest(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        for (language, manual) in [(Some("rust"), false), (Some("python"), true), (None, true)] {
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    let fence = language.unwrap_or_default();
+                    let text = format!("```{fence}\nfn main() {{ println!(\"hi\"); }}\n```");
+                    composer.set_text(&text, window, cx);
+                    assert_eq!(
+                        composer.manual_code_headers.len(),
+                        usize::from(manual),
+                        "{language:?}"
+                    );
+                });
+            });
+            assert_eq!(
+                typist.draft().lines(),
+                [teams_core::LineKind::Code(language.map(str::to_owned))]
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn code_block_auto_detect_can_be_toggled_off_and_back_on(cx: &mut TestAppContext) {
+        use gpui_kit::VisualTestContext;
+
+        let mut typist = typist(cx);
+        typist.type_text("```");
+        typist.type_text("a");
+        let composer = typist.composer.clone();
+        let handle = typist.handle;
+        let mut visual = VisualTestContext::from_window(handle, typist.cx);
+        visual.update(|window, cx| window.render_frame(cx));
+
+        let options = visual
+            .debug_bounds(super::super::code_language::CODE_OPTIONS_TAG)
+            .expect("the '...' button on the code block header");
+        visual.simulate_click(options.center(), Default::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+
+        let toggle = visual
+            .debug_bounds(super::super::code_language::CODE_AUTO_DETECT_TAG)
+            .expect("the Auto-detect language row");
+        visual.simulate_click(toggle.center(), Default::default());
+        visual.run_until_parked();
+        assert!(!composer.read_with(&visual, |composer, cx| {
+            composer.auto_detect_code_language(cx)
+        }));
+
+        // Rust code typed while it is off stays Plain Text.
+        drop(visual);
+        typist.type_text("fn main() { println!(\"hi\"); }");
+        assert_eq!(typist.draft().lines(), [teams_core::LineKind::Code(None)]);
+    }
+
+    #[gpui_kit::test]
+    fn an_explicit_plaintext_fence_stays_plain_text(cx: &mut TestAppContext) {
+        let mut plain = markdown_typist(cx);
+        plain.type_text("```plaintext");
+        plain.press("shift-enter");
+        plain.type_text("fn main() { println!(\"hi\"); }");
+        assert!(
+            plain
+                .draft()
+                .lines()
+                .iter()
+                .all(|kind| *kind == teams_core::LineKind::Code(None))
+        );
     }
 }
 
@@ -5504,5 +7784,53 @@ mod accessibility {
             })
             .unwrap();
         assert_eq!(role, "MultilineTextInput");
+    }
+
+    #[gpui_kit::test]
+    fn paste_and_copy_primary_shortcut_precedence(cx: &mut TestAppContext) {
+        use gpui_kit::component::input::{Copy, Paste};
+        use gpui_kit::{AsKeystroke, Focusable};
+
+        let (handle, host) = open_host(cx);
+        let (paste_key, paste_platform, paste_ctrl, copy_key, copy_platform, copy_ctrl) = cx
+            .update_window(handle, |_, window, cx| {
+                focus_message_box(&host, window, cx);
+                window.render_frame(cx);
+                let focus_handle = host.read(cx).composer.read(cx).input.focus_handle(cx);
+                let paste_binding = window
+                    .highest_precedence_binding_for_action_in(&Paste, &focus_handle)
+                    .expect("Paste should have a binding");
+                let copy_binding = window
+                    .highest_precedence_binding_for_action_in(&Copy, &focus_handle)
+                    .expect("Copy should have a binding");
+                let pk = paste_binding.keystrokes()[0].as_keystroke();
+                let ck = copy_binding.keystrokes()[0].as_keystroke();
+                (
+                    pk.key.clone(),
+                    pk.modifiers.platform,
+                    pk.modifiers.control,
+                    ck.key.clone(),
+                    ck.modifiers.platform,
+                    ck.modifiers.control,
+                )
+            })
+            .unwrap();
+
+        #[cfg(target_os = "macos")]
+        {
+            let _ = (paste_ctrl, copy_ctrl);
+            assert_eq!(paste_key, "v");
+            assert!(paste_platform);
+            assert_eq!(copy_key, "c");
+            assert!(copy_platform);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (paste_platform, copy_platform);
+            assert_eq!(paste_key, "v");
+            assert!(paste_ctrl);
+            assert_eq!(copy_key, "c");
+            assert!(copy_ctrl);
+        }
     }
 }

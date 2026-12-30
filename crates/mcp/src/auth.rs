@@ -32,26 +32,41 @@ pub struct AuthState {
     pub port: u16,
     pub token: String,
     pub hub: Arc<AgentHub>,
+    /// Whether requests for the host of the user's own proxy may pass, too.
+    pub through_proxy: bool,
 }
 
 impl AuthState {
+    fn proxy_host(&self) -> Option<String> {
+        self.through_proxy
+            .then(|| self.hub.policy().allowed_host)
+            .flatten()
+    }
+
     pub fn allowed_hosts(&self) -> Vec<String> {
-        LOOPBACK_HOSTS
+        let mut hosts: Vec<String> = LOOPBACK_HOSTS
             .iter()
             .map(|host| format!("{host}:{}", self.port))
-            .collect()
+            .collect();
+        hosts.extend(self.proxy_host());
+        hosts
     }
 
     pub fn allowed_origins(&self) -> Vec<String> {
-        self.allowed_hosts()
-            .into_iter()
-            .map(|authority| format!("http://{authority}"))
-            .collect()
+        let mut origins: Vec<String> = LOOPBACK_HOSTS
+            .iter()
+            .map(|host| format!("http://{host}:{}", self.port))
+            .collect();
+        origins.extend(self.proxy_host().map(|host| format!("https://{host}")));
+        origins
     }
 
     fn host_allowed(&self, headers: &HeaderMap) -> bool {
-        header_text(headers, HOST)
-            .is_some_and(|host| self.allowed_hosts().iter().any(|allowed| allowed == host))
+        header_text(headers, HOST).is_some_and(|host| {
+            self.allowed_hosts()
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(host))
+        })
     }
 
     fn origin_allowed(&self, headers: &HeaderMap) -> bool {
@@ -60,14 +75,23 @@ impl AuthState {
             Some(origin) => origin.to_str().is_ok_and(|origin| {
                 self.allowed_origins()
                     .iter()
-                    .any(|allowed| allowed == origin)
+                    .any(|allowed| allowed.eq_ignore_ascii_case(origin))
             }),
         }
+    }
+
+    /// A proxy can send any Host, but it names the caller it speaks for.
+    fn came_through_a_proxy(headers: &HeaderMap) -> bool {
+        headers.keys().any(|name| {
+            let name = name.as_str();
+            matches!(name, "forwarded" | "via" | "x-real-ip") || name.starts_with("x-forwarded-")
+        })
     }
 
     fn token_valid(&self, headers: &HeaderMap) -> bool {
         header_text(headers, AUTHORIZATION)
             .and_then(|value| value.strip_prefix(BEARER_PREFIX))
+            .filter(|_| !self.token.is_empty())
             .is_some_and(|presented| presented.as_bytes().ct_eq(self.token.as_bytes()).into())
     }
 }
@@ -82,7 +106,10 @@ pub async fn require_auth(
     next: Next,
 ) -> Response {
     let headers = request.headers();
-    if !auth.host_allowed(headers) || !auth.origin_allowed(headers) {
+    if !auth.host_allowed(headers)
+        || !auth.origin_allowed(headers)
+        || (!auth.through_proxy && AuthState::came_through_a_proxy(headers))
+    {
         return StatusCode::FORBIDDEN.into_response();
     }
     let caller = if auth.token_valid(headers) {
@@ -118,6 +145,7 @@ mod tests {
                 crate::policy::AgentPolicy::default(),
                 tokio::sync::mpsc::unbounded_channel().0,
             ),
+            through_proxy: true,
         }
     }
 
@@ -127,6 +155,19 @@ mod tests {
             map.insert(name.clone(), HeaderValue::from_str(value).unwrap());
         }
         map
+    }
+
+    #[test]
+    fn a_forwarded_request_is_told_from_one_on_this_computer() {
+        let name = axum::http::HeaderName::from_static;
+        for header in ["forwarded", "via", "x-real-ip", "x-forwarded-for"] {
+            assert!(AuthState::came_through_a_proxy(&headers(&[(
+                name(header),
+                "a"
+            )])));
+        }
+        let local = headers(&[(HOST, "127.0.0.1:47615"), (AUTHORIZATION, "Bearer secret")]);
+        assert!(!AuthState::came_through_a_proxy(&local));
     }
 
     #[test]
@@ -182,5 +223,27 @@ mod tests {
             );
         }
         assert!(!auth().token_valid(&HeaderMap::new()));
+        let without_token = AuthState {
+            token: String::new(),
+            ..auth()
+        };
+        assert!(!without_token.token_valid(&headers(&[(AUTHORIZATION, "Bearer ")])));
+    }
+
+    #[test]
+    fn extra_allowed_host_allows_exact_host_and_rejects_lookalikes_and_foreign_origins() {
+        let state = auth();
+        state.hub.set_policy(crate::AgentPolicy {
+            enabled: true,
+            allowed_host: Some("teams.example.com".to_owned()),
+            ..crate::AgentPolicy::default()
+        });
+        assert!(state.host_allowed(&headers(&[(HOST, "teams.example.com")])));
+        assert!(state.origin_allowed(&headers(&[(ORIGIN, "https://teams.example.com")])));
+        assert!(!state.host_allowed(&headers(&[(HOST, "other.example.com")])));
+        assert!(!state.host_allowed(&headers(&[(HOST, "teams.example.com.evil.test")])));
+        assert!(!state.origin_allowed(&headers(&[(ORIGIN, "https://evil.example")])));
+        assert!(!state.origin_allowed(&headers(&[(ORIGIN, "http://teams.example.com")])));
+        assert!(!state.token_valid(&HeaderMap::new()));
     }
 }

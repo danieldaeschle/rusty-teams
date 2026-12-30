@@ -1191,6 +1191,7 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+    scroll_viewport_stack: Vec<Bounds<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
@@ -1236,6 +1237,10 @@ pub struct Window {
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
+    /// True for a cached ancestor redraw outside a full window refresh.
+    pub(crate) refreshing_by_view: bool,
+    /// Cached paint ranges refer to the immediately preceding frame.
+    pub(crate) frame_number: u64,
     pub(crate) activation_observers: SubscriberSet<(), AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -1520,6 +1525,20 @@ fn default_bounds(display_id: Option<DisplayId>, cx: &mut App) -> WindowBounds {
         (false, false) => display_bounds.origin,
     };
     window_bounds_ctor(Bounds::new(final_origin, base_size))
+}
+
+static FRAME_REPORTER: std::sync::OnceLock<fn(std::time::Duration, std::time::Duration)> =
+    std::sync::OnceLock::new();
+
+thread_local! {
+    static FRAME_BUILD_TIME: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// Tells `report` for every presented frame how long building it (layout and paint) and handing
+/// it to the graphics took. Building is zero for a frame that is presented again. The first call
+/// counts.
+pub fn report_frames_to(report: fn(std::time::Duration, std::time::Duration)) {
+    let _ = FRAME_REPORTER.set(report);
 }
 
 impl Window {
@@ -2086,6 +2105,7 @@ impl Window {
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
+            scroll_viewport_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
             last_text_input_configuration: None,
@@ -2129,6 +2149,8 @@ impl Window {
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
+            refreshing_by_view: false,
+            frame_number: 0,
             activation_observers: SubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -2779,6 +2801,12 @@ impl Window {
         self.platform_window.resize(size);
     }
 
+    /// Moves the top left corner of the window, in display coordinates, and keeps its size.
+    /// Does nothing on Wayland, where only the compositor places windows.
+    pub fn move_to(&mut self, origin: Point<Pixels>) {
+        self.platform_window.move_to(origin);
+    }
+
     /// Returns whether or not the window is currently fullscreen
     pub fn is_fullscreen(&self) -> bool {
         self.platform_window.is_fullscreen()
@@ -3345,7 +3373,10 @@ impl Window {
             }
         }
         if !cx.mode.skip_drawing() {
+            let build_start = std::time::Instant::now();
+            self.frame_number += 1;
             self.draw_roots(cx);
+            FRAME_BUILD_TIME.set(build_start.elapsed());
             #[cfg(feature = "profiler")]
             {
                 let viewport_size = self.viewport_size;
@@ -3490,7 +3521,11 @@ impl Window {
         let _foreground_turn = profiler::journal::foreground_turn();
         #[cfg(feature = "profiler")]
         let present_start = Instant::now();
+        let show_start = std::time::Instant::now();
         self.platform_window.draw(&self.rendered_frame.scene);
+        if let Some(report) = FRAME_REPORTER.get() {
+            report(FRAME_BUILD_TIME.take(), show_start.elapsed());
+        }
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
             present_start,
@@ -4053,6 +4088,30 @@ impl Window {
         } else {
             f(self)
         }
+    }
+
+    /// Invoke the given function inside an area that scrolls vertically, when `scrolls` says that it
+    /// does. The visible part of the area is the current content mask.
+    #[inline]
+    pub(crate) fn with_scroll_viewport<R>(
+        &mut self,
+        scrolls: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !scrolls {
+            return f(self);
+        }
+        let viewport = self.content_mask().bounds;
+        self.scroll_viewport_stack.push(viewport);
+        let result = f(self);
+        self.scroll_viewport_stack.pop();
+        result
+    }
+
+    /// The visible part of the nearest ancestor that scrolls vertically. The content mask can be
+    /// smaller: an ancestor in between may only clip. Only during element drawing.
+    pub fn scroll_viewport(&self) -> Option<Bounds<Pixels>> {
+        self.scroll_viewport_stack.last().copied()
     }
 
     /// Updates the global element offset relative to the current offset. This is used to implement
@@ -4953,18 +5012,27 @@ impl Window {
             frame_index,
         };
 
-        let tile = self
-            .sprite_atlas
-            .get_or_insert_with(params.into(), &mut || {
-                Ok(Some((
-                    data.size(frame_index),
-                    Cow::Borrowed(
-                        data.as_bytes(frame_index)
-                            .expect("It's the caller's job to pass a valid frame index"),
-                    ),
-                )))
-            })?
-            .expect("Callback above only returns Some");
+        let yuv_tile = match data.yuv_image(frame_index) {
+            Some(yuv) => self
+                .sprite_atlas
+                .get_or_insert_yuv(params.clone().into(), yuv)?,
+            None => None,
+        };
+        let tile = match yuv_tile {
+            Some(tile) => tile,
+            None => self
+                .sprite_atlas
+                .get_or_insert_with(params.into(), &mut || {
+                    Ok(Some((
+                        data.size(frame_index),
+                        Cow::Borrowed(
+                            data.as_bytes(frame_index)
+                                .expect("It's the caller's job to pass a valid frame index"),
+                        ),
+                    )))
+                })?
+                .expect("Callback above only returns Some"),
+        };
 
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
@@ -5181,6 +5249,25 @@ impl Window {
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
+    }
+
+    /// The parts of `hitbox` that lie under something that blocks the mouse, such as an open menu
+    /// or a dialog. Only complete in the paint phase, when every hitbox of the frame exists.
+    pub fn blocking_bounds_over(&self, hitbox: &Hitbox) -> Vec<Bounds<Pixels>> {
+        self.invalidator.debug_assert_paint();
+        let area = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+        self.next_frame
+            .hitboxes
+            .iter()
+            .skip_while(|other| other.id != hitbox.id)
+            .skip(1)
+            .filter(|other| other.behavior != HitboxBehavior::Normal)
+            .map(|other| {
+                let visible = other.bounds.intersect(&other.content_mask.bounds);
+                visible.intersect(&area)
+            })
+            .filter(|part| part.size.width > px(0.) && part.size.height > px(0.))
+            .collect()
     }
 
     /// Set a hitbox which will act as a control area of the platform window.
@@ -6893,6 +6980,24 @@ impl Window {
         self.a11y.activate_for_test();
     }
 
+    /// Does what a screen reader's request does, on the only node whose label starts with `label`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn request_a11y_action_for_test(
+        &mut self,
+        label: &str,
+        action: accesskit::Action,
+        cx: &mut App,
+    ) {
+        let target_node = self.a11y.node_labelled(label).expect("one node");
+        let request = accesskit::ActionRequest {
+            action,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node,
+            data: None,
+        };
+        self.handle_a11y_action(request, cx);
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()
@@ -6914,6 +7019,38 @@ impl Window {
             .entry(node_id)
             .or_default()
             .push((action, Box::new(listener)));
+    }
+
+    /// Answers the requests to expand and to collapse this node with a click.
+    pub(crate) fn click_to_expand(&mut self, node_id: accesskit::NodeId) {
+        for action in [accesskit::Action::Expand, accesskit::Action::Collapse] {
+            self.on_a11y_action(node_id, action, move |_, window, cx| {
+                window.click_a11y_node(node_id, cx)
+            });
+        }
+    }
+
+    /// Clicks the middle of the node.
+    fn click_a11y_node(&mut self, node_id: accesskit::NodeId, cx: &mut App) {
+        let Some(bounds) = self.a11y.node_bounds.get(&node_id).copied() else {
+            return;
+        };
+        let center = bounds.center();
+        let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
+            button: MouseButton::Left,
+            position: center,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        let mouse_up = PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: center,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+        self.dispatch_event(mouse_down, cx);
+        self.dispatch_event(mouse_up, cx);
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -6939,26 +7076,7 @@ impl Window {
 
         // Fall back to built-in action handling.
         match request.action {
-            accesskit::Action::Click => {
-                if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
-                    let center = bounds.center();
-                    let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
-                        button: MouseButton::Left,
-                        position: center,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                        first_mouse: false,
-                    });
-                    let mouse_up = PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
-                        position: center,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                    });
-                    self.dispatch_event(mouse_down, cx);
-                    self.dispatch_event(mouse_up, cx);
-                }
-            }
+            accesskit::Action::Click => self.click_a11y_node(request.target_node, cx),
             accesskit::Action::Focus => {
                 if let Some(focus_id) = self.a11y.focus_ids.get(&request.target_node).copied()
                     && let Some(handle) = FocusHandle::for_id(focus_id, &cx.focus_handles)

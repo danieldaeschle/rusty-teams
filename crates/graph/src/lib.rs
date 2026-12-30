@@ -20,19 +20,24 @@ pub use client::{BATCH_SIZE, Graph, MESSAGE_PAGE_SIZE};
 pub use cloud_files::{CloudFile, QuickSite};
 pub use error::{Error, Result};
 pub use files::{
-    DOWNLOAD_CHUNK_BYTES, DriveFolder, Recipient, SharedFile, UPLOAD_CHUNK_BYTES,
-    UploadDestination, UploadedFile, chunk_range_at, chunk_ranges, download_ranges, etag_guid,
-    next_expected_start, percent_done, share_id,
+    DOWNLOAD_CHUNK_BYTES, DriveFolder, LinkAccess, Recipient, ShareRole, SharedFile,
+    UPLOAD_CHUNK_BYTES, UploadDestination, UploadedFile, chunk_range_at, chunk_ranges,
+    download_ranges, etag_guid, next_expected_start, percent_done, share_id, sharepoint_origin,
 };
-pub use library::DriveEntry;
+pub use library::{
+    DriveEntry, DriveItemVersion, FolderDownloadError, FolderDownloadOperation,
+    FolderPublicationGuard, LibraryFolderManifest, LibraryManifestError, LibraryManifestItem,
+    LibraryManifestKind, ShareLinkScope, ShareLinkType,
+};
 pub use mailbox::{
     AutomaticRepliesSetting, AutomaticRepliesStatus, ExternalAudience, MailboxDateTime,
     MailboxSettings, MailboxWorkingHours, OutlookCategory, automatic_replies_body,
     parse_automatic_replies, parse_master_categories, parse_working_hours, working_hours_body,
 };
 pub use models::{
-    Attachment, Body, Channel, Chat, ChatViewpoint, Identity, Member, Mention, Message,
-    OnlineMeetingInfo, Photo, Presence, Reaction, Sender, Tag, Team, UNKNOWN_USER_NAME, User,
+    Attachment, Body, Channel, Chat, ChatViewpoint, Identity, IncomingChannel, Member, Mention,
+    Message, OnlineMeetingInfo, Photo, Presence, Reaction, ReadBookmark, Sender, Tag, Team,
+    UNKNOWN_USER_NAME, User,
 };
 pub use outgoing::{
     FileReference, HostedImage, KeptAttachment, MentionTarget, MessageExtras, OutgoingMention,

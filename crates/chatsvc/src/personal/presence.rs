@@ -148,6 +148,15 @@ pub async fn presences(
     transport: &PersonalCookieTransport,
     user_ids: &[String],
 ) -> ChatResult<Vec<UserPresence>> {
+    let entries = accounts_of(transport, user_ids).await?;
+    Ok(parse_presences(&Value::Array(entries)))
+}
+
+/// The service's entry of every person, with their right mri.
+pub(super) async fn accounts_of(
+    transport: &PersonalCookieTransport,
+    user_ids: &[String],
+) -> ChatResult<Vec<Value>> {
     PersonalProtocol::new().ensure_researched(PersonalOperation::Presence)?;
     let mris: Vec<String> = user_ids.iter().flat_map(|id| possible_mris(id)).collect();
     let mut entries = Vec::new();
@@ -158,7 +167,7 @@ pub async fn presences(
     }
     let entries = existing_accounts(&mris, entries);
     remember_found(&entries);
-    Ok(parse_presences(&Value::Array(entries)))
+    Ok(entries)
 }
 
 /// Asks the host that answered last, then the others while the page gets no answer (status 0): a
@@ -194,21 +203,19 @@ pub fn parse_presences(body: &Value) -> Vec<UserPresence> {
         .filter_map(|entry| {
             let mri = entry.get("mri")?.as_str()?;
             let presence = entry.get("presence")?;
+            let activity = presence
+                .get("activity")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             Some(UserPresence {
                 user_id: bare_id(mri).to_owned(),
                 availability: presence.get("availability")?.as_str()?.to_owned(),
-                activity: if presence
+                out_of_office: presence
                     .pointer("/calendarData/isOutOfOffice")
                     .and_then(Value::as_bool)
                     .unwrap_or(false)
-                {
-                    Some(OUT_OF_OFFICE.to_owned())
-                } else {
-                    presence
-                        .get("activity")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                },
+                    || activity.as_deref() == Some(OUT_OF_OFFICE),
+                activity,
                 last_active_at: non_empty_str(presence, "lastActiveTime"),
                 device_type: non_empty_str(presence, "deviceType"),
             })
@@ -345,16 +352,17 @@ mod tests {
     }
 
     #[test]
-    fn out_of_office_calendar_data_wins_over_activity() {
+    fn out_of_office_calendar_data_is_kept_beside_the_activity() {
         let parsed = parse_presences(&json!([{
             "mri": "8:live:example",
             "presence": {
-                "availability": "Offline",
-                "activity": "OffWork",
+                "availability": "Busy",
+                "activity": "InACall",
                 "calendarData": {"isOutOfOffice": true}
             }
         }]));
-        assert_eq!(parsed[0].activity.as_deref(), Some("OutOfOffice"));
+        assert!(parsed[0].out_of_office);
+        assert_eq!(parsed[0].activity.as_deref(), Some("InACall"));
     }
 
     #[test]

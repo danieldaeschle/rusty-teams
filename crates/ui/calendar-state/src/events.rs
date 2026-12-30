@@ -1,7 +1,7 @@
 //! Changes to single events: reply, delete, details and the card.
 
 use chatsvc::{CalendarEvent, Reply, ResponseType};
-use gpui_kit::Context;
+use gpui_kit::{Context, Task};
 
 use crate::call::calendar::same_source_event;
 use crate::call::schedule::response_for;
@@ -224,7 +224,15 @@ impl CalendarState {
         cx.notify();
     }
 
-    pub fn delete_calendar_event(&mut self, event_key: &str, cx: &mut Context<Self>) {
+    /// Deletes the event, or calls the meeting off with a note to everybody invited. `series` ends
+    /// every occurrence of it.
+    pub fn delete_calendar_event(
+        &mut self,
+        event_key: &str,
+        series: bool,
+        cancel_note: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.mode.read_only {
             self.raise_notice(app_base::ui_locale::tr("calls.notice.read_only"), cx);
             return;
@@ -233,11 +241,17 @@ impl CalendarState {
             return;
         };
         let snapshot = event.clone();
-        let (event_id, ical_uid) = (event.object_id.clone(), event.ical_uid.clone());
+        let (event_id, ical_uid) = match event.series_master_id.clone().filter(|_| series) {
+            Some(master) => (master, None),
+            None => (
+                event.object_id.clone(),
+                crate::event_change::lookup_uid(&event),
+            ),
+        };
         let source = event.source;
         let account_id = event.account_id.clone();
         let calendar_id = event.calendar_id.clone();
-        let series = event.series;
+        let is_series = event.series;
         let occurrence_start = event.start;
         let launcher = self.launcher(cx);
         let Some(launcher) = launcher else {
@@ -252,6 +266,7 @@ impl CalendarState {
         let number = self.delete_started(snapshot, cx);
         let send_updates = self.rsvp_send_response;
         let store = self.store.clone();
+        let log = self.diagnostics.clone();
         let teams_account = self.account.clone();
         let deleted = runtime::spawn({
             let event_id = event_id.clone();
@@ -259,7 +274,11 @@ impl CalendarState {
                 match source {
                     chatsvc::CalendarSource::Outlook => {
                         launcher
-                            .delete_calendar_event(&event_id, ical_uid.as_deref())
+                            .delete_calendar_event(
+                                &event_id,
+                                ical_uid.as_deref(),
+                                cancel_note.as_deref(),
+                            )
                             .await
                     }
                     chatsvc::CalendarSource::Google => {
@@ -269,6 +288,7 @@ impl CalendarState {
                             account_id.ok_or_else(|| "Google account missing".to_owned())?;
                         let calendar = calendar_id.unwrap_or_else(|| "primary".to_owned());
                         let result = crate::google_calendar_sync::delete_google_event(
+                            &log,
                             &teams_account,
                             &store,
                             &mut accounts,
@@ -290,7 +310,7 @@ impl CalendarState {
                             &mut accounts,
                             &account,
                             &event_id,
-                            series,
+                            is_series,
                             occurrence_start,
                         )
                         .await;
@@ -334,16 +354,16 @@ impl CalendarState {
         self.calendar_event_peek_request.take()
     }
 
-    pub fn enrich_calendar_event(&mut self, event_key: &str, cx: &mut Context<Self>) {
+    pub fn enrich_calendar_event(&mut self, event_key: &str, cx: &mut Context<Self>) -> Task<()> {
         let Some(event) = self.event(event_key, cx) else {
-            return;
+            return Task::ready(());
         };
         if event.source != chatsvc::CalendarSource::Outlook {
-            return;
+            return Task::ready(());
         }
         let launcher = self.launcher(cx);
         let Some(launcher) = launcher else {
-            return;
+            return Task::ready(());
         };
         let (event_id, ical_uid) = (event.object_id.clone(), event.ical_uid.clone());
         let asked_after = self.calendar_changes_ended(&event_id);
@@ -355,17 +375,18 @@ impl CalendarState {
                     .await
             }
         });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let details = match fetched.await {
                 Ok(Ok(details)) => details,
                 Ok(Err(error)) => {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "calendar peek: details failed for {event_id}: {error}"
                     ));
                     return;
                 }
                 Err(_) => {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "calendar peek: details task join failed for {event_id}"
                     ));
                     return;
@@ -388,7 +409,7 @@ impl CalendarState {
                         .map(str::len)
                 })
                 .unwrap_or(0);
-            crate::diagnostics::record(format!(
+            log.record(format!(
                 "calendar peek: details ok for {event_id}, preview_chars={preview_chars}"
             ));
             this.update(cx, |state, cx| {
@@ -439,7 +460,6 @@ impl CalendarState {
             })
             .ok();
         })
-        .detach();
     }
 
     pub fn respond_to_event(
@@ -797,6 +817,7 @@ impl CalendarState {
         let send_response = self.rsvp_send_response;
         let comment = comment.to_owned();
         let store = self.store.clone();
+        let log = self.diagnostics.clone();
         let teams_account = self.account.clone();
         let answered = runtime::spawn({
             let event_id = event_id.clone();
@@ -820,6 +841,7 @@ impl CalendarState {
                             account_id.ok_or_else(|| "Google account missing".to_owned())?;
                         let calendar = calendar_id.unwrap_or_else(|| "primary".to_owned());
                         let result = crate::google_calendar_sync::respond_google_event(
+                            &log,
                             &teams_account,
                             &store,
                             &mut accounts,
@@ -1518,7 +1540,7 @@ mod tests {
             calendar.update(cx, |state, cx| {
                 // Without a launcher: the demo, or signed in before the session is ready.
                 state.mode.demo = demo;
-                state.delete_calendar_event("tuesday", cx)
+                state.delete_calendar_event("tuesday", false, None, cx)
             });
             let notice = app.read_with(cx, |state, _| state.notice.is_some());
             let [_, grid, _] = shown_answers(&app, &calendar, cx);
@@ -2085,7 +2107,118 @@ mod tests {
             state.respond_to_event("grid", Reply::Accept, "", cx)
         });
         assert_eq!(grid(cx)[0].response, ResponseType::Accepted);
-        calendar.update(cx, |state, cx| state.delete_calendar_event("grid", cx));
+        calendar.update(cx, |state, cx| {
+            state.delete_calendar_event("grid", false, None, cx)
+        });
         assert!(grid(cx).is_empty());
+    }
+
+    fn poll(
+        app: &Entity<AppState>,
+        events: Vec<CalendarEvent>,
+        failed_sources: Vec<CalendarSource>,
+        cx: &mut TestAppContext,
+    ) {
+        let start = event("", "").start;
+        let load = crate::call::calendar::AgendaLoad {
+            events,
+            window: start - chrono::Duration::hours(1)..start + chrono::Duration::hours(1),
+            failed_sources,
+        };
+        app.update(cx, |state, cx| {
+            state.apply(crate::backend::BackendEvent::Calendar(load), cx)
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn an_event_that_a_poll_found_deleted_does_not_come_back_with_the_closed_calendar(
+        cx: &mut TestAppContext,
+    ) {
+        let deleted = event("deleted", "account-a");
+        let (app, calendar) = in_agenda_and_grid(&[], std::slice::from_ref(&deleted), cx);
+        let range = (
+            deleted.start - chrono::Duration::days(1),
+            deleted.start + chrono::Duration::days(1),
+        );
+        let saved = |cx: &mut TestAppContext| {
+            calendar.update(cx, |state, _| {
+                state.cache_writer.write_next(&state.store);
+                crate::week::cached_events(&state.store, range.0, range.1)
+            })
+        };
+        calendar.update(cx, |state, _| {
+            state.mode.demo = false;
+            state.calendar_week.range = Some(range);
+            state.save_calendar_cache();
+        });
+        assert_eq!(saved(cx), [deleted]);
+        poll(&app, Vec::new(), Vec::new(), cx);
+        assert_eq!(saved(cx), []);
+        calendar.update(cx, |state, cx| state.report_grid(cx));
+        assert!(app.read_with(cx, |state, _| state.grid_events.events.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn the_copies_of_a_deleted_meeting_go_unless_listed_or_not_read(cx: &mut TestAppContext) {
+        let copy = |source: CalendarSource| CalendarEvent {
+            source,
+            ical_uid: Some("standup".into()),
+            ..event(source.label(), "account-a")
+        };
+        let [outlook, google, shared] = [
+            CalendarSource::Outlook,
+            CalendarSource::Google,
+            CalendarSource::OutlookOther,
+        ]
+        .map(copy);
+        let other = event("other", "account-a");
+        let copies = [
+            outlook.clone(),
+            google.clone(),
+            shared.clone(),
+            other.clone(),
+        ];
+        let merged = CalendarEvent {
+            sources: copies[..3].iter().map(|copy| copy.source).collect(),
+            ..outlook
+        };
+        let outlook_only = CalendarEvent {
+            sources: vec![CalendarSource::Outlook],
+            ..merged.clone()
+        };
+        let without_google = vec![shared.clone(), other.clone()];
+        let with_google = vec![google.clone(), shared, other.clone()];
+        let google_failed = vec![CalendarSource::Google];
+        // What the grid shows, what the poll lists, what it could not read, what stays.
+        for (shown, listed, failed, kept) in [
+            (&merged, vec![other.clone()], vec![], without_google),
+            (
+                &merged,
+                vec![google, other.clone()],
+                vec![],
+                with_google.clone(),
+            ),
+            (
+                &outlook_only,
+                vec![other.clone()],
+                google_failed,
+                with_google,
+            ),
+        ] {
+            let (app, calendar) = in_agenda_and_grid(&[], std::slice::from_ref(shown), cx);
+            calendar.update(cx, |state, _| {
+                state.calendar_week.source_events = copies.to_vec()
+            });
+            poll(&app, listed, failed, cx);
+            let left = calendar.read_with(cx, |state, _| state.calendar_week.source_events.clone());
+            assert_eq!(left, kept);
+            // The reminders read the grid, where the first copy left now stands for the meeting.
+            let in_grid = app.read_with(cx, |state, _| state.grid_events.events.clone());
+            let ids = |events: &[CalendarEvent]| -> Vec<String> {
+                events.iter().map(|event| event.object_id.clone()).collect()
+            };
+            assert_eq!(ids(&in_grid), ids(&[kept[0].clone(), other.clone()]));
+        }
     }
 }

@@ -22,10 +22,10 @@ fn element_id(prefix: &str, key: &str) -> ElementId {
 }
 
 fn text_button(id: ElementId, label: String) -> Stateful<Div> {
-    bar_button(id)
+    bar_button(id, label.clone())
         .w_auto()
         .px(px(8.))
-        .text_size(px(12.5))
+        .text_size(theme::text_small())
         .text_color(theme::text_soft())
         .child(label)
 }
@@ -69,7 +69,7 @@ pub fn scheduled_toolbar(menu: ScheduledMenu) -> AnyElement {
             }),
         )
         .child(
-            bar_button(element_id("scheduled-delete", &key))
+            bar_button(element_id("scheduled-delete", &key), tr("common.delete"))
                 .child(icon(IconName::Trash, 16., theme::red_soft()))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();

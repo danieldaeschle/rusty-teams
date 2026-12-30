@@ -13,6 +13,7 @@ pub fn behaviour_cards() -> Vec<Value> {
         select_action_card(),
         media_and_icon_card(),
         text_layout_card(),
+        people_card(),
         text_runs_card(),
         layout_card(),
         fallback_card(),
@@ -122,6 +123,44 @@ fn media_and_icon_card() -> Value {
         "actions": [
             {"type": "Action.OpenUrl", "title": "Send", "url": "https://example.com/send", "iconUrl": "icon:Send"},
             {"type": "Action.OpenUrl", "title": "Logo", "url": "https://example.com/logo", "iconUrl": CARD_ICON_URL}
+        ]
+    })
+}
+
+fn people_card() -> Value {
+    let person = |id: &str, name: &str| json!({"id": id, "displayName": name});
+    json!({
+        "type": "AdaptiveCard",
+        "body": [
+            {"type": "TextBlock", "weight": "bolder", "text": "Budget request"},
+            {"type": "Container", "showBorder": true, "roundedCorners": true, "items": [
+                {"type": "TextBlock", "isSubtle": true, "text": "Approver"},
+                {"type": "Component", "name": "graph.microsoft.com/user", "properties": person("8:orgid:mara", "Mara Lindqvist")},
+                {"type": "TextBlock", "isSubtle": true, "text": "Informed"},
+                {"type": "Component", "name": "graph.microsoft.com/users", "properties": {"users": [
+                    person("8:orgid:dana", "Dana Demo"), person("8:orgid:priya", "Priya Nair")
+                ]}}
+            ]},
+            {"type": "Container", "style": "accent", "showBorder": true,
+             "layouts": [{"type": "Layout.AreaGrid", "columns": [30], "areas": [
+                {"name": "label"}, {"name": "amount", "column": 2}, {"name": "note", "row": 2, "columnSpan": 2}
+             ]}],
+             "items": [
+                {"type": "TextBlock", "grid.area": "label", "text": "Amount"},
+                {"type": "TextBlock", "grid.area": "amount", "weight": "bolder", "text": "4,200 EUR"},
+                {"type": "TextBlock", "grid.area": "note", "wrap": true, "text": "For the new test devices of the team."}
+             ]},
+            {"type": "Container", "layouts": [{"type": "Layout.Flow"}], "items": [
+                {"type": "Badge", "text": "Hardware"}, {"type": "Badge", "text": "Q1"}, {"type": "Badge", "text": "Platform team"}
+            ]},
+            {"type": "Input.Text", "id": "budget-reason", "label": "Reason", "value": "Old devices fail"}
+        ],
+        "actions": [
+            {"type": "Action.Submit", "title": "Approve", "data": {"action": "approve"}},
+            {"type": "Action.ResetInputs", "title": "Reset", "targetInputIds": ["budget-reason"]},
+            {"type": "Action.Popover", "title": "Details", "popoverTitle": "Cost center", "content": {
+                "type": "TextBlock", "wrap": true, "text": "4711, 12,300 EUR left this year"
+            }}
         ]
     })
 }
@@ -266,7 +305,8 @@ fn code_block_card() -> Value {
         "body": [
             {"type": "TextBlock", "weight": "bolder", "text": "Code blocks"},
             {"type": "CodeBlock", "language": "Rust", "startLineNumber": 8, "codeSnippet": format!("fn main() {{\n{snippet}}}")},
-            {"type": "CodeBlock", "language": "Json", "codeSnippet": "{\"short\": true}"}
+            {"type": "CodeBlock", "language": "Json", "codeSnippet": "{\"short\": true}"},
+            {"type": "TextBlock", "text": "```\nserver: Traceback (most recent call last):\nserver:   File \"/srv/router.py\", line 30, in load_fail_counts, called from the scheduler of the night run\nserver:     with open(path) as file:\nserver:          ~~~~^^^^^^\nserver: FileNotFoundError: [Errno 2] No such file"}
         ]
     })
 }

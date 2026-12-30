@@ -3,11 +3,11 @@ use std::ops::Range;
 
 use app_base::format::Zone;
 use chatsvc::substrate_search::{MessageFilter, SearchMessage};
-use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, SearchHit};
 use teams_core::search_message_preview;
 
-pub use app_widgets::search_filters::{DateRange, Sender, same_user, user_mri};
+pub use app_ui_kit::search_filters::{DateRange, Sender, same_user, user_mri};
 
 use crate::app_state::Selection;
 
@@ -96,7 +96,7 @@ impl FindFilters {
             && (!self.mentions_me || hit.mentions_me)
     }
 
-    pub fn server_filters(&self, selection: &Selection) -> Vec<MessageFilter> {
+    pub fn server_filters(&self, selection: &Selection, today: NaiveDate) -> Vec<MessageFilter> {
         let mut filters = vec![match selection {
             Selection::Chat(thread_id) => MessageFilter::InChat {
                 thread_id: thread_id.clone(),
@@ -109,6 +109,9 @@ impl FindFilters {
             filters.push(MessageFilter::FromSender {
                 mri: user_mri(&sender.user_id),
             });
+        }
+        if let Some(range) = self.date {
+            filters.push(range.server_filter(today));
         }
         if self.has_attachment {
             filters.push(MessageFilter::HasAttachment);
@@ -138,6 +141,19 @@ fn parse_local_snippet(snippet: &str) -> (String, Vec<Range<usize>>) {
     (text, highlights)
 }
 
+/// Who wrote it: a person, else an agent, named as the search of Teams names it (`28:...`).
+pub fn sender_of(record: &MessageRecord) -> Option<String> {
+    let agent = || {
+        let id = record.sender_application_id.as_deref()?;
+        Some(if id.contains(':') {
+            id.to_owned()
+        } else {
+            format!("28:{id}")
+        })
+    };
+    record.sender_id.clone().or_else(agent)
+}
+
 pub fn from_local(hit: &SearchHit, record: Option<&MessageRecord>, my_id: Option<&str>) -> FindHit {
     let (text, highlights) = parse_local_snippet(&hit.snippet);
     FindHit {
@@ -145,7 +161,7 @@ pub fn from_local(hit: &SearchHit, record: Option<&MessageRecord>, my_id: Option
         root_message_id: record.and_then(|record| record.reply_to_id.clone()),
         sent_at: hit.created_at,
         sender_name: hit.sender_name.clone().unwrap_or_default(),
-        sender_id: record.and_then(|record| record.sender_id.clone()),
+        sender_id: record.and_then(sender_of),
         text,
         highlights,
         mentions_me: record.is_some_and(|record| mentions_user(record, my_id)),
@@ -159,7 +175,7 @@ pub fn from_record(record: &MessageRecord, my_id: Option<&str>) -> FindHit {
         root_message_id: record.reply_to_id.clone(),
         sent_at: record.created_at,
         sender_name: record.sender_name.clone().unwrap_or_default(),
-        sender_id: record.sender_id.clone(),
+        sender_id: sender_of(record),
         text: teams_core::preview_text(&record.body_html).unwrap_or_default(),
         highlights: Vec::new(),
         mentions_me: mentions_user(record, my_id),
@@ -189,8 +205,7 @@ fn mentions_user(record: &MessageRecord, my_id: Option<&str>) -> bool {
     };
     teams_core::mentions(record).iter().any(|mention| {
         mention
-            .user_id
-            .as_deref()
+            .mentioned_user()
             .is_some_and(|user_id| same_user(user_id, my_id))
     })
 }
@@ -292,6 +307,30 @@ mod tests {
     }
 
     #[test]
+    fn the_from_filter_finds_the_cached_messages_of_an_agent() {
+        let agent = MessageRecord {
+            message_id: "m1".into(),
+            sender_name: Some("Helper".into()),
+            sender_application_id: Some("helper".into()),
+            ..Default::default()
+        };
+        let person = MessageRecord {
+            sender_id: Some("abc".into()),
+            ..agent.clone()
+        };
+        let filters = FindFilters {
+            from: Some(Sender {
+                user_id: "28:helper".into(),
+                name: "Helper".into(),
+            }),
+            ..Default::default()
+        };
+        let found = |record| filters.admits(&from_record(record, None), today(), utc());
+        assert!(found(&agent));
+        assert!(!found(&person));
+    }
+
+    #[test]
     fn merge_dedupes_by_message_id_and_sorts_newest_first() {
         let local = vec![hit("a", 1, 10), hit("b", 5, 10)];
         let mut server_copy = hit("a", 1, 10);
@@ -385,7 +424,7 @@ mod tests {
             mentions_me: true,
         };
         assert_eq!(
-            filters.server_filters(&Selection::Chat("19:chat@thread.v2".into())),
+            filters.server_filters(&Selection::Chat("19:chat@thread.v2".into()), today()),
             [
                 MessageFilter::InChat {
                     thread_id: "19:chat@thread.v2".into()
@@ -393,6 +432,7 @@ mod tests {
                 MessageFilter::FromSender {
                     mri: "8:orgid:abc".into()
                 },
+                DateRange::Today.server_filter(today()),
                 MessageFilter::HasAttachment,
                 MessageFilter::MentionsMe,
             ]
@@ -407,7 +447,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            filters.server_filters(&selection),
+            filters.server_filters(&selection, today()),
             [
                 MessageFilter::InChannel {
                     thread_id: "19:reviews@thread.tacv2".into()

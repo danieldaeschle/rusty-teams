@@ -4,6 +4,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
+use super::call_breakout::toggle_breakout_panel;
 use super::call_toolbar::{
     GROUP_DIVIDER_WIDTH, GROUP_GAP, SPLIT_CHEVRON_WIDTH, TOOL_GAP, TOOL_WIDTH, tool_width,
 };
@@ -18,6 +19,7 @@ const LEAVE_WIDTH: f32 = 96.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Foldable {
+    Rooms,
     View,
     Reactions,
     RaiseHand,
@@ -33,6 +35,7 @@ pub struct FoldedControls {
     pub items: Vec<Foldable>,
     pub fullscreen: bool,
     pub people_open: bool,
+    pub rooms_open: bool,
     pub chat_open: bool,
     pub chat_unread: u32,
 }
@@ -82,7 +85,7 @@ pub fn fixed_controls_width(
 pub fn leave_width(has_leave_menu: bool) -> f32 {
     LEAVE_WIDTH
         + if has_leave_menu {
-            SPLIT_CHEVRON_WIDTH + 4. + 1.
+            SPLIT_CHEVRON_WIDTH + 1.
         } else {
             0.
         }
@@ -101,6 +104,7 @@ pub fn in_more_menu(folded: Vec<Foldable>) -> Vec<Foldable> {
 
 fn foldable_width(control: Foldable) -> f32 {
     match control {
+        Foldable::Rooms => tool_width(&tr("calls.breakout.tool")),
         Foldable::Reactions => tool_width(&tr("calls.chrome.reactions")),
         Foldable::People => tool_width(&tr("calls.people.title")),
         Foldable::Chat => tool_width(&tr("common.chat")),
@@ -138,6 +142,7 @@ pub fn folded_items(
             Foldable::View => view_submenu(popup, window, cx, app, folded.fullscreen),
             Foldable::Reactions => reactions_submenu(popup, window, cx, app, model),
             Foldable::RaiseHand => hand_item(popup, app, model),
+            Foldable::Rooms => rooms_item(popup, app, folded.rooms_open),
             Foldable::People => people_item(popup, app, folded.people_open),
             Foldable::Chat => chat_item(popup, app, folded),
             Foldable::ReturnMain => return_main_item(popup, app),
@@ -227,6 +232,16 @@ fn hand_item(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> Pop
         .icon(IconName::Hand)
         .disabled(!model.can_react())
         .on_click(move |_, _, cx| app.update(cx, |state, cx| state.toggle_call_hand(cx))),
+    )
+}
+
+fn rooms_item(popup: PopupMenu, app: &Entity<AppState>, open: bool) -> PopupMenu {
+    let app = app.clone();
+    popup.item(
+        PopupMenuItem::new(tr("calls.breakout.title"))
+            .icon(IconName::DoorOpen)
+            .checked(open)
+            .on_click(move |_, window, cx| toggle_breakout_panel(&app, window, cx)),
     )
 }
 
@@ -334,7 +349,7 @@ mod tests {
     #[test]
     fn fixed_width_counts_optional_controls() {
         let base = fixed_controls_width(false, false, false, false);
-        assert_eq!(fixed_controls_width(true, false, false, false), base + 20.);
+        assert_eq!(fixed_controls_width(true, false, false, false), base + 24.);
         assert_eq!(fixed_controls_width(false, true, false, false), base + 56.);
         assert_eq!(fixed_controls_width(false, false, true, false), base + 25.);
         assert_eq!(fixed_controls_width(false, false, false, true), base + 58.);

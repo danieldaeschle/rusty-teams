@@ -536,6 +536,7 @@ pub struct TimeField {
     disabled: bool,
     style: StyleRefinement,
     segment: SegmentRenderer,
+    accessibility_label: Option<SharedString>,
 }
 
 impl TimeField {
@@ -546,11 +547,18 @@ impl TimeField {
             disabled: false,
             style: StyleRefinement::default(),
             segment: Rc::new(|segment, _, _, _| segment.into_any_element()),
+            accessibility_label: None,
         }
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Set the name that assistive technology announces, beside the time.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -585,6 +593,10 @@ impl RenderOnce for TimeField {
             .id(self.id.clone())
             .test_support()
             .role(Role::TimeInput)
+            .when_some(self.accessibility_label, |this, label| {
+                this.aria_label(label)
+            })
+            .aria_disabled(disabled)
             .aria_value(SharedString::from(editor.time.format(format).to_string()))
             .track_focus(&focus_handle.clone().tab_stop(!disabled))
             .when(!disabled, |this| {

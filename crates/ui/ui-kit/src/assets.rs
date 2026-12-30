@@ -8,12 +8,14 @@ macro_rules! symbols {
     };
 }
 
-const SYMBOLS: [(&str, &[u8]); 211] = symbols![
+const SYMBOLS: [(&str, &[u8]); 221] = symbols![
     "account_circle",
     "add",
     "alarm",
     "alternate_email",
     "apartment",
+    "external_channel",
+    "shared_channel",
     "arrow_back",
     "arrow_downward",
     "arrow_forward",
@@ -86,6 +88,7 @@ const SYMBOLS: [(&str, &[u8]); 211] = symbols![
     "folder",
     "folder_delete",
     "folder_open",
+    "follow_thread",
     "format_clear",
     "format_color_text",
     "format_h1",
@@ -155,11 +158,13 @@ const SYMBOLS: [(&str, &[u8]); 211] = symbols![
     "play_arrow",
     "power",
     "present_to_all",
+    "print",
     "priority_high",
     "progress_activity",
     "radio_button_checked",
     "recap",
     "redeem",
+    "redo",
     "refresh",
     "remove",
     "reply",
@@ -184,8 +189,10 @@ const SYMBOLS: [(&str, &[u8]); 211] = symbols![
     "star",
     "star_fill",
     "status_available",
+    "status_available_oof",
     "status_away",
     "status_dnd",
+    "status_dnd_oof",
     "status_dot",
     "status_offline",
     "status_ring",
@@ -205,6 +212,7 @@ const SYMBOLS: [(&str, &[u8]); 211] = symbols![
     "undo",
     "unfold_less",
     "unfold_more",
+    "unfollow_thread",
     "upload",
     "verified_user",
     "videocam",
@@ -212,6 +220,8 @@ const SYMBOLS: [(&str, &[u8]); 211] = symbols![
     "view_list",
     "visibility",
     "visibility_off",
+    "volume_down",
+    "volume_mute",
     "volume_off",
     "volume_up",
     "warning",
@@ -222,7 +232,7 @@ const SYMBOLS: [(&str, &[u8]); 211] = symbols![
     "zoom_out",
 ];
 
-const LUCIDE_AS_MATERIAL: [(&str, &str); 160] = [
+const LUCIDE_AS_MATERIAL: [(&str, &str); 163] = [
     ("icons/alarm-clock.svg", "symbols/alarm.svg"),
     ("icons/app-window.svg", "symbols/web_asset.svg"),
     ("icons/arrow-down.svg", "symbols/arrow_downward.svg"),
@@ -353,6 +363,7 @@ const LUCIDE_AS_MATERIAL: [(&str, &str); 160] = [
     ("icons/play.svg", "symbols/play_arrow.svg"),
     ("icons/plug.svg", "symbols/power.svg"),
     ("icons/plus.svg", "symbols/add.svg"),
+    ("icons/printer.svg", "symbols/print.svg"),
     ("icons/refresh-cw.svg", "symbols/refresh.svg"),
     ("icons/replace.svg", "symbols/find_replace.svg"),
     ("icons/reply.svg", "symbols/reply.svg"),
@@ -399,6 +410,8 @@ const LUCIDE_AS_MATERIAL: [(&str, &str); 160] = [
     ("icons/users.svg", "symbols/group.svg"),
     ("icons/video.svg", "symbols/videocam.svg"),
     ("icons/video-off.svg", "symbols/videocam_off.svg"),
+    ("icons/volume.svg", "symbols/volume_mute.svg"),
+    ("icons/volume-1.svg", "symbols/volume_down.svg"),
     ("icons/volume-2.svg", "symbols/volume_up.svg"),
     ("icons/volume-off.svg", "symbols/volume_off.svg"),
     ("icons/wrench.svg", "symbols/build.svg"),

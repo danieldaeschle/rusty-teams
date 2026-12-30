@@ -6,7 +6,10 @@ use crate::app_state::AppState;
 
 fn is_placeholder(name: &str) -> bool {
     let trimmed = name.trim();
-    trimmed.is_empty() || trimmed == "?" || trimmed == store::UNKNOWN_USER_NAME
+    trimmed.is_empty()
+        || trimmed == "?"
+        || trimmed == store::UNKNOWN_USER_NAME
+        || trimmed.starts_with(store::UNRESOLVED_NAME_PREFIX)
 }
 
 pub fn local_names(state: &AppState) -> HashMap<String, String> {
@@ -48,6 +51,7 @@ pub fn resolve_names(state: &AppState, user_ids: &[String]) -> HashMap<String, S
             for member in &chat.members {
                 if let Some(user_id) = member.user_id.as_deref()
                     && wanted.contains(user_id)
+                    && !is_placeholder(&member.display_name)
                 {
                     names
                         .entry(user_id.to_owned())
@@ -88,6 +92,7 @@ mod tests {
         assert!(is_placeholder("   "));
         assert!(is_placeholder("?"));
         assert!(is_placeholder(store::UNKNOWN_USER_NAME));
+        assert!(is_placeholder("orgid:ada"));
         assert!(!is_placeholder("Ada Example"));
     }
 }

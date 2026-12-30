@@ -22,6 +22,7 @@ fn event(phase: CallPhase, call_id: &str, initiator: &str, seconds: Option<u64>)
         participant_ids: Vec::new(),
         participant_names: Vec::new(),
         recording: None,
+        huddle: false,
     }
 }
 
@@ -177,7 +178,7 @@ fn recorded_standup() -> Vec<MessageRecord> {
             event(phase, STANDUP_CALL, DEMO_USER_ID, seconds),
             name,
             url,
-            MARA_ID,
+            DEMO_USER_ID,
         )
     };
     vec![

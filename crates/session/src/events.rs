@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -11,8 +13,15 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::error::{Error, Result};
+use crate::transport::PageLease;
 
 const EVALUATE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The time limit of a request in `personal_cookie_fetch.js` that names none. One that does ends
+/// before its caller here does.
+const PAGE_REQUEST_LIMIT: Duration = Duration::from_secs(180);
+/// On top of its request limit a script can renew its sign-in token twice, 20 seconds each. The
+/// usual sum stays below the four minutes before a sign-in ends, when the page has to change.
+const PAGE_ANSWER_MARGIN: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabEvent {
@@ -31,10 +40,21 @@ impl TabEvent {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CallReason {
+    #[default]
+    Normal,
+    /// Native HTTP path asking the browser solely for an access token.
+    BackgroundTokenLookup,
+}
+
 pub struct TabCommand {
     pub method: String,
     pub params: Value,
+    pub reason: CallReason,
     dispatch: Option<oneshot::Sender<()>>,
+    /// Set once a write went out.
+    written: Arc<AtomicBool>,
     reply: oneshot::Sender<Result<Value>>,
 }
 
@@ -42,9 +62,12 @@ impl TabCommand {
     /// Call immediately before sending. Skip a write if its caller already timed out.
     #[must_use]
     pub fn begin_dispatch(&mut self) -> bool {
-        self.dispatch
-            .take()
-            .is_none_or(|started| started.send(()).is_ok())
+        let Some(started) = self.dispatch.take() else {
+            return true;
+        };
+        let goes_out = started.send(()).is_ok();
+        self.written.store(goes_out, Ordering::SeqCst);
+        goes_out
     }
 
     pub fn respond(self, outcome: Result<Value>) {
@@ -105,20 +128,24 @@ impl Stream for TabEvents {
 
 impl TabControl {
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
-        Self::answer(self.enqueue(method, params, None)?).await
+        Self::answer(self.enqueue(method, params, CallReason::Normal, None, Arc::default())?).await
     }
 
     fn enqueue(
         &self,
         method: &str,
         params: Value,
+        reason: CallReason,
         dispatch: Option<oneshot::Sender<()>>,
+        written: Arc<AtomicBool>,
     ) -> Result<oneshot::Receiver<Result<Value>>> {
         let (reply, answer) = oneshot::channel();
         let command = TabCommand {
             method: method.to_owned(),
             params,
+            reason,
             dispatch,
+            written,
             reply,
         };
         self.commands
@@ -150,7 +177,8 @@ impl TabControl {
     }
 
     pub async fn evaluate_within(&self, expression: &str, timeout: Duration) -> Result<Value> {
-        self.evaluate_request(expression, timeout, false).await
+        self.evaluate_request(expression, timeout, false, None)
+            .await
     }
 
     pub(crate) async fn evaluate_request(
@@ -158,15 +186,39 @@ impl TabControl {
         expression: &str,
         timeout: Duration,
         has_write: bool,
+        lease: Option<PageLease>,
+    ) -> Result<Value> {
+        let reason = CallReason::Normal;
+        self.evaluate_request_with_reason(expression, timeout, has_write, lease, reason)
+            .await
+    }
+
+    pub(crate) async fn evaluate_request_with_reason(
+        &self,
+        expression: &str,
+        timeout: Duration,
+        has_write: bool,
+        lease: Option<PageLease>,
+        reason: CallReason,
     ) -> Result<Value> {
         let params = json!({"expression": expression, "awaitPromise": true, "returnByValue": true});
         let (dispatch, started) = has_write.then(oneshot::channel).unzip();
-        let answer = self.enqueue("Runtime.evaluate", params, dispatch)?;
+        let written = Arc::<AtomicBool>::default();
+        let mut answer = self.enqueue(
+            "Runtime.evaluate",
+            params,
+            reason,
+            dispatch,
+            written.clone(),
+        )?;
+        if let Some(lease) = lease {
+            answer = self.hold_until_settled(answer, lease, written, has_write, timeout);
+        }
         Self::evaluation_result(answer, timeout)
             .await
             .map_err(|error| {
                 // A loading document can refuse storage before the script body runs. That is
-                // not an ambiguous write: the wrappers retry this denial once.
+                // not an ambiguous write: the session runs it again once the tab has loaded.
                 if error.is_loading_document_denial() {
                     return error;
                 }
@@ -180,6 +232,46 @@ impl TabControl {
                     error
                 }
             })
+    }
+
+    /// A script that only reads can be cut once its caller timed out or went away. One that writes
+    /// goes on in the page, so its lease ends with the script's answer. The page script limits its
+    /// own requests, so it answers in time; one that never does must not keep the page from its
+    /// next sign-in for ever. The clone keeps the connection open for that answer. When the
+    /// connection is lost all the same, a write that went out can go on unseen, so the lease stays
+    /// for as long as its requests can run.
+    fn hold_until_settled(
+        &self,
+        answer: oneshot::Receiver<Result<Value>>,
+        lease: PageLease,
+        written: Arc<AtomicBool>,
+        has_write: bool,
+        timeout: Duration,
+    ) -> oneshot::Receiver<Result<Value>> {
+        let (mut forward, forwarded) = oneshot::channel();
+        let connection = self.clone();
+        tokio::spawn(async move {
+            let limit = timeout.max(PAGE_REQUEST_LIMIT);
+            let settled = tokio::select! {
+                settled = tokio::time::timeout(limit + PAGE_ANSWER_MARGIN, answer) => settled,
+                () = forward.closed(), if !has_write => return,
+            };
+            drop(connection);
+            let Ok(outcome) = settled else {
+                log::warn!("a page script never answered, its page is free again");
+                return;
+            };
+            let lost = !matches!(outcome, Ok(Ok(_)));
+            match outcome {
+                Ok(outcome) => drop(forward.send(outcome)),
+                Err(_) => drop(forward),
+            }
+            if lost && written.load(Ordering::SeqCst) {
+                tokio::time::sleep(limit).await;
+            }
+            drop(lease);
+        });
+        forwarded
     }
 
     async fn evaluation_result(
@@ -350,7 +442,7 @@ async fn pump<S>(
     }
 }
 
-fn answer_of(frame: &Value) -> Result<Value> {
+pub(crate) fn answer_of(frame: &Value) -> Result<Value> {
     if let Some(failure) = frame.get("error") {
         let reason = failure
             .get("message")
@@ -370,10 +462,10 @@ mod tests {
         let mut tab = TabChannel::new(false);
         let first = tab
             .control
-            .evaluate_request("hold()", EVALUATE_TIMEOUT, true);
+            .evaluate_request("hold()", EVALUATE_TIMEOUT, true, None);
         let second = tab
             .control
-            .evaluate_request("resume()", EVALUATE_TIMEOUT, true);
+            .evaluate_request("resume()", EVALUATE_TIMEOUT, true, None);
         let close = async move {
             let mut command = tab.commands.recv().await.unwrap();
             assert!(command.begin_dispatch());
@@ -391,10 +483,70 @@ mod tests {
         let mut tab = TabChannel::new(false);
         let outcome = tab
             .control
-            .evaluate_request("resume()", EVALUATE_TIMEOUT, true)
+            .evaluate_request("resume()", EVALUATE_TIMEOUT, true, None)
             .await;
         assert!(matches!(outcome, Err(Error::Cdp(_))));
         assert!(!tab.commands.recv().await.unwrap().begin_dispatch());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dispatched_write_keeps_its_page_until_it_settles() {
+        let page = std::sync::Arc::new(tokio::sync::RwLock::new(()));
+        for answered in [true, false] {
+            let mut tab = TabChannel::new(false);
+            let lease = page.clone().read_owned().await;
+            let control = tab.control.clone();
+            let caller = tokio::spawn(async move {
+                control
+                    .evaluate_request("send()", EVALUATE_TIMEOUT, true, Some(lease))
+                    .await
+            });
+            let mut command = tab.commands.recv().await.unwrap();
+            assert!(command.begin_dispatch());
+            if answered {
+                caller.abort();
+                let _ = caller.await;
+            } else {
+                let outcome = caller.await.unwrap();
+                assert!(matches!(outcome, Err(Error::WriteInterrupted(_))));
+            }
+            tokio::time::sleep(PAGE_REQUEST_LIMIT).await;
+            assert!(page.try_write().is_err(), "the write still runs");
+            if answered {
+                command.respond(Ok(json!({})));
+            } else {
+                drop(command);
+                tokio::time::sleep(PAGE_REQUEST_LIMIT / 2).await;
+                assert!(page.try_write().is_err(), "nobody saw the write end");
+                tokio::time::sleep(PAGE_REQUEST_LIMIT / 2).await;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            assert!(page.try_write().is_ok());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_script_that_never_answers_gives_its_page_back() {
+        let page = std::sync::Arc::new(tokio::sync::RwLock::new(()));
+        let mut tab = TabChannel::new(false);
+        let lease = page.clone().read_owned().await;
+        let outcome = tab
+            .control
+            .evaluate_request("hang()", EVALUATE_TIMEOUT, true, Some(lease))
+            .await;
+        assert!(outcome.is_err());
+        let _unanswered = tab.commands.recv().await.unwrap();
+        assert!(page.try_write().is_err(), "the script may still run");
+        tokio::time::sleep(PAGE_REQUEST_LIMIT + PAGE_ANSWER_MARGIN).await;
+        assert!(page.try_write().is_ok());
+
+        let lease = page.clone().read_owned().await;
+        let read = tab
+            .control
+            .evaluate_request("read()", EVALUATE_TIMEOUT, false, Some(lease));
+        assert!(read.await.is_err());
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert!(page.try_write().is_ok(), "nobody waits for this read");
     }
 
     #[tokio::test]
@@ -402,7 +554,7 @@ mod tests {
         let mut tab = TabChannel::new(false);
         let eval = tab
             .control
-            .evaluate_request("write()", EVALUATE_TIMEOUT, true);
+            .evaluate_request("write()", EVALUATE_TIMEOUT, true, None);
         let answer = async {
             let mut command = tab.commands.recv().await.unwrap();
             assert!(command.begin_dispatch());
@@ -421,7 +573,7 @@ mod tests {
         let mut tab = TabChannel::new(false);
         let eval = tab
             .control
-            .evaluate_request("write()", EVALUATE_TIMEOUT, true);
+            .evaluate_request("write()", EVALUATE_TIMEOUT, true, None);
         let answer = async {
             let mut command = tab.commands.recv().await.unwrap();
             assert!(command.begin_dispatch());
@@ -447,7 +599,7 @@ mod tests {
         let mut tab = TabChannel::new(false);
         let eval = tab
             .control
-            .evaluate_request("write()", EVALUATE_TIMEOUT, true);
+            .evaluate_request("write()", EVALUATE_TIMEOUT, true, None);
         let answer = async {
             let mut command = tab.commands.recv().await.unwrap();
             assert!(command.begin_dispatch());

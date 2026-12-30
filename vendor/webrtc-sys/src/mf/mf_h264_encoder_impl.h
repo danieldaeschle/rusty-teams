@@ -57,6 +57,7 @@ class MFH264EncoderImpl : public VideoEncoder {
                     uint32_t height,
                     uint32_t fps,
                     uint32_t bitrate_bps);
+  void ShutdownMft();
   bool DrainSyncOutput();
   bool PumpAsyncUntilInputNeeded();
   bool DrainAsyncReadyOutputs();
@@ -80,8 +81,6 @@ class MFH264EncoderImpl : public VideoEncoder {
   H264BitstreamParser h264_bitstream_parser_;
   EncodedImage encoded_image_;
 
-  bool com_initialized_ = false;
-  bool mf_started_ = false;
   bool initialized_ = false;
   bool is_async_ = false;
   bool sending_ = true;
@@ -118,6 +117,7 @@ class MFH264EncoderImpl : public VideoEncoder {
   std::optional<uint32_t> last_input_rtp_timestamp_;
   std::optional<uint32_t> last_rtp_timestamp_;
 
+  Microsoft::WRL::ComPtr<IMFActivate> activate_;
   Microsoft::WRL::ComPtr<IMFTransform> mft_;
   Microsoft::WRL::ComPtr<ICodecAPI> codec_api_;
   Microsoft::WRL::ComPtr<IMFMediaEventGenerator> event_gen_;
