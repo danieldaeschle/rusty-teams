@@ -40,6 +40,7 @@ pub const ORG_TEAM_GROUP_TAG: &str = "shell/islands/calendar/picker/org-team";
 pub const PERSON_LOADING_TAG: &str = "shell/islands/calendar/picker/person-loading";
 pub const PEOPLE_FAILED_TAG: &str = "shell/islands/calendar/picker/people-failed";
 pub const ADD_CALENDAR_TAG: &str = "shell/islands/calendar/picker/add";
+pub const OWN_GROUP_MENU_TAG: &str = "shell/islands/calendar/picker/own_menu";
 const PEOPLE_GROUP: &str = "people";
 /// "Other calendars" of the account's calendar list.
 const OTHER_PEOPLE_GROUP: &str = "other-people";
@@ -58,6 +59,7 @@ pub fn render(
     let state = calendar_state.read(cx);
     let accounts = state.calendar_accounts();
     let prefs = &state.calendar_prefs;
+    let people_offered = !state.people_calendars.list.on_premises;
     let mut column = v_flex()
         .id("calendar-picker")
         .overflow_y_scroll()
@@ -80,11 +82,12 @@ pub fn render(
                 .child(tr("calendar.view.title")),
         )
         .child(mini_month(calendar_state, state))
-        .child(add_calendar_row(app, calendar_state))
+        .child(add_calendar_row(app, calendar_state, people_offered))
         .child(outlook_group(
             calendar_state,
             &accounts,
             prefs.group_collapsed(OUTLOOK_GROUP),
+            people_offered,
         ))
         .children(outlook_groups(
             calendar_state,
@@ -200,7 +203,11 @@ fn mini_month(calendar_state: &Entity<CalendarState>, state: &CalendarState) -> 
         })
 }
 
-fn add_calendar_row(app: &Entity<AppState>, calendar_state: &Entity<CalendarState>) -> Div {
+fn add_calendar_row(
+    app: &Entity<AppState>,
+    calendar_state: &Entity<CalendarState>,
+    people_offered: bool,
+) -> Div {
     let (app, calendar_state) = (app.clone(), calendar_state.clone());
     h_flex().flex_none().w_full().h(px(ROW_HEIGHT)).child(
         Button::new("calendar-add-calendar")
@@ -216,18 +223,20 @@ fn add_calendar_row(app: &Entity<AppState>, calendar_state: &Entity<CalendarStat
             .dropdown_menu(move |menu, _, _| {
                 let (directory, calendar_state) = (app.clone(), calendar_state.clone());
                 let settings = app.clone();
-                menu.item(
-                    PopupMenuItem::new(tr("calendar.view.add_from_directory")).on_click(
-                        move |_, window, cx| {
-                            open_add_from_directory(
-                                directory.clone(),
-                                calendar_state.clone(),
-                                window,
-                                cx,
-                            )
-                        },
-                    ),
-                )
+                menu.when(people_offered, |menu| {
+                    menu.item(
+                        PopupMenuItem::new(tr("calendar.view.add_from_directory")).on_click(
+                            move |_, window, cx| {
+                                open_add_from_directory(
+                                    directory.clone(),
+                                    calendar_state.clone(),
+                                    window,
+                                    cx,
+                                )
+                            },
+                        ),
+                    )
+                })
                 .item(
                     PopupMenuItem::new(tr("calendar.view.add_other_calendar")).on_click(
                         move |_, _, cx| {
@@ -245,6 +254,7 @@ fn outlook_group(
     calendar_state: &Entity<CalendarState>,
     accounts: &CalendarAccounts,
     collapsed: bool,
+    people_offered: bool,
 ) -> Div {
     let on = accounts.outlook_selected;
     let others: Vec<&OutlookCalendarInfo> = accounts
@@ -274,7 +284,7 @@ fn outlook_group(
                 state.update_calendar_prefs(|prefs| prefs.toggle_group(OUTLOOK_GROUP), cx)
             })
         },
-        Some(
+        people_offered.then(|| {
             row_menu_button(
                 format!("calendar-group-menu-{OUTLOOK_GROUP}"),
                 hover.clone(),
@@ -284,8 +294,9 @@ fn outlook_group(
                     move |menu, _, _| menu.item(new_group_item(&app))
                 },
             )
-            .into_any_element(),
-        ),
+            .debug_selector(|| OWN_GROUP_MENU_TAG.into())
+            .into_any_element()
+        }),
     )
     .group(hover);
     if collapsed {
@@ -1116,6 +1127,7 @@ mod tests {
                 group("team", true, false),
             ],
             people: vec![person("mara", "people"), person("sofia", "other")],
+            ..PeopleList::default()
         };
         let targets = |index: usize| -> Vec<String> {
             let targets = move_targets(&list, &list.people[index]);
@@ -1129,6 +1141,7 @@ mod tests {
         let mut list = PeopleList {
             groups: vec![org, group("people", false, false)],
             people: vec![person("lea", "org")],
+            ..PeopleList::default()
         };
         assert!(move_targets(&list, &person("mara", "people")).is_empty());
         let shown = |list: &PeopleList| -> Vec<bool> {

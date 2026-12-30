@@ -306,7 +306,7 @@ pub(crate) mod frames {
     const CALENDAR: &str = "shell/islands/calendar";
     use crate::views::calendar_picker::{
         CALENDAR_PANE_TAG, MINI_MONTH_TAG, ORG_TEAM_GROUP_TAG, OTHER_PEOPLE_GROUP_TAG,
-        PEOPLE_FAILED_TAG, PEOPLE_GROUP_TAG, PERSON_LOADING_TAG,
+        OWN_GROUP_MENU_TAG, PEOPLE_FAILED_TAG, PEOPLE_GROUP_TAG, PERSON_LOADING_TAG,
     };
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG,
@@ -6141,6 +6141,31 @@ pub(crate) mod frames {
         collect(&mut visual, Some(PEOPLE_NOTICE_TAG));
         assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_none());
         assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_some());
+    }
+
+    /// Teams shows the classic calendar, without groups, for a mailbox on the organization's server.
+    #[gpui_kit::test]
+    fn an_on_premises_mailbox_is_offered_no_calendar_groups(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(OWN_GROUP_MENU_TAG).is_some());
+
+        visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx).update(cx, |state, cx| {
+                state.people_calendars.list = Default::default();
+                state.people_calendars.list.on_premises = true;
+                cx.notify();
+            })
+        });
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_some());
+        assert!(visual.debug_bounds(OWN_GROUP_MENU_TAG).is_none());
     }
 
     /// Somebody Outlook lists under "Other calendars" has that heading, which goes with the last one.
