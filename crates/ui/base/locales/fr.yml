@@ -2553,6 +2553,7 @@ composer:
   schedule:
     bad_time: "Saisissez une heure du type 14:30."
     blocked_blank: "Rien à planifier pour le moment"
+    blocked_chat_thread: "Pas encore disponible dans les fils d'une conversation"
     blocked_editing: "Impossible de planifier pendant la modification"
     blocked_upload: "Un fichier n'est pas encore chargé"
     blocked_new_chat: "Pas encore disponible dans une nouvelle conversation"

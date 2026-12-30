@@ -2553,6 +2553,7 @@ composer:
   schedule:
     bad_time: "Zadajte čas v tvare 14:30."
     blocked_blank: "Zatiaľ nie je čo naplánovať"
+    blocked_chat_thread: "Zatiaľ nie je dostupné vo vláknach chatu"
     blocked_editing: "Počas úprav nemožno naplánovať odoslanie"
     blocked_upload: "Jeden zo súborov ešte nie je nahratý"
     blocked_new_chat: "Zatiaľ nie je dostupné v novom chate"

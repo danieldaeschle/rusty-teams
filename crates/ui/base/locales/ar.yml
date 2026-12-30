@@ -2553,6 +2553,7 @@ composer:
   schedule:
     bad_time: "أدخل وقتًا مثل 14:30."
     blocked_blank: "لا يوجد شيء لجدولته بعد"
+    blocked_chat_thread: "غير متاح في خيوط المحادثات بعد"
     blocked_editing: "لا يمكن الجدولة أثناء التعديل"
     blocked_upload: "لم يتم تحميل أحد الملفات بعد"
     blocked_new_chat: "غير متاح في محادثة جديدة بعد"

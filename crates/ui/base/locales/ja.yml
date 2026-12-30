@@ -2223,6 +2223,7 @@ composer:
     blocked_upload: "まだアップロードされていないファイルがあります"
     blocked_new_chat: "新しいチャットではまだ利用できません"
     blocked_notes: "メモでは利用できません"
+    blocked_chat_thread: "チャットのスレッドではまだ利用できません"
     blocked_read_only: "読み取り専用モード"
     confirm: "スケジュール"
     custom: "カスタム..."

@@ -2553,6 +2553,7 @@ composer:
   schedule:
     bad_time: "Введіть час у форматі 14:30."
     blocked_blank: "Поки що нема чого планувати"
+    blocked_chat_thread: "Поки що недоступно в гілках чату"
     blocked_editing: "Не можна планувати під час редагування"
     blocked_upload: "Один із файлів ще не завантажено"
     blocked_new_chat: "Поки що недоступно в новому чаті"
