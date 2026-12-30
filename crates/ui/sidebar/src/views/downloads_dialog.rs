@@ -20,6 +20,7 @@ use crate::theme::{self, ElevatedSurface as _};
 const CARD_WIDTH: f32 = 520.;
 const CARD_PADDING: f32 = 16.;
 const MAX_POPOVER_HEIGHT: f32 = 400.;
+const MAX_ROWS_HEIGHT: f32 = 316.;
 const SECTION_GAP: f32 = 12.;
 const ROW_GAP: f32 = 4.;
 const CLOSE_SIZE: f32 = 28.;
@@ -465,8 +466,7 @@ impl DownloadsDialog {
         v_flex()
             .id("downloads-rows")
             .w_full()
-            .flex_1()
-            .min_h_0()
+            .max_h(px(MAX_ROWS_HEIGHT))
             .gap(px(2.))
             .overflow_y_scrollbar()
             .children(
@@ -525,8 +525,7 @@ impl Render for DownloadsDialog {
             .child(self.header(cx))
             .child(
                 v_flex()
-                    .flex_1()
-                    .min_h_0()
+                    .w_full()
                     .px(px(CARD_PADDING))
                     .pt(px(SECTION_GAP))
                     .pb(px(CARD_PADDING))
