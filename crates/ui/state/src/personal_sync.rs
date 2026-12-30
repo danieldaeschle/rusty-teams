@@ -30,6 +30,12 @@ use app_base::diagnostics::SessionDiagnostics;
 const KEEP_KEY_LIMIT: Duration = Duration::from_secs(10);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
+const COLD_START_TOKEN_MISSING: &str = "no auth.fl.teams access token on the personal page";
+const COLD_START_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
 const FOLDERS_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 /// Same budget as the Linux/macOS browser start: a page that is not ready yet is not a logout.
 const PERSONAL_UNVERIFIED_WAIT: Duration = Duration::from_secs(20);
@@ -333,6 +339,7 @@ pub(crate) async fn supervise_personal(
         let lanes = lanes(&session);
         let connected_at = Instant::now();
         let mut first_pass = true;
+        let mut cold_start_attempts: u32 = 0;
         let mut logged_sync_unverified = false;
         let mut cache_key_kept = false;
         loop {
@@ -414,15 +421,45 @@ pub(crate) async fn supervise_personal(
                     });
                 }
                 Err(error) => {
-                    events.record(format!("personal sync: {error}"));
-                    let _ = events.send(BackendEvent::Connection(ConnectionState::Failed(
-                        error.to_string().chars().take(120).collect(),
-                    )));
+                    let message = error.to_string();
+                    events.record(format!("personal sync: {message}"));
+                    let (delay, is_cold_start_retry) =
+                        sync_error_delay(first_pass, &message, cold_start_attempts);
+                    if is_cold_start_retry {
+                        cold_start_attempts = cold_start_attempts.saturating_add(1);
+                        let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
+                    } else {
+                        let _ = events.send(BackendEvent::Connection(ConnectionState::Failed(
+                            message.chars().take(120).collect(),
+                        )));
+                    }
+                    tokio::time::sleep(delay).await;
+                    continue;
                 }
             }
             tokio::time::sleep(SYNC_INTERVAL).await;
         }
     }
+}
+
+fn is_cold_start_token_missing(error: &chatsvc::Error) -> bool {
+    error.to_string().contains(COLD_START_TOKEN_MISSING)
+}
+
+/// On a cold start before the hidden page finishes loading its MSAL cache, retry quickly
+/// (1s -> 2s -> 4s) while staying in `Connecting` instead of flashing `Failed` and sleeping 8s.
+fn sync_error_delay(
+    first_pass: bool,
+    error_message: &str,
+    cold_start_attempts: u32,
+) -> (Duration, bool) {
+    if first_pass
+        && error_message.contains(COLD_START_TOKEN_MISSING)
+        && let Some(delay) = COLD_START_RETRY_DELAYS.get(cold_start_attempts as usize)
+    {
+        return (*delay, true);
+    }
+    (SYNC_INTERVAL, false)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -502,7 +539,7 @@ async fn sync_once(
     let csa = async {
         match fetch_updates(&lanes[0], token.as_deref()).await {
             Ok(updates) => Ok(updates),
-            Err(error) if token.is_some() => {
+            Err(error) if token.is_some() && !is_cold_start_token_missing(&error) => {
                 // A stale token must not wedge the feed; fall back to the initial sync once.
                 events
                     .log()
@@ -528,7 +565,9 @@ async fn sync_once(
         fetch_all_conversations(&lanes[1], max_pages),
         folders_fut
     );
-    if folders_result.is_some() {
+    if let Some(ref result) = folders_result
+        && !matches!(result, Err(error) if is_cold_start_token_missing(error))
+    {
         cache.last_folders_sync = Some(Instant::now());
     }
     let mut name_hints = HashMap::new();
@@ -4117,5 +4156,28 @@ mod tests {
         };
         assert!(persist_activity_snapshot(&marks, &store, &mut updated));
         assert!(store.meta(META_ACTIVITY_FEED).unwrap().is_some());
+    }
+
+    #[test]
+    fn cold_start_token_miss_retries_quickly_before_reporting_failure() {
+        let missing = r#"HTTP 0: "no auth.fl.teams access token on the personal page" (chatsvc)"#;
+        assert_eq!(
+            sync_error_delay(true, missing, 0),
+            (Duration::from_secs(1), true)
+        );
+        assert_eq!(
+            sync_error_delay(true, missing, 1),
+            (Duration::from_secs(2), true)
+        );
+        assert_eq!(
+            sync_error_delay(true, missing, 2),
+            (Duration::from_secs(4), true)
+        );
+        assert_eq!(sync_error_delay(true, missing, 3), (SYNC_INTERVAL, false));
+        assert_eq!(sync_error_delay(false, missing, 0), (SYNC_INTERVAL, false));
+        assert_eq!(
+            sync_error_delay(true, "HTTP 500: server error", 0),
+            (SYNC_INTERVAL, false)
+        );
     }
 }
