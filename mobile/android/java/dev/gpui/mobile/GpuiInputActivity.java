@@ -25,6 +25,7 @@ import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebStorage;
@@ -36,12 +37,16 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+import org.json.JSONObject;
 
 /** NativeActivity with a UI-thread InputConnection for multistage IMEs. */
 public class GpuiInputActivity extends NativeActivity {
     private InputProxy input;
     private Dialog signInDialog;
     private WebView signInWebView;
+    private WebView syncWebView;
+    private boolean syncWebViewReady = false;
+    private String pendingSyncJs = null;
     private String signInMode = "";
     private boolean signInReported = false;
     private int safeTopPx = 0;
@@ -59,6 +64,18 @@ public class GpuiInputActivity extends NativeActivity {
             } else if (action == 3) {
                 android.util.Log.i("rusty-teams-android", "actionPoller: clearing sign-in session");
                 clearSignInSession();
+            } else if (action == 4) {
+                runSyncJs(buildSyncChatsJs());
+            } else if (action == 5) {
+                String convId = nativeGetSyncArg();
+                if (convId != null && !convId.isEmpty()) {
+                    runSyncJs(buildSyncMessagesJs(convId));
+                }
+            } else if (action == 6) {
+                String payload = nativeGetSyncArg();
+                if (payload != null && !payload.isEmpty()) {
+                    runSyncJs(buildSendMessageJs(payload));
+                }
             }
             actionHandler.postDelayed(this, 100);
         }
@@ -317,10 +334,172 @@ public class GpuiInputActivity extends NativeActivity {
     private void clearSignInSession() {
         runOnUiThread(() -> {
             closeSignInWebView();
+            if (syncWebView != null) {
+                syncWebView.stopLoading();
+                syncWebView.destroy();
+                syncWebView = null;
+                syncWebViewReady = false;
+                pendingSyncJs = null;
+            }
             CookieManager.getInstance().removeAllCookies(null);
             CookieManager.getInstance().flush();
             WebStorage.getInstance().deleteAllData();
         });
+    }
+
+    private void applyDesktopWebSettings(WebView webView) {
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        String defaultUa = settings.getUserAgentString();
+        String chromeVersion = "131.0.0.0";
+        int chromeIdx = defaultUa.indexOf("Chrome/");
+        if (chromeIdx >= 0) {
+            int endIdx = defaultUa.indexOf(' ', chromeIdx);
+            if (endIdx < 0) endIdx = defaultUa.length();
+            chromeVersion = defaultUa.substring(chromeIdx + 7, endIdx);
+        }
+        settings.setUserAgentString(
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/"
+                + chromeVersion + " Safari/537.36");
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+    }
+
+    private void ensureSyncWebView() {
+        if (syncWebView != null) return;
+        syncWebView = new WebView(this);
+        syncWebViewReady = false;
+        applyDesktopWebSettings(syncWebView);
+        syncWebView.addJavascriptInterface(new RustyBridge(), "RustyBridge");
+        syncWebView.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                if (url != null && url.contains("teams.live.com")) {
+                    syncWebViewReady = true;
+                    if (pendingSyncJs != null) {
+                        String js = pendingSyncJs;
+                        pendingSyncJs = null;
+                        view.evaluateJavascript(js, null);
+                    }
+                }
+            }
+        });
+        // Load lightweight same-origin page on teams.live.com so localStorage & cookies are live.
+        syncWebView.loadUrl("https://teams.live.com/v2/");
+    }
+
+    private void runSyncJs(String js) {
+        runOnUiThread(() -> {
+            ensureSyncWebView();
+            if (syncWebViewReady && syncWebView != null) {
+                syncWebView.evaluateJavascript(js, null);
+            } else {
+                pendingSyncJs = js;
+            }
+        });
+    }
+
+    private static String skypeHelperJs() {
+        return "async function __getSkype(){"
+                + "const c=window.__rtSkype=window.__rtSkype||{};"
+                + "if(c.token&&c.exp>Date.now()+60000)return c.token;"
+                + "let bearer=null,bestExp=0;"
+                + "for(let i=0;i<localStorage.length;i++){"
+                + "const k=localStorage.key(i)||'';"
+                + "const v=localStorage.getItem(k)||'';"
+                + "if(v[0]!=='{')continue;"
+                + "try{const o=JSON.parse(v);"
+                + "if(o.credentialType==='AccessToken'&&o.secret&&/auth\\.fl\\.teams/i.test(o.target||'')){"
+                + "const exp=Number(o.expiresOn)*1000;"
+                + "if(exp>Date.now()&&exp>bestExp){bestExp=exp;bearer=o.secret;}"
+                + "}}catch(e){}}"
+                + "if(!bearer)throw new Error('No auth token on teams.live.com — please sign in again');"
+                + "const r=await fetch('https://teams.live.com/api/auth/v2.0/authz/consumer',{"
+                + "method:'POST',credentials:'include',"
+                + "headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json','x-ms-client-type':'desktop','x-ms-client-version':'27/24010100000'},"
+                + "body:'{}'});"
+                + "if(!r.ok)throw new Error('authz HTTP '+r.status);"
+                + "const j=await r.json();"
+                + "const t=j&&j.skypeToken&&j.skypeToken.skypetoken;"
+                + "if(!t)throw new Error('authz missing skypetoken');"
+                + "c.token=t;c.exp=Date.now()+Number((j.skypeToken&&j.skypeToken.expiresIn)||3600)*1000;"
+                + "return t;}"
+                + "function __stripHtml(s){if(!s)return '';return String(s).replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'\"').replace(/&#39;/g,\"'\").replace(/\\s+/g,' ').trim();}"
+                + "function __fmtTime(ts){if(!ts)return '';const d=new Date(ts);if(isNaN(d.getTime()))return '';const now=new Date();if(d.toDateString()===now.toDateString()){return d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});}return d.toLocaleDateString([],{month:'short',day:'numeric'});}";
+    }
+
+    private String buildSyncChatsJs() {
+        return "(async function(){try{" + skypeHelperJs()
+                + "const t=await __getSkype();"
+                + "const url='https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations?view=msnp24Equivalent&pageSize=40&startTime=0';"
+                + "const r=await fetch(url,{credentials:'include',headers:{Authentication:'skypetoken='+t,'X-Skypetoken':t}});"
+                + "if(!r.ok)throw new Error('conversations HTTP '+r.status);"
+                + "const data=await r.json();"
+                + "const list=(data.conversations||[]).filter(c=>c&&c.id&&!c.id.startsWith('48:notifications')&&!c.id.startsWith('48:annotations')&&!c.id.startsWith('48:calllogs')).map(c=>{"
+                + "const tp=c.threadProperties||{};const pr=c.properties||{};const lm=c.lastMessage||{};"
+                + "let title=tp.topic||tp.productThreadType||'';"
+                + "if(c.id==='48:notes')title='Saved notes (You)';"
+                + "if(!title){title=(lm.imdisplayname||c.id);}"
+                + "const preview=__stripHtml(lm.content||'');"
+                + "const ts=lm.originalarrivaltime||c.version||'';"
+                + "const time=__fmtTime(ts);"
+                + "const horizon=String(pr.consumptionhorizon||'').split(';')[0];"
+                + "const unread=!!(lm.id&&horizon&&String(lm.id)>horizon);"
+                + "return {id:String(c.id),title:String(title),preview:preview||'No messages yet',time:time,unread:unread};"
+                + "});"
+                + "RustyBridge.onSyncChats(JSON.stringify(list));"
+                + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
+    }
+
+    private String buildSyncMessagesJs(String convId) {
+        String qId = JSONObject.quote(convId);
+        return "(async function(){try{" + skypeHelperJs()
+                + "const convId=" + qId + ";"
+                + "const t=await __getSkype();"
+                + "const url='https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/'+encodeURIComponent(convId)+'/messages?view=msnp24Equivalent&pageSize=30';"
+                + "const r=await fetch(url,{credentials:'include',headers:{Authentication:'skypetoken='+t,'X-Skypetoken':t}});"
+                + "if(!r.ok)throw new Error('messages HTTP '+r.status);"
+                + "const data=await r.json();"
+                + "let myId='';"
+                + "for(let i=0;i<localStorage.length;i++){const v=localStorage.getItem(localStorage.key(i)||'')||'';if(v[0]==='{'){try{const o=JSON.parse(v);if(o.homeAccountId&&o.localAccountId){myId=o.localAccountId;break;}}catch(e){}}}"
+                + "const msgs=(data.messages||[]).filter(m=>m&&m.messagetype&&m.messagetype.indexOf('Text')>=0&&!m.properties?.deletetime).reverse().map(m=>{"
+                + "const sender=String(m.imdisplayname||'Unknown');"
+                + "const from=String(m.from||'');"
+                + "const own=!!(myId&&from.indexOf(myId)>=0);"
+                + "return {id:String(m.id||''),sender:own?'You':sender,text:__stripHtml(m.content||''),time:__fmtTime(m.originalarrivaltime||''),own:own};"
+                + "}).filter(m=>m.text.length>0);"
+                + "RustyBridge.onSyncMessages(convId,JSON.stringify(msgs));"
+                + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
+    }
+
+    private String buildSendMessageJs(String payloadJson) {
+        String qPayload = JSONObject.quote(payloadJson);
+        return "(async function(){try{" + skypeHelperJs()
+                + "const p=JSON.parse(" + qPayload + ");"
+                + "const t=await __getSkype();"
+                + "const url='https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/'+encodeURIComponent(p.conversationId)+'/messages';"
+                + "const body={content:p.content,messagetype:'RichText/Html',contenttype:'text',clientmessageid:String(Date.now())};"
+                + "const r=await fetch(url,{method:'POST',credentials:'include',headers:{Authentication:'skypetoken='+t,'X-Skypetoken':t,'Content-Type':'application/json'},body:JSON.stringify(body)});"
+                + "if(!r.ok)throw new Error('send HTTP '+r.status);"
+                + "RustyBridge.onSendOk(p.conversationId);"
+                + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
+    }
+
+    private final class RustyBridge {
+        @JavascriptInterface public void onSyncChats(String json) {
+            nativeOnSyncChats(json);
+        }
+        @JavascriptInterface public void onSyncMessages(String convId, String json) {
+            nativeOnSyncMessages(convId, json);
+        }
+        @JavascriptInterface public void onSendOk(String convId) {
+            runSyncJs(buildSyncMessagesJs(convId));
+        }
+        @JavascriptInterface public void onSyncError(String message) {
+            android.util.Log.w("rusty-teams-android", "sync error: " + message);
+            nativeOnSyncError(message);
+        }
     }
 
     public void gpuiShowKeyboard(int keyboardType, long session) {
@@ -522,4 +701,8 @@ public class GpuiInputActivity extends NativeActivity {
     private static native void nativeSetDataDir(String path);
     private static native int nativeTakeAction();
     private static native void nativeOnSignInResult(String mode, boolean ok, String host, String label);
+    private static native String nativeGetSyncArg();
+    private static native void nativeOnSyncChats(String json);
+    private static native void nativeOnSyncMessages(String convId, String json);
+    private static native void nativeOnSyncError(String message);
 }

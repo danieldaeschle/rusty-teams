@@ -41,10 +41,48 @@ static DATA_DIR: OnceLock<String> = OnceLock::new();
 static SIGN_IN_EVENT: Mutex<Option<(String, String, String)>> = Mutex::new(None);
 #[cfg(target_os = "android")]
 static SIGN_IN_DIRTY: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "android")]
+static PENDING_SYNC_ARG: Mutex<Option<String>> = Mutex::new(None);
+#[cfg(target_os = "android")]
+static SYNC_EVENTS: Mutex<Vec<SyncEvent>> = Mutex::new(Vec::new());
+#[cfg(target_os = "android")]
+static SYNC_DIRTY: AtomicBool = AtomicBool::new(false);
 
 const META_ACCOUNT_MODE: &str = "mobile_account_mode";
 const META_ACCOUNT_HOST: &str = "mobile_account_host";
 const META_ACCOUNT_LABEL: &str = "mobile_account_label";
+const META_CACHED_CHATS: &str = "mobile_cached_chats_json";
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+struct WireChat {
+    id: String,
+    title: String,
+    #[serde(default)]
+    preview: String,
+    #[serde(default)]
+    time: String,
+    #[serde(default)]
+    unread: bool,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+struct WireMessage {
+    #[serde(default)]
+    id: String,
+    sender: String,
+    text: String,
+    #[serde(default)]
+    time: String,
+    #[serde(default)]
+    own: bool,
+}
+
+#[cfg(target_os = "android")]
+enum SyncEvent {
+    Chats(String),
+    Messages(String, String),
+    Error(String),
+}
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
@@ -139,6 +177,76 @@ pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSignInResult(
     }
 }
 
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeGetSyncArg<'a>(
+    env: ::jni::JNIEnv<'a>,
+    _class: ::jni::objects::JClass<'a>,
+) -> ::jni::objects::JString<'a> {
+    let val = PENDING_SYNC_ARG
+        .lock()
+        .ok()
+        .and_then(|mut s| s.take())
+        .unwrap_or_default();
+    env.new_string(val)
+        .unwrap_or_else(|_| env.new_string("").expect("empty jstring"))
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSyncChats(
+    mut env: ::jni::JNIEnv,
+    _class: ::jni::objects::JClass,
+    json: ::jni::objects::JString,
+) {
+    if let Ok(val) = env.get_string(&json) {
+        let s = val.to_string_lossy().into_owned();
+        if let Ok(mut q) = SYNC_EVENTS.lock() {
+            q.push(SyncEvent::Chats(s));
+            SYNC_DIRTY.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSyncMessages(
+    mut env: ::jni::JNIEnv,
+    _class: ::jni::objects::JClass,
+    conv_id: ::jni::objects::JString,
+    json: ::jni::objects::JString,
+) {
+    let Ok(c) = env.get_string(&conv_id) else {
+        return;
+    };
+    let Ok(j) = env.get_string(&json) else {
+        return;
+    };
+    if let Ok(mut q) = SYNC_EVENTS.lock() {
+        q.push(SyncEvent::Messages(
+            c.to_string_lossy().into_owned(),
+            j.to_string_lossy().into_owned(),
+        ));
+        SYNC_DIRTY.store(true, Ordering::SeqCst);
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSyncError(
+    mut env: ::jni::JNIEnv,
+    _class: ::jni::objects::JClass,
+    message: ::jni::objects::JString,
+) {
+    if let Ok(val) = env.get_string(&message) {
+        let s = val.to_string_lossy().into_owned();
+        if let Ok(mut q) = SYNC_EVENTS.lock() {
+            q.push(SyncEvent::Error(s));
+            SYNC_DIRTY.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 fn safe_insets_dp() -> (f32, f32) {
     #[cfg(target_os = "android")]
     {
@@ -186,6 +294,12 @@ impl AssetSource for EmbeddedAssets {
             "icons/videocam.svg" => Some(include_bytes!(
                 "../../../crates/app/assets/symbols/videocam.svg"
             )),
+            "icons/refresh.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/refresh.svg"
+            )),
+            "icons/send.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/send.svg"
+            )),
             "icons/logo.png" => Some(include_bytes!(
                 "../../../crates/app/assets/icon/teams-fast-256.png"
             )),
@@ -204,6 +318,8 @@ impl AssetSource for EmbeddedAssets {
             "icons/back.svg".into(),
             "icons/call.svg".into(),
             "icons/videocam.svg".into(),
+            "icons/refresh.svg".into(),
+            "icons/send.svg".into(),
             "icons/logo.png".into(),
         ])
     }
@@ -230,20 +346,56 @@ impl MobileTab {
 
 #[derive(Clone)]
 struct DemoMessage {
-    sender: &'static str,
+    sender: String,
     text: String,
-    time: &'static str,
+    time: String,
     own: bool,
 }
 
 #[derive(Clone)]
 struct DemoChat {
-    id: &'static str,
-    title: &'static str,
-    initials: &'static str,
+    id: String,
+    title: String,
+    initials: String,
+    preview: String,
+    time: String,
     color: u32,
     unread: bool,
+    is_live: bool,
     messages: Vec<DemoMessage>,
+}
+
+fn initials_for(title: &str) -> String {
+    let parts: Vec<&str> = title.split_whitespace().collect();
+    if parts.len() >= 2 {
+        let mut s = String::new();
+        if let Some(c) = parts[0].chars().next() {
+            s.push(c.to_ascii_uppercase());
+        }
+        if let Some(c) = parts[1].chars().next() {
+            s.push(c.to_ascii_uppercase());
+        }
+        if !s.is_empty() {
+            return s;
+        }
+    }
+    let two: String = title
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .take(2)
+        .flat_map(|c| c.to_uppercase())
+        .collect();
+    if two.is_empty() { "CH".to_owned() } else { two }
+}
+
+fn color_for(key: &str) -> u32 {
+    const PALETTE: &[u32] = &[
+        0xC45C2E, 0x3B6EA5, 0x4A7C59, 0x8A5A9E, 0xB5654D, 0x2F7E82, 0x6D6E8C,
+    ];
+    let hash = key
+        .bytes()
+        .fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+    PALETTE[hash % PALETTE.len()]
 }
 
 struct DemoActivity {
@@ -266,6 +418,95 @@ struct MobileShell {
     account_mode: Option<String>,
     account_host: Option<String>,
     account_label: Option<String>,
+    syncing: bool,
+    sync_error: Option<String>,
+}
+
+fn demo_chats() -> Vec<DemoChat> {
+    vec![
+        DemoChat {
+            id: "release-planning".to_owned(),
+            title: "Release planning".to_owned(),
+            initials: "RP".to_owned(),
+            preview: "Try tapping the message box below to test the IME.".to_owned(),
+            time: "1:42 PM".to_owned(),
+            color: 0xC45C2E,
+            unread: true,
+            is_live: false,
+            messages: vec![
+                DemoMessage {
+                    sender: "Mara Lindqvist".to_owned(),
+                    text: "Android prototype is rendering smoothly on Vulkan!".into(),
+                    time: "1:38 PM".to_owned(),
+                    own: false,
+                },
+                DemoMessage {
+                    sender: "You".to_owned(),
+                    text: "Yep! Shared core crates are linked now too.".into(),
+                    time: "1:40 PM".to_owned(),
+                    own: true,
+                },
+                DemoMessage {
+                    sender: "Jonas Ortega".to_owned(),
+                    text: "Try tapping the message box below to test the IME.".into(),
+                    time: "1:42 PM".to_owned(),
+                    own: false,
+                },
+            ],
+        },
+        DemoChat {
+            id: "mobile-wg".to_owned(),
+            title: "Mobile prototype".to_owned(),
+            initials: "MP".to_owned(),
+            preview: "GpuiInputActivity handles Android InputConnection.".to_owned(),
+            time: "12:15 PM".to_owned(),
+            color: 0x3B6EA5,
+            unread: true,
+            is_live: false,
+            messages: vec![DemoMessage {
+                sender: "Priya Nair".to_owned(),
+                text: "GpuiInputActivity handles Android InputConnection.".into(),
+                time: "12:15 PM".to_owned(),
+                own: false,
+            }],
+        },
+        DemoChat {
+            id: "notes".to_owned(),
+            title: "Saved notes (You)".to_owned(),
+            initials: "YN".to_owned(),
+            preview: "Next: Microsoft OAuth sign-in & live personal/work sync.".to_owned(),
+            time: "Yesterday".to_owned(),
+            color: 0x4A7C59,
+            unread: false,
+            is_live: false,
+            messages: vec![DemoMessage {
+                sender: "You".to_owned(),
+                text: "Next: Microsoft OAuth sign-in & live personal/work sync.".into(),
+                time: "Yesterday".to_owned(),
+                own: true,
+            }],
+        },
+    ]
+}
+
+fn chats_from_wire(wire: Vec<WireChat>) -> Vec<DemoChat> {
+    wire.into_iter()
+        .map(|c| {
+            let initials = initials_for(&c.title);
+            let color = color_for(&c.id);
+            DemoChat {
+                id: c.id,
+                title: c.title,
+                initials,
+                preview: c.preview,
+                time: c.time,
+                color,
+                unread: c.unread,
+                is_live: true,
+                messages: Vec::new(),
+            }
+        })
+        .collect()
 }
 
 impl MobileShell {
@@ -332,6 +573,20 @@ impl MobileShell {
             }
         };
 
+        let cached_chats = opened_store
+            .as_ref()
+            .filter(|_| account_label.is_some())
+            .and_then(|s| s.meta(META_CACHED_CHATS).ok().flatten())
+            .and_then(|json| serde_json::from_str::<Vec<WireChat>>(&json).ok())
+            .filter(|v| !v.is_empty())
+            .map(chats_from_wire);
+
+        let should_auto_sync = account_mode.as_deref() == Some("personal") && account_label.is_some();
+        #[cfg(target_os = "android")]
+        if should_auto_sync {
+            PENDING_JAVA_ACTION.store(4, Ordering::SeqCst);
+        }
+
         Self {
             active_tab: MobileTab::Chats,
             open_chat: None,
@@ -344,61 +599,9 @@ impl MobileShell {
             account_mode,
             account_host,
             account_label,
-            chats: vec![
-                DemoChat {
-                    id: "release-planning",
-                    title: "Release planning",
-                    initials: "RP",
-                    color: 0xC45C2E,
-                    unread: true,
-                    messages: vec![
-                        DemoMessage {
-                            sender: "Mara Lindqvist",
-                            text: "Android prototype is rendering smoothly on Vulkan!".into(),
-                            time: "1:38 PM",
-                            own: false,
-                        },
-                        DemoMessage {
-                            sender: "You",
-                            text: "Yep! Shared core crates are linked now too.".into(),
-                            time: "1:40 PM",
-                            own: true,
-                        },
-                        DemoMessage {
-                            sender: "Jonas Ortega",
-                            text: "Try tapping the message box below to test the IME.".into(),
-                            time: "1:42 PM",
-                            own: false,
-                        },
-                    ],
-                },
-                DemoChat {
-                    id: "mobile-wg",
-                    title: "Mobile prototype",
-                    initials: "MP",
-                    color: 0x3B6EA5,
-                    unread: true,
-                    messages: vec![DemoMessage {
-                        sender: "Priya Nair",
-                        text: "GpuiInputActivity handles Android InputConnection.".into(),
-                        time: "12:15 PM",
-                        own: false,
-                    }],
-                },
-                DemoChat {
-                    id: "notes",
-                    title: "Saved notes (You)",
-                    initials: "YN",
-                    color: 0x4A7C59,
-                    unread: false,
-                    messages: vec![DemoMessage {
-                        sender: "You",
-                        text: "Next: Microsoft OAuth sign-in & live personal/work sync.".into(),
-                        time: "Yesterday",
-                        own: true,
-                    }],
-                },
-            ],
+            syncing: should_auto_sync,
+            sync_error: None,
+            chats: cached_chats.unwrap_or_else(demo_chats),
             activities: vec![
                 DemoActivity {
                     title: "Mara Lindqvist mentioned you",
@@ -431,9 +634,97 @@ impl MobileShell {
     fn open_chat(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(chat) = self.chats.get_mut(index) {
             chat.unread = false;
+            if chat.is_live {
+                #[cfg(target_os = "android")]
+                {
+                    if let Ok(mut arg) = PENDING_SYNC_ARG.lock() {
+                        *arg = Some(chat.id.clone());
+                    }
+                    PENDING_JAVA_ACTION.store(5, Ordering::SeqCst);
+                }
+            }
         }
         self.open_chat = Some(index);
         self.call_notice = None;
+        cx.notify();
+    }
+
+    fn request_sync_chats(&mut self, cx: &mut Context<Self>) {
+        if self.account_mode.as_deref() == Some("personal") && self.account_label.is_some() {
+            self.syncing = true;
+            self.sync_error = None;
+            #[cfg(target_os = "android")]
+            PENDING_JAVA_ACTION.store(4, Ordering::SeqCst);
+            cx.notify();
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn apply_sync_event(&mut self, event: SyncEvent, cx: &mut Context<Self>) {
+        match event {
+            SyncEvent::Chats(json) => {
+                self.syncing = false;
+                self.sync_error = None;
+                match serde_json::from_str::<Vec<WireChat>>(&json) {
+                    Ok(wire) if !wire.is_empty() => {
+                        if let Some(store) = &self.store {
+                            let _ = store.set_meta(META_CACHED_CHATS, &json);
+                        }
+                        let open_id = self
+                            .open_chat
+                            .and_then(|i| self.chats.get(i))
+                            .map(|c| c.id.clone());
+                        let mut next = chats_from_wire(wire);
+                        for chat in &mut next {
+                            if let Some(old) = self.chats.iter().find(|c| c.id == chat.id)
+                                && !old.messages.is_empty()
+                            {
+                                chat.messages = old.messages.clone();
+                            }
+                        }
+                        self.open_chat = open_id.and_then(|id| next.iter().position(|c| c.id == id));
+                        self.chats = next;
+                        log::info!("synced {} live chats", self.chats.len());
+                    }
+                    Ok(_) => {
+                        log::info!("sync returned 0 chats");
+                    }
+                    Err(err) => {
+                        log::warn!("failed to parse synced chats: {err}");
+                        self.sync_error = Some(format!("Chat parse error: {err}"));
+                    }
+                }
+            }
+            SyncEvent::Messages(conv_id, json) => {
+                self.sync_error = None;
+                match serde_json::from_str::<Vec<WireMessage>>(&json) {
+                    Ok(wire) => {
+                        if let Some(chat) = self.chats.iter_mut().find(|c| c.id == conv_id) {
+                            chat.messages = wire
+                                .into_iter()
+                                .map(|m| DemoMessage {
+                                    sender: m.sender,
+                                    text: m.text,
+                                    time: m.time,
+                                    own: m.own,
+                                })
+                                .collect();
+                            if let Some(last) = chat.messages.last() {
+                                chat.preview = last.text.clone();
+                                chat.time = last.time.clone();
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        log::warn!("failed to parse synced messages: {err}");
+                    }
+                }
+            }
+            SyncEvent::Error(msg) => {
+                self.syncing = false;
+                self.sync_error = Some(msg);
+            }
+        }
         cx.notify();
     }
 
@@ -468,10 +759,14 @@ impl MobileShell {
         self.account_mode = None;
         self.account_host = None;
         self.account_label = None;
+        self.syncing = false;
+        self.sync_error = None;
+        self.chats = demo_chats();
         if let Some(store) = &self.store {
             let _ = store.set_meta(META_ACCOUNT_MODE, "");
             let _ = store.set_meta(META_ACCOUNT_HOST, "");
             let _ = store.set_meta(META_ACCOUNT_LABEL, "");
+            let _ = store.set_meta(META_CACHED_CHATS, "");
         }
         #[cfg(target_os = "android")]
         PENDING_JAVA_ACTION.store(3, Ordering::SeqCst);
@@ -484,13 +779,26 @@ impl MobileShell {
             let _ = store.set_meta(META_ACCOUNT_HOST, &host);
             let _ = store.set_meta(META_ACCOUNT_LABEL, &label);
         }
+        let is_personal = mode == "personal";
         self.account_mode = Some(mode);
         self.account_host = Some(host);
         self.account_label = Some(label);
+        self.sync_error = None;
+        if is_personal {
+            self.syncing = true;
+            #[cfg(target_os = "android")]
+            PENDING_JAVA_ACTION.store(4, Ordering::SeqCst);
+        }
         cx.notify();
     }
 
     fn subtitle(&self) -> String {
+        if self.syncing {
+            return "Syncing chats...".to_owned();
+        }
+        if let Some(err) = &self.sync_error {
+            return format!("Sync issue: {err}");
+        }
         match (
             self.account_mode.as_deref(),
             self.account_label.as_deref(),
@@ -522,12 +830,28 @@ impl MobileShell {
         if let Some(index) = self.open_chat
             && let Some(chat) = self.chats.get_mut(index)
         {
+            chat.preview = text.clone();
+            chat.time = "Now".to_owned();
             chat.messages.push(DemoMessage {
-                sender: "You",
-                text,
-                time: "Now",
+                sender: "You".to_owned(),
+                text: text.clone(),
+                time: "Now".to_owned(),
                 own: true,
             });
+            if chat.is_live {
+                #[cfg(target_os = "android")]
+                {
+                    let payload = serde_json::json!({
+                        "conversationId": chat.id,
+                        "content": text,
+                    })
+                    .to_string();
+                    if let Ok(mut arg) = PENDING_SYNC_ARG.lock() {
+                        *arg = Some(payload);
+                    }
+                    PENDING_JAVA_ACTION.store(6, Ordering::SeqCst);
+                }
+            }
             self.draft.clear();
             cx.notify();
         }
@@ -622,13 +946,13 @@ impl Render for MobileShell {
         let composer_bottom = (safe_bottom + 8.0).max(16.0);
         let nav_bottom = (safe_bottom + 4.0).max(10.0);
 
-        let header_title = if let Some(index) = self.open_chat {
-            self.chats[index].title
+        let header_title: String = if let Some(index) = self.open_chat {
+            self.chats[index].title.clone()
         } else {
             match self.active_tab {
-                MobileTab::Chats => "Chats",
-                MobileTab::Activity => "Activity",
-                MobileTab::Settings => "Settings",
+                MobileTab::Chats => "Chats".to_owned(),
+                MobileTab::Activity => "Activity".to_owned(),
+                MobileTab::Settings => "Settings".to_owned(),
             }
         };
 
@@ -642,6 +966,32 @@ impl Render for MobileShell {
             .flex_row()
             .items_center()
             .gap(px(10.))
+            .when(
+                self.open_chat.is_none()
+                    && self.active_tab == MobileTab::Chats
+                    && self.account_label.is_some(),
+                |row| {
+                    row.child(
+                        div()
+                            .id("refresh-chats-button")
+                            .size(px(36.))
+                            .flex_none()
+                            .rounded(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.request_sync_chats(cx);
+                            }))
+                            .child(
+                                svg()
+                                    .path("icons/refresh.svg")
+                                    .size(px(20.))
+                                    .text_color(rgb(0xF2F2F5)),
+                            ),
+                    )
+                },
+            )
             .when(self.open_chat.is_some(), |row| {
                 let chat_index = self.open_chat.unwrap();
                 let chat = &self.chats[chat_index];
@@ -673,7 +1023,7 @@ impl Render for MobileShell {
                         .justify_center()
                         .text_color(rgb(0xFFFFFF))
                         .text_size(px(13.))
-                        .child(chat.initials),
+                        .child(chat.initials.clone()),
                 )
             })
             .when(self.open_chat.is_none(), |row| {
@@ -704,6 +1054,32 @@ impl Render for MobileShell {
                             .truncate()
                             .child(self.subtitle()),
                     ),
+            )
+            .when(
+                self.open_chat.is_none()
+                    && self.active_tab == MobileTab::Chats
+                    && self.account_label.is_some(),
+                |row| {
+                    row.child(
+                        div()
+                            .id("refresh-chats-button")
+                            .size(px(36.))
+                            .flex_none()
+                            .rounded(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.request_sync_chats(cx);
+                            }))
+                            .child(
+                                svg()
+                                    .path("icons/refresh.svg")
+                                    .size(px(20.))
+                                    .text_color(rgb(0xF2F2F5)),
+                            ),
+                    )
+                },
             )
             .when(self.open_chat.is_some(), |row| {
                 row.child(
@@ -892,13 +1268,24 @@ impl Render for MobileShell {
                     .flex_col()
                     .gap(px(10.))
                     .children(self.chats.iter().enumerate().map(|(index, chat)| {
-                        let last = chat.messages.last();
-                        let preview = last
-                            .map(|msg| msg.text.clone())
-                            .unwrap_or_else(|| "Start a conversation".to_owned());
-                        let time = last.map(|msg| msg.time).unwrap_or("");
+                        let preview = if !chat.preview.is_empty() {
+                            chat.preview.clone()
+                        } else {
+                            chat.messages
+                                .last()
+                                .map(|msg| msg.text.clone())
+                                .unwrap_or_else(|| "Start a conversation".to_owned())
+                        };
+                        let time = if !chat.time.is_empty() {
+                            chat.time.clone()
+                        } else {
+                            chat.messages
+                                .last()
+                                .map(|msg| msg.time.clone())
+                                .unwrap_or_default()
+                        };
                         div()
-                            .id(chat.id)
+                            .id(SharedString::from(chat.id.clone()))
                             .w_full()
                             .px(px(14.))
                             .py(px(12.))
@@ -921,7 +1308,7 @@ impl Render for MobileShell {
                                     .justify_center()
                                     .text_color(rgb(0xFFFFFF))
                                     .text_size(px(15.))
-                                    .child(chat.initials),
+                                    .child(chat.initials.clone()),
                             )
                             .child(
                                 div()
@@ -944,7 +1331,7 @@ impl Render for MobileShell {
                                                     .text_size(px(16.))
                                                     .text_color(rgb(0xF2F2F5))
                                                     .truncate()
-                                                    .child(chat.title),
+                                                    .child(chat.title.clone()),
                                             )
                                             .child(
                                                 div()
@@ -1230,7 +1617,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v5-m7"
+    "android-gpui-v6-m7-live"
 }
 
 #[cfg(target_os = "android")]
@@ -1272,6 +1659,20 @@ fn android_main(app: android_activity::AndroidApp) {
                             shell.apply_sign_in(mode, host, label, cx);
                         });
                     }
+                    if SYNC_DIRTY.swap(false, Ordering::SeqCst) {
+                        let events: Vec<SyncEvent> = SYNC_EVENTS
+                            .lock()
+                            .ok()
+                            .map(|mut q| std::mem::take(&mut *q))
+                            .unwrap_or_default();
+                        if !events.is_empty() {
+                            let _ = back_entity.update(cx, |shell, cx| {
+                                for event in events {
+                                    shell.apply_sync_event(event, cx);
+                                }
+                            });
+                        }
+                    }
                 }
             })
             .detach();
@@ -1286,6 +1687,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v5-m7");
+        assert_eq!(experimental_milestone(), "android-gpui-v6-m7-live");
     }
 }

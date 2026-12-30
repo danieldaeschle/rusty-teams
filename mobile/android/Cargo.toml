@@ -52,6 +52,8 @@ crate-type = ["cdylib", "rlib"]
 gpui = { package = "gpui-pre", version = "=0.3.10", default-features = false }
 gpui-mobile = { package = "gpui-pre-mobile", git = "https://github.com/longbridge/gpui-mobile", default-features = false }
 log = "0.4"
+serde.workspace = true
+serde_json.workspace = true
 session.workspace = true
 store.workspace = true
 chatsvc.workspace = true

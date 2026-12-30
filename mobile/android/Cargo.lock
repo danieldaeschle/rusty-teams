@@ -4078,6 +4078,8 @@ dependencies = [
  "gpui-pre-mobile",
  "jni 0.21.1",
  "log",
+ "serde",
+ "serde_json",
  "session",
  "store",
  "teams-core",
