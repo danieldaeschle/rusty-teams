@@ -898,31 +898,46 @@ fn inhibit_runtime() -> Option<&'static tokio::runtime::Runtime> {
         .as_ref()
 }
 
+/// A session bus that never answers must not stall the notification center, so connecting to it
+/// and asking whether notifications are inhibited give up after this.
+const INHIBITED_TIMEOUT: Duration = Duration::from_secs(2);
+
 pub fn notifications_inhibited() -> bool {
     let Some(runtime) = inhibit_runtime() else {
         return false;
     };
-    runtime.block_on(async {
+    runtime.block_on(inhibited_within(INHIBITED_TIMEOUT, async {
         let Ok(connection) = Connection::session().await else {
             return false;
         };
-        let reply = connection
-            .call_method(
-                Some(SERVICE),
-                PATH,
-                Some("org.freedesktop.DBus.Properties"),
-                "Get",
-                &(INTERFACE, "Inhibited"),
-            )
-            .await;
-        let Ok(reply) = reply else {
-            return false;
-        };
-        let Ok(value) = reply.body().deserialize::<OwnedValue>() else {
-            return false;
-        };
-        bool::try_from(value).unwrap_or(false)
-    })
+        inhibited_on(&connection).await
+    }))
+}
+
+async fn inhibited_within(
+    timeout: Duration,
+    reply: impl std::future::Future<Output = bool>,
+) -> bool {
+    tokio::time::timeout(timeout, reply).await.unwrap_or(false)
+}
+
+async fn inhibited_on(connection: &Connection) -> bool {
+    let reply = connection
+        .call_method(
+            Some(SERVICE),
+            PATH,
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &(INTERFACE, "Inhibited"),
+        )
+        .await;
+    let Ok(reply) = reply else {
+        return false;
+    };
+    let Ok(value) = reply.body().deserialize::<OwnedValue>() else {
+        return false;
+    };
+    bool::try_from(value).unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -1125,6 +1140,45 @@ mod tests {
     #[test]
     fn missing_inhibited_property_is_not_quiet() {
         let _ = notifications_inhibited();
+    }
+
+    #[test]
+    fn asking_the_desktop_about_inhibited_does_not_stall() {
+        let started = Instant::now();
+        let _ = notifications_inhibited();
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_notification_daemon_that_never_answers_is_not_quiet() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let started = Instant::now();
+        let quiet = runtime.block_on(inhibited_within(
+            Duration::from_millis(50),
+            std::future::pending::<bool>(),
+        ));
+        assert!(!quiet);
+        assert!(started.elapsed() >= Duration::from_millis(40));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn an_answered_inhibited_lookup_keeps_the_desktops_answer() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        assert!(runtime.block_on(inhibited_within(
+            Duration::from_secs(1),
+            std::future::ready(true)
+        )));
+        assert!(!runtime.block_on(inhibited_within(
+            Duration::from_secs(1),
+            std::future::ready(false)
+        )));
     }
 
     #[test]
