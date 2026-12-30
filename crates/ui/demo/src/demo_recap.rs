@@ -6,7 +6,8 @@ use chrono::{DateTime, Duration, Utc};
 
 pub const DEMO_RECAP_CHAT: &str = "demo-chat-meeting-standup";
 const ORGANIZER_ID: &str = "demo-me";
-const OCCURRENCE_DAYS: [i64; 3] = [0, 1, 2];
+const OCCURRENCE_DAYS: [i64; 4] = [0, 1, 2, 3];
+const DAYS_WITHOUT_ACCESS: &str = "3";
 const DEMO_RECORDING_URL: &str = "https://demo.sharepoint.example/personal/demo/Recordings/standup";
 const SHORT_EXPIRY_DAYS: i64 = 5;
 const LONG_EXPIRY_DAYS: i64 = 58;
@@ -59,8 +60,13 @@ pub fn occurrences(conversation_id: &str, now: DateTime<Utc>) -> Vec<Occurrence>
             duration_seconds: Some(920 + days_ago as u64 * 65),
             organizer_id: Some(ORGANIZER_ID.to_owned()),
             audio_only: false,
+            file: None,
         })
         .collect()
+}
+
+pub fn is_without_access(occurrence: &Occurrence) -> bool {
+    occurrence.message_id.ends_with(DAYS_WITHOUT_ACCESS)
 }
 
 pub fn details(occurrence: &Occurrence, now: DateTime<Utc>) -> RecordingDetails {

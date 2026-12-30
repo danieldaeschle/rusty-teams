@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use chatsvc::{
-    Attendance, AttendanceReport, Occurrence, Recap, RecordingDetails, TranscriptFormat,
-    TranscriptTurn, days_until_expiry,
+    Attendance, AttendanceReport, Occurrence, Recap, RecordingDetails, TranscriptError,
+    TranscriptFormat, TranscriptTurn, days_until_expiry,
 };
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::component::WindowExt as _;
@@ -25,7 +25,7 @@ use crate::downloads::{self, DownloadState};
 use crate::i18n::tr;
 use crate::message_actions::SharedRecap;
 use crate::notice::short_error;
-use crate::recap::{Load, delete_question, occurrence_label, save_name};
+use crate::recap::{Load, RecordingAccess, delete_question, occurrence_label, save_name};
 use crate::rows::{MeetingInfo, MeetingSlot};
 use crate::runtime;
 use crate::views::call_notice::RecapShare;
@@ -96,7 +96,8 @@ pub(super) struct RecapState {
     attendance: Load<Attendance>,
     query: String,
     downloads: HashMap<RecapDownload, DownloadState>,
-    generation: u64,
+    pub(super) access: RecordingAccess,
+    pub(super) generation: u64,
     expiry_days: HashMap<String, i64>,
 }
 
@@ -112,6 +113,7 @@ impl Default for RecapState {
             attendance: Load::Loading,
             query: String::new(),
             downloads: HashMap::new(),
+            access: RecordingAccess::default(),
             generation: 0,
             expiry_days: HashMap::new(),
         }
@@ -142,7 +144,7 @@ impl ConversationView {
         self.recap.listing.ready().map_or(&[], Vec::as_slice)
     }
 
-    fn selected_occurrence(&self) -> Option<Occurrence> {
+    pub(super) fn selected_occurrence(&self) -> Option<Occurrence> {
         self.occurrences().get(self.recap.selected).cloned()
     }
 
@@ -188,6 +190,7 @@ impl ConversationView {
             let occurrences = demo_recap::occurrences(&conversation_id, now);
             self.recap.expiry_days = occurrences
                 .iter()
+                .filter(|occurrence| !demo_recap::is_without_access(occurrence))
                 .filter_map(|occurrence| {
                     let expires_at = demo_recap::details(occurrence, now).expires_at?;
                     Some((
@@ -395,7 +398,9 @@ impl ConversationView {
 
     pub(super) fn open_recap_pane(&mut self, cx: &mut Context<Self>) {
         self.refresh_shared_items(cx);
-        if matches!(self.recap.details, Load::Loading) {
+        if self.recap.access != RecordingAccess::Open {
+            self.select_occurrence(self.recap.selected, cx);
+        } else if matches!(self.recap.details, Load::Loading) {
             self.select_occurrence(0, cx);
         }
     }
@@ -409,6 +414,7 @@ impl ConversationView {
         self.recap.transcript = Load::Loading;
         self.recap.attendance = Load::Loading;
         self.recap.downloads.clear();
+        self.recap.access = RecordingAccess::Open;
         self.recap.generation += 1;
         let generation = self.recap.generation;
         cx.notify();
@@ -416,6 +422,11 @@ impl ConversationView {
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         if demo {
             let now = Utc::now();
+            if demo_recap::is_without_access(&occurrence) {
+                self.recap.access = RecordingAccess::Missing;
+                self.recap.attendance = Load::Ready(demo_recap::attendance(now));
+                return;
+            }
             self.recap.details = Load::Ready(demo_recap::details(&occurrence, now));
             self.recap.transcript = Load::Ready(demo_recap::transcript());
             self.recap.attendance = Load::Ready(demo_recap::attendance(now));
@@ -428,9 +439,19 @@ impl ConversationView {
         let held_at = occurrence.started_at;
         let loaded = runtime::spawn(async move {
             let recap = Recap::new(engine.remote().session());
-            let details = recap.details(&occurrence).await?;
+            let details = match recap.details(&occurrence).await {
+                Err(TranscriptError::AccessDenied) if occurrence.file.is_some() => {
+                    let waits = recap.waits_for_access(&occurrence).await;
+                    return Ok(Err(if waits {
+                        RecordingAccess::Requested
+                    } else {
+                        RecordingAccess::Missing
+                    }));
+                }
+                details => details?,
+            };
             let transcript = recap.transcript(&details).await.ok();
-            Ok::<_, chatsvc::TranscriptError>((details, transcript))
+            Ok::<_, TranscriptError>(Ok((details, transcript)))
         });
         let attendance = runtime::spawn(async move {
             Recap::new(attendance_engine.remote().session())
@@ -448,7 +469,8 @@ impl ConversationView {
                     return;
                 }
                 match loaded {
-                    Ok((details, transcript)) => {
+                    Ok(Err(access)) => this.recap.access = access,
+                    Ok(Ok((details, transcript))) => {
                         this.recap.details = Load::Ready(details);
                         this.recap.transcript = Load::Ready(transcript.unwrap_or_default());
                     }
@@ -555,6 +577,7 @@ impl ConversationView {
             RecapView {
                 occurrences: self.occurrences(),
                 selected: self.recap.selected,
+                access: self.recap.access,
                 details: &self.recap.details,
                 transcript: &self.recap.transcript,
                 attendance: &self.recap.attendance,
@@ -634,6 +657,7 @@ impl ConversationView {
             RecapCommand::Download(download) => self.pick_save_target(download, cx),
             RecapCommand::AskDelete => self.confirm_delete(window, cx),
             RecapCommand::KeepForever => self.remove_expiration(cx),
+            RecapCommand::RequestAccess => self.open_access_request(window, cx),
         }
     }
 
@@ -1015,6 +1039,7 @@ fn occurrence_of_call(recording: store::SavedRecording) -> Occurrence {
         duration_seconds: recording.duration_seconds,
         organizer_id: None,
         audio_only: false,
+        file: None,
     }
 }
 

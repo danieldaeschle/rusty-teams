@@ -170,6 +170,16 @@ pub(crate) fn original_name(content: &str) -> Option<String> {
     element_attribute(content, "OriginalName", "v").map(unescape)
 }
 
+/// The drive and the item of a finished recording.
+pub(crate) fn recording_storage(content: &str) -> Option<(String, String)> {
+    let id = |name| {
+        element_attribute(content, "RecordingStorage", name)
+            .filter(|id| !id.is_empty())
+            .map(unescape)
+    };
+    Some((id("driveId")?, id("driveItemId")?))
+}
+
 fn transcript_detail(content: &str) -> Option<Value> {
     let call_id =
         identifier(content, "callId").or_else(|| tag_text(content, "callId").map(str::trim))?;

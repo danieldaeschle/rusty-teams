@@ -73,6 +73,7 @@ mod pins;
 mod proposal;
 mod reactions;
 mod recap;
+mod recap_access;
 mod receipt_fade;
 mod render_env;
 mod scheduled;

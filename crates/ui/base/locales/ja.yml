@@ -2968,6 +2968,13 @@ reactions:
   search_emoji: "絵文字を検索"
   skin_tone_text: "スキン トーンを選択します。選択後、リアクションと絵文字はこのスキン トーンで表示されます。"
 recap:
+  access_help: "アクセスのヘルプについては、%{name} までお問い合わせください。"
+  access_requested: "アクセスを要求しました。アイテムの所有者が返信すると、メールが届きます。"
+  no_access: "レコーディングとトランスクリプトへのアクセスがない可能性があります。これらが存在する場合は、所有者にアクセスを要求してください。"
+  request_access: "アクセス許可を要求"
+  request_access_message: "アクセス許可をお願いします"
+  request_not_sent: "要求を送信できませんでした: %{reason}"
+  send_request: "要求を送信"
   remove_expiration: "有効期限を削除する"
   copy_link: "要約のリンクをコピーする"
   share: "要約を共有する"

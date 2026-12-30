@@ -3359,6 +3359,13 @@ reactions:
   search_emoji: "Search emoji"
   skin_tone_text: "Choose a skin tone. After selection, reactions and emoji will appear with this skin tone."
 recap:
+  access_help: "For help with access, contact %{name}."
+  access_requested: "You've requested access. You'll get an email when the item owner responds."
+  no_access: "You might not have access to the recording and transcript. If they exist, request access from the owner."
+  request_access: "Request access"
+  request_access_message: "I'd like access, please"
+  request_not_sent: "Couldn't send request: %{reason}"
+  send_request: "Send request"
   remove_expiration: "Remove expiration"
   copy_link: "Copy recap link"
   share: "Share Recap"

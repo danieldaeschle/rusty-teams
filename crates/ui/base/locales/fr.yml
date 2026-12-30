@@ -3359,6 +3359,13 @@ reactions:
   search_emoji: "Rechercher un emoji"
   skin_tone_text: "Choisissez une couleur de peau. Après la sélection, les réactions et les emojis s’affichent avec cette couleur de peau."
 recap:
+  access_help: "Pour obtenir de l’aide concernant l’accès, contactez %{name}."
+  access_requested: "Vous avez demandé l’accès. Vous recevrez un e-mail lorsque le propriétaire de l’élément répondra."
+  no_access: "Vous n’avez peut-être pas accès à l’enregistrement et à la transcription. S’ils existent, demandez l’accès au ou à la propriétaire."
+  request_access: "Demander l’accès"
+  request_access_message: "Merci de m’octroyer l’accès"
+  request_not_sent: "Impossible d’envoyer la demande: %{reason}"
+  send_request: "Envoyer une requête"
   remove_expiration: "Supprimer l'expiration"
   copy_link: "Copier le lien de résumé"
   share: "Partager le résumé"

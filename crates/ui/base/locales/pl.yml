@@ -3359,6 +3359,13 @@ reactions:
   search_emoji: "Szukaj emoji"
   skin_tone_text: "Wybierz odcień skóry. Po zaznaczeniu reakcje i emoji będą wyświetlane z tym odcieniem skóry."
 recap:
+  access_help: "Aby uzyskać pomoc dotyczącą dostępu, skontaktuj się z użytkownikiem %{name}."
+  access_requested: "Poproszono o dostęp. Otrzymasz wiadomość e-mail, gdy właściciel elementu odpowie."
+  no_access: "Być może nie masz dostępu do nagrania i transkrypcji. Jeśli istnieją, poproś właściciela o dostęp."
+  request_access: "Poproś o dostęp"
+  request_access_message: "Chcę uzyskać dostęp, proszę"
+  request_not_sent: "Nie można wysłać żądania: %{reason}"
+  send_request: "Wyślij żądanie"
   remove_expiration: "Usuń wygaśnięcie"
   copy_link: "Kopiuj link do podsumowania"
   share: "Udostępnij podsumowanie"

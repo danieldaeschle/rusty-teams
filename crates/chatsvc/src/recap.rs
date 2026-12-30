@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -17,6 +17,8 @@ const RECORDING_EVENT: &str = "#microsoft.graph.callRecordingEventMessageDetail"
 const RECORDING_SUCCESS: &str = "success";
 const SITE_SCOPE: &str = ".default";
 const ATTENDANCE_SCOPE: &str = "OnlineMeetingArtifact.Read.All";
+const REQUEST_PENDING: &str = "pending";
+const RECORDING_MESSAGE: &str = "RichText/Media_CallRecording";
 const AUDIO_ONLY_MARKER: &str = "videoContent=\"CurtainOnly\"";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +30,32 @@ pub struct Occurrence {
     pub duration_seconds: Option<u64>,
     pub organizer_id: Option<String>,
     pub audio_only: bool,
+    pub file: Option<RecordingFile>,
+}
+
+/// Where the message of a recording says the file is. Known to who may not open it, too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordingFile {
+    pub drive_id: String,
+    pub item_id: String,
+}
+
+impl RecordingFile {
+    fn url(&self, site: &str, action: &str) -> String {
+        format!(
+            "{site}/_api/v2.1/drives/{}/items/{}/{action}",
+            encode(&self.drive_id),
+            encode(&self.item_id)
+        )
+    }
+
+    pub fn access_request(&self, site: &str, message: &str) -> Request {
+        Request {
+            method: Method::Post,
+            body: Some(serde_json::json!({"message": message})),
+            ..Request::get(self.url(site, "requestAccess"))
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,13 +152,18 @@ impl<'a> Recap<'a> {
     pub async fn occurrences(&self, thread_id: &str) -> Result<Vec<Occurrence>, TranscriptError> {
         let mut found = Vec::new();
         let mut audio_only_names = HashSet::new();
+        let mut files = HashMap::new();
         self.transcripts
             .visit_message_pages(thread_id, |page| {
                 found.extend(parse_occurrences(&graph_event_page(thread_id, page)));
                 audio_only_names.extend(parse_audio_only_names(page));
+                files.extend(parse_recording_files(page));
                 false
             })
             .await?;
+        for occurrence in &mut found {
+            occurrence.file = files.remove(&occurrence.message_id);
+        }
         let occurrences = sorted_occurrences(with_audio_only(found, &audio_only_names));
         let deleted = self.deleted_recordings(&occurrences).await;
         Ok(without_deleted(occurrences, &deleted))
@@ -277,6 +310,38 @@ impl<'a> Recap<'a> {
             .await
             .map(|_| ())
             .map_err(request_failure)
+    }
+
+    /// Asks the owner of the recording for access. They get a mail from SharePoint.
+    pub async fn request_access(
+        &self,
+        occurrence: &Occurrence,
+        message: &str,
+    ) -> Result<(), TranscriptError> {
+        let file = occurrence
+            .file
+            .as_ref()
+            .ok_or(TranscriptError::NoRecording)?;
+        let site = site_origin(&occurrence.recording_url);
+        let request = file.access_request(&site, message);
+        self.session
+            .send(request, &Scope::new(site, SITE_SCOPE))
+            .await
+            .map(|_| ())
+            .map_err(request_failure)
+    }
+
+    /// Whether an earlier request for access still waits for its answer.
+    pub async fn waits_for_access(&self, occurrence: &Occurrence) -> bool {
+        let Some(file) = &occurrence.file else {
+            return false;
+        };
+        let site = site_origin(&occurrence.recording_url);
+        let url = file.url(&site, "viewpoint/accessRequest");
+        self.session
+            .request(Method::Get, &url, &Scope::new(site, SITE_SCOPE), None)
+            .await
+            .is_ok_and(|answer| answer.body["requestStatus"].as_str() == Some(REQUEST_PENDING))
     }
 
     /// The recording stays until somebody deletes it.
@@ -464,6 +529,7 @@ pub fn parse_occurrences(messages_json: &Value) -> Vec<Occurrence> {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
                 audio_only: false,
+                file: None,
             })
         })
         .collect()
@@ -476,14 +542,29 @@ pub fn parse_audio_only_names(chatsvc_messages_json: &Value) -> HashSet<String> 
         .into_iter()
         .flatten()
         .filter(|message| {
-            message.get("messagetype").and_then(Value::as_str)
-                == Some("RichText/Media_CallRecording")
+            message.get("messagetype").and_then(Value::as_str) == Some(RECORDING_MESSAGE)
         })
         .filter_map(|message| message.get("content").and_then(Value::as_str))
         .filter(|content| content.contains(AUDIO_ONLY_MARKER))
         // Unescaped like the recording's own name (`recording_detail`). Not its `Title`: that is
         // the meeting subject, which every recording of a series shares.
         .filter_map(crate::graph_events::original_name)
+        .collect()
+}
+
+/// By message id.
+fn parse_recording_files(chatsvc_messages_json: &Value) -> HashMap<String, RecordingFile> {
+    chatsvc_messages_json["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|message| message["messagetype"].as_str() == Some(RECORDING_MESSAGE))
+        .filter_map(|message| {
+            let (drive_id, item_id) =
+                crate::graph_events::recording_storage(message["content"].as_str()?)?;
+            let id = crate::json_id::id_text(&message["id"])?;
+            Some((id, RecordingFile { drive_id, item_id }))
+        })
         .collect()
 }
 
@@ -789,6 +870,24 @@ mod tests {
         assert_eq!(
             audio_only,
             [("1", true), ("2", false), ("4", false), ("3", false)]
+        );
+    }
+
+    #[test]
+    fn the_file_of_a_recording_is_read_from_its_message() {
+        let content = r#"<URIObject><RecordingStatus status="Success" code="200"></RecordingStatus><RecordingStorage type="MeetingOrganizerOneDrive" driveId="b!drive-1" driveItemId="01ITEM"></RecordingStorage></URIObject>"#;
+        let page = serde_json::json!({"messages": [
+            {"id": "1", "messagetype": "RichText/Media_CallRecording", "content": content},
+            {"id": "2", "messagetype": "RichText/Media_CallRecording", "content": "<URIObject></URIObject>"},
+            {"id": "3", "messagetype": "RichText/Html", "content": content},
+        ]});
+        let file = RecordingFile {
+            drive_id: "b!drive-1".into(),
+            item_id: "01ITEM".into(),
+        };
+        assert_eq!(
+            parse_recording_files(&page),
+            HashMap::from([("1".to_owned(), file)])
         );
     }
 

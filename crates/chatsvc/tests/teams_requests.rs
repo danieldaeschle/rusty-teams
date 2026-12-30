@@ -15,6 +15,7 @@ use chatsvc::presence::{
     ActivityReporting, ForcedAvailability, ForcedKind, PresenceService, StatusNote,
     WorkLocationKind,
 };
+use chatsvc::recap::RecordingFile;
 use chatsvc::{
     ActivityFeed, ChatRequests, Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result,
     ScheduledDrafts, TeamAdmin, TeamPrivacy, ThreadMembers,
@@ -115,6 +116,7 @@ fn check(name: &str, request: &Request) {
         Some("personal presence") => PERSONAL_PRESENCE_SERVICE,
         Some("middle tier") => MIDDLE_TIER,
         Some("chat list service") => "https://teams.cloud.microsoft/api/csa/emea/api/v1/",
+        Some("sharepoint") => "https://contoso-my.sharepoint.com/_api/v2.1/",
         Some("provisioning") => "https://teams.cloud.microsoft/fabric/emea/templates/api/",
         _ => SERVICE,
     };
@@ -125,6 +127,19 @@ fn check(name: &str, request: &Request) {
         expected,
         request.body.as_ref().unwrap_or(&Value::Null),
     );
+}
+
+#[test]
+fn access_to_a_recording_is_requested_as_teams_does() {
+    let file = RecordingFile {
+        drive_id: "b!drive".into(),
+        item_id: "item".into(),
+    };
+    let request = file.access_request(
+        "https://contoso-my.sharepoint.com",
+        "I'd like access, please",
+    );
+    check("request access to a recording", &request);
 }
 
 #[tokio::test]

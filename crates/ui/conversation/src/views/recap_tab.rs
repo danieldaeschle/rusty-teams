@@ -24,9 +24,9 @@ use crate::channel_files::SharedItem;
 use crate::downloads::DownloadState;
 use crate::i18n::{tr, tr_with};
 use crate::recap::{
-    Load, attendance_failed, attendance_off, clock_label, empty_recap, expiry_is_urgent,
-    expiry_label, highlight_segments, matching_turns, no_transcript, occurrence_label,
-    shows_recording, span_label, time_label,
+    Load, RecordingAccess, attendance_failed, attendance_off, clock_label, empty_recap,
+    expiry_is_urgent, expiry_label, highlight_segments, matching_turns, no_transcript,
+    occurrence_label, shows_recording, span_label, time_label,
 };
 use crate::theme;
 
@@ -60,6 +60,7 @@ pub enum RecapCommand {
     Download(RecapDownload),
     AskDelete,
     KeepForever,
+    RequestAccess,
     Retry,
 }
 
@@ -68,6 +69,7 @@ pub type RecapRun = Rc<dyn Fn(RecapCommand, &mut Window, &mut App)>;
 pub struct RecapView<'a> {
     pub occurrences: &'a [Occurrence],
     pub selected: usize,
+    pub access: RecordingAccess,
     pub details: &'a Load<RecordingDetails>,
     pub transcript: &'a Load<Vec<TranscriptTurn>>,
     pub attendance: &'a Load<Attendance>,
@@ -217,6 +219,30 @@ fn recording_card(details: &RecordingDetails) -> Div {
                 .child(icon(IconName::Play, PLAY_GLYPH, gpui_kit::white())),
         )
         .child(labels)
+}
+
+/// Instead of the recording and its transcript, for who may not open them.
+fn missing_access(access: RecordingAccess, run: &RecapRun) -> Option<Div> {
+    let body = match access {
+        RecordingAccess::Open => return None,
+        RecordingAccess::Requested => muted(tr("recap.access_requested")).into_any_element(),
+        RecordingAccess::Missing => {
+            let run = run.clone();
+            v_flex()
+                .items_start()
+                .gap(px(10.))
+                .child(muted(tr("recap.no_access")))
+                .child(
+                    Button::new("recap-request-access")
+                        .label(tr("recap.request_access"))
+                        .on_click(move |_, window, cx| {
+                            run(RecapCommand::RequestAccess, window, cx)
+                        }),
+                )
+                .into_any_element()
+        }
+    };
+    Some(section(tr("recap.recording")).child(body))
 }
 
 fn recording_section(view: &RecapView, run: &RecapRun) -> Div {
@@ -630,10 +656,14 @@ pub fn render_recap(view: RecapView, run: &RecapRun) -> AnyElement {
                         .px(px(SIDE_PADDING))
                         .gap(px(SECTION_GAP))
                         .child(picker(&view, offset, today, run))
-                        .when(shows_recording(view.details), |column| {
-                            column.child(recording_section(&view, run))
+                        .map(|column| match missing_access(view.access, run) {
+                            Some(missing) => column.child(missing),
+                            None => column
+                                .when(shows_recording(view.details), |column| {
+                                    column.child(recording_section(&view, run))
+                                })
+                                .child(transcript_section(&view, run)),
                         })
-                        .child(transcript_section(&view, run))
                         .child(attendance_section(&view, run)),
                 )
             })

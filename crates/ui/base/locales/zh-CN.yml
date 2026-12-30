@@ -3359,6 +3359,13 @@ reactions:
   search_emoji: "搜索表情符号"
   skin_tone_text: "选择肤色。选择后，表情符号将以此肤色显示。"
 recap:
+  access_help: "有关访问权限的帮助，请联系 %{name}。"
+  access_requested: "你已请求访问。当项目所有者响应时，你将收到一封电子邮件。"
+  no_access: "你可能无权访问该录制内容和脚本。如果该录制内容和脚本存在，请向其所有者请求访问权限。"
+  request_access: "请求访问权限"
+  request_access_message: "我想要访问，请"
+  request_not_sent: "无法发送请求: %{reason}"
+  send_request: "发送请求"
   remove_expiration: "删除过期时间"
   copy_link: "复制概括链接"
   share: "共享概括"

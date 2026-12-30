@@ -3359,6 +3359,13 @@ reactions:
   search_emoji: "Emoji suchen"
   skin_tone_text: "Hautton auswählen. Nach der Auswahl werden Reaktionen und Emojis mit diesem Hautton angezeigt."
 recap:
+  access_help: "Wenn Sie Hilfe beim Zugriff benötigen, wenden Sie sich an %{name}."
+  access_requested: "Sie haben Zugriff angefordert. Sie erhalten eine E-Mail, wenn der Elementbesitzer antwortet."
+  no_access: "Möglicherweise haben Sie keinen Zugriff auf die Aufzeichnung und das Transkript. Wenn sie vorhanden sind, fordern Sie den Zugriff vom Besitzer an."
+  request_access: "Zugriff anfordern"
+  request_access_message: "Ich möchte bitte Zugriff"
+  request_not_sent: "Anforderung konnte nicht gesendet werden: %{reason}"
+  send_request: "Anforderung senden"
   remove_expiration: "Ablaufdatum entfernen"
   copy_link: "Zusammenfassungslink kopieren"
   share: "Zusammenfassung teilen"

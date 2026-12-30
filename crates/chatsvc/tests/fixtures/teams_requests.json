@@ -1,6 +1,13 @@
 {
   "about": "What the public Teams web script (teams.microsoft.com, 2026-12-24) sends for our writes. `body`: a word in <> stands for any value of that kind, a key that ends with ? may be missing. `differs`: what we send on purpose although the script does not show it, with the reason. `service`: presence for the presence service, middle tier for the Teams middle tier, personal for the chat service of a personal account, else the chat service. No data of a real account.",
   "requests": {
+    "request access to a recording": {
+      "source": "services-MeetingRecapSwaservice.js, getRequestMeetingRecapPermissionRequest (static trace)",
+      "method": "POST",
+      "service": "sharepoint",
+      "path": "drives/b!drive/items/item/requestAccess",
+      "body": { "message": "I'd like access, please" }
+    },
     "edit channel description": {
       "source": "Teams Web worker inner~2-b9ff91693696bd69, EditChannelMTJob with description supplied and displayName undefined (static trace)",
       "method": "PATCH",

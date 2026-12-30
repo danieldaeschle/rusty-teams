@@ -3359,6 +3359,13 @@ reactions:
   search_emoji: "Tìm emoji"
   skin_tone_text: "Chọn tông màu da. Sau khi chọn, các phản ứng và biểu tượng cảm xúc sẽ xuất hiện với tông màu da này."
 recap:
+  access_help: "Để được trợ giúp về quyền truy nhập, hãy liên hệ với %{name}."
+  access_requested: "Bạn đã yêu cầu quyền truy nhập. Bạn sẽ nhận được email khi chủ sở hữu mục phản hồi."
+  no_access: "Bạn có thể không có quyền truy nhập vào bản ghi và bản chép lời. Nếu các nội dung này có tồn tại, hãy yêu cầu quyền truy nhập từ chủ sở hữu."
+  request_access: "Yêu cầu quyền truy cập"
+  request_access_message: "Tôi muốn được cấp quyền truy nhập, cảm ơn bạn"
+  request_not_sent: "Không thể gửi yêu cầu: %{reason}"
+  send_request: "Gửi yêu cầu"
   remove_expiration: "Bỏ thời hạn"
   copy_link: "Sao chép liên kết tóm lược"
   share: "Chia sẻ bản tóm lược"

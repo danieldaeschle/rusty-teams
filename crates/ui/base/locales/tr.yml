@@ -3359,6 +3359,13 @@ reactions:
   search_emoji: Emoji ara
   skin_tone_text: "Cilt tonu seçin. Seçimden sonra tepkiler ve emoji bu cilt tonuyla görüntülenecek."
 recap:
+  access_help: "Erişimle ilgili yardım almak için %{name} ile iletişime geçin."
+  access_requested: "Erişim isteğinde bulundunuz. Öğe sahibi yanıt verdiğinde bir e-posta alacaksınız."
+  no_access: "Kayıt ve transkripte erişiminiz olmayabilir. Varsa, sahibinden erişim izni isteyin."
+  request_access: "Erişim izni iste"
+  request_access_message: "Erişim izni istiyorum."
+  request_not_sent: "İstek gönderilemedi: %{reason}"
+  send_request: "İstek gönder"
   remove_expiration: "Süre sonunu kaldır"
   copy_link: "Özet bağlantısını kopyala"
   share: "Özeti Paylaş"
