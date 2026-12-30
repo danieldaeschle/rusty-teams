@@ -68,6 +68,7 @@ pub use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
 mod channel_lock;
 mod chat_request;
 mod jump;
+mod new_messages;
 mod notes_space;
 mod open;
 pub(crate) use open::user_active;
@@ -509,6 +510,7 @@ pub struct ConversationView {
     right_press: RightPress,
     receipt_fade: receipt_fade::ReceiptFade,
     appear_tracker: appear_tracker::AppearTracker,
+    new_messages: new_messages::NewMessages,
     find_panel: Option<Entity<FindPanel>>,
     find_subscription: Option<Subscription>,
     group_name: GroupNameSlot,
@@ -1307,6 +1309,7 @@ impl ConversationView {
             right_press: RightPress::default(),
             receipt_fade: receipt_fade::ReceiptFade::default(),
             appear_tracker: appear_tracker::AppearTracker::default(),
+            new_messages: Default::default(),
             find_panel: None,
             find_subscription: None,
             group_name: GroupNameSlot::default(),
@@ -1371,6 +1374,7 @@ impl ConversationView {
             return;
         }
         self.covered = covered;
+        self.new_messages.forget_all();
         if let Some(pane) = &self.thread_pane {
             pane.view
                 .update(cx, |view, cx| view.set_covered(covered, cx));
@@ -1492,6 +1496,7 @@ impl ConversationView {
                     self.on_pins_changed(conversation_id, cx);
                 }
             }
+            AppEvent::MessagesInFront(messages) => self.say_new_messages(messages, cx),
             AppEvent::Images(keys) => self.remeasure_images(keys, cx),
             AppEvent::Cards(conversation_id) => self.refresh_cards(conversation_id, cx),
             AppEvent::Jump if self.pinned || self.pinned_thread.is_some() => {}
@@ -2531,6 +2536,7 @@ impl Render for ConversationView {
             self.appear_tracker
                 .take_over_room(TYPING_ROOM - COMPOSER_TOP_GAP, Instant::now());
         }
+        self.new_messages.read_aloud = window.is_a11y_active();
         let rows = self.rows.clone();
         let rows_seen = self.feed_rows_seen.clone();
         let env = RenderEnv {
@@ -2978,7 +2984,8 @@ impl Render for ConversationView {
                     )),
                 },
             )
-            .child(self.render_drop_overlay(cx));
+            .child(self.render_drop_overlay(cx))
+            .children(self.new_messages.elements());
         let root = root
             .child(
                 h_flex()

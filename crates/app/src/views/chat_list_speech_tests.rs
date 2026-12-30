@@ -64,6 +64,21 @@ pub(super) fn nodes(visual: &mut VisualTestContext, role: &str, label: &str) -> 
         .collect()
 }
 
+/// The texts that are nodes of their own, not the name of a control.
+pub(super) fn spoken_texts(visual: &mut VisualTestContext) -> Vec<String> {
+    let labels = tree(visual)
+        .into_values()
+        .filter(|node| node["aria"]["role"] == "Label");
+    labels
+        .map(|node| {
+            node["aria"]["value"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
 pub(super) fn node(visual: &mut VisualTestContext, role: &str, label: &str) -> Value {
     let mut found = nodes(visual, role, label);
     assert_eq!(found.len(), 1, "{role} {label:?}: {found:?}");
