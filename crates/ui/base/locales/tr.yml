@@ -2824,12 +2824,13 @@ state:
     urgent_toast: "%{sender} acil bir ileti gönderdi"
   notifications:
     turn_off: Bildirimleri kapat
-    turn_on: Bildirimleri aç
   post_follow:
-    turned_on: Bildirimler açıldı
-    turned_off: Bildirimler kapatıldı
-    turn_on_failed: Bildirimler açılamadı
-    turn_off_failed: Bildirimler kapatılamadı
+    follow: "İleti dizisini takip et"
+    unfollow: "İleti dizisinin takibini bırak"
+    turned_on: "Konu takip ediliyor"
+    turned_off: "Konu artık takip edilmiyor"
+    turn_on_failed: "Konu takip edilemedi"
+    turn_off_failed: "Konunun takibi bırakılamadı"
   presence:
     last_seen: "Son görülme: %{time}"
     notify_when_available: Uygun olduğunda bildir

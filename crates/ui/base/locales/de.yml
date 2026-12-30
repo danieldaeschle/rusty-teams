@@ -2824,12 +2824,13 @@ state:
     urgent_toast: "%{sender} hat eine dringende Nachricht gesendet"
   notifications:
     turn_off: "Benachrichtigungen deaktivieren"
-    turn_on: "Benachrichtigungen aktivieren"
   post_follow:
-    turned_on: "Benachrichtigungen aktiviert"
-    turned_off: "Benachrichtigungen deaktiviert"
-    turn_on_failed: "Benachrichtigungen konnten nicht aktiviert werden"
-    turn_off_failed: "Benachrichtigungen konnten nicht deaktiviert werden"
+    follow: "Thread folgen"
+    unfollow: "Thread nicht mehr folgen"
+    turned_on: "Sie folgen dem Thread"
+    turned_off: "Sie folgen dem Thread nicht mehr"
+    turn_on_failed: "Dem Thread konnte nicht gefolgt werden"
+    turn_off_failed: "Das Folgen des Threads konnte nicht beendet werden"
   presence:
     last_seen: "Zuletzt online: %{time}"
     notify_when_available: "Bei Verfügbarkeit benachrichtigen"

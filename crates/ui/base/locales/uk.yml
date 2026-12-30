@@ -2824,12 +2824,13 @@ state:
     urgent_toast: "%{sender} надсилає термінове повідомлення"
   notifications:
     turn_off: "Вимкнути сповіщення"
-    turn_on: "Увімкнути сповіщення"
   post_follow:
-    turned_on: "Сповіщення ввімкнуто"
-    turned_off: "Сповіщення вимкнуто"
-    turn_on_failed: "Не вдалося ввімкнути сповіщення"
-    turn_off_failed: "Не вдалося вимкнути сповіщення"
+    follow: "Підписатися на розмову"
+    unfollow: "Відписатися від розмови"
+    turned_on: "Ви стежите за гілкою"
+    turned_off: "Ви більше не стежите за гілкою"
+    turn_on_failed: "Не вдалося почати стежити за гілкою"
+    turn_off_failed: "Не вдалося припинити стежити за гілкою"
   presence:
     last_seen: "Останній вхід %{time}"
     notify_when_available: "Сповіщати, коли на місці"

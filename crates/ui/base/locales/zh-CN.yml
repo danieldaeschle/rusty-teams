@@ -2824,12 +2824,13 @@ state:
     urgent_toast: "%{sender} 已发送紧急消息"
   notifications:
     turn_off: "关闭通知"
-    turn_on: "打开通知"
   post_follow:
-    turned_on: "已启用通知"
-    turned_off: "已禁用通知"
-    turn_on_failed: "无法打开通知"
-    turn_off_failed: "无法禁用通知"
+    follow: "关注会话"
+    unfollow: "取消关注会话"
+    turned_on: "已关注会话"
+    turned_off: "已取消关注会话"
+    turn_on_failed: "无法关注会话"
+    turn_off_failed: "无法取消关注会话"
   presence:
     last_seen: "上次上线: %{time}"
     notify_when_available: "上线时通知我"

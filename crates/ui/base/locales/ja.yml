@@ -2476,12 +2476,13 @@ state:
     urgent_toast: "%{sender} さんが緊急メッセージを送信しました"
   notifications:
     turn_off: "通知をオフにする"
-    turn_on: "通知をオンにする"
   post_follow:
-    turned_on: "通知がオンになりました"
-    turned_off: "通知がオフになりました"
-    turn_on_failed: "通知をオンにできませんでした"
-    turn_off_failed: "通知をオフにできませんでした"
+    follow: "スレッドをフォロー"
+    unfollow: "スレッドのフォローを解除"
+    turned_on: "スレッドをフォローしました"
+    turned_off: "スレッドのフォローを解除しました"
+    turn_on_failed: "スレッドをフォローできませんでした"
+    turn_off_failed: "スレッドのフォローを解除できませんでした"
   presence:
     last_seen: "最終ログイン %{time}"
     notify_when_available: "連絡可能になったら通知する"

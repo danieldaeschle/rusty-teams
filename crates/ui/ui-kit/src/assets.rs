@@ -8,7 +8,7 @@ macro_rules! symbols {
     };
 }
 
-const SYMBOLS: [(&str, &[u8]); 219] = symbols![
+const SYMBOLS: [(&str, &[u8]); 221] = symbols![
     "account_circle",
     "add",
     "alarm",
@@ -88,6 +88,7 @@ const SYMBOLS: [(&str, &[u8]); 219] = symbols![
     "folder",
     "folder_delete",
     "folder_open",
+    "follow_thread",
     "format_clear",
     "format_color_text",
     "format_h1",
@@ -211,6 +212,7 @@ const SYMBOLS: [(&str, &[u8]); 219] = symbols![
     "undo",
     "unfold_less",
     "unfold_more",
+    "unfollow_thread",
     "upload",
     "verified_user",
     "videocam",

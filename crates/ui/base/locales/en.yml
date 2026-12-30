@@ -2824,12 +2824,13 @@ state:
     urgent_toast: "%{sender} sent an urgent message"
   notifications:
     turn_off: "Turn off notifications"
-    turn_on: "Turn on notifications"
   post_follow:
-    turned_on: "Notifications turned on"
-    turned_off: "Notifications turned off"
-    turn_on_failed: "Couldn't turn on notifications"
-    turn_off_failed: "Couldn't turn off notifications"
+    follow: "Follow thread"
+    unfollow: "Unfollow thread"
+    turned_on: "Thread followed"
+    turned_off: "Thread unfollowed"
+    turn_on_failed: "Couldn't follow the thread"
+    turn_off_failed: "Couldn't unfollow the thread"
   presence:
     last_seen: "Last seen %{time}"
     notify_when_available: "Notify when available"

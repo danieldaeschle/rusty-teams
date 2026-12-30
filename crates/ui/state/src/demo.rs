@@ -3383,6 +3383,26 @@ fn threads_channel_messages() -> Vec<MessageRecord> {
             "Latency is back under 300 ms.",
         ),
         post(
+            "i6",
+            lea,
+            at(1, 13, 40),
+            "The nightly backup failed again. Does anyone know why?",
+        ),
+        reply(
+            "i6r1",
+            "i6",
+            mara,
+            at(1, 13, 55),
+            "The disk was full, I cleared the old snapshots.",
+        ),
+        reply(
+            "i6r2",
+            "i6",
+            jonas,
+            at(1, 14, 1),
+            "I will add an alert for it.",
+        ),
+        post(
             "i3",
             lea,
             at(0, 9, 15),

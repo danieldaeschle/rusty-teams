@@ -2824,12 +2824,13 @@ state:
     urgent_toast: "%{sender} đã gửi một tin nhắn khẩn cấp"
   notifications:
     turn_off: "Tắt thông báo"
-    turn_on: "Bật thông báo"
   post_follow:
-    turned_on: "Thông báo được bật"
-    turned_off: "Đã tắt thông báo"
-    turn_on_failed: "Không thể Bật thông báo"
-    turn_off_failed: "Không thể Tắt thông báo"
+    follow: "Theo dõi chuỗi chủ đề"
+    unfollow: "Bỏ theo dõi chuỗi chủ đề"
+    turned_on: "Đã theo dõi chuỗi"
+    turned_off: "Đã bỏ theo dõi chuỗi"
+    turn_on_failed: "Không thể theo dõi chuỗi"
+    turn_off_failed: "Không thể bỏ theo dõi chuỗi"
   presence:
     last_seen: "Xem gần nhất: %{time}"
     notify_when_available: "Thông báo khi sẵn sàng"
