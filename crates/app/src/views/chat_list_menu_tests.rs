@@ -189,11 +189,7 @@ fn collapse_all_switches_to_expand_all_when_all_sections_are_collapsed(cx: &mut 
     assert!(collapsed_sections(&visual, &app) > initial_collapsed);
     assert_eq!(
         open_menu(&mut visual, "chat-list-more"),
-        [
-            "Mark all as read",
-            "Expand all sections",
-            "Customize view"
-        ]
+        ["Mark all as read", "Expand all sections", "Customize view"]
     );
     choose(&mut visual, "Expand all sections");
     assert_eq!(collapsed_sections(&visual, &app), 0);
@@ -287,11 +283,7 @@ fn combined_view_filter_keeps_collapse_all_when_teams_section_is_collapsed(
     press(&mut visual, COLLAPSE_ALL);
     assert_eq!(
         open_menu(&mut visual, "chat-list-more"),
-        [
-            "Mark all as read",
-            "Expand all sections",
-            "Customize view"
-        ]
+        ["Mark all as read", "Expand all sections", "Customize view"]
     );
     // Close the open menu, open the chat filter, and type a query so the Teams section
     // and matching teams are held open despite TEAMS_SECTION_ID being stored collapsed.
