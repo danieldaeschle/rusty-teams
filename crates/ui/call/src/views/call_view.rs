@@ -2444,7 +2444,7 @@ mod tests {
         }
     }
 
-    /// The words are longest in other languages, and a muted person has a badge at the right.
+    /// The words are longest in other languages, and a muted person has a badge at the far end.
     #[gpui_kit::test]
     fn the_badges_end_before_the_mute_badge_in_every_language(cx: &mut TestAppContext) {
         use gpui_kit::px;
@@ -2457,11 +2457,13 @@ mod tests {
                 tile.marked = true;
                 let cx = drawn(tile, cx);
                 let badges = cx.debug_bounds(TILE_BADGES).unwrap();
-                let mute_badge = px(width - super::MUTE_BADGE_INSET - super::MUTE_BADGE_SIZE);
-                assert!(
-                    badges.right() < mute_badge,
-                    "{locale}, {width} px: {badges:?}"
-                );
+                let mute_badge = px(super::MUTE_BADGE_INSET + super::MUTE_BADGE_SIZE);
+                let room = if gpui_kit::mirrored() {
+                    badges.left()
+                } else {
+                    px(width) - badges.right()
+                };
+                assert!(room > mute_badge, "{locale}, {width} px: {badges:?}");
             }
         }
         app_base::ui_locale::apply_locale("en");
