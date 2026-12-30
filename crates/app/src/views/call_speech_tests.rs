@@ -1,0 +1,370 @@
+//! What the accessibility tree says about the window of a call.
+
+use std::time::Instant;
+
+use app_call::views::call_breakout::toggle_breakout_panel;
+use app_call_model::demo::{demo_options, demo_rooms};
+use calling::captions::{CaptionEntry, CaptionIdSource, CaptionState};
+use calling::{CallCommand, CallUpdate, MeetingRole, RaisedHand, Replacement, RosterEntry};
+use gpui_kit::{
+    AccessibleAction, AppContext as _, Entity, TestAppContext, VisualTestContext, px, size,
+};
+use serde_json::Value;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use super::button_speech_tests::mute_controls;
+use super::call_transcript::TranscriptPanel;
+use super::chat_list_speech_tests::{change, node, nodes, offers, press, tree};
+use crate::app_state::AppState;
+use crate::call::{ActiveCall, OptionsDialog};
+use crate::i18n::locale_test_lock;
+use crate::layout_guard::frames::{
+    call_window_context, collect, consult_calls, gallery_call, mount, sharing_call,
+};
+
+const ME: &str = "8:orgid:guard-me";
+
+struct CallWindow {
+    visual: VisualTestContext,
+    app: Entity<AppState>,
+    sent: UnboundedReceiver<CallCommand>,
+}
+
+impl CallWindow {
+    fn open(cx: &mut TestAppContext, mut call: ActiveCall, width: f32) -> Self {
+        let (commands, sent) = tokio::sync::mpsc::unbounded_channel();
+        call.commands = commands;
+        let (handle, app) = mount(cx);
+        let mut main = VisualTestContext::from_window(handle, cx);
+        change(&mut main, &app, |state, cx| {
+            state.call = Some(call);
+            cx.notify();
+        });
+        let mut visual = call_window_context(&mut main);
+        visual.simulate_resize(size(px(width), px(900.)));
+        visual.update(|window, _| window.activate_a11y_for_test());
+        collect(&mut visual, None);
+        CallWindow { visual, app, sent }
+    }
+
+    fn change(&mut self, change_call: impl FnOnce(&mut ActiveCall)) {
+        change(&mut self.visual, &self.app, |state, cx| {
+            change_call(state.call.as_mut().unwrap());
+            cx.notify();
+        });
+    }
+
+    fn apply(&mut self, update: CallUpdate) {
+        self.change(|call| call.model.apply(update));
+    }
+
+    fn click(&mut self, name: &str) {
+        press(&mut self.visual, name, AccessibleAction::Click);
+    }
+
+    fn button(&mut self, name: &str) -> Value {
+        node(&mut self.visual, "Button", name)
+    }
+
+    /// Answers the last request about the breakout rooms like the service.
+    fn answer_rooms(&mut self) {
+        self.change(|call| {
+            let board = &mut call.model.breakout_board;
+            let mut rooms = board.loaded.clone().unwrap_or_default();
+            demo_rooms(&mut rooms, board.running.clone().expect("a request"));
+            board.settle(Ok(rooms));
+        });
+    }
+
+    fn commands(&mut self) -> Vec<CallCommand> {
+        std::iter::from_fn(|| self.sent.try_recv().ok()).collect()
+    }
+}
+
+fn read_texts(window: &mut CallWindow) -> Vec<String> {
+    let read = tree(&mut window.visual);
+    let texts = read
+        .values()
+        .filter_map(|node| node["aria"]["value"].as_str());
+    texts.map(str::to_owned).collect()
+}
+
+fn person(mri: &str, name: &str) -> RosterEntry {
+    RosterEntry {
+        mri: mri.into(),
+        display_name: name.into(),
+        ..Default::default()
+    }
+}
+
+/// A meeting that I organize: a hand is up, somebody is muted and somebody waits in the lobby.
+fn organized_meeting() -> ActiveCall {
+    let mut call = gallery_call();
+    let me = RosterEntry {
+        organizer: true,
+        role: Some(MeetingRole::Organizer),
+        ..person(ME, "Me")
+    };
+    let mara = RosterEntry {
+        muted: true,
+        hand: Some(RaisedHand {
+            state_id: "hand-1".into(),
+            rank: 1,
+        }),
+        ..person("8:orgid:mara", "Mara Lindqvist")
+    };
+    let jonas = RosterEntry {
+        has_video: true,
+        ..person("8:orgid:jonas", "Jonas Ortega")
+    };
+    let anja = RosterEntry {
+        in_lobby: true,
+        ..person("8:orgid:anja", "Anja Vogel")
+    };
+    call.model.tiles.clear();
+    call.model.apply(CallUpdate::OwnIdentity { mri: ME.into() });
+    call.model
+        .apply(CallUpdate::Roster(vec![me, mara, jonas, anja]));
+    call.people_open = true;
+    call
+}
+
+fn open_side_panels(window: &mut CallWindow) {
+    let app = window.app.clone();
+    window.visual.update(|gpui_window, cx| {
+        toggle_breakout_panel(&app, gpui_window, cx);
+        let panel_app = app.clone();
+        let panel = cx.new(|cx| TranscriptPanel::new(panel_app, gpui_window, cx));
+        app.update(cx, |state, cx| state.open_call_transcript(panel.into(), cx));
+    });
+    collect(&mut window.visual, None);
+}
+
+#[gpui_kit::test]
+fn every_control_of_a_call_has_a_name(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    for width in [1700., 760.] {
+        for call in [organized_meeting(), sharing_call(), gallery_call()] {
+            let mut window = CallWindow::open(cx, call, width);
+            open_side_panels(&mut window);
+            assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
+            window.apply(CallUpdate::ConsentRequired(true));
+            assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_tools_of_a_call_say_whether_they_are_on(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, organized_meeting(), 1700.);
+    assert_eq!(window.button("Mic")["toggled"], "True");
+    window.apply(CallUpdate::Muted(true));
+    assert_eq!(window.button("Mic")["toggled"], "False");
+    let people = window.button("People: 3, Raised hands (1)");
+    assert_eq!(people["toggled"], "True");
+
+    window.change(|call| call.model.audio_off = true);
+    let mic = window.button("Mic");
+    assert_eq!(mic["disabled"], true);
+    assert_eq!(mic["description"], "Audio is off for this meeting");
+    assert!(!offers(&mic, "Click"));
+}
+
+#[gpui_kit::test]
+fn a_press_of_the_screen_reader_works_the_call(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, organized_meeting(), 1700.);
+    window.click("Mic");
+    window.click("Admit, Anja Vogel");
+    let sent = window.commands();
+    assert!(
+        matches!(&sent[..], [CallCommand::Mute(_), CallCommand::Admit { .. }]),
+        "{sent:?}"
+    );
+
+    window.click("People: 3, Raised hands (1)");
+    assert!(nodes(&mut window.visual, "Heading", "People (").is_empty());
+    window.click("Reactions");
+    window.click("Applause");
+    assert!(nodes(&mut window.visual, "Button", "Applause").is_empty());
+    window.click("Reactions");
+    window.click("Raise hand");
+    let sent = window.commands();
+    assert!(
+        matches!(
+            &sent[..],
+            [CallCommand::SendReaction(..), CallCommand::RaiseHand(_)]
+        ),
+        "{sent:?}"
+    );
+    window.click("Leave");
+    let sent = window.commands();
+    assert!(matches!(&sent[..], [CallCommand::Hangup]), "{sent:?}");
+}
+
+#[gpui_kit::test]
+fn the_people_of_a_call_are_read_with_their_state(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, organized_meeting(), 1700.);
+    let read: Vec<Value> = nodes(&mut window.visual, "Group", "")
+        .into_iter()
+        .map(|group| group["label"].clone())
+        .collect();
+    for words in [
+        "Mara Lindqvist, Muted",
+        "Mara Lindqvist, Hand 1, Muted",
+        "Jonas Ortega, Camera on",
+        "Anja Vogel",
+    ] {
+        assert!(read.contains(&words.into()), "{words}: {read:?}");
+    }
+    node(&mut window.visual, "Heading", "Waiting in lobby (1)");
+    window.button("Deny, Anja Vogel");
+}
+
+#[gpui_kit::test]
+fn a_question_and_a_banner_are_read(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, organized_meeting(), 1700.);
+    window.apply(CallUpdate::ConsentRequired(true));
+    let question = node(
+        &mut window.visual,
+        "Dialog",
+        "This meeting is being recorded",
+    );
+    assert_eq!(
+        question["description"],
+        "Your microphone and camera stay off until you accept."
+    );
+    let texts = read_texts(&mut window);
+    assert!(
+        texts.contains(&"1 person is waiting in the lobby".into()),
+        "{texts:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_transfer_that_is_not_ready_is_reported_as_disabled(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (consult, held) = consult_calls();
+    let mut window = CallWindow::open(cx, consult, 1200.);
+    change(&mut window.visual, &window.app, |state, cx| {
+        state.held_call = Some(held);
+        cx.notify();
+    });
+    assert_eq!(window.button("Transfer")["disabled"], true);
+    window.change(|call| call.replacement = Some(Replacement::of_call("https://cc/replacement")));
+    assert!(offers(&window.button("Transfer"), "Click"));
+}
+
+/// Two elements with one id would panic here, and lose a text in a release build.
+#[gpui_kit::test]
+fn captions_with_the_same_id_are_all_read(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, organized_meeting(), 1700.);
+    open_side_panels(&mut window);
+    window.apply(CallUpdate::Captions(CaptionState::On));
+    window.change(|call| {
+        for text in ["Shall we start?", "The numbers look good."] {
+            let caption = CaptionEntry {
+                id: "speaker".into(),
+                id_source: CaptionIdSource::Speaker,
+                user_id: "8:orgid:mara".into(),
+                display_name: "Mara Lindqvist".into(),
+                text: text.into(),
+                is_final: Some(true),
+            };
+            call.model.note_caption(caption, Instant::now());
+        }
+    });
+    let texts = read_texts(&mut window);
+    for text in ["Shall we start?", "The numbers look good."] {
+        let read = texts.iter().filter(|read| read.ends_with(text)).count();
+        assert_eq!(
+            read, 2,
+            "once in the captions, once in the transcript: {texts:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn two_spotlighted_people_are_read_with_their_badges(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, organized_meeting(), 1700.);
+    window.change(|call| {
+        call.people_open = false;
+        for tile in &mut call.model.tiles {
+            tile.spotlight = Some(1);
+        }
+    });
+    assert_eq!(nodes(&mut window.visual, "Image", "Spotlight").len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_meeting_on_hold_can_be_told_from_the_open_one(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (_, held) = consult_calls();
+    let title = held.model.title.clone();
+    let mut window = CallWindow::open(cx, organized_meeting(), 1700.);
+    change(&mut window.visual, &window.app, |state, cx| {
+        state.held_call = Some(held);
+        cx.notify();
+    });
+    window.button(&format!("Resume, {title}"));
+    window.button(&format!("Leave, {title}"));
+    let texts = read_texts(&mut window);
+    assert!(texts.contains(&title), "{texts:?}");
+    assert!(texts.contains(&"On hold".into()), "{texts:?}");
+}
+
+#[gpui_kit::test]
+fn the_breakout_rooms_are_read_and_set_up_by_a_press(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, organized_meeting(), 1700.);
+    let app = window.app.clone();
+    window
+        .visual
+        .update(|gpui_window, cx| toggle_breakout_panel(&app, gpui_window, cx));
+    window.answer_rooms();
+    assert!(read_texts(&mut window).contains(&"Rooms: 2".into()));
+    assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
+
+    window.click("Create rooms");
+    window.answer_rooms();
+    for room in ["Room 1, ", "Room 2, "] {
+        node(&mut window.visual, "Group", room);
+    }
+    assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
+
+    window.click("More, Breakout rooms");
+    window.click("Rooms settings");
+    assert!(!nodes(&mut window.visual, "Switch", "").is_empty());
+    assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
+}
+
+#[gpui_kit::test]
+fn shared_content_says_who_shares_it(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let call = sharing_call();
+    let label = call.model.sharing_label().unwrap();
+    let mut window = CallWindow::open(cx, call, 1700.);
+    let texts = read_texts(&mut window);
+    assert!(texts.contains(&label), "{texts:?}");
+}
+
+#[gpui_kit::test]
+fn the_meeting_options_say_what_they_set(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, organized_meeting(), 1700.);
+    window.change(|call| {
+        let mut dialog = OptionsDialog::loading();
+        dialog.loaded(Ok(demo_options()));
+        call.options_dialog = Some(dialog);
+    });
+    node(&mut window.visual, "Dialog", "Meeting options");
+    window.button("Who can bypass the lobby, ");
+    let microphones = node(&mut window.visual, "Switch", "Allow mic for attendees");
+    assert_eq!(microphones["toggled"], "True");
+    assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
+}

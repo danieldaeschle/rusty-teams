@@ -110,6 +110,7 @@ mod warm_thread_states;
 #[cfg(windows)]
 pub mod webview_sign_in;
 pub mod work_sign_out;
+pub mod workflows;
 
 use app_base::{
     avatar_image, diagnostics, downloads, format, regional, runtime, schedule_time, support, wake,

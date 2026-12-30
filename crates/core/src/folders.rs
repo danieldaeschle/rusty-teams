@@ -969,6 +969,7 @@ fn layout_record(
             edit_channel: team.rights.edit_channel,
             delete_channel: team.rights.delete_channel,
             leave: team.rights.leave,
+            add_workflow: team.rights.add_workflow,
         },
         channels: team
             .channels

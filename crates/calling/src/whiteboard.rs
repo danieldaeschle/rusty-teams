@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use serde_json::Value;
 use session::{Method, Request, SPACES, Scope, Session};
 use url::Url;
@@ -8,6 +9,9 @@ use crate::trouter_events::find_key;
 
 const WHITEBOARD_HOST: &str = "whiteboard.microsoft.com";
 const BOARD_SCOPE: &str = "user_impersonation";
+const POWERPOINT: &str = "ppt";
+const WHITEBOARD: &str = "whiteboard";
+const ANNOTATION: &str = "annotation";
 const SHARE_URL_KEYS: [&str; 6] = [
     "url",
     "shareUrl",
@@ -82,12 +86,50 @@ fn first_non_empty(root: &Value, keys: &[&str]) -> Option<String> {
     })
 }
 
+/// What is shared. Teams web puts it in `identifier` as base64 of a JSON object with a `type`
+/// (`stringifySharingContent`); the session state only says where the presenter is in it.
+fn shared_content(identifier: &str) -> Option<Value> {
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(identifier)
+        .ok()?;
+    let content: Value = serde_json::from_slice(&decoded).ok()?;
+    content["type"].is_string().then_some(content)
+}
+
+/// The session state is JSON, mostly as text.
+fn session_state(body: &Value) -> Value {
+    match find_key(body, "sessionState") {
+        Some(Value::String(text)) => serde_json::from_str(text).unwrap_or_default(),
+        Some(state) => state.clone(),
+        None => Value::Null,
+    }
+}
+
+fn presenter(body: &Value) -> Option<String> {
+    match find_key(body, "presenter")? {
+        Value::String(mri) => Some(mri.clone()),
+        other => other["id"]
+            .as_str()
+            .or_else(|| other["mri"].as_str())
+            .map(str::to_owned),
+    }
+}
+
+/// `None` also for drawing on a shared screen, which is no content of its own.
 pub fn content_share(body: &Value) -> Option<ContentShare> {
-    let raw_state = find_key(body, "sessionState")?;
-    let parsed_state = raw_state
-        .as_str()
-        .and_then(|text| serde_json::from_str::<Value>(text).ok());
-    let state = parsed_state.as_ref().unwrap_or(raw_state);
+    let content = find_key(body, "identifier")
+        .and_then(Value::as_str)
+        .and_then(shared_content);
+    if find_key(body, "sessionState").is_none() && content.is_none() {
+        return None;
+    }
+    let kind = content
+        .as_ref()
+        .and_then(|content| content["type"].as_str());
+    if kind == Some(ANNOTATION) {
+        return None;
+    }
+    let state = &session_state(body);
     let text = |key: &str| {
         find_key(body, key)
             .and_then(Value::as_str)
@@ -95,89 +137,66 @@ pub fn content_share(body: &Value) -> Option<ContentShare> {
             .unwrap_or_default()
             .to_owned()
     };
-    let url = first_web_url(state, &SHARE_URL_KEYS).or_else(|| {
-        first_web_url(
-            body,
-            &["shareUrl", "webUrl", "documentUrl", "presentationUrl"],
-        )
-    });
-    let presenter = find_key(body, "presenter").and_then(|presenter| match presenter {
-        Value::String(mri) => Some(mri.clone()),
-        other => other["id"]
-            .as_str()
-            .or_else(|| other["mri"].as_str())
-            .map(str::to_owned),
-    });
+    let content_url = || {
+        let content = content.as_ref()?;
+        first_web_url(content, &["webUrl", "shareUrl", "url"])
+    };
+    // The state of a deck links the embedded viewer, which does not open on its own. The state
+    // of a whiteboard has a newer link than its description.
+    let url = if kind == Some(POWERPOINT) {
+        content_url()
+    } else {
+        first_web_url(state, &SHARE_URL_KEYS)
+            .or_else(content_url)
+            .or_else(|| {
+                first_web_url(
+                    body,
+                    &["shareUrl", "webUrl", "documentUrl", "presentationUrl"],
+                )
+            })
+    };
     let identifier = text("identifier");
     let explicit_subject = text("subject");
-    let whiteboard = is_whiteboard(&identifier, &explicit_subject, url.as_deref());
+    let whiteboard = kind.map_or_else(
+        || is_whiteboard(&identifier, &explicit_subject, url.as_deref()),
+        |kind| kind == WHITEBOARD,
+    );
     let subject = if explicit_subject.is_empty() {
-        first_non_empty(state, &SHARE_SUBJECT_KEYS).unwrap_or_default()
+        first_non_empty(state, &SHARE_SUBJECT_KEYS)
+            .or_else(|| first_non_empty(content.as_ref()?, &["name"]))
+            .unwrap_or_default()
     } else {
         explicit_subject
     };
     Some(ContentShare {
         session_id: text("sessionId"),
-        presenter,
+        presenter: presenter(body),
         subject,
         url,
         whiteboard,
     })
 }
 
-/// Applies a `contentSharingUpdate` to the active share, merging same-session deltas
-/// and clearing stale shares when a new unsupported session replaces them.
-/// Returns `true` when `current` changed and should be emitted to the UI.
-pub fn apply_content_share_update(current: &mut Option<ContentShare>, body: &Value) -> bool {
-    let Some(next) = content_share(body) else {
-        return false;
-    };
-    let same_session = current
-        .as_ref()
-        .is_some_and(|prev| !prev.session_id.is_empty() && prev.session_id == next.session_id);
-    let updated = if same_session {
-        let prev = current.as_ref().expect("checked above");
-        let merged = ContentShare {
-            session_id: prev.session_id.clone(),
-            presenter: next.presenter.or_else(|| prev.presenter.clone()),
-            subject: if next.subject.is_empty() {
-                prev.subject.clone()
-            } else {
-                next.subject
-            },
-            url: next.url.or_else(|| prev.url.clone()),
-            whiteboard: prev.whiteboard || next.whiteboard,
-        };
-        merged.is_supported().then_some(merged)
-    } else if next.is_supported() {
-        Some(next)
-    } else {
-        None
-    };
-    if *current == updated {
-        return false;
-    }
-    *current = updated;
-    true
+/// Whether `identifier` describes a PowerPoint Live deck.
+pub(crate) fn is_deck(identifier: &Value) -> bool {
+    identifier
+        .as_str()
+        .and_then(shared_content)
+        .is_some_and(|content| content["type"] == POWERPOINT)
 }
 
-/// Applies a `contentSharingEnd` to the active share. Ignores end notifications
-/// whose `sessionId` belongs to a different session. Returns `true` when cleared.
-pub fn apply_content_share_end(current: &mut Option<ContentShare>, body: &Value) -> bool {
-    let Some(prev) = current.as_ref() else {
-        return false;
-    };
-    let ended_session = find_key(body, "sessionId")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|id| !id.is_empty());
-    let matches_active =
-        ended_session.is_none_or(|id| prev.session_id.is_empty() || prev.session_id == id);
-    if !matches_active {
-        return false;
+/// Applies an update of the same session. What the update leaves out stays, and only the session
+/// state can bring a new link: the description still has the one from the start.
+pub(crate) fn update_content_share(share: &mut ContentShare, deck: bool, body: &Value) {
+    if let Some(presenter) = presenter(body) {
+        share.presenter = Some(presenter);
     }
-    *current = None;
-    true
+    if let Some(subject) = first_non_empty(body, &["subject"]) {
+        share.subject = subject;
+    }
+    if !deck && let Some(url) = first_web_url(&session_state(body), &SHARE_URL_KEYS) {
+        share.url = Some(url);
+    }
 }
 
 pub(crate) fn encoded(component: &str) -> String {
@@ -377,52 +396,119 @@ mod tests {
     }
 
     #[test]
-    fn share_updates_merge_same_session_deltas_clear_stale_shares_and_match_end_session() {
-        let mut active = None;
-        assert!(apply_content_share_update(
-            &mut active,
-            &share("https://contoso.sharepoint.com/deck.pptx", "Deck.pptx"),
-        ));
-        assert_eq!(active.as_ref().unwrap().subject, "Deck.pptx");
-
-        // Same-session slide change omitting url & subject preserves both.
-        let delta = json!({
-            "sessionId": "s-1",
-            "identifier": "app-id",
-            "sessionState": {"slide": 3}
+    fn an_update_keeps_what_it_leaves_out() {
+        let board = |link: &str| format!("https://app.whiteboard.microsoft.com/meeting{link}");
+        let mut shared = content_share(&share(&board(""), "Board")).unwrap();
+        update_content_share(
+            &mut shared,
+            false,
+            &share(&board("?encodedShareLink=1"), ""),
+        );
+        // Updates repeat the description from the start, whose link is older.
+        let repeated = json!({
+            "identifier": identifier(json!({"type": "whiteboard", "url": board("")})),
+            "sessionState": {"passThrough": "x"},
         });
-        assert!(!apply_content_share_update(&mut active, &delta));
+        update_content_share(&mut shared, false, &repeated);
+        assert_eq!(shared.url, Some(board("?encodedShareLink=1")));
+        assert_eq!(shared.subject, "Board");
+        assert_eq!(shared.presenter.as_deref(), Some("8:orgid:ana"));
+
+        let mut deck = content_share(&share(
+            "https://contoso.sharepoint.com/deck.pptx",
+            "Deck.pptx",
+        ))
+        .unwrap();
+        let slide = json!({
+            "presenter": {"id": "8:orgid:bo"},
+            "sessionState": {"presentationUrlEvent": {"presentationUrl": "https://pods.example/view"}},
+        });
+        update_content_share(&mut deck, true, &slide);
+        assert_eq!(deck.presenter.as_deref(), Some("8:orgid:bo"));
         assert_eq!(
-            active.as_ref().unwrap().url.as_deref(),
+            deck.url.as_deref(),
             Some("https://contoso.sharepoint.com/deck.pptx")
         );
-        assert_eq!(active.as_ref().unwrap().subject, "Deck.pptx");
+    }
 
-        // Out-of-order end for a different session does not clear the active share.
-        assert!(!apply_content_share_end(
-            &mut active,
-            &json!({"sessionId": "s-old"}),
-        ));
-        assert!(active.is_some());
+    #[test]
+    fn an_identifier_that_describes_nothing_usable_opens_nothing() {
+        for broken in ["%%%", "bm90IGpzb24=", &identifier(json!(["ppt"]))] {
+            let body = json!({"sessionId": "s", "identifier": broken, "sessionState": null});
+            assert!(!content_share(&body).unwrap().is_supported(), "{broken}");
+        }
+        let local = identifier(json!({
+            "type": "ppt", "name": "a.pptx", "url": "file:///etc/passwd", "webUrl": "ms-powerpoint:ofe|u|x",
+        }));
+        let deck = content_share(&json!({"sessionId": "s", "identifier": local})).unwrap();
+        assert!(!deck.is_supported());
+    }
 
-        // A new unsupported session clears the previous stale share.
-        assert!(apply_content_share_update(
-            &mut active,
-            &json!({"sessionId": "s-2", "identifier": "app", "sessionState": {}}),
-        ));
-        assert!(active.is_none());
+    /// What Teams web puts in `identifier`: base64 of a JSON description of the content.
+    fn identifier(content: Value) -> String {
+        base64::engine::general_purpose::STANDARD.encode(content.to_string())
+    }
 
-        // Matching end clears an active share, and empty end also clears it.
-        assert!(apply_content_share_update(
-            &mut active,
-            &share("https://contoso.sharepoint.com/deck.pptx", "Deck.pptx"),
-        ));
-        assert!(apply_content_share_end(
-            &mut active,
-            &json!({"sessionId": "s-1"}),
-        ));
-        assert!(active.is_none());
-        assert!(!apply_content_share_end(&mut active, &Value::Null));
+    #[test]
+    fn a_powerpoint_live_deck_takes_its_link_and_name_from_the_identifier() {
+        let deck = identifier(json!({
+            "type": "ppt",
+            "id": "site_list_item",
+            "name": "Kế hoạch Q3.pptx",
+            "url": "https://contoso.sharepoint.com/sites/eng/Docs/Q3.pptx",
+            "webUrl": "https://contoso.sharepoint.com/:p:/r/sites/eng/_layouts/15/Doc.aspx?sourcedoc=1",
+            "wacUrl": "",
+        }));
+        // A deck that was just shared has no session state yet.
+        for state in [
+            Value::Null,
+            json!(
+                "{\"slideIndex\":4,\"presentationUrlEvent\":{\"presentationUrl\":\"https://pods.example/view\"}}"
+            ),
+        ] {
+            let parsed = content_share(&json!({
+                "sessionId": "s-ppt",
+                "identifier": deck,
+                "presenter": {"id": "8:orgid:ana"},
+                "subject": null,
+                "sessionState": state,
+            }))
+            .expect("deck");
+            assert!(parsed.is_supported());
+            assert!(!parsed.whiteboard);
+            assert_eq!(parsed.subject, "Kế hoạch Q3.pptx");
+            assert_eq!(
+                parsed.url.as_deref(),
+                Some(
+                    "https://contoso.sharepoint.com/:p:/r/sites/eng/_layouts/15/Doc.aspx?sourcedoc=1"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_type_in_the_identifier_says_what_is_shared() {
+        let shared = |kind: &str, state: Value| {
+            content_share(&json!({
+                "sessionId": "s-1",
+                "identifier": identifier(json!({
+                    "type": kind,
+                    "name": "Whiteboard training.pptx",
+                    "url": "https://app.whiteboard.microsoft.com/meeting",
+                })),
+                "sessionState": state,
+            }))
+        };
+        assert!(!shared("ppt", Value::Null).unwrap().whiteboard);
+        let board = shared(
+            "whiteboard",
+            json!({"url": "https://app.whiteboard.microsoft.com/meeting?encodedShareLink=1"}),
+        )
+        .unwrap();
+        assert!(board.whiteboard);
+        assert!(board.url.unwrap().contains("encodedShareLink"));
+        // Drawing on a shared screen is no content of its own.
+        assert!(shared("annotation", Value::Null).is_none());
     }
 
     #[test]

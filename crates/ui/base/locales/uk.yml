@@ -672,6 +672,8 @@ tray:
   up_next: "Далі"
   now: "Зараз"
   back_to_meeting: Повернутися до наради
+  return: "Повернутися"
+  return_to_call: "Повернутися до виклику з контактом %{actor}"
   open: Відкрити
   quit: Вийти
   do_not_disturb: Не турбувати
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Ми помітили, що ви говорили."
     keep_hand: "Залишити піднятою"
     five_minutes_left: "На нараді залишилося 5 хвилин."
+    spotlighted: "Ваше відео закріплено. Ваше відео в центрі уваги для всіх учасників наради."
+    no_longer_spotlighted: "Ваше відео більше не закріплено"
     hand_position: "Рука №%{position}"
     reconnecting: Повторне з’єднання...
     microphone: Мікрофон
@@ -1333,6 +1337,7 @@ calls:
     admit_from_lobby: "Хто може допускати з фойє"
     bypass_lobby: "Хто може оминати фойє"
     chat: "Чат наради"
+    co_organizers: "Співорганізатори"
     choice:
       default: "Типовий"
       everyone: "Усі"
@@ -1364,6 +1369,8 @@ calls:
     saving: "Збереження..."
     title: "Параметри наради"
   timer:
+    minutes: "Хвилини"
+    seconds: "Секунди"
     menu_item: "Таймер"
     start: "Почати"
     pause: "Пауза"
@@ -1408,6 +1415,8 @@ calls:
     unpin: "Відкріпити"
     whiteboard: "Дошка"
   people:
+    camera_on: "Камеру ввімкнено"
+    muted: "Мікрофон вимкнено"
     guest: "Гість"
     unverified: "Не перевірено"
     admit_all: "Впустити всіх"
@@ -1879,6 +1888,7 @@ sidebar:
   mark_all_read_question: "Позначити все в цьому списку як прочитане?"
   mark_all_read_detail: "Цю дію не можна скасувати."
   collapse_all: Згорнути всі розділи
+  expand_all: Розгорнути всі розділи
   hidden_teams: Приховані команди
   shared_channel: "Спільний канал"
   shared_with_other_orgs: "Доступ до цього каналу надано учасникам з інших організацій"
@@ -2298,6 +2308,7 @@ conversation:
     new_chat: "Відпустіть, щоб прикріпити до нового чату"
     new_chat_detail: "%{files}. Зображення потраплять у повідомлення. Файли можна буде додати, коли чат з’явиться."
   notice:
+    message_too_large: "Повідомлення завелике для надсилання."
     add_person: "Спершу додайте хоча б одну людину"
     create_failed: "Не вдалося створити чат."
     delete_failed: "Не вдалося видалити: %{error}"
@@ -2927,6 +2938,7 @@ state:
   restore_failed: "Не вдалося відновити повідомлення. Спробуйте ще раз"
   share_outlook: "Поділитися в Outlook"
   channel:
+    max_pinned_messages: "Досягнуто максимальної кількості закріплених повідомлень: %{count}. Відкріпіть повідомлення, щоб закріпити нове."
     notifications: "Сповіщення каналу"
     pin: "Закріпити"
     unpin: "Відкріпити"
@@ -3611,6 +3623,9 @@ shared_tab:
   sort_type: "Тип"
   filter_folder: "Фільтрувати цю папку"
   filter_loaded: "Фільтрувати завантажені спільні елементи"
+  search_shared: "Пошук у спільних елементах"
+  load_older_messages: "Завантажити старіші повідомлення"
+  search_older_messages: "Шукати в старіших повідомленнях"
   refresh: "Оновити папку"
   sort_ascending: "За зростанням"
   sort_descending: "За спаданням"
@@ -4045,3 +4060,13 @@ voice_note:
   retry: "Спробувати ще раз"
   failed: "Не вдалося відтворити голосове повідомлення"
   position: "Позиція в голосовому повідомленні"
+workflows_dialog:
+  title: "Робочі цикли"
+  select: "Виберіть робочий цикл, який потрібно налаштувати для %{place}."
+  find: "Пошук робочих процесів"
+  notify_chat: "Сповіщати чат"
+  notify_team: "Сповістити команду"
+  digest: "Опублікувати дайджест"
+  all: "Усі шаблони"
+  none: "Схоже, немає рекомендованих робочих циклів"
+  manage: "Керування робочими циклами"

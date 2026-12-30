@@ -1,4 +1,5 @@
 use app_ui_kit::settings_rows::switch;
+use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -168,12 +169,19 @@ fn choice_chip(
             chip.hover(|chip| chip.bg(theme::row_hover()))
         })
         .cursor_pointer()
+        .role(Role::RadioButton)
+        .aria_label(label.to_owned())
+        .aria_toggled(Toggled::from(selected))
+        .aria_selected(selected)
         .child(label.to_owned())
-        .on_click(move |_, _, cx| on_click(cx))
+        .on_press(move |_, _, cx| on_click(cx))
 }
 
-fn section(title: String, chips: Vec<Stateful<Div>>) -> Div {
+fn section(title: String, chips: Vec<Stateful<Div>>) -> Stateful<Div> {
     v_flex()
+        .id(title.clone())
+        .role(Role::RadioGroup)
+        .aria_label(title.clone())
         .gap(px(8.))
         .child(
             div()
@@ -183,6 +191,19 @@ fn section(title: String, chips: Vec<Stateful<Div>>) -> Div {
                 .child(title),
         )
         .child(h_flex().flex_wrap().gap(px(8.)).children(chips))
+}
+
+fn attribution_title(text: String) -> Stateful<Div> {
+    read_text("title", text)
+        .text_size(theme::text_label())
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::text())
+}
+
+fn attribution_state(text: String) -> Stateful<Div> {
+    read_text("state", text)
+        .text_size(theme::text_small())
+        .text_color(theme::text_muted())
 }
 
 fn attribution_section(
@@ -201,6 +222,11 @@ fn attribution_section(
             let interactive = !saving && !read_only;
             let row = h_flex()
                 .id("captions-settings-attribution")
+                .role(Role::Switch)
+                .aria_label(title.clone())
+                .aria_description(detail.clone())
+                .aria_toggled(Toggled::from(identify_me))
+                .aria_disabled(!interactive)
                 .w_full()
                 .px(px(12.))
                 .py(px(10.))
@@ -212,7 +238,7 @@ fn attribution_section(
                     let app = app.clone();
                     row.cursor_pointer()
                         .hover(|row| row.bg(theme::row_hover()))
-                        .on_click(move |_, _, cx| {
+                        .on_press(move |_, _, cx| {
                             app.update(cx, |state, cx| {
                                 state.set_caption_attribution(!identify_me, cx)
                             })
@@ -247,19 +273,8 @@ fn attribution_section(
             .gap(px(2.))
             .rounded(px(8.))
             .bg(theme::surface_raised())
-            .child(
-                div()
-                    .text_size(theme::text_label())
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::text())
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(theme::text_small())
-                    .text_color(theme::text_muted())
-                    .child(tr("settings.calls.identify_me_loading")),
-            )
+            .child(attribution_title(title))
+            .child(attribution_state(tr("settings.calls.identify_me_loading")))
             .into_any_element(),
         CaptionAttribution::Unknown if connected => v_flex()
             .w_full()
@@ -268,19 +283,8 @@ fn attribution_section(
             .gap(px(2.))
             .rounded(px(8.))
             .bg(theme::surface_raised())
-            .child(
-                div()
-                    .text_size(theme::text_label())
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::text())
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(theme::text_small())
-                    .text_color(theme::text_muted())
-                    .child(tr("settings.calls.identify_me_loading")),
-            )
+            .child(attribution_title(title))
+            .child(attribution_state(tr("settings.calls.identify_me_loading")))
             .into_any_element(),
         CaptionAttribution::Unknown
         | CaptionAttribution::Unavailable
@@ -299,19 +303,10 @@ fn attribution_section(
                         .flex_1()
                         .min_w_0()
                         .gap(px(2.))
-                        .child(
-                            div()
-                                .text_size(theme::text_label())
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme::text())
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .text_size(theme::text_small())
-                                .text_color(theme::text_muted())
-                                .child(tr("settings.calls.identify_me_unavailable")),
-                        ),
+                        .child(attribution_title(title))
+                        .child(attribution_state(tr(
+                            "settings.calls.identify_me_unavailable",
+                        ))),
                 )
                 .child(
                     Button::new("captions-settings-attribution-retry")
@@ -328,11 +323,10 @@ fn attribution_section(
     v_flex()
         .gap(px(8.))
         .child(
-            div()
+            read_heading("speaker-name", tr("calls.record.speaker_name"))
                 .text_size(theme::text_small())
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::text_muted())
-                .child(tr("calls.record.speaker_name")),
+                .text_color(theme::text_muted()),
         )
         .child(body)
 }

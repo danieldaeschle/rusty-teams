@@ -1,12 +1,14 @@
 //! The timer of a meeting: a line under the controls with the time, its buttons and a bar, and the
 //! popover under the time that sets it.
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use calling::{TimerStatus, TimerTone, format_countdown, now_epoch_ms};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::widgets::symbol;
@@ -72,8 +74,13 @@ pub fn meeting_timer_line(
             .text_color(color)
             .child(time)
     };
+    let time_left = time.clone();
     let time = match can_edit {
-        false => time_face(time).into_any_element(),
+        false => div()
+            .id("call-timer-time")
+            .text_reading(joined([tr("calls.timer.menu_item"), time.clone()]))
+            .child(time_face(time))
+            .into_any_element(),
         true => {
             let (open_app, setup_app) = (app.clone(), app.clone());
             Popover::new("call-timer-popover")
@@ -85,6 +92,7 @@ pub fn meeting_timer_line(
                 })
                 .trigger(
                     Button::new("call-timer-time")
+                        .accessibility_label(tr("calls.timer.menu_item"))
                         .ghost()
                         .small()
                         .child(time_face(time)),
@@ -141,6 +149,8 @@ pub fn meeting_timer_line(
             .child(
                 // The rest of the time is on the right, as in Teams.
                 h_flex()
+                    .id("call-timer-bar")
+                    .when(can_edit, |bar| bar.text_reading(time_left))
                     .flex_1()
                     .min_w_0()
                     .h(px(BAR_HEIGHT))
@@ -254,10 +264,15 @@ impl TimerSetup {
         &self,
         id: impl Into<ElementId>,
         icon: IconName,
+        name: String,
         target_ms: Option<u64>,
         cx: &mut Context<Self>,
     ) -> Button {
-        let button = Button::new(id).ghost().xsmall().icon(icon);
+        let button = Button::new(id)
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .accessibility_label(name);
         match target_ms {
             None => button.disabled(true),
             Some(target_ms) => button
@@ -268,6 +283,7 @@ impl TimerSetup {
     fn field(&self, index: usize, step_ms: u64, draft_ms: u64, cx: &mut Context<Self>) -> Div {
         let up = Some(draft_ms + step_ms).filter(|up| *up <= calling::MAX_TIMER_DURATION_MS);
         let down = draft_ms.checked_sub(step_ms);
+        let unit = tr(["calls.timer.minutes", "calls.timer.seconds"][index]);
         h_flex()
             .w(px(FIELD_WIDTH))
             .h(px(FIELD_HEIGHT))
@@ -276,6 +292,7 @@ impl TimerSetup {
             .bg(theme::surface())
             .child(
                 Input::new(&self.fields[index])
+                    .aria_label(unit.clone())
                     .appearance(false)
                     .h_full()
                     .text_size(px(TIME_SIZE))
@@ -285,10 +302,17 @@ impl TimerSetup {
             .child(
                 v_flex()
                     .flex_none()
-                    .child(self.step_button(("timer-up", index), IconName::ChevronUp, up, cx))
+                    .child(self.step_button(
+                        ("timer-up", index),
+                        IconName::ChevronUp,
+                        format!("{unit} +1"),
+                        up,
+                        cx,
+                    ))
                     .child(self.step_button(
                         ("timer-down", index),
                         IconName::ChevronDown,
+                        format!("{unit} -1"),
                         down,
                         cx,
                     )),

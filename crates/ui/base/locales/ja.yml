@@ -578,6 +578,8 @@ tray:
   up_next: "次の予定"
   now: "現在"
   back_to_meeting: 会議に戻る
+  return: "戻る"
+  return_to_call: "%{actor} との通話に戻る"
   open: 開く
   quit: 終了
   do_not_disturb: 応答不可
@@ -880,6 +882,8 @@ calls:
     you_spoke: "あなたが話し終わったことを確認しました。"
     keep_hand: "手を上げたままにする"
     five_minutes_left: "会議の残り時間は 5 分です。"
+    spotlighted: "あなたにスポットライトが設定されました。会議中のすべてのユーザーに対して、ビデオが強調表示されます。"
+    no_longer_spotlighted: "あなたへのスポットライトの設定が解除されました"
     hand_position: "挙手 %{position}"
     reconnecting: 再接続しています...
     microphone: マイク
@@ -1167,6 +1171,7 @@ calls:
     admit_from_lobby: "ロビーからの参加を許可できるユーザー"
     bypass_lobby: "ロビーをバイパスできるユーザー"
     chat: "会議チャット"
+    co_organizers: "共同開催者"
     choice:
       default: "既定"
       everyone: "全員"
@@ -1232,6 +1237,8 @@ calls:
     unpin: "ピン留めを外す"
     whiteboard: "ホワイトボード"
   people:
+    camera_on: "カメラ オン"
+    muted: "ミュート中"
     guest: "ゲスト"
     unverified: "未確認"
     admit_all: "全員の参加を許可"
@@ -1653,6 +1660,7 @@ sidebar:
   mark_all_read_question: "このリストのすべてを既読にしますか?"
   mark_all_read_detail: "これを元に戻すことはできません。"
   collapse_all: すべてのセクションを折りたたむ
+  expand_all: すべてのセクションを展開する
   hidden_teams: 非表示のチーム
   shared_channel: "共有チャネル"
   shared_with_other_orgs: "このチャンネルは他の組織のメンバーと共有されます"
@@ -2006,6 +2014,7 @@ conversation:
     text: "このチャットはあなた専用の、あなたしかいないチャットです。 下書きに使用したり、ファイルを自分に送信したり、チャット機能にもっと詳しくなったりできます。"
     title: "これはあなたのスペースです"
   notice:
+    message_too_large: "メッセージが大きすぎて送信できません。"
     add_person: "先に 1 人以上追加してください"
     create_failed: "チャットを作成できませんでした。"
     delete_failed: "削除できませんでした: %{error}"
@@ -2571,6 +2580,7 @@ state:
   restore_failed: "メッセージを復元できませんでした。もう一度お試しください"
   share_outlook: "Outlook で共有"
   channel:
+    max_pinned_messages: "ピン留めされたメッセージの最大数 %{count} 件に達しました。新しいメッセージをピン留めするには、1 件のピン留めを外します。"
     notifications: "チャネルの通知"
     pin: "ピン留め"
     unpin: "ピン留めを外す"
@@ -3204,6 +3214,9 @@ shared_tab:
   sort_type: "種類"
   filter_folder: "このフォルダーを絞り込む"
   filter_loaded: "読み込み済みの共有アイテムを絞り込む"
+  search_shared: "共有アイテムを検索"
+  load_older_messages: "以前のメッセージを読み込む"
+  search_older_messages: "以前のメッセージを検索"
   refresh: "フォルダーを更新"
   sort_ascending: "昇順"
   sort_descending: "降順"
@@ -3555,3 +3568,13 @@ errors:
     devtools: "devtools: %{error}"
     parse: "予期しない応答: %{error}"
     launch: "起動に失敗しました: %{error}"
+workflows_dialog:
+  title: "ワークフロー"
+  select: "%{place} に設定するワークフローを選択します。"
+  find: "ワークフローを検索する"
+  notify_chat: "チャットに通知する"
+  notify_team: "チームに通知する"
+  digest: "ダイジェストの投稿"
+  all: "すべてのテンプレート"
+  none: "提案されたワークフローがないようです"
+  manage: "ワークフローを管理"

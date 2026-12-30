@@ -74,6 +74,8 @@ pub mod transcripts;
 pub mod translate;
 pub mod user_profiles;
 pub mod window;
+mod workflow_ids;
+pub mod workflows;
 
 const CLIENT_VERSION: &str = "1415/26091712213";
 
@@ -209,3 +211,7 @@ pub use translate::{
 };
 pub use user_profiles::{UserProfile, UserProfiles};
 pub use window::{MessageWindow, WindowDirection};
+pub use workflows::{
+    MANAGE_WORKFLOWS_URL, WORKFLOWS_APPS, WorkflowPlace, WorkflowTemplate, WorkflowTemplates,
+    Workflows, workflow_web_link,
+};

@@ -1,10 +1,13 @@
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::call_view::DISABLED_OPACITY;
 use super::widgets::icon;
+use crate::i18n::tr;
 use crate::theme;
 
 pub(super) const TOOL_WIDTH: f32 = 56.;
@@ -127,10 +130,32 @@ pub(super) fn on_tool_click(
     handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     tool.focusable()
-        .role(Role::Button)
-        .aria_label(label)
+        .button_named(label)
         .capture_key_down(ignore_held_space)
-        .on_click(handler)
+        .on_press(handler)
+}
+
+/// A tool that is drawn but can't be used now. The reason is its tooltip.
+pub(super) fn unusable_tool(
+    tool: Stateful<Div>,
+    label: impl Into<SharedString>,
+    reason: String,
+) -> Stateful<Div> {
+    dimmed_tool(tool, label)
+        .aria_description(reason.clone())
+        .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
+}
+
+pub(super) fn dimmed_tool(tool: Stateful<Div>, label: impl Into<SharedString>) -> Stateful<Div> {
+    tool.opacity(DISABLED_OPACITY)
+        .cursor_default()
+        .button_named(label)
+        .aria_disabled(true)
+}
+
+/// Names the button that opens more choices for `name`.
+pub(super) fn more_for(name: &str) -> String {
+    joined([tr("calls.organizer.more"), name.to_owned()])
 }
 
 /// Only a fresh Space press clicks: a Ctrl+Space hold that outlives Ctrl must not flip the mic.
@@ -140,8 +165,13 @@ fn ignore_held_space(event: &KeyDownEvent, window: &mut Window, _: &mut App) {
     }
 }
 
-pub(super) fn tool_trigger(button_id: &'static str, face: Stateful<Div>) -> Button {
+pub(super) fn tool_trigger(
+    button_id: &'static str,
+    name: impl Into<SharedString>,
+    face: Stateful<Div>,
+) -> Button {
     Button::new(button_id)
+        .accessibility_label(name)
         .ghost()
         .p_0()
         .min_w(px(TOOL_WIDTH))
@@ -150,8 +180,9 @@ pub(super) fn tool_trigger(button_id: &'static str, face: Stateful<Div>) -> Butt
         .child(face)
 }
 
-pub(super) fn split_chevron(button_id: &'static str, face_id: &'static str) -> Button {
+pub(super) fn split_chevron(button_id: &'static str, face_id: &'static str, name: &str) -> Button {
     Button::new(button_id)
+        .accessibility_label(more_for(name))
         .ghost()
         .p_0()
         .w(px(SPLIT_CHEVRON_WIDTH))

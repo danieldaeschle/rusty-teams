@@ -1027,6 +1027,14 @@ pub fn demo_rooms(meeting: &mut MeetingRooms, request: RoomsRequest) {
     }
 }
 
+fn demo_invitee(user_id: &str, name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "mri": format!("8:orgid:{user_id}"),
+        "objectId": user_id,
+        "upn": format!("{name}@example.com"),
+    })
+}
+
 pub fn demo_options() -> MeetingOptions {
     let option = |name: &str, value: serde_json::Value| serde_json::json!({"name": name, "currentValue": value});
     MeetingOptions::from_response(&serde_json::json!({"options": [
@@ -1043,6 +1051,11 @@ pub fn demo_options() -> MeetingOptions {
         option("YammerQNAEnabled", serde_json::json!(false)),
         option("AttendanceReportEnabled", serde_json::json!(true)),
         serde_json::json!({
+            "name": "CoOrganizers",
+            "selectedPeople": [demo_invitee("demo-mara", "mara")],
+            "maxPeopleSelectionAllowed": 10,
+        }),
+        serde_json::json!({
             "name": "SelectedSensitivityLabel",
             "currentValue": {"id": DEMO_SENSITIVITY_LABEL, "name": "Staff only"},
             "values": [
@@ -1054,6 +1067,10 @@ pub fn demo_options() -> MeetingOptions {
                 ]},
             ],
         }),
+    ], "invitees": [
+        demo_invitee("demo-mara", "mara"),
+        demo_invitee("demo-jonas", "jonas"),
+        demo_invitee("demo-priya", "priya"),
     ]}))
     .expect("the demo options are complete")
 }

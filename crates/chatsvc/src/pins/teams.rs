@@ -68,6 +68,7 @@ pub struct TeamRights {
     pub edit_channel: bool,
     pub delete_channel: bool,
     pub leave: bool,
+    pub add_workflow: bool,
 }
 
 /// A team with its channels as Teams lists them, for when Graph `/me/joinedTeams` is refused,
@@ -322,6 +323,7 @@ pub fn parse_team_rights(team: &Value) -> TeamRights {
         edit_channel: allowed("updateTopic"),
         delete_channel: allowed("deleteTopic"),
         leave: !dynamic,
+        add_workflow: allowed("createIntegration"),
     }
 }
 
@@ -605,7 +607,7 @@ mod tests {
     #[test]
     fn members_get_the_rights_the_team_settings_grant() {
         let settings = json!({"createTopic": true, "isPrivateChannelCreationEnabled": false,
-            "updateTopic": true, "deleteTopic": false});
+            "updateTopic": true, "deleteTopic": false, "createIntegration": true});
         let member = json!({"memberRole": 1, "teamSettings": settings});
         assert_eq!(
             parse_team_rights(&member),
@@ -616,6 +618,7 @@ mod tests {
                 edit_channel: true,
                 delete_channel: false,
                 leave: true,
+                add_workflow: true,
             }
         );
         let owner = json!({"memberRole": 2, "teamSettings": {}});

@@ -2341,6 +2341,30 @@ fn input_card() -> serde_json::Value {
     })
 }
 
+pub fn workflow_templates() -> teams_core::WorkflowTemplates {
+    let named = |titles: &[&str]| -> Vec<teams_core::WorkflowTemplate> {
+        let template = |title: &&str| teams_core::WorkflowTemplate {
+            id: (*title).to_owned(),
+            title: (*title).to_owned(),
+            icons: Vec::new(),
+            page_url: "https://example.com/workflow".to_owned(),
+        };
+        titles.iter().map(template).collect()
+    };
+    let notify = [
+        "Notify when a new file is added",
+        "Notify when a task is completed",
+        "Post a message when a form is answered",
+    ];
+    let digest = ["Post a list of open tasks every morning"];
+    let more = ["Send a reminder for this meeting", "Start an approval"];
+    teams_core::WorkflowTemplates {
+        notify: named(&notify),
+        digest: named(&digest),
+        all: named(&[&more[..], &notify, &digest].concat()),
+    }
+}
+
 fn bot_app() -> ChatApp {
     ChatApp {
         app_id: "demo-app-wiki".to_owned(),
@@ -3105,6 +3129,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
                 add_channel: true,
                 add_private_channel: true,
                 leave: true,
+                add_workflow: true,
                 ..Default::default()
             },
             team_id: (*team_id).to_owned(),

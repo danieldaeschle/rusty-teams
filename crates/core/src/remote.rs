@@ -23,7 +23,7 @@ use chatsvc::{
     PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
     SafeLinksClient, SafeLinksPolicy, SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote,
     ThreadActivity, ThreadMembers, TranslateRequest, Translation, TranslationTrigger, Translator,
-    WindowDirection, WorkLocationKind,
+    WindowDirection, WorkLocationKind, WorkflowPlace, WorkflowTemplates,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -64,6 +64,10 @@ pub struct DeltaPage {
 pub struct ChatsPage {
     pub items: Vec<Chat>,
     pub next_link: Option<String>,
+    /// What the first row is sorted by: nothing in the list changed later.
+    pub sorted_from: Option<DateTime<Utc>>,
+    /// Nothing on the pages after this one changed later. Only the chat service says so.
+    pub sorted_down_to: Option<DateTime<Utc>>,
 }
 
 #[allow(async_fn_in_trait)]
@@ -807,6 +811,10 @@ pub trait Remote {
 
     async fn user_apps(&self) -> Result<Vec<ChatApp>> {
         Err(Error::Unsupported("user apps"))
+    }
+
+    async fn workflow_templates(&self, _place: &WorkflowPlace) -> Result<WorkflowTemplates> {
+        Err(Error::Unsupported("workflow templates"))
     }
 
     async fn invoke_card(&self, _invoke: InvokeRequest) -> Result<InvokeResponse> {
@@ -2298,6 +2306,12 @@ impl Remote for Graph {
         Ok(CardActions::new(self.session()).user_apps().await?)
     }
 
+    async fn workflow_templates(&self, place: &WorkflowPlace) -> Result<WorkflowTemplates> {
+        Ok(chatsvc::Workflows::new(self.session())
+            .templates(place)
+            .await?)
+    }
+
     async fn invoke_card(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {
         Ok(CardActions::new(self.session()).invoke(invoke).await?)
     }
@@ -2724,6 +2738,8 @@ impl From<graph::Page<Chat>> for ChatsPage {
         ChatsPage {
             items: page.items,
             next_link: page.next_link,
+            sorted_from: None,
+            sorted_down_to: None,
         }
     }
 }

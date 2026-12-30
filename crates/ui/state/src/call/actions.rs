@@ -382,17 +382,29 @@ impl AppState {
     }
 
     pub fn start_chat_call(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        self.start_chat_call_with(conversation_id, false, cx);
+        self.ring_chat_call(conversation_id, false, cx);
     }
 
+    /// In a group chat this is "Meet now".
     pub fn start_chat_video_call(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        self.start_chat_call_with(conversation_id, true, cx);
+        self.start_chat_call_with(conversation_id, true, true, cx);
+    }
+
+    /// Rings everyone in the chat, also in a group and with video.
+    pub fn ring_chat_call(
+        &mut self,
+        conversation_id: &str,
+        with_video: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_chat_call_with(conversation_id, with_video, false, cx);
     }
 
     fn start_chat_call_with(
         &mut self,
         conversation_id: &str,
         with_video: bool,
+        room_in_group: bool,
         cx: &mut Context<Self>,
     ) {
         if let Some(call) = &self.call {
@@ -429,8 +441,8 @@ impl AppState {
         }
         // The group's Meet now button (the video start) opens the chat's room: it rings nobody
         // and follows the camera choice saved from the prejoin (off by default), like every
-        // other join. "Audio call" from the same menu still rings the members.
-        let room = with_video && chat.is_some_and(has_group_room);
+        // other join. The calls from the menu beside it ring the members.
+        let room = room_in_group && chat.is_some_and(has_group_room);
         if !room && chat.is_some_and(too_big_to_ring) {
             self.raise_notice(too_big_to_ring_text(), None, cx);
             return;
@@ -1109,7 +1121,9 @@ impl AppState {
                 return;
             }
             CallUpdate::MeetingOptions(result) => {
-                if let Some(dialog) = call.options_dialog.as_mut() {
+                let result = result.map(|options| self.with_option_names(options));
+                let dialog = (self.call.as_mut()).and_then(|call| call.options_dialog.as_mut());
+                if let Some(dialog) = dialog {
                     dialog.loaded(result);
                 }
                 cx.notify();
@@ -3270,7 +3284,7 @@ mod tests {
     use crate::call::background::{BackgroundLibrary, BackgroundPick};
     use crate::call::demo::demo_ring;
     use crate::call::features::room_closed_move;
-    use crate::call::model::BreakoutState;
+    use crate::call::model::{BreakoutState, CallKind};
     use crate::call::{CaptionPosition, CaptionSize, RecordAction, SpeakerLevel, ViewSettings};
     use crate::data::Person;
     use chatsvc::sounds::CallTone;
@@ -5741,6 +5755,22 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_group_video_call_rings_everyone(cx: &mut TestAppContext) {
+        let group = "19:group@thread.v2";
+        let app = app_with_group(cx, group);
+        let (handle, _control) = call_channel();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.next_demo_call = Some(handle);
+                state.ring_chat_call(group, true, cx);
+                let call = state.call.as_ref().expect("the call");
+                assert!(!call.model.group_room);
+                assert_eq!(call.model.tiles.len(), 2, "Bea and Cy are called");
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn rejoining_a_dropped_group_room_rings_nobody(cx: &mut TestAppContext) {
         let group = "19:group@thread.v2";
         let app = app_with_group(cx, group);
@@ -5895,6 +5925,11 @@ mod tests {
             state.live_meetings.get_mut(thread).unwrap().message_id = Some("other".into());
             assert_eq!(state.meeting_banner(), Some((None, "Standup".into())));
             state.live_meetings.clear();
+            assert_eq!(state.meeting_banner(), Some((None, "Standup".into())));
+            // A call between two people has no meeting, and its window can be out of sight too.
+            let call = state.call.as_mut().unwrap();
+            call.model.kind = CallKind::Direct;
+            call.meeting_target = None;
             assert_eq!(state.meeting_banner(), Some((None, "Standup".into())));
         });
     }

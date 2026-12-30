@@ -9,6 +9,7 @@ use teams_core::{ChatNotificationMode, DesktopNotifications, chat_link, is_notes
 use super::app_hooks::pop_out_conversation;
 use super::proposal_parts::duration_label;
 use super::widgets::menu_icon;
+use super::workflows_dialog::open_workflows;
 use crate::agent_api;
 use crate::app_state::{AppState, chat_title};
 use crate::chat_actions::TITLE_LIMIT;
@@ -210,9 +211,16 @@ pub fn chat_menu(
                     });
                 }),
         )
-        .item(pop_out_item(context, target))
-        .separator()
-        .item(hide_item);
+        .item(pop_out_item(context, target));
+    if context.state.read(cx).can_set_up_workflows(&target.id) {
+        let (state, chat_id) = (context.state.clone(), target.id.clone());
+        popup = popup.item(
+            PopupMenuItem::new(tr("workflows_dialog.title"))
+                .icon(menu_icon(IconName::Zap))
+                .on_click(move |_, window, cx| open_workflows(&state, &chat_id, window, cx)),
+        );
+    }
+    popup = popup.separator().item(hide_item);
     if !target.is_group {
         let remove_state = context.state.clone();
         let remove_id = target.id.clone();

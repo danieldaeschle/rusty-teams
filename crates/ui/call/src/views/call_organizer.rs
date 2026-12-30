@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use calling::{CaptionState, HoldState, MeetingRole, Modality, VideoKey};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -16,8 +17,8 @@ use super::call_banner::{banner_buttons, banner_text, call_banner};
 use super::call_control_fold::{Foldable, FoldedControls, folded_items};
 use super::call_extras::{effect_items, open_transfer_picker};
 use super::call_record::{record_items, transcript_and_settings_items};
-use super::call_toolbar::{split_chevron, tool_face, tool_trigger};
-use super::call_view::{MUTE_BADGE_INSET, MUTE_BADGE_SIZE};
+use super::call_toolbar::{more_for, split_chevron, tool_face, tool_trigger};
+use super::call_view::{MUTE_BADGE_INSET, MUTE_BADGE_SIZE, chat_words};
 use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
@@ -57,6 +58,12 @@ pub(super) fn pill(
     label: impl Into<SharedString>,
     filled: bool,
 ) -> Stateful<Div> {
+    let label = label.into();
+    pill_face(id, label.clone(), filled).button_named(label)
+}
+
+/// Looks like a pill, for a button that is already one to a screen reader.
+fn pill_face(id: impl Into<ElementId>, label: SharedString, filled: bool) -> Stateful<Div> {
     let (background, foreground) = if filled {
         (dark_text(), theme::white())
     } else {
@@ -77,7 +84,7 @@ pub(super) fn pill(
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|button| button.opacity(0.85))
-        .child(div().min_w_0().truncate().child(label.into()))
+        .child(div().min_w_0().truncate().child(label))
 }
 
 pub fn lobby_text(waiting: usize) -> String {
@@ -98,6 +105,8 @@ fn lobby_list(app: &Entity<AppState>, guests: &[(String, String)]) -> Div {
             let (admit_app, deny_app) = (app.clone(), app.clone());
             let (admit_mri, deny_mri) = (mri.clone(), mri.clone());
             h_flex()
+                .id(SharedString::from(format!("lobby-guest-{mri}")))
+                .group_named(name.clone())
                 .w_full()
                 .gap(px(8.))
                 .items_center()
@@ -112,6 +121,7 @@ fn lobby_list(app: &Entity<AppState>, guests: &[(String, String)]) -> Div {
                 .child(
                     Button::new(SharedString::from(format!("lobby-admit-{mri}")))
                         .label(tr("common.admit"))
+                        .accessibility_label(joined([tr("common.admit"), name.clone()]))
                         .on_click(move |_, _, cx| {
                             admit_app.update(cx, |state, cx| {
                                 state.admit_call_guest(admit_mri.clone(), cx)
@@ -121,6 +131,7 @@ fn lobby_list(app: &Entity<AppState>, guests: &[(String, String)]) -> Div {
                 .child(
                     Button::new(SharedString::from(format!("lobby-deny-{mri}")))
                         .label(tr("common.deny"))
+                        .accessibility_label(joined([tr("common.deny"), name.clone()]))
                         .ghost()
                         .on_click(move |_, _, cx| {
                             deny_app
@@ -169,13 +180,17 @@ pub fn lobby_banner(
                             })
                             .trigger(
                                 Button::new("call-lobby-view")
+                                    .accessibility_label(joined([
+                                        tr("calls.organizer.lobby_view"),
+                                        lobby_text(guests.len()),
+                                    ]))
                                     .ghost()
                                     .p_0()
                                     .h(px(PILL_HEIGHT))
                                     .rounded_full()
-                                    .child(pill(
+                                    .child(pill_face(
                                         "call-lobby-view-face",
-                                        tr("calls.organizer.lobby_view"),
+                                        tr("calls.organizer.lobby_view").into(),
                                         false,
                                     )),
                             )
@@ -187,7 +202,7 @@ pub fn lobby_banner(
                             tr("calls.organizer.admit_all"),
                             true,
                         )
-                        .on_click(move |_, window, cx| {
+                        .on_press(move |_, window, cx| {
                             confirm_meeting_action(&admit_app, MeetingAction::AdmitAll, window, cx)
                         }),
                     ),
@@ -427,6 +442,7 @@ fn more_overlay(
     beside_mute_badge: bool,
     group: SharedString,
 ) -> Div {
+    let more_label = more_for(name);
     let (app, mri_owned, name) = (app.clone(), mri.to_owned(), name.to_owned());
     let (top, right) = if beside_mute_badge {
         (
@@ -452,6 +468,7 @@ fn more_overlay(
                 // Theme colours: a dark chip looked out of place on light-mode tiles.
                 .toast_surface()
                 .text_color(theme::text())
+                .accessibility_label(more_label)
                 .tooltip(tr("calls.organizer.more"))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, cx| {
                     let state = app.read(cx);
@@ -494,6 +511,16 @@ pub fn attach_tile_menu(
         .into_any_element()
 }
 
+/// What a tile says about a person. The hand, spotlight and pin badges in it speak for themselves.
+pub(super) fn tile_words(name: &str, caption: Option<&str>, muted: bool) -> String {
+    let muted = muted.then(|| tr("calls.people.muted"));
+    joined([
+        name.to_owned(),
+        caption.unwrap_or_default().to_owned(),
+        muted.unwrap_or_default(),
+    ])
+}
+
 pub fn with_tile_menu(
     app: &Entity<AppState>,
     mri: &str,
@@ -530,6 +557,11 @@ pub fn more_button(
     Some(
         tool_trigger(
             "call-more",
+            if chat_folded && unread > 0 {
+                more_for(&chat_words(unread))
+            } else {
+                tr("calls.organizer.more")
+            },
             tool_face(
                 "call-more-face",
                 IconName::Ellipsis,
@@ -712,19 +744,23 @@ pub fn camera_menu_button(
     }
     let app = app.clone();
     Some(
-        split_chevron("call-camera-menu", "call-camera-menu-face")
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
-                let state = app.read(cx);
-                let Some(call) = state.call.as_ref() else {
-                    return popup;
-                };
-                let max_height = super::call_view::header_menu_max_height(
-                    f32::from(window.viewport_size().height),
-                    fullscreen,
-                );
-                camera_menu(popup, &app, &call.model, &backgrounds, max_height)
-            })
-            .into_any_element(),
+        split_chevron(
+            "call-camera-menu",
+            "call-camera-menu-face",
+            &tr("calls.chrome.camera"),
+        )
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
+            let state = app.read(cx);
+            let Some(call) = state.call.as_ref() else {
+                return popup;
+            };
+            let max_height = super::call_view::header_menu_max_height(
+                f32::from(window.viewport_size().height),
+                fullscreen,
+            );
+            camera_menu(popup, &app, &call.model, &backgrounds, max_height)
+        })
+        .into_any_element(),
     )
 }
 
@@ -795,6 +831,8 @@ pub fn captions_overlay(model: &CallModel, now: Instant) -> Option<AnyElement> {
                         let age = now.saturating_duration_since(line.at).as_secs_f32();
                         let fade = ((shown - age) / CAPTION_FADE_SECONDS).clamp(0., 1.);
                         h_flex()
+                            .id(("caption", line.row))
+                            .text_reading(joined([line.speaker.clone(), line.text.clone()]))
                             .opacity(fade)
                             .gap(px(8.))
                             .items_start()
@@ -811,8 +849,11 @@ pub fn captions_overlay(model: &CallModel, now: Instant) -> Option<AnyElement> {
     )
 }
 
-fn focus_chip(label: String, glyph: IconName, background: Hsla, foreground: Hsla) -> Div {
+fn focus_chip(label: String, glyph: IconName, background: Hsla, foreground: Hsla) -> Stateful<Div> {
     h_flex()
+        .id(label.clone())
+        .role(Role::Image)
+        .aria_label(label.clone())
         .h(px(CHIP_HEIGHT))
         .px(px(8.))
         .gap(px(4.))
@@ -826,7 +867,7 @@ fn focus_chip(label: String, glyph: IconName, background: Hsla, foreground: Hsla
         .child(label)
 }
 
-pub fn spotlight_chip() -> Div {
+pub fn spotlight_chip() -> Stateful<Div> {
     focus_chip(
         tr("calls.organizer.spotlight"),
         IconName::Star,
@@ -835,7 +876,7 @@ pub fn spotlight_chip() -> Div {
     )
 }
 
-pub fn pin_chip() -> Div {
+pub fn pin_chip() -> Stateful<Div> {
     focus_chip(
         tr("sidebar.pinned"),
         IconName::Frame,
@@ -880,6 +921,7 @@ pub fn render_focus_stage(
     let image: Option<Arc<RenderImage>> =
         call.pictures.live(&key, now).filter(|_| caption.is_none());
     let avatar_only = image.is_none();
+    let spoken = tile_words(&name, caption, muted);
     let (picture_size, picture) = match image {
         Some(image) => {
             let pixels = image.size(0);
@@ -911,6 +953,7 @@ pub fn render_focus_stage(
     };
     let stage = div()
         .id("call-focus-stage")
+        .group_named(spoken)
         .relative()
         .w(px(picture_size.0))
         .h(px(picture_size.1))
@@ -997,6 +1040,8 @@ pub fn captions_hint_chip(model: &CallModel) -> Option<AnyElement> {
             .justify_center()
             .child(
                 div()
+                    .id("text")
+                    .text_reading(text.clone())
                     .px(px(12.))
                     .py(px(6.))
                     .rounded_full()

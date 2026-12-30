@@ -28,6 +28,8 @@ pub const POST_ANNOUNCEMENT_TAG: &str = "composer/post/announcement";
 pub const POST_ANNOUNCEMENT_TOGGLE_TAG: &str = "composer/post/announcement-toggle";
 pub const POST_AUDIENCE_TAG: &str = "composer/post/audience";
 const DEMO_AUDIENCE: usize = 24;
+/// Teams web: `showAtMentionWarningBannerMinimumThreshold`.
+const MENTION_AUDIENCE_THRESHOLD: usize = 20;
 const AUDIENCE_HEIGHT: f32 = 32.;
 const ANNOUNCEMENT_TOOLTIP: &str = "composer.post.announcement";
 const BANNER_IMAGE_TOOLTIP: &str = "composer.post.upload_image";
@@ -80,6 +82,14 @@ pub fn audience_hint(count: usize) -> String {
             &[("count", &count.to_string())],
         ),
     }
+}
+
+pub(crate) fn show_audience_hint(
+    is_announcement: bool,
+    mentions_broad_target: bool,
+    count: usize,
+) -> bool {
+    is_announcement || (mentions_broad_target && count >= MENTION_AUDIENCE_THRESHOLD)
 }
 
 impl Composer {
@@ -398,6 +408,7 @@ impl Composer {
             _changes: changes,
         });
         self.set_subject_placeholder(tr(SUBHEADING_PLACEHOLDER), window, cx);
+        self.audience_asked = None;
         self.load_audience(cx);
         self.schedule_draft_save(cx);
         cx.notify();
@@ -444,7 +455,7 @@ impl Composer {
         }
     }
 
-    fn load_audience(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_audience(&mut self, cx: &mut Context<Self>) {
         let Some(channel_id) = self.conversation_id.clone() else {
             return;
         };
@@ -463,6 +474,10 @@ impl Composer {
         let Some(engine) = state.engine.clone() else {
             return;
         };
+        if self.audience_asked.as_ref() == Some(&channel_id) {
+            return;
+        }
+        self.audience_asked = Some(channel_id.clone());
         let lookup = channel_id.clone();
         let receiver = runtime::spawn(async move { engine.channel_member_count(&lookup).await });
         cx.spawn(async move |this, cx| {
@@ -480,10 +495,30 @@ impl Composer {
         .detach();
     }
 
-    pub(super) fn render_audience_hint(&self) -> Option<Div> {
-        self.announcement.as_ref().filter(|_| self.post_layout())?;
+    pub(super) fn mentions_team_or_channel(&self, cx: &App) -> bool {
+        self.input.read(cx).tokens().iter().any(|span| {
+            self.mention_inputs
+                .get(span.token().id().as_ref())
+                .is_some_and(|mention| {
+                    matches!(
+                        mention.target,
+                        teams_core::MentionTarget::Team { .. }
+                            | teams_core::MentionTarget::Channel { .. }
+                    )
+                })
+        })
+    }
+
+    pub(super) fn render_audience_hint(&self, cx: &App) -> Option<Div> {
+        let is_announcement = self.announcement.is_some() && self.post_layout();
+        let mentions_broad = self.mentions_team_or_channel(cx);
+        if !is_announcement && !mentions_broad {
+            return None;
+        }
         let (channel_id, count) = self.audience.as_ref()?;
-        (self.conversation_id.as_ref() == Some(channel_id)).then(|| {
+        (self.conversation_id.as_ref() == Some(channel_id)
+            && show_audience_hint(is_announcement, mentions_broad, *count))
+        .then(|| {
             h_flex()
                 .debug_selector(|| POST_AUDIENCE_TAG.into())
                 .w_full()
@@ -765,5 +800,20 @@ impl Composer {
                         )
                     }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::show_audience_hint;
+
+    #[test]
+    fn audience_hint_threshold_applies_to_mentions_from_twenty() {
+        assert!(show_audience_hint(true, false, 1));
+        assert!(show_audience_hint(true, false, 19));
+        assert!(!show_audience_hint(false, false, 24));
+        assert!(!show_audience_hint(false, true, 19));
+        assert!(show_audience_hint(false, true, 20));
+        assert!(show_audience_hint(false, true, 24));
     }
 }

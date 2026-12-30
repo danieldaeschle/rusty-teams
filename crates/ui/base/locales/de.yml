@@ -672,6 +672,8 @@ tray:
   up_next: "Als Nächstes"
   now: "Jetzt"
   back_to_meeting: Zurück zur Besprechung
+  return: "Zurück"
+  return_to_call: "Zurück zum Anruf mit %{actor}"
   open: Öffnen
   quit: Beenden
   do_not_disturb: Nicht stören
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Wir haben bemerkt, dass Sie gesprochen haben."
     keep_hand: "Hochhalten"
     five_minutes_left: "Noch 5 Minuten in Ihrer Besprechung."
+    spotlighted: "Sie sind im Spotlight. Ihr Video ist für alle Teilnehmer der Besprechung hervorgehoben."
+    no_longer_spotlighted: "Sie sind nicht mehr im Spotlight"
     hand_position: "Hand %{position}"
     reconnecting: Verbindung wird wiederhergestellt...
     microphone: Mikrofon
@@ -1333,6 +1337,7 @@ calls:
     admit_from_lobby: "Wer kann aus dem Wartebereich zulassen?"
     bypass_lobby: "Wer den Wartebereich umgehen kann"
     chat: "Besprechungschat"
+    co_organizers: "Mitorganisatoren"
     choice:
       default: "Standard"
       everyone: "Alle"
@@ -1364,6 +1369,8 @@ calls:
     saving: "Wird gespeichert..."
     title: "Besprechungsoptionen"
   timer:
+    minutes: "Minuten"
+    seconds: "Sekunden"
     menu_item: "Timer"
     start: "Starten"
     pause: "Anhalten"
@@ -1408,6 +1415,8 @@ calls:
     unpin: "Loslösen"
     whiteboard: "Whiteboard"
   people:
+    camera_on: "Kamera an"
+    muted: "Stummgeschaltet"
     guest: "Gast"
     unverified: "Nicht überprüft"
     admit_all: "Alle zulassen"
@@ -1879,6 +1888,7 @@ sidebar:
   mark_all_read_question: "Alles in dieser Liste als gelesen markieren?"
   mark_all_read_detail: "Dies kann nicht rückgängig gemacht werden."
   collapse_all: "Alle Abschnitte reduzieren"
+  expand_all: "Alle Abschnitte erweitern"
   hidden_teams: Ausgeblendete Teams
   shared_channel: "Freigegebener Kanal"
   shared_with_other_orgs: "Dieser Kanal ist für Mitglieder in anderen Organisationen freigegeben"
@@ -2298,6 +2308,7 @@ conversation:
     new_chat: "Ablegen, um Dateien an den neuen Chat anzuhängen"
     new_chat_detail: "%{files}. Bilder werden in die Nachricht eingefügt. Dateien können hinzugefügt werden, sobald der Chat besteht."
   notice:
+    message_too_large: "Die Nachricht ist zu gross zum Senden."
     add_person: "Fügen Sie zuerst mindestens eine Person hinzu"
     create_failed: "Chat konnte nicht erstellt werden."
     delete_failed: "Löschen fehlgeschlagen: %{error}"
@@ -2962,6 +2973,7 @@ state:
     post_unpinned: "Beitrag losgelöst"
     post_pin_failed: "Wir konnten den Beitrag nicht anheften."
     post_unpin_failed: "Wir konnten den Beitrag nicht lösen."
+    max_pinned_messages: "Die maximale Anzahl von %{count} angehefteten Nachrichten wurde erreicht. Lösen Sie eine angeheftete Nachricht, um eine neue anzuheften."
     title_fallback: "Kanal"
   team_admin:
     create_failed: "Der Kanal konnte nicht erstellt werden."
@@ -3611,6 +3623,9 @@ shared_tab:
   sort_type: "Typ"
   filter_folder: "Diesen Ordner filtern"
   filter_loaded: "Geladene geteilte Elemente filtern"
+  search_shared: "Geteilte Elemente durchsuchen"
+  load_older_messages: "Ältere Nachrichten laden"
+  search_older_messages: "Ältere Nachrichten durchsuchen"
   refresh: "Ordner aktualisieren"
   sort_ascending: "Aufsteigend"
   sort_descending: "Absteigend"
@@ -4046,3 +4061,13 @@ voice_note:
   retry: "Erneut versuchen"
   failed: "Die Sprachnachricht lässt sich nicht abspielen"
   position: "Stelle in der Sprachnachricht"
+workflows_dialog:
+  title: "Workflows"
+  select: "Wählen Sie den Workflow aus, den Sie für %{place} einrichten möchten."
+  find: "Workflows suchen"
+  notify_chat: "Chat benachrichtigen"
+  notify_team: "Team benachrichtigen"
+  digest: "Digest posten"
+  all: "Alle Vorlagen"
+  none: "Anscheinend gibt es keine vorgeschlagenen Workflows"
+  manage: "Workflows verwalten"

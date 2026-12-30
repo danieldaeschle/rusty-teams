@@ -15,19 +15,21 @@ fn chat() -> Selection {
 }
 
 /// The buttons and menu entries that say nothing, or can neither be pressed nor say that they are off.
-fn mute_controls(visual: &mut VisualTestContext) -> Vec<Value> {
-    let is_control = |aria: &Value| {
-        let role = aria["role"].as_str().unwrap_or_default();
-        role == "Button" || role.starts_with("MenuItem")
+pub(super) fn mute_controls(visual: &mut VisualTestContext) -> Vec<Value> {
+    let is_pressed = |role: &str| {
+        role.starts_with("MenuItem")
+            || ["Button", "Switch", "CheckBox", "RadioButton"].contains(&role)
     };
-    let is_mute = |aria: &Value| {
+    let is_mute = |aria: &&Value| {
+        let role = aria["role"].as_str().unwrap_or_default();
         let named = aria["label"].as_str().is_some_and(|name| !name.is_empty());
-        !named || (!offers(aria, "Click") && aria["disabled"] != true)
+        let is_chosen = role == "RadioButton" && aria["toggled"] == "True";
+        let usable = offers(aria, "Click") || aria["disabled"] == true || is_chosen;
+        (is_pressed(role) && !(named && usable)) || (role.ends_with("Input") && !named)
     };
     let nodes = tree(visual);
     let controls = nodes.values().map(|node| &node["aria"]);
-    let controls = controls.filter(|aria| is_control(aria) && is_mute(aria));
-    controls.cloned().collect()
+    controls.filter(is_mute).cloned().collect()
 }
 
 fn click(visual: &mut VisualTestContext, name: &str) {

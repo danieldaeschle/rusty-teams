@@ -210,6 +210,9 @@ pub struct Chat {
     pub chat_type: String,
     pub created_date_time: Option<DateTime<Utc>>,
     pub last_updated_date_time: Option<DateTime<Utc>>,
+    /// When any message last changed, also by an edit or a deletion; only the chat service says so.
+    #[serde(default)]
+    pub last_change_date_time: Option<DateTime<Utc>>,
     #[serde(default)]
     pub members: Vec<Member>,
     /// Agents and bots in the chat, beside the people in `members`. Graph does

@@ -73,8 +73,8 @@ pub fn dib_bytes(rgba: &image::RgbaImage) -> Vec<u8> {
     dib
 }
 
-// gpui's Wayland clipboard offers only text MIME types, so the PNG goes out over data control.
-// Compositors without that protocol make `write` return false, and the caller falls back to gpui.
+// Data control needs no key press or click before it. Compositors without that protocol, such as
+// GNOME's, make `write` return false, and the caller falls back to gpui.
 #[cfg(target_os = "linux")]
 mod wayland_clipboard {
     use wl_clipboard_rs::copy::{MimeType, Options, Source};

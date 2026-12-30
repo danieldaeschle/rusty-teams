@@ -672,6 +672,8 @@ tray:
   up_next: "Nasleduje"
   now: "Teraz"
   back_to_meeting: Späť na schôdzu
+  return: "Vrátiť sa späť"
+  return_to_call: "Návrat k hovoru s %{actor}"
   open: Otvoriť
   quit: Ukončiť
   do_not_disturb: Nerušiť
@@ -996,6 +998,8 @@ calls:
     you_spoke: "Všimli sme si, že ste hovorili."
     keep_hand: "Hlásiť sa naďalej"
     five_minutes_left: "Zostáva 5 minút schôdze."
+    spotlighted: "Ste v popredí. Vaše video je zvýraznené pre všetkých účastníkov schôdze."
+    no_longer_spotlighted: "Už nie ste v popredí"
     hand_position: "Ruka %{position}"
     reconnecting: Znova sa pripája...
     microphone: Mikrofón
@@ -1333,6 +1337,7 @@ calls:
     admit_from_lobby: "Kto môže prijímať z čakárne"
     bypass_lobby: "Kto môže obísť čakáreň"
     chat: "Chat v schôdzi"
+    co_organizers: "Spoluorganizátori"
     choice:
       default: "Predvolené"
       everyone: "Všetci"
@@ -1364,6 +1369,8 @@ calls:
     saving: "Ukladá sa..."
     title: "Možnosti schôdze"
   timer:
+    minutes: "Minúty"
+    seconds: "Sekundy"
     menu_item: "Časovač"
     start: "Spustiť"
     pause: "Pozastaviť"
@@ -1408,6 +1415,8 @@ calls:
     unpin: "Odopnúť"
     whiteboard: "Tabuľa"
   people:
+    camera_on: "Kamera zapnutá"
+    muted: "Stlmené"
     guest: "Hosť"
     unverified: "Neoverené"
     admit_all: "Pustiť všetkých"
@@ -1879,6 +1888,7 @@ sidebar:
   mark_all_read_question: "Označiť všetko v tomto zozname ako prečítané?"
   mark_all_read_detail: "Táto akcia sa nedá vrátiť späť."
   collapse_all: Zbaliť všetky sekcie
+  expand_all: Rozbaliť všetky sekcie
   hidden_teams: Skryté tímy
   shared_channel: "Zdieľaný kanál"
   shared_with_other_orgs: "Tento kanál sa zdieľa s členmi v iných organizáciách"
@@ -2298,6 +2308,7 @@ conversation:
     new_chat: "Pustite sem a priložte do nového chatu"
     new_chat_detail: "%{files}. Obrázky sa vložia do správy. Súbory možno pridať po vytvorení chatu."
   notice:
+    message_too_large: "Správa je príliš veľká na odoslanie."
     add_person: "Najprv pridajte aspoň jednu osobu"
     create_failed: "Chat sa nepodarilo vytvoriť."
     delete_failed: "Odstránenie zlyhalo: %{error}"
@@ -2927,6 +2938,7 @@ state:
   restore_failed: "Obnovenie správy zlyhalo. Skúste to znova"
   share_outlook: "Zdieľanie s Outlookom"
   channel:
+    max_pinned_messages: "Bol dosiahnutý maximálny počet pripnutých správ: %{count}. Zrušením pripnutia správy pripnete novú."
     notifications: "Oznámenia kanála"
     pin: "Pripnúť"
     unpin: "Odopnúť"
@@ -3611,6 +3623,9 @@ shared_tab:
   sort_type: "Typ"
   filter_folder: "Filtrovať tento priečinok"
   filter_loaded: "Filtrovať načítané zdieľané položky"
+  search_shared: "Hľadať v zdieľaných položkách"
+  load_older_messages: "Načítať staršie správy"
+  search_older_messages: "Hľadať v starších správach"
   refresh: "Obnoviť priečinok"
   sort_ascending: "Vzostupne"
   sort_descending: "Zostupne"
@@ -4045,3 +4060,13 @@ voice_note:
   retry: "Skúsiť znova"
   failed: "Hlasovú správu sa nedá prehrať"
   position: "Pozícia v hlasovej správe"
+workflows_dialog:
+  title: "Pracovné postupy"
+  select: "Vyberte pracovný postup, ktorý chcete nastaviť pre %{place}."
+  find: "Hľadať pracovné postupy"
+  notify_chat: "Upozorniť chat"
+  notify_team: "Upozorniť tím"
+  digest: "Uverejniť prehľad"
+  all: "Všetky šablóny"
+  none: "Zdá sa, že neexistujú žiadne navrhované pracovné postupy"
+  manage: "Spravovať Pracovné postupy"

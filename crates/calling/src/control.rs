@@ -282,7 +282,7 @@ pub struct CallControl {
     pub(crate) preview_camera: Option<crate::camera::CameraBinding>,
     pub(crate) running_camera: Option<crate::running_camera::RunningCamera>,
     /// Set for a join that waits for the click, see `PreparedCall`.
-    pub(crate) clicked: Option<tokio::sync::oneshot::Receiver<crate::call::JoinNow>>,
+    pub(crate) clicked: Option<crate::call::ClickWait>,
     commands: Commands,
     command_sender: UnboundedSender<CallCommand>,
     updates: UnboundedSender<CallUpdate>,

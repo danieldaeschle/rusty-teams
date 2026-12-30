@@ -38,14 +38,14 @@ rust::String AudioDeviceController::playout_device_name(uint16_t index) const {
   char name[webrtc::kAdmMaxDeviceNameSize] = {0};
   char guid[webrtc::kAdmMaxGuidSize] = {0};
   adm_proxy_->PlayoutDeviceName(index, name, guid);
-  return rust::String(name);
+  return rust::String::lossy(name);
 }
 
 rust::String AudioDeviceController::recording_device_name(uint16_t index) const {
   char name[webrtc::kAdmMaxDeviceNameSize] = {0};
   char guid[webrtc::kAdmMaxGuidSize] = {0};
   adm_proxy_->RecordingDeviceName(index, name, guid);
-  return rust::String(name);
+  return rust::String::lossy(name);
 }
 
 rust::String AudioDeviceController::playout_device_guid(uint16_t index) const {

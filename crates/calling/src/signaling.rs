@@ -1814,6 +1814,32 @@ pub fn notification_links_body(from: &Participant, callbacks: &CallbackLinks) ->
     })
 }
 
+fn content_share_links(callbacks: &CallbackLinks) -> Value {
+    json!({
+        "sessionUpdate": callbacks.conversation("contentSharingUpdate"),
+        "sessionEnd": callbacks.conversation("contentSharingEnd"),
+    })
+}
+
+/// Joins shared content to be told about it, as Teams web does for every viewer
+/// (`JOIN_CONTENT_SHARING`). Teams web also passes the `brokerPublish` link of the conversation.
+/// We leave it out: we do not read what the broker delivers. We also do not report that we show
+/// the content (`sync`), because it opens in the browser.
+pub fn join_content_share_body(from: &Participant, callbacks: &CallbackLinks) -> Value {
+    json!({
+        "contentSharing": {"links": content_share_links(callbacks)},
+        "participants": {"from": from.wire()},
+    })
+}
+
+/// Tells joined content where to reach us now (`UPDATE_CONTENT_SHARING_NOTIFICATION_LINKS`).
+pub fn content_share_links_body(from: &Participant, callbacks: &CallbackLinks) -> Value {
+    json!({
+        "participants": {"from": from.wire()},
+        "links": content_share_links(callbacks),
+    })
+}
+
 fn conversation_from(body: &Value) -> Result<Conversation> {
     let controller = body["conversationController"]
         .as_str()
