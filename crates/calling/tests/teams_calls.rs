@@ -68,6 +68,10 @@ fn a_call_says_what_teams_says() {
     };
     let admit = organizer::admit_body(from(), target(), &callbacks, "cause");
     check("admit somebody", admit);
+    let join = signaling::join_content_share_body(&me, &callbacks);
+    check("join shared content", join);
+    let links = signaling::content_share_links_body(&me, &callbacks);
+    check("move shared content to another address", links);
     let remove = organizer::remove_participant_body(from(), target(), &callbacks);
     check("remove somebody", remove);
     let invitee = Invitee {

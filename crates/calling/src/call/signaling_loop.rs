@@ -1764,6 +1764,7 @@ pub(super) async fn on_callback(
                         ShareEnd::Takeover(reason),
                     );
                 }
+                announced_shares::follow(s, options, live, control, timeline);
                 send_receive_change(control, s.video.reselect(&s.roster));
                 if let Some(replacement) = s.roster.transfer_replacement(&s.own_mri)
                     && s.sent_replacement.as_ref() != Some(&replacement)
@@ -1897,33 +1898,10 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::ContentShareUpdate(body)) => {
-            let parsed = whiteboard::content_share(&body);
-            let conference_share_live =
-                s.layout == Layout::Conference && s.local_video.share_live();
-            if s.share_takeover.on_content_share_update(
-                parsed.as_ref(),
-                &s.own_mri,
-                conference_share_live,
-                s.local_hold || s.hold_asked(),
-            ) {
-                commands::stop_mixer_share(
-                    s,
-                    options,
-                    live,
-                    control,
-                    timeline,
-                    ShareEnd::Takeover(ShareStolenReason::RemoteContentShare),
-                );
-            }
-            if whiteboard::apply_content_share_update(&mut s.content_share, &body) {
-                control.send(CallUpdate::Whiteboard(s.content_share.clone()));
-            }
+            announced_shares::on_update(s, options, live, control, timeline, &body);
         }
         Ok(CallEvent::ContentShareEnd(body)) => {
-            s.share_takeover.on_content_share_ended(&body);
-            if whiteboard::apply_content_share_end(&mut s.content_share, &body) {
-                control.send(CallUpdate::Whiteboard(None));
-            }
+            announced_shares::on_end(s, options, live, control, timeline, &body);
         }
         Ok(CallEvent::Transfer(event)) => match event {
             TransferEvent::Accepted => timeline.record("transfer accepted", "by the target"),
