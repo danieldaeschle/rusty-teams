@@ -55,6 +55,7 @@ pub enum MessageItemAction {
     Open,
     Download,
     CopyLink,
+    AddTab,
     JumpToPost,
 }
 
@@ -343,6 +344,7 @@ pub struct MessagesView<'a> {
     pub has_library: bool,
     /// Files can be sent to the chat from here.
     pub can_upload: bool,
+    pub can_add_tab: bool,
     pub uploading: bool,
     pub list: &'a MessageList,
     pub cache_can_expand: bool,
@@ -2187,6 +2189,7 @@ fn message_row_menu(
     generation: u64,
     is_file: bool,
     can_copy: bool,
+    can_add_tab: bool,
     run: &SharedRun,
 ) -> PopupMenu {
     let item = |label: String, glyph: IconName, action: MessageItemAction| {
@@ -2224,6 +2227,15 @@ fn message_row_menu(
     } else {
         popup
     };
+    let popup = if can_add_tab {
+        popup.item(item(
+            tr("chat_tabs.add"),
+            IconName::Plus,
+            MessageItemAction::AddTab,
+        ))
+    } else {
+        popup
+    };
     popup.item(item(
         tr("search_page.go_to_message"),
         IconName::MessageSquare,
@@ -2236,6 +2248,7 @@ pub fn item_row(
     item: &SharedItem,
     download: Option<String>,
     generation: Option<u64>,
+    can_add_tab: bool,
     run: &SharedRun,
 ) -> AnyElement {
     let (open_run, post_run) = (run.clone(), run.clone());
@@ -2247,6 +2260,7 @@ pub fn item_row(
     });
     let (menu_run, more_run) = (run.clone(), run.clone());
     let can_copy = item.copy_url().is_some();
+    let can_add_tab = can_add_tab && can_copy;
     let is_file = matches!(item.content, SharedContent::File(_));
     // A file sent without text has no excerpt, so the jump link needs a label of its own.
     let post = if item.post_label.is_empty() {
@@ -2323,12 +2337,28 @@ pub fn item_row(
                         ))
                         .tab_stop(true)
                         .dropdown_menu(move |popup, _, _| {
-                            message_row_menu(popup, index, generation, is_file, can_copy, &more_run)
+                            message_row_menu(
+                                popup,
+                                index,
+                                generation,
+                                is_file,
+                                can_copy,
+                                can_add_tab,
+                                &more_run,
+                            )
                         }),
                 ),
         )
         .context_menu(move |popup, _, _| {
-            message_row_menu(popup, index, generation, is_file, can_copy, &menu_run)
+            message_row_menu(
+                popup,
+                index,
+                generation,
+                is_file,
+                can_copy,
+                can_add_tab,
+                &menu_run,
+            )
         })
         .into_any_element()
     } else {
@@ -2340,6 +2370,7 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
     let generation = view.generation;
     let snapshot = view.list.rows(&view);
     let server_failed_only = view.server_failed && !view.cache_failed;
+    let can_add_tab = view.can_add_tab;
     let load_older_label = if view.query.trim().is_empty() {
         tr("shared_tab.load_older_messages")
     } else {
@@ -2375,7 +2406,14 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
                             .into_any_element(),
                         MessageRow::Item(index) => {
                             let item = &snapshot.source[index];
-                            item_row(index, item, download(item, cx), Some(generation), &row_run)
+                            item_row(
+                                index,
+                                item,
+                                download(item, cx),
+                                Some(generation),
+                                can_add_tab,
+                                &row_run,
+                            )
                         }
                         // A one-pixel sentinel marks the end for layout, never
                         // presents an extra button or local cache terminology.
@@ -3139,6 +3177,7 @@ mod tests {
                 &self.item,
                 None,
                 Some(42),
+                true,
                 &run,
             ))
         }

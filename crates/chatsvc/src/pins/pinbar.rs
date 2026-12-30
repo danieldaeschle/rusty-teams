@@ -14,6 +14,11 @@ use crate::messages::encode;
 const PIN_MESSAGE_TYPE: &str = "pinmsg";
 const FOLDER_TYPE: &str = "folder";
 const TAB_TYPE: &str = "tab";
+const WEBSITE_APP: &str = "com.microsoft.teamspace.tab.web";
+const WEBSITE_DIRECTIVE: &str = "webpage-tab";
+const FILE_APP: &str = "com.microsoft.teamspace.tab.file.staticviewer";
+const FILE_DIRECTIVE: &str = "files-pin-tab";
+const SHAREPOINT_HOST: &str = ".sharepoint.com";
 const ENTITY_LINK: &str = "https://teams.microsoft.com/l/entity";
 
 /// What people put at the top of a chat: messages and tabs.
@@ -54,6 +59,136 @@ fn pinned_message(item: &Value, parent_id: Option<&str>) -> Option<PinnedMessage
     })
 }
 
+/// A tab somebody puts at the top of a chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTab {
+    pub name: String,
+    pub target: TabTarget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabTarget {
+    Link(String),
+    File {
+        object_id: String,
+        url: String,
+        /// The address of the site that holds the file.
+        site_url: String,
+        extension: String,
+    },
+}
+
+/// The part of Teams that shows this kind of file in a tab. `None` where Teams has none.
+pub fn file_tab_viewer(extension: &str) -> Option<&'static str> {
+    Some(match extension.to_ascii_lowercase().as_str() {
+        "doc" | "docm" | "docx" | "dot" | "dotm" | "dotx" => "word",
+        "csv" | "xls" | "xlsb" | "xlsm" | "xlsx" => "excel",
+        "pot" | "potm" | "potx" | "pps" | "ppsm" | "ppsx" | "ppt" | "pptm" | "pptx" => "powerpoint",
+        "pdf" => "pdf",
+        "vsd" | "vsdx" => "visio",
+        _ => return None,
+    })
+}
+
+/// The SharePoint site of a file: its host and the first two parts of its path.
+pub fn file_site_url(file_url: &str) -> Option<String> {
+    let url = url::Url::parse(file_url).ok()?;
+    let host = url
+        .host_str()
+        .filter(|host| host.ends_with(SHAREPOINT_HOST))?;
+    let mut parts = url.path_segments()?;
+    let kind = parts
+        .next()
+        .filter(|kind| matches!(*kind, "sites" | "teams" | "personal"))?;
+    let name = parts.next().filter(|name| !name.is_empty())?;
+    Some(format!("https://{host}/{kind}/{name}"))
+}
+
+pub fn add_tab_body(chat_id: &str, tab: &NewTab, position: usize) -> Value {
+    let link = |url: &str| {
+        (
+            WEBSITE_APP.to_owned(),
+            WEBSITE_DIRECTIVE,
+            json!({"websiteUrl": url}),
+        )
+    };
+    let (app_id, directive, configuration) = match &tab.target {
+        TabTarget::Link(url) => link(url),
+        TabTarget::File {
+            object_id,
+            url,
+            site_url,
+            extension,
+        } => match file_tab_viewer(extension) {
+            Some(viewer) => (
+                format!("{FILE_APP}.{viewer}"),
+                FILE_DIRECTIVE,
+                json!({
+                    "entityId": object_id,
+                    "contentUrl": url,
+                    "websiteUrl": site_url,
+                    "fileType": extension.to_ascii_lowercase(),
+                }),
+            ),
+            None => link(url),
+        },
+    };
+    // Teams decodes the names it reads: a bare "%" in one breaks that.
+    let name = encode(&tab.name);
+    json!({
+        "pinbarId": chat_id,
+        "pinbarItemType": TAB_TYPE,
+        "pinbarItemName": name,
+        "pinbarParentItemId": "",
+        "pinbarItemPosition": position,
+        "pinbarOperation": "add",
+        "pinbarTabAppId": app_id,
+        "tabProperties": {
+            "name": name,
+            "appId": app_id,
+            "configuration": configuration,
+            "directive": directive,
+        },
+    })
+}
+
+/// Where a tab is in the pinbar, as each change to it repeats it.
+pub struct TabPlace {
+    pub name: String,
+    pub parent_id: String,
+    pub position: usize,
+}
+
+fn tab_place(body: &Value, tab_id: &str) -> Option<TabPlace> {
+    fn find(items: &[Value], parent_id: &str, tab_id: &str) -> Option<TabPlace> {
+        items.iter().enumerate().find_map(|(position, item)| {
+            let id = item.get("pinBarItemId").and_then(Value::as_str)?;
+            match item.get("type").and_then(Value::as_str)? {
+                TAB_TYPE if id == tab_id => Some(TabPlace {
+                    name: item.get("displayName")?.as_str()?.to_owned(),
+                    parent_id: parent_id.to_owned(),
+                    position,
+                }),
+                FOLDER_TYPE => find(item.get("children")?.as_array()?, id, tab_id),
+                _ => None,
+            }
+        })
+    }
+    find(body.get("children")?.as_array()?, "", tab_id)
+}
+
+pub fn change_tab_body(chat_id: &str, tab_id: &str, place: &TabPlace, operation: &str) -> Value {
+    json!({
+        "pinbarId": chat_id,
+        "pinbarItemType": TAB_TYPE,
+        "pinbarItemId": tab_id,
+        "pinbarItemName": place.name,
+        "pinbarParentItemId": place.parent_id,
+        "pinbarItemPosition": place.position,
+        "pinbarOperation": operation,
+    })
+}
+
 /// Deep link to an app's static tab inside a chat.
 pub fn entity_tab_link(chat_id: &str, app_id: &str, entity_id: &str) -> String {
     let context = json!({"chatId": chat_id, "contextType": "chat"});
@@ -73,7 +208,14 @@ fn chat_tab(item: &Value, chat_id: &str) -> Option<ChannelTab> {
     let properties = item.get("tabProperties")?;
     let app_id = properties.get("appId").and_then(Value::as_str)?;
     let configuration = properties.get("configuration").unwrap_or(&Value::Null);
-    let open_url = tab_open_url(configuration).or_else(|| {
+    let file_url = (app_id.starts_with(FILE_APP))
+        .then(|| configuration.get("contentUrl")?.as_str())
+        .flatten()
+        .filter(|url| url.starts_with("https://"));
+    let page = file_url
+        .map(str::to_owned)
+        .or_else(|| tab_open_url(configuration));
+    let open_url = page.or_else(|| {
         let entity_id = configuration.get("entityId")?.as_str()?;
         Some(entity_tab_link(chat_id, app_id, entity_id))
     })?;
@@ -133,12 +275,41 @@ impl<T: CsaTransport> Pins<T> {
     }
 
     pub async fn chat_pinbar(&self, chat_id: &str) -> Result<ChatPinbar> {
+        parse_chat_pinbar(chat_id, &self.read_pinbar(chat_id).await?)
+    }
+
+    async fn read_pinbar(&self, chat_id: &str) -> Result<Value> {
         let answer = self
             .transport
             .send(Request::get(self.pinbar_url(chat_id)))
             .await?;
         ensure_success(&answer)?;
-        parse_chat_pinbar(chat_id, &answer.body)
+        Ok(answer.body)
+    }
+
+    pub async fn add_tab(&self, chat_id: &str, tab: &NewTab) -> Result<()> {
+        let pinbar = self.read_pinbar(chat_id).await?;
+        let position = pinbar["children"].as_array().map_or(0, Vec::len);
+        let body = add_tab_body(chat_id, tab, position);
+        self.write_pinbar(Method::Post, chat_id, body).await
+    }
+
+    pub async fn rename_tab(&self, chat_id: &str, tab_id: &str, name: &str) -> Result<()> {
+        let mut place = self.place_of(chat_id, tab_id).await?;
+        place.name = encode(name);
+        let body = change_tab_body(chat_id, tab_id, &place, "rename");
+        self.write_pinbar(Method::Patch, chat_id, body).await
+    }
+
+    pub async fn remove_tab(&self, chat_id: &str, tab_id: &str) -> Result<()> {
+        let place = self.place_of(chat_id, tab_id).await?;
+        let body = change_tab_body(chat_id, tab_id, &place, "remove");
+        self.write_pinbar(Method::Delete, chat_id, body).await
+    }
+
+    async fn place_of(&self, chat_id: &str, tab_id: &str) -> Result<TabPlace> {
+        tab_place(&self.read_pinbar(chat_id).await?, tab_id)
+            .ok_or_else(|| Error::UnexpectedAnswer("the tab is not in the pinbar".into()))
     }
 
     pub async fn pin_message(&self, chat_id: &str, message_id: &str) -> Result<()> {
@@ -257,6 +428,42 @@ mod tests {
                 "https://teams.microsoft.com/l/entity/app-1/board%201?context=%7B%22chatId%22%3A%2219%3Aabc%40thread.v2%22%2C%22contextType%22%3A%22chat%22%7D"
             )
         );
+    }
+
+    #[tokio::test]
+    async fn a_file_tab_opens_the_file_and_not_its_site() {
+        let body = json!({"children": [{
+            "type": "tab",
+            "pinBarItemId": "plan",
+            "displayName": "Plan.xlsx",
+            "tabProperties": {
+                "appId": "com.microsoft.teamspace.tab.file.staticviewer.excel",
+                "configuration": {
+                    "entityId": "file-1",
+                    "contentUrl": "https://contoso.sharepoint.com/sites/plan/Docs/Plan.xlsx",
+                    "websiteUrl": "https://contoso.sharepoint.com/sites/plan",
+                },
+            },
+        }]});
+        let bar = canned(200, body).chat_pinbar("19:abc@thread.v2").await;
+        assert_eq!(
+            bar.unwrap().tabs[0].open_url.as_deref(),
+            Some("https://contoso.sharepoint.com/sites/plan/Docs/Plan.xlsx")
+        );
+    }
+
+    #[test]
+    fn a_tab_in_a_folder_is_found_with_its_place() {
+        let tab = |id: &str| json!({"type": "tab", "pinBarItemId": id, "displayName": id});
+        let body = json!({"children": [
+            pinmsg("100", "1791368000000"),
+            {"type": "folder", "pinBarItemId": "f", "children": [tab("a"), tab("b")]},
+            tab("c"),
+        ]});
+        let place = |id| tab_place(&body, id).map(|place| (place.parent_id, place.position));
+        assert_eq!(place("b"), Some(("f".to_owned(), 1)));
+        assert_eq!(place("c"), Some((String::new(), 2)));
+        assert_eq!(place("d"), None);
     }
 
     #[tokio::test]

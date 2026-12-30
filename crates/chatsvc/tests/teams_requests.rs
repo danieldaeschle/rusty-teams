@@ -10,7 +10,7 @@ use std::time::Duration;
 use chatsvc::cards::{CardActions, CardTransport};
 use chatsvc::followed_people::FollowedPeople;
 use chatsvc::messages::{ConversationRef, EditChanges, MessageTransport, Messages};
-use chatsvc::pins::CsaTransport;
+use chatsvc::pins::{CsaTransport, NewTab, Pins, TabTarget};
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::presence::{
     ActivityReporting, ForcedAvailability, ForcedKind, PresenceService, StatusNote,
@@ -840,4 +840,37 @@ async fn channel_layout_writes_only_modality() {
             .unwrap();
         check(name, &recorder.only());
     }
+}
+
+#[tokio::test]
+async fn chat_tabs_are_changed_as_teams_does() {
+    let pinbar = json!({"children": [
+        {"type": "tab", "pinBarItemId": "tab-1", "displayName": "Plan"},
+    ]});
+    let add = async |target| {
+        let recorder = Recorder::answering(pinbar.clone());
+        let name = "Budget 50%".to_owned();
+        let pins = Pins::with_transport(&recorder, "emea");
+        pins.add_tab(CHAT, &NewTab { name, target }).await.unwrap();
+        recorder.write()
+    };
+    let link = TabTarget::Link("https://example.com/budget".to_owned());
+    check("add a link as a tab", &add(link).await);
+    let file = TabTarget::File {
+        object_id: "file-1".to_owned(),
+        url: "https://contoso.sharepoint.com/sites/plan/Docs/Budget.xlsx".to_owned(),
+        site_url: "https://contoso.sharepoint.com/sites/plan".to_owned(),
+        extension: "XLSX".to_owned(),
+    };
+    check("add a file as a tab", &add(file).await);
+
+    let recorder = Recorder::answering(pinbar.clone());
+    let pins = Pins::with_transport(&recorder, "emea");
+    pins.rename_tab(CHAT, "tab-1", "Plan 50%").await.unwrap();
+    check("rename a tab", &recorder.write());
+
+    let recorder = Recorder::answering(pinbar.clone());
+    let pins = Pins::with_transport(&recorder, "emea");
+    pins.remove_tab(CHAT, "tab-1").await.unwrap();
+    check("remove a tab", &recorder.write());
 }

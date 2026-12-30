@@ -159,7 +159,6 @@ pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::DeletedChannel;
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
-pub use chatsvc::entity_tab_link;
 pub use chatsvc::pins::{
     TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTagSettings, TeamTags,
 };
@@ -191,6 +190,7 @@ pub use chatsvc::{
     TranslationStatus, TranslationTrigger, authoring_patch, behavior_patch, language_code,
     parse_language_settings, target_patch,
 };
+pub use chatsvc::{NewTab, TabTarget, entity_tab_link, file_site_url, file_tab_viewer};
 pub use code_detect::detect_code_language;
 pub use code_languages::{CODE_LANGUAGES, CodeLanguage, PLAIN_LANGUAGE, code_language};
 pub use compose_drafts::{

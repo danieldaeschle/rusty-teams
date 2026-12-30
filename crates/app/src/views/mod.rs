@@ -11,6 +11,8 @@ mod captions_settings_tests;
 mod chat_list_menu_tests;
 #[cfg(test)]
 mod chat_list_speech_tests;
+#[cfg(test)]
+mod chat_tab_tests;
 pub mod cold_start_email;
 pub mod connection_banner;
 #[cfg(test)]

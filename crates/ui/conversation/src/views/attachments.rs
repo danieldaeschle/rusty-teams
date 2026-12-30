@@ -70,6 +70,8 @@ pub struct ImageActions {
 pub struct FileActions {
     pub states: Vec<Option<DownloadState>>,
     pub activate: FileActivate,
+    /// Puts the file at the top of the chat.
+    pub add_tab: Option<FileActivate>,
     pub preview: FilePreview,
     /// The account's profile for the video player, Windows only.
     pub video: Option<WebViewProfile>,
@@ -463,6 +465,9 @@ fn file_view(
     let download = actions
         .filter(|_| card.kind != FileKind::Loop)
         .map(|actions| actions.activate.clone());
+    let add_tab = actions
+        .filter(|_| !card.open_url.is_empty())
+        .and_then(|actions| actions.add_tab.clone());
     let video = actions.and_then(|actions| actions.video.clone());
     let preview = file_preview(card, &id, directory, video);
     let loop_body = directory
@@ -555,7 +560,16 @@ fn file_view(
         })
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .context_menu(move |popup, window, cx| {
-            let popup = fill_link_menu(popup, menu_url.clone(), window, cx);
+            let popup = fill_link_menu(popup, menu_url.clone(), window, cx).when_some(
+                add_tab.clone(),
+                |popup, add_tab| {
+                    popup.item(
+                        PopupMenuItem::new(tr("chat_tabs.add"))
+                            .icon(menu_icon(IconName::Plus))
+                            .on_click(move |_, _, cx| add_tab(index, cx)),
+                    )
+                },
+            );
             let Some(download) = download.clone() else {
                 return popup;
             };
@@ -1010,6 +1024,7 @@ mod tests {
             let actions = super::FileActions {
                 states: vec![None],
                 activate: std::rc::Rc::new(|_, _| {}),
+                add_tab: None,
                 preview: std::rc::Rc::new(move |_, _, _| {
                     opened.set(opened.get() + 1);
                     true

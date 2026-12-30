@@ -156,8 +156,9 @@ pub use messages::{
 pub use messaging_policy::StorylinePolicy;
 pub use pins::{
     ChannelAccess, ChannelFeed, ChannelLayout, ChannelLock, ChannelTab, ChatPinbar, FeedFollow,
-    Folder, FolderKind, Folders, ListedChannel, ListedTeam, PinnedChannels, PinnedChats,
-    PinnedMessage, Pins, TeamLayout, TeamRights, ThreadState, entity_tab_link,
+    Folder, FolderKind, Folders, ListedChannel, ListedTeam, NewTab, PinnedChannels, PinnedChats,
+    PinnedMessage, Pins, TabTarget, TeamLayout, TeamRights, ThreadState, entity_tab_link,
+    file_site_url, file_tab_viewer,
 };
 pub use post_follow::PostFollowState;
 pub use presence::{

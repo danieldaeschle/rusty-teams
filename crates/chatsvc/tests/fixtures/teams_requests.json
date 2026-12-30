@@ -891,6 +891,78 @@
         "memberIds": "<array>",
         "tagIds": "<array>"
       }
+    },
+    "add a link as a tab": {
+      "source": "Teams web worker, `addPinbarItemCSA` with createChatPinbarItem (static trace, 2026-12-30)",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "chats/{conversation}/pinbar",
+      "body": {
+        "pinbarId": "19:chat@thread.v2",
+        "pinbarItemType": "tab",
+        "pinbarItemName": "Budget%2050%25",
+        "pinbarParentItemId": "",
+        "pinbarItemPosition": 1,
+        "pinbarOperation": "add",
+        "pinbarTabAppId": "com.microsoft.teamspace.tab.web",
+        "tabProperties": {
+          "name": "Budget%2050%25",
+          "appId": "com.microsoft.teamspace.tab.web",
+          "configuration": { "websiteUrl": "<string>" },
+          "directive": "webpage-tab"
+        }
+      }
+    },
+    "add a file as a tab": {
+      "source": "Teams web worker, `addPinbarItemCSA` with createChatPinbarItem (static trace, 2026-12-30)",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "chats/{conversation}/pinbar",
+      "body": {
+        "pinbarId": "19:chat@thread.v2",
+        "pinbarItemType": "tab",
+        "pinbarItemName": "Budget%2050%25",
+        "pinbarParentItemId": "",
+        "pinbarItemPosition": 1,
+        "pinbarOperation": "add",
+        "pinbarTabAppId": "com.microsoft.teamspace.tab.file.staticviewer.excel",
+        "tabProperties": {
+          "name": "Budget%2050%25",
+          "appId": "com.microsoft.teamspace.tab.file.staticviewer.excel",
+          "configuration": { "entityId": "<string>", "contentUrl": "<string>", "websiteUrl": "<string>", "fileType": "xlsx" },
+          "directive": "files-pin-tab"
+        }
+      }
+    },
+    "rename a tab": {
+      "source": "Teams web worker, `updatePinbarItemCSA` with createChatPinbarItem (static trace, 2026-12-30)",
+      "service": "chat list service",
+      "method": "PATCH",
+      "path": "chats/{conversation}/pinbar",
+      "body": {
+        "pinbarId": "19:chat@thread.v2",
+        "pinbarItemType": "tab",
+        "pinbarItemId": "tab-1",
+        "pinbarItemName": "Plan%2050%25",
+        "pinbarParentItemId": "",
+        "pinbarItemPosition": 0,
+        "pinbarOperation": "rename"
+      }
+    },
+    "remove a tab": {
+      "source": "Teams web worker, `removePinbarItemCSA` with createChatPinbarItem (static trace, 2026-12-30)",
+      "service": "chat list service",
+      "method": "DELETE",
+      "path": "chats/{conversation}/pinbar",
+      "body": {
+        "pinbarId": "19:chat@thread.v2",
+        "pinbarItemType": "tab",
+        "pinbarItemId": "tab-1",
+        "pinbarItemName": "Plan",
+        "pinbarParentItemId": "",
+        "pinbarItemPosition": 0,
+        "pinbarOperation": "remove"
+      }
     }
   }
 }

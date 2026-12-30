@@ -1,5 +1,5 @@
 use chatsvc::{
-    CallLogEntry, EventKind, ForwardResult, MessageEvent, MessageReminder, PinnedMessage,
+    CallLogEntry, EventKind, ForwardResult, MessageEvent, MessageReminder, NewTab, PinnedMessage,
     PostFollowState, ReminderChange, SavedMessage, calllog::CALL_LOG_CONVERSATION,
 };
 use graph::MessageExtras;
@@ -218,6 +218,24 @@ impl<R: Remote> SyncEngine<R> {
                 })
             }
         }
+    }
+
+    pub async fn add_chat_tab(&self, chat_id: &str, tab: &NewTab) -> Result<()> {
+        self.remote.add_chat_tab(chat_id, tab).await?;
+        self.announce_pins(chat_id);
+        Ok(())
+    }
+
+    pub async fn rename_chat_tab(&self, chat_id: &str, tab_id: &str, name: &str) -> Result<()> {
+        self.remote.rename_chat_tab(chat_id, tab_id, name).await?;
+        self.announce_pins(chat_id);
+        Ok(())
+    }
+
+    pub async fn remove_chat_tab(&self, chat_id: &str, tab_id: &str) -> Result<()> {
+        self.remote.remove_chat_tab(chat_id, tab_id).await?;
+        self.announce_pins(chat_id);
+        Ok(())
     }
 
     pub async fn pin_message(&self, conversation_id: &str, message_id: &str) -> Result<()> {
