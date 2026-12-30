@@ -7,7 +7,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::image_memory::bounded;
-use super::suggestions::{SuggestionList, Suggestions as _};
 use super::widgets::symbol;
 use crate::data::Directory;
 use crate::emoji::Suggestion;
@@ -15,6 +14,7 @@ use crate::emoticons;
 use crate::theme::{self, ElevatedSurface as _};
 use app_ui_kit::emoji::fluent;
 use app_ui_kit::spoken::{SpokenControl as _, joined};
+use app_ui_kit::suggestions::{SuggestionList, Suggestions as _};
 
 pub const LIMIT: usize = 40;
 const WIDTH: f32 = 300.;

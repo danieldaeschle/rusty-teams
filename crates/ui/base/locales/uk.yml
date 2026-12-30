@@ -3473,6 +3473,7 @@ new_chat:
   no_messages: "Повідомлень ще немає. Привітайтеся."
   no_people: "Нікого не знайдено за запитом «%{query}»"
   people: "Люди"
+  picked: "Додано: %{name}"
   search_failed: "Не вдалося виконати пошук"
   searching: "Пошук ..."
   starting_hint: "Введіть нижче своє перше повідомлення."
@@ -3480,6 +3481,7 @@ new_chat:
   suggested: "Пропоновані"
   to_placeholder: "Введіть ім’я або адресу електронної пошти"
   to_label: "Кому:"
+  unpicked: "Вилучено: %{name}"
 notice_toast:
   update_failed: "Не вдалося оновити: %{message}"
 post_card:

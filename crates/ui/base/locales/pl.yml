@@ -3473,6 +3473,7 @@ new_chat:
   no_messages: "Brak wiadomości. Przywitaj się."
   no_people: "Nie znaleziono osób dla \"%{query}\""
   people: "Osoby"
+  picked: "Dodano: %{name}"
   search_failed: "Wyszukiwanie nie powiodło się"
   searching: "Wyszukiwanie..."
   starting_hint: "Poniżej wpisz pierwszą wiadomość."
@@ -3480,6 +3481,7 @@ new_chat:
   suggested: "Sugerowane"
   to_placeholder: "Wpisz imię i nazwisko lub adres e-mail"
   to_label: "Do:"
+  unpicked: "Usunięto: %{name}"
 notice_toast:
   update_failed: "Aktualizacja nie powiodła się: %{message}"
 post_card:

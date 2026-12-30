@@ -3473,6 +3473,7 @@ new_chat:
   no_messages: "Δεν υπάρχουν ακόμη μηνύματα. Πείτε ένα γεια!"
   no_people: "Δεν βρέθηκαν άτομα για «%{query}»"
   people: "Άτομα"
+  picked: "Προστέθηκε: %{name}"
   search_failed: "Η αναζήτηση απέτυχε"
   searching: "Αναζήτηση…"
   starting_hint: "Πληκτρολογήστε το πρώτο σας μήνυμα παρακάτω."
@@ -3480,6 +3481,7 @@ new_chat:
   suggested: "Προτεινόμενα"
   to_placeholder: "Εισαγάγετε όνομα ή email"
   to_label: "Προς:"
+  unpicked: "Αφαιρέθηκε: %{name}"
 notice_toast:
   update_failed: "Η ενημέρωση απέτυχε: %{message}"
 post_card:

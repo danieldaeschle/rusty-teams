@@ -2,6 +2,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use app_ui_kit::spoken::{SpokenControl as _, joined};
+use app_ui_kit::suggestions::{SuggestionList, Suggestions as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,7 +20,6 @@ use crate::views::channel_admin_dialogs::confirm_leave_channel;
 use crate::views::chat_menu::{confirm_leave, confirm_remove_history};
 use crate::views::notifications_dialog::open_notifications;
 use crate::views::shortcuts::{OpenSettings, ShowShortcuts};
-use crate::views::suggestions::{SuggestionList, Suggestions as _};
 
 const GROUP_KIND: &str = "group";
 const MEETING_KIND: &str = "meeting";

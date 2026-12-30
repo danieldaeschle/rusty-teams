@@ -3473,6 +3473,7 @@ new_chat:
   no_messages: "还没有消息。打个招呼吧。"
   no_people: "未找到与“%{query}”匹配的人员"
   people: "人员"
+  picked: "已添加 %{name}"
   search_failed: "搜索失败"
   searching: "正在搜索…"
   starting_hint: "请在下方键入你的第一条消息。"
@@ -3480,6 +3481,7 @@ new_chat:
   suggested: "建议"
   to_placeholder: "输入姓名或电子邮件地址"
   to_label: "收件人："
+  unpicked: "已移除 %{name}"
 notice_toast:
   update_failed: "更新失败：%{message}"
 post_card:

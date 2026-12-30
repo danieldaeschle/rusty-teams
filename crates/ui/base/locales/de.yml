@@ -3473,6 +3473,7 @@ new_chat:
   no_messages: "Noch keine Nachrichten. Sag Hallo."
   no_people: "Keine Personen für «%{query}» gefunden"
   people: "Personen"
+  picked: "%{name} hinzugefügt"
   search_failed: "Fehler bei der Suche"
   searching: "Suche läuft ..."
   starting_hint: "Geben Sie unten Ihre erste Nachricht ein."
@@ -3480,6 +3481,7 @@ new_chat:
   suggested: "Vorgeschlagen"
   to_placeholder: "Name oder E-Mail-Adresse eingeben"
   to_label: "An:"
+  unpicked: "%{name} entfernt"
 notice_toast:
   update_failed: "Aktualisierung fehlgeschlagen: %{message}"
 post_card:
