@@ -445,7 +445,7 @@ public class GpuiInputActivity extends NativeActivity {
                 + "c.token=t;c.selfId=__decodeSelfId(t);c.presence=ups;c.exp=Date.now()+Number((j.skypeToken&&j.skypeToken.expiresIn)||3600)*1000;"
                 + "return t;}"
                 + "async function __blobToBase64(blob){return new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>{const s=String(fr.result||'');const i=s.indexOf(',');res(i>=0?s.slice(i+1):'');};fr.onerror=rej;fr.readAsDataURL(blob);});}"
-                + "async function __ensureImageCookie(t){const c=window.__rtSkype=window.__rtSkype||{};if(c.imgExp&&c.imgExp>Date.now()+60000)return;const mb=__findBearer(/mtsvc\\.fl\\.teams/i);if(!mb)return;try{await fetch('https://teams.live.com/api/mt/beta/imageauth/cookie',{method:'POST',credentials:'include',headers:{Authorization:'Bearer '+mb,'X-Skypetoken':t}});c.imgExp=Date.now()+1800000;}catch(e){}}"
+                + "async function __ensureImageCookie(t){const c=window.__rtSkype=window.__rtSkype||{};if(c.imgExp&&c.imgExp>Date.now()+60000)return true;const mb=__findBearer(/mtsvc\\.fl\\.teams/i);if(!mb)return false;try{const res=await fetch('https://teams.live.com/api/mt/beta/imageauth/cookie',{method:'POST',credentials:'include',headers:{Authorization:'Bearer '+mb,'X-Skypetoken':t,'x-ms-client-type':'web'}});if(!res.ok)return false;c.imgExp=Date.now()+1800000;return true;}catch(e){return false;}}"
                 + "function __safeKey(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(16);}"
                 + "function __stripHtml(s){if(!s)return '';return String(s).replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'\"').replace(/&#39;/g,\"'\").replace(/\\s+/g,' ').trim();}"
                 + "function __fmtTime(ts){if(!ts)return '';const d=new Date(ts);if(isNaN(d.getTime()))return '';const now=new Date();if(d.toDateString()===now.toDateString()){return d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});}return d.toLocaleDateString([],{month:'short',day:'numeric'});}";
@@ -454,7 +454,7 @@ public class GpuiInputActivity extends NativeActivity {
     private String buildSyncChatsJs() {
         return "(async function(){try{" + skypeHelperJs()
                 + "const t=await __getSkype();"
-                + "const headers={Authentication:'skypetoken='+t,'X-Skypetoken':t};"
+                + "const headers={Authentication:'skypetoken='+t,'X-Skypetoken':t,'ms-ic3-product':'tfl','ms-ic3-additional-product':'Sfl'};"
                 + "let myId='',myName='';"
                 + "for(let i=0;i<localStorage.length;i++){const v=localStorage.getItem(localStorage.key(i)||'')||'';if(v[0]==='{'){try{const o=JSON.parse(v);if(o.homeAccountId&&o.localAccountId){myId=String(o.localAccountId);myName=String(o.name||'').trim();break;}}catch(e){}}}"
                 // Fetch CSA updates (exact sidebar chat set), CSA folders (Favorites), and chatsvc conversations in parallel.
@@ -567,8 +567,7 @@ public class GpuiInputActivity extends NativeActivity {
                 + "if(!imgUriMap[m]){try{const pr=await fetch('https://teams.live.com/api/mt/beta/users/'+encodeURIComponent(m),{credentials:'include',headers:mtBearer?{Authorization:'Bearer '+mtBearer,'X-Skypetoken':t}:{'X-Skypetoken':t}});if(pr.ok){const pj=await pr.json();const iu=(pj&&pj.value&&pj.value.imageUri)||(pj&&pj.imageUri)||'';if(iu)imgUriMap[m]=String(iu);}}catch(e){}}"
                 + "const q=imgUriMap[m]?('imageUri='+encodeURIComponent(imgUriMap[m])):'fetchSkypeAvatar=true';"
                 + "const url='https://teams.live.com/api/mt/beta/users/'+encodeURIComponent(m)+'/profilepicturev2?size=HR64x64&'+q;"
-                + "let ar=await fetch(url,{credentials:'include',headers:{'X-Skypetoken':t}});"
-                + "if(ar.status===401&&mtBearer){ar=await fetch(url,{credentials:'include',headers:{Authorization:'Bearer '+mtBearer,'X-Skypetoken':t}});}"
+                + "const ar=await fetch(url,{credentials:'include'});"
                 + "if(!ar.ok)return;const ct=String(ar.headers.get('content-type')||'');if(ct.indexOf('image/')<0)return;"
                 + "const b64=await __blobToBase64(await ar.blob());if(!b64)return;"
                 + "const saved=RustyBridge.saveMediaFile('avatars',key,b64);if(saved)avatarMap[m]=saved;"
