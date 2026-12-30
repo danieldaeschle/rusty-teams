@@ -22,6 +22,7 @@ use super::call_view::{MUTE_BADGE_INSET, MUTE_BADGE_SIZE, chat_words};
 use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
+use super::interpretation::open_interpretation_dialog;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{CAPTION_SHOWN, CallModel, CaptionPosition, Focus, contain_size};
@@ -736,6 +737,14 @@ fn meeting_items(
                 .on_click(move |_, _, cx| {
                     timer_app.update(cx, |state, cx| state.set_meeting_timer_setup(true, cx))
                 }),
+        );
+    }
+    if model.interpretation.is_offered() {
+        let listen_app = app.clone();
+        popup = popup.item(
+            PopupMenuItem::new(tr("calls.interpretation.title"))
+                .icon(IconName::Languages)
+                .on_click(move |_, window, cx| open_interpretation_dialog(&listen_app, window, cx)),
         );
     }
     let popup = popup.item(

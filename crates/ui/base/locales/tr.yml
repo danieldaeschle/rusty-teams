@@ -884,6 +884,7 @@ calls:
     spotlight_failed: Bu kişi öne çıkarılamadı
     stop_spotlight_failed: Öne çıkarma durdurulamadı
     meeting_timer_failed: "Toplantı zamanlayıcısı güncellenemedi"
+    listen_to_failed: "Yorum dili değiştirilemedi"
     no_chat: Bu kişiyle henüz sohbet yok
     bad_meeting_id: Davetteki toplantı kimliğini girin.
     consult_hung_up: "%{name} aramayı kapattı"
@@ -1398,6 +1399,13 @@ calls:
     add_1_min: "+1 dk"
     add_5_min: "+5 dk"
     add_10_min: "+10 dk"
+  interpretation:
+    title: "Dil çevirisi"
+    available: "Canlı çeviri kullanılabilir"
+    choose_detail: "Toplantıyı dinlemek için bir dil seçin."
+    choose: "Çeviri dilini seç"
+    listen_in: "Toplantıyı şu dilde dinleyin:"
+    original: "Özgün ses"
   organizer:
     admit_all: Tümünü kabul et
     allow_camera: Kameraya izin ver
@@ -3471,11 +3479,14 @@ profile_card:
   email: E-posta
   load_failed: Profil ayrıntıları yüklenemedi.
   manager: Yönetici
+  mobile_phone: "Cep telefonu"
+  office: "Ofis"
   one_direct_report: 1 doğrudan bağlı
   organization: Kuruluş
   schedule_meeting: "Toplantı zamanla"
   unknown_person: Bilinmeyen kişi
   video_call_with: "%{name} adlı kullanıcı ile görüntülü arama başlat"
+  work_phone: "İş telefonu"
 quick_view:
   complete: "Tamamla"
   reminder_due: "Zamanı geldi"

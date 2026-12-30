@@ -884,6 +884,7 @@ calls:
     spotlight_failed: Не удалось закрепить видео этого участника
     stop_spotlight_failed: Не удалось отменить закрепление
     meeting_timer_failed: "Не удалось изменить таймер собрания."
+    listen_to_failed: "Не удалось переключить язык перевода"
     no_chat: "С этим человеком пока нет чата"
     bad_meeting_id: "Введите идентификатор собрания из приглашения."
     consult_hung_up: "%{name} завершил(а) звонок"
@@ -1398,6 +1399,13 @@ calls:
     add_1_min: "+1 мин"
     add_5_min: "+5 мин"
     add_10_min: "+10 мин"
+  interpretation:
+    title: "Перевод"
+    available: "Доступен динамический перевод"
+    choose_detail: "Выберите язык для прослушивания собрания."
+    choose: "Выбрать язык перевода"
+    listen_in: "Прослушивать собрание на"
+    original: "Исходный звук"
   organizer:
     admit_all: "Допустить всех"
     allow_camera: "Разрешить использовать камеру"
@@ -3471,11 +3479,14 @@ profile_card:
   email: "Электронная почта"
   load_failed: "Не удалось загрузить сведения о профиле."
   manager: "Руководитель"
+  mobile_phone: "Мобильный телефон"
+  office: "Офис"
   one_direct_report: "1 прямой подчиненный"
   organization: "Организация"
   schedule_meeting: "Запланировать собрание"
   unknown_person: "Неизвестный пользователь"
   video_call_with: "Начать видеозвонок с пользователем %{name}"
+  work_phone: "Рабочий телефон"
 quick_view:
   complete: "Завершить"
   reminder_due: "Пора"

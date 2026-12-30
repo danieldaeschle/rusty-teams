@@ -884,6 +884,7 @@ calls:
     spotlight_failed: Не вдалося виділити цю людину
     stop_spotlight_failed: Не вдалося зняти виділення
     meeting_timer_failed: "Не вдалося оновити таймер наради"
+    listen_to_failed: "Не вдалося змінити мову усного перекладу"
     no_chat: "Чату з цією людиною ще немає"
     bad_meeting_id: "Введіть ідентифікатор наради із запрошення."
     consult_hung_up: "%{name}: виклик завершено"
@@ -1398,6 +1399,13 @@ calls:
     add_1_min: "+1 хв"
     add_5_min: "+5 хв"
     add_10_min: "+10 хв"
+  interpretation:
+    title: "Мовна інтерпретація"
+    available: "Доступна інтерпретація наживо"
+    choose_detail: "Виберіть мову для прослуховування наради."
+    choose: "Виберіть мову інтерпретації"
+    listen_in: "Прослухати нараду в"
+    original: "Вихідний звук"
   organizer:
     admit_all: "Впустити всіх"
     allow_camera: "Дозволити камеру"
@@ -3471,11 +3479,14 @@ profile_card:
   email: "Ел. пошта"
   load_failed: "Не вдалося завантажити дані профілю."
   manager: "Керівник"
+  mobile_phone: "Мобільний телефон"
+  office: "Офіс"
   one_direct_report: "1 прямий підлеглий"
   organization: "Організація"
   schedule_meeting: "Запланувати нараду"
   unknown_person: "Невідома особа"
   video_call_with: "Розпочати відеовиклик з користувачем %{name}"
+  work_phone: "Робочий телефон"
 quick_view:
   complete: "Завершити"
   reminder_due: "Час настав"

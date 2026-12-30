@@ -368,6 +368,47 @@
         "operationId": "<string>"
       }
     },
+    "listen to an interpreter": {
+      "source": "calling-pluginless `joinMeetingGroupAsync`, preferences from `joinLanguageGroup`",
+      "method": "POST",
+      "link": "joinMeetingGroup",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "meetingGroup": "<string>",
+        "groupPreferences": {
+          "muteDefaultAudio": false
+        },
+        "links": {
+          "joinMeetingGroupStatus": "<string>"
+        },
+        "operationId": "<string>"
+      }
+    },
+    "go back to the original sound": {
+      "source": "calling-pluginless `leaveMeetingGroupAsync`",
+      "method": "POST",
+      "link": "leaveMeetingGroup",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "meetingGroup": "<string>",
+        "links": {
+          "leaveMeetingGroupStatus": "<string>"
+        },
+        "operationId": "<string>"
+      }
+    },
     "merge two calls": {
       "source": "calling-pluginless `mergeParticipants`, replacement type per participant",
       "method": "POST",

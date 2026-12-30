@@ -139,12 +139,21 @@ impl Element for Anchored {
             .reduce(|acc, bounds| acc.union(&bounds))
             .unwrap();
 
+        // Without a position it belongs to the place where it was laid out.
+        let turned = crate::mirrored() && self.anchor_position.is_none();
+        let (anchor, offset) = if turned {
+            let offset = self.offset.unwrap_or_default();
+            let edge = point(bounds.size.width - offset.x, offset.y);
+            (self.anchor.in_reading_direction(), Some(edge))
+        } else {
+            (self.anchor, self.offset)
+        };
         let (origin, mut desired) = self.position_mode.get_position_and_bounds(
             self.anchor_position,
-            self.anchor,
+            anchor,
             children_bounds.size,
             bounds,
-            self.offset,
+            offset,
         );
 
         let limits = Bounds {
@@ -153,7 +162,7 @@ impl Element for Anchored {
         };
 
         if self.fit_mode == AnchoredFitMode::SwitchAnchor {
-            let mut anchor = self.anchor;
+            let mut anchor = anchor;
 
             if desired.left() < limits.left() || desired.right() > limits.right() {
                 let switched = Bounds::from_anchor_and_size(

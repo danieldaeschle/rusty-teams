@@ -75,24 +75,28 @@ fn picture(image: Option<Arc<RenderImage>>, stage: &ShareStage) -> AnyElement {
     let image_size = fitted_picture_size(size, (pixels.width.0 as f32, pixels.height.0 as f32));
     let (offset_x, offset_y) = stage.view.offset(size);
     let zoom = stage.view.zoom();
-    div()
-        .absolute()
-        .left(px(offset_x))
-        .top(px(offset_y))
-        .w(relative(zoom))
-        .h(relative(zoom))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            img(ImageSource::Render(image))
-                .id(SHARE_FRAME_SELECTOR)
-                .debug_selector(|| SHARE_FRAME_SELECTOR.into())
-                .w(px(image_size.0 * zoom))
-                .h(px(image_size.1 * zoom))
-                .object_fit(ObjectFit::Contain),
-        )
-        .into_any_element()
+    left_to_right(
+        div().absolute().size_full().child(
+            div()
+                .absolute()
+                .left(px(offset_x))
+                .top(px(offset_y))
+                .w(relative(zoom))
+                .h(relative(zoom))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    img(ImageSource::Render(image))
+                        .id(SHARE_FRAME_SELECTOR)
+                        .debug_selector(|| SHARE_FRAME_SELECTOR.into())
+                        .w(px(image_size.0 * zoom))
+                        .h(px(image_size.1 * zoom))
+                        .object_fit(ObjectFit::Contain),
+                ),
+        ),
+    )
+    .into_any_element()
 }
 
 pub(super) fn share_stage_size_changed(

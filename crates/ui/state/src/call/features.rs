@@ -467,6 +467,19 @@ impl AppState {
         }
     }
 
+    /// The language group to hear, None for the original sound.
+    pub fn listen_to_call_language(&mut self, group: Option<String>, cx: &mut Context<Self>) {
+        self.send_call_command(CallCommand::ListenTo(group));
+        self.close_interpretation_notice(cx);
+    }
+
+    pub fn close_interpretation_notice(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.model.interpretation_told = true;
+            cx.notify();
+        }
+    }
+
     pub fn keep_call_hand_raised(&mut self, cx: &mut Context<Self>) {
         if let Some(call) = self.call.as_mut() {
             call.model.hand_alert.keep_raised();

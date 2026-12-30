@@ -160,6 +160,8 @@ pub enum CallEvent {
     /// The server refused an admit from the lobby after first accepting the request.
     AdmitFailure(Value),
     UpdateMeetingStatesStatus(Value),
+    /// The answer to joining or leaving a language group.
+    MeetingGroupStatus(Value),
     ConversationEnd(Value),
     Rejection(Value),
     RetargetCompletion(Value),
@@ -194,6 +196,7 @@ impl CallEvent {
             CallEvent::UpdateMeetingStatesStatus(_) => {
                 "conversation/updateMeetingStatesStatus".into()
             }
+            CallEvent::MeetingGroupStatus(_) => "conversation/meetingGroupStatus".into(),
             CallEvent::ConversationEnd(_) => "conversation/conversationEnd".into(),
             CallEvent::Rejection(_) => "call/rejection".into(),
             CallEvent::RetargetCompletion(_) => "call/retargetCompletion".into(),
@@ -220,6 +223,9 @@ pub fn classify(path: &str, body: Value) -> Result<(String, CallEvent)> {
         ("conversation", "addParticipantFailure") => CallEvent::AddParticipantFailure(body),
         ("conversation", "admitParticipantFailure") => CallEvent::AdmitFailure(body),
         ("conversation", "updateMeetingStatesStatus") => CallEvent::UpdateMeetingStatesStatus(body),
+        ("conversation", "joinMeetingGroupStatus" | "leaveMeetingGroupStatus") => {
+            CallEvent::MeetingGroupStatus(body)
+        }
         ("conversation", "conversationEnd") => CallEvent::ConversationEnd(body),
         ("call", "rejection") => CallEvent::Rejection(body),
         ("call", "retargetCompletion") => CallEvent::RetargetCompletion(body),

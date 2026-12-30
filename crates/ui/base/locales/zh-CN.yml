@@ -884,6 +884,7 @@ calls:
     spotlight_failed: 无法聚焦此人
     stop_spotlight_failed: 无法停止聚焦
     meeting_timer_failed: "无法更新会议计时器"
+    listen_to_failed: "无法切换解释语言"
     no_chat: "尚未与此人聊天"
     bad_meeting_id: "请输入邀请中的会议 ID。"
     consult_hung_up: "%{name} 已挂断"
@@ -1398,6 +1399,13 @@ calls:
     add_1_min: "+1 分钟"
     add_5_min: "+5 分钟"
     add_10_min: "+10 分钟"
+  interpretation:
+    title: "语言口译"
+    available: "实时口译可用"
+    choose_detail: "选择要会议中收听的语言。"
+    choose: "选择口译语言"
+    listen_in: "用以下语言收听会议"
+    original: "原始音频"
   organizer:
     admit_all: "全部允许"
     allow_camera: "允许使用摄像头"
@@ -3471,11 +3479,14 @@ profile_card:
   email: "电子邮件"
   load_failed: "无法加载个人资料详细信息。"
   manager: "上级"
+  mobile_phone: "移动电话"
+  office: "办公室"
   one_direct_report: "1 名直接下属"
   organization: "组织"
   schedule_meeting: "安排会议"
   unknown_person: "未知人员"
   video_call_with: "开始与 %{name} 进行视频聊天"
+  work_phone: "工作电话"
 quick_view:
   complete: "完成"
   reminder_due: "到期"

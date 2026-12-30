@@ -191,18 +191,21 @@ pub fn message_context_menu(
         )
     };
     deferred(
-        anchored().position(anchor_at).anchor(corner).child(
-            div()
-                .id(ElementId::Name(
-                    format!("{CONTEXT_MENU_TAG}-{}", open.key).into(),
-                ))
-                .debug_selector(|| CONTEXT_MENU_TAG.into())
-                .relative()
-                .occlude()
-                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                .child(list)
-                .child(bar),
-        ),
+        anchored()
+            .position(anchor_at)
+            .anchor(corner.in_reading_direction())
+            .child(
+                div()
+                    .id(ElementId::Name(
+                        format!("{CONTEXT_MENU_TAG}-{}", open.key).into(),
+                    ))
+                    .debug_selector(|| CONTEXT_MENU_TAG.into())
+                    .relative()
+                    .occlude()
+                    .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                    .child(list)
+                    .child(bar),
+            ),
     )
     .with_priority(POPUP_PRIORITY)
     .into_any_element()
