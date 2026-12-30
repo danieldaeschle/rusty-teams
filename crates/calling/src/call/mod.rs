@@ -43,7 +43,7 @@ use self::description_resend::{
     DescriptionOutcome, DescriptionRequests, DescriptionResend, follow_description_link,
     on_description_outcome, resend_refused_descriptions,
 };
-pub(crate) use self::prepared::JoinNow;
+pub(crate) use self::prepared::ClickWait;
 pub use self::prepared::{Click, PreparedCall};
 use self::share_carry::{
     ShareCarry, carry_share_to_own_line, share_carry_failed, stop_carried_share,
