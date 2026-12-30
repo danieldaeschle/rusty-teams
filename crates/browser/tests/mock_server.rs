@@ -701,6 +701,26 @@ async fn watchdog_restarts_a_hung_renderer_with_a_graceful_close() {
 }
 
 #[tokio::test]
+async fn a_restart_after_a_hang_leaves_one_teams_tab() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    let mut watchdog = Watchdog::spawn(harness.browser.clone(), fast_watchdog());
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Started
+    );
+
+    *harness.launcher.foreign.lock().unwrap() = Some(vec![TEAMS, TEAMS, TEAMS, FOREIGN]);
+    harness.mock.stop_answering(false);
+    assert_eq!(next_event(&mut watchdog.events).await, BrowserEvent::Hung);
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Restarted
+    );
+    assert_eq!(harness.mock.urls(), [TEAMS, FOREIGN]);
+}
+
+#[tokio::test]
 async fn hung_stop_falls_back_to_kill_when_close_is_ignored() {
     let harness = harness().await;
     harness.browser.ensure_running().await.unwrap();
