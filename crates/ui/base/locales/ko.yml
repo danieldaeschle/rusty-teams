@@ -1347,6 +1347,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "내 조직 및 신뢰할 수 있는 조직의 사용자"
       people_in_my_org_no_guests: "내 조직의 사용자(게스트 제외)"
       specific_people: "특정 사용자"
+    facilitator: "Facilitator"
     loading: "모임 옵션 로드 중..."
     no_label: "없음"
     label_reason_title: "사유 필요"

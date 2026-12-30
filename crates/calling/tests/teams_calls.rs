@@ -5,6 +5,7 @@
 mod contract;
 
 use calling::breakout_rooms::{self, BreakoutRoom, RoomPerson, RoomSettings};
+use calling::meeting_options::MeetingOptions;
 use calling::meeting_timer::{MeetingTimerState, update_meeting_states_body};
 use calling::organizer::{self, Invitee, Target};
 use calling::signaling::{self, Callee, LeaveReason, MeetingTarget, Participant};
@@ -121,4 +122,30 @@ fn an_organizer_manages_rooms_as_teams_does() {
     check("announce to breakout rooms", announce);
     let settings = RoomSettings::default().body();
     check("save the breakout room settings", settings);
+}
+
+#[test]
+fn facilitator_meeting_option_write_matches_teams() {
+    let before = MeetingOptions::from_response(&json!({"options": [
+        {"name": "AutoAdmittedUsers", "type": "List", "currentValue": "EveryoneInCompany"},
+        {"name": "PresenterOption", "type": "List", "currentValue": "Everyone"},
+        {"name": "AttendeeRestrictions", "type": "BitMask", "currentValue": "UnRestricted"},
+        {"name": "AllowMeetingChat", "type": "List", "currentValue": "Enabled"},
+        {"name": "IsGroupCopilotEnabled", "type": "Boolean", "currentValue": false, "isDisabled": false}
+    ]}))
+    .unwrap();
+    let mut enabled = before.clone();
+    enabled.facilitator = Some(true);
+    let enable_writes = before.changes(&enabled);
+    assert_eq!(enable_writes.len(), 1);
+    check(
+        "toggle Facilitator in meeting options",
+        enable_writes[0].body(),
+    );
+    let disable_writes = enabled.changes(&before);
+    assert_eq!(disable_writes.len(), 1);
+    check(
+        "toggle Facilitator in meeting options",
+        disable_writes[0].body(),
+    );
 }

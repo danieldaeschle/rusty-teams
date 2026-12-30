@@ -23,6 +23,7 @@ const ANNOUNCE_PHONE: &str = "EntryExitAnnouncementsEnabled";
 const RECORDING_ACCESS: &str = "WhoCanAccessTranscriptAndRecording";
 const QUESTIONS: &str = "YammerQNAEnabled";
 const ATTENDANCE_REPORT: &str = "AttendanceReportEnabled";
+const FACILITATOR: &str = "IsGroupCopilotEnabled";
 const SENSITIVITY_LABEL: &str = "SelectedSensitivityLabel";
 const SENSITIVITY_LABELS: &str = "SensitivityLabelList";
 const LIST: &str = "List";
@@ -183,6 +184,7 @@ pub struct MeetingOptions {
     pub recording_access: Option<String>,
     pub questions: Option<bool>,
     pub attendance_report: Option<bool>,
+    pub facilitator: Option<bool>,
     pub sensitivity_label: Option<LabelOption>,
     record_mode: String,
 }
@@ -199,6 +201,7 @@ pub struct OptionPicks {
     pub meeting_chat: Option<&'static str>,
     pub reactions: Option<bool>,
     pub record_automatically: Option<bool>,
+    pub facilitator: Option<bool>,
 }
 
 impl OptionPicks {
@@ -226,6 +229,9 @@ impl OptionPicks {
         switch(&mut edited.attendee_camera, self.attendee_camera);
         switch(&mut edited.reactions, self.reactions);
         switch(&mut edited.record_automatically, self.record_automatically);
+        if let (Some(field), Some(pick)) = (&mut edited.facilitator, self.facilitator) {
+            *field = pick;
+        }
         current.changes(&edited)
     }
 
@@ -253,7 +259,7 @@ impl OptionWrite {
         }
     }
 
-    fn body(&self) -> Value {
+    pub fn body(&self) -> Value {
         json!({"options": [{"name": self.name, "type": self.kind, "currentValue": self.value, "isRecommended": null}]})
     }
 }
@@ -268,17 +274,16 @@ impl MeetingOptions {
                 .map(|option| &option["currentValue"])
         };
         let text = |name: &str| current(name).and_then(Value::as_str).map(str::to_owned);
-        let flag = |name: &str| {
-            current(name).and_then(|value| {
-                value
-                    .as_bool()
-                    .or_else(|| value.as_str().map(|text| text.eq_ignore_ascii_case("true")))
-            })
+        let parse_bool = |value: &Value| {
+            value
+                .as_bool()
+                .or_else(|| value.as_str().map(|text| text.eq_ignore_ascii_case("true")))
         };
+        let flag = |name: &str| current(name).and_then(parse_bool);
         let offered = |name: &&str| {
             options.iter().any(|option| {
                 option["name"].as_str() == Some(*name)
-                    && option["isDisabled"].as_bool() != Some(true)
+                    && parse_bool(&option["isDisabled"]) != Some(true)
             })
         };
         let offered_text = |name| Some(name).filter(offered).and_then(text);
@@ -299,6 +304,7 @@ impl MeetingOptions {
             recording_access: offered_text(RECORDING_ACCESS),
             questions: offered_flag(QUESTIONS),
             attendance_report: offered_flag(ATTENDANCE_REPORT),
+            facilitator: offered_flag(FACILITATOR),
             sensitivity_label: options
                 .iter()
                 .find(|option| option["name"] == SENSITIVITY_LABEL)
@@ -378,6 +384,7 @@ impl MeetingOptions {
                 self.attendance_report,
                 edited.attendance_report,
             ),
+            (FACILITATOR, self.facilitator, edited.facilitator),
         ] {
             if let (Some(before), Some(after)) = (before, after)
                 && before != after
@@ -779,5 +786,75 @@ mod tests {
         assert!(write_failed(
             &json!({"success": true, "options": [{"success": false}]})
         ));
+    }
+
+    #[test]
+    fn facilitator_is_present_only_when_exposed_and_enabled_and_writes_boolean() {
+        let unlicensed = MeetingOptions::from_response(&response()).unwrap();
+        assert_eq!(unlicensed.facilitator, None);
+        // Picking facilitator on an unlicensed meeting produces no write.
+        let pick = OptionPicks {
+            facilitator: Some(true),
+            ..Default::default()
+        };
+        assert!(pick.writes(&unlicensed).is_empty());
+
+        // Disabled by tenant policy (JSON bool or string) -> hidden (None).
+        for disabled_val in [json!(true), json!("true")] {
+            let mut disabled_body = response();
+            disabled_body["options"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "name": "IsGroupCopilotEnabled",
+                    "type": "Boolean",
+                    "currentValue": false,
+                    "category": "RecordAndTranscript",
+                    "isDisabled": disabled_val
+                }));
+            let disabled = MeetingOptions::from_response(&disabled_body).unwrap();
+            assert_eq!(disabled.facilitator, None);
+        }
+
+        // Null currentValue -> hidden (None); string "true"/"false" -> parsed as bool.
+        for (raw, expected) in [
+            (Value::Null, None),
+            (json!("true"), Some(true)),
+            (json!("false"), Some(false)),
+        ] {
+            let mut body = response();
+            body["options"].as_array_mut().unwrap().push(option(
+                "IsGroupCopilotEnabled",
+                "Boolean",
+                raw,
+            ));
+            let parsed = MeetingOptions::from_response(&body).unwrap();
+            assert_eq!(parsed.facilitator, expected);
+        }
+
+        // Exposed and enabled -> parsed, diffed, and writable via OptionPicks and changes.
+        let mut licensed_body = response();
+        licensed_body["options"]
+            .as_array_mut()
+            .unwrap()
+            .push(option("IsGroupCopilotEnabled", "Boolean", json!(false)));
+        let licensed = MeetingOptions::from_response(&licensed_body).unwrap();
+        assert_eq!(licensed.facilitator, Some(false));
+
+        let pick_writes = pick.writes(&licensed);
+        assert_eq!(pick_writes.len(), 1);
+        assert_eq!(pick_writes[0].name, "IsGroupCopilotEnabled");
+        assert_eq!(pick_writes[0].kind, "Boolean");
+        assert_eq!(pick_writes[0].value, json!(true));
+        assert_eq!(
+            pick_writes[0].body(),
+            json!({"options": [{"name": "IsGroupCopilotEnabled", "type": "Boolean", "currentValue": true, "isRecommended": null}]})
+        );
+
+        let mut edited = licensed.clone();
+        edited.facilitator = Some(true);
+        assert_eq!(licensed.changes(&edited), pick_writes);
+        // No-op when unchanged.
+        assert!(edited.changes(&edited.clone()).is_empty());
     }
 }

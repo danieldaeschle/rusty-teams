@@ -1347,6 +1347,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Personnes de mon organisation et des organisations de confiance"
       people_in_my_org_no_guests: "Personnes de mon organisation, sans les invités"
       specific_people: "Personnes spécifiques"
+    facilitator: "Facilitator"
     loading: "Chargement des options de la réunion..."
     no_label: "Aucun"
     label_reason_title: "Justification requise"

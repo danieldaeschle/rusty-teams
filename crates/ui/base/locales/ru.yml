@@ -1347,6 +1347,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Люди из моей организации и доверенных организаций"
       people_in_my_org_no_guests: "Люди из моей организации, без гостей"
       specific_people: "Определенные пользователи"
+    facilitator: "Facilitator"
     loading: "Загрузка параметров собрания..."
     no_label: "Нет"
     label_reason_title: "Требуется обоснование"

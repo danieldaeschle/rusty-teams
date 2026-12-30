@@ -1347,6 +1347,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Ľudia v mojej organizácii a dôveryhodných organizáciách"
       people_in_my_org_no_guests: "Ľudia v mojej organizácii okrem hostí"
       specific_people: "Konkrétni ľudia"
+    facilitator: "Facilitator"
     loading: "Načítavajú sa možnosti schôdze..."
     no_label: "Žiadne"
     label_reason_title: "Vyžaduje sa zdôvodnenie"

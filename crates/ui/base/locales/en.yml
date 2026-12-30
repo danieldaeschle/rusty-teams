@@ -1347,6 +1347,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "People in my org and trusted orgs"
       people_in_my_org_no_guests: "People in my org, no guests"
       specific_people: "Specific people"
+    facilitator: "Facilitator"
     loading: "Loading the meeting options..."
     no_label: "None"
     label_reason_title: "Justification required"

@@ -1347,6 +1347,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Người trong tổ chức của tôi và tổ chức tin cậy"
       people_in_my_org_no_guests: "Người trong tổ chức của tôi, không gồm khách"
       specific_people: "Những người cụ thể"
+    facilitator: "Facilitator"
     loading: "Đang tải tùy chọn cuộc họp..."
     no_label: "Không có"
     label_reason_title: "Yêu cầu lý do"

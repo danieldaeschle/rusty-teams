@@ -1347,6 +1347,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "我組織中的人員和信任的組織"
       people_in_my_org_no_guests: "我組織中的人員（不含來賓）"
       specific_people: "特定人員"
+    facilitator: "Facilitator"
     loading: "正在載入會議選項..."
     no_label: "無"
     label_reason_title: "需要理由"
