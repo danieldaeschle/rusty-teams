@@ -7,9 +7,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
-export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.2.12479018}"
-BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
-PLATFORM_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/30.0.16248370}"
+BUILD_TOOLS="$ANDROID_HOME/build-tools/37.0.0"
+PLATFORM_JAR="$ANDROID_HOME/platforms/android-37.2/android.jar"
 OUT_DIR="$SCRIPT_DIR/build"
 APK_UNALIGNED="$OUT_DIR/rusty-teams-exp-unaligned.apk"
 APK_ALIGNED="$OUT_DIR/rusty-teams-exp.apk"
@@ -28,7 +28,7 @@ rm -f "$APK_UNALIGNED" "$APK_ALIGNED"
   -I "$PLATFORM_JAR" \
   --manifest "$SCRIPT_DIR/AndroidManifest.xml" \
   --min-sdk-version 26 \
-  --target-sdk-version 35
+  --target-sdk-version 37
 
 (cd "$OUT_DIR/apk_root" && zip -q -r -0 "$APK_UNALIGNED" lib/)
 

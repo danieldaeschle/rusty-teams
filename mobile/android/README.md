@@ -35,13 +35,12 @@ the mobile platform layer is evaluated.
 ## Prerequisites (local Android build)
 
 - Rust Android target: `rustup +1.100.1 target add aarch64-linux-android`
-- Android SDK + NDK r25+ (`ANDROID_HOME` / `ANDROID_NDK_HOME`)
+- Android SDK (`platform-tools`, `build-tools;37.0.0`, `platforms;android-37.2`) + NDK `30.0.16248370` (`ANDROID_HOME` / `ANDROID_NDK_HOME`)
 - Java 21 (JDK) + `adb`
-- [`cargo-ndk`](https://github.com/nickelc/cargo-ndk): `cargo install cargo-ndk`
+- [`cargo-ndk`](https://github.com/nickelc/cargo-ndk) `4.1.2`: `cargo install cargo-ndk`
 
-## Build (planned once SDK/NDK and GPUI versions are aligned)
+## Build & Install
 
 ```bash
-cd mobile/android
-cargo ndk -t arm64-v8a -o ./jniLibs build
+bash mobile/android/build-apk.sh --install
 ```
