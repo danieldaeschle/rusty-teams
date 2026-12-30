@@ -1220,6 +1220,7 @@ impl AppState {
             }
         }
         if call.model.someone_entered_the_lobby(&lobby_before)
+            && !call.model.lobby_mute.is_muted()
             && call
                 .lobby_tone_at
                 .is_none_or(|played_at| played_at.elapsed() >= LOBBY_TONE_THROTTLE)
@@ -1330,6 +1331,7 @@ impl AppState {
         // A drag that was still going when the call ended never saw its
         // mouse-up.
         self.save_call_side_panel_width();
+        let lobby_mute = self.call.as_ref().map(|call| call.model.lobby_mute);
         self.call = None;
         self.transcript_panel = None;
         self.breakout_panel = None;
@@ -1339,7 +1341,12 @@ impl AppState {
         self.stop_system_mic();
         self.sync_call_presence();
         match (next_move, end_screen) {
-            (Some(next_move), _) => self.join_moved_call(next_move, cx),
+            (Some(next_move), _) => {
+                self.join_moved_call(next_move, cx);
+                if let (Some(call), Some(mute)) = (self.call.as_mut(), lobby_mute) {
+                    call.model.lobby_mute = mute;
+                }
+            }
             (None, Some(end_screen)) => self.call_end = Some(end_screen),
             (None, None) => match reason {
                 EndReason::Failed(message) if message == sign_in_needed() => {
@@ -4278,6 +4285,43 @@ mod tests {
             })
         );
         assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_muted_lobby_plays_no_tone_until_it_is_undone(cx: &mut TestAppContext) {
+        let (organizer, _control) = app_with_commands(cx, live_meeting(true), None);
+        cx.update(|cx| {
+            organizer.update(cx, |state, cx| {
+                let mut tone_after = |muted, mri: &str| {
+                    state.mute_call_lobby(muted, cx);
+                    let roster = vec![guest(mri, "Gast", true, false)];
+                    state.apply_call_update(7, CallUpdate::Roster(roster), cx);
+                    state.call.as_ref().unwrap().lobby_tone_at.is_some()
+                };
+                assert!(!tone_after(true, "8:orgid:g"));
+                assert!(tone_after(false, "8:orgid:h"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_lobby_shortcut_opens_the_people_while_the_notice_is_muted(cx: &mut TestAppContext) {
+        let (organizer, _control) = app_with_commands(cx, live_meeting(true), None);
+        cx.update(|cx| {
+            organizer.update(cx, |state, cx| {
+                let roster = vec![guest("8:orgid:g", "Gast", true, false)];
+                state.apply_call_update(7, CallUpdate::Roster(roster), cx);
+                state.mute_call_lobby(true, cx);
+                for _ in 0..2 {
+                    state.open_call_lobby_list(cx);
+                    let call = state.call.as_ref().unwrap();
+                    assert!(call.people_open && !call.lobby_list_open);
+                }
+                state.mute_call_lobby(false, cx);
+                state.open_call_lobby_list(cx);
+                assert!(state.call.as_ref().unwrap().lobby_list_open);
+            })
+        });
     }
 
     #[gpui_kit::test]

@@ -1411,6 +1411,8 @@ calls:
     hide_for_me: Nascondi per me
     hold: Metti in attesa
     lobby_view: "Visualizza"
+    lobby_mute: "Disattiva notifiche"
+    lobby_muted: "Le notifiche della sala di attesa sono disattivate per il resto della riunione."
     lobby_many: "%{count} persone attendono nella sala d'attesa"
     lobby_one: "1 persona attende nella sala d'attesa"
     make_attendee: Rendi partecipante

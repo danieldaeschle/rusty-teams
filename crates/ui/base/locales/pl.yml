@@ -1411,6 +1411,8 @@ calls:
     hide_for_me: "Ukryj dla mnie"
     hold: "Wstrzymaj"
     lobby_view: "Wyświetl"
+    lobby_mute: "Wycisz powiadomienia"
+    lobby_muted: "Powiadomienia z poczekalni są wyciszone do końca spotkania."
     lobby_many: "Osoby czekające w poczekalni: %{count}"
     lobby_one: "1 osoba czeka w poczekalni"
     make_attendee: "Ustaw jako uczestnika"
