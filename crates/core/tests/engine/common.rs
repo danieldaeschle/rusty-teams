@@ -308,7 +308,14 @@ impl Fake {
         let items: Vec<Chat> = chats.iter().skip(offset).take(top).cloned().collect();
         let next_link =
             (offset + top < chats.len()).then(|| format!("chats:{}:{top}", offset + top));
-        ChatsPage { items, next_link }
+        let sorted_from = items.first().and_then(|chat| chat.last_change_date_time);
+        let sorted_down_to = items.last().and_then(|chat| chat.last_change_date_time);
+        ChatsPage {
+            items,
+            next_link,
+            sorted_from,
+            sorted_down_to,
+        }
     }
 }
 impl chatsvc::messages::MessageTransport for &Handle {

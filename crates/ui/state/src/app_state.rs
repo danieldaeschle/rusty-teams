@@ -179,6 +179,12 @@ pub enum AppEvent {
         video: bool,
     },
     StatusMessage,
+    /// Live updates were missed since this time, and the chat list was read after it. `quiet`:
+    /// nothing is known to be lost, the messages are only looked for.
+    MissedUpdates {
+        since: DateTime<Utc>,
+        quiet: bool,
+    },
     /// The session is there and `engine` is set.
     EngineReady,
     PersonalSessionChanged,
@@ -4082,6 +4088,9 @@ impl AppState {
                 self.refresh_saved(cx);
                 self.refresh_reminders(cx);
                 cx.emit(AppEvent::Status);
+            }
+            BackendEvent::MissedUpdates { since, quiet } => {
+                cx.emit(AppEvent::MissedUpdates { since, quiet })
             }
             BackendEvent::SyncProgress(progress) => {
                 if self.sync_progress != progress {

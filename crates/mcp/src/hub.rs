@@ -729,10 +729,21 @@ pub enum EventName {
     MessageDeleted,
     OwnMessage,
     LateMessage,
+    ConnectionChanged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveConnection {
+    Lost,
+    /// It works again, and the app read the messages written meanwhile.
+    Restored,
+    /// Teams dropped updates while the connection stayed up. The app read their messages.
+    MessagesMissed,
 }
 
 impl EventName {
-    pub const ALL: [EventName; 16] = [
+    pub const ALL: [EventName; 17] = [
         EventName::NewMessage,
         EventName::UserTyping,
         EventName::UserSent,
@@ -749,6 +760,7 @@ impl EventName {
         EventName::MessageDeleted,
         EventName::OwnMessage,
         EventName::LateMessage,
+        EventName::ConnectionChanged,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -769,6 +781,7 @@ impl EventName {
             EventName::MessageDeleted => "message_deleted",
             EventName::OwnMessage => "own_message",
             EventName::LateMessage => "late_message",
+            EventName::ConnectionChanged => "connection_changed",
         }
     }
 
@@ -869,6 +882,9 @@ pub enum EventKind {
         own: bool,
         sent_at: DateTime<Utc>,
         preview: String,
+    },
+    ConnectionChanged {
+        state: LiveConnection,
     },
     /// A message that was on its way out waits for the user after all.
     ProposalHeld {
@@ -984,6 +1000,7 @@ impl EventKind {
             EventKind::MessageDeleted { .. } => EventName::MessageDeleted,
             EventKind::OwnMessage { .. } => EventName::OwnMessage,
             EventKind::LateMessage { .. } => EventName::LateMessage,
+            EventKind::ConnectionChanged { .. } => EventName::ConnectionChanged,
         }
     }
 
@@ -997,7 +1014,8 @@ impl EventKind {
             EventKind::FreeWritingChanged {
                 closes_access: true,
                 ..
-            } => policy.enabled,
+            }
+            | EventKind::ConnectionChanged { .. } => policy.enabled,
             other => events_readable(store, policy, other.conversation_id()),
         }
     }
@@ -1011,7 +1029,8 @@ impl EventKind {
             EventKind::FreeWritingChanged {
                 closes_access: true,
                 ..
-            } => Ok(policy.enabled),
+            }
+            | EventKind::ConnectionChanged { .. } => Ok(policy.enabled),
             other => conversation_access(store, policy, other.conversation_id()),
         }
     }
@@ -1029,7 +1048,9 @@ impl EventKind {
 
     pub fn conversation_id(&self) -> &str {
         match self {
-            EventKind::MeetingResolved { .. } | EventKind::ChangeResolved { .. } => "",
+            EventKind::MeetingResolved { .. }
+            | EventKind::ChangeResolved { .. }
+            | EventKind::ConnectionChanged { .. } => "",
             EventKind::NewMessage {
                 conversation_id, ..
             }
@@ -2572,6 +2593,10 @@ impl AgentHub {
 
     pub fn clear_captions(&self, conversation_id: &str) {
         self.lock().captions.remove(conversation_id);
+    }
+
+    pub fn connection_changed(&self, state: LiveConnection) {
+        self.push(EventKind::ConnectionChanged { state });
     }
 
     pub fn user_typing(&self, conversation_id: &str) {
@@ -5289,6 +5314,28 @@ mod tests {
         }
         let all = EventName::ALL.map(EventName::as_str);
         assert_eq!(parse(&all).unwrap(), EventName::ALL);
+    }
+
+    #[tokio::test]
+    async fn the_connection_is_told_only_when_asked_for_and_with_mcp_on() {
+        let (hub, _events, _store) = hub_with(open_policy());
+        let short = Duration::from_millis(30);
+        let asked = [EventName::ConnectionChanged];
+        hub.connection_changed(LiveConnection::Lost);
+        let (events, _) = hub.wait_events_of(Some(0), short, &asked).await;
+        assert_eq!(events.len(), 1);
+        assert_eq!(serde_json::to_value(&events[0]).unwrap()["state"], "lost");
+        let other = [EventName::NewMessage];
+        assert!(
+            hub.wait_events_of(Some(0), short, &other)
+                .await
+                .0
+                .is_empty()
+        );
+
+        hub.set_policy(AgentPolicy::default());
+        let (events, _) = hub.wait_events_of(Some(0), short, &asked).await;
+        assert!(events.is_empty(), "MCP is off");
     }
 
     #[tokio::test]

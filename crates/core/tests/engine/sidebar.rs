@@ -133,6 +133,51 @@ async fn a_recent_refresh_keeps_what_only_the_full_one_lists() {
     assert_eq!(mentions(), 0);
 }
 #[tokio::test]
+async fn a_listing_says_which_chats_changed_without_a_new_message() {
+    let fake = Arc::new(Fake::default());
+    let changed = |id: &str, minute: i64| graph::Chat {
+        last_change_date_time: Some(base() + Duration::minutes(minute)),
+        ..chat(id, Some("Planning"), 5, 5, ME, false)
+    };
+    *fake.chats.lock().unwrap() = vec![changed(CHAT, 20), changed("19:quiet@thread.v2", 5)];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    let since = engine.chats_changed_since(base() + Duration::minutes(10));
+    assert_eq!(since, [CHAT.to_owned()].into());
+}
+
+#[tokio::test]
+async fn a_listing_reads_on_while_a_page_ends_with_newer_changes() {
+    let fake = Arc::new(Fake::default());
+    let changed = |id: &str, minute: i64| graph::Chat {
+        last_change_date_time: Some(base() + Duration::minutes(minute)),
+        ..chat(id, Some("Planning"), 5, 5, ME, false)
+    };
+    let ids = ["19:a@thread.v2", "19:b@thread.v2", "19:c@thread.v2"];
+    let list = |minutes: [i64; 3]| -> Vec<_> {
+        let rows = ids.iter().zip(minutes);
+        rows.map(|(id, minute)| changed(id, minute)).collect()
+    };
+    let config = SyncConfig {
+        chat_page_size: 1,
+        ..SyncConfig::default()
+    };
+    let engine = engine_with(&fake, config);
+    *fake.chats.lock().unwrap() = list([8, 7, 6]);
+    assert_eq!(engine.refresh_sidebar().await.unwrap().chat_pages, 3);
+    assert_eq!(engine.refresh_sidebar().await.unwrap().chat_pages, 1);
+
+    // Two edits without a new message: the second is on the next page.
+    *fake.chats.lock().unwrap() = list([21, 20, 6]);
+    *fake.chats_fail.lock().unwrap() = true;
+    engine.refresh_sidebar().await.unwrap_err();
+    *fake.chats_fail.lock().unwrap() = false;
+    assert_eq!(engine.refresh_sidebar().await.unwrap().chat_pages, 3);
+    let since = engine.chats_changed_since(base() + Duration::minutes(10));
+    assert_eq!(since, ids[..2].iter().map(|id| id.to_string()).collect());
+}
+
+#[tokio::test]
 async fn refresh_sidebar_marks_muted_chats_and_keeps_flags_when_the_lookup_fails() {
     let fake = Arc::new(Fake::default());
     *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 5, 5, ME, false)];
@@ -141,13 +186,13 @@ async fn refresh_sidebar_marks_muted_chats_and_keeps_flags_when_the_lookup_fails
         .unwrap()
         .push((CHAT.to_owned(), true));
     let engine = engine_with(&fake, SyncConfig::default());
-    engine.refresh_sidebar().await.unwrap();
+    assert!(engine.refresh_sidebar().await.unwrap().marks_read);
     assert!(engine.sidebar().unwrap().chats[0].muted);
 
     *fake.muted_fails.lock().unwrap() = true;
     fake.muted_states.lock().unwrap().clear();
     let mut events = engine.subscribe();
-    engine.refresh_sidebar().await.unwrap();
+    assert!(!engine.refresh_sidebar().await.unwrap().marks_read);
     assert!(engine.sidebar().unwrap().chats[0].muted);
     let mut reported = false;
     while let Ok(event) = events.try_recv() {
