@@ -72,7 +72,7 @@ impl AppShell {
                         this.end_list_drag(cx);
                         return;
                     }
-                    let pointer = f32::from(event.event.position.x - event.bounds.left());
+                    let pointer = f32::from(event.bounds.from_start(event.event.position.x));
                     let window_width = f32::from(window.viewport_size().width);
                     let width = pointer - rail_space(window_width) - ISLAND_GAP / 2.;
                     let start = this

@@ -342,6 +342,12 @@ impl TaffyLayoutEngine {
     // snapped independently, but the raw content-box origin can carry a
     // 1dp residual into descendants.
 
+    /// Content wider than its scroll area runs out of it at the left.
+    fn mirrored_x(&self, parent: LayoutId, x: f32, width: f32) -> f32 {
+        let layout = self.taffy.layout(parent.into()).expect(EXPECT_MESSAGE);
+        layout.size.width - x - width
+    }
+
     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
             return layout;
@@ -360,7 +366,11 @@ impl TaffyLayoutEngine {
                     .absolute_outer_origins
                     .get(&parent_id)
                     .expect("parent absolute outer origin should be cached");
-                parent_origin + Point::from(layout_location)
+                let mut location = Point::from(layout_location);
+                if crate::mirrored() {
+                    location.x = self.mirrored_x(parent_id, layout_location.x, layout_size.width);
+                }
+                parent_origin + location
             }
             None => Point::from(layout_location),
         };

@@ -307,15 +307,19 @@ impl TabBar {
 
         // The indicator is nested in the first tab wrapper, so its position is
         // relative to that wrapper rather than the scroll container.
-        let first_tab_origin = bounds
+        let first_tab = bounds
             .tabs
             .first()
-            .map(|tab| tab.origin.x)
-            .unwrap_or(container.origin.x);
+            .copied()
+            .unwrap_or(container);
+        let from_first = |tab: Bounds<Pixels>| {
+            let edge = if gpui::mirrored() { tab.right() } else { tab.left() };
+            first_tab.from_start(edge)
+        };
 
         if prev_ix != selected_ix {
             if let Some(to_b) = bounds.tabs.get(selected_ix) {
-                let left = to_b.origin.x - first_tab_origin;
+                let left = from_first(*to_b);
                 let width = to_b.size.width;
                 // Only a switch away from a tab that still exists restarts the
                 // tabs' own epoch-keyed transitions.
@@ -332,7 +336,7 @@ impl TabBar {
         }
 
         if let Some(to_b) = bounds.tabs.get(selected_ix) {
-            let left = to_b.origin.x - first_tab_origin;
+            let left = from_first(*to_b);
             let width = to_b.size.width;
             let (to_left, to_width, epoch) = *anim_params.read(cx);
 

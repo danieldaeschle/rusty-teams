@@ -76,6 +76,16 @@ const DEMO_CAPTIONS: [(usize, &str); 4] = [
 ];
 const GUEST_PHASE: u32 = 37;
 const SELF_PHASE: u32 = 211;
+fn demo_language_groups() -> serde_json::Value {
+    let groups: Vec<_> = ["de", "fr", "pt-br"]
+        .map(|label| serde_json::json!({"id": format!("demo-{label}"), "label": label}))
+        .into();
+    serde_json::json!({
+        "meetingCapability": {"interpretationEnabled": true},
+        "meetingGroups": {"groups": {"languageGroup": groups}},
+    })
+}
+
 pub const DEMO_OWN_MRI: &str = "8:orgid:demo-me";
 pub const DEMO_RING_ID: u64 = 9001;
 pub const DEMO_SENSITIVITY_LABEL: uuid::Uuid = uuid::Uuid::from_u128(1);
@@ -105,6 +115,7 @@ pub enum DemoScene {
     Recording,
     Consent,
     Timer,
+    Interpretation,
     Hold,
     Held,
     Consult,
@@ -134,6 +145,7 @@ impl DemoScene {
             "recording" => DemoScene::Recording,
             "consent" => DemoScene::Consent,
             "timer" => DemoScene::Timer,
+            "interpretation" => DemoScene::Interpretation,
             "hold" => DemoScene::Hold,
             "held" => DemoScene::Held,
             "consult" => DemoScene::Consult,
@@ -604,6 +616,7 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
         | DemoScene::Blocked
         | DemoScene::Removed
         | DemoScene::Dropped
+        | DemoScene::Interpretation
         | DemoScene::Plain => {}
     }
 }
@@ -703,6 +716,11 @@ async fn speak_until_hangup(
     if scene == DemoScene::Recording {
         capability.sensitivity_label = Some(DEMO_SENSITIVITY_LABEL);
         control.send(CallUpdate::Capability(capability));
+    }
+    let mut interpretation = calling::Interpretation::default();
+    if scene == DemoScene::Interpretation {
+        interpretation.apply(&demo_language_groups(), DEMO_OWN_MRI, "demo");
+        control.send(CallUpdate::Interpretation(interpretation.clone()));
     }
     let mut meeting_timer = calling::meeting_timer::MeetingTimerWatcher::default();
     if scene == DemoScene::Timer
@@ -943,6 +961,10 @@ async fn speak_until_hangup(
                     return;
                 }
                 Some(CallCommand::OpenWhiteboard { .. }) => control.send(CallUpdate::WhiteboardUrl(DEMO_BOARD_URL.to_owned())),
+                Some(CallCommand::ListenTo(group)) => {
+                    interpretation.choose(group);
+                    control.send(CallUpdate::Interpretation(interpretation.clone()));
+                }
                 Some(CallCommand::MeetingTimer(action)) => {
                     if let Some(next) = calling::meeting_timer::apply_action(
                         meeting_timer.current(),

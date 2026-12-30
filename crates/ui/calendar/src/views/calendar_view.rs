@@ -649,7 +649,7 @@ impl CalendarView {
         let panels = self.panel_scroll.bounds();
         let visible = self.scroll.bounds().contains(&position)
             && panels.contains(&position)
-            && position.x >= panels.left() + px(self.gutter.get());
+            && panels.from_start(position.x) >= px(self.gutter.get());
         let date = self
             .day_columns
             .borrow()
@@ -735,7 +735,7 @@ impl CalendarView {
     fn all_day_day_at(&self, position: Point<Pixels>) -> Option<NaiveDate> {
         let panels = self.panel_scroll.bounds();
         let visible =
-            panels.contains(&position) && position.x >= panels.left() + px(self.gutter.get());
+            panels.contains(&position) && panels.from_start(position.x) >= px(self.gutter.get());
         if !visible {
             return None;
         }
@@ -2259,8 +2259,10 @@ fn record_in_sight(in_sight: &Rc<Cell<bool>>, gutter: f32) -> impl IntoElement {
     canvas(
         move |bounds, window, _| {
             let mut visible = window.content_mask().bounds;
-            // The hour labels cover the left edge while the calendars scroll sideways.
-            visible.origin.x += px(gutter);
+            // The hour labels cover the start of the grid while the calendars scroll sideways.
+            if !mirrored() {
+                visible.origin.x += px(gutter);
+            }
             visible.size.width -= px(gutter);
             in_sight.set(!visible.intersect(&bounds).is_empty());
         },

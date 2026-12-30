@@ -586,7 +586,7 @@ fn bubble(
     let meta_inline = has_text(row) && trailing_room.is_some();
     // The trailing room sits at the logical end of the text, which is the visual left of a right-to-left
     // line, so the time goes to the bottom left there instead of over the first letters.
-    let meta_left = meta_inline && row.blocks.last().is_some_and(Block::ends_rtl);
+    let meta_left = meta_inline && row.blocks.last().is_some_and(Block::ends_rtl) != mirrored();
     if let Some(jumbo) = jumbo {
         content = content.child(jumbo_row(&row.key, jumbo, right_aligned, directory, cx));
     } else if has_text(row) {

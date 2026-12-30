@@ -1686,6 +1686,7 @@ pub(super) async fn on_callback(
                 timeline.record("callback recovery", detail);
                 inner.record_recovery(detail);
             }
+            follow_interpretation(s, control, &body);
             let changed = if snapshot {
                 s.roster.apply_snapshot(&body)
             } else {
@@ -2159,6 +2160,17 @@ pub(super) async fn on_callback(
                 }
             }
         }
+        Ok(CallEvent::MeetingGroupStatus(body)) => {
+            let refused = (s.group_request.as_ref()).and_then(|request| request.refused(&body));
+            match refused {
+                Some(true) => {
+                    timeline.record("language group refused", body.to_string());
+                    take_language_back(s, control);
+                }
+                Some(false) => s.group_request = None,
+                None => {}
+            }
+        }
         Ok(_) => {}
         Err(error) => {
             timeline.record("callback not understood", error.to_string());
@@ -2166,6 +2178,32 @@ pub(super) async fn on_callback(
     }
 
     Ok(DriveStep::Stay)
+}
+
+pub(super) fn take_language_back(s: &mut DriveState, control: &CallControl) {
+    if let Some(request) = s.group_request.take() {
+        s.interpretation.choose(request.before);
+        control.send(CallUpdate::Interpretation(s.interpretation.clone()));
+        control.send(CallUpdate::Notice(LISTEN_TO_FAILED_NOTICE.into()));
+    }
+}
+
+pub(super) fn follow_interpretation(
+    s: &mut DriveState,
+    control: &CallControl,
+    body: &serde_json::Value,
+) {
+    // A roster sent before the server knows the new group would turn the choice back.
+    let chosen = (s.group_request.is_some()).then(|| s.interpretation.clone());
+    let own_endpoint = &s.participant.endpoint_id;
+    let changed = s.interpretation.apply(body, &s.own_mri, own_endpoint);
+    if let Some(before) = chosen {
+        s.interpretation
+            .choose(before.chosen().map(|group| group.id.clone()));
+    }
+    if changed {
+        control.send(CallUpdate::Interpretation(s.interpretation.clone()));
+    }
 }
 
 /// The user can have consented before a rejoin or on another device.
@@ -2221,6 +2259,7 @@ pub(super) fn apply_conversation_update(
             }
         }
     }
+    follow_interpretation(s, control, body);
     if s.capability.apply(body) {
         control.send(CallUpdate::Capability(s.capability));
     }

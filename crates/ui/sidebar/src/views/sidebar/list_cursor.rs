@@ -326,7 +326,7 @@ impl SidebarView {
         let Some(at) = self.current_row(&rows, window, cx) else {
             return;
         };
-        let target = match (key, rows[at].open) {
+        let target = match (reading_key(key), rows[at].open) {
             ("up", _) => at.checked_sub(1),
             ("down", _) => Some(at + 1),
             ("right", Some(false)) | ("left", Some(true)) | ("enter" | "space", _) => {

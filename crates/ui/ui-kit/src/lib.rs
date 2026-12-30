@@ -33,6 +33,8 @@ pub mod zoom;
 #[cfg(test)]
 mod bottom_list;
 #[cfg(test)]
+mod mirror_tests;
+#[cfg(test)]
 mod scrollable_layout;
 #[cfg(test)]
 mod touch_scroll;
