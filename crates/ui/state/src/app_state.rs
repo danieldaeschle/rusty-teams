@@ -3634,8 +3634,8 @@ impl AppState {
             BackendEvent::CallPresence(handle) => {
                 self.set_call_presence(handle);
             }
-            BackendEvent::Calendar(events) => {
-                self.apply_calendar(events, cx);
+            BackendEvent::Calendar(load) => {
+                self.apply_agenda_load(load, cx);
                 cx.emit(AppEvent::Calendar(CalendarRequest::AgendaPolled));
             }
             BackendEvent::CalendarNudge(nudge) => self.calendar_nudge = Some(nudge),
