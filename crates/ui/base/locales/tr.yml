@@ -3473,7 +3473,8 @@ quick_view:
   unsave: Kaydetmeyi kaldır
   saved_chats: "Sohbet iletileri"
   saved_channels: "Kanal gönderileri"
-  saved_filter_empty: "Burada kayıtlı bir şey yok"
+  saved_chats_empty: "Kaydedilmiş sohbet iletiniz yok."
+  saved_channels_empty: "Kaydedilmiş kanal iletiniz yok."
   saved_detail_empty: "Seçtiğiniz kaydedilmiş sohbet iletisi burada görünür."
 reactions:
   choose_emoji: "Emoji seçin"

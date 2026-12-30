@@ -222,6 +222,13 @@ impl SavedFilter {
         })
     }
 
+    fn empty_text(self) -> String {
+        tr(match self {
+            SavedFilter::Chats => "quick_view.saved_chats_empty",
+            SavedFilter::Channels => "quick_view.saved_channels_empty",
+        })
+    }
+
     /// The channel of a saved post can be missing in the sidebar, after leaving its team.
     fn admits(self, conversation_id: &str, sidebar: &Sidebar) -> bool {
         let channel = teams_core::roster_event::has_channel_id(conversation_id)
@@ -913,16 +920,12 @@ impl QuickViewPane {
                     .text_center()
                     .text_size(theme::text_label())
                     .text_color(theme::text_muted())
-                    .child(
-                        if view == QuickView::Saved
-                            && self.saved_filter.is_some()
-                            && filters.is_some()
-                        {
-                            tr("quick_view.saved_filter_empty")
-                        } else {
-                            view.empty_text()
-                        },
-                    )
+                    .child(match self.saved_filter {
+                        Some(filter) if view == QuickView::Saved && filters.is_some() => {
+                            filter.empty_text()
+                        }
+                        _ => view.empty_text(),
+                    })
                     .into_any_element(),
             );
         }

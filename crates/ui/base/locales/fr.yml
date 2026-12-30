@@ -3472,8 +3472,9 @@ quick_view:
   unknown_author: "Inconnu"
   unsave: "Ne plus enregistrer"
   saved_chats: "Messages de conversation"
-  saved_channels: "Publications des canaux"
-  saved_filter_empty: "Rien d’enregistré ici"
+  saved_channels: "Billets de canal"
+  saved_chats_empty: "Désolé, vous n’avez aucun message de conversation enregistré."
+  saved_channels_empty: "Désolé, vous n’avez aucun message de canal enregistré."
   saved_detail_empty: "Lorsque vous sélectionnez un message de conversation enregistré, il s'affiche ici."
 reactions:
   choose_emoji: "Choisir un emoji"

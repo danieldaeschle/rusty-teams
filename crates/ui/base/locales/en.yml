@@ -3473,7 +3473,8 @@ quick_view:
   unsave: "Unsave"
   saved_chats: "Chat messages"
   saved_channels: "Channel posts"
-  saved_filter_empty: "Nothing saved here"
+  saved_chats_empty: "You have no saved chat messages."
+  saved_channels_empty: "You have no saved channel messages."
   saved_detail_empty: "When you select a saved chat message, it'll show up here."
 reactions:
   choose_emoji: "Choose an emoji"
