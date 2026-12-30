@@ -1803,6 +1803,7 @@ conversation:
     new_chat: "拖放以附加至新聊天"
     new_chat_detail: "%{files}。圖片會插入訊息中；聊天建立後即可附加檔案。"
   notice:
+    message_too_large: "訊息太大，無法傳送。"
     add_person: "請先新增至少一位聯絡人"
     create_failed: "無法建立聊天。"
     delete_failed: "刪除失敗：%{error}"

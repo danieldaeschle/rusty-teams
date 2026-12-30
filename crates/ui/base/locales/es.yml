@@ -901,3 +901,7 @@ proposal:
   return_to_posts: Vuelve a las publicaciones del canal para editar este borrador.
   composer_busy: Termina o borra el borrador actual antes de editar este.
   needs_review: "ahora necesita tu revisión"
+
+conversation:
+  notice:
+    message_too_large: "El mensaje es demasiado grande para enviarlo."

@@ -92,6 +92,9 @@ fn code_block_id(html: &str, index: usize) -> uuid::Uuid {
     uuid::Uuid::from_u64_pair(high, hasher.finish())
 }
 
+/// Teams rejects messages whose serialized HTML body exceeds 90,112 UTF-8 bytes (`maxMessageContentSize`).
+pub const MAX_MESSAGE_CONTENT_BYTES: usize = 90_112;
+
 impl Outgoing {
     /// Without list and quote markers, for previews.
     pub fn text(&self) -> String {
@@ -123,6 +126,10 @@ impl Outgoing {
             &html,
             crate::emoticons::send_tag,
         ))
+    }
+
+    pub fn exceeds_message_size_limit(&self) -> bool {
+        self.html().len() > MAX_MESSAGE_CONTENT_BYTES
     }
 
     pub fn has_attachments(&self) -> bool {
@@ -178,5 +185,34 @@ mod tests {
         assert!(linked.contains("&lt;pre y"));
         assert_eq!(link_code_blocks(html), linked);
         assert_eq!(link_code_blocks("<p>no code</p>"), "<p>no code</p>");
+    }
+
+    fn empty_outgoing(draft: Draft) -> Outgoing {
+        Outgoing {
+            draft,
+            subject: None,
+            mentions: Vec::new(),
+            reply: None,
+            edit: None,
+            images: Vec::new(),
+            files: Vec::new(),
+            link_preview: None,
+            importance: MessageImportance::Normal,
+            banner: None,
+        }
+    }
+
+    #[test]
+    fn message_size_limit_allows_up_to_90112_bytes_and_rejects_above() {
+        let base_len = empty_outgoing(Draft::from_markdown("")).html().len();
+        let exact = "a".repeat(MAX_MESSAGE_CONTENT_BYTES - base_len);
+        let at_limit = empty_outgoing(Draft::from_markdown(&exact));
+        assert_eq!(at_limit.html().len(), MAX_MESSAGE_CONTENT_BYTES);
+        assert!(!at_limit.exceeds_message_size_limit());
+
+        let over = format!("{exact}b");
+        let above_limit = empty_outgoing(Draft::from_markdown(&over));
+        assert_eq!(above_limit.html().len(), MAX_MESSAGE_CONTENT_BYTES + 1);
+        assert!(above_limit.exceeds_message_size_limit());
     }
 }

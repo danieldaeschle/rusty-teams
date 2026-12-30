@@ -1639,6 +1639,7 @@ conversation:
     text: "このチャットはあなた専用です。下書きに使ったり、自分にファイルを送ったり、チャットの機能を試したりできます。"
     title: "ここはあなた専用のスペースです"
   notice:
+    message_too_large: "メッセージが大きすぎて送信できません。"
     add_person: "先に 1 人以上追加してください"
     create_failed: "チャットを作成できませんでした。"
     delete_failed: "削除できませんでした: %{error}"

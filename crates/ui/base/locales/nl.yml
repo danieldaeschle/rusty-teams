@@ -898,3 +898,7 @@ shared_tab:
   copy_links: "Koppelingen kopiëren (%{count})"
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
+
+conversation:
+  notice:
+    message_too_large: "Het bericht is te groot om te verzenden."

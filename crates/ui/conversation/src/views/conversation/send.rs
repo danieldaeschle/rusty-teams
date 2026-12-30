@@ -302,6 +302,17 @@ impl ConversationView {
         let Some(current) = self.current.as_ref() else {
             return;
         };
+        if outgoing.exceeds_message_size_limit() {
+            self.discard_outbox_row(&id, cx);
+            self.restore_unsent(
+                &crate::i18n::tr("conversation.notice.message_too_large"),
+                &outgoing,
+                reply_root.as_deref(),
+                window,
+                cx,
+            );
+            return;
+        }
         if mode.read_only || mode.demo {
             self.restore_unsent(
                 &crate::i18n::tr("conversation.notice.read_only_nothing_sent"),
@@ -506,6 +517,16 @@ impl ConversationView {
             );
             self.draft
                 .update(cx, |draft, cx| draft.focus_query(window, cx));
+            return;
+        }
+        if outgoing.exceeds_message_size_limit() {
+            self.restore_unsent(
+                &crate::i18n::tr("conversation.notice.message_too_large"),
+                &outgoing,
+                None,
+                window,
+                cx,
+            );
             return;
         }
         if self
@@ -894,6 +915,16 @@ impl ConversationView {
             return;
         }
         if self.saving_edits.contains(&edit.message_id) && proposal_id.is_some() {
+            return;
+        }
+        if outgoing.exceeds_message_size_limit() {
+            if proposal_id.is_none() {
+                self.notice = Some(crate::i18n::tr("conversation.notice.message_too_large"));
+                self.show_main_composer(cx);
+                self.composer
+                    .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+                cx.notify();
+            }
             return;
         }
         let original = self.own_record(&edit.message_id, cx);
