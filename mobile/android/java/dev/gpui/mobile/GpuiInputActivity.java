@@ -179,8 +179,24 @@ public class GpuiInputActivity extends NativeActivity {
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
             settings.setDatabaseEnabled(true);
+            settings.setUseWideViewPort(true);
+            settings.setLoadWithOverviewMode(true);
+            settings.setSupportZoom(true);
+            settings.setBuiltInZoomControls(true);
+            settings.setDisplayZoomControls(false);
+            // Teams web rejects mobile/Android UAs with a "Download the mobile app" wall.
+            // Use a desktop Chrome UA so both personal and work sign-in render cleanly.
+            String defaultUa = settings.getUserAgentString();
+            String chromeVersion = "131.0.0.0";
+            int chromeIdx = defaultUa.indexOf("Chrome/");
+            if (chromeIdx >= 0) {
+                int endIdx = defaultUa.indexOf(' ', chromeIdx);
+                if (endIdx < 0) endIdx = defaultUa.length();
+                chromeVersion = defaultUa.substring(chromeIdx + 7, endIdx);
+            }
             settings.setUserAgentString(
-                    settings.getUserAgentString().replace("; wv", ""));
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/"
+                    + chromeVersion + " Safari/537.36");
             CookieManager.getInstance().setAcceptCookie(true);
             CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
