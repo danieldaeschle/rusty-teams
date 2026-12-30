@@ -313,6 +313,7 @@ mod tests {
             fade: Fade::shown(Instant::now()),
             agent: None,
             status_change: false,
+            event: None,
             reminder: false,
             urgent,
             os_sound: false,

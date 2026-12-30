@@ -255,6 +255,8 @@ settings:
     urgent_sound: Urgent geluid
     chat_messages: "Chatberichtmeldingen"
     meeting_chats: "Meldingen voor vergaderchat"
+    event_invites: "Nieuwe uitnodigingen, updates en annuleringen die naar mij zijn verzonden"
+    event_forwards: "Wanneer mensen vergaderingen doorsturen die ik heb bijgewoond"
     likes_reactions: Vind-ik-leuks en reacties
     teams_channels: Teams en kanalen
     show_preview: "Voorbeeld van bericht weergeven"
@@ -699,6 +701,10 @@ calendar:
     span_work_week: Werkweek
     span_week: Week
     span_month: Maand
+    span_agenda: "Agenda"
+    agenda_empty_today: "U hebt geen vergaderingen vandaag."
+    agenda_empty_day: "U hebt geen vergaderingen op %{date}."
+    schedule_meeting: "Een vergadering plannen"
     previous_day: Naar de vorige dag
     previous_week: Naar de vorige week
     previous_month: Naar de vorige maand
@@ -906,6 +912,10 @@ sidebar:
   not_sent: Niet verzonden
   see_more: "Meer weergeven (%{count})"
   see_less: Minder weergeven
+  row_unread: "Ongelezen"
+  row_muted: "Gedempt"
+  expanded: "Uitgevouwen"
+  collapsed: "Samengevouwen"
   new_section: Nieuwe sectie
   rename_section: Sectie hernoemen
   move_up: Omhoog verplaatsen
@@ -1005,6 +1015,12 @@ regional:
 shared_tab:
   messages_error: "Er konden geen extra items worden geladen."
   messages_loading: "Laden…"
+  empty_chat: "Geen inhoud gedeeld in deze chat"
+  empty_chat_hint: "Deel bestanden of koppelingen in deze chat en deze worden hier weergegeven"
+  empty_chat_files: "Geen bestanden gedeeld in deze chat"
+  empty_chat_files_hint: "Deel bestanden in deze chat en deze worden hier weergegeven"
+  empty_chat_links: "Geen koppelingen gedeeld in deze chat"
+  empty_chat_links_hint: "Deel koppelingen in deze chat en deze worden hier weergegeven"
   access_overview: "Toegang beheren"
   access_people: "Personen"
   access_groups: "Groepen"
@@ -1167,6 +1183,15 @@ channel_dialog:
   layout_unavailable: "Het team, het standaardkanaaltype of de bewerkingsrechten konden niet worden bevestigd. Controleer het kanaal in Teams en probeer het opnieuw."
   layout_shared: "De indeling verandert voor iedereen in dit kanaal."
   layout_failed: "Teams kon de wijziging niet bevestigen. Vernieuw het kanaal."
+team_dialog:
+  name: "Teamnaam"
+  description: "Beschrijving"
+  archive_title: "Wilt u het team %{team} archiveren?"
+  archive_text: "Hierdoor worden alle teamactiviteiten geblokkeerd, maar kunt u nog steeds leden verwijderen en rollen bijwerken."
+  archive: "Archiveren"
+  archive_check: "De SharePoint-site alleen-lezen maken voor teamleden"
+  delete_title: "Het team %{team} verwijderen"
+  delete_check: "Ik begrijp dat alles wordt verwijderd"
 team_page:
   tags: "Tags"
   create_tag: "Tag maken"

@@ -79,7 +79,15 @@ pub struct Segment {
     pub range: Range<usize>,
     pub style: StyleFlags,
     pub link: Option<String>,
-    pub emoji: Option<String>,
+    pub emoji: Option<InlineEmoji>,
+}
+
+/// An emoji of the text that is drawn as a picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineEmoji {
+    pub url: String,
+    /// The emoji itself, or ":name:" when only the picture shows it.
+    pub words: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -104,7 +112,7 @@ impl Inline {
         text: &str,
         style: StyleFlags,
         link: Option<&str>,
-        emoji: Option<&str>,
+        emoji: Option<&InlineEmoji>,
     ) {
         if text.is_empty() {
             return;
@@ -126,14 +134,16 @@ impl Inline {
             range: start..end,
             style,
             link: link.map(str::to_owned),
-            emoji: emoji.map(str::to_owned),
+            emoji: emoji.cloned(),
         });
     }
 
     pub fn emoji(&self) -> Vec<(Range<usize>, String)> {
         self.segments
             .iter()
-            .filter_map(|segment| Some((segment.range.clone(), segment.emoji.clone()?)))
+            .filter_map(|segment| {
+                Some((segment.range.clone(), segment.emoji.as_ref()?.url.clone()))
+            })
             .collect()
     }
 
@@ -145,6 +155,18 @@ impl Inline {
             })
             .map(|segment| self.text[segment.range.clone()].replace(CODE_PADDING, ""))
             .collect()
+    }
+
+    /// The text with a word for each emoji that is only a picture.
+    pub fn spoken_text(&self) -> String {
+        let words = self.segments.iter().map(|segment| {
+            let text = &self.text[segment.range.clone()];
+            match &segment.emoji {
+                Some(emoji) if text == EMOJI_PLACEHOLDER => emoji.words.clone(),
+                _ => text.replace(CODE_PADDING, ""),
+            }
+        });
+        words.collect()
     }
 
     fn text_with_addresses(&self) -> String {
@@ -212,7 +234,7 @@ impl Inline {
                     &self.text[start..end],
                     segment.style,
                     segment.link.as_deref(),
-                    segment.emoji.as_deref(),
+                    segment.emoji.as_ref(),
                 );
             }
         }
@@ -240,7 +262,7 @@ impl Inline {
                 &text,
                 segment.style,
                 segment.link.as_deref(),
-                segment.emoji.as_deref(),
+                segment.emoji.as_ref(),
             );
         }
         stripped.trim_end();
@@ -254,7 +276,7 @@ impl Inline {
                     &text[skip..],
                     segment.style,
                     segment.link.as_deref(),
-                    segment.emoji.as_deref(),
+                    segment.emoji.as_ref(),
                 );
             }
             return trimmed;
@@ -858,7 +880,7 @@ fn pad_code(inline: Inline) -> Inline {
             text,
             segment.style,
             segment.link.as_deref(),
-            segment.emoji.as_deref(),
+            segment.emoji.as_ref(),
         );
         if segment.style.code && touches(inline.segments.get(index + 1)) {
             padded.push(CODE_PADDING, StyleFlags::default(), None);
@@ -1029,8 +1051,12 @@ fn append_inline(spans: &[Span], style: StyleFlags, link: Option<&str>, out: &mu
                 }
             }
             Span::Image { .. } => out.push(IMAGE_PLACEHOLDER, style, link),
-            Span::CustomEmoji { url, .. } => {
-                out.push_part(EMOJI_PLACEHOLDER, style, link, Some(url))
+            Span::CustomEmoji { name, url, glyph } => {
+                let emoji = InlineEmoji {
+                    url: url.clone(),
+                    words: glyph.clone().unwrap_or_else(|| format!(":{name}:")),
+                };
+                out.push_part(EMOJI_PLACEHOLDER, style, link, Some(&emoji))
             }
         }
     }
@@ -1072,7 +1098,11 @@ fn push_with_emoji(text: &str, style: StyleFlags, link: Option<&str>, out: &mut 
             continue;
         };
         out.push(&text[plain_start..start], style, link);
-        out.push_part(grapheme, style, link, Some(&url));
+        let emoji = InlineEmoji {
+            url,
+            words: grapheme.to_owned(),
+        };
+        out.push_part(grapheme, style, link, Some(&emoji));
         plain_start = start + grapheme.len();
     }
     out.push(&text[plain_start..], style, link);

@@ -390,6 +390,8 @@ settings:
     urgent_sound: Zvuk naliehavého upozornenia
     chat_messages: "Oznámenia o chatovej správe"
     meeting_chats: "Oznámenia chatu v schôdzi"
+    event_invites: "Boli mi odoslané nové pozvánky, aktualizácie a zrušenia"
+    event_forwards: "Keď ľudia preposielajú schôdze, ktoré som organizoval/-a"
     likes_reactions: "Označenia Páči sa mi to a reakcie"
     teams_channels: Tímy a kanály
     show_preview: Zobraziť ukážku správy
@@ -1498,6 +1500,10 @@ calendar:
     span_work_week: Pracovný týždeň
     span_week: Týždeň
     span_month: Mesiac
+    span_agenda: "Agenda"
+    agenda_empty_today: "Dnes nemáte žiadne schôdze."
+    agenda_empty_day: "%{date} nemáte žiadne schôdze."
+    schedule_meeting: "Naplánovať schôdzu"
     previous_day: Prejsť na predchádzajúci deň
     previous_week: Prejsť na predchádzajúci týždeň
     previous_month: Prejsť na predchádzajúci mesiac
@@ -1851,6 +1857,10 @@ sidebar:
   not_sent: Neodoslané
   see_more: "Zobraziť viac (%{count})"
   see_less: Zobraziť menej
+  row_unread: "Neprečítané"
+  row_muted: "Stlmené"
+  expanded: "Rozbalené"
+  collapsed: "Zbalené"
   new_section: Nová sekcia
   rename_section: Premenovať sekciu
   move_up: Posunúť nahor
@@ -2689,6 +2699,9 @@ state:
       reply_with_quote: "Odpovedal/-a citáciou"
     recap_ready: "Súhrn schôdze je pripravený"
     recap_ready_subject: "Rekapitulácia je pripravená: %{subject}"
+    event_created: "%{name} vytvoril/-a udalosť"
+    event_updated: "%{name} aktualizoval/-a udalosť"
+    event_cancelled: "%{name} zrušil/-a udalosť"
   absence:
     out_of_office: "Používateľ %{name} je mimo kancelárie a nemusí odpovedať"
   action_failed: "%{label} zlyhalo: %{reason}"
@@ -2867,6 +2880,10 @@ state:
     manage_team: "Spravovať tím"
     manage_tags: "Spravovať značky"
     leave_team: "Opustiť tím"
+    edit_team: "Upraviť tím"
+    archive_team: "Archivovať tím"
+    restore_team: "Obnoviť tím"
+    delete_team: "Odstrániť tím"
     copy_failed: "Kopírovanie odkazu zlyhalo: %{reason}"
     open_web_failed: "Nepodarilo sa otvoriť Teams na webe: %{reason}"
     copied_to_clipboard: "Skopírované do schránky"
@@ -2895,6 +2912,10 @@ state:
     delete_failed: "Nepodarilo sa nám odstrániť kanál %{name}. Skúste ho odstrániť znova."
     deleted: "%{name} bol odstránený"
     leave_failed: "Opustenie tímu zlyhalo"
+    team_archived: "Tím bol úspešne archivovaný"
+    team_archive_failed: "Nepodarilo sa nám archivovať váš tím, pretože sa vyskytla chyba. Skúste to znova neskôr"
+    team_restored: "Archivácia tímu bola úspešne zrušená"
+    team_restore_failed: "Nepodarilo sa nám zrušiť archiváciu vášho tímu, pretože sa vyskytla chyba. Skúste to znova neskôr"
     leave_last_owner: "Ste posledný vlastník tímu %{team}. Ak chcete opustiť tím, musí existovať aspoň jeden ďalší vlastník."
     leave_channel_last_owner: "Ste posledný vlastník kanála %{channel}. Ak chcete opustiť kanál, musí existovať aspoň jeden ďalší vlastník."
     leave_channel_failed: "Pri pokuse o odchod sa vyskytla chyba."
@@ -3092,6 +3113,13 @@ card:
   not_supported: "V tejto aplikácii nie je podporované"
   add_app_unavailable: "Pridávanie aplikácií nie je podporované"
 team_dialog:
+  description: "Popis"
+  archive_title: "Chcete archivovať tím %{team}?"
+  archive_text: "Týmto sa zmrazí celá aktivita tímu, ale stále budete môcť odstraňovať členov a aktualizovať roly."
+  archive: "Archív"
+  archive_check: "Stránku služby SharePoint nastaviť pre členov tímu iba na čítanie"
+  delete_title: "Odstrániť tím %{team}"
+  delete_check: "Rozumiem, že všetko sa odstráni"
   creating: "Vytvára sa tím..."
   title: "Vytvoriť tím"
   name: "Názov tímu"
@@ -3333,13 +3361,31 @@ recap:
   shared: "Rekapitulácia bola zdieľaná"
   share_link_only: "Rekapituláciu môžu zobraziť iba ľudia s existujúcim prístupom. Ostatní musia požiadať o prístup."
   attendance: "Účasť"
+  attendance_report: "Zostava o účasti"
+  download_attendance: "Stiahnuť zostavu o účasti"
+  participants: "Účastníci"
+  meeting_duration: "Trvanie schôdze"
+  average_attendance: "Priemerný čas účasti"
+  role: "Rola"
+  role_organizer: "Organizátor"
+  role_presenter: "Prezentujúci"
+  role_attendee: "Účastník"
+  first_join: "Prvé pripojenie"
+  last_leave: "Odchod posledného účastníka"
+  report_summary: "Súhrn"
+  report_title: "Názov schôdze"
+  report_start: "Čas začatia"
+  report_end: "Čas ukončenia"
+  report_in_meeting: "Čas trvania schôdze"
+  report_email: "E-mail"
+  report_activities: "Aktivity počas schôdze"
+  report_join: "Čas pripojenia"
+  report_leave: "Čas odchodu"
   audio_only: "Iba zvuk"
   download_docx: "Stiahnuť .docx"
   download_vtt: "Stiahnuť .vtt"
   duration: "Trvanie"
   files: "Súbory"
-  joined: "Pripojil sa"
-  left: "Odišiel"
   loading_attendance: "Načítavajú sa údaje o účasti .."
   loading_recording: "Načítava sa nahrávka .."
   loading_transcript: "Načítava sa prepis .."
@@ -3488,6 +3534,12 @@ shared_tab:
   create_hint: "Enter na vytvorenie, Esc na zrušenie"
   empty_library: "Zatiaľ žiadne súbory. Nahrajte alebo sem presuňte súbory."
   empty_messages: "V tomto kanáli zatiaľ neboli zdieľané žiadne súbory ani odkazy."
+  empty_chat: "V tomto chate nie je zdieľaný žiadny obsah"
+  empty_chat_hint: "Začnite zdieľať súbory alebo prepojenia v tomto chate a zobrazia sa tu"
+  empty_chat_files: "V tomto chate nie sú zdieľané žiadne súbory"
+  empty_chat_files_hint: "Začnite zdieľať súbory v tomto chate a zobrazia sa tu"
+  empty_chat_links: "V tomto chate nie sú zdieľané žiadne prepojenia"
+  empty_chat_links_hint: "Začnite zdieľať prepojenia v tomto chate a zobrazia sa tu"
   failed_retry: "Zlyhalo, kliknutím to skúste znova"
   filter_all: "Všetky"
   filter_files: "Súbory"

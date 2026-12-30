@@ -390,6 +390,8 @@ settings:
     urgent_sound: Acil ses
     chat_messages: Sohbet iletisi bildirimleri
     meeting_chats: "Toplantı sohbet bildirimleri"
+    event_invites: "Bana gönderilen yeni davetler, güncelleştirmeler ve iptaller"
+    event_forwards: "Kişiler düzenlediğim toplantıları ilettiğinde"
     likes_reactions: Beğeniler ve tepkiler
     teams_channels: Ekipler ve kanallar
     show_preview: İleti önizlemesini göster
@@ -1498,6 +1500,10 @@ calendar:
     span_work_week: İş haftası
     span_week: Hafta
     span_month: Ay
+    span_agenda: "Ajanda"
+    agenda_empty_today: "Bugün toplantınız yok."
+    agenda_empty_day: "%{date} tarihinde toplantınız yok."
+    schedule_meeting: "Toplantı planla"
     previous_day: Önceki güne git
     previous_week: Önceki haftaya git
     previous_month: Önceki aya git
@@ -1851,6 +1857,10 @@ sidebar:
   not_sent: Gönderilmedi
   see_more: Daha fazlasını gör (%{count})
   see_less: "Daha az göster"
+  row_unread: "Okunmadı"
+  row_muted: "Sessize alındı"
+  expanded: "Genişletilmiş"
+  collapsed: "Daraltılmış"
   new_section: Yeni bölüm
   rename_section: Bölümü yeniden adlandır
   move_up: Yukarı taşı
@@ -2689,6 +2699,9 @@ state:
       reply_with_quote: "Bir alıntıyla yanıtlandı"
     recap_ready: Toplantı özeti hazır
     recap_ready_subject: "Özet hazır: %{subject}"
+    event_created: "%{name} etkinlik oluşturdu"
+    event_updated: "%{name} etkinliği güncelleştirdi"
+    event_cancelled: "%{name} etkinliği iptal etti"
   absence:
     out_of_office: "%{name} ofis dışında ve yanıt vermeyebilir"
   action_failed: "%{label} başarısız oldu: %{reason}"
@@ -2867,6 +2880,10 @@ state:
     manage_team: Ekibi yönet
     manage_tags: "Etiketleri yönet"
     leave_team: "Ekipten ayrıl"
+    edit_team: "Ekibi düzenle"
+    archive_team: "Ekibi arşivle"
+    restore_team: "Ekibi geri yükle"
+    delete_team: "Ekibi Sil"
     copy_failed: "Bağlantı kopyalanamadı: %{reason}"
     open_web_failed: "Teams web'de açılamadı: %{reason}"
     copied_to_clipboard: Panoya kopyalandı
@@ -2895,6 +2912,10 @@ state:
     delete_failed: "%{name} adlı kanal silinemedi. Silmeyi yeniden deneyin."
     deleted: "%{name} silindi"
     leave_failed: "Ekipten ayrılma başarısız oldu"
+    team_archived: "Ekip başarıyla arşivlendi"
+    team_archive_failed: "Bir sorun oluştuğundan ekibiniz arşivlenemedi. Lütfen daha sonra yeniden deneyin"
+    team_restored: "Ekip başarıyla arşivden çıkarıldı"
+    team_restore_failed: "Bir sorun oluştuğundan ekibiniz arşivden çıkarılamadı. Lütfen daha sonra yeniden deneyin"
     leave_last_owner: "%{team} ekibinin son sahibi sizsiniz. Ekipten ayrılmadan önce en az bir sahip daha olmalıdır."
     leave_channel_last_owner: "%{channel} kanalının son sahibisiniz. Kanaldan ayrılabilmeniz için en az bir sahip daha olmalıdır."
     leave_channel_failed: "Ayrılmaya çalıştığınızda bir hata oluştu."
@@ -3092,6 +3113,13 @@ card:
   not_supported: Bu uygulamada desteklenmiyor
   add_app_unavailable: Uygulama ekleme desteklenmiyor
 team_dialog:
+  description: "Açıklama"
+  archive_title: "%{team} ekibini arşivlemek istiyor musunuz?"
+  archive_text: "Bu, tüm ekip etkinliğini dondurur, ancak yine de üye kaldırabilir ve rolleri güncelleyebilirsiniz."
+  archive: "Arşivle"
+  archive_check: "SharePoint sitesini ekip üyeleri için salt okunur yapın"
+  delete_title: "%{team} ekibini silin"
+  delete_check: "Her şeyin silineceğinin farkındayım"
   creating: "Ekip oluşturuluyor..."
   title: "Ekip oluştur"
   name: "Ekip adı"
@@ -3333,13 +3361,31 @@ recap:
   shared: "Özet paylaşıldı"
   share_link_only: "Yalnızca mevcut erişime sahip kişiler özeti görüntüleyebilir. Diğerleri erişim istemelidir."
   attendance: Katılım
+  attendance_report: "Katılım raporu"
+  download_attendance: "Katılım raporunu indir"
+  participants: "Katılımcılar"
+  meeting_duration: "Toplantı süresi"
+  average_attendance: "Ortalama katılım süresi"
+  role: "Rol"
+  role_organizer: "Düzenleyici"
+  role_presenter: "Sunucu"
+  role_attendee: "Katılımcı"
+  first_join: "İlk katılma"
+  last_leave: "Son ayrılma"
+  report_summary: "Özet"
+  report_title: "Toplantı başlığı"
+  report_start: "Başlangıç saati"
+  report_end: "Bitiş saati"
+  report_in_meeting: "Toplantı süresi"
+  report_email: "E-posta"
+  report_activities: "Toplantı İçi Etkinlikler"
+  report_join: "Katılma zamanı"
+  report_leave: "Ayrılma zamanı"
   audio_only: Yalnızca ses
   download_docx: .docx indir
   download_vtt: .vtt indir
   duration: Süre
   files: Dosyalar
-  joined: Katıldı
-  left: Ayrıldı
   loading_attendance: Katılım yükleniyor ..
   loading_recording: Kayıt yükleniyor ..
   loading_transcript: Döküm yükleniyor ..
@@ -3488,6 +3534,12 @@ shared_tab:
   create_hint: Oluşturmak için Enter, iptal için Esc
   empty_library: Henüz dosya yok. Dosyaları buraya yükleyin veya bırakın.
   empty_messages: Bu kanalda henüz dosya veya bağlantı paylaşılmadı.
+  empty_chat: "Bu sohbette paylaşılan içerik yok"
+  empty_chat_hint: "Bu sohbette dosya veya bağlantı paylaşmaya başlayın, bunlar burada görünecektir"
+  empty_chat_files: "Bu sohbette paylaşılan dosya yok"
+  empty_chat_files_hint: "Bu sohbette dosya paylaşmaya başlayın, dosyalar burada görünecektir"
+  empty_chat_links: "Bu sohbette paylaşılan bağlantı yok"
+  empty_chat_links_hint: "Bu sohbette bağlantıları paylaşmaya başlayın, bağlantılar burada görünecektir"
   failed_retry: Başarısız, yeniden denemek için tıklayın
   filter_all: Tümü
   filter_files: Dosyalar

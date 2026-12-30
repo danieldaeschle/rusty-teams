@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use app_desktop::notify::wake::Waker;
 
+use super::calendar_alerts::{CalendarAlert, EventTarget};
 use super::rules::{ChatKind, Incoming, Preview};
 
 pub const MAX_VISIBLE: usize = 3;
@@ -226,6 +227,8 @@ pub struct ToastModel {
     pub fade: Fade,
     pub agent: Option<AgentToast>,
     pub status_change: bool,
+    /// An invitation, update or cancellation: a click opens the event.
+    pub event: Option<EventTarget>,
     /// A local message reminder that came due: no reply, never bundled with new messages.
     pub reminder: bool,
     pub urgent: bool,
@@ -241,6 +244,11 @@ impl ToastModel {
     /// A message of an org that only its watch keeps live: nothing here can reply or mark it read.
     pub fn watched(&self) -> bool {
         self.org.is_some() && self.source.is_none()
+    }
+
+    /// Reply and "Mark as read" need a message in a chat that this app can write to.
+    pub fn has_message_buttons(&self) -> bool {
+        !self.status_change && !self.reminder && !self.watched()
     }
 
     pub fn holds_open(&self) -> bool {
@@ -492,6 +500,7 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: None,
             status_change: false,
+            event: None,
             reminder: false,
             urgent: incoming.is_urgent(),
             os_sound: false,
@@ -536,6 +545,7 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: Some(agent),
             status_change: false,
+            event: None,
             reminder: false,
             urgent: false,
             os_sound: false,
@@ -581,6 +591,7 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: None,
             status_change: true,
+            event: None,
             reminder: false,
             urgent: false,
             os_sound: false,
@@ -588,6 +599,17 @@ impl ToastStack {
             source: None,
         });
         self.next_id
+    }
+
+    /// Shown like a status change: a title, a text and no buttons.
+    pub fn push_calendar_alert(&mut self, alert: &CalendarAlert, now: Instant) -> u64 {
+        let sender_id = alert.sender_id.as_deref().unwrap_or_default();
+        let id = self.push_status_change(sender_id, &alert.title, &alert.text, "", now);
+        if let Some(model) = self.get_mut(id) {
+            model.sender_id.clone_from(&alert.sender_id);
+            model.event = Some(alert.target.clone());
+        }
+        id
     }
 
     /// A message whose local reminder came due, shown like the message it points at.
@@ -620,6 +642,7 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: None,
             status_change: false,
+            event: None,
             reminder: true,
             urgent: false,
             os_sound: false,
@@ -667,6 +690,7 @@ impl ToastStack {
             fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
             agent: None,
             status_change: false,
+            event: None,
             reminder: false,
             urgent: false,
             os_sound: false,

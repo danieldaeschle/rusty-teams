@@ -2,6 +2,7 @@ use crate::i18n::tr;
 use crate::views::image_memory::preview as scaled_preview;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -95,6 +96,7 @@ pub fn link_preview_card(
     let url = preview.url.clone();
     let open_url = url.clone();
     let title = preview.title.clone().unwrap_or_else(|| preview.domain());
+    let spoken_title = preview.title.clone().unwrap_or_default();
     let close_button = close.map(|close| {
         div()
             .id(ElementId::Name(format!("{id}-close").into()))
@@ -110,7 +112,8 @@ pub fn link_preview_card(
             .hover(|button| button.bg(theme::popup_hover()))
             .child(icon(IconName::Close, 14., theme::text_muted()))
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, window, cx| {
+            .button_named(tr("common.close"))
+            .on_press(move |_, window, cx| {
                 cx.stop_propagation();
                 close(window, cx);
             })
@@ -142,7 +145,7 @@ pub fn link_preview_card(
                         .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
-                        .child(title),
+                        .child(title.clone()),
                 )
                 .children(preview.description.clone().map(|description| {
                     div()
@@ -161,7 +164,8 @@ pub fn link_preview_card(
                 ),
         )
         .children(close_button)
-        .on_click(move |_, _, cx| app_ui_kit::render::hooks::open_link(&open_url, cx));
+        .button_named(joined([spoken_title, preview.domain()]))
+        .on_press(move |_, _, cx| app_ui_kit::render::hooks::open_link(&open_url, cx));
     app_ui_kit::render::link_menu::with_link_menu(card, url)
 }
 
@@ -183,7 +187,8 @@ pub fn meeting_join_chip(id: String, url: String) -> AnyElement {
         .hover(|chip| chip.opacity(0.85))
         .child(icon(IconName::Video, 13., theme::on_accent()))
         .child(tr("common.join"))
-        .on_click(move |_, _, cx| {
+        .button_named(tr("common.join"))
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             let Some(handle) = cx.try_global::<AppHandle>() else {
                 return;

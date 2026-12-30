@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -69,9 +70,9 @@ fn detail_line(call: &CallCard) -> Div {
         .child(call.detail.clone())
 }
 
-fn join_button(index: usize, join: RowAction) -> Stateful<Div> {
+fn join_button(join: RowAction) -> Stateful<Div> {
     h_flex()
-        .id(ElementId::Name(format!("call-join-{index}").into()))
+        .id("call-join")
         .h(px(JOIN_HEIGHT))
         .px(px(12.))
         .flex_none()
@@ -83,9 +84,10 @@ fn join_button(index: usize, join: RowAction) -> Stateful<Div> {
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|button| button.opacity(0.85))
+        .button_named(tr("common.join"))
         .child(tr("common.join"))
         .when_some(join, |button, join| {
-            button.on_click(move |_, _, cx| join(cx))
+            button.on_press(move |_, _, cx| join(cx))
         })
 }
 
@@ -123,7 +125,7 @@ fn participant_stack(
     )
 }
 
-fn card(call: &CallCard, index: usize, actions: CallActions, directory: &Directory) -> Div {
+fn card(call: &CallCard, actions: CallActions, directory: &Directory) -> Div {
     let CallActions { join, .. } = actions;
     let show_join = call.started && join.is_some();
     let summary = h_flex()
@@ -152,7 +154,7 @@ fn card(call: &CallCard, index: usize, actions: CallActions, directory: &Directo
                     directory,
                 )),
         )
-        .when(show_join, |card| card.child(join_button(index, join)));
+        .when(show_join, |card| card.child(join_button(join)));
     v_flex()
         .min_w(px(CARD_MIN_WIDTH))
         .gap(px(4.))
@@ -165,21 +167,15 @@ fn card(call: &CallCard, index: usize, actions: CallActions, directory: &Directo
         .child(summary)
 }
 
-pub(super) fn post_call_card(
-    call: &CallCard,
-    index: usize,
-    actions: CallActions,
-    directory: &Directory,
-) -> Div {
-    h_flex().child(card(call, index, actions, directory))
+pub(super) fn post_call_card(call: &CallCard, actions: CallActions, directory: &Directory) -> Div {
+    h_flex().child(card(call, actions, directory))
 }
 
 pub(super) fn call_card_row(
     row: &MessageRow,
     call: &CallCard,
-    index: usize,
     directory: &Directory,
     actions: CallActions,
 ) -> AnyElement {
-    notice_row(row, call, index, directory, actions.recap)
+    notice_row(row, call, directory, actions.recap)
 }

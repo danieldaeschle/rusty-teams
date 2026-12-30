@@ -161,6 +161,8 @@ impl SidebarView {
                 row.child(
                     div()
                         .id("chat-filter-clear-text")
+                        .role(Role::Button)
+                        .aria_label(filter_clear_text())
                         .size(px(PILL_HEIGHT))
                         .flex_none()
                         .flex()
@@ -212,6 +214,10 @@ impl SidebarView {
             .id(ElementId::Name(
                 format!("chat-filter-{}", pill.label()).into(),
             ))
+            .role(Role::Button)
+            .aria_label(pill.label())
+            .aria_toggled(Toggled::from(selected))
+            .aria_disabled(disabled)
             .h(px(PILL_HEIGHT))
             .px(px(12.))
             .flex()
@@ -257,6 +263,8 @@ impl SidebarView {
             .child(
                 div()
                     .id("chat-filter-clear-all")
+                    .role(Role::Button)
+                    .aria_label(filter_clear_all())
                     .px(px(8.))
                     .h(px(PILL_HEIGHT))
                     .flex()

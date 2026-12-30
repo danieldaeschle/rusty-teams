@@ -544,6 +544,8 @@ impl RenderEnv {
                     crate::i18n::tr_with("message_row.reminder_due", &[("time", due.as_str())])
                         .into()
                 }),
+            new_post: false,
+            read_aloud: window.is_a11y_active(),
             pinned: self
                 .app
                 .read(cx)
@@ -767,6 +769,7 @@ impl RenderEnv {
             .map(|(_, composer)| self.inline_reply_editor(composer));
         let reply_lock = self.reply_lock(cx);
         let mut root = self.message_actions(&post.root, window, cx);
+        root.new_post = post.is_new;
         let mut replies: Vec<RowActions> = post
             .replies
             .iter()

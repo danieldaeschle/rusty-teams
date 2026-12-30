@@ -10,7 +10,8 @@ use crate::CalendarState;
 use crate::call::agenda::demo_events;
 use crate::call::calendar::{demo_anchor, same_source_event};
 use crate::call::week_grid::{
-    CalendarSpan, WeekLayout, dates_range, local_midnight, visible_dates, week_start,
+    AGENDA_DAYS, CalendarSpan, WeekLayout, dates_range, first_of_month, local_midnight,
+    month_shown, visible_dates, week_start,
 };
 use crate::google_calendar_sync::FailedCalendar;
 
@@ -137,6 +138,11 @@ pub struct CalendarLoadFailure {
     pub sign_in: bool,
 }
 
+/// Half a year ahead of the first day.
+const MAX_AGENDA_STEPS: i64 = 6;
+/// Below this many events the agenda may not fill a window.
+const SHORT_AGENDA: usize = 20;
+
 #[derive(Debug, Clone, Default)]
 pub struct CalendarWeek {
     pub start: Option<NaiveDate>,
@@ -162,6 +168,8 @@ pub struct CalendarWeek {
     span_before_peek: Option<CalendarSpan>,
     /// First date, months moved and the start that gave: a month back retraces a month forward.
     month_step: Option<(NaiveDate, i32, NaiveDate)>,
+    /// Steps of `AGENDA_DAYS` the agenda loaded beyond the first, while scrolling down.
+    agenda_steps: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,11 +269,42 @@ impl CalendarState {
 
     /// The dates the grid draws, in column order.
     pub fn calendar_dates(&self) -> Vec<NaiveDate> {
-        visible_dates(
-            self.calendar_week.span,
-            self.calendar_start(),
-            &self.calendar_layout(),
-        )
+        let span = self.calendar_week.span;
+        let start = self.calendar_start();
+        if span == CalendarSpan::Agenda {
+            let days = AGENDA_DAYS * (1 + self.calendar_week.agenda_steps);
+            return start.iter_days().take(days as usize).collect();
+        }
+        visible_dates(span, start, &self.calendar_layout())
+    }
+
+    /// The dates marked in the small month: the agenda has no end, so only its first day.
+    pub fn calendar_marked_dates(&self) -> Vec<NaiveDate> {
+        match self.calendar_week.span {
+            CalendarSpan::Agenda => vec![self.calendar_start()],
+            _ => self.calendar_dates(),
+        }
+    }
+
+    /// Loads the next days of the agenda, asked for when its list is scrolled near the end.
+    pub fn extend_agenda(&mut self, cx: &mut Context<Self>) {
+        let week = &mut self.calendar_week;
+        if week.span != CalendarSpan::Agenda
+            || week.loading
+            || !week.failures.is_empty()
+            || week.agenda_steps >= MAX_AGENDA_STEPS
+        {
+            return;
+        }
+        week.agenda_steps += 1;
+        self.load_calendar_week(cx);
+    }
+
+    /// A list too short to scroll would never ask for more.
+    fn fill_agenda(&mut self, cx: &mut Context<Self>) {
+        if self.calendar_week.events.len() < SHORT_AGENDA {
+            self.extend_agenda(cx);
+        }
     }
 
     pub fn calendar_shows_today(&self) -> bool {
@@ -361,7 +400,7 @@ impl CalendarState {
             CalendarSpan::WorkWeek | CalendarSpan::Week => {
                 crate::call::week_grid::week_start(moved, layout.first_day)
             }
-            CalendarSpan::Day => moved,
+            CalendarSpan::Day | CalendarSpan::Agenda => moved,
         };
         self.calendar_week.start = Some(next);
         self.request_calendar_scroll_to_now(cx);
@@ -380,9 +419,9 @@ impl CalendarState {
     /// Month the mini month shows: the user's own choice, else the visible range.
     pub fn calendar_mini_month_shown(&self) -> NaiveDate {
         self.calendar_mini_month.unwrap_or_else(|| {
-            let dates = self.calendar_dates();
+            let dates = self.calendar_marked_dates();
             let middle = dates.get(dates.len() / 2).copied();
-            crate::call::week_grid::first_of_month(middle.unwrap_or_else(|| self.calendar_start()))
+            first_of_month(middle.unwrap_or_else(|| self.calendar_start()))
         })
     }
 
@@ -409,7 +448,8 @@ impl CalendarState {
         // Every navigation lands here: the mini month follows the grid again.
         self.calendar_mini_month = None;
         self.calendar_week.month_step = None;
-        if !crate::call::calendar_now::shows_hour_grid(self.calendar_week.span) {
+        self.calendar_week.agenda_steps = 0;
+        if self.calendar_week.span == CalendarSpan::Month {
             self.calendar_changed(cx);
             return;
         }
@@ -440,6 +480,7 @@ impl CalendarState {
         }
         self.calendar_week.start = Some(self.calendar_span_start(date));
         self.calendar_week.month_step = None;
+        self.calendar_week.agenda_steps = 0;
         self.calendar_week.peek_target = Some(PeekTarget {
             start,
             subjects,
@@ -489,16 +530,11 @@ impl CalendarState {
 
     /// Span chosen from the view menu; remembered as the last used span.
     pub fn set_calendar_span(&mut self, span: CalendarSpan, cx: &mut Context<Self>) {
-        let today = Local::now().date_naive();
-        let start = self.calendar_start();
-        let anchor = if self.calendar_shows_today() {
-            today
-        } else {
-            start
-        };
+        let anchor = self.date_in_view();
         self.calendar_week.peek_target = None;
         self.calendar_week.span_before_peek = None;
         self.calendar_week.span = span;
+        self.calendar_week.agenda_steps = 0;
         self.calendar_week.start = Some(self.calendar_span_start(anchor));
         self.calendar_mini_month = None;
         if self.calendar_prefs.last_span != span {
@@ -509,6 +545,20 @@ impl CalendarState {
             self.request_calendar_scroll_to_now(cx);
         }
         self.load_calendar_week(cx);
+    }
+
+    /// The date that stays in view when the calendar switches to another span.
+    fn date_in_view(&self) -> NaiveDate {
+        let today = Local::now().date_naive();
+        let start = self.calendar_start();
+        // A month also draws some days of the months around it.
+        let (first, shows_today) = if self.calendar_week.span == CalendarSpan::Month {
+            let month = month_shown(start);
+            (month, first_of_month(today) == month)
+        } else {
+            (start, self.calendar_shows_today())
+        };
+        if shows_today { today } else { first }
     }
 
     pub fn show_calendar_date(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
@@ -535,7 +585,12 @@ impl CalendarState {
             // Demo meetings sit Monday to Friday of the week the grid shows.
             // The Monday inside the first shown week, whatever day the week starts on.
             let dates = self.calendar_dates();
-            let anchor = dates.get(6).or(dates.last()).copied().unwrap_or(start);
+            let anchor = if self.calendar_week.span == CalendarSpan::Agenda {
+                // It starts with today: on a weekend the next meetings are after it.
+                start + Duration::days(2)
+            } else {
+                dates.get(6).or(dates.last()).copied().unwrap_or(start)
+            };
             let monday = week_start(anchor, Weekday::Mon);
             events.extend(demo_week(monday));
             events.extend(demo_other_calendars(
@@ -557,7 +612,12 @@ impl CalendarState {
             self.calendar_week.peek_target = None;
             return;
         }
-        if self.calendar_week.range != Some((from, to)) {
+        // More days of the agenda: the events shown stay until the answer is there.
+        let grown = self.calendar_week.span == CalendarSpan::Agenda
+            && (self.calendar_week.range).is_some_and(|shown| shown.0 == from && shown.1 < to);
+        if grown {
+            self.calendar_week.range = Some((from, to));
+        } else if self.calendar_week.range != Some((from, to)) {
             self.calendar_week.range = Some((from, to));
             let (sources, restored) = cached_source_events(&self.store, from, to);
             // The cache holds no answer under way: a failed reply leaves these copies.
@@ -769,6 +829,7 @@ impl CalendarState {
                 if state.calendar_week.failures.is_empty() {
                     state.calendar_week.peek_target = None;
                 }
+                state.fill_agenda(cx);
             })
             .ok();
         })
@@ -1467,6 +1528,31 @@ mod tests {
                 let expected = month_before(state.calendar_start());
                 state.shift_calendar_by_months(-1, cx);
                 assert_eq!(state.calendar_start(), expected, "after another view");
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_shown_range_stays_when_a_setting_or_the_view_changes(cx: &mut TestAppContext) {
+        use crate::call::week_grid::{CalendarSpan, month_shown};
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let (_app_state, app) = calendar_with(store, mode, cx);
+        let march = |day| chrono::NaiveDate::from_ymd_opt(2026, 3, day).unwrap();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_calendar_span(CalendarSpan::Month, cx);
+                state.show_calendar_date(march(15), cx);
+                state.update_calendar_prefs(|_| (), cx);
+                assert_eq!(month_shown(state.calendar_start()), march(1));
+                state.set_calendar_span(CalendarSpan::Month, cx);
+                assert_eq!(month_shown(state.calendar_start()), march(1));
+                state.set_calendar_span(CalendarSpan::Day, cx);
+                assert_eq!(state.calendar_start(), march(1));
             })
         });
     }

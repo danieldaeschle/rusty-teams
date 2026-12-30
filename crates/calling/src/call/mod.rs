@@ -75,7 +75,8 @@ use crate::camera::{
     CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraDevice, CameraHotplug, list_cameras,
 };
 use crate::candidates::{
-    SdpKind, default_route_addresses, is_udp_relay, negotiated_setup, with_candidates,
+    CandidateKey, SdpKind, candidate_dedup_key, default_route_addresses, is_udp_relay,
+    negotiated_setup, with_candidates,
 };
 use crate::captions::{
     BotAction, CAPTIONS_DATA_ID, CaptionEntry, CaptionFlow, CaptionState, CaptionStep,
@@ -93,9 +94,9 @@ use crate::health::{
     CallHealth, HealthCounters, HealthSampler, QualityTracker, TransportDetails, health_from_stats,
 };
 use crate::hold::{
-    HoldState, INACTIVE, MediaLine, ShareModality, accepted_modalities, direction_of, is_hold,
-    keep_media_running, offer_modalities, offer_sends_video, reject_line, rewrite_directions,
-    stop_sending_on,
+    HoldState, INACTIVE, MediaLine, ShareModality, accepted_modalities, direction_of,
+    is_audio_inactive, is_hold, keep_audio_running, keep_media_running, offer_modalities,
+    offer_sends_video, reject_line, rewrite_directions, stop_sending_on,
 };
 use crate::meeting_options::{self, OptionWrite};
 use crate::meeting_timer::{self, TimerStatusOutcome};
@@ -133,8 +134,8 @@ use crate::screen::{
     share_sources_for_menu, share_thumbnails,
 };
 use crate::sdp::{
-    LineRole, OfferPlan, RemoteOffer, SignaledOffer, from_teams_offer, stream_lines,
-    to_browser_answer, to_teams_answer, to_teams_offer,
+    LineRole, OfferPlan, RemoteOffer, SignaledOffer, stream_lines, to_browser_answer,
+    to_teams_answer, to_teams_offer,
 };
 use crate::send_control::{BitrateGovernor, RequestFilter, parse_request};
 use crate::signaling::{
@@ -153,9 +154,9 @@ use crate::trouter_events::{
 };
 use crate::video_frame::{VideoKey, VideoPicture};
 use crate::video_layout::{
-    CAMERA_MID, MediaDescription, ONE_TO_ONE_SHARE_MID, SCREEN_STREAM, SHARE_MID,
-    SendCapabilityReporter, SlotTable, VideoLines, VideoRouter, add_one_to_one_lines,
-    add_share_line, add_video_lines, offer_plan, one_to_one_plan,
+    CAMERA_MID, MediaDescription, SCREEN_STREAM, SHARE_MID, SendCapabilityReporter, SlotTable,
+    VideoLines, VideoRouter, add_one_to_one_lines, add_share_line, add_video_lines, offer_plan,
+    one_to_one_plan, prefer_h264_share_codecs,
 };
 use crate::video_receive::{
     ReceiveChange, SourceRequester, VideoCounters, VideoReceive, spawn_video_pump,
@@ -1619,14 +1620,14 @@ mod tests {
             crate::VideoHub::new(presenter_updates.clone()),
             presenter_updates,
         );
-        let presenter_lines =
+        let mut presenter_lines =
             crate::video_layout::add_one_to_one_lines(&presenter, &factory).unwrap();
-        presenter_lines
-            .share
-            .as_ref()
-            .expect("reserved presentation line")
+        assert!(presenter_lines.share.is_none());
+        let presenter_share = crate::video_layout::add_share_line(&presenter, &factory).unwrap();
+        presenter_share
             .set_direction(RtpTransceiverDirection::SendOnly)
             .unwrap();
+        presenter_lines.share = Some(presenter_share);
         presenter_video.set_lines(presenter_lines).unwrap();
         presenter_video
             .start_share(&crate::screen::ShareSource {
@@ -1645,8 +1646,10 @@ mod tests {
         let offered_share_mid = presenter_video
             .share_mid()
             .expect("the presentation MID is assigned by the offer");
-        let plan = crate::video_layout::one_to_one_plan();
-        assert!(plan.screen_share_mids.contains(&offered_share_mid));
+        let plan = crate::sdp::OfferPlan {
+            screen_share_mids: vec![offered_share_mid.clone()],
+            ..Default::default()
+        };
 
         let mut next_number = 1000u32;
         let mut numbers = || {
@@ -2050,7 +2053,8 @@ mod tests {
     #[tokio::test]
     async fn the_opus_send_quality_of_an_incoming_call_stays_out_of_our_answer() {
         let offer =
-            from_teams_offer(include_str!("../../tests/fixtures/teams_p2p_offer.sdp")).unwrap();
+            crate::sdp::from_teams_offer(include_str!("../../tests/fixtures/teams_p2p_offer.sdp"))
+                .unwrap();
         let opus = offer
             .browser_sdp
             .lines()
@@ -2203,6 +2207,7 @@ mod tests {
 
     #[test]
     fn a_one_to_one_offer_has_audio_and_an_inactive_camera_until_the_camera_is_on() {
+        use crate::video_layout::ONE_TO_ONE_SHARE_MID;
         assert_eq!(
             directions(&directions_for(
                 Layout::OneToOne,
@@ -2246,6 +2251,7 @@ mod tests {
 
     #[test]
     fn a_share_offer_keeps_receiving_the_other_camera() {
+        use crate::video_layout::ONE_TO_ONE_SHARE_MID;
         assert_eq!(
             directions(&directions_for(
                 Layout::OneToOne,

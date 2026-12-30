@@ -55,7 +55,7 @@ pub fn work_start_scroll_offset_y(
 }
 
 pub fn shows_hour_grid(span: CalendarSpan) -> bool {
-    !matches!(span, CalendarSpan::Month)
+    !matches!(span, CalendarSpan::Month | CalendarSpan::Agenda)
 }
 
 /// Whether auto-follow should keep aligning while today is on screen.

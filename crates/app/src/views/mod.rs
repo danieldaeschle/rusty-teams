@@ -1,6 +1,8 @@
 pub mod add_team_members_dialog;
 #[cfg(test)]
 mod chat_list_menu_tests;
+#[cfg(test)]
+mod chat_list_speech_tests;
 pub mod cold_start_email;
 pub mod connection_banner;
 pub mod join_team_page;
@@ -11,6 +13,8 @@ mod manage_team_tags;
 mod manage_team_tags_tests;
 #[cfg(test)]
 mod message_context_menu_tests;
+#[cfg(test)]
+mod message_speech_tests;
 pub mod notice_toast;
 #[cfg(test)]
 mod popup_tooltip_tests;

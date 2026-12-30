@@ -1,6 +1,8 @@
 use calling::devices::shared_factory;
 use calling::sdp::{LineRole, parse, stream_lines, to_teams_offer};
-use calling::video_layout::{SlotTable, add_one_to_one_lines, add_video_lines, offer_plan};
+use calling::video_layout::{
+    SlotTable, add_one_to_one_lines, add_share_line, add_video_lines, offer_plan, one_to_one_plan,
+};
 use libwebrtc::audio_source::native::NativeAudioSource;
 use libwebrtc::data_channel::DataChannelInit;
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
@@ -246,6 +248,169 @@ async fn a_one_to_one_camera_and_the_share_line_stay_single_layer() {
     let one_to_one = layout_offer(false, true).await;
     assert!(!one_to_one.contains("a=rid:"), "{one_to_one}");
     assert!(!one_to_one.contains("a=simulcast"));
+    let offered = to_teams_offer(&one_to_one, &one_to_one_plan(), &mut counter()).unwrap();
+    let parsed = parse(&offered.sdp).unwrap();
+    let lines: Vec<(&str, &str)> = parsed
+        .media
+        .iter()
+        .map(|media| {
+            (
+                media.mid().unwrap_or_default(),
+                media.value("label").unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(lines, vec![("0", "main-audio"), ("1", "main-video")]);
     let meeting = browser_offer().await;
     assert_eq!(meeting.matches("a=rid:").count(), 3);
+
+    // Adding a share line on demand stays single-layer and H.264/RTX-only.
+    let factory = shared_factory();
+    let peer = factory
+        .create_peer_connection(RtcConfiguration::default())
+        .unwrap();
+    let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100);
+    let track = factory.create_audio_track("microphone", source);
+    peer.add_transceiver(
+        MediaStreamTrack::Audio(track),
+        RtpTransceiverInit {
+            direction: RtpTransceiverDirection::SendRecv,
+            stream_ids: vec!["microphone".into()],
+            send_encodings: Vec::new(),
+        },
+    )
+    .unwrap();
+    add_one_to_one_lines(&peer, &factory).unwrap();
+    add_share_line(&peer, &factory).unwrap();
+    let with_share = peer
+        .create_offer(OfferOptions {
+            offer_to_receive_audio: true,
+            offer_to_receive_video: true,
+            ..OfferOptions::default()
+        })
+        .await
+        .unwrap()
+        .to_string();
+    assert!(!with_share.contains("a=rid:"), "{with_share}");
+    assert!(!with_share.contains("a=simulcast"));
+    let with_share_parsed = parse(&with_share).unwrap();
+    assert_eq!(with_share_parsed.media.len(), 3);
+    assert!(
+        with_share_parsed.media[2]
+            .values("rtpmap")
+            .all(|mapping| mapping.contains("H264") || mapping.contains("rtx")),
+        "{:?}",
+        with_share_parsed.media[2]
+            .values("rtpmap")
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn real_libwebrtc_share_offer_and_answer_advertise_1080p15_h264() {
+    use calling::sdp::{OfferPlan, from_teams_offer, to_teams_answer};
+
+    // 1. Outgoing 1:1 offer with on-demand share line from real libwebrtc.
+    let factory = shared_factory();
+    let peer = factory
+        .create_peer_connection(RtcConfiguration::default())
+        .unwrap();
+    let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100);
+    let track = factory.create_audio_track("microphone", source);
+    peer.add_transceiver(
+        MediaStreamTrack::Audio(track),
+        RtpTransceiverInit {
+            direction: RtpTransceiverDirection::SendRecv,
+            stream_ids: vec!["microphone".into()],
+            send_encodings: Vec::new(),
+        },
+    )
+    .unwrap();
+    add_one_to_one_lines(&peer, &factory).unwrap();
+    add_share_line(&peer, &factory).unwrap();
+    let browser = peer
+        .create_offer(OfferOptions {
+            offer_to_receive_audio: true,
+            offer_to_receive_video: true,
+            ..OfferOptions::default()
+        })
+        .await
+        .unwrap()
+        .to_string();
+    let plan = OfferPlan {
+        screen_share_mids: vec!["2".into()],
+        ..OfferPlan::default()
+    };
+    let signaled = to_teams_offer(&browser, &plan, &mut counter()).unwrap();
+    let parsed = parse(&signaled.sdp).unwrap();
+    let share = parsed
+        .media
+        .iter()
+        .find(|m| m.value("label") == Some("applicationsharing-video"))
+        .expect("share line in 1:1 offer");
+    let h264_pts: Vec<&str> = share
+        .values("rtpmap")
+        .filter_map(|v| v.split_once(' '))
+        .filter(|(_, enc)| enc.to_ascii_lowercase().starts_with("h264/"))
+        .map(|(pt, _)| pt)
+        .collect();
+    let share_h264_fmtps: Vec<&str> = share
+        .values("fmtp")
+        .filter(|value| h264_pts.contains(&value.split(' ').next().unwrap_or_default()))
+        .collect();
+    assert!(!share_h264_fmtps.is_empty(), "expected H.264 fmtp on share");
+    for fmtp in &share_h264_fmtps {
+        assert!(fmtp.contains("max-fs=8160"), "{fmtp}");
+        assert!(fmtp.contains("max-mbps=135000"), "{fmtp}");
+        assert!(fmtp.contains("max-fps=1500"), "{fmtp}");
+        if let Some(pos) = fmtp.find("profile-level-id=") {
+            let id = &fmtp[pos + "profile-level-id=".len()..pos + "profile-level-id=".len() + 6];
+            let level = u8::from_str_radix(&id[4..6], 16).unwrap();
+            assert!(level >= 0x28, "expected level >= 0x28 in {fmtp}");
+        }
+    }
+    peer.close();
+
+    // 2. Answering a Teams Desktop 1:1 offer containing applicationsharing-video.
+    let teams_p2p = include_str!("fixtures/teams_p2p_offer.sdp")
+        .replace("a=label:main-video", "a=label:applicationsharing-video");
+    let remote = from_teams_offer(&teams_p2p).unwrap();
+    let peer = factory
+        .create_peer_connection(RtcConfiguration::default())
+        .unwrap();
+    peer.set_remote_description(
+        SessionDescription::parse(&remote.browser_sdp, SdpType::Offer).unwrap(),
+    )
+    .await
+    .unwrap();
+    let answer = peer
+        .create_answer(AnswerOptions::default())
+        .await
+        .unwrap()
+        .to_string();
+    let signaled_answer = to_teams_answer(&answer, &remote, &mut counter()).unwrap();
+    let parsed_answer = parse(&signaled_answer.sdp).unwrap();
+    let ans_share = parsed_answer
+        .media
+        .iter()
+        .find(|m| m.value("label") == Some("applicationsharing-video"))
+        .expect("share line in 1:1 answer");
+    let ans_fmtps: Vec<&str> = ans_share.values("fmtp").collect();
+    let ans_h264: Vec<&str> = ans_fmtps
+        .iter()
+        .copied()
+        .filter(|v| !v.contains("apt="))
+        .collect();
+    assert!(!ans_h264.is_empty(), "expected H.264 fmtp in answer");
+    for fmtp in &ans_h264 {
+        assert!(fmtp.contains("max-fs=8160"), "{fmtp}");
+        assert!(fmtp.contains("max-mbps=135000"), "{fmtp}");
+        assert!(fmtp.contains("max-fps=1500"), "{fmtp}");
+        if let Some(pos) = fmtp.find("profile-level-id=") {
+            let id = &fmtp[pos + "profile-level-id=".len()..pos + "profile-level-id=".len() + 6];
+            let level = u8::from_str_radix(&id[4..6], 16).unwrap();
+            assert!(level >= 0x28, "expected level >= 0x28 in {fmtp}");
+        }
+    }
+    peer.close();
 }
