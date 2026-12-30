@@ -6,7 +6,9 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use state::manage_team::MembersLoad;
 use state::manage_team_settings::{JoinCodeLoad, SettingsLoad, TeamSettingKey};
+use state::manage_team_tags::{TagSetting, TagsLoad};
 use teams_core::{GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange, TeamSettings};
 
 use super::group_picture::{PictureOf, open_group_picture_dialog};
@@ -18,6 +20,8 @@ use crate::theme;
 
 const CONTENT_WIDTH: f32 = 640.;
 const INDENT: f32 = 24.;
+/// `automaticTagsTeamSizeLimit` of Teams web.
+const AUTOMATIC_TAGS_TEAM_SIZE: usize = 100;
 
 const FOR_MEMBERS: [(TeamPermission, &str); 10] = [
     (TeamPermission::CreateChannels, "team_page.create_channels"),
@@ -45,6 +49,7 @@ struct Controls<'a> {
     app: &'a Entity<AppState>,
     team: &'a ManageTeam,
     settings: &'a TeamSettings,
+    changing_tag_settings: bool,
 }
 
 impl Controls<'_> {
@@ -91,6 +96,39 @@ impl Controls<'_> {
             TeamSettingChange::Guests(permission, on)
         })
         .when(!allowed, |control| control.child(hint(needs)))
+    }
+
+    fn tags(&self, setting: TagSetting, label: &str, allowed: bool) -> Div {
+        let selector = format!("manage-team/{label}");
+        let (app, id) = (self.app.clone(), SharedString::from(selector.clone()));
+        let shown = self.team.tag_settings();
+        let free = !self.team.archived && !self.changing_tag_settings;
+        let control = Checkbox::new(id)
+            .label(tr(label))
+            .checked(shown.is_some_and(|settings| setting.read(settings)))
+            .disabled(shown.is_none() || !allowed || !free)
+            .on_click(move |on, _, cx| {
+                app.update(cx, |state, cx| state.change_tag_setting(setting, *on, cx));
+            });
+        v_flex()
+            .items_start()
+            .child(div().debug_selector(move || selector).child(control))
+    }
+
+    fn members_manage_tags(&self) -> Div {
+        let control = self.tags(TagSetting::MembersManage, "team_page.manage_tags", true);
+        match self.team.tags {
+            TagsLoad::Off => control.child(hint("team_page.tags_off")),
+            TagsLoad::Failed => control.child(hint("team_page.tags_failed")),
+            _ => control,
+        }
+    }
+
+    fn automatic_tags(&self) -> Option<Div> {
+        self.team.tag_settings()?.enable_automatic_tags?;
+        let small = !matches!(&self.team.members,
+            MembersLoad::Loaded(members) if members.len() > AUTOMATIC_TAGS_TEAM_SIZE);
+        Some(self.tags(TagSetting::Automatic, "team_page.automatic_tags", small))
     }
 
     fn rating(&self) -> Div {
@@ -229,6 +267,7 @@ pub(super) fn settings_body(
     app: &Entity<AppState>,
     team: &ManageTeam,
     picture_in_flight: bool,
+    changing_tag_settings: bool,
 ) -> AnyElement {
     let settings = match &team.settings.load {
         SettingsLoad::Loading => {
@@ -243,6 +282,7 @@ pub(super) fn settings_body(
         app,
         team,
         settings,
+        changing_tag_settings,
     };
     let members = FOR_MEMBERS.iter().map(|(permission, label)| {
         let control = controls.members(*permission, label);
@@ -287,7 +327,8 @@ pub(super) fn settings_body(
                 "team_page.permissions_about",
             )
             .child(heading("team_page.members_can"))
-            .children(members),
+            .children(members)
+            .child(controls.members_manage_tags()),
         )
         .child(
             section("team_page.guest_permissions", "team_page.guests_about")
@@ -307,7 +348,8 @@ pub(super) fn settings_body(
                 .child(controls.members(TeamPermission::MentionTeam, "team_page.mention_team"))
                 .child(
                     controls.members(TeamPermission::MentionChannels, "team_page.mention_channel"),
-                ),
+                )
+                .children(controls.automatic_tags()),
         )
         .child(join_code(app, team))
         .child(

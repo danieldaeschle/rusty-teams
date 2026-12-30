@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::*;
-use teams_core::{TagChange, TagOutcome, TagPolicy, TeamTag, TeamTags};
+use teams_core::{TagChange, TagOutcome, TagPolicy, TeamTag, TeamTagSettings, TeamTags};
 
 use crate::app_state::{AppEvent, AppState};
 use crate::manage_team::{ManageTeam, MembersLoad, can_change_team_members};
@@ -30,6 +30,29 @@ pub enum TagsLoad {
     Failed,
 }
 
+/// One of the switches about tags in the settings of a team.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagSetting {
+    MembersManage,
+    Automatic,
+}
+
+impl TagSetting {
+    pub fn read(self, settings: &TeamTagSettings) -> bool {
+        match self {
+            TagSetting::MembersManage => !settings.only_owners_can_update,
+            TagSetting::Automatic => settings.enable_automatic_tags == Some(true),
+        }
+    }
+
+    fn write(self, settings: &mut TeamTagSettings, on: bool) {
+        match self {
+            TagSetting::MembersManage => settings.only_owners_can_update = !on,
+            TagSetting::Automatic => settings.enable_automatic_tags = Some(on),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagPeople {
     Loading,
@@ -44,6 +67,7 @@ pub struct TagLoads {
     list: Option<Task<()>>,
     people: HashMap<String, Task<()>>,
     changes: usize,
+    settings: Option<Task<()>>,
 }
 
 impl ManageTeam {
@@ -72,6 +96,19 @@ impl ManageTeam {
             && (people != TagPeople::Failed || *shown == TagPeople::Loading)
         {
             *shown = people;
+        }
+    }
+
+    pub fn tag_settings(&self) -> Option<&TeamTagSettings> {
+        match &self.tags {
+            TagsLoad::Loaded { team, .. } => team.settings.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn show_tag_settings(&mut self, settings: TeamTagSettings) {
+        if let TagsLoad::Loaded { team, .. } = &mut self.tags {
+            team.settings = Some(settings);
         }
     }
 
@@ -185,7 +222,10 @@ impl AppState {
         match tab {
             TeamPageTab::Members => {}
             TeamPageTab::Channels => self.load_team_channels(cx),
-            TeamPageTab::Settings => self.load_team_settings(cx),
+            TeamPageTab::Settings => {
+                self.load_team_settings(cx);
+                self.load_team_tags(cx);
+            }
             TeamPageTab::Tags => self.load_team_tags(cx),
             TeamPageTab::PendingRequests => self.load_join_requests(cx),
         }
@@ -224,6 +264,7 @@ impl AppState {
             if open.tags == TagsLoad::Loading {
                 let mut team = TeamTags::default();
                 team.tags = crate::demo::team_tags();
+                team.settings = Some(TeamTagSettings::for_demo());
                 let policy = TagPolicy::for_members();
                 open.tags = TagsLoad::Loaded { policy, team };
                 self.changed(cx);
@@ -408,6 +449,60 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    pub fn changing_tag_settings(&self) -> bool {
+        self.tag_loads.settings.is_some()
+    }
+
+    pub fn change_tag_setting(&mut self, setting: TagSetting, on: bool, cx: &mut Context<Self>) {
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let changing = self.changing_tag_settings();
+        let Some(open) = self.manage_team.as_mut().filter(|_| !changing) else {
+            return;
+        };
+        let Some(before) = open.tag_settings().cloned() else {
+            return;
+        };
+        let mut wanted = before.clone();
+        setting.write(&mut wanted, on);
+        open.show_tag_settings(wanted.clone());
+        let team_id = open.team_id.clone();
+        self.changed(cx);
+        let Some(engine) = engine else {
+            return;
+        };
+        let team = team_id.clone();
+        let receiver =
+            runtime::spawn(async move { engine.change_tag_settings(&team, &wanted).await });
+        let log = self.diagnostics.clone();
+        self.tag_loads.settings = Some(cx.spawn(async move |this, cx| {
+            let answer = match receiver.await {
+                Ok(Ok(settings)) => Some(settings),
+                Ok(Err(error)) => {
+                    log.record(format!("manage tags: settings failed: {error}"));
+                    None
+                }
+                Err(_) => None,
+            };
+            this.update(cx, |state, cx| {
+                state.tag_loads.settings = None;
+                if answer.is_none() {
+                    let notice = app_base::ui_locale::tr("state.team.change_failed");
+                    state.raise_notice(notice, None, cx);
+                }
+                state.changed(cx);
+                let open = state.manage_team.as_mut();
+                if let Some(open) = open.filter(|open| open.team_id == team_id) {
+                    open.show_tag_settings(answer.unwrap_or(before));
+                    // Automatic tags come and go, and a refused change was for an old version.
+                    state.load_team_tags(cx);
+                }
+            })
+            .ok();
+        }));
     }
 
     /// Asked again after a full sync until Teams answers: it may not before the sign-in.

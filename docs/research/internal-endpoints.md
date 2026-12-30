@@ -125,6 +125,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/customemoji/metadata` | GET | `crates/chatsvc/src/custom_emojis.rs` | organization emoji keys for reactions and composer shortcodes | R | partly - beta `/teamwork/messaging/customEmojis` lacks the chat service reaction key |
 | `/teams/{teamThreadId}/tagCards?tagType=team` | GET | `crates/chatsvc/src/pins/tags.rs` | Channel mention suggestions when the Teams session lacks `TeamworkTag.Read`; the tags of a team under "Manage tags" and who may change them (`teamTagSettings`) | R | yes, `/teams/{groupId}/tags` when permitted |
 | `/teams/users/me/tenantTagSettings` | GET | `crates/chatsvc/src/pins/tags.rs` | whether the organization allows tags and who may change them | R | no |
+| `/teams/{teamThreadId}/tagSettings` | PUT | `crates/chatsvc/src/pins/tags.rs` | whether members change the tags of a team, and tags from other apps (with `if-match`) | W | no |
 | `/teams/{teamThreadId}/tags` | POST | `crates/chatsvc/src/pins/tags.rs` | create a tag with its people | W | yes - `POST /teams/{groupId}/tags`, needs `TeamworkTag.ReadWrite` |
 | `/teams/{teamThreadId}/tags/{tagId}` | PATCH, DELETE | `crates/chatsvc/src/pins/tags.rs` | rename (with `if-match`) and delete a tag | W | yes - `PATCH`/`DELETE /teams/{groupId}/tags/{id}`, needs `TeamworkTag.ReadWrite` |
 | `/teams/{teamThreadId}/tags/{tagId}/members?pageSize=200` | GET | `crates/chatsvc/src/pins/tags.rs` | who is in a tag | R | yes, `/teams/{groupId}/tags/{id}/members` when permitted |

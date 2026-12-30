@@ -160,7 +160,9 @@ pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::DeletedChannel;
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
 pub use chatsvc::entity_tab_link;
-pub use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTags};
+pub use chatsvc::pins::{
+    TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTagSettings, TeamTags,
+};
 pub use chatsvc::substrate_search;
 pub use chatsvc::{
     ActivityAlert, ChatAccountSettings, ChatNotificationMode, ChatSettingChange,

@@ -509,7 +509,12 @@ impl Render for ManageTeamPage {
                 let query = self.channel_search.read(cx).value().to_string();
                 channels_body(&self.app, state, manage_team, &query)
             }
-            _ if on_settings => vec![settings_body(&self.app, manage_team, picture_in_flight)],
+            _ if on_settings => vec![settings_body(
+                &self.app,
+                manage_team,
+                picture_in_flight,
+                state.changing_tag_settings(),
+            )],
             _ if on_requests => {
                 let query = self.request_search.read(cx).value().to_string();
                 requests_body(&self.app, manage_team, &query, directory)

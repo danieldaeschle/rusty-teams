@@ -832,6 +832,17 @@
       "path": "teams/19:team@thread.tacv2/tags/design",
       "body": null
     },
+    "choose who changes the tags of a team": {
+      "source": "web worker inner~4-951ce2f6d3c92358 `updateTeamTagSettings`, path `teamTagSettings`, header `if-match` with the version; `enableAutomaticTags` only when the settings have it",
+      "service": "chat list service",
+      "method": "PUT",
+      "path": "teams/19:team@thread.tacv2/tagSettings",
+      "body": {
+        "onlyOwnersCanUpdate": true,
+        "disallowedSources": ["shifts"],
+        "enableAutomaticTags": false
+      }
+    },
     "add people to a tag": {
       "source": "web worker inner~4-93b3d712990e3d52, module 964552 (`addTagsToMembersOfThread`), paths in 871429; Teams adds the header x-ms-client-caller, which only names its own caller",
       "service": "chat list service",
