@@ -22,8 +22,30 @@ impl BotPartners {
     pub(crate) fn unknown_ids(&self, chats: &[Chat], my_user_id: &str) -> Vec<String> {
         let mut unknown: Vec<String> = chats
             .iter()
-            .filter_map(|chat| chat.memberless_partner_id(my_user_id))
-            .filter(|partner_id| !self.known.contains_key(*partner_id))
+            .flat_map(|chat| {
+                chat.memberless_partner_id(my_user_id)
+                    .into_iter()
+                    .chain(
+                        chat.bots
+                            .iter()
+                            .filter_map(|bot| bot.user_id.as_deref())
+                            .filter_map(|id| id.strip_prefix(BOT_MRI_PREFIX)),
+                    )
+                    // A bot can also arrive among the Graph members; the
+                    // record mapping splits it out beside the people.
+                    .chain(
+                        (!chat.chat_type.eq_ignore_ascii_case("oneOnOne"))
+                            .then(|| {
+                                chat.members
+                                    .iter()
+                                    .filter_map(|member| member.user_id.as_deref())
+                                    .filter_map(|id| id.strip_prefix(BOT_MRI_PREFIX))
+                            })
+                            .into_iter()
+                            .flatten(),
+                    )
+            })
+            .filter(|bot_id| !self.known.contains_key(*bot_id))
             .map(str::to_owned)
             .collect();
         unknown.sort();
@@ -46,16 +68,37 @@ impl BotPartners {
 
     pub(crate) fn chat_record(&self, chat: &Chat, my_user_id: &str) -> ChatRecord {
         let mut record = chat_record(chat, my_user_id);
+        // Group-chat bots arrive without a name on the roster; the profile
+        // lookup gives them their real one.
+        for bot in &mut record.bots {
+            let profile = bot
+                .user_id
+                .as_deref()
+                .and_then(|id| id.strip_prefix(BOT_MRI_PREFIX))
+                .and_then(|bot_id| self.profile(bot_id));
+            if let Some(profile) = profile {
+                bot.display_name = profile.display_name.clone();
+            }
+        }
         let partner = chat
             .memberless_partner_id(my_user_id)
             .and_then(|partner_id| self.profile(partner_id));
         if let Some(profile) = partner {
             record.title = profile.display_name.clone();
             record.member_summary = profile.display_name.clone();
-            record.members.push(MemberRecord {
-                user_id: Some(format!("{BOT_MRI_PREFIX}{}", profile.bot_id)),
-                display_name: profile.display_name.clone(),
-            });
+            let bot_id = format!("{BOT_MRI_PREFIX}{}", profile.bot_id);
+            match record
+                .members
+                .iter_mut()
+                .find(|member| member.user_id.as_deref() == Some(bot_id.as_str()))
+            {
+                // The roster already listed the bot, without its name.
+                Some(member) => member.display_name = profile.display_name.clone(),
+                None => record.members.push(MemberRecord {
+                    user_id: Some(bot_id),
+                    display_name: profile.display_name.clone(),
+                }),
+            }
         }
         record
     }
@@ -170,10 +213,15 @@ impl<R: Remote> SyncEngine<R> {
         self.fetch_bot_profiles(&missing).await;
         let mut changed = Vec::new();
         for bot_id in bot_ids {
-            let image_url = self
-                .bot_partners()
-                .profile(&bot_id)
-                .and_then(|profile| profile.image_url.clone());
+            let image_url = {
+                let partners = self.bot_partners();
+                if !partners.known.contains_key(&bot_id) {
+                    continue;
+                }
+                partners
+                    .profile(&bot_id)
+                    .and_then(|profile| profile.image_url.clone())
+            };
             let photo = match image_url {
                 Some(url) => match self.bot_icon(&url).await {
                     Ok(photo) => Some(photo),
@@ -185,7 +233,9 @@ impl<R: Remote> SyncEngine<R> {
                 None => None,
             };
             let user_id = format!("{BOT_MRI_PREFIX}{bot_id}");
-            if photo.is_some() {
+            let previous = self.store.avatar(&user_id)?;
+            let next_bytes = photo.as_ref().map(|photo| photo.bytes.as_slice());
+            if previous.as_ref().and_then(|record| record.bytes.as_deref()) != next_bytes {
                 changed.push(user_id.clone());
             }
             self.store.upsert_avatar(&AvatarRecord {
@@ -245,6 +295,72 @@ mod tests {
         let bot = record.members.last().unwrap();
         assert_eq!(bot.user_id.as_deref(), Some("28:bot-echo"));
         assert!(bot.is_bot());
+    }
+
+    #[test]
+    fn a_group_bot_gets_its_profile_name_beside_the_people() {
+        let chat: Chat = serde_json::from_value(serde_json::json!({
+            "id": "19:group@thread.v2",
+            "chatType": "group",
+            "topic": "Plan",
+            "members": [
+                {"userId": "user-me", "displayName": "Test Me"},
+                {"userId": "ann", "displayName": "Ann"},
+            ],
+            "bots": [{"userId": "28:bot-helper"}],
+        }))
+        .unwrap();
+        let mut partners = BotPartners::default();
+        assert_eq!(
+            partners.unknown_ids(&[chat.clone()], "user-me"),
+            ["bot-helper"]
+        );
+        partners.remember(
+            &["bot-helper".to_owned()],
+            vec![BotProfile {
+                bot_id: "bot-helper".into(),
+                display_name: "Helper".into(),
+                image_url: None,
+            }],
+        );
+        let record = partners.chat_record(&chat, "user-me");
+        assert_eq!(record.title, "Plan");
+        assert_eq!(record.member_summary, "Ann");
+        assert_eq!(record.members.len(), 2);
+        assert_eq!(record.bots.len(), 1);
+        assert_eq!(record.bots[0].display_name, "Helper");
+        assert!(record.bots[0].is_bot());
+    }
+
+    #[test]
+    fn a_group_bot_among_the_members_gets_its_profile_name() {
+        let chat: Chat = serde_json::from_value(serde_json::json!({
+            "id": "19:group@thread.v2",
+            "chatType": "group",
+            "topic": "Plan",
+            "members": [
+                {"userId": "user-me", "displayName": "Test Me"},
+                {"userId": "28:bot-helper"},
+            ],
+        }))
+        .unwrap();
+        let mut partners = BotPartners::default();
+        assert_eq!(
+            partners.unknown_ids(&[chat.clone()], "user-me"),
+            ["bot-helper"]
+        );
+        partners.remember(
+            &["bot-helper".to_owned()],
+            vec![BotProfile {
+                bot_id: "bot-helper".into(),
+                display_name: "Helper".into(),
+                image_url: None,
+            }],
+        );
+        let record = partners.chat_record(&chat, "user-me");
+        assert_eq!(record.members.len(), 1);
+        assert_eq!(record.bots.len(), 1);
+        assert_eq!(record.bots[0].display_name, "Helper");
     }
 
     #[test]

@@ -29,6 +29,14 @@ const URGENT_EXPIRY_DAYS: i64 = 7;
 const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 3600;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RecordingAccess {
+    #[default]
+    Open,
+    Missing,
+    Requested,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Load<T> {
     Loading,
@@ -209,12 +217,14 @@ mod tests {
             duration_seconds: None,
             organizer_id: None,
             audio_only: false,
+            file: None,
         }
     }
 
     #[test]
     fn transcript_only_sessions_show_no_recording_card() {
         let details = |transcript_only| RecordingDetails {
+            expiry_url: None,
             item_url: String::new(),
             audio_only: false,
             transcript_only,

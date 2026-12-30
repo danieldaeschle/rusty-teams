@@ -3,12 +3,14 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use rusqlite::OptionalExtension;
 use rusqlite::params;
 
 use crate::error::Result;
 use crate::models::{
-    ChannelMentions, ChannelNotificationLevel, ChannelNotifications, ChannelRecord,
-    ChannelTabRecord, Sidebar, SidebarTeam, TeamLayoutRecord, TeamRecord, TeamRights,
+    ChannelAccess, ChannelLock, ChannelMentions, ChannelNotificationLevel, ChannelNotifications,
+    ChannelRecord, ChannelTabRecord, Sidebar, SidebarTeam, TeamLayoutRecord, TeamRecord,
+    TeamRights,
 };
 use crate::store::Store;
 use crate::teams::channel_from_row;
@@ -22,12 +24,19 @@ struct TeamRow {
     rights: TeamRights,
 }
 
+#[derive(Clone)]
 struct ChannelRow {
     channel: ChannelRecord,
     general: bool,
     hidden: bool,
     threaded: bool,
     notifications: ChannelNotifications,
+    access: ChannelAccess,
+}
+
+fn lock_from_row(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<ChannelLock>> {
+    let key: Option<String> = row.get(index)?;
+    Ok(key.as_deref().and_then(ChannelLock::from_key))
 }
 
 impl Store {
@@ -39,7 +48,8 @@ impl Store {
                 "SELECT teams.id, teams.name, team_layout.position, COALESCE(team_layout.hidden, 0),
                         COALESCE(team_layout.owner, 0), COALESCE(team_layout.add_channel, 0),
                         COALESCE(team_layout.add_private_channel, 0),
-                        COALESCE(team_layout.edit_channel, 0), COALESCE(team_layout.delete_channel, 0)
+                        COALESCE(team_layout.edit_channel, 0), COALESCE(team_layout.delete_channel, 0),
+                        COALESCE(team_layout.leave, 0), COALESCE(team_layout.add_workflow, 0)
                  FROM teams LEFT JOIN team_layout ON team_layout.team_id = teams.id",
             )?
             .query_map([], |row| {
@@ -56,6 +66,8 @@ impl Store {
                         add_private_channel: row.get(6)?,
                         edit_channel: row.get(7)?,
                         delete_channel: row.get(8)?,
+                        leave: row.get(9)?,
+                        add_workflow: row.get(10)?,
                     },
                 })
             })?
@@ -74,7 +86,9 @@ impl Store {
                         COALESCE(channel_layout.general, name = ?1), COALESCE(channel_layout.hidden, 0),
                         COALESCE(channel_layout.notification_level, 'feed'),
                         COALESCE(channel_layout.include_replies, 0),
-                        COALESCE(channel_layout.threaded, 0)
+                        COALESCE(channel_layout.threaded, 0),
+                        COALESCE(channel_layout.can_leave, 0),
+                        channel_layout.post_lock, channel_layout.reply_lock
                  FROM channels LEFT JOIN channel_layout ON channel_layout.channel_id = channels.id",
             )?
             .query_map(params![GENERAL_FALLBACK_NAME], |row| {
@@ -87,9 +101,25 @@ impl Store {
                         include_replies: row.get(9)?,
                     },
                     threaded: row.get(10)?,
+                    access: ChannelAccess {
+                        can_leave: row.get(11)?,
+                        post_lock: lock_from_row(row, 12)?,
+                        reply_lock: lock_from_row(row, 13)?,
+                    },
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
+        let shares: Vec<(String, String)> = connection
+            .prepare_cached("SELECT channel_id, team_id FROM channel_shares")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (channel_id, team_id) in shares {
+            let found = channel_rows.iter().find(|row| row.channel.id == channel_id);
+            if let Some(mut row) = found.filter(|row| row.channel.team_id != team_id).cloned() {
+                row.channel.team_id = team_id;
+                channel_rows.push(row);
+            }
+        }
         channel_rows.sort_by_cached_key(|row| {
             (
                 !row.general,
@@ -97,7 +127,7 @@ impl Store {
                 row.channel.id.clone(),
             )
         });
-        let mut mentions: HashMap<String, ChannelMentions> = connection
+        let mentions: HashMap<String, ChannelMentions> = connection
             .prepare_cached("SELECT channel_id, personal, channel, team FROM channel_mentions")?
             .query_map([], |row| {
                 Ok((
@@ -121,6 +151,7 @@ impl Store {
                 threaded_channel_ids: Vec::new(),
                 notifications: HashMap::new(),
                 mentions: HashMap::new(),
+                access: HashMap::new(),
             })
             .collect();
         let team_index: HashMap<String, usize> = teams
@@ -131,6 +162,9 @@ impl Store {
         for row in channel_rows {
             if let Some(&index) = team_index.get(&row.channel.team_id) {
                 let team = &mut teams[index];
+                if row.access != ChannelAccess::default() {
+                    team.access.insert(row.channel.id.clone(), row.access);
+                }
                 if row.hidden {
                     team.hidden_channel_ids.push(row.channel.id.clone());
                 }
@@ -141,7 +175,7 @@ impl Store {
                     team.notifications
                         .insert(row.channel.id.clone(), row.notifications);
                 }
-                if let Some(found) = mentions.remove(&row.channel.id) {
+                if let Some(found) = mentions.get(&row.channel.id).cloned() {
                     team.mentions.insert(row.channel.id.clone(), found);
                 }
                 team.channels.push(row.channel);
@@ -163,8 +197,8 @@ impl Store {
         {
             let mut team_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO team_layout
-                    (team_id, position, hidden, owner, add_channel, add_private_channel, edit_channel, delete_channel)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    (team_id, position, hidden, owner, add_channel, add_private_channel, edit_channel, delete_channel, leave, add_workflow)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )?;
             let mut thread_insert = transaction.prepare_cached(
                 // Reject ambiguous layouts. A second General designation invalidates the mapping.
@@ -173,8 +207,8 @@ impl Store {
             )?;
             let mut channel_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_layout
-                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id, threaded)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id, threaded, external_members, can_leave, post_lock, reply_lock)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )?;
             let mut tab_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_tabs (channel_id, position, tab_id, name, definition_id, open_url)
@@ -189,7 +223,9 @@ impl Store {
                     team.rights.add_channel,
                     team.rights.add_private_channel,
                     team.rights.edit_channel,
-                    team.rights.delete_channel
+                    team.rights.delete_channel,
+                    team.rights.leave,
+                    team.rights.add_workflow
                 ])?;
                 for channel in &team.channels {
                     if channel.general {
@@ -202,7 +238,11 @@ impl Store {
                         channel.notifications.level.key(),
                         channel.notifications.include_replies,
                         channel.substrate_group_id,
-                        channel.threaded
+                        channel.threaded,
+                        channel.external_members,
+                        channel.access.can_leave,
+                        channel.access.post_lock.map(ChannelLock::key),
+                        channel.access.reply_lock.map(ChannelLock::key)
                     ])?;
                     for (tab_position, tab) in channel.tabs.iter().enumerate() {
                         tab_insert.execute(params![
@@ -250,6 +290,18 @@ impl Store {
         Ok(())
     }
 
+    pub fn channel_has_external_members(&self, channel_id: &str) -> Result<bool> {
+        let connection = self.read()?;
+        let found: Option<bool> = connection
+            .query_row(
+                "SELECT external_members FROM channel_layout WHERE channel_id = ?1",
+                [channel_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.unwrap_or(false))
+    }
+
     pub fn channel_substrate_group_id(&self, channel_id: &str) -> Result<Option<String>> {
         let connection = self.read()?;
         Ok(connection
@@ -268,10 +320,79 @@ impl Store {
         Ok(())
     }
 
+    pub fn rename_team(&self, team_id: &str, name: &str) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE teams SET name = ?2 WHERE id = ?1",
+            params![team_id, name],
+        )?;
+        Ok(())
+    }
+
     pub fn remove_channel(&self, channel_id: &str) -> Result<()> {
         self.lock()?
             .execute("DELETE FROM channels WHERE id = ?1", [channel_id])?;
         Ok(())
+    }
+
+    /// With its channels and their messages.
+    pub fn remove_team(&self, team_id: &str) -> Result<()> {
+        let channel_ids: Vec<String> = self
+            .read()?
+            .prepare_cached("SELECT id FROM channels WHERE team_id = ?1")?
+            .query_map([team_id], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        self.remove_chats(&channel_ids)?;
+        self.lock()?
+            .execute("DELETE FROM teams WHERE id = ?1", [team_id])?;
+        Ok(())
+    }
+
+    /// Only edit a verified standard channel with channel editing rights.
+    pub fn editable_channel_layout(&self, id: &str) -> Result<Option<(String, bool)>> {
+        let connection = self.read()?;
+        Ok(connection
+            .prepare_cached(
+                "SELECT g.id, l.threaded FROM channels c
+             JOIN channel_layout l ON l.channel_id = c.id
+             JOIN team_layout t ON t.team_id = c.team_id
+             JOIN meta m ON m.key = 'verified_team_thread:' || c.team_id
+             JOIN channels g ON g.id = m.value AND g.team_id = c.team_id
+             WHERE c.id = ?1 AND lower(c.membership_type) = 'standard'
+               AND t.edit_channel = 1 AND l.general = 0 AND l.substrate_group_id IS NULL
+               AND g.id <> c.id AND g.id <> ''",
+            )?
+            .query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .next()
+            .transpose()?)
+    }
+
+    pub fn save_confirmed_channel_layout(
+        &self,
+        team_thread: &str,
+        id: &str,
+        threaded: bool,
+    ) -> Result<bool> {
+        Ok(self.lock()?.execute(
+            "UPDATE channel_layout SET threaded=?2 WHERE channel_id=?1 AND general=0
+             AND substrate_group_id IS NULL AND EXISTS (
+                SELECT 1 FROM channels c
+                JOIN meta m ON m.key='verified_team_thread:' || c.team_id
+                JOIN channels g ON g.id=m.value AND g.team_id=c.team_id
+                WHERE c.id=?1 AND lower(c.membership_type)='standard' AND g.id=?3 AND g.id<>c.id
+             )",
+            params![id, threaded, team_thread],
+        )? == 1)
+    }
+
+    /// Whether Teams lays the channel out as Threads (`modality`), false while that is not known.
+    pub fn channel_threaded(&self, channel_id: &str) -> Result<bool> {
+        let connection = self.read()?;
+        Ok(connection
+            .prepare_cached("SELECT threaded FROM channel_layout WHERE channel_id = ?1")?
+            .query_map(params![channel_id], |row| row.get::<_, bool>(0))?
+            .next()
+            .transpose()?
+            .unwrap_or(false))
     }
 
     /// The team's own thread id, which Teams' CSA routes take: the id of its General channel.
@@ -490,7 +611,40 @@ fn sort_key(name: &str) -> (Vec<(u8, u32)>, String) {
 #[cfg(test)]
 mod tests {
     use super::{compare_names, folded_name, name_sort_key};
+    use crate::store::Store;
     use std::cmp::Ordering;
+
+    #[test]
+    fn a_channel_is_threaded_only_when_its_layout_says_so() {
+        use crate::models::{ChannelLayoutRecord, TeamLayoutRecord, TeamRights};
+        let store = Store::open_in_memory().unwrap();
+        let channel = |channel_id: &str, threaded| ChannelLayoutRecord {
+            channel_id: channel_id.into(),
+            general: false,
+            hidden: false,
+            tabs: Vec::new(),
+            notifications: Default::default(),
+            substrate_group_id: None,
+            threaded,
+            external_members: false,
+            access: Default::default(),
+        };
+        assert!(
+            !store.channel_threaded("19:a").unwrap(),
+            "unknown: not threaded"
+        );
+        store
+            .replace_team_layout(&[TeamLayoutRecord {
+                team_id: "t".into(),
+                copy_blocked: false,
+                hidden: false,
+                rights: TeamRights::default(),
+                channels: vec![channel("19:a", true), channel("19:b", false)],
+            }])
+            .unwrap();
+        assert!(store.channel_threaded("19:a").unwrap());
+        assert!(!store.channel_threaded("19:b").unwrap());
+    }
 
     #[test]
     fn names_compare_like_a_person_reads_them() {

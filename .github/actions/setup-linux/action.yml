@@ -26,7 +26,8 @@ runs:
           libglib2.0-dev libfontconfig-dev libasound2-dev libpulse-dev libva-dev \
           libxkbcommon-dev libxkbcommon-x11-dev \
           libx11-dev libxcb1-dev libxext-dev libxfixes-dev libxdamage-dev \
-          libxrandr-dev libxcomposite-dev libwayland-dev libpipewire-0.3-dev
+          libxrandr-dev libxcomposite-dev libwayland-dev libpipewire-0.3-dev \
+          pulseaudio
 
         # clang-21 from apt.llvm.org. The distro clang above stays: it carries
         # libclang-dev, which bindgen loads for nokhwa, and mold is the linker.

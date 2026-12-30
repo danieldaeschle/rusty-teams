@@ -24,20 +24,66 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-display_number=$((100 + RANDOM % 800))
-Xvfb ":$display_number" -screen 0 "${size}x24" -nolisten tcp >/dev/null 2>&1 &
-xvfb_pid=$!
+work_dir=
+xvfb_pid=
 app_pid=
 cleanup() {
-  [[ -n $app_pid ]] && kill "$app_pid" 2>/dev/null || true
-  kill "$xvfb_pid" 2>/dev/null || true
+  if [[ -n $app_pid ]]; then
+    kill "$app_pid" 2>/dev/null || true
+  fi
+  if [[ -n $xvfb_pid ]]; then
+    kill "$xvfb_pid" 2>/dev/null || true
+  fi
+  if [[ -n $work_dir ]]; then
+    rm -rf "$work_dir" || true
+  fi
 }
 trap cleanup EXIT
-sleep 1
+work_dir=$(mktemp -d)
+xvfb_errors=$work_dir/xvfb-errors
+
+# Xvfb exits at once when its display number is taken by a running server or a stale
+# lock: take another number then, so the app never starts on a dead or foreign display.
+# Not `-displayfd`: it gives up where /tmp/.X11-unix is read-only, as on WSL.
+display_number=
+for _ in 1 2 3 4 5; do
+  candidate=$((100 + RANDOM % 800))
+  Xvfb ":$candidate" -screen 0 "${size}x24" -nolisten tcp >/dev/null 2>"$xvfb_errors" &
+  xvfb_pid=$!
+  sleep 1
+  if kill -0 "$xvfb_pid" 2>/dev/null; then
+    display_number=$candidate
+    break
+  fi
+  xvfb_pid=
+done
+if [[ -z $display_number ]]; then
+  cat "$xvfb_errors" >&2
+  echo "headless-shot.sh: Xvfb did not start" >&2
+  exit 1
+fi
 
 export DISPLAY=":$display_number"
 unset WAYLAND_DISPLAY
 export VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}
+# kill -0 above says the server is alive, not that it answers X requests yet: wait
+# for one before launching the app, and stop early if the server dies in between.
+server_ready=false
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if ! kill -0 "$xvfb_pid" 2>/dev/null; then
+    break
+  fi
+  if timeout 1 xdotool getdisplaygeometry >/dev/null 2>&1; then
+    server_ready=true
+    break
+  fi
+  sleep 0.5
+done
+if [[ $server_ready != true ]]; then
+  cat "$xvfb_errors" >&2
+  echo "headless-shot.sh: Xvfb on :$display_number never answered an X request" >&2
+  exit 1
+fi
 "$binary" --demo >/dev/null 2>&1 &
 app_pid=$!
 sleep "$wait_seconds"

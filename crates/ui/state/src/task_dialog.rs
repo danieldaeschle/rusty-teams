@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+pub use chatsvc::DialogLength;
 use gpui_kit::*;
 
 use crate::backend::Engine;
@@ -16,8 +17,8 @@ pub struct UrlDialog {
     pub title: String,
     pub url: String,
     pub fallback_url: String,
-    pub width: u32,
-    pub height: u32,
+    pub width: DialogLength,
+    pub height: DialogLength,
     pub app_id: String,
     pub bot_id: String,
     pub scope: CardScope,
@@ -25,6 +26,22 @@ pub struct UrlDialog {
     pub valid_domains: Vec<String>,
     /// The app and bot that opened the dialog; its submit goes to them.
     pub recipient: Option<(teams_core::ChatApp, String)>,
+    pub app_name: Option<String>,
+    pub app_icon: Option<String>,
+    /// The dialog rates the answer of a bot.
+    pub feedback: Option<teams_core::BotReaction>,
+}
+
+/// What the main window draws around an open URL dialog, like Teams: the app's icon and
+/// name over the dialog's title. The page itself is a WebView2 embed in the panel's body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UrlDialogFrame {
+    pub id: u64,
+    pub app_name: Option<String>,
+    pub app_icon: Option<String>,
+    pub title: String,
+    pub width: DialogLength,
+    pub height: DialogLength,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -33,8 +50,8 @@ pub enum UrlDialogNext {
     Close,
     Navigate {
         url: String,
-        width: u32,
-        height: u32,
+        width: DialogLength,
+        height: DialogLength,
     },
 }
 
@@ -43,9 +60,11 @@ pub fn open_url_dialog(
     dialog: UrlDialog,
     host: Option<Arc<webview::WebViewTransport>>,
     engine: Option<Arc<Engine>>,
+    window: Option<AnyWindowHandle>,
+    state: Entity<crate::app_state::AppState>,
     cx: &mut App,
 ) {
-    hosted::open(dialog, host, engine, cx);
+    hosted::open(dialog, host, engine, window, state, cx);
 }
 
 #[cfg(not(windows))]

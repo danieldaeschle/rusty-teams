@@ -8,19 +8,20 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
+use super::call_banner::{banner_buttons, banner_text, call_banner};
 use super::call_organizer::pill;
-use super::call_view::BANNER_HEIGHT;
 use super::call_view_menu::switch_item;
 use super::camera_menu::CameraMenu;
 use super::transfer_picker::{PickerMode, TransferPicker};
 use super::widgets::icon;
 use crate::app_state::AppState;
-use crate::call::{CallKind, CallModel, RecordAction, RecordingChip};
+use crate::call::{ActiveCall, CallModel, RecordAction, RecordingChip};
 use crate::theme::{self, ElevatedSurface as _};
 
 const STAGE_RADIUS: f32 = 12.;
 const BACKDROP_OPACITY: f32 = 0.55;
 const CARD_WIDTH: f32 = 420.;
+const HELD_TITLE_MIN_WIDTH: f32 = 100.;
 
 fn dark_text() -> Hsla {
     hsla(0., 0., 0.08, 1.)
@@ -42,7 +43,7 @@ pub fn recording_chip(model: &CallModel) -> Option<AnyElement> {
             .flex_none()
             .gap(px(6.))
             .items_center()
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(color)
             .child(div().size(px(9.)).rounded_full().bg(color))
@@ -74,7 +75,7 @@ pub fn room_chip(model: &CallModel) -> Option<AnyElement> {
     Some(
         div()
             .flex_none()
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .text_color(theme::text_muted())
             .child(tr("calls.chrome.breakout_room"))
             .into_any_element(),
@@ -125,7 +126,7 @@ pub fn hold_panel(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElemen
             )
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(theme::text_body())
                     .text_color(theme::text_muted())
                     .child(detail),
             )
@@ -147,7 +148,7 @@ pub fn whiteboard_stage(app: &Entity<AppState>, model: &CallModel) -> Option<Any
             .min_w_0()
             .truncate()
             .text_center()
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .text_color(hsla(0., 0., 1., 0.72))
             .child(subject.to_owned())
     });
@@ -189,31 +190,29 @@ pub fn whiteboard_stage(app: &Entity<AppState>, model: &CallModel) -> Option<Any
 }
 
 pub fn held_meeting_banner(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
-    let held = state
-        .held_call
+    if state
+        .call
         .as_ref()
-        .filter(|call| call.model.kind == CallKind::Meeting)?;
+        .is_some_and(|call| call.consult.is_some())
+    {
+        return None;
+    }
+    let held = state.held_call.as_ref()?;
     let id = held.id;
     let resume = app.clone();
     let leave = app.clone();
     Some(
-        h_flex()
-            .id("held-meeting")
+        call_banner("held-meeting", theme::surface_raised(), theme::text())
             .debug_selector(|| "shell/islands/main/call-banners/held-meeting".into())
-            .w_full()
-            .h(px(BANNER_HEIGHT))
-            .flex_none()
             .px(px(12.))
-            .gap(px(10.))
-            .items_center()
-            .bg(theme::surface_raised())
-            .text_color(theme::text())
-            .text_size(px(13.))
+            .gap_x(px(10.))
+            .justify_start()
+            .font_weight(FontWeight::NORMAL)
             .child(icon(IconName::Clock, 16., theme::text_muted()))
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(HELD_TITLE_MIN_WIDTH))
                     .truncate()
                     .child(held.model.title.clone()),
             )
@@ -224,23 +223,31 @@ pub fn held_meeting_banner(app: &Entity<AppState>, state: &AppState) -> Option<A
                     .child(tr("calls.chrome.on_hold")),
             )
             .child(
-                Button::new("resume-meeting")
-                    .label(tr("common.resume"))
-                    .disabled(!state.can_resume_meeting(id))
-                    .on_click(move |_, _, cx| {
-                        resume.update(cx, |state, cx| state.resume_meeting(id, cx))
-                    }),
-            )
-            .child(
-                Button::new("leave-held-meeting")
-                    .label(tr("common.leave"))
-                    .disabled(held.pending_leave)
-                    .on_click(move |_, _, cx| {
-                        leave.update(cx, |state, cx| {
-                            state.leave_held_meeting(id);
-                            cx.notify();
-                        })
-                    }),
+                banner_buttons()
+                    .gap_x(px(10.))
+                    .child(
+                        Button::new("resume-meeting")
+                            .label(tr("common.resume"))
+                            .disabled(!state.can_resume_meeting(id))
+                            .on_click(move |_, _, cx| {
+                                resume.update(cx, |state, cx| state.resume_meeting(id, cx))
+                            }),
+                    )
+                    .child(
+                        Button::new("leave-held-meeting")
+                            .label(tr("common.leave"))
+                            .disabled(
+                                held.pending_leave
+                                    || state.call_switch_in_flight()
+                                    || state.merging_calls(),
+                            )
+                            .on_click(move |_, _, cx| {
+                                leave.update(cx, |state, cx| {
+                                    state.leave_held_meeting(id);
+                                    cx.notify();
+                                })
+                            }),
+                    ),
             )
             .into_any_element(),
     )
@@ -250,7 +257,8 @@ pub fn consult_banner(app: &Entity<AppState>, state: &AppState) -> Option<AnyEle
     let call = state.call.as_ref()?;
     let consult = call.consult.as_ref()?;
     state.held_call.as_ref()?;
-    let ready = consult.ready_to_transfer(&call.model);
+    let ready = call.ready_to_transfer();
+    let merging = call.merging.is_some();
     let first_name = consult
         .held_name
         .split_whitespace()
@@ -276,26 +284,18 @@ pub fn consult_banner(app: &Entity<AppState>, state: &AppState) -> Option<AnyEle
             false,
         )
     }
-    .debug_selector(|| "shell/islands/main/call-banners/call-consult/resume".into())
-    .on_click(move |_, _, cx| resume_app.update(cx, |state, cx| state.resume_held_call(cx)));
+    .debug_selector(|| "shell/islands/main/call-banners/call-consult/resume".into());
+    let resume = if merging {
+        resume.opacity(0.5).cursor_default()
+    } else {
+        resume
+            .on_click(move |_, _, cx| resume_app.update(cx, |state, cx| state.resume_held_call(cx)))
+    };
     Some(
-        h_flex()
-            .id("call-consult-banner")
+        call_banner("call-consult-banner", theme::amber(), dark_text())
             .debug_selector(|| "shell/islands/main/call-banners/call-consult".into())
-            .w_full()
-            .h(px(BANNER_HEIGHT))
-            .flex_none()
-            .px(px(20.))
-            .gap(px(12.))
-            .items_center()
-            .justify_center()
-            .bg(theme::amber())
-            .text_color(dark_text())
-            .text_size(px(13.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(div().min_w_0().truncate().child(consult.banner_text()))
-            .child(transfer)
-            .child(resume)
+            .child(banner_text(consult.banner_text()))
+            .child(banner_buttons().child(transfer).child(resume))
             .into_any_element(),
     )
 }
@@ -305,67 +305,100 @@ pub fn consent_overlay(app: &Entity<AppState>, model: &CallModel) -> Option<AnyE
         return None;
     }
     let app = app.clone();
-    Some(
-        div()
-            .id("call-consent-layer")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("call-consent-backdrop")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .bg(black().opacity(BACKDROP_OPACITY))
-                    .occlude(),
-            )
-            .child(
-                v_flex()
-                    .id("call-consent-card")
-                    .w(px(CARD_WIDTH))
-                    .max_w(relative(1.))
-                    .p(px(20.))
-                    .gap(px(12.))
-                    .rounded(px(10.))
-                    .dialog_surface()
-                    .text_color(theme::text())
-                    .occlude()
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .items_center()
-                            .child(div().size(px(10.)).rounded_full().bg(theme::red()))
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(tr("calls.chrome.recording_notice")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(theme::text_muted())
-                            .child(tr("calls.chrome.recording_accept_hint")),
-                    )
-                    .child(
-                        h_flex().w_full().justify_end().child(
-                            Button::new("call-consent-ok")
-                                .label(tr("common.ok"))
-                                .on_click(move |_, _, cx| {
-                                    app.update(cx, |state, cx| state.accept_recording_notice(cx))
-                                }),
-                        ),
-                    ),
-            )
-            .into_any_element(),
-    )
+    let title = h_flex()
+        .gap(px(8.))
+        .items_center()
+        .child(div().size(px(10.)).rounded_full().bg(theme::red()))
+        .child(card_title(tr("calls.chrome.recording_notice")));
+    let accept = Button::new("call-consent-ok")
+        .label(tr("common.ok"))
+        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.accept_recording_notice(cx)));
+    Some(call_card(
+        "call-consent",
+        title,
+        tr("calls.chrome.recording_accept_hint"),
+        h_flex().child(accept),
+    ))
+}
+
+/// Everybody else left the meeting: stay, or leave now or when nobody answers.
+pub fn alone_overlay(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyElement> {
+    let minutes = call
+        .alone_minutes
+        .filter(|_| !call.model.consent_required)?;
+    let (stay_app, leave_app) = (app.clone(), app.clone());
+    let detail = if minutes == 1 {
+        tr("calls.alone.detail_one")
+    } else {
+        tr_with("calls.alone.detail", &[("minutes", &minutes.to_string())])
+    };
+    let stay = Button::new("call-alone-stay")
+        .label(tr("calls.alone.stay"))
+        .on_click(move |_, _, cx| {
+            stay_app.update(cx, |state, cx| state.stay_alone_in_meeting(cx));
+        });
+    let leave = Button::new("call-alone-leave")
+        .label(tr("common.leave"))
+        .danger()
+        .on_click(move |_, _, cx| leave_app.update(cx, |state, cx| state.leave_call(cx)));
+    Some(call_card(
+        "call-alone",
+        card_title(tr("calls.alone.title")),
+        detail,
+        h_flex().gap(px(8.)).child(stay).child(leave),
+    ))
+}
+
+fn card_title(text: String) -> Div {
+    div()
+        .text_size(theme::text_heading())
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text)
+}
+
+/// A question that covers the whole call until it is answered.
+fn call_card(name: &'static str, title: Div, detail: String, buttons: Div) -> AnyElement {
+    div()
+        .id(name)
+        .debug_selector(move || name.into())
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id((name, 1usize))
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(black().opacity(BACKDROP_OPACITY))
+                .occlude(),
+        )
+        .child(
+            v_flex()
+                .id((name, 2usize))
+                .w(px(CARD_WIDTH))
+                .max_w(relative(1.))
+                .p(px(20.))
+                .gap(px(12.))
+                .rounded(px(10.))
+                .dialog_surface()
+                .text_color(theme::text())
+                .occlude()
+                .child(title)
+                .child(
+                    div()
+                        .text_size(theme::text_label())
+                        .text_color(theme::text_muted())
+                        .child(detail),
+                )
+                .child(h_flex().w_full().justify_end().child(buttons)),
+        )
+        .into_any_element()
 }
 
 pub fn confirm_record_action(
@@ -374,8 +407,10 @@ pub fn confirm_record_action(
     window: &mut Window,
     cx: &mut App,
 ) {
+    if let RecordAction::Start(kind) = action {
+        return super::spoken_language::open_start_dialog(app, kind, window, cx);
+    }
     let Some(title) = action.confirm_title() else {
-        app.update(cx, |state, cx| state.run_call_record_action(action, cx));
         return;
     };
     let app = app.clone();

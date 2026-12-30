@@ -55,7 +55,7 @@ impl Render for CustomColorForm {
                     div()
                         .w(px(LABEL_WIDTH))
                         .flex_none()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_soft())
                         .child(tr(label)),
                 )

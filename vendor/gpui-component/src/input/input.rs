@@ -120,6 +120,7 @@ pub struct Input {
     suffix: Option<AnyElement>,
     height: Option<DefiniteLength>,
     line_box_height: Option<Pixels>,
+    placeholder_color: Option<Hsla>,
     appearance: bool,
     cleanable: bool,
     mask_toggle: bool,
@@ -248,6 +249,7 @@ impl Input {
             context_menu_builder: None,
             paste_handler: None,
             line_box_height: None,
+            placeholder_color: None,
             token_renderer: None,
             token_click_listener: None,
             token_hover_listener: None,
@@ -302,6 +304,12 @@ impl Input {
     /// tall and lines up with controls of the same height beside it.
     pub fn line_box_height(mut self, height: Pixels) -> Self {
         self.line_box_height = Some(height);
+        self
+    }
+
+    /// The placeholder's color, for an input on a colored ground.
+    pub fn placeholder_color(mut self, color: Hsla) -> Self {
+        self.placeholder_color = Some(color);
         self
     }
 
@@ -396,10 +404,13 @@ impl Input {
     /// belong in app-owned state beside the input (e.g. `Attachment`s), never
     /// inside it.
     ///
-    /// Known limit: on web `read_from_clipboard()` is `None`, so the handler
-    /// is skipped there and the input inserts the plain text itself (a
-    /// keyboard paste arrives through the platform input handler, a menu
-    /// paste through the asynchronous clipboard read); image paste there
+    /// The clipboard has no entries when gpui knows none of its formats, for
+    /// example when it holds only HTML.
+    ///
+    /// Known limit: on web `read_from_clipboard()` is always `None`. The input
+    /// inserts the plain text itself (a keyboard paste arrives through the
+    /// platform input handler, a menu paste through the asynchronous
+    /// clipboard read); image paste there
     /// needs `read_from_clipboard_async` and permission, out of scope here.
     pub fn on_paste(
         mut self,
@@ -566,7 +577,9 @@ impl RenderOnce for Input {
         state.set_editor_style(
             gpui_base::input::InputEditorStyle {
                 foreground: cx.theme().foreground,
-                muted_foreground: cx.theme().muted_foreground,
+                muted_foreground: self
+                    .placeholder_color
+                    .unwrap_or(cx.theme().muted_foreground),
                 background: cx.theme().editor_background(),
                 border: cx.theme().border,
                 selection: cx.theme().selection,
@@ -851,10 +864,11 @@ impl RenderOnce for Input {
             .children(overlays.floating)
             .when_some(paste_handler, |this, handler| {
                 this.capture_action(move |_: &gpui_base::input::Paste, window, cx| {
-                    if let Some(clipboard) = cx.read_from_clipboard() {
-                        if handler(&clipboard, window, cx) {
-                            cx.stop_propagation();
-                        }
+                    let clipboard = cx.read_from_clipboard().unwrap_or(gpui::ClipboardItem {
+                        entries: Vec::new(),
+                    });
+                    if handler(&clipboard, window, cx) {
+                        cx.stop_propagation();
                     }
                 })
             })

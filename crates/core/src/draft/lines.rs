@@ -7,7 +7,7 @@ use super::shortcuts::fence_language;
 
 use std::ops::Range;
 
-use crate::table::{TABLE_MARK, Table};
+use crate::table::{MergedCell, TABLE_MARK, Table};
 
 pub(super) fn overlaps(left: &Range<usize>, right: &Range<usize>) -> bool {
     left.start < right.end && right.start < left.end
@@ -471,6 +471,14 @@ impl Draft {
                 .count();
         Some(start..end)
     }
+    /// The plain code text of the code block at `cursor`, without header marks.
+    pub fn code_block_text(&self, cursor: usize) -> Option<String> {
+        let block = self.code_block_at(cursor)?;
+        let ranges = self.line_ranges();
+        let start = ranges[block.start].start;
+        let end = ranges[block.end - 1].end;
+        Some(self.text[start..end].replace(CODE_HEADER_MARK, ""))
+    }
     /// Only the header marks change: a block that now matches the next one merges with it.
     pub fn set_code_language(&mut self, cursor: usize, language: Option<String>) {
         if let Some(block) = self.code_block_at(cursor) {
@@ -580,6 +588,21 @@ impl Draft {
         let end = self.text.len();
         let last = self.lines.len() - 1;
         if cursor != end || !self.lines[last].is_quoted() {
+            return None;
+        }
+        self.splice(end..end, "\n", &[]);
+        self.lines[last + 1] = LineKind::Text;
+        Some(end + 1)
+    }
+    /// Down on the last line of a code block that ends the draft: a text line below it.
+    pub fn leave_code_block_at_end(&mut self, cursor: usize) -> Option<usize> {
+        self.journal = Journal::default();
+        let end = self.text.len();
+        let last = self.lines.len().checked_sub(1)?;
+        if cursor > end
+            || !matches!(self.lines[last], LineKind::Code(_))
+            || self.line_at(cursor) != last
+        {
             return None;
         }
         self.splice(end..end, "\n", &[]);
@@ -963,10 +986,15 @@ impl Draft {
         for (index, kind) in kinds {
             let line = ranges[index].clone();
             let length = marker_len(&self.lines[index], &self.text[line.clone()]);
+            let nested = kind.is_in_list() && kind.depth() > self.lines[index].depth();
             self.lines[index] = kind;
-            // Only an ordered item's number counts, and its new marker always holds one.
-            let expected = self
-                .expected_marker_with(index, None, &|at| markers.number(&self.text, &ranges, at));
+            // Only an ordered item's number counts, and its new marker always holds one. An item
+            // that moves in starts a list of its own, without the number of the outer one.
+            let expected = self.expected_marker_with(index, None, &|at| {
+                (at != index || !nested)
+                    .then(|| markers.number(&self.text, &ranges, at))
+                    .flatten()
+            });
             markers.push(index, line.start..line.start + length, expected);
         }
         self.splice_each(&markers.edits, 0);
@@ -1108,7 +1136,7 @@ fn fitted_lines(lines: &[DraftLine]) -> Vec<DraftLine> {
         let after = start + TABLE_MARK.len_utf8()..line.content.len();
         fitted.extend(text_part(line, before));
         let (rows, header_rows) = table.fitted_rows();
-        fitted.extend(table_lines(rows, header_rows));
+        fitted.extend(table_lines(rows, header_rows, table.merged()));
         fitted.extend(text_part(line, after));
     }
     fitted
@@ -1141,10 +1169,16 @@ fn text_part(line: &DraftLine, range: Range<usize>) -> Option<DraftLine> {
 /// (`Table::fills_within_budget`), one text line per row with the cells separated by tabs, as
 /// the table's plain text has them. Every cell's text stays; the formats of such a table do not,
 /// as one line with a format per cell would make every later edit of that line slow.
-fn table_lines(rows: Vec<Vec<(String, Vec<Mark>)>>, header_rows: usize) -> Vec<DraftLine> {
+fn table_lines(
+    rows: Vec<Vec<(String, Vec<Mark>)>>,
+    header_rows: usize,
+    merged: &[MergedCell],
+) -> Vec<DraftLine> {
     if Table::fills_within_budget(&rows) {
         return vec![table_line(
-            Table::from_rich_rows(rows).with_header_rows(header_rows),
+            Table::from_rich_rows(rows)
+                .with_header_rows(header_rows)
+                .with_merged(merged),
         )];
     }
     rows.into_iter()

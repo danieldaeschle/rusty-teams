@@ -501,7 +501,7 @@ async fn run() {
                 }
                 if hand_lower_due.is_some_and(|due| Instant::now() >= due) {
                     hand_lower_due = None;
-                    let _ = handle.commands.send(CallCommand::SetHand(false));
+                    let _ = handle.commands.send(CallCommand::LowerOwnHand);
                 }
                 if media_due.is_some_and(|due| Instant::now() >= due) {
                     media_due = None;
@@ -513,9 +513,9 @@ async fn run() {
                         let _ = handle.commands.send(CallCommand::Mute(MuteCommand::Unmute));
                     }
                     if arguments.extras {
-                        let _ = handle.commands.send(CallCommand::SetHand(true));
+                        let _ = handle.commands.send(CallCommand::RaiseHand(None));
                         for reaction in Reaction::ALL {
-                            let _ = handle.commands.send(CallCommand::SendReaction(reaction));
+                            let _ = handle.commands.send(CallCommand::SendReaction(reaction, None));
                         }
                         let _ = handle.commands.send(CallCommand::SetShareSound(true));
                         hand_lower_due = Some(Instant::now() + Duration::from_secs(6));
@@ -537,7 +537,7 @@ async fn run() {
                         let _ = handle.commands.send(CallCommand::SetBackground(BackgroundChoice::Blur));
                     }
                     if arguments.record {
-                        let _ = handle.commands.send(CallCommand::StartRecording { kind: if arguments.audio_only { RecordingKind::AudioOnly } else { RecordingKind::Video }, title: SUBJECT.to_owned() });
+                        let _ = handle.commands.send(CallCommand::StartRecording { kind: if arguments.audio_only { RecordingKind::AudioOnly } else { RecordingKind::Video }, title: SUBJECT.to_owned(), language: "en-US".to_owned() });
                     }
                     if arguments.whiteboard_state {
                         features.whiteboard_wait_until = Some(Instant::now() + WHITEBOARD_WAIT);

@@ -8,7 +8,7 @@ use session::Request;
 use crate::error::{Error, Result};
 use crate::messages::{MessageTransport, Messages, encode, ensure_success};
 
-const CALL_LOG_CONVERSATION: &str = "48:calllogs";
+pub const CALL_LOG_CONVERSATION: &str = "48:calllogs";
 const LIST_QUERY: &str = "view=msnp24Equivalent&pageSize=200";
 const MULTI_PARTY: &str = "multiParty";
 const VOICEMAIL_TYPE: &str = "voicemail";

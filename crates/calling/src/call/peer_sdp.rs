@@ -2,9 +2,14 @@ use super::*;
 
 pub(super) enum PeerEvent {
     Ice(IceConnectionState),
+    /// A relay that could not be used, without addresses.
+    RelayError(String),
     Connection(PeerConnectionState),
     Track(RtcAudioTrack),
-    VideoTrack { mid: String, track: RtcVideoTrack },
+    VideoTrack {
+        mid: String,
+        track: RtcVideoTrack,
+    },
     Data(Vec<u8>),
 }
 
@@ -85,11 +90,18 @@ impl PeerSession {
     }
 }
 
+#[derive(Default)]
+struct GatheredState {
+    candidates: Vec<String>,
+    seen: std::collections::HashSet<CandidateKey>,
+    retired_ufrags: std::collections::HashSet<String>,
+    relay_seen_at: Option<Instant>,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Gathered {
-    pub(super) candidates: Arc<std::sync::Mutex<Vec<String>>>,
+    state: Arc<std::sync::Mutex<GatheredState>>,
     pub(super) complete: Arc<AtomicBool>,
-    pub(super) relay_seen_at: Arc<std::sync::Mutex<Option<Instant>>>,
     pub(super) waited_ms: Arc<AtomicU64>,
 }
 
@@ -99,18 +111,50 @@ pub(super) fn gathering_settled(complete: bool, since_udp_relay: Option<Duration
 }
 
 impl Gathered {
-    pub(super) fn restart(&self, peer: &PeerConnection) {
-        self.candidates.lock().expect("candidates lock").clear();
-        *self.relay_seen_at.lock().expect("relay time lock") = None;
+    pub(super) fn push(&self, text: String) {
+        let mut state = self.state.lock().expect("gathered candidates lock");
+        if let Some(key) = candidate_dedup_key(&text) {
+            if key
+                .ufrag
+                .as_deref()
+                .is_some_and(|ufrag| state.retired_ufrags.contains(ufrag))
+            {
+                return;
+            }
+            if !state.seen.insert(key) {
+                return;
+            }
+        }
+        if is_udp_relay(&text) {
+            state.relay_seen_at.get_or_insert_with(Instant::now);
+        }
+        state.candidates.push(text);
+    }
+
+    pub(super) fn reset(&self) {
+        let mut guard = self.state.lock().expect("gathered candidates lock");
+        let state = &mut *guard;
+        for key in state.seen.drain() {
+            if let Some(ufrag) = key.ufrag {
+                state.retired_ufrags.insert(ufrag);
+            }
+        }
+        state.candidates.clear();
+        state.relay_seen_at = None;
         self.complete.store(false, Ordering::SeqCst);
+    }
+
+    pub(super) fn restart(&self, peer: &PeerConnection) {
+        self.reset();
         peer.restart_ice();
     }
 
     pub(super) fn settled(&self) -> bool {
         let since_udp_relay = self
-            .relay_seen_at
+            .state
             .lock()
-            .expect("relay time lock")
+            .expect("gathered candidates lock")
+            .relay_seen_at
             .map(|at| at.elapsed());
         gathering_settled(self.complete.load(Ordering::SeqCst), since_udp_relay)
     }
@@ -123,11 +167,20 @@ impl Gathered {
         self.complete.store(true, Ordering::SeqCst);
         self.waited_ms
             .store(waited.elapsed().as_millis() as u64, Ordering::SeqCst);
-        self.candidates.lock().expect("candidates lock").clone()
+        self.state
+            .lock()
+            .expect("gathered candidates lock")
+            .candidates
+            .clone()
     }
 
     pub(super) fn summary(&self) -> String {
-        let count = self.candidates.lock().expect("candidates lock").len();
+        let count = self
+            .state
+            .lock()
+            .expect("gathered candidates lock")
+            .candidates
+            .len();
         format!(
             "{count} candidate(s) after {} ms",
             self.waited_ms.load(Ordering::SeqCst)
@@ -141,7 +194,12 @@ pub(super) async fn direct_sdp(
     kind: SdpKind,
 ) -> Result<String> {
     match gathered {
-        Some(gathered) => with_candidates(teams_sdp, &gathered.candidates().await, kind),
+        Some(gathered) => with_candidates(
+            teams_sdp,
+            &gathered.candidates().await,
+            kind,
+            default_route_addresses,
+        ),
         None => Ok(teams_sdp.to_owned()),
     }
 }
@@ -266,6 +324,7 @@ pub(super) fn open_peer(
 ) -> Result<PeerSession> {
     let mut configuration = RtcConfiguration::default();
     configuration.ice_servers = vec![grant.ice_server(relay_host)];
+    configuration.unbound_ports = crate::relay::binding_is_blocked();
     let peer = factory
         .create_peer_connection(configuration)
         .map_err(|error| Error::Webrtc(error.to_string()))?;
@@ -274,18 +333,10 @@ pub(super) fn open_peer(
         .then(|| open_data_channel(&peer, sender.clone()))
         .transpose()?;
     let gathered = Gathered::default();
-    let candidate_sink = gathered.candidates.clone();
-    let relay_seen_at = gathered.relay_seen_at.clone();
+    let gathered_sink = gathered.clone();
     peer.on_ice_candidate(Some(Box::new(move |candidate| {
         if candidate.sdp_mline_index() == 0 {
-            let text = candidate.candidate();
-            if is_udp_relay(&text) {
-                relay_seen_at
-                    .lock()
-                    .expect("relay time lock")
-                    .get_or_insert_with(Instant::now);
-            }
-            candidate_sink.lock().expect("candidates lock").push(text);
+            gathered_sink.push(candidate.candidate());
         }
     })));
     let gathering_done = gathered.complete.clone();
@@ -293,6 +344,11 @@ pub(super) fn open_peer(
         IceGatheringState::Complete => gathering_done.store(true, Ordering::SeqCst),
         IceGatheringState::Gathering => gathering_done.store(false, Ordering::SeqCst),
         IceGatheringState::New => {}
+    })));
+    let relay_sender = sender.clone();
+    peer.on_ice_candidate_error(Some(Box::new(move |error| {
+        let text = format!("{}: {} {}", error.url, error.error_code, error.error_text);
+        let _ = relay_sender.send(PeerEvent::RelayError(text));
     })));
     let ice_sender = sender.clone();
     peer.on_ice_connection_state_change(Some(Box::new(move |state| {
@@ -346,6 +402,17 @@ pub(super) fn one_to_one_directions<'a>(
     share_mid: Option<&'a str>,
     remote: RemoteSends,
 ) -> impl Fn(MediaLine<'_>) -> Option<&'static str> + 'a {
+    one_to_one_directions_with(camera, share, camera_mid, share_mid, remote, false)
+}
+
+fn one_to_one_directions_with<'a>(
+    camera: bool,
+    share: bool,
+    camera_mid: &'a str,
+    share_mid: Option<&'a str>,
+    remote: RemoteSends,
+    keep_remote_share_receive: bool,
+) -> impl Fn(MediaLine<'_>) -> Option<&'static str> + 'a {
     move |line| match line.kind {
         "video" if line.mid == camera_mid => Some(match (camera, remote.camera) {
             (true, _) => "sendrecv",
@@ -353,6 +420,12 @@ pub(super) fn one_to_one_directions<'a>(
             (false, false) => INACTIVE,
         }),
         "video" if Some(line.mid) == share_mid => Some(match (share, remote.share) {
+            // Keep receiving in libwebrtc's local offer while a takeover is in
+            // flight so a rejected (415) or glared offer rolls back without
+            // tearing down VideoReceiveStream. The signaled Teams offer still
+            // uses `sendonly` (matching Teams desktop), and an accepting peer
+            // answers `recvonly`, transitioning the transceiver to `sendonly`.
+            (true, true) if keep_remote_share_receive => "sendrecv",
             // Direct 1:1 calls have one presenter at a time: offering `sendonly`
             // takes over presentation like Teams desktop does.
             (true, _) => "sendonly",
@@ -427,6 +500,25 @@ pub(super) fn directions_for(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn local_directions_for(
+    layout: Layout,
+    camera: bool,
+    share: bool,
+    camera_mid: &str,
+    share_mid: Option<&str>,
+    remote: RemoteSends,
+    text: &str,
+) -> String {
+    match layout {
+        Layout::OneToOne => rewrite_directions(
+            text,
+            one_to_one_directions_with(camera, share, camera_mid, share_mid, remote, true),
+        ),
+        Layout::Conference => text.to_owned(),
+    }
+}
+
 fn initial_offer_modalities(direct: bool) -> Vec<String> {
     // Conference, escalation, and non-direct 1:1 invitations (e.g. concurrent
     // or group-thread calls routed via the mixer) advertise `ScreenViewer` so
@@ -474,7 +566,7 @@ pub(super) async fn create_offer(
         false,
         false,
         CAMERA_MID,
-        Some(ONE_TO_ONE_SHARE_MID),
+        None,
         RemoteSends::default(),
         &crate::sdp::with_teams_red_payload(&offer.to_string()),
     );
@@ -596,6 +688,7 @@ pub(super) fn stop_direct_share_line(
 
 pub(super) fn adopt_negotiated_share(
     peer: &PeerConnection,
+    factory: &PeerConnectionFactory,
     remote: &RemoteOffer,
     video: &mut LocalVideo,
 ) -> Result<()> {
@@ -610,6 +703,7 @@ pub(super) fn adopt_negotiated_share(
         )
         && line.direction() != RtpTransceiverDirection::Stopped
     {
+        prefer_h264_share_codecs(&line, factory)?;
         video.replace_unbound_share(line)?;
     }
     Ok(())
@@ -657,12 +751,63 @@ pub(super) async fn answer_offer_with(
     mixer: bool,
     hold: bool,
 ) -> Result<AnsweredMedia> {
-    let remote = match previous {
-        Some(plan) => crate::sdp::translate_offer(teams_offer, Some(plan))?,
-        None => from_teams_offer(teams_offer)?,
-    };
+    let previous_browser_sdp = peer
+        .current_remote_description()
+        .or_else(|| peer.current_local_description())
+        .map(|description| description.to_string());
+    let remote = crate::sdp::translate_offer_with_slots(
+        teams_offer,
+        previous,
+        previous_browser_sdp.as_deref(),
+    )?;
     let kept_share_mids = share_mids(&remote);
-    let description = parse_sdp(&remote.browser_sdp, SdpType::Offer)?;
+    // libwebrtc never restarts an AudioSendStream once a local answer stops it
+    // with `inactive` or `recvonly` (e.g. a remote re-offer during local hold,
+    // or a remote hold). Keep non-rejected audio lines `sendrecv` inside
+    // libwebrtc while signaling the RFC 3264 direction back to Teams below.
+    let audio_is_sending = |mid: &str| {
+        peer_transceiver(peer, mid).is_some_and(|t| {
+            matches!(
+                t.current_direction(),
+                Some(RtpTransceiverDirection::SendRecv | RtpTransceiverDirection::SendOnly)
+            )
+        })
+    };
+    let kept_audio_directions: Vec<(String, &'static str)> = crate::sdp::parse(&remote.browser_sdp)
+        .ok()
+        .into_iter()
+        .flat_map(|parsed| parsed.media)
+        .filter(|line| line.kind == "audio" && line.port != "0")
+        .filter_map(|line| {
+            let mid = line.mid()?.to_owned();
+            let signaled_answer_dir = match line.direction() {
+                Some(INACTIVE) => INACTIVE,
+                Some("sendonly") if audio_is_sending(&mid) => "recvonly",
+                _ => return None,
+            };
+            Some((mid, signaled_answer_dir))
+        })
+        .collect();
+    let inactive_data_mids: Vec<String> = crate::sdp::parse(teams_offer)
+        .ok()
+        .into_iter()
+        .flat_map(|parsed| parsed.media)
+        .filter(|line| {
+            line.port != "0"
+                && matches!(line.kind.as_str(), "x-data" | "application")
+                && line.direction() == Some(INACTIVE)
+        })
+        .filter_map(|line| line.mid().map(str::to_owned))
+        .collect();
+    let local_remote_sdp = if kept_audio_directions.is_empty() {
+        remote.browser_sdp.clone()
+    } else {
+        rewrite_directions(&remote.browser_sdp, |line| {
+            (line.kind == "audio" && kept_audio_directions.iter().any(|(mid, _)| mid == line.mid))
+                .then_some("sendrecv")
+        })
+    };
+    let description = parse_sdp(&local_remote_sdp, SdpType::Offer)?;
     peer.set_remote_description(description)
         .await
         .map_err(|error| {
@@ -779,6 +924,14 @@ pub(super) async fn answer_offer_with(
     {
         let _ = LocalVideo::set_sender_active(&camera.sender(), false);
     }
+    if mixer
+        && hold
+        && let Some(mid) = sending_share_mid.as_deref()
+        && let Some(share) = peer_transceiver(peer, mid)
+    {
+        // A replacement peer may connect during our hold. `set_lines` decides once it takes over.
+        let _ = LocalVideo::set_sender_active(&share.sender(), false);
+    }
     let receiving_share_mid = share_carrier_mid(&remote)
         .into_iter()
         .chain(kept_share_mids)
@@ -790,16 +943,35 @@ pub(super) async fn answer_offer_with(
     let mut numbers = random_u32;
     // During local hold the answer to Teams mirrors the hold (all lines inactive), while
     // the local description stays active like after our own hold offer: libwebrtc does
-    // not restart a send stream that an inactive local answer stopped.
+    // not restart a send stream that an inactive local answer stopped. Outside local hold,
+    // restore the RFC 3264 answer direction for any remote `inactive`/`sendonly` audio line.
     let signaled_text = if hold {
         crate::hold::all_inactive(&answer_text)
-    } else {
+    } else if kept_audio_directions.is_empty() {
         answer_text
+    } else {
+        rewrite_directions(&answer_text, |line| {
+            (line.kind == "audio")
+                .then(|| {
+                    kept_audio_directions
+                        .iter()
+                        .find(|(mid, _)| mid == line.mid)
+                        .map(|(_, dir)| *dir)
+                })
+                .flatten()
+        })
     };
     let mut signaled = to_teams_answer(&signaled_text, &remote, &mut numbers)?;
-    if hold && mixer {
-        // Conversion adds a sendrecv x-data line of its own.
+    if hold {
+        // Conversion adds a sendrecv x-data line of its own. Teams requires
+        // every active m-line (including x-data) to be inactive on hold in
+        // both 1:1 and conference calls.
         signaled.sdp = crate::hold::all_inactive(&signaled.sdp);
+    } else if !inactive_data_mids.is_empty() {
+        signaled.sdp = rewrite_directions(&signaled.sdp, |line| {
+            (line.kind == "x-data" && inactive_data_mids.iter().any(|mid| mid == line.mid))
+                .then_some(INACTIVE)
+        });
     }
     Ok(AnsweredMedia {
         remote,
@@ -821,8 +993,9 @@ pub(super) fn peer_transceiver(peer: &PeerConnection, mid: &str) -> Option<RtpTr
 }
 
 pub(super) enum CancellableOffer<'a> {
+    /// Also sent with the retries of a meeting offer.
     MeetingHold(&'a mut CallControl),
-    ShareStopRecovery(&'a mut CallControl),
+    UntilHangup(&'a mut CallControl),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -901,6 +1074,15 @@ pub(super) async fn offer_same_peer(
     Ok((text, signaled, reply_tags))
 }
 
+/// A hangup does not wait for the request of a hold or resume.
+pub(super) fn hold_offer(is_meeting: bool, control: &mut CallControl) -> CancellableOffer<'_> {
+    if is_meeting {
+        CancellableOffer::MeetingHold(control)
+    } else {
+        CancellableOffer::UntilHangup(control)
+    }
+}
+
 async fn dispatch_offer(
     peer: &PeerConnection,
     negotiator: &mut MediaNegotiator,
@@ -910,12 +1092,12 @@ async fn dispatch_offer(
     // The answer deadline starts after the POST. Both terminal commands
     // must interrupt it and roll back just like a failed dispatch.
     let posted = match control {
-        Some(
-            CancellableOffer::MeetingHold(control) | CancellableOffer::ShareStopRecovery(control),
-        ) => control
-            .until_meeting_terminal(post)
-            .await
-            .and_then(|result| result),
+        Some(CancellableOffer::MeetingHold(control) | CancellableOffer::UntilHangup(control)) => {
+            control
+                .until_meeting_terminal(post)
+                .await
+                .and_then(|result| result)
+        }
         None => post.await,
     };
     if posted.is_err() {
@@ -943,18 +1125,19 @@ fn renegotiation_modalities(
     share: bool,
     remote_share: bool,
 ) -> Vec<String> {
-    if layout == Layout::Conference && hold {
-        // Teams' getSignalingMediaTypes omits even Audio when all streams are inactive.
+    if hold {
+        // Teams' getSignalingMediaTypes omits even Audio when all streams are
+        // inactive (both 1:1 and conference hold).
         return Vec::new();
     }
-    let sharing = if share && !hold {
+    let sharing = if share {
         ShareModality::Sharer
-    } else if !direct || (remote_share && !hold) {
+    } else if !direct || remote_share {
         ShareModality::Viewer
     } else {
         ShareModality::None
     };
-    offer_modalities(layout == Layout::OneToOne && camera && !hold, sharing)
+    offer_modalities(layout == Layout::OneToOne && camera, sharing)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -981,9 +1164,8 @@ pub(super) async fn build_same_peer_offer(
     let offer_text = crate::sdp::with_teams_red_payload(&offer.to_string());
     let share_mid = own_share_mid.or_else(|| share_mid_in(&offer_text));
     let remote = RemoteSends::of(peer, camera_mid, share_mid.as_deref(), held_camera_mid);
-    let text = directions_for(
+    let text = local_directions_for(
         layout,
-        false,
         camera,
         share,
         camera_mid,
@@ -1014,9 +1196,10 @@ pub(super) async fn build_same_peer_offer(
         &plan,
         &mut numbers,
     )?;
-    if hold && layout == Layout::Conference {
-        // Include x-data, which the Teams converter synthesizes after the
-        // browser directions were set. The roster checks every media stream.
+    if hold {
+        // Include x-data, which the Teams converter synthesizes as sendrecv
+        // after the browser directions were set. Teams checks every active
+        // media stream (including x-data) for hold in both 1:1 and conferences.
         signaled.sdp = crate::hold::all_inactive(&signaled.sdp);
     }
     signaled.sdp = direct_sdp(&signaled.sdp, gathered, SdpKind::Offer).await?;
@@ -1052,8 +1235,188 @@ pub(super) fn parse_sdp(text: &str, kind: SdpType) -> Result<SessionDescription>
 }
 
 pub(super) async fn rollback_offer(peer: &PeerConnection) {
+    let affected = rolled_back_receiving_video_mids(peer);
     if let Ok(rollback) = parse_sdp("", SdpType::Rollback) {
         let _ = peer.set_local_description(rollback).await;
+    }
+    if !affected.is_empty() && peer.signaling_state() == SignalingState::Stable {
+        restore_video_receivers(peer, &affected).await;
+    }
+}
+
+/// Video mids that were actively receiving before a local offer changed their
+/// direction. Rolling back such a local offer in libwebrtc tears down the
+/// `VideoReceiveStream` while leaving `VideoRtpReceiver::ssrc_` cached, so
+/// incoming packets drop to zero until the receiver re-binds its sink.
+fn rolled_back_receiving_video_mids(peer: &PeerConnection) -> Vec<String> {
+    let Some(current_remote) = peer.current_remote_description().map(|d| d.to_string()) else {
+        return Vec::new();
+    };
+    let Ok(remote) = crate::sdp::parse(&current_remote) else {
+        return Vec::new();
+    };
+    peer.transceivers()
+        .into_iter()
+        .filter_map(|transceiver| {
+            let mid = transceiver.mid()?;
+            let current = transceiver.current_direction()?;
+            if !matches!(
+                current,
+                RtpTransceiverDirection::RecvOnly | RtpTransceiverDirection::SendRecv
+            ) || transceiver.direction() == current
+            {
+                return None;
+            }
+            let remote_sends = remote.media.iter().any(|line| {
+                line.kind == "video"
+                    && line.port != "0"
+                    && line.mid() == Some(mid.as_str())
+                    && matches!(line.direction(), Some("sendonly" | "sendrecv"))
+                    && line.has("ssrc")
+            });
+            remote_sends.then_some(mid)
+        })
+        .collect()
+}
+
+fn rewrite_video_ssrcs(sdp: &str, mids: &[String]) -> Option<String> {
+    let mut parsed = crate::sdp::parse(sdp).ok()?;
+    let existing: std::collections::HashSet<u32> = parsed
+        .media
+        .iter()
+        .flat_map(|line| line.values("ssrc"))
+        .filter_map(|value| value.split(' ').next()?.parse().ok())
+        .collect();
+    let target_ssrcs: Vec<u32> = parsed
+        .media
+        .iter()
+        .filter(|line| {
+            line.kind == "video"
+                && line
+                    .mid()
+                    .is_some_and(|mid| mids.iter().any(|target| target == mid))
+        })
+        .flat_map(|line| line.values("ssrc"))
+        .filter_map(|value| value.split(' ').next()?.parse().ok())
+        .collect();
+    if target_ssrcs.is_empty() {
+        return None;
+    }
+    let delta = (1u32..).find(|&step| {
+        target_ssrcs.iter().all(|&id| {
+            let candidate = id.wrapping_add(step);
+            candidate != 0 && !existing.contains(&candidate)
+        })
+    })?;
+    let shift = |token: &str| {
+        token.parse::<u32>().map_or_else(
+            |_| token.to_owned(),
+            |id| id.wrapping_add(delta).to_string(),
+        )
+    };
+    for line in &mut parsed.media {
+        if line.kind != "video"
+            || !line
+                .mid()
+                .is_some_and(|mid| mids.iter().any(|target| target == mid))
+        {
+            continue;
+        }
+        for attribute in &mut line.attributes {
+            let Some(value) = attribute.value.as_mut() else {
+                continue;
+            };
+            match attribute.name.as_str() {
+                "ssrc" => {
+                    if let Some((id, rest)) = value.split_once(' ') {
+                        *value = format!("{} {rest}", shift(id));
+                    } else {
+                        *value = shift(value);
+                    }
+                }
+                "ssrc-group" => {
+                    let mut parts = value.split(' ');
+                    if let Some(semantics) = parts.next() {
+                        let shifted: Vec<String> = parts.map(shift).collect();
+                        *value = format!("{semantics} {}", shifted.join(" "));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(crate::sdp::write(&parsed))
+}
+
+async fn apply_local_offer_preserving_directions(
+    peer: &PeerConnection,
+    remote_offer: &str,
+    local_baseline: &str,
+) -> Result<()> {
+    let offer = parse_sdp(remote_offer, SdpType::Offer)?;
+    peer.set_remote_description(offer)
+        .await
+        .map_err(|error| Error::Webrtc(error.to_string()))?;
+    let applied = async {
+        let answer = peer
+            .create_answer(AnswerOptions::default())
+            .await
+            .map_err(|error| Error::Webrtc(error.to_string()))?;
+        let mut answer_text = answer.to_string();
+        for line in &crate::sdp::parse(local_baseline)?.media {
+            if let Some(mid) = line.value("mid")
+                && matches!(
+                    direction_of(local_baseline, mid).as_deref(),
+                    Some("recvonly" | INACTIVE)
+                )
+            {
+                answer_text = stop_sending_on(&answer_text, mid);
+            }
+        }
+        peer.set_local_description(parse_sdp(&answer_text, SdpType::Answer)?)
+            .await
+            .map_err(|error| Error::Webrtc(error.to_string()))
+    }
+    .await;
+    if applied.is_err() && peer.signaling_state() == SignalingState::HaveRemoteOffer {
+        rollback_remote_offer(peer).await;
+    }
+    applied
+}
+
+/// Locally bounces the announced SSRCs on `affected_mids` and restores the
+/// exact previous remote/local descriptions (without signaling) so libwebrtc's
+/// `VideoRtpReceiver` re-attaches its frame sink to the recreated receive stream.
+async fn restore_video_receivers(peer: &PeerConnection, affected_mids: &[String]) {
+    let (Some(remote), Some(local)) = (
+        peer.current_remote_description().map(|d| d.to_string()),
+        peer.current_local_description().map(|d| d.to_string()),
+    ) else {
+        return;
+    };
+    let mut restored_offer = remote;
+    if let Ok(parsed_local) = crate::sdp::parse(&local) {
+        for line in parsed_local.media.iter().filter(|line| line.port == "0") {
+            if let Some(mid) = line.value("mid") {
+                restored_offer = reject_line(&restored_offer, mid);
+            }
+        }
+    }
+    let Some(bounced_offer) = rewrite_video_ssrcs(&restored_offer, affected_mids) else {
+        return;
+    };
+    if parse_sdp(&restored_offer, SdpType::Offer).is_err() {
+        return;
+    }
+    if apply_local_offer_preserving_directions(peer, &bounced_offer, &local)
+        .await
+        .is_ok()
+        && apply_local_offer_preserving_directions(peer, &restored_offer, &local)
+            .await
+            .is_err()
+        && peer.signaling_state() == SignalingState::Stable
+    {
+        let _ = apply_local_offer_preserving_directions(peer, &restored_offer, &local).await;
     }
 }
 
@@ -1071,15 +1434,12 @@ pub(super) fn take_share_stop_retry(
     deferred: &mut Vec<Change>,
     another_offer_pending: bool,
 ) -> bool {
-    if !another_offer_pending
-        && let Some(index) = deferred
-            .iter()
-            .position(|change| *change == Change::Share(false))
-    {
-        deferred.remove(index);
-        return true;
+    if another_offer_pending {
+        return false;
     }
-    false
+    let waiting = deferred.len();
+    deferred.retain(|change| *change != Change::Share(false));
+    deferred.len() < waiting
 }
 
 pub(super) fn offer_reply_tags(body: &serde_json::Value) -> Vec<String> {
@@ -1216,7 +1576,8 @@ pub(super) async fn apply_answer(
     browser_offer: &str,
 ) -> Result<()> {
     let answer = to_browser_answer(teams_answer, signaled, browser_offer)?;
-    set_browser_answer(peer, &answer).await
+    let running = keep_audio_running(&answer, browser_offer);
+    set_browser_answer(peer, &running).await
 }
 
 /// libwebrtc does not restart a send stream that an inactive answer stopped, so a hold keeps the streams and only mutes.
@@ -1504,25 +1865,33 @@ mod re_offer_tests {
 
     #[tokio::test]
     async fn a_re_offer_during_local_hold_signals_hold_and_keeps_local_media() {
-        let answered = answer_twice(OFFER, true)
-            .await
-            .unwrap_or_else(|error| panic!("{error}"));
-        // libwebrtc never restarts a send stream an inactive local answer stopped:
-        // the mic must keep running locally, like after our own hold offer.
-        let audio = directions(&answered.local, "audio");
-        assert!(
-            audio.iter().all(|(_, direction)| direction == "sendrecv"),
-            "local audio during hold: {audio:?}"
-        );
-        // Teams still sees the call held.
-        let signaled = directions(&answered.teams_answer, "");
-        assert!(
-            !signaled.is_empty()
-                && signaled
-                    .iter()
-                    .all(|(_, direction)| direction == "inactive"),
-            "answer to Teams during hold: {signaled:?}"
-        );
+        let inactive_offer = with_line(OFFER, "data_2", DATA_LINE)
+            .replace("a=mid:audio_0", "a=mid:audio_0\na=inactive")
+            .replace("a=mid:video_1", "a=mid:video_1\na=inactive");
+        for (name, re_offer) in [
+            ("active audio offer", OFFER.to_owned()),
+            ("inactive audio + x-data offer", inactive_offer),
+        ] {
+            let answered = answer_twice(&re_offer, true)
+                .await
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            // libwebrtc never restarts a send stream an inactive local answer stopped:
+            // the mic must keep running locally, like after our own hold offer.
+            let audio = directions(&answered.local, "audio");
+            assert!(
+                audio.iter().all(|(_, direction)| direction == "sendrecv"),
+                "{name}: local audio during hold: {audio:?}"
+            );
+            // Teams still sees every active line (including x-data) held.
+            let signaled = directions(&answered.teams_answer, "");
+            assert!(
+                !signaled.is_empty()
+                    && signaled
+                        .iter()
+                        .all(|(_, direction)| direction == "inactive"),
+                "{name}: answer to Teams during hold: {signaled:?}"
+            );
+        }
     }
 
     fn video_codecs(sdp: &str) -> Vec<(String, Vec<String>)> {
@@ -1798,7 +2167,13 @@ mod re_offer_tests {
             .await
             .unwrap();
             remember_share_mids(&mut self.plan, &answered.remote);
-            adopt_negotiated_share(&self.peer, &answered.remote, &mut self.local_video).unwrap();
+            adopt_negotiated_share(
+                &self.peer,
+                &self.factory,
+                &answered.remote,
+                &mut self.local_video,
+            )
+            .unwrap();
         }
 
         async fn hold_offer(&self, hold: bool, camera: bool) -> (String, SignaledOffer) {
@@ -2399,7 +2774,7 @@ mod re_offer_tests {
                 dispatch_offer(
                     &call.peer,
                     &mut negotiator,
-                    Some(CancellableOffer::ShareStopRecovery(&mut control)),
+                    Some(CancellableOffer::UntilHangup(&mut control)),
                     stalled,
                 ),
             )
@@ -2423,6 +2798,60 @@ mod re_offer_tests {
         assert!(!sender.parameters().encodings[0].active);
         assert!(call.local_video.apply_pending_share_parameters().is_err());
         call
+    }
+
+    #[tokio::test]
+    async fn a_refused_pause_takes_the_screen_off_until_the_share_continues() {
+        let mut call = restarted_share_with_locked_sender().await;
+        let sender = call.local_video.share_line().unwrap().sender();
+        assert!(sender.track().is_some());
+        assert!(call.local_video.set_share_paused(true).is_err());
+        assert!(sender.track().is_none(), "nothing to send");
+
+        assert!(call.local_video.set_share_paused(false).is_err());
+        assert!(sender.track().is_some());
+        assert!(call.local_video.retry_share_continue().is_err());
+        assert!(
+            !call.local_video.retry_share_continue().unwrap(),
+            "only once"
+        );
+
+        // Accepted with the next offer, still paused: the line is off, the screen back on it.
+        assert!(call.local_video.set_share_paused(true).is_err());
+        let (browser, signaled) = call.share().await;
+        assert!(sender.track().is_some());
+        assert!(!sender.parameters().encodings[0].active);
+        call.accept(&browser, &signaled).await;
+        assert!(call.local_video.set_share_paused(false).unwrap());
+        call.assert_sharing("continued");
+        assert!(!call.local_video.retry_share_continue().unwrap());
+        call.peer.close();
+    }
+
+    #[tokio::test]
+    async fn a_second_try_continues_a_share_that_the_first_one_could_not() {
+        let mut call = restarted_share_with_locked_sender().await;
+        assert!(call.local_video.set_share_paused(true).is_err());
+        assert!(call.local_video.set_share_paused(false).is_err());
+        // Unlocks the sender without applying what is pending.
+        let (browser, signaled) = build_same_peer_offer(
+            &call.peer,
+            &call.plan,
+            Layout::OneToOne,
+            false,
+            false,
+            true,
+            &call.camera_mid,
+            None,
+            call.local_video.share_mid(),
+            None,
+        )
+        .await
+        .unwrap();
+        call.accept(&browser, &signaled).await;
+        assert!(call.local_video.retry_share_continue().unwrap());
+        call.assert_sharing("second try");
+        call.peer.close();
     }
 
     #[tokio::test]
@@ -3658,9 +4087,15 @@ mod re_offer_tests {
             renegotiation_modalities(Layout::OneToOne, true, false, true, false, false),
             vec!["Audio", "Video"]
         );
-        assert_eq!(
-            renegotiation_modalities(Layout::OneToOne, true, true, false, false, true),
-            vec!["Audio"]
+        // Hold omits every modality (including Audio) in both 1:1 and conference calls.
+        assert!(
+            renegotiation_modalities(Layout::OneToOne, true, true, false, false, true).is_empty()
+        );
+        assert!(
+            renegotiation_modalities(Layout::OneToOne, true, true, true, true, true).is_empty()
+        );
+        assert!(
+            renegotiation_modalities(Layout::OneToOne, false, true, false, false, false).is_empty()
         );
         // Direct 1:1 offers while receiving a remote share advertise ScreenViewer.
         assert_eq!(
@@ -3757,5 +4192,448 @@ mod re_offer_tests {
         }
         assert_eq!(answered.receiving_share_mid, None);
         call.peer.close();
+    }
+
+    #[test]
+    fn gathered_deduplicates_continual_waves_and_only_arms_settle_for_udp_relay() {
+        let gathered = Gathered::default();
+        // TCP relay (type_pref 1) and TLS relay (type_pref 0) must not arm relay_seen_at.
+        gathered.push(
+            "candidate:14 1 udp 25043199 198.51.100.9 52981 typ relay raddr 203.0.113.7 rport 50001 generation 0 ufrag u1 network-id 1".into(),
+        );
+        gathered.push(
+            "candidate:15 1 udp 8200191 198.51.100.9 52154 typ relay raddr 203.0.113.7 rport 50002 generation 0 ufrag u1 network-id 1".into(),
+        );
+        assert!(gathered.state.lock().unwrap().relay_seen_at.is_none());
+
+        // Real UDP relay (type_pref 3) arms relay_seen_at and stays at its original port across waves.
+        gathered.push(
+            "candidate:13 1 udp 58532351 198.51.100.9 55084 typ relay raddr 203.0.113.7 rport 50000 generation 0 ufrag u1 network-id 1".into(),
+        );
+        assert!(gathered.state.lock().unwrap().relay_seen_at.is_some());
+
+        // Second continual-gathering wave (300s later, same ufrag, network-id & foundation, new port) is dropped.
+        gathered.push(
+            "candidate:13 1 udp 58532351 198.51.100.9 59999 typ relay raddr 203.0.113.7 rport 50999 generation 0 ufrag u1 network-id 1".into(),
+        );
+        gathered.push(
+            "candidate:14 1 udp 25043199 198.51.100.9 59998 typ relay raddr 203.0.113.7 rport 50998 generation 0 ufrag u1 network-id 1".into(),
+        );
+        // Same TURN foundation on a distinct network interface IS preserved.
+        gathered.push(
+            "candidate:13 1 udp 58532351 198.51.100.9 55085 typ relay raddr 203.0.113.8 rport 50000 generation 0 ufrag u1 network-id 2".into(),
+        );
+        {
+            let state = gathered.state.lock().unwrap();
+            assert_eq!(state.candidates.len(), 4);
+            assert!(
+                state
+                    .candidates
+                    .iter()
+                    .any(|c| c.contains(" 55084 typ relay"))
+            );
+            assert!(
+                state
+                    .candidates
+                    .iter()
+                    .any(|c| c.contains(" 55085 typ relay"))
+            );
+            assert!(
+                !state
+                    .candidates
+                    .iter()
+                    .any(|c| c.contains(" 59999 typ relay"))
+            );
+        }
+
+        // After ICE restart reset(), delayed callbacks carrying the retired ufrag are ignored
+        // and cannot re-arm relay_seen_at; fresh ufrag candidates are accepted.
+        gathered.reset();
+        gathered.push(
+            "candidate:13 1 udp 58532351 198.51.100.9 60000 typ relay raddr 203.0.113.7 rport 51000 generation 0 ufrag u1 network-id 1".into(),
+        );
+        assert!(gathered.state.lock().unwrap().relay_seen_at.is_none());
+        assert!(gathered.state.lock().unwrap().candidates.is_empty());
+
+        gathered.push(
+            "candidate:13 1 udp 58532351 198.51.100.9 60123 typ relay raddr 203.0.113.7 rport 51000 generation 0 ufrag u2 network-id 1".into(),
+        );
+        let state = gathered.state.lock().unwrap();
+        assert!(state.relay_seen_at.is_some());
+        assert_eq!(state.candidates.len(), 1);
+        assert!(state.candidates[0].contains(" 60123 typ relay"));
+    }
+
+    #[tokio::test]
+    async fn libwebrtc_accepts_unlabeled_rejected_share_reoffer_reusing_previous_mid() {
+        // Negotiate audio "0", video "1", share "2", data "data_3" (mirroring
+        // the live 1:1 call order when Teams Desktop stops screen sharing).
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let microphone = factory.create_audio_track("microphone", source);
+
+        let initial = OFFER
+            .replace(
+                "a=group:BUNDLE audio_0 video_1",
+                "a=group:BUNDLE 0 1 2 data_3",
+            )
+            .replace("a=mid:audio_0", "a=mid:0")
+            .replace("a=mid:video_1", "a=mid:1");
+        let share_section = REMOTE_SHARE.replace("a=mid:video_2", "a=mid:2");
+        let data_section = DATA_LINE.replace("a=mid:data_2", "a=mid:data_3");
+        let initial_with_share = format!("{}\r\n{share_section}{data_section}", initial.trim_end());
+
+        let first = answer_offer_with(
+            &peer,
+            Some(&microphone),
+            &initial_with_share,
+            None,
+            AnswerVideo::Receive,
+            None,
+            None,
+            false,
+            None,
+            false,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+        let mut plan = first.remote.plan();
+        remember_share_mids(&mut plan, &first.remote);
+        assert_eq!(plan.screen_share_mids, vec!["2".to_owned()]);
+
+        let header = initial.replace("a=group:BUNDLE 0 1 2 data_3", "a=group:BUNDLE 0 1 data_3");
+        for (name, rejected_share) in [
+            (
+                "unlabeled share with applicationsharing-video label",
+                "m=video 0 RTP/SAVP 34\r\na=label:applicationsharing-video\r\n",
+            ),
+            (
+                "bare unlabeled rejected video line in share slot",
+                "m=video 0 RTP/SAVP 34\r\n",
+            ),
+        ] {
+            let reoffer = format!("{}\r\n{rejected_share}{data_section}", header.trim_end());
+            let answered = answer_offer_with(
+                &peer,
+                None,
+                &reoffer,
+                Some(&plan),
+                AnswerVideo::Receive,
+                None,
+                None,
+                false,
+                None,
+                false,
+                false,
+                false,
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+            let mids: Vec<String> = crate::sdp::parse(&answered.remote.browser_sdp)
+                .unwrap()
+                .media
+                .iter()
+                .filter_map(|line| line.mid().map(str::to_owned))
+                .collect();
+            assert_eq!(mids, ["0", "1", "2", "data_3"], "{name}");
+            assert_eq!(
+                answered.remote.lines[2].role,
+                LineRole::ScreenShare,
+                "{name}"
+            );
+            assert_eq!(answered.receiving_share_mid, None, "{name}");
+            remember_share_mids(&mut plan, &answered.remote);
+        }
+        peer.close();
+    }
+
+    #[tokio::test]
+    async fn outgoing_one_to_one_offer_omits_share_line_and_adds_or_adopts_on_demand() {
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let mic = factory.create_audio_track("microphone", source);
+        let offered = create_offer(&peer, &factory, &mic, Layout::OneToOne, None)
+            .await
+            .unwrap();
+
+        assert!(offered.video.share.is_none());
+        assert!(offered.plan.screen_share_mids.is_empty());
+        let parsed = crate::sdp::parse(&offered.signaled.sdp).unwrap();
+        let lines: Vec<(&str, Option<&str>, Option<&str>)> = parsed
+            .media
+            .iter()
+            .map(|line| (line.kind.as_str(), line.value("label"), line.direction()))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                ("audio", Some("main-audio"), Some("sendrecv")),
+                ("video", Some("main-video"), Some("inactive")),
+            ]
+        );
+
+        // Apply callee's 2-line answer (matching Teams Desktop).
+        let answer_sdp = offered
+            .signaled
+            .sdp
+            .replace("a=setup:actpass", "a=setup:passive");
+        apply_answer(
+            &peer,
+            &answer_sdp,
+            &offered.signaled,
+            &offered.browser_offer,
+        )
+        .await
+        .unwrap();
+
+        let (handle, control) = crate::control::call_channel();
+        let mut local_video = crate::video_send::LocalVideo::new(
+            &factory,
+            crate::video_send::VideoMode::Pattern,
+            handle.video.clone(),
+            control.updates(),
+        );
+        local_video.set_lines(offered.video).unwrap();
+        let mut plan = offered.plan;
+
+        // Local starts sharing on demand -> fresh share line added cleanly.
+        super::super::attach_share_line(&peer, &factory, &mut local_video, &plan, Some(CAMERA_MID))
+            .unwrap();
+        local_video
+            .start_share(&crate::screen::ShareSource {
+                id: 1,
+                kind: crate::screen::ShareKind::Screen,
+                title: "Synthetic screen".into(),
+            })
+            .unwrap();
+        let (share_browser, share_signaled) = build_same_peer_offer(
+            &peer,
+            &plan,
+            Layout::OneToOne,
+            false,
+            false,
+            true,
+            CAMERA_MID,
+            None,
+            local_video.share_mid(),
+            None,
+        )
+        .await
+        .unwrap();
+        local_video.apply_pending_share_parameters().unwrap();
+        assert_eq!(
+            directions_labelled(&share_signaled.sdp, "applicationsharing-video"),
+            ["sendonly"]
+        );
+        let share_answer = share_signaled
+            .sdp
+            .replace("a=setup:actpass", "a=setup:passive")
+            .replace("a=sendonly", "a=recvonly");
+        apply_answer(&peer, &share_answer, &share_signaled, &share_browser)
+            .await
+            .unwrap();
+        for line in &share_signaled.lines {
+            if line.role == LineRole::ScreenShare {
+                for mid in &line.browser_mids {
+                    remember_share_mid(&mut plan, mid);
+                }
+            }
+        }
+        assert!(local_video.share_sending());
+        assert_eq!(plan.screen_share_mids, vec!["2".to_owned()]);
+        local_video.stop_all();
+        peer.close();
+    }
+
+    #[tokio::test]
+    async fn adopted_remote_share_line_offers_h264_only_on_takeover() {
+        // Remote offers appsharing_3 with both H264 and AV1/VP8 codecs; adopting it
+        // for a direct 1:1 takeover must restrict the share line to H.264 + RTX only.
+        let mut call = IncomingDirectCall::answered().await;
+        let base = with_line(OFFER, "data_2", DATA_LINE);
+        let remote_multi_codec_share = "m=video 1234 RTP/SAVP 107 99 108 109\r\n\
+            c=IN IP4 192.0.2.1\r\n\
+            a=mid:appsharing_3\r\n\
+            a=sendonly\r\n\
+            a=label:applicationsharing-video\r\n\
+            a=rtpmap:107 H264/90000\r\n\
+            a=rtpmap:99 rtx/90000\r\n\
+            a=fmtp:99 apt=107\r\n\
+            a=rtpmap:108 AV1/90000\r\n\
+            a=rtpmap:109 rtx/90000\r\n\
+            a=fmtp:109 apt=108\r\n\
+            a=ssrc:99001 cname:remote-share\r\n";
+        call.receive(&with_line(&base, "appsharing_3", remote_multi_codec_share))
+            .await;
+
+        let (browser_offer, signaled) = call.share().await;
+        assert_eq!(
+            call.local_video.share_mid().as_deref(),
+            Some("appsharing_3")
+        );
+        // Browser offer keeps receiving locally while the Teams offer signals sendonly.
+        assert_eq!(
+            direction_of(&browser_offer, "appsharing_3").as_deref(),
+            Some("sendrecv")
+        );
+        assert_eq!(
+            directions_labelled(&signaled.sdp, "applicationsharing-video"),
+            ["sendonly"]
+        );
+        let share_codecs = video_codecs(&signaled.sdp)
+            .into_iter()
+            .find(|(mid, _)| mid == "appsharing_3")
+            .map(|(_, codecs)| codecs)
+            .expect("share line codecs");
+        assert!(
+            share_codecs.contains(&"h264".to_owned())
+                && share_codecs
+                    .iter()
+                    .all(|codec| matches!(codec.as_str(), "h264" | "rtx")),
+            "adopted direct share line must offer H.264/RTX only, got {share_codecs:?}"
+        );
+        call.peer.close();
+    }
+
+    #[tokio::test]
+    async fn incoming_one_to_one_local_start_share_sdp_in_all_three_states() {
+        let make_gathered = |ufrag: &str| {
+            let gathered = Gathered::default();
+            gathered.complete.store(true, Ordering::SeqCst);
+            for c in [
+                format!(
+                    "candidate:10 1 udp 2122260223 192.0.2.10 50000 typ host generation 0 ufrag {ufrag} network-id 1"
+                ),
+                format!(
+                    "candidate:11 1 tcp 1518280447 192.0.2.10 9 typ host tcptype active generation 0 ufrag {ufrag} network-id 1"
+                ),
+                format!(
+                    "candidate:12 1 udp 1686052607 203.0.113.7 50001 typ srflx raddr 192.0.2.10 rport 50000 generation 0 ufrag {ufrag} network-id 1"
+                ),
+                format!(
+                    "candidate:13 1 udp 41885439 198.51.100.9 55084 typ relay raddr 203.0.113.7 rport 50001 generation 0 ufrag {ufrag} network-id 1"
+                ),
+            ] {
+                gathered.push(c);
+            }
+            gathered
+        };
+
+        let run_case = |case: &'static str, remote_share_state: u8| async move {
+            let mut call = IncomingDirectCall::answered().await;
+            let base = with_line(OFFER, "data_2", DATA_LINE);
+            let appshare = REMOTE_SHARE.replace("a=mid:video_2", "a=mid:appsharing_3");
+            match remote_share_state {
+                0 => {} // (a) remote has never shared
+                1 => {
+                    // (b) remote previously shared on appsharing_3, then stopped with unlabeled m=video 0
+                    call.receive(&with_line(&base, "appsharing_3", &appshare))
+                        .await;
+                    let stopped = format!(
+                        "{}\r\nm=video 0 RTP/SAVP 34\r\na=label:applicationsharing-video\r\n",
+                        base.trim_end()
+                    );
+                    call.receive(&stopped).await;
+                    call.local_video.forget_stopped_share_line();
+                }
+                2 => {
+                    // (c) remote is actively sharing on appsharing_3 (takeover)
+                    call.receive(&with_line(&base, "appsharing_3", &appshare))
+                        .await;
+                }
+                _ => unreachable!(),
+            }
+
+            call.start_share();
+            let local_ufrag =
+                crate::sdp::parse(&call.peer.current_local_description().unwrap().to_string())
+                    .unwrap()
+                    .media[0]
+                    .value("ice-ufrag")
+                    .unwrap()
+                    .to_owned();
+            let gathered = make_gathered(&local_ufrag);
+            let (browser_offer, signaled) = build_same_peer_offer(
+                &call.peer,
+                &call.plan,
+                Layout::OneToOne,
+                false,
+                false,
+                true,
+                &call.camera_mid,
+                None,
+                call.local_video.share_mid(),
+                Some(&gathered),
+            )
+            .await
+            .unwrap();
+            call.local_video.apply_pending_share_parameters().unwrap();
+
+            // Verify a second real libwebrtc PeerConnection (simulating Teams Desktop) accepts it!
+            let parsed = crate::sdp::parse(&signaled.sdp).unwrap();
+            assert_eq!(parsed.media[0].port, "55084", "{case}: UDP relay port");
+            let active_shares: Vec<_> = parsed
+                .media
+                .iter()
+                .filter(|m| m.port != "0" && m.value("label") == Some("applicationsharing-video"))
+                .collect();
+            assert_eq!(
+                active_shares.len(),
+                1,
+                "{case}: exactly one active share line"
+            );
+            let share = active_shares[0];
+            assert_eq!(share.direction(), Some("sendonly"), "{case}");
+            assert_eq!(share.port, "55084", "{case}: share port matches UDP relay");
+            assert_eq!(
+                share.value("setup"),
+                Some("active"),
+                "{case}: settled DTLS setup"
+            );
+            assert!(
+                share
+                    .values("rtpmap")
+                    .all(|v| v.to_ascii_lowercase().contains("h264")
+                        || v.to_ascii_lowercase().contains("rtx")),
+                "{case}: share codecs must be H.264/RTX only: {:?}",
+                share.values("rtpmap").collect::<Vec<_>>()
+            );
+            assert!(
+                share.values("fmtp").any(|v| v.contains("max-fs=8160")),
+                "{case}: share advertises 1080p receive capability"
+            );
+            // Data line must not duplicate candidates or emit malformed attributes.
+            let data = parsed
+                .media
+                .iter()
+                .find(|m| m.kind == "x-data")
+                .expect("x-data line");
+            assert_eq!(data.port, "55084", "{case}: x-data port");
+            assert_eq!(
+                data.values("candidate").count(),
+                0,
+                "{case}: x-data must not carry duplicate candidates"
+            );
+            assert_eq!(data.value("setup"), Some("active"), "{case}: x-data setup");
+
+            // Ensure browser_offer is valid and Teams Desktop's side can apply the translated offer.
+            let _ = browser_offer;
+            let remote_seen = crate::sdp::from_teams_offer(&signaled.sdp).unwrap();
+            assert!(parse_sdp(&remote_seen.browser_sdp, SdpType::Offer).is_ok());
+
+            call.peer.close();
+        };
+
+        run_case("(a) never shared", 0).await;
+        run_case("(b) remote shared then stopped port 0", 1).await;
+        run_case("(c) active remote share takeover", 2).await;
     }
 }

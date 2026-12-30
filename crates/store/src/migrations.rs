@@ -189,6 +189,114 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0045_channel_threaded.sql"),
         after: None,
     },
+    Migration {
+        script: include_str!("migrations/0046_draft_sync.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0047_folder_emoji.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0048_folder_unread_only.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0049_leave_team.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0050_message_reminders.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0051_agent_proposal_send_at.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0052_agent_proposal_forward.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0053_agent_proposal_messages.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0054_agent_proposal_importance.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0055_agent_proposal_gif.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0056_chat_threads.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0057_shared_replies.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0058_thread_state.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0059_incoming_channels.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0060_channel_shares.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0061_channel_external_members.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0062_team_thread_id.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0063_agent_uploads.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0064_thread_state_sync.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0065_cleared_history.sql"),
+        after: None,
+    },
+    Migration {
+        script: "",
+        after: Some(search::reindex_formatted),
+    },
+    Migration {
+        script: include_str!("migrations/0066_chat_requests.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0067_guests.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0068_channel_access.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0069_chat_writing.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0070_message_retention.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0071_workflow_right.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

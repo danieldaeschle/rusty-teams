@@ -16,7 +16,19 @@ pub fn load_settings(store: &Store) -> AgentSettings {
 }
 
 pub fn save_settings(store: &Store, settings: &AgentSettings) {
-    let _ = store.set_meta(SETTINGS_KEY, &settings.to_json());
+    let left_a_key = load_settings(store).agents.iter().any(|old| {
+        let kept = settings
+            .agents
+            .iter()
+            .any(|new| new.api_key() == old.api_key());
+        !old.api_key().is_empty() && !kept
+    });
+    let json = settings.to_json();
+    let _ = if left_a_key {
+        store.replace_secret_meta(SETTINGS_KEY, &json)
+    } else {
+        store.set_meta(SETTINGS_KEY, &json)
+    };
 }
 
 pub fn load_runs(store: &Store) -> Vec<AgentRun> {

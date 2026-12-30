@@ -17,6 +17,9 @@ pub struct ConversationPage {
     pub next_url: Option<String>,
 }
 
+const FIND_PAGE_SIZE: usize = 100;
+const FIND_PAGES: usize = 5;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessagePage {
     /// Newest change first, one entry per message id (its newest version).
@@ -149,6 +152,28 @@ impl<T: MessageTransport> ChatListing<T> {
             encode(conversation_id)
         );
         self.message_page(conversation_id, &url).await
+    }
+
+    /// The id of the message posted with `client_message_id`, looked for in the newest pages.
+    pub async fn find_posted(
+        &self,
+        conversation_id: &str,
+        client_message_id: &str,
+    ) -> Result<Option<String>> {
+        let mut page = self.messages(conversation_id, FIND_PAGE_SIZE).await?;
+        for _ in 0..FIND_PAGES {
+            let found = page.messages.iter().find(|message| {
+                crate::id_text(&message["clientmessageid"]).as_deref() == Some(client_message_id)
+            });
+            if let Some(message) = found {
+                return Ok(crate::id_text(&message["id"]));
+            }
+            let Some(link) = page.older_link else {
+                break;
+            };
+            page = self.messages_at(conversation_id, &link).await?;
+        }
+        Ok(None)
     }
 
     /// The older page behind `link`, a [`MessagePage::older_link`] of the same conversation.
@@ -419,6 +444,21 @@ mod tests {
             answers: Mutex::new(answers.into()),
             requests: Mutex::new(Vec::new()),
         }
+    }
+
+    #[tokio::test]
+    async fn a_posted_message_is_found_by_its_client_id_on_an_older_page() {
+        let older = "https://emea.ng.msg.teams.microsoft.com/v1/users/ME/conversations/19%3Ac/messages?startTime=1&syncState=a";
+        let transport = canned(vec![
+            json!({"messages":[{"id":"9","clientmessageid":"1"}],"_metadata":{"backwardLink":older}}),
+            json!({"messages":[{"id":"8","clientmessageid":"2"}]}),
+        ]);
+        let listing = ChatListing::with_transport(&transport, "emea");
+        let found = listing.find_posted("19:c", "2").await.unwrap();
+        assert_eq!(found.as_deref(), Some("8"));
+        let transport = canned(vec![json!({"messages":[{"id":"9","clientmessageid":"1"}]})]);
+        let listing = ChatListing::with_transport(&transport, "emea");
+        assert_eq!(listing.find_posted("19:c", "2").await.unwrap(), None);
     }
 
     #[tokio::test]

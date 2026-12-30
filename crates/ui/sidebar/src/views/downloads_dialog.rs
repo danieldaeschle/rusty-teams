@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{RoleOverride, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::widgets::{icon, symbol};
@@ -20,6 +20,7 @@ use crate::theme::{self, ElevatedSurface as _};
 const CARD_WIDTH: f32 = 520.;
 const CARD_PADDING: f32 = 16.;
 const MAX_POPOVER_HEIGHT: f32 = 400.;
+const MAX_ROWS_HEIGHT: f32 = 300.;
 const SECTION_GAP: f32 = 12.;
 const ROW_GAP: f32 = 4.;
 const CLOSE_SIZE: f32 = 28.;
@@ -131,6 +132,7 @@ pub fn downloads_menu_anchor(
             .ghost()
             .size_0()
             .p_0()
+            .role(RoleOverride::Presentational)
             .tab_stop(false),
     );
     Some(
@@ -205,6 +207,13 @@ impl DownloadsDialog {
     }
 
     fn retry(&mut self, key: DownloadKey, cx: &mut Context<Self>) {
+        if self
+            .app
+            .update(cx, |state, cx| state.retry_bulk_download(&key, None, cx))
+            .is_some()
+        {
+            return;
+        }
         let Some(request) = self.app.read(cx).download_request(&key) else {
             return;
         };
@@ -312,6 +321,7 @@ impl DownloadsDialog {
         h_flex()
             .id(SharedString::from(row_selector(index)))
             .debug_selector(move || row_selector(index))
+            .flex_none()
             .w_full()
             .items_center()
             .gap(px(12.))
@@ -327,21 +337,21 @@ impl DownloadsDialog {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(entry.name.clone()),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .text_color(theme::text_muted())
                             .child(entry.source.clone()),
                     )
                     .children(failed_reason.map(|reason| {
                         div()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .text_color(theme::red_soft())
                             .child(tr_with("downloads.failed", &[("reason", reason.as_str())]))
                     })),
@@ -357,14 +367,25 @@ impl DownloadsDialog {
     ) -> AnyElement {
         match &entry.state {
             DownloadState::Saving(percent) => {
+                if self.app.read(cx).folder_archive_stopping(&entry.key) {
+                    return div()
+                        .flex_none()
+                        .max_w(px(140.))
+                        .text_size(theme::text_caption())
+                        .text_color(theme::text_muted())
+                        .child(tr("shared_tab.folder_archive_stopping"))
+                        .into_any_element();
+                }
                 let fraction = downloads::progress_fraction(Some(&entry.state)).unwrap_or(0.);
-                v_flex()
+                let can_cancel = self.app.read(cx).can_cancel_folder_archive(&entry.key);
+                let key = entry.key.clone();
+                let progress = v_flex()
                     .flex_none()
                     .items_end()
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .text_color(theme::text_muted())
                             .child(percent_label(*percent)),
                     )
@@ -381,7 +402,23 @@ impl DownloadsDialog {
                                     .bg(theme::accent())
                                     .w(relative(fraction)),
                             ),
-                    )
+                    );
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(progress)
+                    .children(can_cancel.then(|| {
+                        action_button(
+                            format!("downloads-cancel-archive-{index}"),
+                            IconName::X,
+                            tr("common.cancel"),
+                            cx.listener(move |this, _, _, cx| {
+                                this.app
+                                    .update(cx, |state, cx| state.cancel_folder_archive(&key, cx))
+                            }),
+                        )
+                    }))
                     .into_any_element()
             }
             DownloadState::Saved(path) => {
@@ -432,16 +469,16 @@ impl DownloadsDialog {
                 .items_center()
                 .justify_center()
                 .py(px(32.))
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text_muted())
                 .child(tr("downloads.empty"))
                 .into_any_element();
         }
         v_flex()
             .id("downloads-rows")
+            .debug_selector(|| "downloads-rows".into())
             .w_full()
-            .flex_1()
-            .min_h_0()
+            .max_h(px(MAX_ROWS_HEIGHT))
             .gap(px(2.))
             .overflow_y_scrollbar()
             .children(
@@ -500,12 +537,87 @@ impl Render for DownloadsDialog {
             .child(self.header(cx))
             .child(
                 v_flex()
-                    .flex_1()
-                    .min_h_0()
+                    .w_full()
                     .px(px(CARD_PADDING))
                     .pt(px(SECTION_GAP))
                     .pb(px(CARD_PADDING))
                     .child(body),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DOWNLOADS_DIALOG_TAG, DOWNLOADS_EMPTY_TAG, DownloadsDialog};
+    use crate::app_state::AppState;
+    use app_base::downloads::DownloadKey;
+    use gpui_kit::{
+        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, WeakEntity, Window, component::v_flex, px,
+    };
+    use std::{path::PathBuf, sync::Arc};
+
+    struct NaturalHeightDialog {
+        dialog: Entity<DownloadsDialog>,
+    }
+
+    impl Render for NaturalHeightDialog {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            v_flex().child(self.dialog.clone())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn downloads_dialog_saved_row_has_visible_intrinsic_height(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let (_, cx) = cx.add_window_view(move |_, cx| {
+            let app = cx.new(|_| {
+                let mut app = AppState::new(store, Default::default());
+                let key = DownloadKey::new("demo", "archive-1", "");
+                assert!(app.downloads.begin(&key, "Specs.zip", "General"));
+                app.downloads.finish(&key, Ok(PathBuf::from("Specs.zip")));
+                assert_eq!(app.downloads.saved_entries().len(), 1);
+                app
+            });
+            let dialog = cx.new(|cx| DownloadsDialog::new(app, WeakEntity::new_invalid(), cx));
+            NaturalHeightDialog { dialog }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let card = cx.debug_bounds(DOWNLOADS_DIALOG_TAG).unwrap();
+        let row = cx
+            .debug_bounds("downloads-dialog/row-0")
+            .expect("saved row exists");
+        let body = cx
+            .debug_bounds("downloads-rows")
+            .expect("scroll body exists");
+        assert!(row.size.height > px(0.) && body.size.height > px(0.));
+        assert!(row.origin.y > card.origin.y + px(20.));
+        assert!(row.origin.y + row.size.height <= card.origin.y + card.size.height);
+        assert!(card.size.height < px(super::MAX_POPOVER_HEIGHT));
+    }
+
+    #[gpui_kit::test]
+    fn downloads_dialog_empty_state_has_visible_intrinsic_height(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let (_, cx) = cx.add_window_view(move |_, cx| {
+            let app = cx.new(|_| AppState::new(store, Default::default()));
+            let dialog = cx.new(|cx| DownloadsDialog::new(app, WeakEntity::new_invalid(), cx));
+            NaturalHeightDialog { dialog }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let card = cx.debug_bounds(DOWNLOADS_DIALOG_TAG).unwrap();
+        let empty = cx
+            .debug_bounds(DOWNLOADS_EMPTY_TAG)
+            .expect("empty state exists");
+        assert!(empty.size.height > px(0.));
+        assert!(empty.origin.y + empty.size.height <= card.origin.y + card.size.height);
     }
 }

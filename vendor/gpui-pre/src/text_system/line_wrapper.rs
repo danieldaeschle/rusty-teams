@@ -526,6 +526,12 @@ impl LineWrapper {
         // Latin Extended-B
         // https://en.wikipedia.org/wiki/Latin_Extended-B
         matches!(c, '\u{0180}'..='\u{024F}') ||
+        // Greek, with the letters that carry breathings
+        // https://en.wikipedia.org/wiki/Greek_script_in_Unicode
+        matches!(c, '\u{0370}'..='\u{03FF}') ||
+        matches!(c, '\u{1F00}'..='\u{1FFF}') ||
+        // The raised dot, the Greek semicolon as keyboards type it
+        matches!(c, '\u{00B7}') ||
         // Cyrillic for Russian, Ukrainian, etc.
         // https://en.wikipedia.org/wiki/Cyrillic_script_in_Unicode
         matches!(c, '\u{0400}'..='\u{04FF}') ||
@@ -1282,6 +1288,10 @@ mod tests {
         assert_word("ĀāĂăĄąĆćĈĉĊċČčĎď");
         // Latin Extended-B
         assert_word("ƀƁƂƃƄƅƆƇƈƉƊƋƌƍƎƏ");
+        // Greek
+        assert_word("Καλημέρα;");
+        assert_word("Καλημέρα·");
+        assert_word("ᾠδή");
         // Cyrillic
         assert_word("АБВГДЕЖЗИЙКЛМНОП");
         // Vietnamese (https://github.com/zed-industries/zed/issues/23245)

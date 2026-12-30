@@ -47,7 +47,7 @@ pub fn file_badge(kind: FileKind, size: f32) -> Div {
         .rounded(px(7.))
         .bg(theme::color(style.color))
         .text_color(gpui_kit::white())
-        .text_size(px(10.5))
+        .text_size(theme::text_caption())
         .font_weight(FontWeight::BOLD)
         .when(style.label.is_empty(), |badge| {
             badge.child(icon(IconName::File, 16., gpui_kit::white()))

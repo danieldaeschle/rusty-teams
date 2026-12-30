@@ -33,10 +33,10 @@ std::unique_ptr<DesktopCapturer> new_desktop_capturer(
 #ifdef _WIN64
   switch (options.source_type) {
     case SourceType::Screen:
-      webrtc_options.set_allow_wgc_screen_capturer(true);
+      webrtc_options.set_allow_wgc_screen_capturer(options.allow_wgc);
       break;
     case SourceType::Window:
-      webrtc_options.set_allow_wgc_window_capturer(true);
+      webrtc_options.set_allow_wgc_window_capturer(options.allow_wgc);
       // https://github.com/webrtc-sdk/webrtc/blob/m137_release/modules/desktop_capture/desktop_capture_options.h#L133-L142
       webrtc_options.set_enumerate_current_process_windows(false);
       break;

@@ -7,6 +7,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use mcp::{ListedTool, ToolSession};
 
+use super::provider_keys::with_api_key;
+
 const SYSTEM: &str = "You help with one Teams message. Use the tools to read what you need and to propose a reply or a reaction. You never send anything yourself.";
 const ROUNDS: usize = 8;
 
@@ -18,6 +20,33 @@ pub async fn run_chat(
     events: mpsc::UnboundedSender<RunUpdate>,
     mut stop: oneshot::Receiver<()>,
 ) -> RunOutcome {
+    let mut stop_armed = true;
+    // The keyring may wait for its password.
+    let mut key = std::pin::pin!(with_api_key(profile));
+    let found = loop {
+        tokio::select! {
+            biased;
+            result = &mut stop, if stop_armed => {
+                if result.is_ok() {
+                    return RunOutcome { status: RunStatus::Stopped, exit_code: None };
+                }
+                stop_armed = false;
+            }
+            found = &mut key => break found,
+        }
+    };
+    let profile = match found {
+        Ok(profile) => profile,
+        Err(message) => {
+            return RunOutcome {
+                status: RunStatus::Failed {
+                    message,
+                    stderr_tail: Vec::new(),
+                },
+                exit_code: None,
+            };
+        }
+    };
     let session = match endpoint {
         Some(endpoint) => {
             match ToolSession::connect(&mcp::McpEndpoint {
@@ -49,7 +78,6 @@ pub async fn run_chat(
         None => Vec::new(),
     };
     let mut messages = vec![ChatMessage::user(prompt)];
-    let mut stop_armed = true;
     for _ in 0..ROUNDS {
         let turn = tokio::select! {
             biased;

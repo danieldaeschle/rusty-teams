@@ -26,7 +26,7 @@ NOT_CODE = re.compile(
     r"|^\.github/scripts/(?!code_changed\.py$)"
     r"|^\.github/workflows/(?!test\.yml$)[^/]+$"
     r"|^\.github/(pull_request_template\.md|FUNDING\.yml|dependabot\.yml|app-demo\.png)$"
-    r"|^(AGENTS|CLAUDE|CONTRIBUTING|GUARDRAILS|ROADMAP|SECURITY)\.md$"
+    r"|^(AGENTS|CLAUDE|CONTRIBUTING|GUARDRAILS|SECURITY)\.md$"
     r"|^(LICENSE|cliff\.toml|flake\.nix|flake\.lock|\.gitignore)$"
 )
 

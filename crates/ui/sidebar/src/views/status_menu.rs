@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{counted, joined};
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -116,6 +117,7 @@ pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<Any
     let person = state.directory.me.clone()?;
     let presence = state.directory.presence_of(&person.user_id);
     let summary = state_summary(&state.own_status, state.own_presence_kind(), &Local::now());
+    let spoken = joined([person.display_name.clone(), summary.label.clone()]);
     let context = MenuContext {
         app: app.clone(),
         email: state.own_email.clone(),
@@ -145,6 +147,7 @@ pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<Any
             .flex_none()
             .child(
                 Button::new("title-own-status")
+                    .accessibility_label(spoken)
                     .tooltip(version_tooltip())
                     .ghost()
                     .p_0()
@@ -211,7 +214,7 @@ fn header(context: &MenuContext, cx: &App) -> Div {
         div()
             .w_full()
             .truncate()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(color)
             .child(text)
     };
@@ -236,7 +239,7 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(14.))
+                                .text_size(theme::text_body())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
                                 .child(context.person.display_name.clone()),
@@ -250,7 +253,7 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                         .gap(px(4.))
                         .items_center()
                         .cursor_pointer()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_soft())
                         .hover(|link| link.text_color(theme::accent_text()))
                         .child(tr("status_menu.view_account"))
@@ -279,7 +282,7 @@ fn sign_out_link(app: Entity<AppState>) -> impl IntoElement {
         .child(
             Button::new("status-menu-sign-out")
                 .text()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_soft())
                 .label(tr("status_menu.sign_out"))
                 .on_click(move |_, window, cx| {
@@ -358,6 +361,7 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
             |popup, (org, label, active, unread, sign_in, mute)| {
                 let mute_id = SharedString::from(format!("org-live-blocked-{}", org.id));
                 let app = app.clone();
+                let spoken = org_label(&label, unread, sign_in, mute);
                 popup.item(
                     PopupMenuItem::element(move |_, _| {
                         h_flex()
@@ -373,14 +377,27 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
                                 row.child(count_badge(unread.min(u32::MAX as usize) as u32, false))
                             })
                     })
+                    .aria_label(spoken)
                     .checked(active)
                     .on_click(move |_, _, cx| {
-                        app.update(cx, |state, cx| state.switch_org(&org, None, cx));
+                        app.update(cx, |state, cx| state.switch_org(&org, cx));
                     }),
                 )
             },
         )
         .separator()
+}
+
+/// What a screen reader says for an organization: its name, then what the signs beside it mean.
+fn org_label(name: &str, unread: usize, sign_in: bool, mute: bool) -> String {
+    let sign = |shown: bool, key: &str| if shown { tr(key) } else { String::new() };
+    let new_messages = (unread > 0).then(|| counted(&tr("sidebar.filter.unread"), unread));
+    joined([
+        name.to_owned(),
+        sign(sign_in, "status_menu.org_sign_in"),
+        sign(mute, "status_menu.org_live_blocked"),
+        new_messages.unwrap_or_default(),
+    ])
 }
 
 fn pause_item(

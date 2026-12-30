@@ -1,14 +1,16 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::io::Read as _;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use futures_util::future::join_all;
+use futures_util::stream::{self, StreamExt as _};
 use serde_json::{Value, json};
 
 use crate::app::{App, is_on_origin};
+use crate::error::NATIVE_TIMEOUT_PREFIX;
 use crate::request::{ApiResponse, Method, Request};
 use crate::scope::Scope;
 use crate::session::Session;
@@ -78,10 +80,34 @@ impl SharedFailure {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefreshPolicy {
+    Normal,
+    Forced,
+    AccessOverviewInitial,
+    AccessOverview,
+}
+
+impl RefreshPolicy {
+    fn from_force(force: bool) -> Self {
+        if force { Self::Forced } else { Self::Normal }
+    }
+
+    fn forced(self) -> bool {
+        matches!(self, Self::Forced | Self::AccessOverview)
+    }
+
+    fn isolated_access(self) -> bool {
+        matches!(self, Self::AccessOverviewInitial | Self::AccessOverview)
+    }
+}
+
 /// Sends requests from Rust; the app tab is asked only for an access token, which stays in memory until shortly before it expires.
 pub(crate) struct NativeHttp {
     client: reqwest::Client,
     tokens: Mutex<HashMap<TokenKey, HeldToken>>,
+    // Only the explicit access overview schedules a deferred, scoped refresh.
+    access_refresh: Mutex<HashMap<TokenKey, Arc<Instant>>>,
     /// One lookup per scope at a time: callers that miss together share its answer.
     lookups: Mutex<HashMap<TokenKey, Arc<tokio::sync::Mutex<()>>>>,
     /// When a scope's last lookup failed, whether it was forced, and its auth failure detail:
@@ -97,6 +123,7 @@ pub(crate) struct NativeHttp {
 const DIRECT_DOWN_FOR: Duration = Duration::from_secs(180);
 /// A TLS handshake that stalls must not hold a request for the whole timeout.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const GZIP: &str = "gzip";
 const BAD_BASE64: &str = "request body is no valid base64";
 /// Start of the reason when there was no connection at all, so nothing was sent.
 const NOT_CONNECTED: &str = "not connected";
@@ -140,6 +167,7 @@ impl NativeHttp {
         Some(NativeHttp {
             client,
             tokens: Mutex::new(HashMap::new()),
+            access_refresh: Mutex::new(HashMap::new()),
             lookups: Mutex::new(HashMap::new()),
             failed: Mutex::new(HashMap::new()),
             max_bytes,
@@ -182,6 +210,59 @@ impl NativeHttp {
             .remove(&TokenKey::of(scope));
     }
 
+    /// Do not evict a token already replaced by a concurrent lookup. A
+    /// rejected access-overview token schedules refresh on the next explicit
+    /// overview only; the current request is never retried.
+    pub(crate) fn reject_access_overview_token(&self, scope: &Scope, rejected: &str) {
+        let key = TokenKey::of(scope);
+        let mut tokens = self.tokens.lock().expect("token lock");
+        if tokens.get(&key).is_some_and(|held| held.token != rejected) {
+            return;
+        }
+        tokens.remove(&key);
+        self.access_refresh
+            .lock()
+            .expect("access refresh lock")
+            .insert(key, Arc::new(Instant::now()));
+    }
+
+    pub(crate) async fn access_overview_token(
+        &self,
+        session: &Session,
+        scope: &Scope,
+    ) -> Option<(App, String)> {
+        let key = TokenKey::of(scope);
+        let marker = self
+            .access_refresh
+            .lock()
+            .expect("access refresh lock")
+            .get(&key)
+            .cloned();
+        let credential = if let Some(marker) = &marker {
+            if let Some(held) = self.held(scope, Some(**marker)) {
+                held
+            } else {
+                self.token_with_policy(session, scope, RefreshPolicy::AccessOverview)
+                    .await?
+            }
+        } else {
+            self.token_with_policy(session, scope, RefreshPolicy::AccessOverviewInitial)
+                .await?
+        };
+        // Failure or cancellation leaves the request for refresh pending.
+        // A later rejection must not be cleared by a prior lookup.
+        if let Some(marker) = marker {
+            let mut pending = self.access_refresh.lock().expect("access refresh lock");
+            if pending
+                .get(&key)
+                .is_some_and(|current| Arc::ptr_eq(current, &marker))
+            {
+                pending.remove(&key);
+            }
+        }
+        Some(credential)
+    }
+
     /// The held token, if still usable. With `fresh_since`, only one a forced lookup got after
     /// that moment: a 401 asks for a new token, and the app cache may still hold the old one.
     fn held(&self, scope: &Scope, fresh_since: Option<Instant>) -> Option<(App, String)> {
@@ -222,6 +303,31 @@ impl NativeHttp {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<(App, String), E>>,
     {
+        self.single_flight_for_policy(
+            scope,
+            RefreshPolicy::from_force(force_refresh),
+            margin,
+            lookup,
+            describe_error,
+            shared_failure,
+        )
+        .await
+    }
+
+    async fn single_flight_for_policy<E, F, Fut>(
+        &self,
+        scope: &Scope,
+        policy: RefreshPolicy,
+        margin: Duration,
+        lookup: F,
+        describe_error: impl FnOnce(&E) -> Option<SharedFailure>,
+        shared_failure: impl FnOnce(Option<SharedFailure>) -> E,
+    ) -> Result<(App, String), E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<(App, String), E>>,
+    {
+        let force_refresh = policy.forced();
         let asked = Instant::now();
         if !force_refresh && let Some(held) = self.held(scope, None) {
             trace_token("token cached");
@@ -261,6 +367,13 @@ impl NativeHttp {
                 Ok((app, token))
             }
             Err(error) => {
+                // An overview lookup (initial or deferred refresh) is not a failure
+                // of a concurrent file transfer. Preserve any replacement and let
+                // ordinary waiters try their own lookup. The shared per-scope gate
+                // still serializes token acquisition, including its bounded wait.
+                if policy.isolated_access() {
+                    return Err(error);
+                }
                 // A forced lookup means the held token was refused. Without a fresh one, the next
                 // caller looks in the app cache again: Teams may have renewed the token itself.
                 if force_refresh {
@@ -340,17 +453,14 @@ impl NativeHttp {
         } else {
             Some(self.token(session, scope, force_refresh).await?)
         };
+        // Withdrawn while it waited for the token: the page path says so.
+        if session.is_revoked() {
+            return None;
+        }
         if let Some(trace) = current() {
             trace.set_phase(Phase::Answer);
         }
-        let mut answers = Vec::with_capacity(requests.len());
-        for chunk in requests.chunks(CONCURRENCY) {
-            let mut pending = Vec::with_capacity(chunk.len());
-            for request in chunk {
-                pending.push(self.execute(request, credential.as_ref()));
-            }
-            answers.extend(join_all(pending).await);
-        }
+        let answers = self.execute_all(requests, credential.as_ref()).await;
         if requests
             .iter()
             .zip(&answers)
@@ -361,19 +471,60 @@ impl NativeHttp {
         Some(answers)
     }
 
-    async fn token(
+    /// Sends `requests` and gives the answers in their order. The next request starts as soon as one
+    /// of the [`CONCURRENCY`] under way is answered.
+    async fn execute_all(
+        &self,
+        requests: &[&Request],
+        credential: Option<&(App, String)>,
+    ) -> Vec<ApiResponse> {
+        let mut pending = Vec::with_capacity(requests.len());
+        for (index, request) in requests.iter().enumerate() {
+            let answer = self.execute(request, credential);
+            pending.push(async move { (index, answer.await) });
+        }
+        // Not `buffered`: there an answer that waits for a slow one before it still takes a place.
+        let mut answers: Vec<_> = stream::iter(pending)
+            .buffer_unordered(CONCURRENCY)
+            .collect()
+            .await;
+        answers.sort_unstable_by_key(|(index, _)| *index);
+        answers.into_iter().map(|(_, answer)| answer).collect()
+    }
+
+    pub(crate) async fn token(
         &self,
         session: &Session,
         scope: &Scope,
         force_refresh: bool,
     ) -> Option<(App, String)> {
+        self.token_with_policy(session, scope, RefreshPolicy::from_force(force_refresh))
+            .await
+    }
+
+    async fn token_with_policy(
+        &self,
+        session: &Session,
+        scope: &Scope,
+        policy: RefreshPolicy,
+    ) -> Option<(App, String)> {
+        let force_refresh = policy.forced();
         let margin = session.config.refresh_margin;
         let lookup = move || async move {
             let started = tokio::time::Instant::now();
             let mut failure: Option<SharedFailure> = None;
             for app in session.config.apps.iter().copied() {
                 match session
-                    .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh, false)
+                    .run_with_token_with_reason(
+                        app,
+                        scope,
+                        TOKEN_BODY,
+                        &json!({}),
+                        force_refresh,
+                        Duration::ZERO,
+                        false,
+                        crate::events::CallReason::BackgroundTokenLookup,
+                    )
                     .await
                 {
                     Ok(Value::String(token)) => {
@@ -406,7 +557,7 @@ impl NativeHttp {
         };
         // A token without a readable expiry is a lookup that worked, so it is not shared as a
         // failure, but it is not held either, and the page path sends the requests instead.
-        self.single_flight(scope, force_refresh, margin, lookup, Clone::clone, |_| None)
+        self.single_flight_for_policy(scope, policy, margin, lookup, Clone::clone, |_| None)
             .await
             .ok()
             .filter(|(_, token)| usable_until(token, margin).is_some())
@@ -444,9 +595,12 @@ impl NativeHttp {
                     self.mark_down(&request.url);
                 }
                 // the source chain says what failed (reset, timeout, tls), the top line only "error sending request"
+                let timed_out = error.is_timeout() && !never_sent;
                 let error = error.without_url();
                 let mut reason = if never_sent {
                     format!("{NOT_CONNECTED}: {error}")
+                } else if timed_out {
+                    format!("{NATIVE_TIMEOUT_PREFIX}{error}")
                 } else {
                     error.to_string()
                 };
@@ -558,12 +712,38 @@ impl NativeHttp {
             .get("Location")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let bytes = match read_bounded(&mut response, self.max_bytes).await? {
+        let gzip = is_gzip(&response);
+        let mut bytes = match read_bounded(&mut response, self.max_bytes).await? {
             Ok(bytes) => bytes,
             Err(size) => {
                 return Ok(too_large(size, self.max_bytes));
             }
         };
+        // An empty body carries no gzip header to read, whatever the answer says.
+        if gzip && !bytes.is_empty() {
+            bytes = match unpack(&bytes, self.max_bytes) {
+                Ok(unpacked) if unpacked.len() as u64 > self.max_bytes => {
+                    return Ok(too_large(unpacked.len() as u64, self.max_bytes));
+                }
+                Ok(unpacked) => unpacked,
+                Err(error) => {
+                    let host = host_of(&request.url);
+                    log::warn!("session: compressed answer of {host} cannot be read: {error}");
+                    // Only a read that worked may count as failed. A write arrived, sending it again
+                    // could post twice, and a refusal stays one for the token or the wait.
+                    if verb == Method::Get && (200..300).contains(&status) {
+                        return Ok(ApiResponse {
+                            status: 0,
+                            body: Value::String(format!(
+                                "compressed answer cannot be read: {error}"
+                            )),
+                            retry_after: None,
+                        });
+                    }
+                    Vec::new()
+                }
+            };
+        }
         let text = String::from_utf8(bytes)
             .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
         let mut body = if text.is_empty() {
@@ -597,6 +777,11 @@ impl NativeHttp {
             .request(reqwest_method(send.verb), send.url)
             .timeout(send.timeout);
         let mut has_content_type = false;
+        // A browser asks for it by itself. Files are mostly compressed already, and a part of one
+        // (`Range`) cannot be unpacked alone.
+        if !request.binary {
+            builder = builder.header(reqwest::header::ACCEPT_ENCODING, GZIP);
+        }
         for (name, value) in &request.headers {
             let lower = name.to_ascii_lowercase();
             if send.strip_credentials && is_credential_header(&lower) {
@@ -756,6 +941,23 @@ async fn read_bounded(
     Ok(Ok(bytes))
 }
 
+fn is_gzip(response: &reqwest::Response) -> bool {
+    response
+        .headers()
+        .get(reqwest::header::CONTENT_ENCODING)
+        .is_some_and(|encoding| encoding.as_bytes().eq_ignore_ascii_case(GZIP.as_bytes()))
+}
+
+/// Stops one byte after `max_bytes`: a small answer can unpack to any size. Ignores what follows the
+/// compressed data, as browsers do.
+fn unpack(bytes: &[u8], max_bytes: u64) -> std::io::Result<Vec<u8>> {
+    let mut unpacked = Vec::new();
+    flate2::read::GzDecoder::new(bytes)
+        .take(max_bytes + 1)
+        .read_to_end(&mut unpacked)?;
+    Ok(unpacked)
+}
+
 fn too_large(size: u64, max_bytes: u64) -> ApiResponse {
     ApiResponse {
         status: 413,
@@ -865,6 +1067,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_request_timeout_is_classified_without_replaying_a_write() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut bytes).await;
+            // Keep the accepted request open past the per-hop timeout.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let http = NativeHttp::new(Duration::from_secs(1), 1024).unwrap();
+        let mut request = Request::get(format!("http://{address}/"));
+        request.method = Method::Post;
+        let answer = http.execute(&request, None).await;
+        server.abort();
+        assert_eq!(answer.status, 0);
+        assert!(
+            answer
+                .body
+                .as_str()
+                .is_some_and(|reason| reason.starts_with(NATIVE_TIMEOUT_PREFIX)),
+            "{:?}",
+            answer.body
+        );
+        assert!(!page_may_retry(&request, &answer));
+        let error = crate::Error::api(answer.status, &request.url, answer.body);
+        assert!(error.is_native_request_timeout());
+    }
+
+    #[tokio::test]
     async fn a_write_that_was_answered_with_a_redirect_is_not_sent_again() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -926,6 +1158,161 @@ mod tests {
         assert_eq!(tab.expressions().len(), 2, "each caller looks it up");
     }
 
+    /// Answers `/<name>/<milliseconds>` with the name after that time and counts how many requests
+    /// were open at once.
+    async fn answer_after_a_while(
+        listener: tokio::net::TcpListener,
+        most: Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let open = Arc::new(AtomicUsize::new(0));
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (open, most) = (open.clone(), most.clone());
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(socket.read_u8().await.unwrap());
+                }
+                most.fetch_max(open.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                let head = String::from_utf8(head).unwrap();
+                let path = head.split(' ').nth(1).unwrap();
+                let (name, wait) = path[1..].split_once('/').unwrap();
+                tokio::time::sleep(Duration::from_millis(wait.parse().unwrap())).await;
+                open.fetch_sub(1, Ordering::SeqCst);
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{name}",
+                    name.len()
+                );
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            });
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_answer_does_not_hold_back_the_rest_of_a_batch() {
+        const SLOW: Duration = Duration::from_millis(1000);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let most = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let server = tokio::spawn(answer_after_a_while(listener, most.clone()));
+        // One slow request in each of the three groups of six.
+        let requests: Vec<Request> = (0..18)
+            .map(|index| {
+                let wait = if index % CONCURRENCY == 0 {
+                    SLOW.as_millis()
+                } else {
+                    20
+                };
+                Request::get(format!("http://{address}/n{index}/{wait}"))
+            })
+            .collect();
+        let http = NativeHttp::new(Duration::from_secs(10), 1024).unwrap();
+        let started = Instant::now();
+        let answers = http
+            .execute_all(&requests.iter().collect::<Vec<_>>(), None)
+            .await;
+        let took = started.elapsed();
+        server.abort();
+        let names: Vec<_> = answers.iter().map(|answer| answer.body.clone()).collect();
+        let expected: Vec<_> = (0..18).map(|index| json!(format!("n{index}"))).collect();
+        assert_eq!(names, expected);
+        assert!(most.load(std::sync::atomic::Ordering::SeqCst) <= CONCURRENCY);
+        assert!(took < SLOW * 2, "{took:?}");
+    }
+
+    fn gzip(body: &[u8]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(body).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    /// Sends `request` (its path is `/`) to a server that answers with `status` and `body` as gzip.
+    /// Gives the answer and the head the server got.
+    async fn answered_with_gzip(
+        http: &NativeHttp,
+        request: impl FnOnce(String) -> Request,
+        status: &'static str,
+        body: Vec<u8>,
+    ) -> (ApiResponse, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let request = request(format!("http://{}/", listener.local_addr().unwrap()));
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(socket.read_u8().await.unwrap());
+            }
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nContent-Encoding: gzip\r\nRetry-After: 7\r\nLocation: /messages/5\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(answer.as_bytes()).await.unwrap();
+            socket.write_all(&body).await.unwrap();
+            String::from_utf8(head).unwrap().to_lowercase()
+        });
+        let answer = http.execute(&request, None).await;
+        (answer, server.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_asked_for_and_read_compressed() {
+        let http = NativeHttp::new(Duration::from_secs(5), 1 << 20).unwrap();
+        let body = json!({"value": vec!["Grüezi"; 500]});
+        let packed = gzip(body.to_string().as_bytes());
+        let (answer, head) = answered_with_gzip(&http, Request::get, "200 OK", packed).await;
+        assert!(head.contains("accept-encoding: gzip\r\n"), "{head}");
+        assert_eq!(answer.status, 200);
+        assert!(answer.body["value"] == body["value"]);
+    }
+
+    #[tokio::test]
+    async fn an_empty_answer_that_calls_itself_gzip_is_read() {
+        let http = NativeHttp::new(Duration::from_secs(5), 1 << 20).unwrap();
+        let post = |url| Request {
+            method: Method::Post,
+            ..Request::get(url)
+        };
+        let (answer, _) = answered_with_gzip(&http, post, "201 Created", Vec::new()).await;
+        assert_eq!(answer.status, 201);
+        assert_eq!(answer.body, json!({"location": "/messages/5"}));
+    }
+
+    #[tokio::test]
+    async fn a_file_is_not_asked_for_compressed() {
+        let http = NativeHttp::new(Duration::from_secs(5), 1 << 20).unwrap();
+        let (_, head) =
+            answered_with_gzip(&http, Request::binary_get, "200 OK", gzip(b"file")).await;
+        assert!(!head.contains("accept-encoding"), "{head}");
+    }
+
+    #[tokio::test]
+    async fn a_compressed_answer_keeps_the_size_limit_and_a_broken_one_is_an_error() {
+        let http = NativeHttp::new(Duration::from_secs(5), 10_000).unwrap();
+        let packed = gzip(&vec![b'a'; 1_000_000]);
+        assert!(packed.len() < 10_000);
+        let (answer, _) = answered_with_gzip(&http, Request::get, "200 OK", packed).await;
+        assert_eq!(answer.status, 413);
+
+        let mut cut = gzip(&[b'a'; 5_000]);
+        cut.truncate(cut.len() / 2);
+        let (answer, _) = answered_with_gzip(&http, Request::get, "200 OK", cut.clone()).await;
+        assert_eq!(answer.status, 0);
+        let post = |url| Request {
+            method: Method::Post,
+            ..Request::get(url)
+        };
+        let (answer, _) = answered_with_gzip(&http, post, "201 Created", cut.clone()).await;
+        assert_eq!(answer.status, 201);
+        assert_eq!(answer.body, json!({"location": "/messages/5"}));
+        let (answer, _) = answered_with_gzip(&http, Request::get, "429 Slow Down", cut).await;
+        assert_eq!(answer.status, 429);
+        assert_eq!(answer.retry_after.as_deref(), Some("7"));
+    }
+
     fn token_expiring_at(exp: u64) -> String {
         format!(
             "e30.{}.sig",
@@ -950,6 +1337,239 @@ mod tests {
             .await;
         assert_eq!(answer, Err("no refresh token"));
         assert!(native.held(&scope, None).is_none());
+    }
+
+    #[test]
+    fn access_overview_401_marks_only_rejected_scope_and_token() {
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let different_tenant = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("Files.ReadWrite");
+        let other_scope = Scope::graph("User.Read");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let rejected = token_expiring_at(now + 3600);
+        let fresh = token_expiring_at(now + 7200);
+        native.keep(&scope, App::Teams, &rejected, Duration::ZERO, false);
+        native.keep(&other_scope, App::Teams, &rejected, Duration::ZERO, false);
+        different_tenant.keep(&scope, App::Teams, &rejected, Duration::ZERO, false);
+        native.reject_access_overview_token(&scope, &rejected);
+        assert!(native.held(&scope, None).is_none());
+        let mark = native
+            .access_refresh
+            .lock()
+            .unwrap()
+            .get(&TokenKey::of(&scope))
+            .cloned()
+            .unwrap();
+        assert!(native.held(&other_scope, None).is_some());
+        assert!(different_tenant.held(&scope, None).is_some());
+        assert!(different_tenant.access_refresh.lock().unwrap().is_empty());
+        native.keep(&scope, App::Teams, &fresh, Duration::ZERO, true);
+        native.reject_access_overview_token(&scope, &rejected);
+        assert_eq!(native.held(&scope, Some(*mark)).unwrap().1, fresh);
+        assert!(Arc::ptr_eq(
+            native
+                .access_refresh
+                .lock()
+                .unwrap()
+                .get(&TokenKey::of(&scope))
+                .unwrap(),
+            &mark
+        ));
+        native.reject_access_overview_token(&scope, &fresh);
+        assert!(native.held(&scope, None).is_none());
+        assert!(!Arc::ptr_eq(
+            native
+                .access_refresh
+                .lock()
+                .unwrap()
+                .get(&TokenKey::of(&scope))
+                .unwrap(),
+            &mark
+        ));
+    }
+
+    #[tokio::test]
+    async fn access_overview_401_refreshes_only_on_the_next_explicit_lookup() {
+        use crate::session::SessionConfig;
+        use crate::test_tab::ScriptedTab;
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("Files.ReadWrite");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let rejected = token_expiring_at(now + 3600);
+        let fresh = token_expiring_at(now + 7200);
+        let tab = ScriptedTab::answering(vec![json!(fresh)]);
+        let session = Session::with_transport(
+            tab.clone(),
+            SessionConfig {
+                native_http: true,
+                ..SessionConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        native.keep(&scope, App::Teams, &rejected, Duration::ZERO, false);
+        assert_eq!(
+            native
+                .access_overview_token(&session, &scope)
+                .await
+                .unwrap()
+                .1,
+            rejected
+        );
+        native.reject_access_overview_token(&scope, &rejected);
+        assert!(tab.expressions().is_empty());
+        assert_eq!(
+            native
+                .access_overview_token(&session, &scope)
+                .await
+                .unwrap()
+                .1,
+            fresh
+        );
+        let calls = tab.expressions();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].contains("\"forceRefresh\":true"));
+        assert!(native.access_refresh.lock().unwrap().is_empty());
+        assert_eq!(
+            native
+                .access_overview_token(&session, &scope)
+                .await
+                .unwrap()
+                .1,
+            fresh
+        );
+        assert_eq!(tab.expressions().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn access_overview_failed_refresh_preserves_ordinary_replacement() {
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("Files.ReadWrite");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let rejected = token_expiring_at(now + 3600);
+        let replacement = token_expiring_at(now + 7200);
+        native.keep(&scope, App::Teams, &rejected, Duration::ZERO, false);
+        native.reject_access_overview_token(&scope, &rejected);
+        native.keep(&scope, App::Teams, &replacement, Duration::ZERO, false);
+        let answer = native
+            .single_flight_for_policy(
+                &scope,
+                RefreshPolicy::AccessOverview,
+                Duration::ZERO,
+                || async { Err("overview refresh failed") },
+                |_| None,
+                |_| "shared",
+            )
+            .await;
+        assert_eq!(answer, Err("overview refresh failed"));
+        assert_eq!(native.held(&scope, None).unwrap().1, replacement);
+        assert!(
+            native
+                .access_refresh
+                .lock()
+                .unwrap()
+                .contains_key(&TokenKey::of(&scope))
+        );
+        assert!(native.failed.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn access_overview_failure_does_not_fail_an_ordinary_waiter() {
+        assert_access_overview_failure_is_isolated(RefreshPolicy::AccessOverview).await;
+    }
+
+    #[tokio::test]
+    async fn access_overview_cold_failure_does_not_fail_an_ordinary_waiter() {
+        assert_access_overview_failure_is_isolated(RefreshPolicy::AccessOverviewInitial).await;
+    }
+
+    async fn assert_access_overview_failure_is_isolated(policy: RefreshPolicy) {
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("Files.ReadWrite");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let token = token_expiring_at(now + 3600);
+        let (release, wait) = tokio::sync::oneshot::channel();
+        let mut overview = Box::pin(native.single_flight_for_policy(
+            &scope,
+            policy,
+            Duration::ZERO,
+            || async {
+                wait.await.unwrap();
+                Err("overview refresh failed")
+            },
+            |_| None,
+            |_| "shared",
+        ));
+        assert!(futures_util::poll!(overview.as_mut()).is_pending());
+        let mut ordinary = Box::pin(native.single_flight(
+            &scope,
+            false,
+            Duration::ZERO,
+            || async { Ok((App::Teams, token.clone())) },
+            |_| None,
+            |_| "shared",
+        ));
+        assert!(futures_util::poll!(ordinary.as_mut()).is_pending());
+        release.send(()).unwrap();
+        assert_eq!(overview.await, Err("overview refresh failed"));
+        assert_eq!(ordinary.await, Ok((App::Teams, token)));
+    }
+
+    #[tokio::test]
+    async fn access_overview_cold_lookup_uses_ordinary_token_without_force() {
+        use crate::session::SessionConfig;
+        use crate::test_tab::ScriptedTab;
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("Files.ReadWrite");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let fresh = token_expiring_at(now + 7200);
+        let tab = ScriptedTab::answering(vec![json!(fresh)]);
+        let session = Session::with_transport(
+            tab.clone(),
+            SessionConfig {
+                native_http: true,
+                ..SessionConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            native
+                .access_overview_token(&session, &scope)
+                .await
+                .unwrap()
+                .1,
+            fresh,
+        );
+        let calls = tab.expressions();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].contains("\"forceRefresh\":false"));
+        assert_eq!(native.held(&scope, None).unwrap().1, fresh);
+        assert!(native.access_refresh.lock().unwrap().is_empty());
+        assert_eq!(
+            native
+                .access_overview_token(&session, &scope)
+                .await
+                .unwrap()
+                .1,
+            fresh,
+        );
+        assert_eq!(tab.expressions().len(), 1);
     }
 
     #[test]

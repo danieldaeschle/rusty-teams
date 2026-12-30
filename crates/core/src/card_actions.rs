@@ -1,7 +1,10 @@
-use chatsvc::{ChatApp, InvokeRequest, InvokeResponse, TaskContent, TaskContinue, TaskResponse};
-use serde_json::Value;
+use chatsvc::{
+    ChatApp, DialogLength, InvokeRequest, InvokeResponse, TaskContent, TaskContinue, TaskResponse,
+};
+use serde_json::{Value, json};
 
 use crate::adaptive_card::{CardAction, ExecuteAction, ExecuteTrigger, task_value};
+use crate::bot_notes::BotReaction;
 use crate::card_inputs::{
     ChoiceQuery, InputChoice, SEARCH_INVOKE_NAME, parse_search_results, search_request_value,
 };
@@ -11,8 +14,10 @@ use crate::receipts::locked;
 use crate::remote::Remote;
 
 const TASK_SUBMIT_NAME: &str = "task/submit";
-const DEFAULT_DIALOG_WIDTH: u32 = 520;
-const DEFAULT_DIALOG_HEIGHT: u32 = 400;
+const FEEDBACK_FORM_NAME: &str = "message/fetchTask";
+const FEEDBACK_SUBMIT_NAME: &str = "message/submitAction";
+const DEFAULT_DIALOG_WIDTH: DialogLength = DialogLength::Pixels(520);
+const DEFAULT_DIALOG_HEIGHT: DialogLength = DialogLength::Pixels(400);
 const MAX_FAILURE_CHARS: usize = 200;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,8 +32,8 @@ pub enum CardActionOutcome {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskDialog {
     pub title: Option<String>,
-    pub width: u32,
-    pub height: u32,
+    pub width: DialogLength,
+    pub height: DialogLength,
     pub kind: TaskDialogKind,
 }
 
@@ -178,6 +183,41 @@ impl<R: Remote> SyncEngine<R> {
             task_value(data),
         )
         .await
+    }
+
+    /// Asks a bot for its own form to rate its answer.
+    pub async fn feedback_form(
+        &self,
+        recipient: &(ChatApp, String),
+        conversation_id: &str,
+        message_id: &str,
+        reaction: BotReaction,
+    ) -> Result<CardActionOutcome> {
+        let value = json!({"data": {
+            "actionName": "feedback",
+            "actionValue": {"reaction": reaction.name()},
+        }});
+        let name = Some(FEEDBACK_FORM_NAME);
+        self.invoke_card_to(recipient, conversation_id, message_id, name, value)
+            .await
+    }
+
+    /// `form`: what the user filled in. The bot gets it as text.
+    pub async fn submit_feedback(
+        &self,
+        recipient: &(ChatApp, String),
+        conversation_id: &str,
+        message_id: &str,
+        reaction: BotReaction,
+        form: &Value,
+    ) -> Result<CardActionOutcome> {
+        let value = json!({
+            "actionName": "feedback",
+            "actionValue": {"reaction": reaction.name(), "feedback": form.to_string()},
+        });
+        let name = Some(FEEDBACK_SUBMIT_NAME);
+        self.invoke_card_to(recipient, conversation_id, message_id, name, value)
+            .await
     }
 
     pub async fn card_search(

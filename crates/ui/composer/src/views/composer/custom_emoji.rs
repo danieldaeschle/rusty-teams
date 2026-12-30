@@ -37,10 +37,13 @@ impl Composer {
             // even though its image could not be requested at restore time.
             AppEvent::Status if self.app.read(cx).engine.is_some() => {
                 self.request_emoji_images(self.draft.custom_emojis().map(|(_, key)| key), cx);
+                self.request_glyph_pictures(cx);
             }
             AppEvent::Sidebar | AppEvent::Directory => self.follow_files_refusal(window, cx),
             AppEvent::Images(_)
-                if self.emoji_popup.is_some() || self.draft.custom_emojis().next().is_some() =>
+                if self.emoji_popup.is_some()
+                    || self.shows_emoji_pictures(cx)
+                    || self.draft.custom_emojis().next().is_some() =>
             {
                 cx.notify()
             }
@@ -57,16 +60,7 @@ impl Composer {
         let Some((range, code)) = emoji::closing_code(self.draft.text(), trailing.start) else {
             return false;
         };
-        let Some(key) = self
-            .app
-            .read(cx)
-            .custom_emoji
-            .iter()
-            .find(|key| {
-                chatsvc::custom_emoji(key)
-                    .is_some_and(|emoji| emoji.name.eq_ignore_ascii_case(code))
-            })
-            .cloned()
+        let Some(key) = emoji::custom_key(code, &self.app.read(cx).custom_emoji).map(str::to_owned)
         else {
             self.pending_shortcode = self.app.read(cx).custom_emoji_loading().then_some(trailing);
             return false;

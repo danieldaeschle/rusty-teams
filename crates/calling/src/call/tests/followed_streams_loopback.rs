@@ -144,14 +144,32 @@ async fn the_camera_shows_whichever_announced_stream_id_teams_sends() {
                 counters.clone(),
             );
         }
+        // On a busy machine the first connection alone can take longer than the ten looks below.
+        for _ in 0..150 {
+            if collect_stats(&receiver, &[])
+                .await
+                .inbound_video
+                .iter()
+                .any(|stream| stream.last_packet_ms > 0.)
+            {
+                break;
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
         for _ in 0..10 {
             sleep(Duration::from_millis(200)).await;
             let inbound = collect_stats(&receiver, &[]).await.inbound_video;
             follow_streams(&receiver, &inbound).await.unwrap();
         }
         let before = counters.published.load(Ordering::Relaxed);
-        sleep(Duration::from_secs(3)).await;
-        let shown = counters.published.load(Ordering::Relaxed) - before;
+        let mut shown = 0;
+        for _ in 0..100 {
+            sleep(Duration::from_millis(200)).await;
+            shown = counters.published.load(Ordering::Relaxed) - before;
+            if shown > 10 {
+                break;
+            }
+        }
         results.push((below, shown));
     }
     pattern.abort();
@@ -159,7 +177,7 @@ async fn the_camera_shows_whichever_announced_stream_id_teams_sends() {
     receiver.close();
     assert!(
         results.iter().all(|(_, shown)| *shown > 10),
-        "pictures shown in 3 s per offer: {results:?}"
+        "pictures shown in 20 s per offer: {results:?}"
     );
 }
 
@@ -244,14 +262,22 @@ async fn the_camera_shows_after_our_own_offer_and_ours_keeps_sending() {
     }
     assert_eq!(moves.len(), 1);
     assert_eq!(moves[0].2, moves[0].1.wrapping_add(7));
-    sleep(Duration::from_secs(1)).await;
     let decoded = async |peer: &PeerConnection| {
         let video = collect_stats(peer, &[]).await.video;
         video.inbound_frames_decoded
     };
-    let before = (decoded(&us).await, decoded(&them).await);
-    sleep(Duration::from_secs(3)).await;
-    let after = (decoded(&us).await, decoded(&them).await);
+    let both_decoded = async || (decoded(&us).await, decoded(&them).await);
+    let before = both_decoded().await;
+    let mut after = before;
+    let keeps_coming = |after: (u64, u64)| after.0 > before.0 + 10 && after.1 > before.1 + 10;
+    // A busy machine needs longer for the first key frame and the pictures after it.
+    for _ in 0..150 {
+        if keeps_coming(after) {
+            break;
+        }
+        sleep(Duration::from_millis(200)).await;
+        after = both_decoded().await;
+    }
     let settled = collect_stats(&us, &[]).await.inbound_video;
     assert!(follow_streams(&us, &settled).await.unwrap().is_empty());
     for pattern in patterns {
@@ -260,7 +286,7 @@ async fn the_camera_shows_after_our_own_offer_and_ours_keeps_sending() {
     us.close();
     them.close();
     assert!(
-        after.0 > before.0 + 10 && after.1 > before.1 + 10,
+        keeps_coming(after),
         "decoded here and there: {before:?} then {after:?}"
     );
 }

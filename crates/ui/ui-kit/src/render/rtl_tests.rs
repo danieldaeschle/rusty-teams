@@ -476,6 +476,16 @@ fn left_to_right_text_keeps_the_usual_layout() {
 }
 
 #[test]
+fn a_greek_word_moves_to_the_next_row_whole() {
+    let message = Painted::new(StyledText::new("Κοινή χρήση οθόνης;"), 8., false);
+    assert_eq!(message.rows(), ["Κοινή", "χρήση", "οθόνης;"]);
+    let with_breathings = Painted::new(StyledText::new("ἡμέρα ἀγαθὴ ᾠδή"), 8., false);
+    assert_eq!(with_breathings.rows(), ["ἡμέρα", "ἀγαθὴ", "ᾠδή"]);
+    let raised_dot = Painted::new(StyledText::new("Καλή μέρα· ναι"), 9., false);
+    assert_eq!(raised_dot.rows(), ["Καλή", "μέρα· ναι"]);
+}
+
+#[test]
 fn a_shaper_that_starts_at_the_right_edge_gives_the_same_rows() {
     for (text, columns) in [
         ("واحد اثنان ثلاثة", 11.),
@@ -604,6 +614,14 @@ fn sorted(cells: &[&str]) -> Vec<String> {
 fn a_double_click_takes_both_halves_of_a_persian_word() {
     let mut window = SelectableWindow::new(vec![vec!["می\u{200c}خواهم بروم"]]);
     assert_eq!(window.selected_by_clicks(195., 5., 2), "می\u{200c}خواهم");
+}
+
+#[test]
+fn a_double_click_selects_a_greek_word_without_its_punctuation() {
+    // The Greek question mark and the raised dot have code points among the letters.
+    let mut window = SelectableWindow::new(vec![vec!["Τι ώρα\u{37e} ᾠδή\u{387}"]]);
+    assert_eq!(window.selected_by_clicks(125., 5., 2), "ώρα");
+    assert_eq!(window.selected_by_clicks(175., 5., 2), "ᾠδή");
 }
 
 #[test]

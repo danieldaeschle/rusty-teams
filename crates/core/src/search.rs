@@ -31,6 +31,33 @@ impl<R: Remote> SyncEngine<R> {
         self.store.channel_read_until(channel_id).ok().flatten()
     }
 
+    /// Whether a channel message at `sent_at` was read: by the stored read mark, or by one Teams
+    /// accepted from this app that a refresh has yet to store.
+    pub fn channel_message_was_read(&self, channel_id: &str, sent_at: DateTime<Utc>) -> bool {
+        let accepted = self
+            .confirmed_channel_reads
+            .lock()
+            .unwrap()
+            .read_up_to(channel_id);
+        self.channel_read_until(channel_id)
+            .max(accepted)
+            .is_some_and(|read_until| read_until >= sent_at)
+    }
+
+    /// Until when a chat was read. `None`: the chat is not known.
+    pub fn chat_read_until(&self, chat_id: &str) -> Option<DateTime<Utc>> {
+        let chat = self.store.chat(chat_id).ok().flatten()?;
+        // Sending a message reads a chat too, and the stored read time does not say so.
+        let sent_at = self
+            .store
+            .meta(META_USER_ID)
+            .ok()
+            .flatten()
+            .and_then(|me| self.store.newest_message_at_from(chat_id, &me).ok()?);
+        let never = DateTime::UNIX_EPOCH;
+        Some(chat.last_read_at.max(sent_at).unwrap_or(never))
+    }
+
     pub fn first_unread_message_id(&self, conversation_id: &str) -> Option<String> {
         let chat = self
             .store

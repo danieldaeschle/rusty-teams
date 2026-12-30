@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use app_base::ui_locale::active_language;
 use teams_core::{Error, Gif};
 use tokio::sync::oneshot;
 
@@ -24,9 +25,10 @@ pub fn search(engine: Option<Arc<Engine>>, demo_mode: bool, query: String) -> Gi
         let _ = sender.send(Err(GifError::Failed));
         return receiver;
     };
+    let language = active_language();
     runtime::spawn(async move {
         engine
-            .search_gifs(&query)
+            .search_gifs(&query, &language)
             .await
             .map_err(|error| match error {
                 Error::GifsDisabled => GifError::Disabled,

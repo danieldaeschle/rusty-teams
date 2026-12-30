@@ -12,6 +12,7 @@ test-support = []
 doctest = false
 
 [dev-dependencies]
+app-agents-state = { workspace = true, features = ["test-support"] }
 app-composer = { workspace = true, features = ["test-support"] }
 app-state = { workspace = true, features = ["test-support"] }
 app-viewers = { workspace = true, features = ["test-support"] }
@@ -24,6 +25,7 @@ tempfile.workspace = true
 app-agents-state.workspace = true
 app-agents.workspace = true
 app-base.workspace = true
+app-desktop.workspace = true
 app-cards.workspace = true
 app-composer.workspace = true
 app-demo.workspace = true
@@ -44,8 +46,7 @@ session.workspace = true
 store.workspace = true
 teams-core.workspace = true
 tokio.workspace = true
+url.workspace = true
 uuid.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-app-desktop.workspace = true
-webview.workspace = true
+unicode-normalization = "=0.1.26"
+zip = { version = "=9.9.0", default-features = false }

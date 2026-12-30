@@ -1,27 +1,28 @@
 use gpui_kit::*;
 use serde_json::Value;
 use teams_core::{
-    AdaptiveCard, CardAction, CardActionOutcome, CardInput, ChatApp, TaskDialog, TaskDialogKind,
-    adaptive_cards,
+    AdaptiveCard, BotReaction, CardAction, CardActionOutcome, CardInput, ChatApp, TaskDialog,
+    TaskDialogKind, adaptive_cards,
 };
 use tokio::sync::oneshot;
 
 use crate::app_state::{AppEvent, AppState};
+use crate::bot_feedback::{FEEDBACK_TEXT, feedback_arrived};
 use crate::card_state::{
     ActionPhase, BotIdentity, CardOverride, CardScope, DONE_HOLD, Surface, TaskDialogState,
     short_reason,
 };
 use crate::data::{is_one_on_one, others};
 use crate::runtime;
-use crate::task_dialog::{UrlDialog, UrlDialogNext, open_url_dialog};
+use crate::task_dialog::{UrlDialog, UrlDialogNext};
 
-fn not_connected() -> String {
+pub(crate) fn not_connected() -> String {
     app_base::ui_locale::tr("state.card.not_connected")
 }
 fn read_only() -> String {
     app_base::ui_locale::tr("state.card.read_only")
 }
-fn cancelled() -> String {
+pub(crate) fn cancelled() -> String {
     app_base::ui_locale::tr("state.card.cancelled")
 }
 const DIALOG_MESSAGE_HOLD: std::time::Duration = std::time::Duration::from_millis(2200);
@@ -29,6 +30,23 @@ const DIALOG_MESSAGE_HOLD: std::time::Duration = std::time::Duration::from_milli
 pub enum CardTask {
     Action(CardAction),
     Submit(Value),
+    FeedbackForm(BotReaction),
+    Feedback(BotReaction, Value),
+}
+
+impl CardTask {
+    /// What a dialog sends that was filled in.
+    pub fn of_dialog(feedback: Option<BotReaction>, mut data: Value) -> CardTask {
+        if feedback.is_some()
+            && let Some(form) = data.as_object_mut()
+        {
+            form.retain(|id, value| id != FEEDBACK_TEXT || value.as_str() != Some(""));
+        }
+        match feedback {
+            Some(reaction) => CardTask::Feedback(reaction, data),
+            None => CardTask::Submit(data),
+        }
+    }
 }
 
 pub type CardAnswer = Result<(CardActionOutcome, Option<(ChatApp, String)>), String>;
@@ -63,12 +81,17 @@ impl AppState {
         self.cards.clear_note(&scope.card_key());
         self.announce_cards(&scope, cx);
         // An action in a card dialog goes to the app that opened the dialog.
-        let recipient = match scope.surface {
-            Surface::Dialog => self
-                .task_dialog
-                .as_ref()
-                .and_then(|dialog| dialog.recipient.clone()),
-            Surface::Message => None,
+        let (recipient, feedback) = match (&scope.surface, &self.task_dialog) {
+            (Surface::Dialog, Some(dialog)) => (dialog.recipient.clone(), dialog.feedback),
+            _ => (None, None),
+        };
+        let task = match task {
+            CardTask::Submit(data) => CardTask::of_dialog(feedback, data),
+            task => task,
+        };
+        let rating = match &task {
+            CardTask::Feedback(reaction, _) => Some(*reaction),
+            _ => None,
         };
         let answer = self.card_answer(&scope, task, recipient);
         cx.spawn(async move |this, cx| {
@@ -76,8 +99,11 @@ impl AppState {
                 Some(receiver) => receiver.await.unwrap_or_else(|_| Err(cancelled())),
                 None => Err(not_connected()),
             };
-            this.update(cx, |state, cx| {
-                state.finish_card_task(scope, action_key, answer, cx)
+            this.update(cx, |state, cx| match rating {
+                Some(reaction) if feedback_arrived(&answer) => {
+                    state.finish_feedback(&scope, reaction, cx)
+                }
+                _ => state.finish_card_task(scope, action_key, answer, cx),
             })
             .ok();
         })
@@ -86,7 +112,7 @@ impl AppState {
 
     /// Without a `recipient` the card's app is read once, and the same app gets the request
     /// and decides which urls its answer may open.
-    fn card_answer(
+    pub(crate) fn card_answer(
         &self,
         scope: &CardScope,
         task: CardTask,
@@ -119,6 +145,16 @@ impl AppState {
                 CardTask::Submit(data) => {
                     engine
                         .task_submit_to(&recipient, &conversation_id, &message_id, data)
+                        .await
+                }
+                CardTask::FeedbackForm(reaction) => {
+                    engine
+                        .feedback_form(&recipient, &conversation_id, &message_id, reaction)
+                        .await
+                }
+                CardTask::Feedback(reaction, form) => {
+                    engine
+                        .submit_feedback(&recipient, &conversation_id, &message_id, reaction, &form)
                         .await
                 }
             }
@@ -170,7 +206,7 @@ impl AppState {
             }
             CardActionOutcome::Dialog(dialog) => {
                 self.mark_done(&scope, &action_key, cx);
-                self.open_task_dialog(&scope, dialog, app, cx);
+                self.open_task_dialog(&scope, dialog, app, None, cx);
             }
             CardActionOutcome::Failed(reason) => {
                 self.fail_card_action(&scope, &action_key, reason, cx)
@@ -183,17 +219,29 @@ impl AppState {
         &mut self,
         scope: CardScope,
         recipient: Option<(ChatApp, String)>,
-        result: Value,
+        task: CardTask,
         cx: &mut Context<Self>,
     ) -> Task<UrlDialogNext> {
-        let answer = self.card_answer(&scope, CardTask::Submit(result), recipient);
+        // A page opened from a menu has no card and no bot that waits for its answer.
+        if scope.message_id.is_empty() {
+            return Task::ready(UrlDialogNext::Close);
+        }
+        let rating = match &task {
+            CardTask::Feedback(reaction, _) => Some(*reaction),
+            _ => None,
+        };
+        let answer = self.card_answer(&scope, task, recipient);
         cx.spawn(async move |this, cx| {
             let answer = match answer {
                 Some(receiver) => receiver.await.unwrap_or_else(|_| Err(cancelled())),
                 None => Err(not_connected()),
             };
-            this.update(cx, |state, cx| {
-                state.finish_url_dialog_submit(&scope, answer, cx)
+            this.update(cx, |state, cx| match rating {
+                Some(reaction) => {
+                    state.finish_feedback_page(&scope, reaction, answer, cx);
+                    UrlDialogNext::Close
+                }
+                None => state.finish_url_dialog_submit(&scope, answer, cx),
             })
             .unwrap_or(UrlDialogNext::Close)
         })
@@ -223,7 +271,7 @@ impl AppState {
                         .as_ref()
                         .is_some_and(|(app, _)| app.allows_task_url(url))
                     {
-                        crate::diagnostics::record(
+                        self.diagnostics.record(
                             "task dialog: refused an unknown app or URL outside its domains",
                         );
                         return UrlDialogNext::Close;
@@ -234,7 +282,7 @@ impl AppState {
                         height: dialog.height,
                     };
                 }
-                self.open_task_dialog(scope, dialog, app, cx);
+                self.open_task_dialog(scope, dialog, app, None, cx);
             }
         }
         UrlDialogNext::Close
@@ -324,15 +372,21 @@ impl AppState {
         true
     }
 
-    fn open_task_dialog(
+    pub(crate) fn open_task_dialog(
         &mut self,
         scope: &CardScope,
         dialog: TaskDialog,
         app: Option<(ChatApp, String)>,
+        feedback: Option<BotReaction>,
         cx: &mut Context<Self>,
     ) {
         let app_name = app.as_ref().map(|(app, _)| app.name.clone());
-        let title = dialog.title.clone().or(app_name).unwrap_or_default();
+        let app_icon = app.as_ref().and_then(|(app, _)| app.icon_url.clone());
+        let title = dialog
+            .title
+            .clone()
+            .or(app_name.clone())
+            .unwrap_or_default();
         let in_dialog = scope.surface == Surface::Dialog;
         match dialog.kind {
             TaskDialogKind::Card(json) => {
@@ -352,19 +406,20 @@ impl AppState {
                     width: dialog.width,
                     height: dialog.height,
                     recipient: app,
+                    feedback,
                 });
                 cx.emit(AppEvent::TaskDialog);
                 cx.notify();
             }
             TaskDialogKind::Url { url, fallback_url } => {
                 let Some((app, bot_id)) = app else {
-                    app_base::diagnostics::record("task dialog: refused an unknown app");
+                    self.diagnostics
+                        .record("task dialog: refused an unknown app");
                     return;
                 };
                 if !app.allows_task_url(&url) {
-                    app_base::diagnostics::record(
-                        "task dialog: refused a url outside the app's domains",
-                    );
+                    self.diagnostics
+                        .record("task dialog: refused a url outside the app's domains");
                     return;
                 }
                 let fallback_url = allowed_fallback(&url, fallback_url, |candidate| {
@@ -384,16 +439,11 @@ impl AppState {
                     web_application_resource,
                     valid_domains: app.valid_domains,
                     recipient,
+                    app_name,
+                    app_icon,
+                    feedback,
                 };
-                #[cfg(windows)]
-                open_url_dialog(
-                    url_dialog,
-                    self.task_dialog_host.clone(),
-                    self.engine.clone(),
-                    cx,
-                );
-                #[cfg(not(windows))]
-                open_url_dialog(url_dialog, self.engine.clone(), cx);
+                self.show_url_dialog(url_dialog, cx);
                 if in_dialog {
                     self.close_task_dialog(cx);
                 }
@@ -407,6 +457,19 @@ impl AppState {
             cx.emit(AppEvent::TaskDialog);
             cx.notify();
         }
+    }
+
+    /// Closes the URL dialog drawn in the main window, with its page.
+    pub fn close_url_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(frame) = self.url_dialog.take() else {
+            return;
+        };
+        #[cfg(windows)]
+        crate::task_dialog::hosted::close_embed(frame.id, cx);
+        #[cfg(not(windows))]
+        let _ = frame;
+        cx.emit(AppEvent::TaskDialog);
+        cx.notify();
     }
 
     fn close_task_dialog_later(&mut self, cx: &mut Context<Self>) {
@@ -466,7 +529,7 @@ impl AppState {
             name: app.name.clone(),
             // An AMS icon needs the account; without one the stored bot avatar, fetched with it, shows.
             icon_url: app
-                .small_image_url
+                .icon_url
                 .clone()
                 .filter(|url| !chatsvc::is_ams_object_url(url)),
         })
@@ -570,7 +633,7 @@ mod tests {
             name: name.into(),
             short_description: None,
             bot_ids: bot_ids.iter().map(|bot| (*bot).into()).collect(),
-            small_image_url: None,
+            icon_url: None,
             accent_color: None,
             web_application_resource: None,
             valid_domains: Vec::new(),
@@ -587,11 +650,11 @@ mod tests {
         let (before, notices, polls) = cx.update(|cx| {
             app_state.update(cx, |state, _| {
                 let mut polls = app("app-polls", "Polls", &["bot-polls"]);
-                polls.small_image_url = Some(cdn.into());
+                polls.icon_url = Some(cdn.into());
                 state.bot_apps.insert(chat.into(), vec![polls]);
                 let before = state.bot_identity(chat, "28:bot-notices");
                 let mut notices = app("app-notices", "Notices", &["bot-notices"]);
-                notices.small_image_url = Some(ams.into());
+                notices.icon_url = Some(ams.into());
                 state.user_apps = Some(vec![app("app-other", "Other", &["bot-polls"]), notices]);
                 (
                     before,
@@ -605,6 +668,33 @@ mod tests {
         assert_eq!(notices.icon_url, None);
         assert_eq!(polls.name, "Polls");
         assert_eq!(polls.icon_url.as_deref(), Some(cdn));
+    }
+
+    /// Opening a URL dialog happens while the app state is being updated: nothing on that path
+    /// may read the state again. It uses the org that opened it, not the shown org's global
+    /// handle, which is left unset here. Without WebView2 the page opens in the browser.
+    #[gpui_kit::test]
+    fn a_url_dialog_opens_from_inside_a_state_update(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let state = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let scope = CardScope::message("19:chat@thread.v2", "m1", 0);
+        let mut bot = app("app-page", "Pages", &["bot-page"]);
+        bot.valid_domains = vec!["bot.example".into()];
+        let page = "https://bot.example/page";
+        cx.update(|cx| {
+            state.update(cx, |state, cx| {
+                let CardActionOutcome::Dialog(dialog) = dialog(TaskDialogKind::Url {
+                    url: page.into(),
+                    fallback_url: page.into(),
+                }) else {
+                    unreachable!()
+                };
+                state.open_task_dialog(&scope, dialog, Some((bot, "28:bot-page".into())), None, cx);
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.opened_url().as_deref(), Some(page));
+        assert!(cx.update(|cx| state.read(cx).url_dialog.is_none()));
     }
 
     fn finish(cx: &mut TestAppContext, answer: CardAnswer) -> (UrlDialogNext, Option<String>) {
@@ -622,8 +712,8 @@ mod tests {
     fn dialog(kind: TaskDialogKind) -> CardActionOutcome {
         CardActionOutcome::Dialog(TaskDialog {
             title: None,
-            width: 640,
-            height: 300,
+            width: chatsvc::DialogLength::Pixels(640),
+            height: chatsvc::DialogLength::Pixels(300),
             kind,
         })
     }
@@ -642,7 +732,7 @@ mod tests {
                 app_id: "app-wiki".into(),
                 name: "Wiki".into(),
                 bot_ids: vec!["bot".into()],
-                small_image_url: None,
+                icon_url: None,
                 short_description: None,
                 accent_color: None,
                 web_application_resource: None,
@@ -684,7 +774,7 @@ mod tests {
             app_id: "a".into(),
             name: "Bot".into(),
             bot_ids: Vec::new(),
-            small_image_url: None,
+            icon_url: None,
             short_description: None,
             accent_color: None,
             web_application_resource: None,
@@ -727,7 +817,7 @@ mod tests {
             app_id: "app".into(),
             name: "Bot".into(),
             bot_ids: vec!["bot".into()],
-            small_image_url: None,
+            icon_url: None,
             short_description: None,
             accent_color: None,
             web_application_resource: None,
@@ -738,8 +828,8 @@ mod tests {
             next,
             UrlDialogNext::Navigate {
                 url: "https://bot.example/next".into(),
-                width: 640,
-                height: 300
+                width: chatsvc::DialogLength::Pixels(640),
+                height: chatsvc::DialogLength::Pixels(300)
             }
         );
     }

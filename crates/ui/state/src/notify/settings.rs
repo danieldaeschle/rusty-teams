@@ -20,6 +20,30 @@ pub fn save(store: &Store, settings: &Settings) {
 }
 
 fn serialize(settings: &Settings) -> String {
+    let lines = items(settings).into_iter();
+    lines
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `settings` with one of its [`items`] changed. None for an unknown key or a value it cannot have.
+pub fn changed(settings: &Settings, key: &str, value: &str) -> Option<Settings> {
+    let mut items = items(settings);
+    items.iter_mut().find(|(known, _)| known == key)?.1 = value.to_owned();
+    let text: Vec<String> = (items.iter())
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect();
+    let changed = Settings {
+        account: settings.account.clone(),
+        ..parse(&text.join("\n"))
+    };
+    // A value that does not exist was left out or replaced.
+    (self::items(&changed) == items).then_some(changed)
+}
+
+/// Every setting of this device by its key, with its value as text.
+pub fn items(settings: &Settings) -> Vec<(String, String)> {
     let sounds = &settings.sounds;
     let ringtones = RingtoneCallType::ALL.map(|call_type| {
         (
@@ -50,6 +74,11 @@ fn serialize(settings: &Settings) -> String {
         ),
         ("corner".to_owned(), settings.corner.key().to_owned()),
         ("taskbar_flash".to_owned(), settings.flash.to_string()),
+        (
+            "system_notifications".to_owned(),
+            settings.system_notifications.to_string(),
+        ),
+        ("unread_badge".to_owned(), settings.unread_badge.to_string()),
         ("show_in_tray".to_owned(), settings.show_in_tray.to_string()),
         (
             "close_to_tray".to_owned(),
@@ -59,12 +88,14 @@ fn serialize(settings: &Settings) -> String {
             "mute_in_calls".to_owned(),
             settings.mute_in_calls.to_string(),
         ),
+        (
+            "use_teams_sound".to_owned(),
+            settings.use_teams_sound.to_string(),
+        ),
     ]
     .into_iter()
     .chain(ringtones)
-    .map(|(key, value)| format!("{key}={value}"))
-    .collect::<Vec<_>>()
-    .join("\n")
+    .collect()
 }
 
 fn parse(text: &str) -> Settings {
@@ -86,9 +117,12 @@ fn parse(text: &str) -> Settings {
             "in_app_only" => settings.in_app_only = flag,
             "corner" => settings.corner = Corner::from_key(value).unwrap_or_default(),
             "taskbar_flash" => settings.flash = flag,
+            "system_notifications" => settings.system_notifications = flag,
+            "unread_badge" => settings.unread_badge = flag,
             "show_in_tray" => settings.show_in_tray = flag,
             "close_to_tray" => settings.close_to_tray = flag,
             "mute_in_calls" => settings.mute_in_calls = flag,
+            "use_teams_sound" => settings.use_teams_sound = flag,
             _ => set_ringtone(&mut sounds.ringtones, key, value),
         }
     }
@@ -123,9 +157,12 @@ mod tests {
             account: Default::default(),
             corner: Corner::TopLeft,
             flash: false,
+            system_notifications: !Settings::default().system_notifications,
+            unread_badge: false,
             show_in_tray: false,
             close_to_tray: false,
             mute_in_calls: true,
+            use_teams_sound: false,
             sounds: SoundSettings {
                 notification_sound: false,
                 notification_sound_type: AlertSound::Ping,
@@ -141,6 +178,40 @@ mod tests {
             },
         };
         assert_eq!(parse(&serialize(&settings)), settings);
+    }
+
+    #[test]
+    fn use_teams_sound_defaults_on_and_falls_back_when_os_notifications_are_off() {
+        let defaults = parse("");
+        assert!(defaults.use_teams_sound);
+        assert!(defaults.plays_teams_notification_sound());
+        let mut os_sound = parse("use_teams_sound=false\nin_app_only=false");
+        assert!(!os_sound.use_teams_sound);
+        assert_eq!(
+            os_sound.plays_teams_notification_sound(),
+            !cfg!(target_os = "linux")
+        );
+        os_sound.in_app_only = true;
+        assert!(os_sound.plays_teams_notification_sound());
+    }
+
+    #[test]
+    fn in_app_only_takes_priority_without_losing_the_badge_or_native_preference() {
+        let mut settings = parse("system_notifications=true\nin_app_only=true\nunread_badge=true");
+        assert!(!settings.use_system_notifications());
+        assert!(settings.unread_badge);
+        settings.in_app_only = false;
+        assert!(settings.use_system_notifications());
+    }
+
+    #[test]
+    fn badges_are_independent_of_banner_delivery() {
+        let old = parse("all_off=true");
+        assert!(old.unread_badge);
+        assert_eq!(old.system_notifications, cfg!(target_os = "linux"));
+        let settings = parse("system_notifications=false\nunread_badge=true");
+        assert!(!settings.system_notifications);
+        assert!(settings.unread_badge);
     }
 
     #[test]
@@ -162,6 +233,26 @@ mod tests {
     fn empty_or_garbage_gives_defaults() {
         assert_eq!(parse(""), Settings::default());
         assert_eq!(parse("junk\ncorner=nowhere"), Settings::default());
+    }
+
+    #[test]
+    fn one_setting_is_changed_by_its_key() {
+        let settings = Settings::default();
+        let quiet = changed(&settings, "all_off", "true").unwrap();
+        assert!(quiet.all_off);
+        assert_eq!(changed(&quiet, "all_off", "false"), Some(settings.clone()));
+        let corner = changed(&settings, "corner", Corner::TopLeft.key()).unwrap();
+        assert_eq!(corner.corner, Corner::TopLeft);
+        for (key, value) in [
+            ("all_off", "maybe"),
+            ("corner", "nowhere"),
+            ("sound_type", "nothing"),
+            ("ringtone.regular", "nothing"),
+            ("unknown", "true"),
+            ("sound", "true\nall_off=true"),
+        ] {
+            assert_eq!(changed(&settings, key, value), None, "{key}={value}");
+        }
     }
 
     #[test]

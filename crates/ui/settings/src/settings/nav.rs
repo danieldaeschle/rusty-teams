@@ -9,10 +9,12 @@ use crate::settings_section::SettingsSection;
 use crate::theme;
 use crate::views::widgets::icon;
 
-pub const TEAMS_GROUP: [SettingsSection; 8] = [
+pub const TEAMS_GROUP: [SettingsSection; 10] = [
     SettingsSection::General,
+    SettingsSection::Privacy,
     SettingsSection::Notifications,
     SettingsSection::Appearance,
+    SettingsSection::Files,
     SettingsSection::Chats,
     SettingsSection::Calls,
     SettingsSection::Calendar,
@@ -28,12 +30,15 @@ const ITEM_RADIUS: f32 = 6.;
 const ITEM_ICON: f32 = 16.;
 const NAV_PADDING_X: f32 = 12.;
 
-const CALENDAR_VIEW_TERMS: [&str; 6] = [
+const CALENDAR_VIEW_TERMS: [&str; 9] = [
     "settings.calendar.default_view",
     "settings.calendar.work_days",
     "settings.calendar.work_hours",
     "settings.calendar.time_scale",
     "settings.calendar.weekend",
+    "settings.calendar.secondary_time_zone",
+    "settings.calendar.show_secondary_time_zone",
+    "settings.calendar.show_week_numbers",
     "settings.calendar.open_expanded",
 ];
 
@@ -61,11 +66,14 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.show_in_tray"),
             tr("settings.general.close_to_tray"),
             tr("settings.general.confirm_quit_in_call"),
-            tr("settings.general.ask_where_to_save"),
             tr("settings.general.away_after"),
             tr("settings.general.external_browser"),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             tr("settings.general.sign_in_browser"),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            tr("settings.general.sign_in_user_agent"),
+            #[cfg(windows)]
+            tr("settings.general.teams_links"),
             tr("settings.general.up_arrow"),
             tr("settings.general.spellcheck"),
             tr("settings.general.spellcheck_languages"),
@@ -76,6 +84,12 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.out_of_office"),
             tr("install.auto_updates"),
             tr("install.nightly_updates"),
+        ],
+        SettingsSection::Privacy => vec![
+            tr("settings.privacy.manage_vips"),
+            tr("settings.chats.read_receipts"),
+            tr("settings.privacy.in_reports"),
+            tr("settings.caption.blocked_contacts"),
         ],
         SettingsSection::Notifications => vec![
             tr("settings.notifications.weekly_pause"),
@@ -88,11 +102,15 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.notifications.team_mentions"),
             tr("settings.notifications.channel_mentions"),
             tr("settings.notifications.show_preview"),
+            #[cfg(target_os = "linux")]
+            tr("settings.notifications.use_teams_sound"),
             tr("settings.notifications.notification_sound"),
             tr("settings.notifications.urgent_sound"),
             tr("settings.notifications.position"),
             tr("settings.notifications.turn_off_all"),
             tr("settings.notifications.in_app_only"),
+            tr("settings.notifications.system_notifications"),
+            tr("settings.notifications.unread_badge"),
             tr("settings.notifications.flash_taskbar"),
             tr("settings.notifications.hide_in_calls"),
             tr("settings.notifications.send_test"),
@@ -105,6 +123,12 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.appearance.theme"),
             tr("settings.appearance.font"),
             tr("settings.appearance.color_scheme"),
+            tr("settings.appearance.sign_language"),
+            tr("settings.appearance.interpreters"),
+        ],
+        SettingsSection::Files => vec![
+            tr("settings.files.office"),
+            tr("settings.general.ask_where_to_save"),
         ],
         SettingsSection::Chats => vec![
             tr("settings.chats.viewing_chats_channels"),
@@ -113,15 +137,19 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.chats.customize_view"),
             tr("settings.chats.density"),
             tr("settings.chats.channel_posts"),
-            tr("settings.chats.read_receipts"),
             tr("settings.chats.status_icons"),
             tr("settings.chats.message_actions"),
             tr("sidebar.show_message_previews"),
+            tr("settings.chats.meeting_section"),
             tr("settings.chats.muted_section"),
             tr("settings.chats.enter_to"),
             tr("settings.chats.markdown"),
         ],
-        SettingsSection::Calls => vec![tr("settings.calls.ringtones")],
+        SettingsSection::Calls => vec![
+            tr("settings.calls.ringtones"),
+            tr("settings.calls.identify_me_in_captions"),
+            tr("settings.calls.identify_me_in_captions_detail"),
+        ],
         SettingsSection::Calendar => CALENDAR_VIEW_TERMS.iter().map(|key| tr(key)).collect(),
         SettingsSection::CalendarAccounts => {
             CALENDAR_ACCOUNTS_TERMS.iter().map(|key| tr(key)).collect()
@@ -132,6 +160,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.devices.second_ringer"),
             tr("settings.devices.auto_gain"),
             tr("settings.devices.noise_suppression"),
+            tr("settings.devices.incoming_noise"),
             tr("calls.chrome.music_mode"),
             tr("calls.prejoin.camera"),
             tr("calls.prejoin.background"),
@@ -142,7 +171,10 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.devices.auto_framing"),
             tr("status_menu.test_call"),
             tr("settings.devices.report"),
-        ],
+        ]
+        .into_iter()
+        .chain(cfg!(windows).then(|| tr("settings.devices.headset_buttons")))
+        .collect(),
         SettingsSection::Agents => vec!["Claude".to_owned(), tr("settings.nav.agent_runs")],
         SettingsSection::Mcp => vec![
             "Model Context Protocol".to_owned(),
@@ -154,6 +186,14 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.mcp.channels"),
             tr("settings.mcp.write"),
             tr("settings.mcp.review"),
+            tr("settings.mcp.local_attachments"),
+            tr("settings.mcp.allowed_folders"),
+            tr("settings.mcp.organize"),
+            tr("settings.mcp.manage"),
+            tr("settings.mcp.status"),
+            tr("settings.mcp.calls"),
+            tr("settings.mcp.runs"),
+            tr("settings.mcp.app_settings"),
             tr("settings.mcp.calendar"),
             tr("settings.mcp.meetings"),
             tr("settings.mcp.transcripts"),
@@ -189,9 +229,11 @@ pub fn first_match(query: &str, agents_available: bool) -> Option<SettingsSectio
 pub fn label(section: SettingsSection) -> String {
     match section {
         SettingsSection::General => tr("settings.nav.general"),
+        SettingsSection::Privacy => tr("settings.nav.privacy"),
         SettingsSection::Notifications => tr("settings.nav.notifications"),
         SettingsSection::Appearance => tr("settings.nav.appearance"),
         SettingsSection::Chats => tr("settings.nav.chats"),
+        SettingsSection::Files => tr("settings.nav.files"),
         SettingsSection::Calls => tr("settings.nav.calls"),
         SettingsSection::Calendar => tr("settings.nav.calendar"),
         SettingsSection::CalendarAccounts => tr("settings.nav.calendar_accounts"),
@@ -206,9 +248,11 @@ pub fn label(section: SettingsSection) -> String {
 fn icon_name(section: SettingsSection) -> IconName {
     match section {
         SettingsSection::General => IconName::SlidersHorizontal,
+        SettingsSection::Privacy => IconName::Shield,
         SettingsSection::Notifications => IconName::Bell,
         SettingsSection::Appearance => IconName::Palette,
         SettingsSection::Chats => IconName::MessageSquare,
+        SettingsSection::Files => IconName::File,
         SettingsSection::Calls => IconName::Phone,
         SettingsSection::Calendar => IconName::Calendar,
         SettingsSection::CalendarAccounts => IconName::Calendar,
@@ -231,9 +275,11 @@ pub fn label_selector(section: SettingsSection) -> String {
 fn element_id(section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::General => "settings-nav-general",
+        SettingsSection::Privacy => "settings-nav-privacy",
         SettingsSection::Notifications => "settings-nav-notifications",
         SettingsSection::Appearance => "settings-nav-appearance",
         SettingsSection::Chats => "settings-nav-chats",
+        SettingsSection::Files => "settings-nav-files",
         SettingsSection::Calls => "settings-nav-calls",
         SettingsSection::Calendar => "settings-nav-calendar",
         SettingsSection::CalendarAccounts => "settings-nav-calendar-accounts",
@@ -299,7 +345,7 @@ pub fn render_nav(
             div()
                 .mx(px(2. * NAV_PADDING_X))
                 .mb(px(18.))
-                .text_size(px(20.))
+                .text_size(theme::text_title())
                 .line_height(px(26.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
@@ -327,7 +373,7 @@ pub fn render_nav(
                         div()
                             .px(px(2. * NAV_PADDING_X))
                             .py(px(ITEM_PADDING_Y))
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text_muted())
                             .child(tr("settings.search.no_results")),
                     )
@@ -349,7 +395,7 @@ pub fn render_nav(
                                 .px(px(2. * NAV_PADDING_X))
                                 .pt(px(12.))
                                 .pb(px(6.))
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text_muted())
                                 .child("RUSTY TEAMS"),
@@ -399,7 +445,7 @@ fn nav_item(
         .items_center()
         .rounded(px(ITEM_RADIUS))
         .cursor_pointer()
-        .text_size(px(14.))
+        .text_size(theme::text_body())
         .line_height(px(ITEM_LINE_HEIGHT))
         .when(active, |item| {
             item.bg(theme::popup_hover()).text_color(theme::text())
@@ -437,12 +483,14 @@ mod tests {
     fn search_finds_sections_by_name_and_by_setting() {
         let _guard = crate::i18n::locale_test_lock();
         apply_locale("en");
-        assert!(matches(SettingsSection::Chats, "read receipts"));
+        assert!(matches(SettingsSection::Privacy, "read receipts"));
         assert!(matches(SettingsSection::General, "quitting during a call"));
         assert!(matches(SettingsSection::General, "nightly"));
         assert!(matches(SettingsSection::Devices, "MICRO"));
         assert!(matches(SettingsSection::General, "away"));
         assert!(matches(SettingsSection::Calls, "calls"));
+        assert!(matches(SettingsSection::Calls, "captions"));
+        assert!(matches(SettingsSection::Calls, "hide your name"));
         assert!(matches(SettingsSection::Notifications, "weekly pause"));
         for query in [
             "Team @mentions",
@@ -485,9 +533,9 @@ mod tests {
                 "settings.general.show_in_tray",
                 "settings.general.close_to_tray",
                 "settings.general.confirm_quit_in_call",
-                "settings.general.ask_where_to_save",
                 "settings.general.away_after",
                 "settings.general.sign_in_browser",
+                "settings.general.sign_in_user_agent",
                 "settings.general.up_arrow",
                 "settings.general.translation_title",
                 "settings.general.translate_into",
@@ -508,11 +556,15 @@ mod tests {
                 "settings.notifications.team_mentions",
                 "settings.notifications.channel_mentions",
                 "settings.notifications.show_preview",
+                #[cfg(target_os = "linux")]
+                "settings.notifications.use_teams_sound",
                 "settings.notifications.notification_sound",
                 "settings.notifications.urgent_sound",
                 "settings.notifications.position",
                 "settings.notifications.turn_off_all",
                 "settings.notifications.in_app_only",
+                "settings.notifications.system_notifications",
+                "settings.notifications.unread_badge",
                 "settings.notifications.flash_taskbar",
                 "settings.notifications.hide_in_calls",
                 "settings.notifications.send_test",
@@ -521,14 +573,25 @@ mod tests {
                 "settings.appearance.language.title",
                 "settings.appearance.theme",
                 "settings.appearance.color_scheme",
+                "settings.appearance.sign_language",
+            ],
+            SettingsSection::Files => &[
+                "settings.files.office",
+                "settings.general.ask_where_to_save",
+            ],
+            SettingsSection::Privacy => &[
+                "settings.privacy.manage_vips",
+                "settings.chats.read_receipts",
+                "settings.privacy.in_reports",
+                "settings.caption.blocked_contacts",
             ],
             SettingsSection::Chats => &[
                 "settings.chats.density",
                 "settings.chats.channel_posts",
-                "settings.chats.read_receipts",
                 "settings.chats.status_icons",
                 "settings.chats.message_actions",
                 "sidebar.show_message_previews",
+                "settings.chats.meeting_section",
                 "settings.chats.muted_section",
                 "settings.chats.enter_to",
                 "settings.chats.markdown",
@@ -536,6 +599,7 @@ mod tests {
             SettingsSection::Devices => &[
                 "settings.devices.auto_gain",
                 "settings.devices.noise_suppression",
+                "settings.devices.incoming_noise",
                 "calls.chrome.music_mode",
             ],
             SettingsSection::Calendar => &super::CALENDAR_VIEW_TERMS,
@@ -548,6 +612,14 @@ mod tests {
                 "settings.mcp.channels",
                 "settings.mcp.write",
                 "settings.mcp.review",
+                "settings.mcp.local_attachments",
+                "settings.mcp.allowed_folders",
+                "settings.mcp.organize",
+                "settings.mcp.manage",
+                "settings.mcp.status",
+                "settings.mcp.calls",
+                "settings.mcp.runs",
+                "settings.mcp.app_settings",
                 "settings.mcp.calendar",
                 "settings.mcp.meetings",
                 "settings.mcp.transcripts",
@@ -572,6 +644,13 @@ mod tests {
             "\n",
             include_str!("sign_in_browser_form.rs"),
         );
+        let privacy_source = concat!(
+            include_str!("privacy.rs"),
+            "\n",
+            include_str!("people_list.rs"),
+            "\n",
+            include_str!("blocked_contacts.rs"),
+        );
         let pages = [
             (SettingsSection::General, general_source),
             (
@@ -579,6 +658,8 @@ mod tests {
                 include_str!("notifications.rs"),
             ),
             (SettingsSection::Appearance, include_str!("appearance.rs")),
+            (SettingsSection::Files, include_str!("files.rs")),
+            (SettingsSection::Privacy, privacy_source),
             (SettingsSection::Chats, include_str!("chats.rs")),
             (SettingsSection::Devices, include_str!("devices.rs")),
             (SettingsSection::Calendar, include_str!("calendar.rs")),

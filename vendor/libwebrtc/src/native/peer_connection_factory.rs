@@ -333,6 +333,11 @@ impl PeerConnectionFactory {
         self.sys_handle.audio_device().set_adm_playout_enabled(enabled)
     }
 
+    /// Volume of what the platform speakers play, from 0 (silence) to 1.
+    pub fn set_adm_playout_gain(&self, gain: f32) {
+        self.sys_handle.audio_device().set_adm_playout_gain(gain)
+    }
+
     /// Check if ADM playout (speakers) is enabled.
     pub fn adm_playout_enabled(&self) -> bool {
         self.sys_handle.audio_device().adm_playout_enabled()

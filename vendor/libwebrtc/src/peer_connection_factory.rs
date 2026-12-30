@@ -59,6 +59,9 @@ pub struct RtcConfiguration {
     /// `enable_sctp_snap` RTCConfiguration field, so it must be set the same at
     /// PeerConnection creation and every set_configuration.
     pub enable_sctp_snap: bool,
+    /// Also connect without binding to a network interface
+    /// (`PORTALLOCATOR_ENABLE_ANY_ADDRESS_PORTS`). Only read at creation.
+    pub unbound_ports: bool,
 }
 
 impl Default for RtcConfiguration {
@@ -68,6 +71,7 @@ impl Default for RtcConfiguration {
             continual_gathering_policy: ContinualGatheringPolicy::GatherContinually,
             ice_transport_type: IceTransportsType::All,
             enable_sctp_snap: false,
+            unbound_ports: false,
         }
     }
 }
@@ -201,6 +205,7 @@ pub mod native {
         // When disabled (default), playout uses synthetic mode - remote audio is
         // delivered via FFI callbacks. When enabled, plays through platform speakers.
         fn set_adm_playout_enabled(&self, enabled: bool);
+        fn set_adm_playout_gain(&self, gain: f32);
         fn adm_playout_enabled(&self) -> bool;
 
         // Platform ADM lifecycle management
@@ -346,6 +351,10 @@ pub mod native {
 
         fn set_adm_playout_enabled(&self, enabled: bool) {
             self.handle.set_adm_playout_enabled(enabled)
+        }
+
+        fn set_adm_playout_gain(&self, gain: f32) {
+            self.handle.set_adm_playout_gain(gain)
         }
 
         fn adm_playout_enabled(&self) -> bool {

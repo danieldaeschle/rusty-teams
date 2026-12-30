@@ -1,6 +1,7 @@
 use std::ops::Range;
 use std::time::Instant;
 
+use app_ui_kit::image_memory::bounded;
 use app_ui_kit::render::paint_inline_image;
 use gpui_kit::component::{
     h_flex,
@@ -19,17 +20,27 @@ use super::layout::{
 use super::platform;
 use super::ring_view::toast_radius;
 use super::rules::ChatKind;
-use super::stack::{ReplyState, ToastModel};
-use super::text::{DrawnPreview, PICTURE_ROOM, ToastText, describe, mention_ranges};
+use super::stack::{ReplyState, ToastModel, ToastReaction};
+use super::text::{DrawnPreview, PICTURE_ROOM, ToastText, describe};
+use crate::active_locale::follow_placeholder;
+use crate::app_state::AppState;
+use crate::data::Directory;
+use crate::emoticons;
 use crate::i18n::{tr, tr_with};
 use crate::sidebar_model::{AvatarSpec, Face};
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 use crate::views::avatar::{spec_avatar, with_presence};
 use crate::views::shortcuts::display_keys;
 use crate::views::submitted_text::submitted_text;
 use crate::views::widgets::symbol;
 
-const CLOSE_SIZE: f32 = 24.;
+const CLOSE_SIZE: f32 = 28.;
+const REACTION_SIZE: f32 = 32.;
+const REACTION_EMOJI: f32 = 20.;
+const SENT_REACTION: f32 = 48.;
+pub const REACTION_BUTTON_TAG: &str = "toast-reaction-button";
+pub const REACTION_BAR_TAG: &str = "toast-reaction-bar";
+pub const TOAST_CLOSE_TAG: &str = "toast-close";
 
 pub struct ToastView {
     center: Entity<NotificationCenter>,
@@ -39,6 +50,8 @@ pub struct ToastView {
     last_title: String,
     /// Drawn inside the main window: no window title or activation of its own.
     embedded: bool,
+    reaction_button_hovered: bool,
+    reaction_bar_hovered: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -67,6 +80,7 @@ impl ToastView {
                 },
             ),
             cx.observe(&center, |_, _, cx| cx.notify()),
+            follow_placeholder(&input, || tr("notify.reply_placeholder"), window, cx),
         ];
         ToastView {
             center,
@@ -75,6 +89,8 @@ impl ToastView {
             focus_handle: cx.focus_handle(),
             last_title: String::new(),
             embedded: false,
+            reaction_button_hovered: false,
+            reaction_bar_hovered: false,
             _subscriptions: subscriptions,
         }
     }
@@ -161,7 +177,7 @@ fn flat_button(
         .items_center()
         .rounded(px(6.))
         .cursor_pointer()
-        .text_size(px(12.5))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color)
         .hover(move |button| button.bg(hover_fill))
@@ -189,7 +205,11 @@ fn room_center(layout: &TextLayout, room: &Range<usize>) -> Option<Point<Pixels>
 }
 
 fn highlighted_preview(preview: DrawnPreview, mention: bool) -> AnyElement {
-    let DrawnPreview { text, images } = preview;
+    let DrawnPreview {
+        text,
+        images,
+        mentions,
+    } = preview;
     let mut styled = StyledText::new(text.clone());
     if mention {
         let style = HighlightStyle {
@@ -197,10 +217,7 @@ fn highlighted_preview(preview: DrawnPreview, mention: bool) -> AnyElement {
             font_weight: Some(FontWeight::SEMIBOLD),
             ..Default::default()
         };
-        let highlights: Vec<_> = mention_ranges(&text)
-            .into_iter()
-            .map(|range| (range, style))
-            .collect();
+        let highlights: Vec<_> = mentions.into_iter().map(|range| (range, style)).collect();
         styled = styled.with_highlights(highlights);
     }
     let layout = styled.layout().clone();
@@ -252,7 +269,7 @@ fn side_chip(label: String, mention: bool) -> Div {
         } else {
             theme::text()
         })
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .line_height(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(label)
@@ -293,12 +310,130 @@ impl ToastView {
         }
     }
 
-    fn side_slot(&self, model: &ToastModel, hovered: bool) -> AnyElement {
+    fn reaction_control(&self, model: &ToastModel, cx: &mut Context<Self>) -> Option<Div> {
+        let source = self.center.read(cx).reaction_source(model, cx)?;
+        let mut glyphs = source.read(cx).quick_reactions();
+        glyphs.truncate(teams_core::DEFAULT_REACTION_SLOTS);
+        if glyphs.is_empty() {
+            return None;
+        }
+        let open = self.reaction_button_hovered || self.reaction_bar_hovered;
+        let button = div()
+            .id(REACTION_BUTTON_TAG)
+            .debug_selector(|| REACTION_BUTTON_TAG.into())
+            .size(px(CLOSE_SIZE))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .when(open, |button| button.bg(theme::border_strong()))
+            .child(symbol("mood", 18., theme::text()))
+            .on_hover(cx.listener(|this, hovered, _, cx| {
+                this.reaction_button_hovered = *hovered;
+                if *hovered {
+                    this.request_reaction_pictures(cx);
+                }
+                cx.notify();
+            }))
+            .on_click(|_, _, cx| cx.stop_propagation());
+        let bar = open.then(|| self.reaction_bar(model, glyphs, &source, cx));
+        Some(div().relative().flex_none().child(button).children(bar))
+    }
+
+    fn request_reaction_pictures(&self, cx: &mut Context<Self>) {
+        let center = self.center.read(cx);
+        let source = (center.model(self.id)).and_then(|model| center.reaction_source(model, cx));
+        if let Some(source) = source {
+            source.update(cx, |state, cx| {
+                let glyphs = state.quick_reactions();
+                state.request_custom_emoji_images(&glyphs, cx);
+            });
+        }
+    }
+
+    /// Starts at the button, without a gap: the pointer must not leave both on its way down.
+    fn reaction_bar(
+        &self,
+        model: &ToastModel,
+        glyphs: Vec<String>,
+        source: &Entity<AppState>,
+        cx: &mut Context<Self>,
+    ) -> Deferred {
+        let id = self.id;
+        let busy = model.reaction == ToastReaction::Sending;
+        let directory = &source.read(cx).directory;
+        let buttons = glyphs.into_iter().enumerate().map(|(index, glyph)| {
+            let center = self.center.clone();
+            div()
+                .id(("toast-reaction", index))
+                .size(px(REACTION_SIZE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .when(busy, |button| button.opacity(0.5))
+                .when(!busy, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(|button| button.bg(theme::popup_hover()))
+                })
+                .child(reaction_picture(&glyph, REACTION_EMOJI, directory))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    center.update(cx, |center, cx| center.react(id, glyph.clone(), cx));
+                })
+        });
+        let failed = (model.reaction == ToastReaction::Failed).then(|| {
+            div()
+                .px(px(6.))
+                .pb(px(2.))
+                .text_size(theme::text_caption())
+                .text_color(theme::red_soft())
+                .child(tr("calls.notice.reaction_failed"))
+        });
+        let bar = v_flex()
+            .debug_selector(|| REACTION_BAR_TAG.into())
+            .p(px(4.))
+            .rounded(px(8.))
+            .flyout_surface()
+            .child(h_flex().gap(px(2.)).children(buttons))
+            .children(failed);
+        deferred(
+            keep_clicks_in_toast(div().id("toast-reactions"))
+                .absolute()
+                .right_0()
+                .top(px(CLOSE_SIZE - 2.))
+                .pt(px(4.))
+                .on_hover(cx.listener(|this, hovered, _, cx| {
+                    this.reaction_bar_hovered = *hovered;
+                    cx.notify();
+                }))
+                .child(bar),
+        )
+        .with_priority(1)
+    }
+
+    fn sent_reaction(&self, model: &ToastModel, glyph: Option<&str>, cx: &App) -> Div {
+        let source = self.center.read(cx).reaction_source(model, cx);
+        let picture = source.zip(glyph).map(|(source, glyph)| {
+            reaction_picture(glyph, SENT_REACTION, &source.read(cx).directory)
+        });
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .children(picture)
+    }
+
+    fn side_slot(&self, model: &ToastModel, hovered: bool, cx: &mut Context<Self>) -> AnyElement {
         let id = self.id;
         if hovered {
             let center = self.center.clone();
-            return div()
-                .id("toast-close")
+            let close = div()
+                .id(TOAST_CLOSE_TAG)
+                .debug_selector(|| TOAST_CLOSE_TAG.into())
                 .size(px(CLOSE_SIZE))
                 .flex_none()
                 .flex()
@@ -312,7 +447,11 @@ impl ToastView {
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     center.update(cx, |center, cx| center.dismiss(id, cx));
-                })
+                });
+            return h_flex()
+                .gap(px(4.))
+                .children(self.reaction_control(model, cx))
+                .child(close)
                 .into_any_element();
         }
         if model.mentions_me {
@@ -326,13 +465,19 @@ impl ToastView {
             .into_any_element();
         }
         div()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
             .child(model.time.clone())
             .into_any_element()
     }
 
-    fn body(&self, model: &ToastModel, text: &ToastText, hovered: bool, cx: &mut App) -> Div {
+    fn body(
+        &self,
+        model: &ToastModel,
+        text: &ToastText,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let subtitle_icon = match &model.kind {
             ChatKind::Group { .. } => Some("group"),
             ChatKind::Channel { .. } => Some("tag"),
@@ -345,7 +490,7 @@ impl ToastView {
                 .child(symbol("image", 16., theme::text_muted()))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text())
                         .child(text.preview.clone()),
                 )
@@ -373,20 +518,20 @@ impl ToastView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .line_height(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
                             .child(text.title.clone()),
                     )
-                    .child(div().flex_none().child(self.side_slot(model, hovered))),
+                    .child(div().flex_none().child(self.side_slot(model, hovered, cx))),
             )
             .child(
                 h_flex()
                     .gap(px(4.))
                     .items_center()
                     .h(px(16.))
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .children(subtitle_icon.map(|name| symbol(name, 14., theme::text_muted())))
                     .child(div().truncate().child(text.subtitle.clone())),
@@ -486,7 +631,7 @@ impl ToastView {
                     .h(px(16.))
                     .gap(px(12.))
                     .justify_end()
-                    .text_size(px(11.))
+                    .text_size(theme::text_caption())
                     .text_color(theme::text_muted())
                     .child(hint(display_keys("enter"), tr("notify.hint_send")))
                     .child(hint(
@@ -519,7 +664,7 @@ impl ToastView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(14.))
+                    .text_size(theme::text_body())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text())
                     .child(label),
@@ -527,7 +672,7 @@ impl ToastView {
             .when(sent, |row| {
                 row.child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(model.time.clone()),
                 )
@@ -542,6 +687,25 @@ impl ToastView {
                     ),
                 )
             })
+    }
+}
+
+/// An org emoji by its picture, else the emoji of the app.
+fn reaction_picture(glyph: &str, size: f32, directory: &Directory) -> AnyElement {
+    let Some(emoji) = chatsvc::custom_emoji(glyph) else {
+        return emoticons::picture(glyph, size).into_any_element();
+    };
+    match directory.image(&emoji.image_url()) {
+        Some(image) => img(bounded(image.path.clone()))
+            .size(px(size))
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        None => div()
+            .w(px(size))
+            .truncate()
+            .text_size(theme::text_caption())
+            .child(emoji.name.to_owned())
+            .into_any_element(),
     }
 }
 
@@ -583,7 +747,12 @@ impl Render for ToastView {
             theme::popup()
         };
         let hovered = model.hovered;
+        let sent_reaction = match &model.reaction {
+            ToastReaction::Sent(glyph) => Some(glyph.as_str()),
+            _ => None,
+        };
         let content = match model.reply {
+            _ if sent_reaction.is_some() => self.sent_reaction(&model, sent_reaction, cx),
             _ if model.agent.is_some() => {
                 let agent = model.agent.as_ref().expect("checked above");
                 agent_toast_content(&self.center, id, agent, hovered)
@@ -610,7 +779,7 @@ impl Render for ToastView {
                         .child(self.avatar(&model, fill, cx))
                         .child(self.body(&model, &text, hovered, cx)),
                 )
-                .when(!model.status_change && !model.watched(), |content| {
+                .when(model.has_message_buttons(), |content| {
                     content.child(self.action_row(mention, cx))
                 }),
         };
@@ -682,7 +851,7 @@ impl Render for PillView {
             .bg(theme::popup())
             .cursor_pointer()
             .hover(|bar| bar.bg(theme::popup_hover()))
-            .text_size(px(12.5))
+            .text_size(theme::text_small())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_soft())
             .child(tr("notify.hide_all"))
@@ -710,7 +879,7 @@ mod tests {
         TestAppContext, Window, div, point, px,
     };
 
-    use super::keep_clicks_in_toast;
+    use super::{NotificationCenter, ToastView, keep_clicks_in_toast};
 
     struct ToastHarness {
         input: Entity<TextareaState>,
@@ -730,6 +899,47 @@ mod tests {
                         .child(Textarea::new(&self.input)),
                 )
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_reply_field_follows_the_language_and_keeps_its_text(cx: &mut TestAppContext) {
+        use std::sync::Arc;
+
+        use app_base::ui_locale::LocalePreference;
+        use store::Store;
+
+        use crate::activity_center::ActivityCenter;
+        use crate::app_state::{AppState, Mode};
+
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let window = cx.add_empty_window();
+        let toast = window.update(|window, cx| {
+            let mode = Mode {
+                demo: true,
+                ..Default::default()
+            };
+            let app = cx.new(|_| AppState::new(store.clone(), mode));
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let center = cx.new(|cx| NotificationCenter::new(app, activity, window, cx));
+            let toast = cx.new(|cx| ToastView::new(center, 1, window, cx));
+            let input = toast.read(cx).input.clone();
+            input.update(cx, |input, cx| input.set_value("half a reply", window, cx));
+            toast
+        });
+        let mut shown_in = |language| {
+            window.update(|_, cx| {
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx)
+            });
+            window.update(|_, cx| {
+                let input = toast.read(cx).input.read(cx);
+                assert_eq!(input.value().as_ref(), "half a reply");
+                input.presentation().placeholder().to_string()
+            })
+        };
+        assert_eq!(shown_in("de"), "Antworten ...");
+        assert_eq!(shown_in("en"), "Reply ...");
     }
 
     #[gpui_kit::test]

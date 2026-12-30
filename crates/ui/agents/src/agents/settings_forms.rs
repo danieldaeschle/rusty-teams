@@ -53,7 +53,7 @@ fn field(
         .gap(px(6.))
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text_soft())
                 .child(label),
@@ -62,7 +62,7 @@ fn field(
         .children(hint)
         .children(problem.map(|problem| {
             div()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::red_soft())
                 .child(problem)
         }))
@@ -70,7 +70,7 @@ fn field(
 
 fn hint(text: String) -> AnyElement {
     div()
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .text_color(theme::text_faint())
         .child(text)
         .into_any_element()
@@ -78,7 +78,7 @@ fn hint(text: String) -> AnyElement {
 
 fn warning(text: String) -> AnyElement {
     div()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::amber())
         .child(text)
         .into_any_element()
@@ -94,7 +94,7 @@ fn raised_button(id: &'static str, label: String) -> Stateful<Div> {
         .cursor_pointer()
         .bg(theme::surface_raised())
         .hover(|button| button.bg(theme::popup_hover()))
-        .text_size(px(13.))
+        .text_size(theme::text_label())
         .child(label)
 }
 
@@ -151,7 +151,7 @@ fn available_environments(windows: bool) -> impl Iterator<Item = (String, Enviro
         .filter(move |(_, environment)| windows || matches!(environment, Environment::Host))
 }
 
-fn output_choices() -> [(String, OutputFormat); 3] {
+fn output_choices() -> [(String, OutputFormat); 4] {
     [
         (
             tr("agents.settings.output_claude"),
@@ -160,6 +160,10 @@ fn output_choices() -> [(String, OutputFormat); 3] {
         (
             tr("agents.settings.output_copilot"),
             OutputFormat::CopilotJsonl,
+        ),
+        (
+            tr("agents.settings.output_opencode"),
+            OutputFormat::OpenCodeJsonl,
         ),
         (tr("agents.settings.output_text"), OutputFormat::Text),
     ]
@@ -260,12 +264,7 @@ impl AgentsSettings {
             Probe::Missing(error) => Some((error.clone(), theme::red_soft())),
         };
         let shows_base = matches!(profile.backend, AgentBackend::OpenAi { .. });
-        let key_saved = match &profile.backend {
-            AgentBackend::OpenAi { api_key, .. } | AgentBackend::Anthropic { api_key, .. } => {
-                !api_key.is_empty()
-            }
-            AgentBackend::Command => false,
-        };
+        let key_saved = !profile.api_key().is_empty() || !profile.key_id.is_empty();
         let model_problem = problems.iter().find_map(|problem| match problem {
             agents::SettingsProblem::EmptyModel { agent_id } if agent_id == &profile.id => {
                 Some(tr("agents.settings.choose_model"))
@@ -452,7 +451,7 @@ impl AgentsSettings {
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(color)
                             .child(text)
                     }))
@@ -461,7 +460,7 @@ impl AgentsSettings {
                         div()
                             .id("agent-delete")
                             .cursor_pointer()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::red_soft())
                             .child(tr("common.delete"))
                             .on_click(move |_, _, cx| {
@@ -530,7 +529,7 @@ impl AgentsSettings {
                         .bg(theme::row_hover())
                         .hover(|chip| chip.bg(theme::surface_raised()))
                         .font_family(cx.theme().mono_font_family.clone())
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .text_color(theme::accent_text())
                         .child(format!("{{{placeholder}}}"))
                         .on_click(move |_, window, cx| {
@@ -599,15 +598,16 @@ impl AgentsSettings {
                     .child(
                         v_flex()
                             .flex_1()
+                            .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(14.))
+                                    .text_size(theme::text_body())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(tr("agents.settings.ask_extra")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(theme::text_small())
                                     .text_color(theme::text_muted())
                                     .child(tr("agents.settings.ask_extra_detail")),
                             ),
@@ -631,7 +631,7 @@ impl AgentsSettings {
                         div()
                             .id("action-delete")
                             .cursor_pointer()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::red_soft())
                             .child(tr("common.delete"))
                             .on_click(move |_, _, cx| {
@@ -693,15 +693,16 @@ pub(super) fn resume_toggle(resume: bool, settings: Entity<AgentsSettings>) -> S
         .child(
             v_flex()
                 .flex_1()
+                .min_w_0()
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr("agents.settings.resume")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(tr("agents.settings.resume_detail")),
                 ),

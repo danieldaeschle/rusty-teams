@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use serde_json::json;
 
@@ -12,6 +13,9 @@ use crate::personal_account::{
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+/// While it lives the host does not navigate the page: a navigation would cut a running request,
+/// and nobody could tell whether the server got it.
+pub type PageLease = tokio::sync::OwnedRwLockReadGuard<()>;
 pub type OpenedTab = (TabControl, Option<TabEvents>);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -19,6 +23,9 @@ pub struct Diagnosis {
     pub login_pending: bool,
     pub app_tab_open: bool,
 }
+
+/// Reads the user id whose data the app holds, `None` while it holds none.
+pub type ExpectedUser = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 /// Where the signed-in Teams web app lives: a debug port or an embedded webview.
 pub trait Transport: Send + Sync {
@@ -52,7 +59,19 @@ pub trait Transport: Send + Sync {
         self.supports_cdp()
     }
 
-    /// While held the host must not navigate the app on its own (no parking).
+    /// The user id the browser has to be signed in with. No token of another account is used.
+    fn expected_user(&self) -> Option<String> {
+        None
+    }
+
+    /// Taken for every script run in the page; waits while the host navigates it. `None` when the
+    /// host never navigates this app's page on its own, or copes with a cut request.
+    fn lease_page(&self, _app: App) -> BoxFuture<'_, Option<PageLease>> {
+        Box::pin(async { None })
+    }
+
+    /// While held the host starts no navigation of the app on its own (no parking), and stops one
+    /// that has not replaced the page yet.
     fn hold(&self, _app: App, _held: bool) {}
 
     /// The host stopped the browser on purpose. Page calls must not start it again.
@@ -65,7 +84,7 @@ pub trait Transport: Send + Sync {
     fn personal_account(&self) -> BoxFuture<'_, Option<String>> {
         Box::pin(async move {
             let (control, _) = self.open(App::Personal, false).await.ok()??;
-            let value = control.evaluate(PERSONAL_SIGN_IN_EXPRESSION).await.ok()?;
+            let value = control.evaluate(&PERSONAL_SIGN_IN_EXPRESSION).await.ok()?;
             ready_personal_account(&parse_personal_sign_in(&value))
         })
     }
@@ -73,17 +92,28 @@ pub trait Transport: Send + Sync {
 
 pub struct CdpTransport {
     endpoint: String,
+    user: Option<ExpectedUser>,
 }
 
 impl CdpTransport {
     pub fn new(endpoint: &str) -> Self {
         CdpTransport {
             endpoint: endpoint.trim_end_matches('/').to_owned(),
+            user: None,
         }
+    }
+
+    pub fn for_user(mut self, user: ExpectedUser) -> Self {
+        self.user = Some(user);
+        self
     }
 }
 
 impl Transport for CdpTransport {
+    fn expected_user(&self) -> Option<String> {
+        self.user.as_ref().and_then(|user| user())
+    }
+
     fn check(&self) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move { list_targets(&self.endpoint).await.map(drop) })
     }

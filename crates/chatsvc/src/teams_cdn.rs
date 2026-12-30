@@ -3,6 +3,8 @@ pub const ROOT: &str = "https://statics.teams.cdn.office.net";
 pub const SOUND_BASE_URL: &str = "https://statics.teams.cdn.office.net/evergreen-assets/audio/";
 pub const STICKER_BASE_URL: &str =
     "https://statics.teams.cdn.office.net/evergreen-assets/stickerassets";
+pub const STICKER_PREVIEW_BASE_URL: &str =
+    "https://statics.teams.cdn.office.net/evergreen-assets/funstuff";
 pub const EMOTICON_BASE_URL: &str = "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons";
 pub const BACKGROUND_CATALOG_URL: &str =
     "https://statics.teams.cdn.office.net/evergreen-assets/backgroundimages/config.json?v=7";
@@ -17,6 +19,7 @@ mod tests {
         for url in [
             SOUND_BASE_URL,
             STICKER_BASE_URL,
+            STICKER_PREVIEW_BASE_URL,
             EMOTICON_BASE_URL,
             BACKGROUND_CATALOG_URL,
         ] {

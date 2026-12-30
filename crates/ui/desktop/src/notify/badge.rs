@@ -55,6 +55,38 @@ fn badge_svg(text: &str, size: u32) -> String {
     )
 }
 
+/// The app icon with the count in its top right corner, as PNG. For a Dock that does not draw the
+/// count itself.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn icon_with_count(icon_png: &[u8], text: &str) -> Option<Vec<u8>> {
+    use image::imageops::FilterType;
+
+    const SIZE: u32 = 512;
+    let height = SIZE as f32 * 0.36;
+    let font_size = height * 0.66;
+    // One digit gives a circle, each further one makes it wider.
+    let width = height + font_size * 0.6 * (text.chars().count().max(1) - 1) as f32;
+    let (left, radius) = (SIZE as f32 - width, height / 2.);
+    let middle = left + width / 2.;
+    let baseline = radius + font_size * BASELINE_SHIFT;
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}"><rect x="{left}" y="0" width="{width}" height="{height}" rx="{radius}" fill="{FILL}"/><text x="{middle}" y="{baseline}" text-anchor="middle" font-family="{FONT_FAMILY}" font-weight="700" font-size="{font_size}" fill="{INK}">{text}</text></svg>"#
+    );
+    let tree = usvg::Tree::from_str(&svg, options()).ok()?;
+    let mut count = tiny_skia::Pixmap::new(SIZE, SIZE)?;
+    let still = tiny_skia::Transform::identity();
+    resvg::render(&tree, still, &mut count.as_mut());
+    let count = image::load_from_memory(&count.encode_png().ok()?).ok()?;
+    let mut icon = image::load_from_memory(icon_png)
+        .ok()?
+        .resize_exact(SIZE, SIZE, FilterType::Triangle)
+        .to_rgba8();
+    image::imageops::overlay(&mut icon, &count, 0, 0);
+    let mut png = std::io::Cursor::new(Vec::new());
+    icon.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
 /// BGRA, premultiplied, top-down, `size` square.
 pub fn render_badge(badge: &Badge, size: u32) -> Vec<u8> {
     let size = size.max(1);
@@ -111,6 +143,29 @@ mod tests {
         };
         assert!(has(0x1c, 0x2b, 0xc4));
         assert!(has(0xff, 0xff, 0xff));
+    }
+
+    #[test]
+    fn the_dock_icon_gets_the_count_in_its_corner_and_stays_as_it_is_elsewhere() {
+        const ICON: &[u8] = include_bytes!("../../../../app/assets/icon/teams-rust-macos-1024.png");
+        let plain = image::load_from_memory(ICON).unwrap();
+        let plain = plain.resize_exact(512, 512, image::imageops::FilterType::Triangle);
+        let red = |text: &str| {
+            let png = icon_with_count(ICON, text).unwrap();
+            if let Ok(folder) = std::env::var("BADGE_PICTURES") {
+                std::fs::write(format!("{folder}/dock-{text}.png"), &png).unwrap();
+            }
+            let icon = image::load_from_memory(&png).unwrap().to_rgba8();
+            assert_eq!(
+                icon.get_pixel(100, 400),
+                plain.to_rgba8().get_pixel(100, 400)
+            );
+            icon.pixels()
+                .filter(|pixel| pixel.0 == [0xc4, 0x2b, 0x1c, 0xff])
+                .count()
+        };
+        let (one, many) = (red("7"), red("99+"));
+        assert!(one > 10_000 && many > one, "{one} {many}");
     }
 
     #[test]

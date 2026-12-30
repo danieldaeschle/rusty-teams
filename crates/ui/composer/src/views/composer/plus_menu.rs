@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::fluent::{
     MENU_ICON_LABEL_GAP, MENU_ICON_SLOT, MENU_ITEM_GAP, MENU_ITEM_HEIGHT, MENU_ITEM_PADDING_X,
     MENU_LIST_PADDING,
@@ -62,15 +63,22 @@ impl PlusAction {
 }
 
 impl Composer {
+    /// An edit offers what it can change in the message.
+    fn offers_plus_menu(&self, cx: &App) -> bool {
+        self.editing.is_none() || (self.can_add_attachments(cx) && !self.post_layout())
+    }
+
     pub(super) fn render_plus_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if self.editing.is_some() {
+        if !self.offers_plus_menu(cx) {
             return None;
         }
         let open = self.plus_menu;
-        let marked = self.importance.is_marked();
+        let marked = self.sendable_importance(cx).is_marked();
         Some(
             div()
                 .id("composer-plus")
+                .button_named(tr(PLUS_TITLE))
+                .aria_expands_on_click(open)
                 .debug_selector(|| COMPOSER_PLUS_TAG.into())
                 .size(px(COMPOSER_BUTTON_SIZE))
                 .flex_none()
@@ -96,7 +104,7 @@ impl Composer {
                     cx.stop_propagation();
                 })
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.plus_menu = !this.plus_menu;
+                    this.plus_menu = !(this.plus_menu || this.menus_at_press.plus);
                     this.delivery_menu = false;
                     cx.notify();
                 })),
@@ -104,11 +112,13 @@ impl Composer {
     }
 
     pub(super) fn render_plus_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.plus_menu || self.editing.is_some() {
+        if !self.plus_menu || !self.offers_plus_menu(cx) {
             return None;
         }
+        let editing = self.editing.is_some();
         let rows = PlusAction::ALL
             .into_iter()
+            .filter(|action| !editing || matches!(action, PlusAction::DeliveryOptions))
             .map(|action| self.render_plus_item(action, cx))
             .collect::<Vec<_>>();
         Some(
@@ -138,6 +148,8 @@ impl Composer {
     fn render_plus_item(&self, action: PlusAction, cx: &mut Context<Self>) -> Stateful<Div> {
         h_flex()
             .id(SharedString::from(action.label()))
+            .role(Role::MenuItem)
+            .aria_label(action.label())
             .debug_selector(move || action.tag().into())
             .w_full()
             .h(MENU_ITEM_HEIGHT)
@@ -158,7 +170,7 @@ impl Composer {
             )
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .child(action.label()),
             )

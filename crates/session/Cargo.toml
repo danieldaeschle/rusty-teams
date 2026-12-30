@@ -10,6 +10,7 @@ doctest = false
 
 [dependencies]
 base64.workspace = true
+flate2 = "1"
 futures-util.workspace = true
 log = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
@@ -21,6 +22,7 @@ tokio.workspace = true
 tokio-tungstenite.workspace = true
 tower-layer = "0.3"
 tower-service = "0.3"
+unicode-general-category = "=1.1.0"
 url.workspace = true
 
 [dev-dependencies]

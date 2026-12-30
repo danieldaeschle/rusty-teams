@@ -6,6 +6,8 @@ use teams_core::GroupMentionKind;
 
 use super::rules::{ChannelSignals, ChatKind, ChatSignals, Incoming, Preview};
 use crate::app_state::chat_title;
+use crate::sidebar_model::localized_preview;
+use app_ui_kit::search_filters::same_user;
 
 const RECENT_WINDOW: usize = 20;
 /// How long a chat the chat list did not know yet keeps its messages waiting, and how old a
@@ -375,14 +377,36 @@ fn channel_signals(
     ChannelSignals {
         mentions_channel: group_kinds.contains(&GroupMentionKind::Channel),
         mentions_team: group_kinds.contains(&GroupMentionKind::Team),
-        mentions_other_group: group_kinds
-            .iter()
-            .any(|kind| matches!(kind, GroupMentionKind::Tag | GroupMentionKind::Chat)),
+        mentions_other_group: group_kinds.contains(&GroupMentionKind::Chat),
+        mentions_tag: group_kinds.contains(&GroupMentionKind::Tag),
         in_my_thread,
         hidden: channel_hidden(sidebar, &record.conversation_id),
         is_reply: record.reply_to_id.is_some(),
         notifications: channel_notifications(sidebar, &record.conversation_id),
     }
+}
+
+/// A channel message that waited before its toast, with its text and the channel's settings as they
+/// are now. `None` once it was deleted.
+pub fn after_waiting(mut incoming: Incoming, store: &Store, sidebar: &Sidebar) -> Option<Incoming> {
+    let record = store
+        .messages_between(
+            &incoming.conversation_id,
+            incoming.created_at,
+            incoming.created_at,
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .find(|record| record.message_id == incoming.message_id);
+    if let Some(record) = record {
+        if record.deleted {
+            return None;
+        }
+        incoming.preview = preview_of(&record);
+    }
+    incoming.signals.hidden = channel_hidden(sidebar, &incoming.conversation_id);
+    incoming.signals.notifications = channel_notifications(sidebar, &incoming.conversation_id);
+    Some(incoming)
 }
 
 fn channel_notifications(sidebar: &Sidebar, conversation_id: &str) -> ChannelNotifications {
@@ -411,30 +435,37 @@ fn channel_hidden(sidebar: &Sidebar, conversation_id: &str) -> bool {
     })
 }
 
-fn mentions_me(record: &MessageRecord, my_user_id: Option<&str>) -> bool {
+pub(crate) fn mentions_me(record: &MessageRecord, my_user_id: Option<&str>) -> bool {
     let Some(me) = my_user_id else {
         return false;
     };
     teams_core::mentions(record)
         .iter()
-        .any(|mention| mention.user_id.as_deref() == Some(me))
+        .filter_map(|mention| mention.mentioned_user())
+        .any(|mentioned| same_user(mentioned, me))
 }
 
 pub fn preview_of(record: &MessageRecord) -> Preview {
     if let Some(preview) = teams_core::preview_with_emoji(&record.body_html) {
-        return if preview.emoji.is_empty() {
+        return if preview.emoji.is_empty() && preview.mentions.is_empty() {
             Preview::Text(preview.text)
         } else {
             Preview::EmojiText(preview)
         };
     }
-    if !teams_core::images(record).is_empty() {
-        return Preview::Image;
+    // The line of the chat list, but a picture with its icon and a file by its name.
+    let attachments = teams_core::attachments(record);
+    match teams_core::message_preview(&record.body_html, &attachments) {
+        Some(line) if line == teams_core::IMAGE_PREVIEW => Preview::Image,
+        Some(line) if line != teams_core::FILE_PREVIEW => Preview::Text(localized_preview(&line)),
+        _ => {
+            let mut names = attachments
+                .into_iter()
+                .filter_map(|attachment| attachment.name);
+            let name = names.next();
+            Preview::Text(name.unwrap_or_else(|| app_base::ui_locale::tr("state.notify.file")))
+        }
     }
-    let file_name = teams_core::attachments(record)
-        .into_iter()
-        .find_map(|attachment| attachment.name);
-    Preview::Text(file_name.unwrap_or_else(|| app_base::ui_locale::tr("state.notify.file")))
 }
 
 #[cfg(test)]
@@ -485,6 +516,7 @@ mod tests {
         hidden_channel_ids: &[&str],
     ) -> SidebarTeam {
         SidebarTeam {
+            access: Default::default(),
             rights: Default::default(),
             team: TeamRecord {
                 id: team_id.into(),
@@ -535,6 +567,7 @@ mod tests {
             mentions_json: "[]".into(),
             call_event_json: None,
             importance: Default::default(),
+            shared_in_main: false,
         }
     }
 
@@ -582,6 +615,7 @@ mod tests {
             event.sender_id = None;
             event.call_event_json = Some(
                 teams_core::CallEvent {
+                    huddle: false,
                     phase: teams_core::CallPhase::Ended,
                     call_type: teams_core::CallType::Meeting,
                     call_id: id.to_owned(),
@@ -627,6 +661,7 @@ mod tests {
         joined.sender_id = None;
         joined.call_event_json = Some(
             teams_core::CallEvent {
+                huddle: false,
                 phase: teams_core::CallPhase::Ended,
                 call_type: teams_core::CallType::Meeting,
                 call_id: "last-week".into(),
@@ -1132,6 +1167,82 @@ mod tests {
     }
 
     #[test]
+    fn a_message_without_text_names_what_it_holds() {
+        let tr = app_base::ui_locale::tr;
+        let of_type = |content_type: &str| serde_json::json!({ "content_type": content_type });
+        let named = |content_type: &str, name: &str| serde_json::json!({ "content_type": content_type, "name": name });
+        let card = "application/vnd.microsoft.card.adaptive";
+        let voice = "application/vnd.microsoft.card.audio";
+        let loop_card = "application/vnd.microsoft.card.fluidEmbedCard";
+        let forward = "forwardedMessageReference";
+        let mut card_with_text = of_type(card);
+        card_with_text["content"] =
+            r#"{"type":"AdaptiveCard","body":[{"type":"TextBlock","text":"Build   passed"}]}"#
+                .into();
+        let picture = r#"<img src="https://example.com/a.png">"#;
+        let gif =
+            r#"<img alt="Party (GIF Image)" src="https://media2.giphy.com/media/a/giphy.gif">"#;
+        let video = r#"<video src="https://example.com/v.mp4"></video>"#;
+        let mut forwarded_picture = of_type(forward);
+        forwarded_picture["content"] =
+            serde_json::json!({ "originalMessageId": "1", "originalMessageContent": picture })
+                .to_string()
+                .into();
+        let cases = [
+            ("", vec![of_type(card)], tr("sidebar.preview.card")),
+            (
+                "",
+                vec![named(card, "card.json")],
+                tr("sidebar.preview.card"),
+            ),
+            ("", vec![card_with_text.clone()], "Build passed".to_owned()),
+            ("", vec![of_type(voice)], tr("sidebar.preview.audio")),
+            (
+                "",
+                vec![named(voice, "voice.mp4")],
+                tr("sidebar.preview.audio"),
+            ),
+            ("", vec![of_type(loop_card)], tr("sidebar.preview.loop")),
+            ("", vec![of_type(forward)], tr("sidebar.preview.forward")),
+            ("", vec![forwarded_picture], tr("sidebar.preview.forward")),
+            (
+                "",
+                vec![named("reference", "plan.pdf")],
+                "plan.pdf".to_owned(),
+            ),
+            (
+                "",
+                vec![card_with_text, named("reference", "plan.pdf")],
+                "plan.pdf".to_owned(),
+            ),
+            ("", vec![of_type("reference")], tr("state.notify.file")),
+            (
+                "",
+                vec![named("image/png", "photo.png")],
+                "photo.png".to_owned(),
+            ),
+            ("<p>Look</p>", vec![of_type(card)], "Look".to_owned()),
+            (gif, vec![], tr("sidebar.preview.gif")),
+            (video, vec![], tr("sidebar.preview.video")),
+        ];
+        for (body, attachments, expected) in cases {
+            let mut message = record("direct", "u1", Utc::now(), body);
+            message.attachments_json = serde_json::to_string(&attachments).unwrap();
+            assert_eq!(
+                preview_of(&message).text(),
+                Some(expected.as_str()),
+                "{body} {attachments:?}"
+            );
+        }
+        // An own picture, also beside a card or as the comment to a forward.
+        for beside in [None, Some(of_type(card)), Some(of_type(forward))] {
+            let mut message = record("direct", "u1", Utc::now(), picture);
+            message.attachments_json = serde_json::json!(Vec::from_iter(beside)).to_string();
+            assert_eq!(preview_of(&message), Preview::Image);
+        }
+    }
+
+    #[test]
     fn group_mention_sets_channel_signal() {
         let store = Store::open_in_memory().unwrap();
         let mut message = record("channel-open", "u1", Utc::now(), "<at>channel</at>");
@@ -1147,6 +1258,9 @@ mod tests {
         assert!(
             signals.mentions_team && !signals.mentions_channel && !signals.mentions_other_group
         );
+        message.mentions_json = r#"[{"user_id":null,"name":"On call","target_id":"tag-1","group":true,"group_kind":"tag"}]"#.into();
+        let signals = collect_one(message.clone(), &store).signals;
+        assert!(signals.mentions_tag && !signals.mentions_channel && !signals.mentions_other_group);
         message.mentions_json = r#"[{"user_id":null,"name":"bot","target_id":"bot-1"}]"#.into();
         assert!(!collect_one(message, &store).signals.mentions_channel);
     }
@@ -1176,6 +1290,29 @@ mod tests {
         assert!(signals("channel-in-hidden-team").hidden);
         assert!(signals("channel-hidden").hidden);
         assert!(!signals("channel-shown").hidden);
+    }
+
+    #[test]
+    fn a_channel_message_that_waited_follows_an_edit_a_deletion_and_hiding() {
+        let store = Store::open_in_memory().unwrap();
+        let mut message = record("channel-open", "u1", Utc::now(), "first");
+        store.upsert_messages(&[message.clone()]).unwrap();
+        let waited = collect_one(message.clone(), &store);
+        let after = |sidebar: &Sidebar| after_waiting(waited.clone(), &store, sidebar);
+        assert_eq!(after(&sidebar()), Some(waited.clone()));
+
+        let mut hidden = sidebar();
+        hidden.teams[0].hidden = true;
+        assert!(after(&hidden).unwrap().signals.hidden);
+
+        message.body_html = "second".into();
+        message.edited_at = Some(Utc::now());
+        store.upsert_messages(&[message.clone()]).unwrap();
+        assert_eq!(after(&sidebar()).unwrap().preview.text(), Some("second"));
+
+        message.deleted = true;
+        store.upsert_messages(&[message]).unwrap();
+        assert_eq!(after(&sidebar()), None);
     }
 
     #[test]

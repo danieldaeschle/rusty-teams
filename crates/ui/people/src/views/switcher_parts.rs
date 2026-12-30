@@ -16,6 +16,7 @@ use crate::data::Directory;
 use crate::i18n::tr_with;
 use crate::theme;
 use app_ui_kit::file_badge::file_badge;
+use app_ui_kit::render::elements::emoji_text_with;
 
 pub const ROW_PADDING: f32 = 6.;
 pub const ROW_INSET: f32 = 6.;
@@ -27,7 +28,7 @@ pub fn group_header(label: String) -> AnyElement {
         .px(px(ROW_INSET + ROW_PADDING))
         .pt(px(10.))
         .pb(px(4.))
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
         .child(label)
@@ -57,7 +58,7 @@ pub fn row_frame(row: &Row, index: usize, highlighted: bool) -> Stateful<Div> {
 pub fn row_title(title: String) -> Div {
     div()
         .truncate()
-        .text_size(px(14.))
+        .text_size(theme::text_body())
         .text_color(theme::text())
         .child(title)
 }
@@ -71,7 +72,7 @@ pub fn row_text(title: String, subtitle: String) -> Div {
             column.child(
                 div()
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .child(subtitle),
             )
@@ -145,7 +146,7 @@ pub fn message_text(message: &MessageResult) -> StyledText {
             (range.start + sender.len()..range.end + sender.len(), mark)
         })
         .collect();
-    StyledText::new(sender + &message.snippet).with_highlights(marks)
+    emoji_text_with(sender + &message.snippet, marks)
 }
 
 pub fn message_row(
@@ -171,7 +172,7 @@ pub fn message_row(
                     div()
                         .line_clamp(2)
                         .text_ellipsis()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_soft())
                         .child(message_text(message)),
                 )
@@ -186,7 +187,7 @@ pub fn message_row(
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::text_muted())
                                 .child(message.conversation.clone()),
                         ),
@@ -196,7 +197,7 @@ pub fn message_row(
             div()
                 .flex_none()
                 .pt(px(2.))
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .child(message.date.clone()),
         )

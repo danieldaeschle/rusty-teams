@@ -37,6 +37,15 @@ pub(super) fn fence_language(line: &str) -> Option<Option<String>> {
     valid.then(|| teams_language(info))
 }
 
+/// Whether a typed ``` fence explicitly asked for Plain Text (`plaintext`, `text`, `txt`).
+pub fn is_explicit_plain_fence(line: &str) -> bool {
+    let Some(info) = line.trim().strip_prefix(FENCE) else {
+        return false;
+    };
+    !info.is_empty()
+        && crate::code_language(info).is_some_and(|lang| lang.id == crate::PLAIN_LANGUAGE)
+}
+
 /// The id Teams knows for a typed language, so ```py sends `language-python`; Plain Text is none.
 pub(super) fn teams_language(info: &str) -> Option<String> {
     let id = crate::code_language(info)
@@ -146,7 +155,11 @@ pub(super) fn typed_inline(before: &str) -> Option<(Range<usize>, Range<usize>, 
         let usable = !body[open + 1..].trim().is_empty() && !body[..open].ends_with('`');
         return usable.then(|| (open..open + 1, body.len()..end, MarkKind::Code));
     }
-    for (marker, kind) in [('*', MarkKind::Bold), ('_', MarkKind::Italic)] {
+    for (marker, kind) in [
+        ('*', MarkKind::Bold),
+        ('_', MarkKind::Italic),
+        ('~', MarkKind::Strike),
+    ] {
         if let Some(body) = before.strip_suffix(marker) {
             if body.ends_with(marker) {
                 return None;

@@ -8,6 +8,10 @@ pub const PERSONAL_ORIGIN: &str = "https://teams.live.com";
 pub const CHATSVC_CONVERSATIONS: &str =
     "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations";
 
+/// Chatsvc user properties endpoint for personal accounts (`consumer` region).
+pub const CHATSVC_USER_PROPERTIES: &str =
+    "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/properties";
+
 /// Chatsvc base for personal thread rosters (`consumer` region).
 pub const CHATSVC_THREADS: &str = "https://teams.live.com/api/chatsvc/consumer/v1/threads";
 
@@ -36,6 +40,14 @@ pub const PEOPLE_SEARCH_USERS: &str = "https://teams.live.com/api/mt/beta/users/
 
 /// Notes chat id used by the personal client (self notes).
 pub const NOTES_CONVERSATION_ID: &str = "48:notes";
+
+/// Activity feed conversation URL on the consumer chatsvc host (`48:notifications`).
+pub fn activity_feed_url() -> String {
+    format!(
+        "{CHATSVC_CONVERSATIONS}/{}",
+        encode_component(crate::ACTIVITY_FEED_ID)
+    )
+}
 
 pub fn messages_url(conversation_id: &str) -> String {
     format!(

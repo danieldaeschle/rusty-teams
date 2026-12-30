@@ -101,6 +101,16 @@ impl NativeVideoSource {
         Self::new_inner(resolution, is_screencast, true)
     }
 
+    /// Like [`NativeVideoSource::new`], but sends nothing before the first
+    /// capture. The keepalive's black frames make the encoders start at the
+    /// source resolution, and the first captured frame restarts them all.
+    pub fn new_without_keepalive(
+        resolution: VideoResolution,
+        is_screencast: bool,
+    ) -> NativeVideoSource {
+        Self::new_inner(resolution, is_screencast, false)
+    }
+
     /// Creates a source for pre-encoded access units.
     ///
     /// Unlike [`NativeVideoSource::new`], no raw black-frame keepalive is

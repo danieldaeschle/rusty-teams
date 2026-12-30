@@ -4,19 +4,9 @@ use std::rc::Rc;
 use gpui_kit::*;
 use session::trusted_url::{HostRule, trusted_https_url};
 
-#[cfg(windows)]
-mod native_windows;
-#[cfg(windows)]
-use native_windows as native;
-#[cfg(not(windows))]
-mod native_stub;
-#[cfg(not(windows))]
-use native_stub as native;
+use app_viewers::web_embed::Native;
 
-use native::Native;
-pub use native::available;
-#[cfg(windows)]
-pub use native::configure;
+use crate::app_state::WebViewProfile;
 
 const SHAREPOINT_DOMAIN: &str = "sharepoint.com";
 const SHAREPOINT_HOSTS: [HostRule; 1] = [HostRule::Domain(SHAREPOINT_DOMAIN)];
@@ -60,12 +50,18 @@ pub struct InlineVideo {
 
 impl Global for InlineVideo {}
 
-pub fn play(key: SharedString, content_url: &str, window: &mut Window, cx: &mut App) -> bool {
-    let Some(url) = player_url(content_url).filter(|_| available()) else {
+pub fn play(
+    profile: &WebViewProfile,
+    key: SharedString,
+    content_url: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some(url) = player_url(content_url) else {
         return false;
     };
     stop(cx);
-    let Some((native, mut new_windows)) = Native::open(&url, window) else {
+    let Some((native, mut new_windows)) = Native::open(profile, &url, window) else {
         return false;
     };
     cx.spawn(async move |cx| {
@@ -83,6 +79,12 @@ pub fn play(key: SharedString, content_url: &str, window: &mut Window, cx: &mut 
     });
     window.refresh();
     true
+}
+
+/// Whether a player is open, in any window.
+pub fn is_playing(cx: &App) -> bool {
+    cx.try_global::<InlineVideo>()
+        .is_some_and(|state| state.playing.is_some())
 }
 
 pub fn stop(cx: &mut App) {

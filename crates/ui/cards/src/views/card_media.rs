@@ -1,5 +1,6 @@
 use crate::app_state::AppHandle;
 use crate::views::image_memory::bounded;
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -7,6 +8,7 @@ use gpui_kit::*;
 use teams_core::CardMedia;
 
 use super::widgets::icon;
+use crate::i18n::tr;
 use crate::theme;
 
 const MEDIA_WIDTH: f32 = 360.;
@@ -20,6 +22,7 @@ const HOVER_TINT: f32 = 0.12;
 pub fn media_view(media: &CardMedia, id: &str, cx: &App) -> AnyElement {
     let source_url = media.source_url.clone();
     let alt_text = media.alt_text.clone();
+    let spoken = joined([tr("recap.play"), alt_text.clone().unwrap_or_default()]);
     let state = cx.global::<AppHandle>().0.read(cx);
     let poster = media
         .poster_url
@@ -46,9 +49,10 @@ pub fn media_view(media: &CardMedia, id: &str, cx: &App) -> AnyElement {
         .when_some(alt_text, |frame, alt_text| {
             frame.tooltip(move |window, cx| Tooltip::new(alt_text.clone()).build(window, cx))
         })
-        .on_click(move |_, _, cx| {
+        .button_named(spoken)
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
-            app_base::open_link::open_url(cx, &source_url);
+            crate::render::hooks::open_link(&source_url, cx);
         })
         .child(poster)
         .child(

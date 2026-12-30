@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::component::fluent::{
     MENU_ICON_LABEL_GAP, MENU_ICON_SLOT, MENU_ITEM_GAP, MENU_ITEM_HEIGHT, MENU_ITEM_PADDING_X,
     MENU_LIST_PADDING, OPTION_CHECK_SIZE,
@@ -40,20 +41,39 @@ impl Composer {
             .urgent_availability(conversation_id, self.editing.is_some())
     }
 
-    /// Teams sends edits and scheduled messages as Standard, and drops Urgent where it is no longer offered.
+    /// Teams sends scheduled messages as Standard, and drops Urgent where it is no longer offered.
+    /// A sent message keeps what it has.
     pub(super) fn sendable_importance(&self, cx: &App) -> MessageImportance {
-        if self.editing.is_some() {
-            return MessageImportance::Normal;
+        match &self.editing {
+            Some(edit) if edit.scheduled.is_some() => return MessageImportance::Normal,
+            Some(_) => return self.importance,
+            None => {}
         }
         allowed_importance(self.importance, self.urgent_availability(cx))
     }
 
-    pub(super) fn reset_importance(&mut self) {
+    pub fn set_importance(&mut self, importance: MessageImportance) {
+        self.importance = importance;
+    }
+
+    /// Whether the message goes to the thread and to the chat it is in.
+    pub fn shares_in_main(&self) -> bool {
+        self.share_in_main && self.draft_thread.is_some() && self.editing.is_none()
+    }
+
+    pub fn set_share_in_main(&mut self, share: bool, cx: &mut Context<Self>) {
+        self.share_in_main = share;
+        self.schedule_draft_save(cx);
+        cx.notify();
+    }
+
+    pub(super) fn reset_delivery(&mut self) {
         self.importance = MessageImportance::Normal;
+        self.share_in_main = false;
         self.delivery_menu = false;
     }
 
-    fn choose_importance(
+    pub(super) fn choose_importance(
         &mut self,
         importance: MessageImportance,
         window: &mut Window,
@@ -61,12 +81,24 @@ impl Composer {
     ) {
         self.importance = importance;
         self.delivery_menu = false;
+        self.schedule_draft_save(cx);
         self.focus(window, cx);
         cx.notify();
     }
 
+    pub(super) fn toggle_important(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_add_attachments(cx) {
+            return;
+        }
+        let importance = match self.importance {
+            MessageImportance::High => MessageImportance::Normal,
+            _ => MessageImportance::High,
+        };
+        self.choose_importance(importance, window, cx);
+    }
+
     pub(super) fn render_delivery_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.delivery_menu || self.editing.is_some() {
+        if !self.delivery_menu || !self.can_add_attachments(cx) {
             return None;
         }
         let selected = self.sendable_importance(cx);
@@ -114,6 +146,10 @@ impl Composer {
         };
         let row = h_flex()
             .id(option.tag)
+            .role(Role::MenuItemRadio)
+            .aria_label(joined([option.header_text(), option.content_text()]))
+            .aria_toggled(selected.into())
+            .aria_disabled(!enabled)
             .debug_selector(|| option.tag.into())
             .w_full()
             .min_h(MENU_ITEM_HEIGHT)
@@ -137,14 +173,14 @@ impl Composer {
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
                             .child(option.header_text()),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(theme::text_muted())
                             .child(option.content_text()),
                     ),
@@ -184,7 +220,7 @@ impl Composer {
     }
 
     pub(super) fn render_urgent_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.sendable_importance(cx) != MessageImportance::Urgent {
+        if self.editing.is_some() || self.sendable_importance(cx) != MessageImportance::Urgent {
             return None;
         }
         let member_count = self
@@ -211,7 +247,7 @@ impl Composer {
                 .items_center()
                 .rounded(px(10.))
                 .bg(theme::red().opacity(BANNER_TINT))
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::red_tint())
                 .child(symbol(
                     "notification_important",
@@ -228,6 +264,7 @@ impl Composer {
                 .child(
                     div()
                         .id("composer-urgent-banner-close")
+                        .button_named(tr("composer.delivery.send_as_standard"))
                         .size(px(24.))
                         .flex_none()
                         .flex()

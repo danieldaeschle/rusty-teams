@@ -2,7 +2,10 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use teams_core::{Align, FontSize, PROFILE_LINK_PREFIX, Span};
+use teams_core::{Align, Cell, CellPlace, FontSize, PROFILE_LINK_PREFIX, Span};
+
+use super::rich_copy::is_web_address;
+use crate::search_filters::same_user;
 
 pub const IMAGE_PLACEHOLDER: &str = "[image]";
 pub const CODE_PADDING: &str = "\u{2004}";
@@ -29,6 +32,8 @@ pub struct StyleFlags {
     pub italic: bool,
     pub code: bool,
     pub mention: bool,
+    /// A mention of the signed-in user.
+    pub mention_of_me: bool,
     pub link: bool,
     pub strike: bool,
     pub underline: bool,
@@ -74,7 +79,15 @@ pub struct Segment {
     pub range: Range<usize>,
     pub style: StyleFlags,
     pub link: Option<String>,
-    pub emoji: Option<String>,
+    pub emoji: Option<InlineEmoji>,
+}
+
+/// An emoji of the text that is drawn as a picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineEmoji {
+    pub url: String,
+    /// The emoji itself, or ":name:" when only the picture shows it.
+    pub words: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -99,7 +112,7 @@ impl Inline {
         text: &str,
         style: StyleFlags,
         link: Option<&str>,
-        emoji: Option<&str>,
+        emoji: Option<&InlineEmoji>,
     ) {
         if text.is_empty() {
             return;
@@ -121,14 +134,16 @@ impl Inline {
             range: start..end,
             style,
             link: link.map(str::to_owned),
-            emoji: emoji.map(str::to_owned),
+            emoji: emoji.cloned(),
         });
     }
 
     pub fn emoji(&self) -> Vec<(Range<usize>, String)> {
         self.segments
             .iter()
-            .filter_map(|segment| Some((segment.range.clone(), segment.emoji.clone()?)))
+            .filter_map(|segment| {
+                Some((segment.range.clone(), segment.emoji.as_ref()?.url.clone()))
+            })
             .collect()
     }
 
@@ -140,6 +155,37 @@ impl Inline {
             })
             .map(|segment| self.text[segment.range.clone()].replace(CODE_PADDING, ""))
             .collect()
+    }
+
+    /// The text with a word for each emoji that is only a picture.
+    pub fn spoken_text(&self) -> String {
+        let words = self.segments.iter().map(|segment| {
+            let text = &self.text[segment.range.clone()];
+            match &segment.emoji {
+                Some(emoji) if text == EMOJI_PLACEHOLDER => emoji.words.clone(),
+                _ => text.replace(CODE_PADDING, ""),
+            }
+        });
+        words.collect()
+    }
+
+    fn text_with_addresses(&self) -> String {
+        let mut text = String::new();
+        let mut last_link = None;
+        for segment in &self.segments {
+            let link = segment.link.as_deref().filter(|url| is_web_address(url));
+            match link {
+                Some(url) if last_link == Some(url) => {}
+                Some(url) => text.push_str(url),
+                None if segment.emoji.is_some()
+                    && &self.text[segment.range.clone()] == EMOJI_PLACEHOLDER => {}
+                None => {
+                    text.push_str(&self.text[segment.range.clone()].replace(CODE_PADDING, ""));
+                }
+            }
+            last_link = link;
+        }
+        text
     }
 
     pub fn starts_rtl(&self) -> bool {
@@ -188,7 +234,7 @@ impl Inline {
                     &self.text[start..end],
                     segment.style,
                     segment.link.as_deref(),
-                    segment.emoji.as_deref(),
+                    segment.emoji.as_ref(),
                 );
             }
         }
@@ -216,7 +262,7 @@ impl Inline {
                 &text,
                 segment.style,
                 segment.link.as_deref(),
-                segment.emoji.as_deref(),
+                segment.emoji.as_ref(),
             );
         }
         stripped.trim_end();
@@ -230,7 +276,7 @@ impl Inline {
                     &text[skip..],
                     segment.style,
                     segment.link.as_deref(),
-                    segment.emoji.as_deref(),
+                    segment.emoji.as_ref(),
                 );
             }
             return trimmed;
@@ -243,6 +289,17 @@ impl Inline {
             .iter()
             .filter_map(|segment| Some((segment.range.clone(), segment.link.clone()?)))
             .collect()
+    }
+}
+
+impl Segment {
+    fn is_mention_of(&self, user_id: &str) -> bool {
+        self.style.mention
+            && self
+                .link
+                .as_deref()
+                .and_then(|link| link.strip_prefix(PROFILE_LINK_PREFIX))
+                .is_some_and(|mentioned| same_user(mentioned, user_id))
     }
 }
 
@@ -290,6 +347,7 @@ pub struct TableCell {
     /// Images inside the cell, drawn in the cell by a renderer that knows them.
     pub images: Vec<String>,
     pub align: Align,
+    pub place: CellPlace,
 }
 
 impl TableCell {
@@ -303,6 +361,7 @@ impl TableCell {
             inline.without(IMAGE_PLACEHOLDER)
         };
         TableCell {
+            place: CellPlace::default(),
             inline,
             images,
             align,
@@ -345,15 +404,24 @@ pub fn table_images(block: &Block) -> Vec<&str> {
 
 impl Block {
     pub fn markdown(&self) -> Option<String> {
+        self.written(&Inline::plain_text)
+    }
+
+    /// `markdown` with the address of a link in place of its text, as Teams copies a message.
+    pub fn copied_text(&self) -> Option<String> {
+        self.written(&Inline::text_with_addresses)
+    }
+
+    fn written(&self, text_of: &dyn Fn(&Inline) -> String) -> Option<String> {
         let join = |blocks: &[Block]| {
             blocks
                 .iter()
-                .filter_map(Block::markdown)
+                .filter_map(|block| block.written(text_of))
                 .collect::<Vec<_>>()
                 .join("\n")
         };
         match self {
-            Block::Paragraph(inline) | Block::Heading { inline, .. } => Some(inline.plain_text()),
+            Block::Paragraph(inline) | Block::Heading { inline, .. } => Some(text_of(inline)),
             Block::Code { code, .. } => Some(format!("```\n{code}\n```")),
             Block::CodeLine { code } => Some(format!("`{code}`")),
             Block::List {
@@ -375,7 +443,7 @@ impl Block {
                 rows.iter()
                     .map(|row| {
                         row.iter()
-                            .map(|cell| cell.inline.plain_text())
+                            .map(|cell| text_of(&cell.inline))
                             .collect::<Vec<_>>()
                             .join(" | ")
                     })
@@ -416,6 +484,12 @@ impl Block {
             Block::Paragraph(inline) | Block::Heading { inline, .. } => inline.starts_rtl(),
             _ => false,
         }
+    }
+
+    /// An entry of a checklist: the box stands for the bullet.
+    pub fn starts_with_checkbox(&self) -> bool {
+        matches!(self, Block::Paragraph(inline)
+            if inline.text.starts_with(['\u{2610}', '\u{2611}']))
     }
 
     pub fn ends_rtl(&self) -> bool {
@@ -459,6 +533,32 @@ fn unlink(blocks: &mut [Block]) {
             | Block::Indent { children, .. } => unlink(children),
             Block::List { items, .. } => items.iter_mut().for_each(|item| unlink(item)),
             _ => {}
+        }
+    }
+}
+
+/// Marks the mentions of the signed-in user, but not those in a quoted message.
+pub fn mark_mentions_of_me(blocks: &mut [Block], my_user_id: &str) {
+    let mark = |inline: &mut Inline| {
+        for segment in &mut inline.segments {
+            segment.style.mention_of_me = segment.is_mention_of(my_user_id);
+        }
+    };
+    let mut pending: Vec<&mut Block> = blocks.iter_mut().collect();
+    while let Some(block) = pending.pop() {
+        match block {
+            Block::Paragraph(inline) | Block::Heading { inline, .. } => mark(inline),
+            Block::Table { rows, .. } => rows
+                .iter_mut()
+                .flatten()
+                .for_each(|cell| mark(&mut cell.inline)),
+            Block::Quote(children) | Block::Indent { children, .. } => pending.extend(children),
+            Block::List { items, .. } => pending.extend(items.iter_mut().flatten()),
+            Block::Reply { .. }
+            | Block::Code { .. }
+            | Block::CodeLine { .. }
+            | Block::Rule
+            | Block::Image { .. } => {}
         }
     }
 }
@@ -629,9 +729,10 @@ fn layout_blocks_with(spans: &[Span], images: Images, frame_code: bool) -> Vec<B
                 header_rows,
                 aligns,
                 rows,
+                merged,
             } => {
                 flush(&mut current, &mut blocks, frame_code);
-                let rows: Vec<Vec<TableCell>> = rows
+                let mut rows: Vec<Vec<TableCell>> = rows
                     .iter()
                     .map(|row| {
                         (row.iter().enumerate())
@@ -641,6 +742,15 @@ fn layout_blocks_with(spans: &[Span], images: Images, frame_code: bool) -> Vec<B
                             .collect()
                     })
                     .collect();
+                if !merged.is_empty() {
+                    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+                    for (row_index, row) in rows.iter_mut().enumerate() {
+                        row.resize_with(columns, || TableCell::of(&[], Align::Left));
+                        for (column, cell) in row.iter_mut().enumerate() {
+                            cell.place = CellPlace::of(merged, Cell::new(row_index, column));
+                        }
+                    }
+                }
                 if !rows.is_empty() {
                     blocks.push(Block::Table {
                         header: *header_rows > 0,
@@ -776,7 +886,7 @@ fn pad_code(inline: Inline) -> Inline {
             text,
             segment.style,
             segment.link.as_deref(),
-            segment.emoji.as_deref(),
+            segment.emoji.as_ref(),
         );
         if segment.style.code && touches(inline.segments.get(index + 1)) {
             padded.push(CODE_PADDING, StyleFlags::default(), None);
@@ -947,8 +1057,12 @@ fn append_inline(spans: &[Span], style: StyleFlags, link: Option<&str>, out: &mu
                 }
             }
             Span::Image { .. } => out.push(IMAGE_PLACEHOLDER, style, link),
-            Span::CustomEmoji { url, .. } => {
-                out.push_part(EMOJI_PLACEHOLDER, style, link, Some(url))
+            Span::CustomEmoji { name, url, glyph } => {
+                let emoji = InlineEmoji {
+                    url: url.clone(),
+                    words: glyph.clone().unwrap_or_else(|| format!(":{name}:")),
+                };
+                out.push_part(EMOJI_PLACEHOLDER, style, link, Some(&emoji))
             }
         }
     }
@@ -990,7 +1104,11 @@ fn push_with_emoji(text: &str, style: StyleFlags, link: Option<&str>, out: &mut 
             continue;
         };
         out.push(&text[plain_start..start], style, link);
-        out.push_part(grapheme, style, link, Some(&url));
+        let emoji = InlineEmoji {
+            url,
+            words: grapheme.to_owned(),
+        };
+        out.push_part(grapheme, style, link, Some(&emoji));
         plain_start = start + grapheme.len();
     }
     out.push(&text[plain_start..], style, link);
@@ -1174,6 +1292,24 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_message_has_the_address_in_place_of_the_link_text() {
+        let url = "https://example.org/join".to_owned();
+        let blocks = layout_blocks(&[
+            text("Here: "),
+            Span::Link {
+                url,
+                children: vec![text("Join "), Span::Bold(vec![text("now")])],
+            },
+            text("!"),
+        ]);
+        assert_eq!(blocks[0].markdown().unwrap(), "Here: Join now!");
+        assert_eq!(
+            blocks[0].copied_text().unwrap(),
+            "Here: https://example.org/join!"
+        );
+    }
+
+    #[test]
     fn link_keeps_url_and_range() {
         let blocks = layout_blocks(&[
             text("see "),
@@ -1262,6 +1398,29 @@ mod tests {
             inline.links(),
             vec![(0..21, "https://target.example".to_owned())]
         );
+    }
+
+    #[test]
+    fn only_mentions_of_me_are_marked() {
+        let mention = |user: &str| Span::Mention {
+            name: user.into(),
+            id: Some(format!("{PROFILE_LINK_PREFIX}{user}")),
+        };
+        let marked = |spans: &[Span]| {
+            let mut blocks = layout_message_blocks(spans);
+            mark_mentions_of_me(&mut blocks, "me");
+            format!("{blocks:?}").matches("mention_of_me: true").count()
+        };
+        let both = [mention("ada"), text(" and "), mention("me")];
+        assert_eq!(marked(&both), 1);
+        assert_eq!(marked(&[mention("8:orgid:ME")]), 1, "with the prefix");
+        assert_eq!(marked(&[Span::BlockQuote(vec![mention("me")])]), 1);
+        assert_eq!(marked(&[mention("ada"), text("me")]), 0);
+        let quoted_message = Span::Quote {
+            message_id: None,
+            children: vec![mention("me")],
+        };
+        assert_eq!(marked(&[quoted_message]), 0);
     }
 
     #[test]
@@ -1358,6 +1517,7 @@ mod tests {
 
     fn cell(text: &str) -> TableCell {
         TableCell {
+            place: CellPlace::default(),
             inline: Inline::plain(text),
             images: Vec::new(),
             align: Align::Left,
@@ -1371,6 +1531,7 @@ mod tests {
         };
         let blocks = layout_blocks(&[Span::Table {
             header_rows: 0,
+            merged: Vec::new(),
             aligns: vec![],
             rows: vec![vec![vec![image], vec![text("words")]]],
         }]);
@@ -1387,6 +1548,7 @@ mod tests {
     fn a_cell_takes_its_column_alignment() {
         let blocks = layout_blocks(&[Span::Table {
             header_rows: 0,
+            merged: Vec::new(),
             aligns: vec![Align::Center],
             rows: vec![vec![vec![text("a")], vec![text("b")]]],
         }]);
@@ -1409,6 +1571,7 @@ mod tests {
             Span::Rule,
             Span::Table {
                 header_rows: 1,
+                merged: Vec::new(),
                 aligns: vec![],
                 rows: vec![vec![vec![text("a")], vec![text("b")]]],
             },

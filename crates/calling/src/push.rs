@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 
 use base64::Engine;
+use chatsvc::sounds::RingtoneCallType;
 use flate2::read::{DeflateDecoder, GzDecoder, ZlibDecoder};
 use serde_json::Value;
 
@@ -31,7 +32,10 @@ pub struct CallNotification {
     pub is_multi_party: bool,
     pub subject: Option<String>,
     pub thread_id: Option<String>,
+    pub message_id: Option<String>,
     pub video: bool,
+    /// Decides the ringtone: a call for the user, or one that came by another way.
+    pub call_type: RingtoneCallType,
 }
 
 impl CallNotification {
@@ -154,8 +158,30 @@ fn notification_from(payload: &Value, evt: i64) -> Result<CallNotification> {
         is_multi_party: invitation["isMultiParty"].as_bool().unwrap_or(false),
         subject: text_of(&invitation["subject"]),
         thread_id: text_of(&payload["groupChat"]["threadId"]),
+        message_id: crate::signaling::valid_message_id(payload["groupChat"]["messageId"].as_str()),
         video: evt == EVT_GROUP_VIDEO_CALL || modalities_have_video || offer_has_video,
+        call_type: call_type_of(notification),
     })
+}
+
+/// As `getRingtoneCallType` of Teams web tells them apart.
+fn call_type_of(notification: &Value) -> RingtoneCallType {
+    let content = &notification["applicationContent"];
+    let parsed = content
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let content = parsed.as_ref().unwrap_or(content);
+    let queue = ["/callQueueInfo/details/id", "/details/id"]
+        .iter()
+        .any(|path| content.pointer(path).and_then(text_of).is_some());
+    let forwarded = notification["callType"].as_str() == Some("forward");
+    let by_delegator = notification["transferor"]["transferorType"].as_str() == Some("delegator");
+    match (queue, forwarded, by_delegator) {
+        (true, ..) => RingtoneCallType::CallQueue,
+        (_, true, true) => RingtoneCallType::Delegate,
+        (_, true, false) => RingtoneCallType::CallGroup,
+        _ => RingtoneCallType::Regular,
+    }
 }
 
 #[cfg(test)]
@@ -180,6 +206,61 @@ mod tests {
             "groupChat": {"threadId": "19:a_b@unq.gbl.spaces"},
             "debugContent": {"callId": "call-1", "participantId": "participant-1"},
         })
+    }
+
+    #[test]
+    fn a_ring_tells_forwarded_delegated_and_queue_calls_apart() {
+        let kind = |fields: Value| {
+            let mut notification = json!({"from": {"id": "8:orgid:a"}});
+            for (key, value) in fields.as_object().unwrap() {
+                notification[key] = value.clone();
+            }
+            call_type_of(&notification)
+        };
+        assert_eq!(kind(json!({})), RingtoneCallType::Regular);
+        assert_eq!(
+            kind(json!({"callType": "transfer", "transferor": {"transferorType": "delegator"}})),
+            RingtoneCallType::Regular
+        );
+        assert_eq!(
+            kind(json!({"callType": "forward", "transferor": {"transferorType": "groupMember"}})),
+            RingtoneCallType::CallGroup
+        );
+        assert_eq!(
+            kind(json!({"callType": "forward", "transferor": {"transferorType": "delegator"}})),
+            RingtoneCallType::Delegate
+        );
+        let queue = json!({"callQueueInfo": {"details": {"id": "28:orgid:queue"}}});
+        assert_eq!(
+            kind(json!({"callType": "forward", "applicationContent": queue.to_string()})),
+            RingtoneCallType::CallQueue
+        );
+        assert_eq!(
+            kind(json!({"applicationContent": queue})),
+            RingtoneCallType::CallQueue
+        );
+        assert_eq!(
+            kind(json!({"applicationContent": "plain"})),
+            RingtoneCallType::Regular
+        );
+    }
+
+    #[test]
+    fn channel_meeting_ring_carries_group_chat_message_id() {
+        let mut body = payload();
+        body["conversationInvitation"]["isMultiParty"] = json!(true);
+        body["groupChat"] = json!({
+            "threadId": "19:channel@thread.tacv2",
+            "messageId": "1735100000000"
+        });
+        let PushEvent::IncomingCall(notification) = decode_push(&gp_body(&body)).unwrap() else {
+            panic!("expected incoming call");
+        };
+        assert_eq!(
+            notification.thread_id.as_deref(),
+            Some("19:channel@thread.tacv2")
+        );
+        assert_eq!(notification.message_id.as_deref(), Some("1735100000000"));
     }
 
     fn base64_of(bytes: &[u8]) -> String {

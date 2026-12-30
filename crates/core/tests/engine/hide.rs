@@ -300,6 +300,165 @@ async fn hide_removes_the_chat_and_unhide_brings_it_back() {
     assert_eq!(engine.sidebar().unwrap().chats.len(), 1);
     assert_eq!(events.try_recv().unwrap(), CoreEvent::SidebarChanged);
 }
+
+fn stored_ids(engine: &SyncEngine<Handle>) -> Vec<String> {
+    let messages = engine.store().messages(CHAT, None, 100).unwrap();
+    messages
+        .into_iter()
+        .map(|record| record.message_id)
+        .collect()
+}
+
+/// The service still lists the removed messages when a newer one brings the chat back.
+async fn only_a_newer_message_shows(engine: &SyncEngine<Handle>, fake: &Fake) {
+    let mut messages = numbered(9);
+    messages.push(message(10, 60, "<p>hello again</p>"));
+    fake.set_chat_messages(messages);
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 60, 5, "user-ada", false)];
+    engine.refresh_sidebar_full().await.unwrap();
+    engine.fetch_newer(CHAT).await.unwrap();
+    assert_eq!(stored_ids(engine), ["m0010"]);
+    assert!(engine.load_older(CHAT).await.unwrap().is_empty());
+    assert_eq!(stored_ids(engine), ["m0010"]);
+    assert!(!engine.store().sync_state(CHAT).unwrap().unwrap().has_more);
+}
+
+#[tokio::test]
+async fn a_removed_history_leaves_the_computer_and_stays_away() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(9));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine.load_older(CHAT).await.unwrap();
+    assert!(!stored_ids(&engine).is_empty());
+
+    let last = base() + Duration::minutes(9);
+    engine.store().touch_chat_time(CHAT, last).unwrap();
+    // The menu takes the row off the list first, so the time is read before that.
+    let listed_at = engine.store().newest_listed_at(CHAT).unwrap();
+    engine.store().remove_chats(&[CHAT.to_owned()]).unwrap();
+    let mut events = engine.subscribe();
+    engine
+        .remove_chat_history_until(CHAT, listed_at)
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.calls().last().unwrap(),
+        &format!("clear history {CHAT} {}", last.timestamp_millis() + 1)
+    );
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::MessagesChanged {
+            conversation_id: CHAT.to_owned()
+        }
+    );
+    assert!(stored_ids(&engine).is_empty());
+    only_a_newer_message_shows(&engine, &fake).await;
+    *fake.window_answer.lock().unwrap() = Some(chatsvc::MessageWindow {
+        message_ids: vec!["m0003".into()],
+        older_cursor: Some("100".into()),
+        newer_cursor: None,
+    });
+    let window = engine.load_window(CHAT, "m0003").await.unwrap();
+    assert!(window.records.is_empty() && window.oldest.is_none());
+}
+
+#[tokio::test]
+async fn a_history_removed_in_another_client_leaves_this_computer_too() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(9));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    let cleared = base() + Duration::minutes(9);
+    fake.cleared_histories
+        .lock()
+        .unwrap()
+        .insert(CHAT.to_owned(), cleared.timestamp_millis() + 1);
+    // A chat past the listing's first page, which the refresh does not read again.
+    *fake.chats.lock().unwrap() = vec![chat("19:other", Some("Other"), 70, 5, ME, false)];
+    let store = engine.store();
+    engine.refresh_sidebar().await.unwrap();
+    assert!(store.chat(CHAT).unwrap().is_none());
+    assert!(stored_ids(&engine).is_empty());
+    only_a_newer_message_shows(&engine, &fake).await;
+}
+
+#[tokio::test]
+async fn a_retention_policy_empties_a_chat_and_leaves_it_listed() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(9));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let until = base() + Duration::minutes(9);
+    fake.retention
+        .lock()
+        .unwrap()
+        .insert(CHAT.to_owned(), until.timestamp_millis() + 1);
+    engine.refresh_sidebar().await.unwrap();
+    assert!(engine.store().chat(CHAT).unwrap().is_some());
+    assert!(stored_ids(&engine).is_empty());
+    engine.fetch_newer(CHAT).await.unwrap();
+    assert!(stored_ids(&engine).is_empty());
+}
+
+#[tokio::test]
+async fn the_chat_list_never_shows_a_removed_message() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(9));
+    let engine = chat_engine(&fake, small_pages()).await;
+    let store = engine.store();
+    let last = base() + Duration::minutes(9);
+    store.touch_chat_time(CHAT, last).unwrap();
+    let mut listed = store.chat(CHAT).unwrap().unwrap();
+    engine.remove_chat_history(CHAT).await.unwrap();
+
+    // A call brings the chat back, without a line of its own.
+    listed.last_message_at = Some(last);
+    listed.last_message_preview = None;
+    listed.preview_at = None;
+    store.upsert_chats(&[listed]).unwrap();
+    engine
+        .fill_unknown_lines(std::time::Duration::ZERO, || true)
+        .await;
+    assert_eq!(
+        store.chat(CHAT).unwrap().unwrap().last_message_preview,
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_history_that_could_not_be_removed_stays() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(3));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let before = stored_ids(&engine);
+    *fake.next_clear_history_error.lock().unwrap() = Some(
+        chatsvc::Error::Session(session::Error::api(503, "chatsvc", serde_json::json!({}))).into(),
+    );
+    engine.remove_chat_history(CHAT).await.unwrap_err();
+    assert_eq!(stored_ids(&engine), before);
+}
+
+#[tokio::test]
+async fn a_left_chat_leaves_no_message_and_loads_anew_when_joined_again() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(3));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let before = stored_ids(&engine);
+
+    engine.leave_chat(CHAT).await.unwrap();
+    assert!(stored_ids(&engine).is_empty());
+    assert!(engine.store().sync_state(CHAT).unwrap().is_none());
+
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 60, 5, "user-ada", false)];
+    engine.refresh_sidebar_full().await.unwrap();
+    engine.fetch_newer(CHAT).await.unwrap();
+    assert_eq!(stored_ids(&engine), before);
+}
+
 #[tokio::test]
 async fn leave_removes_the_chat() {
     let fake = Arc::new(Fake::default());
@@ -308,9 +467,16 @@ async fn leave_removes_the_chat() {
 
     engine.leave_chat(CHAT).await.unwrap();
     assert_eq!(
-        fake.calls().last().unwrap(),
+        fake.calls().iter().rev().nth(1).unwrap(),
         &format!("remove member {CHAT} {ME}")
     );
+    assert!(
+        fake.calls()
+            .last()
+            .unwrap()
+            .starts_with(&format!("hidden at {CHAT} "))
+    );
+    engine.refresh_sidebar_full().await.unwrap();
     assert!(engine.sidebar().unwrap().chats.is_empty());
     assert_eq!(events.try_recv().unwrap(), CoreEvent::SidebarChanged);
 }
@@ -456,4 +622,21 @@ async fn hiding_the_notes_chat_writes_the_chatsvc_hide_time_and_undo_clears_it()
         "{calls:?}"
     );
     assert!(engine.store().chat(NOTES_CHAT_ID).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_copy_ban_is_remembered_until_teams_lifts_it() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let blocked = || teams_core::copy_blocked(engine.store(), CHAT);
+    assert!(!engine.refresh_copy_block(CHAT).await.unwrap());
+    assert!(!blocked());
+
+    *fake.copy_blocked.lock().unwrap() = true;
+    assert!(engine.refresh_copy_block(CHAT).await.unwrap());
+    assert!(blocked());
+
+    *fake.copy_blocked.lock().unwrap() = false;
+    engine.refresh_copy_block(CHAT).await.unwrap();
+    assert!(!blocked());
 }

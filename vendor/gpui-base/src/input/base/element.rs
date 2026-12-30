@@ -6,9 +6,9 @@ use gpui::{
     GlobalElementId,
 };
 use gpui::{
-    HighlightStyle, Hitbox, HitboxBehavior, Hsla, InteractiveElement, IntoElement, LayoutId,
-    LongPressEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement as _, Path,
-    Pixels, Point, Position, ShapedLine, SharedString, Size, Style, Styled as _, TextAlign,
+    HighlightStyle, Hitbox, HitboxBehavior, Hsla, IndentAdjustment, InteractiveElement,
+    IntoElement, LayoutId, LineFragment, LongPressEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
+    PaintQuad, ParentElement as _, Path, Pixels, Point, Position, ShapedLine, SharedString, Size, Style, Styled as _, TextAlign,
     TextRun, TextStyle, TouchDragEvent, TouchPhase, UnderlineStyle, Window, fill, point, px,
     relative, size,
 };
@@ -2285,6 +2285,7 @@ impl<M: InputModeKind> TextElement<M> {
         state: &InputBaseState<M>,
         display_text: &Rope,
         last_layout: &LastLayout,
+        visible_rows: usize,
         font_size: Pixels,
         runs: &[TextRun],
         font_overrides: &[(Range<usize>, FontOverride)],
@@ -2325,6 +2326,16 @@ impl<M: InputModeKind> TextElement<M> {
             let mut placeholder_lines = SmallVec::new();
             let mut line_has_background = false;
 
+            let placeholder_text = match last_layout.wrap_width {
+                Some(width) => wrap_placeholder(
+                    placeholder_text,
+                    width,
+                    visible_rows,
+                    font_size,
+                    window,
+                ),
+                None => placeholder_text,
+            };
             for (line, line_runs) in placeholder_line_runs(&placeholder_text, runs) {
                 let shaped_line = window.text_system().shape_line(
                     line.to_string().into(),
@@ -3102,6 +3113,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
             &state,
             &display_text,
             &last_layout,
+            (bounds.size.height / line_height + 0.1) as usize,
             text_size,
             &runs,
             &font_overrides,
@@ -3720,6 +3732,34 @@ impl<M: InputModeKind> Element for TextElement<M> {
 
         self.paint_mouse_listeners(&prepaint.hitbox, window, cx);
     }
+}
+
+/// Breaks a placeholder where the text would wrap. The white space at a break becomes the line
+/// break, so the text keeps its length and its runs; a field with room for one row is left alone.
+fn wrap_placeholder(
+    text: String,
+    width: Pixels,
+    visible_rows: usize,
+    font_size: Pixels,
+    window: &Window,
+) -> String {
+    if visible_rows < 2 {
+        return text;
+    }
+    let font = window.text_style().font();
+    let mut wrapper = window.text_system().line_wrapper(font, font_size);
+    let mut lines = Vec::new();
+    for line in text.split('\n') {
+        let mut wrapped = line.to_string();
+        let fragments = [LineFragment::text(line)];
+        for boundary in wrapper.wrap_line(&fragments, width, IndentAdjustment::default()) {
+            if line[..boundary.ix].ends_with(' ') {
+                wrapped.replace_range(boundary.ix - 1..boundary.ix, "\n");
+            }
+        }
+        lines.push(wrapped);
+    }
+    lines.join("\n")
 }
 
 /// Split placeholder text into display lines and trim runs to each line.

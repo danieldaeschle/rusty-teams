@@ -371,6 +371,40 @@ pub fn clear_os_sso_refused(account: &Account) {
     }
 }
 
+/// The user does not want the Windows account to sign in by itself. Unlike [`OS_SSO_REFUSED_FILE`]
+/// it stays until the user changes it. A file, because the browser starts before the store opens.
+const OS_SSO_OFF_FILE: &str = "os-sso-off";
+
+fn os_sso_wanted_in(root: &Path) -> bool {
+    !root.join(OS_SSO_OFF_FILE).exists()
+}
+
+fn set_os_sso_wanted_in(root: &Path, wanted: bool) -> std::io::Result<()> {
+    let file = root.join(OS_SSO_OFF_FILE);
+    if !wanted {
+        std::fs::create_dir_all(root)?;
+        return std::fs::write(file, []);
+    }
+    match std::fs::remove_file(file) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Whether the account of Windows may sign in by itself, as the user set it.
+pub fn os_sso_wanted(account: &Account) -> bool {
+    account
+        .data_local_dir()
+        .is_none_or(|root| os_sso_wanted_in(&root))
+}
+
+pub fn set_os_sso_wanted(account: &Account, wanted: bool) -> std::io::Result<()> {
+    let root = account
+        .data_local_dir()
+        .ok_or_else(|| std::io::Error::other("no data folder"))?;
+    set_os_sso_wanted_in(&root, wanted)
+}
+
 /// Clears the context and suppresses profile detection until a new context is saved. The flag
 /// is written before the context is removed, so a failed write cannot leave the old
 /// auto-adoption path active.
@@ -508,6 +542,21 @@ fn load_or_detect_existing_in(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_choice_against_the_windows_account_outlives_a_sign_in() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("data");
+        assert!(os_sso_wanted_in(&root), "on until the user says otherwise");
+        set_os_sso_wanted_in(&root, true).unwrap();
+        set_os_sso_wanted_in(&root, false).unwrap();
+        assert!(!os_sso_wanted_in(&root));
+
+        clear_os_sso_refused_in(&root);
+        assert!(!os_sso_wanted_in(&root), "a sign-in that works keeps it");
+        set_os_sso_wanted_in(&root, true).unwrap();
+        assert!(os_sso_wanted_in(&root));
+    }
+
     #[test]
     fn the_os_sso_refusal_marker_round_trips_and_remembers_the_dropped_profile() {
         let temp = tempfile::tempdir().unwrap();

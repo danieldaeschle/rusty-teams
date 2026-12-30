@@ -1,4 +1,4 @@
-use agents::{AgentAction, MessageContext, ThreadMessage, build_prompt};
+use agents::{AgentAction, AgentProfile, MessageContext, ThreadMessage, build_prompt};
 use chrono::Local;
 use store::MessageRecord;
 
@@ -104,6 +104,7 @@ pub fn build(state: &AppState, conversation_id: &str, message_id: &str) -> Optio
 pub fn preview_prompt(
     state: &AppState,
     action: &AgentAction,
+    agent: &AgentProfile,
     conversation_id: &str,
     message_id: &str,
     extra: &str,
@@ -114,7 +115,7 @@ pub fn preview_prompt(
         &context,
         extra,
         SESSION_PLACEHOLDER,
-        &action.agent_id,
+        agent,
     ))
 }
 
@@ -217,6 +218,7 @@ mod tests {
             unread: false,
             muted: false,
             members: Vec::new(),
+            bots: Vec::new(),
             last_message_preview: None,
             last_message_sender_id: None,
             last_message_sender_name: None,
@@ -226,8 +228,13 @@ mod tests {
             without_last_message: false,
             keeps_stored_time: false,
             picture_url: None,
+            threaded: None,
+            request: None,
+            writing: None,
             picture_known: false,
             read_from_server: false,
+            marked_unread: false,
+            mark_changed_at: None,
         });
         state
     }
@@ -267,6 +274,7 @@ mod tests {
         let mut state = state_with(&records);
         state.sidebar.chats.clear();
         state.sidebar.teams.push(store::SidebarTeam {
+            access: Default::default(),
             rights: Default::default(),
             team: store::TeamRecord {
                 id: "team".to_owned(),
@@ -299,7 +307,8 @@ mod tests {
     fn preview_renders_the_template_with_a_session_placeholder() {
         let state = state_with(&[message("m1", None, 1, "Ada")]);
         let action = AgentAction::answer_this("claude");
-        let prompt = preview_prompt(&state, &action, "19:chat", "m1", "").unwrap();
+        let agent = AgentProfile::claude_wsl();
+        let prompt = preview_prompt(&state, &action, &agent, "19:chat", "m1", "").unwrap();
         assert!(prompt.starts_with("I was asked something in a Teams chat."));
         assert!(prompt.contains("From: Ada\nChat: Ops\n"));
         assert!(prompt.contains("session_id \"(session id)\""));

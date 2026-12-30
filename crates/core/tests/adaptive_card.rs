@@ -524,7 +524,9 @@ fn icon_elements_and_action_icons_are_parsed() {
         "actions": [
             {"type": "Action.OpenUrl", "title": "A", "url": "https://a.example", "iconUrl": "icon:Send,Filled"},
             {"type": "Action.OpenUrl", "title": "B", "url": "https://a.example", "iconUrl": "https://img.example/i.png"},
-            {"type": "Action.OpenUrl", "title": "C", "url": "https://a.example", "iconUrl": "data:image/png;base64,AA"}
+            {"type": "Action.OpenUrl", "title": "C", "url": "https://a.example", "iconUrl": "data:image/png;base64,AA"},
+            {"type": "Action.OpenUrl", "url": "https://a.example", "iconUrl": "icon:Send", "tooltip": "Send"},
+            {"type": "Action.OpenUrl", "url": "https://a.example"}
         ]
     }));
     let CardElement::Icon(icon) = &card.items[0].element else {
@@ -544,6 +546,8 @@ fn icon_elements_and_action_icons_are_parsed() {
         panic!("icon")
     };
     assert_eq!((plain.size, plain.filled), (IconSize::Standard, false));
+    assert_eq!(card.actions.len(), 4, "a button needs a title or an icon");
+    assert_eq!(card.actions[3].title, "");
     assert_eq!(
         card.actions[0].icon,
         Some(CardActionIcon::Named("Send".into()))
@@ -641,6 +645,48 @@ fn chat_service_span_mentions_parse_in_text_fact_and_rich_text() {
     assert_eq!(
         other.spans,
         vec![Span::Text("<span class=\"x\">plain</span>".into())]
+    );
+}
+
+/// Workflows cards can also arrive with the message body's numbered `<at>` tags.
+#[test]
+fn at_mentions_with_an_id_parse_in_text_fact_and_rich_text() {
+    let mention = |name: &str| Span::Mention {
+        name: name.into(),
+        id: None,
+    };
+    let card = parse(json!({"body": [
+        {"type": "TextBlock", "text": "<at id=\"0\">Ada Sample</at> and <at id=\"1\">Bob Sample</at>: hi"},
+        {"type": "FactSet", "facts": [{"title": "Owner", "value": "<at id=\"0\">Bob &amp; Co</at>"}]},
+        {"type": "RichTextBlock", "inlines": [{"type": "TextRun", "text": "<at id=\"0\">Ada Sample</at>"}]},
+        {"type": "TextBlock", "text": "<attachment>plain</at>"}
+    ]}));
+    let CardElement::Text(text) = &card.items[0].element else {
+        panic!("text")
+    };
+    assert_eq!(
+        text.spans,
+        vec![
+            mention("Ada Sample"),
+            Span::Text(" and ".into()),
+            mention("Bob Sample"),
+            Span::Text(": hi".into()),
+        ]
+    );
+    let CardElement::Facts(facts) = &card.items[1].element else {
+        panic!("facts")
+    };
+    assert_eq!(facts[0].value, vec![mention("Bob & Co")]);
+    let CardElement::Text(rich) = &card.items[2].element else {
+        panic!("rich")
+    };
+    assert_eq!(rich.spans, vec![mention("Ada Sample")]);
+    let CardElement::Text(other) = &card.items[3].element else {
+        panic!("other")
+    };
+    assert_eq!(
+        other.spans,
+        vec![Span::Text("<attachment>plain</at>".into())]
     );
 }
 

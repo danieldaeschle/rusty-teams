@@ -1,4 +1,7 @@
-use gpui_kit::Context;
+use std::time::Duration;
+
+use chatsvc::emotions::user_id_from_mri;
+use gpui_kit::{Context, Task};
 use store::MessageImportance;
 use teams_core::NOTES_CHAT_ID;
 
@@ -14,6 +17,7 @@ pub fn urgent_too_many_members() -> String {
     app_base::ui_locale::tr("state.delivery.urgent_too_many")
 }
 const MEETING_KIND: &str = "meeting";
+const PRIORITY_CONTACTS_REFRESH: Duration = Duration::from_secs(60 * 60);
 
 impl DeliveryOption {
     pub fn header_text(&self) -> String {
@@ -126,16 +130,104 @@ impl AppState {
         })
     }
 
+    /// Reads the list now and then again and again: nothing tells when it changes in Teams.
+    pub fn follow_priority_contacts(&mut self, cx: &mut Context<Self>) {
+        if self.engine.is_none() {
+            return;
+        }
+        self.priority_contacts_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(Some(engine)) = this.update(cx, |state, _| state.engine.clone()) else {
+                    return;
+                };
+                let read = runtime::spawn(async move { engine.priority_contacts().await });
+                let read = read.await.ok().and_then(Result::ok);
+                this.update(cx, |state, _| match read {
+                    Some(contacts) => {
+                        state.priority_contacts = contacts
+                            .iter()
+                            .map(|mri| user_id_from_mri(mri).to_owned())
+                            .collect()
+                    }
+                    None => state.account_settings_failed = true,
+                })
+                .ok();
+                cx.background_executor()
+                    .timer(PRIORITY_CONTACTS_REFRESH)
+                    .await;
+            }
+        }));
+    }
+
+    /// Whether attendance reports name this account; `None` when the organization leaves no choice.
+    pub fn in_attendance_reports(&self) -> Option<bool> {
+        let by_policy = match self.mode.demo {
+            true => Some(true),
+            false => self.recording_policy.attendance_report_default,
+        };
+        by_policy.map(|named| {
+            let chosen = self.account_chat_settings().in_attendance_reports;
+            chosen.unwrap_or(named)
+        })
+    }
+
+    /// The list on the account; the caller shows the change once this answers `true`.
+    pub fn set_priority_contact(
+        &mut self,
+        mri: &str,
+        priority: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return Task::ready(false);
+        };
+        let person = mri.to_owned();
+        let sent = engine.map(|engine| {
+            let person = person.clone();
+            runtime::spawn(async move { engine.set_priority_contact(&person, priority).await })
+        });
+        cx.spawn(async move |this, cx| {
+            let failure = match sent {
+                None => None,
+                Some(sent) => match sent.await {
+                    Ok(Ok(())) => None,
+                    Ok(Err(error)) => Some(crate::notice::short_error(&error)),
+                    Err(_) => Some(app_base::ui_locale::tr("state.cancelled")),
+                },
+            };
+            this.update(cx, |state, cx| {
+                if let Some(reason) = &failure {
+                    let label = app_base::ui_locale::tr("state.label.setting");
+                    let notice = app_base::ui_locale::tr_with(
+                        "state.action_failed",
+                        &[("label", &label), ("reason", reason)],
+                    );
+                    state.raise_notice(notice, None, cx);
+                    return false;
+                }
+                let user_id = user_id_from_mri(&person).to_owned();
+                match priority {
+                    true => state.priority_contacts.insert(user_id),
+                    false => state.priority_contacts.remove(&user_id),
+                };
+                true
+            })
+            .unwrap_or(false)
+        })
+    }
+
     pub fn refresh_messaging_policy(&mut self, cx: &mut Context<Self>) {
         let Some(engine) = self.engine.clone() else {
             return;
         };
         let read = runtime::spawn(async move { engine.allow_priority_messages().await.ok() });
         cx.spawn(async move |this, cx| {
-            let Some(allowed) = read.await.ok().flatten() else {
-                return;
-            };
+            let allowed = read.await.ok().flatten();
             this.update(cx, |state, cx| {
+                let Some(allowed) = allowed else {
+                    state.account_settings_failed = true;
+                    return;
+                };
                 state.allow_priority_messages = allowed;
                 state.changed(cx);
             })

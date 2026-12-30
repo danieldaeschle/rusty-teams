@@ -5,6 +5,15 @@ use crate::error::Result;
 use crate::store::Store;
 use crate::time::{from_millis, to_millis};
 
+/// One value of a database another process owns. Nothing is migrated or written.
+pub fn read_meta(path: &std::path::Path, key: &str) -> Result<Option<String>> {
+    Ok(crate::store::open_reader(path)?
+        .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()?)
+}
+
 impl Store {
     pub fn meta(&self, key: &str) -> Result<Option<String>> {
         if let Some(home) = self.app_settings_store(key) {

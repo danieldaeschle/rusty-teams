@@ -1,14 +1,18 @@
 //! The full view's actions for an invited person, in the order of Outlook's meeting toolbar.
 
+use app_base::print_page::PrintRow;
 use chatsvc::{
-    CalendarSource, EventAttendee, EventChange, EventReminder, Reply, ResponseType, ShowAs,
+    CalendarEvent, CalendarSource, EventAttendee, EventChange, EventReminder, Reply, ResponseType,
+    ShowAs,
 };
 use chrono::{Duration, Local, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, Icon, WindowExt as _, h_flex};
+use gpui_kit::component::{Disableable as _, Icon, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{EventPeek, reminder_label};
@@ -16,9 +20,11 @@ use crate::CalendarState;
 use crate::call::can_forward;
 use crate::call::week_grid::{all_day_dates, is_effective_all_day};
 use crate::event_change::{can_change_own_copy, can_propose_time, toggled_category};
+use crate::external_browser;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 use crate::views::forward_meeting_dialog::open_forward_meeting;
+use crate::views::meeting_print::MeetingPrint;
 use crate::views::new_chat::{Pick, email_pick};
 use crate::views::new_meeting_dialog::{MeetingCopy, open_meeting_copy, show_as_label};
 use crate::views::propose_time_dialog::open_propose_time;
@@ -27,33 +33,94 @@ use crate::views::propose_time_dialog::open_propose_time;
 const REMINDER_MINUTES: [u32; 11] = [0, 5, 10, 15, 30, 60, 120, 720, 1440, 2880, 10080];
 /// Outlook names this choice "1 week before", not "7 days before".
 const WEEK_MINUTES: u32 = 10080;
-const SWATCH_SIZE: f32 = 10.;
+pub(crate) const SWATCH_SIZE: f32 = 10.;
 const DIVIDER_HEIGHT: f32 = 20.;
-/// Outlook puts its own part of the invitation, with the join link, below such a line.
-const JOIN_BLOCK_LINE: &str = "__________";
+pub(crate) const DELETE_SERIES_ID: &str = "calendar-delete-series";
+pub(crate) const PRINT_TAG: &str = "calendar-peek/print";
 
-fn confirm_delete(
+/// Teams deletes an appointment and cancels a meeting.
+pub(crate) fn cancels_meeting(event: &CalendarEvent) -> bool {
+    event.response == ResponseType::Organizer && !event.cancelled && event.is_meeting()
+}
+
+/// Asks before the event goes. A meeting takes a note to everybody invited, and an event of a
+/// series can take the whole series along; both only in the Teams calendar.
+pub(crate) fn confirm_delete(
     calendar: Entity<CalendarState>,
-    key: String,
-    title: String,
+    event: &CalendarEvent,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let outlook = event.source == CalendarSource::Outlook;
+    let cancels = outlook && cancels_meeting(event);
+    let has_series = outlook && event.series_master_id.is_some();
+    let key = event.object_id.clone();
+    let title = if cancels {
+        tr("calendar.actions.cancel_meeting_title")
+    } else {
+        let subject = match event.subject.trim() {
+            "" => tr("calendar.peek.no_title"),
+            subject => subject.to_owned(),
+        };
+        tr_with("calendar.actions.delete_title", &[("title", &subject)])
+    };
+    let note = cancels.then(|| {
+        cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(3, 6)
+                .placeholder(tr("calendar.actions.cancel_note"))
+        })
+    });
+    let one = match (cancels, has_series) {
+        (true, true) => "calendar.actions.cancel_occurrence",
+        (true, false) => "calendar.actions.cancel_meeting",
+        (false, true) => "calendar.actions.delete_occurrence",
+        (false, false) => "common.delete",
+    };
+    let all = if cancels {
+        "calendar.actions.cancel_series"
+    } else {
+        "calendar.actions.delete_series"
+    };
     window.open_alert_dialog(cx, move |alert, _, _| {
-        let (calendar, key) = (calendar.clone(), key.clone());
-        let cancel = Button::new("calendar-delete-cancel")
+        let button = |id: &'static str, label: &str, series: bool| {
+            let (calendar, key, note) = (calendar.clone(), key.clone(), note.clone());
+            Button::new(id)
+                .label(tr(label))
+                .on_click(move |_, window, cx| {
+                    let note = note
+                        .as_ref()
+                        .map(|note| note.read(cx).value().trim().to_owned());
+                    calendar.update(cx, |state, cx| {
+                        state.delete_calendar_event(&key, series, note, cx)
+                    });
+                    window.close_dialog(cx);
+                })
+        };
+        let back = Button::new("calendar-delete-cancel")
             .label(tr("common.cancel"))
             .on_click(|_, window, cx| window.close_dialog(cx));
-        let delete = Button::new("calendar-delete-confirm")
-            .label(tr("common.delete"))
-            .primary()
-            .on_click(move |_, window, cx| {
-                calendar.update(cx, |state, cx| state.delete_calendar_event(&key, cx));
-                window.close_dialog(cx);
-            });
         alert
             .title(title.clone())
-            .footer(DialogFooter::new().child(cancel).child(delete))
+            .when_some(note.clone(), |alert, note| {
+                alert.child(
+                    v_flex()
+                        .gap_3()
+                        .child(tr("calendar.actions.cancel_meeting_body"))
+                        .child(Textarea::new(&note)),
+                )
+            })
+            .footer(
+                DialogFooter::new()
+                    .child(back)
+                    .when(has_series, |footer| {
+                        footer.child(
+                            button(DELETE_SERIES_ID, all, true)
+                                .debug_selector(|| DELETE_SERIES_ID.into()),
+                        )
+                    })
+                    .child(button("calendar-delete-confirm", one, false).primary()),
+            )
             .on_ok(|_, _, _| false)
     });
 }
@@ -75,39 +142,101 @@ fn copied_people(attendees: &[EventAttendee], required: bool, me: Option<&str>) 
         .collect()
 }
 
-/// The organizer's own text, line by line. The join link of the old meeting must not go along.
-fn copied_details(html: &str) -> String {
-    let mut lined = html.replace(['\r', '\n'], " ");
-    for (open, close) in [
-        ("<head", "</head>"),
-        ("<style", "</style>"),
-        ("<!--", "-->"),
-    ] {
-        while let Some(from) = lined.find(open) {
-            let to = lined[from..]
-                .find(close)
-                .map_or(lined.len(), |at| from + at + close.len());
-            lined.replace_range(from..to, "");
+/// What the details show, as the printed new meeting form has it, with the organizer and the text.
+fn printed_rows(event: &CalendarEvent, organizer: &str) -> Vec<PrintRow> {
+    let all_day = is_effective_all_day(event, Local);
+    let (start, end) = if all_day {
+        let (start, end) = all_day_dates(event, Local);
+        let last = (end - Duration::days(1)).max(start);
+        (
+            start.and_time(NaiveTime::MIN),
+            last.and_time(NaiveTime::MIN),
+        )
+    } else {
+        let local = |moment: chrono::DateTime<Utc>| moment.with_timezone(&Local).naive_local();
+        (local(event.start), local(event.end))
+    };
+    let people = |required| {
+        let guests = (event.attendees.iter())
+            .filter(|attendee| attendee.required == required && !event.is_organizer(attendee));
+        guests.map(|attendee| attendee.name.clone()).collect()
+    };
+    let mut rows = MeetingPrint {
+        title: event.subject.clone(),
+        places: event.location.iter().cloned().collect(),
+        start,
+        end,
+        all_day,
+        zone: None,
+        show_as: event.show_as,
+        required: people(true),
+        optional: people(false),
+    }
+    .rows(true);
+    let mut add = |label: &str, values: Vec<String>| {
+        if !values.is_empty() {
+            rows.push(PrintRow {
+                label: tr(label),
+                values,
+            });
         }
+    };
+    let organizer = (!organizer.is_empty()).then(|| organizer.to_owned());
+    add("calendar.peek.organizer", organizer.into_iter().collect());
+    let text = match &event.body_html {
+        Some(html) => chatsvc::reusable_event_text(html),
+        None => event.body_preview.clone().unwrap_or_default(),
+    };
+    let lines = text.trim().lines().map(str::to_owned).collect();
+    add("calls.meeting.details", lines);
+    rows
+}
+
+pub(crate) fn duplicate_copy(event: &CalendarEvent, me: Option<&str>) -> MeetingCopy {
+    let all_day = is_effective_all_day(event, Local);
+    let (start, end) = if all_day {
+        let (first, after_last) = all_day_dates(event, Local);
+        // Only shown when the user turns All day off again.
+        let half_hour = Duration::minutes(30);
+        let morning = NaiveTime::MIN + Duration::hours(9);
+        let last = after_last - Duration::days(1);
+        (first.and_time(morning), last.and_time(morning + half_hour))
+    } else {
+        (
+            event.start.with_timezone(&Local).naive_local(),
+            event.end.with_timezone(&Local).naive_local(),
+        )
+    };
+    MeetingCopy {
+        title: event.subject.clone(),
+        people: copied_people(&event.attendees, true, me),
+        optional_people: copied_people(&event.attendees, false, me),
+        start,
+        end,
+        all_day,
+        show_as: ShowAs::Busy,
+        details: event
+            .body_html
+            .as_deref()
+            .map(chatsvc::reusable_event_text)
+            .unwrap_or_default(),
     }
-    for tag in [
-        "<br", "</p>", "</div>", "</li>", "</tr>", "</h1>", "</h2>", "</h3>",
-    ] {
-        lined = lined.replace(tag, &format!("\n{tag}"));
-    }
-    let lines: Vec<String> = lined
-        .lines()
-        .map(chatsvc::strip_html)
-        .take_while(|line| !line.contains(JOIN_BLOCK_LINE) && !line.contains("/meetup-join/"))
-        .collect();
-    let mut text = String::new();
-    for line in lines {
-        if !line.is_empty() || !text.ends_with("\n\n") {
-            text.push_str(&line);
-            text.push('\n');
-        }
-    }
-    text.trim().to_owned()
+}
+
+pub(crate) fn category_choices(
+    presets: &std::collections::HashMap<String, u8>,
+    current: &[String],
+) -> Vec<(String, Option<Hsla>)> {
+    let mut names: Vec<String> = presets.keys().chain(current).cloned().collect();
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|name| {
+            let color = presets.get(&name).copied().and_then(theme::category_color);
+            (name, color)
+        })
+        .collect()
 }
 
 impl EventPeek {
@@ -146,7 +275,8 @@ impl EventPeek {
             meeting.push(self.forward_button(cx));
         }
         meeting.extend(self.duplicate_button(cx));
-        [answers, meeting, self.own_copy_actions(cx)]
+        let file = vec![self.print_button(cx), self.save_file_button(cx)];
+        [answers, meeting, self.own_copy_actions(cx), file]
             .into_iter()
             .filter(|group| !group.is_empty())
             .enumerate()
@@ -193,40 +323,25 @@ impl EventPeek {
         Button::new("calendar-peek-delete")
             .ghost()
             .icon(IconName::Trash)
-            .tooltip(tr("common.delete"))
+            .tooltip(tr(if cancels_meeting(&self.event) {
+                "calendar.actions.cancel_meeting"
+            } else {
+                "common.delete"
+            }))
             .on_click(cx.listener(|this, _, window, cx| {
-                let (calendar, key) = (this.calendar.clone(), this.event.object_id.clone());
-                let title = tr_with(
-                    "calendar.actions.delete_title",
-                    &[("title", &this.subject_label())],
-                );
+                let (calendar, event) = (this.calendar.clone(), this.event.clone());
                 this.close(cx);
-                confirm_delete(calendar, key, title, window, cx);
+                confirm_delete(calendar, &event, window, cx);
             }))
             .into_any_element()
     }
 
-    /// The form has only one day, so longer events have no Duplicate.
     fn duplicate_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let event = &self.event;
-        let all_day = is_effective_all_day(event, Local);
-        let (start, end) = if all_day {
-            let (first, after_last) = all_day_dates(event, Local);
-            // Only shown when the user turns All day off again.
-            let half_hour = Duration::minutes(30);
-            let morning = NaiveTime::MIN + Duration::hours(9);
-            let last = after_last - Duration::days(1);
-            (first.and_time(morning), last.and_time(morning + half_hour))
-        } else {
-            (
-                event.start.with_timezone(&Local).naive_local(),
-                event.end.with_timezone(&Local).naive_local(),
-            )
-        };
-        let offered = !self.state.read(cx).mode.read_only
-            && !event.source.is_read_only()
-            && start.date() == end.date();
-        offered.then(|| {
+        if self.state.read(cx).mode.read_only || event.source.is_read_only() {
+            return None;
+        }
+        Some(
             Button::new("calendar-peek-duplicate")
                 .ghost()
                 .icon(IconName::Copy)
@@ -235,27 +350,12 @@ impl EventPeek {
                     let state = this.state.clone();
                     let me = state.read(cx).directory.me.as_ref();
                     let me = me.map(|me| me.display_name.as_str());
-                    let attendees = &this.event.attendees;
-                    let copy = MeetingCopy {
-                        title: this.event.subject.clone(),
-                        people: copied_people(attendees, true, me),
-                        optional_people: copied_people(attendees, false, me),
-                        start,
-                        end,
-                        all_day,
-                        show_as: ShowAs::Busy,
-                        details: this
-                            .event
-                            .body_html
-                            .as_deref()
-                            .map(copied_details)
-                            .unwrap_or_default(),
-                    };
+                    let copy = duplicate_copy(&this.event, me);
                     this.close(cx);
                     open_meeting_copy(state, copy, window, cx);
                 }))
-                .into_any_element()
-        })
+                .into_any_element(),
+        )
     }
 
     /// Accept and Decline in one click until the meeting is answered. A series keeps only the
@@ -304,6 +404,68 @@ impl EventPeek {
             actions.extend(self.categories_button(busy, cx));
         }
         actions
+    }
+
+    /// Teams' "Print".
+    fn print_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("calendar-peek-print")
+            .debug_selector(|| PRINT_TAG.into())
+            .ghost()
+            .icon(IconName::Printer)
+            .tooltip(tr("calls.meeting.print"))
+            .on_click(cx.listener(|this, _, _, cx| this.print(cx)))
+            .into_any_element()
+    }
+
+    fn print(&self, cx: &mut Context<Self>) {
+        let rows = printed_rows(&self.event, &self.organizer_label());
+        let served = app_base::print_page::serve(&self.subject_label(), &rows);
+        let state = self.state.clone();
+        // The card may be closed before the browser opens.
+        cx.spawn(async move |_, cx| {
+            let served = served.await;
+            state.update(cx, |state, cx| match served {
+                Ok(Ok(url)) => external_browser::open_url(cx, &state.store.clone(), &url),
+                _ => state.raise_notice(tr("calls.meeting.print_failed"), None, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Teams' "Save as .ics".
+    fn save_file_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("calendar-peek-save-file")
+            .ghost()
+            .icon(IconName::Download)
+            .tooltip(tr("calendar.actions.save_file"))
+            .on_click(cx.listener(|this, _, _, cx| this.save_file(cx)))
+            .into_any_element()
+    }
+
+    fn save_file(&self, cx: &mut Context<Self>) {
+        let text = chatsvc::ical::event_file(&self.event, &Local, Utc::now());
+        let folder = app_base::downloads::downloads_directory();
+        let name = format!("{}.ics", self.subject_label());
+        let name = app_base::downloads::free_name(&folder, &name);
+        let chosen = cx.prompt_for_new_path(&folder, Some(&name));
+        let state = self.state.clone();
+        // The card may be closed before the file is written.
+        cx.spawn(async move |_, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            let written = cx
+                .background_spawn(async move { std::fs::write(path, text) })
+                .await;
+            if let Err(error) = written {
+                state.update(cx, |state, cx| {
+                    let detail = error.to_string();
+                    let text = tr_with("notice.generic_detail", &[("detail", &detail)]);
+                    state.raise_notice(text, None, cx);
+                });
+            }
+        })
+        .detach();
     }
 
     fn propose_time_button(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -421,19 +583,10 @@ impl EventPeek {
     fn categories_button(&self, busy: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let presets = &self.calendar.read(cx).category_presets;
         let current = self.event.categories.clone();
-        let mut names: Vec<String> = presets.keys().chain(&current).cloned().collect();
-        names.sort();
-        names.dedup();
-        if names.is_empty() {
+        let choices = category_choices(presets, &current);
+        if choices.is_empty() {
             return None;
         }
-        let choices: Vec<(String, Option<Hsla>)> = names
-            .into_iter()
-            .map(|name| {
-                let color = presets.get(&name).copied().and_then(theme::category_color);
-                (name, color)
-            })
-            .collect();
         let peek = cx.entity();
         Some(
             Button::new("calendar-peek-categories")
@@ -494,16 +647,45 @@ fn reminder_choices(current: Option<EventReminder>) -> Vec<EventReminder> {
 
 #[cfg(test)]
 mod tests {
-    use chatsvc::{EventAttendee, EventReminder, ResponseType};
+    use chatsvc::{CalendarEvent, EventAttendee, EventReminder, ResponseType};
 
-    use super::{REMINDER_MINUTES, copied_details, copied_people, reminder_choices};
+    use super::{REMINDER_MINUTES, copied_people, duplicate_copy, printed_rows, reminder_choices};
 
     #[test]
-    fn a_copy_keeps_the_text_but_not_the_old_join_link() {
-        let html = "<html><head><style>p { color: red }</style></head><body>\r\n<p>Agenda &amp; goals</p>\
-                    <ul><li>First</li><li>Second</li></ul><div>______________________________</div>\
-                    <a href=\"https://teams.example/meetup-join/1\">Join</a></body></html>";
-        assert_eq!(copied_details(html), "Agenda & goals\nFirst\nSecond");
+    fn a_copy_runs_over_the_same_days() {
+        let at = |day, hour| {
+            let date = chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+            crate::call::utc_of(
+                &chrono::Local,
+                date,
+                chrono::NaiveTime::from_hms_opt(hour, 0, 0).unwrap(),
+            )
+            .unwrap()
+        };
+        let night = CalendarEvent {
+            start: at(14, 22),
+            end: at(15, 1),
+            ..Default::default()
+        };
+        let copy = duplicate_copy(&night, None);
+        assert_eq!(copy.start.to_string(), "2026-12-14 22:00:00");
+        assert_eq!(copy.end.to_string(), "2026-12-15 01:00:00");
+        let midnight = |day| {
+            at(day, 0)
+                .with_timezone(&chrono::Local)
+                .naive_local()
+                .and_utc()
+        };
+        let offsite = CalendarEvent {
+            start: midnight(14),
+            end: midnight(17),
+            all_day: true,
+            ..Default::default()
+        };
+        let copy = duplicate_copy(&offsite, None);
+        assert!(copy.all_day);
+        let days = [copy.start, copy.end].map(|moment| moment.date().to_string());
+        assert_eq!(days, ["2026-12-14", "2026-12-16"]);
     }
 
     #[test]
@@ -526,6 +708,39 @@ mod tests {
         assert_eq!(people.len(), 1);
         assert_eq!(people[0].name, "Ann");
         assert_eq!(people[0].mail.as_deref(), Some("ann@example.com"));
+    }
+
+    #[test]
+    fn the_printed_event_has_its_people_and_its_text() {
+        let person = |name: &str, required, response| EventAttendee {
+            name: name.into(),
+            address: None,
+            response,
+            required,
+        };
+        let event = CalendarEvent {
+            subject: "Review".into(),
+            location: Some("Room 2".into()),
+            attendees: vec![
+                person("Ann", true, ResponseType::Organizer),
+                person("Bo", true, ResponseType::Accepted),
+                person("Cy", false, ResponseType::NotResponded),
+            ],
+            body_html: Some("<p>First</p><p>Second</p>".into()),
+            ..Default::default()
+        };
+        let values: Vec<_> = printed_rows(&event, "Ann")
+            .into_iter()
+            .map(|row| row.values)
+            .collect();
+        assert_eq!(values.len(), 8);
+        assert_eq!(values[0], ["Room 2"]);
+        assert_eq!(values[4], ["Bo"]);
+        assert_eq!(values[5], ["Cy"]);
+        assert_eq!(values[6], ["Ann"]);
+        let lines: Vec<_> = values[7].iter().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines, ["First", "Second"]);
+        assert_eq!(printed_rows(&CalendarEvent::default(), "").len(), 3);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration};
-use graph::{Chat, Message};
+use graph::{Chat, Message, Team};
 use serde_json::json;
 use store::{ChannelLayoutRecord, ChannelRecord, Store, TeamLayoutRecord, TeamRecord};
 use teams_core::{CoreEvent, RemotePage, SyncConfig, SyncEngine};
@@ -89,6 +89,48 @@ async fn channel_unread_comes_from_the_read_horizon_and_opening_marks_it_read() 
         "{call}"
     );
     assert!(call.ends_with(";0"), "{call}");
+}
+#[tokio::test]
+async fn a_recent_refresh_keeps_what_only_the_full_one_lists() {
+    let fake = Arc::new(Fake::default());
+    fake.read_states.lock().unwrap().push((
+        CHANNEL.to_owned(),
+        chatsvc::ReadHorizon {
+            consumed_until_ms: 5,
+            last_message_ms: 9,
+            last_message_from: Some("8:orgid:user-ada".to_owned()),
+            ..chatsvc::ReadHorizon::default()
+        },
+    ));
+    fake.activity_feed.lock().unwrap().items = vec![chatsvc::ActivityItem {
+        message_id: "1".to_owned(),
+        activity_id: "1".to_owned(),
+        activity_type: "mention".to_owned(),
+        activity_subtype: "person".to_owned(),
+        source_thread_id: CHANNEL.to_owned(),
+        timestamp_ms: 8,
+        version_ms: 8,
+        ..chatsvc::ActivityItem::default()
+    }];
+    fake.old_states.lock().unwrap().push(CHANNEL.to_owned());
+    let engine = channel_engine(&fake).await;
+    let mentions = || {
+        engine.store().sidebar().unwrap().teams[0]
+            .channel_mentions(CHANNEL)
+            .personal
+    };
+    // Nothing is known yet, so the first one reads everything.
+    engine.refresh_recent_sidebar().await.unwrap();
+    assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    assert_eq!(mentions(), 1);
+    engine.refresh_recent_sidebar().await.unwrap();
+    assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    assert_eq!(mentions(), 1);
+
+    engine.mark_read(CHANNEL).await.unwrap();
+    engine.refresh_recent_sidebar().await.unwrap();
+    assert!(!engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    assert_eq!(mentions(), 0);
 }
 #[tokio::test]
 async fn refresh_sidebar_marks_muted_chats_and_keeps_flags_when_the_lookup_fails() {
@@ -1051,6 +1093,8 @@ async fn unread_count_uses_cached_messages_after_the_read_time() {
     assert_eq!(engine.unread_count(CHAT), 1);
     engine.fetch_newer(CHAT).await.unwrap();
     assert_eq!(engine.unread_count(CHAT), 3);
+    let counts = engine.unread_counts(&engine.store().sidebar().unwrap().chats);
+    assert_eq!(counts.get(CHAT), Some(&3));
     assert_eq!(engine.unread_count("unknown"), 0);
     engine.mark_read(CHAT).await.unwrap();
     assert_eq!(engine.unread_count(CHAT), 0);
@@ -1060,6 +1104,7 @@ async fn team_order_follows_teams_order_and_survives_a_failing_order_lookup() {
     let fake = Arc::new(Fake::default());
     let mut source = FakeFolders::new();
     let team = |id: &str| TeamLayoutRecord {
+        copy_blocked: false,
         rights: Default::default(),
         team_id: id.into(),
         hidden: false,
@@ -1107,12 +1152,15 @@ async fn team_layout_from_teams_orders_and_hides_the_sidebar() {
     let mut source = FakeFolders::new();
     Arc::get_mut(&mut source).unwrap().layout = vec![
         TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: "zeta".into(),
             hidden: false,
             channels: vec![ChannelLayoutRecord {
                 substrate_group_id: None,
                 threaded: false,
+                external_members: false,
+                access: Default::default(),
                 channel_id: "zeta-old".into(),
                 general: false,
                 hidden: true,
@@ -1121,6 +1169,7 @@ async fn team_layout_from_teams_orders_and_hides_the_sidebar() {
             }],
         },
         TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: "alpha".into(),
             hidden: true,
@@ -1177,8 +1226,38 @@ async fn first_unread_is_the_first_message_from_others_after_the_read_time() {
         Some("m0003")
     );
     assert!(engine.first_unread_message_id("unknown").is_none());
+    assert_eq!(
+        engine.chat_read_until(CHAT),
+        Some(base() + Duration::minutes(2))
+    );
+    assert!(engine.chat_read_until("unknown").is_none());
     engine.mark_read(CHAT).await.unwrap();
     assert!(engine.first_unread_message_id(CHAT).is_none());
+    assert!(engine.chat_read_until(CHAT) >= Some(base() + Duration::minutes(5)));
+}
+#[tokio::test]
+async fn my_last_message_reads_a_chat_and_a_later_call_does_not() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 30, 1, "user-me", false)];
+    fake.set_chat_messages(numbered(5));
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut mine = engine.store().messages(CHAT, None, 1).unwrap().remove(0);
+    mine.message_id = "mine".into();
+    mine.sender_id = engine.store().meta("me_user_id").unwrap();
+    assert_eq!(mine.sender_id.as_deref(), Some("user-me"));
+    mine.created_at = base() + Duration::minutes(3);
+    let mut call = mine.clone();
+    call.message_id = "my-call".into();
+    call.created_at = base() + Duration::minutes(4);
+    call.call_event_json = Some("{}".into());
+    engine.store().upsert_messages(&[mine, call]).unwrap();
+    assert_eq!(
+        engine.chat_read_until(CHAT),
+        Some(base() + Duration::minutes(3)),
+        "the last activity at minute 30 is not my message"
+    );
 }
 #[tokio::test]
 async fn a_read_chat_has_no_first_unread_message() {
@@ -1233,6 +1312,8 @@ fn guest_listing() -> Vec<chatsvc::ListedTeam> {
     vec![chatsvc::ListedTeam {
         id: "group-1".to_owned(),
         name: "Host team".to_owned(),
+        thread_id: None,
+        channel_only: false,
         channels: vec![
             chatsvc::ListedChannel {
                 id: "19:general@thread.tacv2".to_owned(),
@@ -1256,24 +1337,243 @@ fn folders_with_listing() -> Arc<FakeFolders> {
 
 #[tokio::test]
 async fn a_guest_refused_by_graph_gets_the_teams_teams_lists() {
-    let fake = Arc::new(Fake::default());
-    *fake.teams_status.lock().unwrap() = Some(403);
-    let engine =
-        engine_with(&fake, SyncConfig::default()).with_folder_source(folders_with_listing());
+    for status in [403, 401] {
+        let fake = Arc::new(Fake::default());
+        *fake.teams_status.lock().unwrap() = Some(status);
+        let engine =
+            engine_with(&fake, SyncConfig::default()).with_folder_source(folders_with_listing());
 
-    let summary = engine.refresh_sidebar().await.unwrap();
+        let summary = engine.refresh_sidebar().await.unwrap();
+        assert_eq!(
+            (summary.teams, summary.channels, summary.failed_teams),
+            (1, 2, 0),
+            "{status}"
+        );
+        let sidebar = engine.sidebar().unwrap();
+        assert_eq!(sidebar.teams[0].team.name, "Host team");
+        let channels: Vec<&str> = sidebar.teams[0]
+            .channels
+            .iter()
+            .map(|channel| channel.name.as_str())
+            .collect();
+        assert_eq!(channels, ["General", "Design"]);
+    }
+}
+
+#[tokio::test]
+async fn shared_channels_of_a_team_the_user_is_not_in_are_listed() {
+    let fake = Arc::new(Fake::default());
+    let mut folders = Arc::into_inner(FakeFolders::new()).unwrap();
+    let mut shared = guest_listing().remove(0);
+    shared.channel_only = true;
+    shared.channels.remove(0);
+    let mut joined = guest_listing().remove(0);
+    joined.id = "group-2".to_owned();
+    folders.listing = vec![shared, joined];
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(Arc::new(folders));
+    let teams = || -> Vec<(String, Vec<String>)> {
+        (engine.sidebar().unwrap().teams.iter())
+            .map(|team| {
+                let channels = team.channels.iter().map(|channel| channel.name.clone());
+                (team.team.name.clone(), channels.collect())
+            })
+            .collect()
+    };
+    let before = teams();
+
+    engine.refresh_sidebar().await.unwrap();
+    let after = teams();
+    let host = ("Host team".to_owned(), vec!["Design".to_owned()]);
+    assert!(after.contains(&host), "{after:?}");
     assert_eq!(
-        (summary.teams, summary.channels, summary.failed_teams),
-        (1, 2, 0)
+        after.iter().filter(|(name, _)| name == "Host team").count(),
+        1,
+        "a joined team comes from Graph, before {before:?}"
     );
+}
+
+#[tokio::test]
+async fn a_channel_shared_with_a_joined_team_is_listed_and_read_from_its_host() {
+    let fake = Arc::new(Fake::default());
+    fake.teams.lock().unwrap().push(Team {
+        id: "group-1".to_owned(),
+        display_name: "Guest team".to_owned(),
+    });
+    let shared = "19:partners@thread.tacv2";
+    *fake.incoming.lock().unwrap() = vec![json!({
+        "@odata.id": format!("https://graph.microsoft.com/v1.0/tenants/t/teams/group-host/channels/{shared}"),
+        "id": shared,
+        "displayName": "Partners",
+    })];
+    let engine = engine_with(&fake, SyncConfig::default());
+    let names = || -> Vec<String> {
+        let sidebar = engine.sidebar().unwrap();
+        (sidebar.teams[0].channels.iter())
+            .map(|channel| channel.name.clone())
+            .collect()
+    };
+
+    engine.refresh_sidebar_full().await.unwrap();
+    assert_eq!(names(), ["General", "Partners"]);
+    assert_eq!(
+        engine.store().channel_host(shared).unwrap().as_deref(),
+        Some("group-host")
+    );
+
+    engine.prefetch_channel_mentions(shared).await;
+    let calls = fake.calls().join("\n");
+    for call in [
+        format!("roster group-host {shared}"),
+        "tags group-host".to_owned(),
+    ] {
+        assert!(calls.contains(&call), "{calls}");
+    }
+
+    *fake.incoming_fails.lock().unwrap() = true;
+    engine.refresh_sidebar_full().await.unwrap();
+    assert_eq!(names(), ["General", "Partners"], "kept when unreadable");
+
+    *fake.incoming_fails.lock().unwrap() = false;
+    fake.incoming.lock().unwrap().clear();
+    engine.refresh_sidebar_full().await.unwrap();
+    assert_eq!(names(), ["General"], "no longer shared");
+}
+
+#[tokio::test]
+async fn a_post_is_pinned_in_a_channel_of_a_team_the_user_is_not_in() {
+    let fake = Arc::new(Fake::default());
+    let mut folders = Arc::into_inner(FakeFolders::new()).unwrap();
+    let mut shared = guest_listing().remove(0);
+    shared.channel_only = true;
+    shared.thread_id = Some("19:host-general@thread.tacv2".to_owned());
+    shared.channels.remove(0);
+    folders.listing = vec![shared];
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(Arc::new(folders));
+    engine.refresh_sidebar().await.unwrap();
+    let channel = "19:design@thread.tacv2";
+
+    engine.pin_message(channel, "30").await.unwrap();
+    engine.pinbar(channel).await.unwrap();
+
+    let calls = fake.calls().join("\n");
+    for call in [
+        format!("post pin 19:host-general@thread.tacv2 {channel} 30 true"),
+        format!("channel pins 19:host-general@thread.tacv2 {channel}"),
+    ] {
+        assert!(calls.contains(&call), "{calls}");
+    }
+}
+
+#[tokio::test]
+async fn a_host_team_only_graph_knows_is_listed_with_its_shared_channel() {
+    let fake = Arc::new(Fake::default());
+    fake.associated.lock().unwrap().push(Team {
+        id: "group-host".to_owned(),
+        display_name: "Partner team".to_owned(),
+    });
+    let engine = engine_with(&fake, SyncConfig::default());
+
+    engine.refresh_sidebar_full().await.unwrap();
     let sidebar = engine.sidebar().unwrap();
-    assert_eq!(sidebar.teams[0].team.name, "Host team");
-    let channels: Vec<&str> = sidebar.teams[0]
-        .channels
-        .iter()
+    let team = (sidebar.teams.iter())
+        .find(|team| team.team.name == "Partner team")
+        .expect("the host team is listed");
+    let channels: Vec<&str> = (team.channels.iter())
         .map(|channel| channel.name.as_str())
         .collect();
-    assert_eq!(channels, ["General", "Design"]);
+    assert_eq!(channels, ["Hosted"]);
+}
+
+#[tokio::test]
+async fn graph_adds_the_shared_channel_that_teams_left_out() {
+    let fake = Arc::new(Fake::default());
+    fake.associated.lock().unwrap().push(Team {
+        id: "group-host".to_owned(),
+        display_name: "Partner team".to_owned(),
+    });
+    let mut folders = Arc::into_inner(FakeFolders::new()).unwrap();
+    let mut shared = guest_listing().remove(0);
+    shared.id = "group-host".to_owned();
+    shared.channel_only = true;
+    shared.channels.remove(0);
+    folders.listing = vec![shared];
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(Arc::new(folders));
+
+    engine.refresh_sidebar_full().await.unwrap();
+    let sidebar = engine.sidebar().unwrap();
+    let mut channels: Vec<&str> = (sidebar.teams.iter())
+        .filter(|team| team.team.id == "group-host")
+        .flat_map(|team| &team.channels)
+        .map(|channel| channel.name.as_str())
+        .collect();
+    channels.sort_unstable();
+    assert_eq!(channels, ["Design", "Hosted"]);
+}
+
+#[tokio::test]
+async fn a_channel_also_shared_with_a_joined_team_shows_under_both_teams() {
+    let fake = Arc::new(Fake::default());
+    for (teams, id, name) in [
+        (&fake.teams, "group-1", "Guest team"),
+        (&fake.associated, "group-host", "Partner team"),
+    ] {
+        teams.lock().unwrap().push(Team {
+            id: id.to_owned(),
+            display_name: name.to_owned(),
+        });
+    }
+    *fake.incoming.lock().unwrap() = vec![json!({
+        "@odata.id": "https://graph.microsoft.com/v1.0/tenants/t/teams/group-host/channels/c",
+        "id": "19:hosted@thread.tacv2",
+        "displayName": "Hosted",
+    })];
+    let engine = engine_with(&fake, SyncConfig::default());
+
+    engine.refresh_sidebar_full().await.unwrap();
+    let sidebar = engine.sidebar().unwrap();
+    let under: Vec<&str> = (sidebar.teams.iter())
+        .filter(|team| team.channels.iter().any(|channel| channel.name == "Hosted"))
+        .map(|team| team.team.name.as_str())
+        .collect();
+    assert_eq!(under, ["Guest team", "Partner team"]);
+    let listed = (sidebar.channels_once())
+        .filter(|(_, channel)| channel.name == "Hosted")
+        .count();
+    assert_eq!(listed, 1);
+}
+
+#[tokio::test]
+async fn a_channel_leaves_only_the_team_it_is_no_longer_shared_with() {
+    for unread in ["group-1", "group-2"] {
+        let fake = Arc::new(Fake::default());
+        for id in ["group-1", "group-2"] {
+            fake.teams.lock().unwrap().push(Team {
+                id: id.to_owned(),
+                display_name: id.to_owned(),
+            });
+        }
+        *fake.incoming.lock().unwrap() = vec![json!({
+            "@odata.id": "https://graph.microsoft.com/v1.0/tenants/t/teams/group-host/channels/c",
+            "id": "19:hosted@thread.tacv2",
+            "displayName": "Hosted",
+        })];
+        let engine = engine_with(&fake, SyncConfig::default());
+        let under = || -> Vec<String> {
+            (engine.sidebar().unwrap().teams.iter())
+                .filter(|team| team.channels.iter().any(|channel| channel.name == "Hosted"))
+                .map(|team| team.team.id.clone())
+                .collect()
+        };
+        engine.refresh_sidebar_full().await.unwrap();
+        assert_eq!(under(), ["group-1", "group-2"]);
+
+        fake.incoming.lock().unwrap().clear();
+        *fake.incoming_fails_for.lock().unwrap() = Some(unread.to_owned());
+        engine.refresh_sidebar_full().await.unwrap();
+        assert_eq!(under(), [unread], "the other team no longer has it");
+        let host = engine.store().channel_host("19:hosted@thread.tacv2");
+        assert_eq!(host.unwrap().as_deref(), Some("group-host"));
+    }
 }
 
 #[tokio::test]
@@ -2079,4 +2379,395 @@ async fn a_listed_departure_or_rename_keeps_the_chat_at_its_last_message() {
         );
         assert_eq!(record.last_message_preview.as_deref(), Some("n5"));
     }
+}
+
+fn squad_with_an_unread_channel(fake: &Fake) {
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    fake.read_states.lock().unwrap().push((
+        CHANNEL.to_owned(),
+        chatsvc::ReadHorizon {
+            consumed_until_ms: 5,
+            last_message_ms: 9,
+            last_message_from: Some("8:orgid:user-ada".to_owned()),
+            ..chatsvc::ReadHorizon::default()
+        },
+    ));
+}
+
+fn sidebar_changes(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>) -> usize {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter(|event| *event == CoreEvent::SidebarChanged)
+        .count()
+}
+
+/// Fails instead of waiting forever when the change only comes at the end of the sync.
+async fn next_sidebar_change(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while events.recv().await.unwrap() != CoreEvent::SidebarChanged {}
+    })
+    .await
+    .expect("the window hears of the chats before the sync ends");
+}
+
+fn pages_of_two() -> SyncConfig {
+    SyncConfig {
+        chat_page_size: 2,
+        ..SyncConfig::default()
+    }
+}
+
+#[tokio::test]
+async fn the_first_sync_shows_the_first_page_with_its_states_while_the_rest_loads() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(5);
+    fake.muted_states
+        .lock()
+        .unwrap()
+        .push(("19:c005@thread.v2".to_owned(), true));
+    fake.hidden_states
+        .lock()
+        .unwrap()
+        .push(("19:c004@thread.v2".to_owned(), true));
+    squad_with_an_unread_channel(&fake);
+    let (channels_asked, release_channels) = read_gate();
+    *fake.pause_channels.lock().unwrap() = Some((channels_asked.clone(), release_channels.clone()));
+    let (entered, release) = read_gate();
+    *fake.pause_chats_at.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let engine = engine_with(&fake, pages_of_two());
+    let mut events = engine.subscribe();
+
+    let (summary, ()) = tokio::join!(engine.refresh_sidebar(), async {
+        channels_asked.notified().await;
+        entered.notified().await;
+        next_sidebar_change(&mut events).await;
+        let sidebar = engine.sidebar().unwrap();
+        // Not a team without its channels.
+        assert!(sidebar.teams.is_empty());
+        let shown: Vec<(&str, bool)> = sidebar
+            .chats
+            .iter()
+            .map(|chat| (chat.id.as_str(), chat.muted))
+            .collect();
+        assert_eq!(shown, [("19:c005@thread.v2", true)]);
+
+        // The teams end while the next page still loads.
+        release_channels.notify_one();
+        next_sidebar_change(&mut events).await;
+        let sidebar = engine.sidebar().unwrap();
+        assert_eq!(sidebar.chats.len(), 1);
+        assert!(sidebar.teams[0].channels[0].unread);
+        release.notify_one();
+    });
+
+    assert_eq!(summary.unwrap().chat_pages, 3);
+    assert!(sidebar_changes(&mut events) > 0);
+    let sidebar = engine.sidebar().unwrap();
+    assert!(
+        !sidebar
+            .chats
+            .iter()
+            .any(|chat| chat.id == "19:c004@thread.v2")
+    );
+    assert!(sidebar.chats.len() >= 4);
+}
+
+#[tokio::test]
+async fn slow_notes_do_not_hold_back_the_chats() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(1);
+    fake.read_states.lock().unwrap().push((
+        teams_core::NOTES_CHAT_ID.to_owned(),
+        chatsvc::ReadHorizon {
+            last_message_ms: 9,
+            ..chatsvc::ReadHorizon::default()
+        },
+    ));
+    let (entered, release) = read_gate();
+    *fake.pause_newest_chat_fetch.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let engine = engine_with(&fake, SyncConfig::default());
+    let mut events = engine.subscribe();
+
+    let (summary, ()) = tokio::join!(engine.refresh_sidebar(), async {
+        entered.notified().await;
+        next_sidebar_change(&mut events).await;
+        assert!(engine.store().chat("19:c001@thread.v2").unwrap().is_some());
+        release.notify_one();
+    });
+    summary.unwrap();
+}
+
+#[tokio::test]
+async fn slow_teams_do_not_hold_back_the_chats() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(1);
+    squad_with_an_unread_channel(&fake);
+    let (entered, release) = read_gate();
+    *fake.pause_channels.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let engine = engine_with(&fake, SyncConfig::default());
+    let mut events = engine.subscribe();
+
+    let (summary, ()) = tokio::join!(engine.refresh_sidebar(), async {
+        entered.notified().await;
+        next_sidebar_change(&mut events).await;
+        let sidebar = engine.sidebar().unwrap();
+        assert!(
+            sidebar
+                .chats
+                .iter()
+                .any(|chat| chat.id == "19:c001@thread.v2")
+        );
+        release.notify_one();
+    });
+
+    summary.unwrap();
+    assert!(sidebar_changes(&mut events) > 0);
+    assert!(engine.sidebar().unwrap().teams[0].channels[0].unread);
+}
+
+#[tokio::test]
+async fn a_first_sync_that_breaks_off_shows_what_it_read_and_the_next_one_reads_all() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(5);
+    *fake.chats_fail.lock().unwrap() = true;
+    let engine = engine_with(&fake, pages_of_two());
+    let mut events = engine.subscribe();
+
+    engine.refresh_sidebar().await.unwrap_err();
+    assert!(sidebar_changes(&mut events) > 0);
+    assert_eq!(engine.sidebar().unwrap().chats.len(), 2);
+
+    *fake.chats_fail.lock().unwrap() = false;
+    let summary = engine.refresh_sidebar().await.unwrap();
+    assert!(summary.full_chat_refresh);
+    assert_eq!(summary.chat_pages, 3);
+}
+
+#[tokio::test]
+async fn a_sync_without_news_tells_the_window_once() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(5);
+    let engine = engine_with(&fake, pages_of_two());
+    engine.refresh_sidebar().await.unwrap();
+    let mut events = engine.subscribe();
+
+    engine.refresh_sidebar().await.unwrap();
+    assert_eq!(sidebar_changes(&mut events), 1);
+}
+
+#[tokio::test]
+async fn what_the_user_does_during_the_first_sync_outlives_it() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(5);
+    fake.muted_states
+        .lock()
+        .unwrap()
+        .push(("19:c005@thread.v2".to_owned(), false));
+    let (entered, release) = read_gate();
+    *fake.pause_chats_at.lock().unwrap() = Some((entered.clone(), release.clone()));
+    let engine = engine_with(&fake, pages_of_two());
+
+    let (summary, ()) = tokio::join!(engine.refresh_sidebar(), async {
+        entered.notified().await;
+        engine
+            .set_chat_muted("19:c005@thread.v2", true)
+            .await
+            .unwrap();
+        // A chat started now is on no page of the listing.
+        let mut started = engine.store().chat("19:c005@thread.v2").unwrap().unwrap();
+        started.id = "19:started@thread.v2".to_owned();
+        engine.store().upsert_chats(&[started]).unwrap();
+        release.notify_one();
+    });
+
+    summary.unwrap();
+    let store = engine.store();
+    assert!(store.chat("19:c005@thread.v2").unwrap().unwrap().muted);
+    assert!(store.chat("19:started@thread.v2").unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_muted_chat_stays_muted_when_the_next_states_cannot_be_read() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 5, 5, ME, false)];
+    fake.muted_states
+        .lock()
+        .unwrap()
+        .push((CHAT.to_owned(), false));
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    engine.set_chat_muted(CHAT, true).await.unwrap();
+
+    *fake.muted_fails.lock().unwrap() = true;
+    engine.refresh_sidebar().await.unwrap();
+    assert!(engine.store().chat(CHAT).unwrap().unwrap().muted);
+}
+
+#[tokio::test]
+async fn the_app_bar_follows_the_account_only_when_the_order_changed_there() {
+    use chatsvc::app_bar::{
+        ACTIVITY_APP_ID, CALENDAR_APP_ID, CALLS_APP_ID, CHAT_APP_ID, TEAMS_APP_ID,
+    };
+
+    let pinned = |ids: [&str; 5]| -> Vec<chatsvc::PinnedApp> {
+        (1..)
+            .zip(ids)
+            .map(|(order, app_id)| chatsvc::PinnedApp {
+                app_id: app_id.to_owned(),
+                order: f64::from(order),
+            })
+            .collect()
+    };
+    let fake = Arc::new(Fake::default());
+    *fake.app_bar_pinned.lock().unwrap() = pinned([
+        CALLS_APP_ID,
+        ACTIVITY_APP_ID,
+        CHAT_APP_ID,
+        TEAMS_APP_ID,
+        CALENDAR_APP_ID,
+    ]);
+    let engine = engine_with(&fake, SyncConfig::default());
+    let stored = || engine.store().meta(teams_core::META_RAIL_ORDER).unwrap();
+
+    assert_eq!(
+        engine.refresh_app_bar_order().await.unwrap().as_deref(),
+        Some("calls,activity,chat,teams,calendar,agents"),
+        "nothing was sorted here yet"
+    );
+
+    let sorted_here = "activity,agents,chat,teams,calendar,calls";
+    engine
+        .store()
+        .set_meta(teams_core::META_RAIL_ORDER, sorted_here)
+        .unwrap();
+    assert_eq!(engine.refresh_app_bar_order().await.unwrap(), None);
+    assert_eq!(stored().as_deref(), Some(sorted_here));
+
+    *fake.app_bar_pinned.lock().unwrap() = pinned([
+        CHAT_APP_ID,
+        CALLS_APP_ID,
+        ACTIVITY_APP_ID,
+        TEAMS_APP_ID,
+        CALENDAR_APP_ID,
+    ]);
+    let changed = "chat,agents,calls,activity,teams,calendar";
+    assert_eq!(
+        engine.refresh_app_bar_order().await.unwrap().as_deref(),
+        Some(changed)
+    );
+
+    *fake.app_bar_pinned_fail.lock().unwrap() = true;
+    assert!(engine.refresh_app_bar_order().await.is_err());
+    assert_eq!(stored().as_deref(), Some(changed));
+}
+
+#[tokio::test]
+async fn an_order_sorted_here_before_the_first_read_stays() {
+    use chatsvc::app_bar::{ACTIVITY_APP_ID, CHAT_APP_ID};
+
+    let fake = Arc::new(Fake::default());
+    *fake.app_bar_pinned.lock().unwrap() = vec![
+        chatsvc::PinnedApp {
+            app_id: ACTIVITY_APP_ID.to_owned(),
+            order: 1.,
+        },
+        chatsvc::PinnedApp {
+            app_id: CHAT_APP_ID.to_owned(),
+            order: 2.,
+        },
+    ];
+    let engine = engine_with(&fake, SyncConfig::default());
+    let sorted_here = "chat,activity,teams,calendar,calls,agents";
+    engine
+        .store()
+        .set_meta(teams_core::META_RAIL_ORDER, sorted_here)
+        .unwrap();
+    assert_eq!(engine.refresh_app_bar_order().await.unwrap(), None);
+    assert_eq!(
+        engine
+            .store()
+            .meta(teams_core::META_RAIL_ORDER)
+            .unwrap()
+            .as_deref(),
+        Some(sorted_here)
+    );
+}
+
+#[tokio::test]
+async fn saving_app_bar_order_preserves_other_pinned_apps_and_skips_agents_only_moves() {
+    use chatsvc::app_bar::{
+        ACTIVITY_APP_ID, CALENDAR_APP_ID, CALLS_APP_ID, CHAT_APP_ID, FILES_APP_ID, TEAMS_APP_ID,
+    };
+
+    let fake = Arc::new(Fake::default());
+    *fake.app_bar_pinned.lock().unwrap() = vec![
+        chatsvc::PinnedApp {
+            app_id: ACTIVITY_APP_ID.to_owned(),
+            order: 1.0,
+        },
+        chatsvc::PinnedApp {
+            app_id: FILES_APP_ID.to_owned(),
+            order: 2.0,
+        },
+        chatsvc::PinnedApp {
+            app_id: CHAT_APP_ID.to_owned(),
+            order: 3.0,
+        },
+        chatsvc::PinnedApp {
+            app_id: TEAMS_APP_ID.to_owned(),
+            order: 4.0,
+        },
+        chatsvc::PinnedApp {
+            app_id: CALENDAR_APP_ID.to_owned(),
+            order: 5.0,
+        },
+        chatsvc::PinnedApp {
+            app_id: CALLS_APP_ID.to_owned(),
+            order: 6.0,
+        },
+    ];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_app_bar_order().await.unwrap();
+
+    // Moving only Agents does not write to Teams.
+    assert!(
+        !engine
+            .save_app_bar_order("activity,agents,chat,teams,calendar,calls", &[])
+            .await
+            .unwrap()
+    );
+    assert!(fake.saved_app_bar_pinned.lock().unwrap().is_empty());
+
+    // Moving Calls to the front writes all pinned apps, keeping Files in slot 2.
+    assert!(
+        engine
+            .save_app_bar_order("calls,agents,activity,chat,teams,calendar", &[])
+            .await
+            .unwrap()
+    );
+    let saved = fake.saved_app_bar_pinned.lock().unwrap();
+    assert_eq!(saved.len(), 1);
+    let ids: Vec<_> = saved[0].iter().map(|app| app.app_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            CALLS_APP_ID,
+            FILES_APP_ID,
+            ACTIVITY_APP_ID,
+            CHAT_APP_ID,
+            TEAMS_APP_ID,
+            CALENDAR_APP_ID,
+        ]
+    );
+    drop(saved);
+
+    // An incomplete pinned list fails strict read and does not write anything.
+    *fake.app_bar_pinned_strict_fail.lock().unwrap() = true;
+    assert!(
+        engine
+            .save_app_bar_order("activity,chat,teams,calendar,calls,agents", &[])
+            .await
+            .is_err()
+    );
+    assert_eq!(fake.saved_app_bar_pinned.lock().unwrap().len(), 1);
 }

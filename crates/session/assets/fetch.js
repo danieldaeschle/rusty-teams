@@ -1,9 +1,10 @@
-(async ({requests, resource, scope, marginMs, concurrency, maxBytes, forceRefresh, nestedApp, tenant}) => {
+(async ({requests, resource, scope, marginMs, concurrency, maxBytes, forceRefresh, nestedApp, tenant, expectedUser}) => {
   const fresh = (expires) => expires > Date.now() + marginMs;
   const normalize = (value) => value.toLowerCase().replace(/\/\/+(?=[^/]*$)/, '/');
   const covers = (value, name) => value === name || value === name + '.all';
   const entries = [];
   const sealed = [];
+  const locals = [];
   let activeHome = null;
   let opened = 0;
   // Teams web asks the active account to sign in again ("We need you to sign in again").
@@ -33,6 +34,7 @@
   const take = (key, entry) => {
     if (key.endsWith('active-account-filters') && entry.homeAccountId) activeHome = entry.homeAccountId;
     if (typeof entry.secret === 'string') entries.push(entry);
+    if (entry.localAccountId && entry.homeAccountId) locals.push(entry);
   };
   for (let index = 0; index < localStorage.length; index++) {
     const key = localStorage.key(index);
@@ -51,19 +53,29 @@
       opened++;
     }
   }
-  const ownAccount = (entry) => !activeHome || entry.homeAccountId === activeHome;
+  // In a tenant the account is a guest in it has another id, the localAccountId.
+  const isExpected = (home) => home.split('.')[0].toLowerCase() === expectedUser.toLowerCase()
+    || locals.some((entry) => entry.homeAccountId === home && entry.localAccountId.toLowerCase() === expectedUser.toLowerCase());
+  const ownAccount = (entry) => activeHome
+    ? entry.homeAccountId === activeHome
+    : !expectedUser || isExpected(entry.homeAccountId || '');
+  // The home account is also in the entries of a guest tenant, so this holds there as well.
+  const homes = activeHome ? [activeHome] : entries.map((entry) => entry.homeAccountId).filter(Boolean);
+  const otherAccount = Boolean(expectedUser) && homes.length > 0 && !homes.some(isExpected);
   const homeTenant = (entry) => (entry.homeAccountId || '').split('.')[1];
   // Without a tenant the account's home tenant; a guest tenant is reached with the same account's refresh token.
   const inTenant = (entry) => tenant ? entry.realm === tenant : (!entry.realm || entry.realm === homeTenant(entry));
   const cache = (window.__rustyTeamsTokens = window.__rustyTeamsTokens || {});
   const acquire = async (resource, scope) => {
+    // Keep in step with OTHER_ACCOUNT in src/error.rs.
+    if (otherAccount) return {token: null, refreshError: 'other_account: the browser is signed in with another account'};
     const base = resource.replace(/\/+$/, '');
     const wanted = (base + '/' + scope).toLowerCase();
     const short = scope.toLowerCase();
     const underResource = (name) => normalize(name).startsWith(base.toLowerCase() + '/');
     const grants = (scopes) => scopes.some(s => (scope === '.default' ? underResource(s) : covers(normalize(s), wanted))
       || (base === 'https://graph.microsoft.com' && covers(s.toLowerCase(), short)));
-    const cacheKey = [base, nestedApp ? nestedApp.clientId : '', tenant || ''].join('|');
+    const cacheKey = [base, nestedApp ? nestedApp.clientId : '', tenant || '', activeHome || expectedUser || ''].join('|');
     let token = null, expiresOn = 0;
     for (const entry of forceRefresh ? [] : entries) {
       if (entry.credentialType !== 'AccessToken' || (entry.tokenType && entry.tokenType !== 'Bearer')) continue;
@@ -118,8 +130,10 @@
         form.set('brk_redirect_uri', nestedApp.brokerRedirectUri);
       }
       try {
+        // Defender for Cloud Apps changes the implicit type of a URLSearchParams body to text/plain.
+        // Entra then answers 400 without a CORS header, so we set the form type explicitly.
         const response = await fetch(`https://login.microsoftonline.com/${tenant || homeTenant(refreshToken) || 'organizations'}/oauth2/v2.0/token`,
-          {method: 'POST', body: form});
+          {method: 'POST', body: form.toString(), headers: {'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'}});
         const answer = await response.json();
         if (!response.ok) { if (!refused()) refreshError = [answer.error || `HTTP ${response.status}`, (answer.error_description || '').split(/\r?\n/)[0]].filter(Boolean).join(': '); continue; }
         const scopes = (answer.scope || '').split(' ');

@@ -10,6 +10,7 @@ use crate::agent_api::ProposalEntry;
 #[cfg(any(test, feature = "test-support"))]
 use crate::agent_api::{ProposalPicture, body::body_blocks};
 use crate::i18n::{tr, tr_with};
+use crate::theme;
 
 pub const BUTTON_HEIGHT: f32 = 28.;
 
@@ -60,7 +61,7 @@ pub fn card_button(
         .items_center()
         .rounded(px(BUTTON_RADIUS))
         .cursor_pointer()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .bg(background)
         .text_color(color)
@@ -105,6 +106,7 @@ pub fn sample_png(side: u32, padded_to: usize) -> Vec<u8> {
 pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -> ProposalEntry {
     ProposalEntry {
         body: std::sync::Arc::new(body_blocks(text, &[])),
+        message_bodies: Vec::new(),
         mention_labels: Vec::new(),
         proposal: mcp::Proposal {
             id: "p1".to_owned(),
@@ -112,6 +114,11 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
             reply_to_message_id: None,
             subject: None,
             text: text.to_owned(),
+            send_at: None,
+            forward: None,
+            messages: Vec::new(),
+            importance: Default::default(),
+            gif: None,
             mentions: mentions
                 .iter()
                 .map(|(user_id, name)| mcp::ProposalMention {
@@ -133,6 +140,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
             .enumerate()
             .map(|(index, bytes)| ProposalPicture {
                 name: format!("image-{index}.png"),
+                path: None,
                 bytes: std::sync::Arc::new(bytes.clone()),
                 thumbnail: None,
             })

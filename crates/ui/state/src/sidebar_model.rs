@@ -7,7 +7,7 @@ use store::{
     ChannelNotificationLevel, ChannelRecord, ChatRecord, MessageImportance, Sidebar, SidebarTeam,
     is_bot_id,
 };
-use teams_core::{ChatSection, FolderSort, chat_picture_key, is_event_preview};
+use teams_core::{ChatSection, FolderSort, chat_picture_key, is_event_preview, is_notes_chat};
 
 use crate::app_state::chat_title;
 use crate::data::{
@@ -19,6 +19,7 @@ use crate::typing::{TypingState, preview_label};
 use app_base::ui_locale::tr;
 
 pub const OTHERS_ID: &str = "others";
+pub const MEETINGS_ID: &str = "meeting_chats";
 pub const MUTED_ID: &str = "muted_chats";
 pub const SECTION_PAGE_SIZE: usize = 5;
 
@@ -100,6 +101,7 @@ pub enum SectionKind {
     Favorites,
     Folder,
     Others,
+    Meetings,
     Muted,
 }
 
@@ -108,12 +110,16 @@ pub struct Section {
     pub id: String,
     pub name: String,
     pub kind: SectionKind,
+    /// Teams emoji metadata id set on a user-created section.
+    pub emoji: Option<String>,
     pub collapsed: bool,
     pub count: usize,
     pub unread_chats: u32,
     pub items: Vec<ChatItem>,
     pub hidden_count: usize,
     pub list_expanded: bool,
+    /// Section menu > View > Unread only. The hidden rows are the read chats, below the unread.
+    pub unread_only: bool,
     pub show_empty_hint: bool,
 }
 
@@ -124,13 +130,15 @@ pub struct SectionInput<'a> {
     pub directory: &'a Directory,
     pub collapsed: &'a HashSet<String>,
     pub expanded_lists: &'a HashSet<String>,
+    /// Chats that stay in a section with only unread chats although they are read.
+    pub kept_when_read: &'a HashSet<String>,
     pub typing: &'a TypingState,
     pub now: DateTime<Utc>,
     pub offset: Zone,
 }
 
 /// The stored chat-list line is English for the bodies without text ("Sent a file"); shown in the UI language.
-fn localized_preview(text: &str) -> String {
+pub(crate) fn localized_preview(text: &str) -> String {
     use teams_core as core;
     let key = match text {
         core::IMAGE_PREVIEW => "sidebar.preview.image",
@@ -147,12 +155,18 @@ fn localized_preview(text: &str) -> String {
         core::TRANSCRIPT_PREVIEW => "sidebar.preview.transcript",
         core::USER_ADDED_PREVIEW => "sidebar.preview.user_added",
         core::USER_JOINED_PREVIEW => "sidebar.preview.user_joined",
+        core::BOT_ADDED_PREVIEW => "sidebar.preview.bot_added",
+        core::MEETING_STARTED_PREVIEW => "state.call.title_meeting_started",
+        core::MEETING_ENDED_PREVIEW => "state.call.title_meeting_ended",
         _ => return text.to_owned(),
     };
     tr(key)
 }
 
 pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
+    if chat.request == Some(true) {
+        return Preview::Event(tr("conversation.request.line"));
+    }
     if chat.last_message_deleted {
         return Preview::Deleted;
     }
@@ -192,7 +206,7 @@ pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
 }
 
 pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
-    if chat.kind.eq_ignore_ascii_case("meeting") {
+    if is_meeting(chat) {
         return AvatarSpec::Meeting;
     }
     let face = |(user_id, name): (Option<String>, String)| Face { user_id, name };
@@ -203,10 +217,19 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
         return AvatarSpec::Single(picture);
     }
     let faces = face_members(chat, me);
+    if faces.is_empty()
+        && is_one_on_one(chat)
+        && let Some(app_id) = unlisted_app(chat)
+    {
+        return AvatarSpec::Bot(Face {
+            user_id: Some(app_id.to_owned()),
+            name: chat_title(chat),
+        });
+    }
     if is_one_on_one(chat) || faces.len() < 2 {
         return AvatarSpec::Single(match faces.into_iter().next() {
             Some(first) => face(first),
-            None => match me.filter(|_| is_one_on_one(chat)) {
+            None => match me.filter(|_| is_notes_chat(&chat.id)) {
                 Some(me) => Face {
                     user_id: Some(me.user_id.clone()),
                     name: me.display_name.clone(),
@@ -227,6 +250,14 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
             name: chat_title(chat),
         }),
     }
+}
+
+/// The app of a chat whose member list names only the user.
+fn unlisted_app(chat: &ChatRecord) -> Option<&str> {
+    let listed = chat.bots.iter().find_map(|bot| bot.user_id.as_deref());
+    listed.or_else(|| {
+        (chat.last_message_sender_id.as_deref()).filter(|sender| store::is_bot_id(sender))
+    })
 }
 
 /// A group chat with its own picture shows it, as Teams does; the chat's initials stand in until it loads.
@@ -448,6 +479,15 @@ pub fn channel_badge(team: &SidebarTeam, channel_id: &str) -> Option<MentionBadg
 
 /// The collapsed team row sums personal mentions of every channel, the icons only of shown channels.
 pub fn team_badge(team: &SidebarTeam, expanded: bool) -> Option<MentionBadge> {
+    badge_without(team, expanded, &HashSet::new())
+}
+
+/// The badge of the team, without the personal mentions of the channels in `counted`.
+fn badge_without(
+    team: &SidebarTeam,
+    expanded: bool,
+    counted: &HashSet<&str>,
+) -> Option<MentionBadge> {
     if expanded || team.mentions.is_empty() || !team_has_unread(team) {
         return None;
     }
@@ -458,7 +498,9 @@ pub fn team_badge(team: &SidebarTeam, expanded: bool) -> Option<MentionBadge> {
         let Some(mentions) = team.mentions.get(&channel.id) else {
             continue;
         };
-        personal += mentions.personal;
+        if !counted.contains(channel.id.as_str()) {
+            personal += mentions.personal;
+        }
         if (!has_channel || !has_team) && channel_shown(team, &channel.id) {
             has_channel |= mentions.channel > 0;
             has_team |= mentions.team > 0;
@@ -473,6 +515,43 @@ pub fn team_badge(team: &SidebarTeam, expanded: bool) -> Option<MentionBadge> {
     } else {
         None
     }
+}
+
+/// The teams whose rows stand in the open section. The others are behind "Hidden teams".
+fn listed_teams(teams: &[SidebarTeam]) -> impl Iterator<Item = &SidebarTeam> {
+    teams
+        .iter()
+        .filter(|team| !team.hidden || team_hoisted(team))
+}
+
+pub fn teams_have_unread(teams: &[SidebarTeam]) -> bool {
+    listed_teams(teams).any(team_has_unread)
+}
+
+/// All listed teams together, for their closed section.
+pub fn teams_badge(teams: &[SidebarTeam]) -> Option<MentionBadge> {
+    let rank = |badge: &MentionBadge| match badge {
+        MentionBadge::Team => 0,
+        MentionBadge::Channel => 1,
+        MentionBadge::Count(_) => 2,
+    };
+    // A shared channel is listed under several teams and counts once.
+    let mut counted = HashSet::new();
+    listed_teams(teams)
+        .filter_map(|team| {
+            let badge = badge_without(team, false, &counted);
+            if matches!(badge, Some(MentionBadge::Count(_))) {
+                counted.extend(team.channels.iter().map(|channel| channel.id.as_str()));
+            }
+            badge
+        })
+        .reduce(|sum, badge| match (sum, badge) {
+            (MentionBadge::Count(sum), MentionBadge::Count(count)) => {
+                MentionBadge::Count(sum + count)
+            }
+            (sum, badge) if rank(&badge) > rank(&sum) => badge,
+            (sum, _) => sum,
+        })
 }
 
 pub fn channel_shows_unread(team: &SidebarTeam, channel: &ChannelRecord) -> bool {
@@ -505,12 +584,24 @@ pub fn channel_unread(sidebar: &Sidebar, channel_id: &str) -> bool {
         .any(|channel| channel.id == channel_id && channel.unread)
 }
 
+pub fn channel_kind_of(sidebar: &Sidebar, channel_id: &str) -> ChannelKind {
+    sidebar
+        .teams
+        .iter()
+        .find(|team| team.channels.iter().any(|channel| channel.id == channel_id))
+        .map_or(ChannelKind::Posts, |team| channel_kind(team, channel_id))
+}
+
 pub fn any_unread_channel(sidebar: &Sidebar) -> bool {
     sidebar
         .teams
         .iter()
         .filter(|team| !team.hidden)
         .any(team_has_unread)
+}
+
+fn is_meeting(chat: &ChatRecord) -> bool {
+    chat.kind.eq_ignore_ascii_case("meeting")
 }
 
 pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
@@ -569,15 +660,26 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
             let items: Vec<ChatItem> = items
                 .into_iter()
                 .map(|(_, item)| ChatItem {
-                    reorderable: custom,
+                    // Teams does not reorder a list of unread chats either.
+                    reorderable: custom && !folder.unread_only,
                     ..item
                 })
                 .collect();
-            Some(section(folder.id.clone(), name, kind, items, input))
+            Some(section(
+                folder.id.clone(),
+                name,
+                (folder.kind == FolderKind::UserCreated)
+                    .then(|| folder.emoji.clone())
+                    .flatten(),
+                kind,
+                items,
+                input,
+            ))
         })
         .collect();
     let settings = &input.directory.section_settings;
     let mut muted = Vec::new();
+    let mut meetings = Vec::new();
     let mut rest = Vec::new();
     for chat in input
         .chats
@@ -587,6 +689,8 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
         let item = chat_item(chat, input, None);
         if chat.muted && settings.enabled(ChatSection::Muted) {
             muted.push(item);
+        } else if is_meeting(chat) && settings.enabled(ChatSection::Meeting) {
+            meetings.push(item);
         } else {
             rest.push(item);
         }
@@ -602,29 +706,48 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
     let mut others = Some(section(
         folder_id(FolderKind::Recent, OTHERS_ID),
         tr("sidebar.other_chats"),
+        None,
         SectionKind::Others,
         rest,
         input,
     ));
-    let mut muted = (!muted.is_empty()).then(|| {
-        section(
-            folder_id(FolderKind::Muted, MUTED_ID),
-            tr("sidebar.pill.muted"),
-            SectionKind::Muted,
-            muted,
-            input,
-        )
-    });
+    let own_section = |folder, fallback, name, kind, items: Vec<ChatItem>| {
+        (!items.is_empty()).then(|| {
+            section(
+                folder_id(folder, fallback),
+                tr(name),
+                None,
+                kind,
+                items,
+                input,
+            )
+        })
+    };
+    let mut meetings = own_section(
+        FolderKind::Meeting,
+        MEETINGS_ID,
+        "sidebar.pill.meetings",
+        SectionKind::Meetings,
+        meetings,
+    );
+    let mut muted = own_section(
+        FolderKind::Muted,
+        MUTED_ID,
+        "sidebar.pill.muted",
+        SectionKind::Muted,
+        muted,
+    );
     let mut sections = Vec::new();
     for (folder, section) in input.directory.folders.iter().zip(&mut built) {
         match folder.kind {
             FolderKind::Favorites | FolderKind::UserCreated => sections.extend(section.take()),
             FolderKind::Recent => sections.extend(others.take()),
-            FolderKind::Meeting => {}
+            FolderKind::Meeting => sections.extend(meetings.take()),
             FolderKind::Muted => sections.extend(muted.take()),
         }
     }
     sections.extend(others);
+    sections.extend(meetings);
     sections.extend(muted);
     sections
 }
@@ -842,6 +965,7 @@ pub fn team_channel_rows<'a>(
 fn section(
     id: String,
     name: String,
+    emoji: Option<String>,
     kind: SectionKind,
     mut items: Vec<ChatItem>,
     input: &SectionInput<'_>,
@@ -852,12 +976,27 @@ fn section(
         .iter()
         .filter(|item| item.unread.is_unread() && !item.muted)
         .count() as u32;
-    let paged = kind == SectionKind::Muted;
-    let list_expanded = paged && count > SECTION_PAGE_SIZE && input.expanded_lists.contains(&id);
-    let hidden_count = if paged && !list_expanded {
-        count.saturating_sub(SECTION_PAGE_SIZE)
+    let unread_only = kind != SectionKind::Muted
+        && input
+            .directory
+            .folders
+            .iter()
+            .any(|folder| folder.id == id && folder.unread_only);
+    let shown = if unread_only {
+        let listed =
+            |item: &ChatItem| item.unread.is_unread() || input.kept_when_read.contains(&item.id);
+        items.sort_by_key(|item| !listed(item));
+        items.iter().filter(|item| listed(item)).count()
+    } else if matches!(kind, SectionKind::Meetings | SectionKind::Muted) {
+        SECTION_PAGE_SIZE
     } else {
+        count
+    };
+    let list_expanded = count > shown && input.expanded_lists.contains(&id);
+    let hidden_count = if list_expanded {
         0
+    } else {
+        count.saturating_sub(shown)
     };
     items.truncate(count - hidden_count);
     for item in items.iter_mut().filter(|item| item.muted) {
@@ -871,13 +1010,32 @@ fn section(
         unread_chats,
         hidden_count,
         list_expanded,
-        show_empty_hint: items.is_empty()
+        unread_only,
+        show_empty_hint: count == 0
             && !collapsed
             && matches!(kind, SectionKind::Favorites | SectionKind::Folder),
         id,
         name,
+        emoji,
         kind,
         items,
+    }
+}
+
+const GENERAL_CHANNEL: &str = "General";
+
+/// Teams shows the standard channel in the language of the account until somebody renames it.
+/// No other channel can have this name.
+pub fn shown_channel_name(name: &str) -> String {
+    match name {
+        GENERAL_CHANNEL | "" => tr("sidebar.general_channel"),
+        name => name.to_owned(),
+    }
+}
+
+pub(crate) fn name_general_channels(sidebar: &mut store::Sidebar) {
+    for channel in sidebar.teams.iter_mut().flat_map(|team| &mut team.channels) {
+        channel.name = shown_channel_name(&channel.name);
     }
 }
 
@@ -928,7 +1086,9 @@ mod tests {
             kind,
             expanded: None,
             sort: FolderSort::Custom,
+            unread_only: false,
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            emoji: None,
         }
     }
 
@@ -986,10 +1146,59 @@ mod tests {
             directory,
             collapsed,
             expanded_lists: &NO_EXPANDED,
+            kept_when_read: &NO_EXPANDED,
             typing,
             now: Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 0).unwrap(),
             offset: chrono::FixedOffset::east_opt(0).unwrap().into(),
         }
+    }
+
+    #[test]
+    fn only_the_standard_channel_is_named_in_the_language_of_the_app() {
+        let _guard = app_base::ui_locale::locale_test_lock();
+        app_base::ui_locale::apply_locale("de");
+        assert_eq!(shown_channel_name("General"), "Allgemein");
+        assert_eq!(shown_channel_name("Incidents"), "Incidents");
+        app_base::ui_locale::apply_locale("en");
+        assert_eq!(shown_channel_name("General"), "General");
+    }
+
+    #[test]
+    fn user_created_sections_keep_their_icon_and_system_folders_ignore_one() {
+        let directory = sectioned_directory(
+            false,
+            vec![
+                FolderInfo {
+                    id: "fav".into(),
+                    name: "Favorites".into(),
+                    kind: FolderKind::Favorites,
+                    expanded: None,
+                    sort: FolderSort::Custom,
+                    unread_only: false,
+                    conversation_ids: Vec::new(),
+                    emoji: Some("star".into()),
+                },
+                FolderInfo {
+                    id: "work".into(),
+                    name: "Work".into(),
+                    kind: FolderKind::UserCreated,
+                    expanded: None,
+                    sort: FolderSort::Custom,
+                    unread_only: false,
+                    conversation_ids: Vec::new(),
+                    emoji: Some("launch".into()),
+                },
+            ],
+        );
+        let collapsed = HashSet::new();
+        let sections = build_sections(&input(&[], &directory, &collapsed));
+        let fav = sections.iter().find(|section| section.id == "fav").unwrap();
+        let work = sections
+            .iter()
+            .find(|section| section.id == "work")
+            .unwrap();
+        assert_eq!(fav.emoji, None);
+        assert_eq!(work.emoji.as_deref(), Some("launch"));
     }
 
     #[test]
@@ -1106,6 +1315,19 @@ mod tests {
         assert_eq!(channel_kind(&entry, "unknown"), ChannelKind::Posts);
     }
 
+    #[test]
+    fn a_channel_is_found_in_whichever_team_holds_it() {
+        let mut threads = team("t1", false, &["a"], &[]);
+        threads.threaded_channel_ids = vec!["a".to_owned()];
+        let sidebar = Sidebar {
+            teams: vec![team("t2", false, &["b"], &[]), threads],
+            ..Default::default()
+        };
+        assert_eq!(channel_kind_of(&sidebar, "a"), ChannelKind::Threads);
+        assert_eq!(channel_kind_of(&sidebar, "b"), ChannelKind::Posts);
+        assert_eq!(channel_kind_of(&sidebar, "unknown"), ChannelKind::Posts);
+    }
+
     fn team(
         id: &str,
         hidden: bool,
@@ -1113,6 +1335,7 @@ mod tests {
         hidden_channel_ids: &[&str],
     ) -> SidebarTeam {
         SidebarTeam {
+            access: Default::default(),
             rights: Default::default(),
             team: store::TeamRecord {
                 id: id.into(),
@@ -1418,6 +1641,38 @@ mod tests {
     }
 
     #[test]
+    fn the_closed_section_sums_the_counts_of_the_listed_teams_and_prefers_them_to_icons() {
+        let unread = |hidden: bool, personal: u32, channel: u32, whole_team: u32| {
+            let entry = team("t", hidden, &["a"], &[]);
+            let mentions = [("a", personal, channel, whole_team)];
+            with_unread(with_mentions(entry, &mentions), &["a"])
+        };
+        assert_eq!(teams_badge(&[]), None);
+        let plain = [unread(false, 0, 0, 0)];
+        assert_eq!(teams_badge(&plain), None);
+        assert!(teams_have_unread(&plain));
+        let (count, channel, whole) = (
+            unread(false, 2, 0, 0),
+            unread(false, 0, 1, 0),
+            unread(false, 0, 0, 1),
+        );
+        let icons = [whole.clone(), channel.clone(), whole.clone()];
+        assert_eq!(teams_badge(&icons), Some(MentionBadge::Channel));
+        let other = with_unread(
+            with_mentions(team("u", false, &["b"], &[]), &[("b", 2, 0, 0)]),
+            &["b"],
+        );
+        let all = [channel, count.clone(), whole, other];
+        assert_eq!(teams_badge(&all), Some(MentionBadge::Count(4)));
+        let shared = [count.clone(), count];
+        assert_eq!(teams_badge(&shared), Some(MentionBadge::Count(2)));
+        // The open section would not show where it comes from.
+        let hidden = [unread(true, 0, 1, 0)];
+        assert_eq!(teams_badge(&hidden), None);
+        assert!(!teams_have_unread(&hidden));
+    }
+
+    #[test]
     fn a_hidden_channel_with_a_personal_mention_is_pulled_into_the_list() {
         let entry = with_unread(
             with_mentions(
@@ -1591,6 +1846,64 @@ mod tests {
     }
 
     #[test]
+    fn a_section_with_only_unread_chats_keeps_the_read_ones_behind_see_read() {
+        let chats: Vec<ChatRecord> = ["read", "news", "open", "mail"]
+            .into_iter()
+            .map(|id| ChatRecord {
+                unread: matches!(id, "news" | "mail"),
+                ..chat(id, "group", false)
+            })
+            .collect();
+        let work = folder(
+            "work",
+            FolderKind::UserCreated,
+            &["read", "news", "open", "mail"],
+        );
+        let directory = Directory {
+            me: Some(me()),
+            folders: vec![FolderInfo {
+                unread_only: true,
+                ..work
+            }],
+            ..Default::default()
+        };
+        let collapsed = HashSet::new();
+        let kept_when_read = HashSet::from(["open".to_owned()]);
+        let expanded = HashSet::from(["work".to_owned()]);
+        let input = SectionInput {
+            kept_when_read: &kept_when_read,
+            ..input(&chats, &directory, &collapsed)
+        };
+        let section = &build_sections(&input)[0];
+        assert_eq!(item_ids(section), ["news", "open", "mail"]);
+        assert_eq!((section.hidden_count, section.list_expanded), (1, false));
+        assert!(section.items.iter().all(|item| !item.reorderable));
+
+        let section = &build_sections(&SectionInput {
+            expanded_lists: &expanded,
+            ..input
+        })[0];
+        assert_eq!(item_ids(section), ["news", "open", "mail", "read"]);
+        assert_eq!((section.hidden_count, section.list_expanded), (0, true));
+    }
+
+    #[test]
+    fn a_section_whose_chats_are_all_read_is_not_an_empty_section() {
+        let chats = [chat("read", "group", false)];
+        let mut favorites = folder("fav", FolderKind::Favorites, &["read"]);
+        favorites.unread_only = true;
+        let directory = Directory {
+            me: Some(me()),
+            folders: vec![favorites],
+            ..Default::default()
+        };
+        let collapsed = HashSet::new();
+        let section = &build_sections(&input(&chats, &directory, &collapsed))[0];
+        assert!(section.items.is_empty() && !section.show_empty_hint);
+        assert_eq!(section.hidden_count, 1);
+    }
+
+    #[test]
     fn sections_follow_folder_order_and_leave_the_rest_for_others() {
         let chats = vec![
             chat("a", "group", false),
@@ -1757,6 +2070,26 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_without_a_known_other_side_does_not_show_my_face() {
+        let mut alone = chat("a", "oneOnOne", false);
+        alone.title = "Polly".into();
+        alone.members.truncate(1);
+        let named = |user_id: Option<&str>| Face {
+            user_id: user_id.map(str::to_owned),
+            name: "Polly".into(),
+        };
+        assert_eq!(
+            avatar_for(&alone, Some(&me())),
+            AvatarSpec::Single(named(None))
+        );
+        alone.last_message_sender_id = Some("28:polly".into());
+        assert_eq!(
+            avatar_for(&alone, Some(&me())),
+            AvatarSpec::Bot(named(Some("28:polly")))
+        );
+    }
+
+    #[test]
     fn the_notes_chat_shows_my_face_and_my_presence() {
         let directory = Directory {
             me: Some(me()),
@@ -1891,6 +2224,49 @@ mod tests {
         assert_eq!(item_ids(&sections[3]), vec!["quiet", "quiet-sync"]);
         assert_eq!(sections[3].kind, SectionKind::Muted);
         assert_eq!(sections[3].count, 2);
+    }
+
+    #[test]
+    fn meeting_chats_have_a_section_when_the_user_turns_it_on() {
+        let mut chats: Vec<ChatRecord> = (0..7)
+            .map(|index| meeting_chat(&format!("m{index}")))
+            .collect();
+        chats[0].unread = true;
+        chats.push(chat("plain", "group", false));
+        chats.push(ChatRecord {
+            muted: true,
+            ..meeting_chat("quiet-sync")
+        });
+        chats.push(meeting_chat("custom-sync"));
+        let folders = vec![folder("work", FolderKind::UserCreated, &["custom-sync"])];
+        let mut directory = sectioned_directory(true, folders);
+        let collapsed = HashSet::new();
+        let ids = |directory: &Directory| {
+            let sections = build_sections(&input(&chats, directory, &collapsed));
+            let ids = sections.iter().map(|section| section.id.clone());
+            (ids.collect::<Vec<_>>(), sections)
+        };
+        assert_eq!(ids(&directory).0, ["work", OTHERS_ID, MUTED_ID]);
+
+        directory.section_settings.set(ChatSection::Meeting, true);
+        let (found, sections) = ids(&directory);
+        assert_eq!(found, ["work", OTHERS_ID, MEETINGS_ID, MUTED_ID]);
+        assert_eq!(item_ids(&sections[1]), ["plain"]);
+        let meetings = &sections[2];
+        assert_eq!(meetings.name, tr("sidebar.pill.meetings"));
+        assert_eq!(item_ids(meetings), ["m0", "m1", "m2", "m3", "m4"]);
+        assert_eq!((meetings.count, meetings.hidden_count), (7, 2));
+        assert_eq!(meetings.unread_chats, 1, "they count, unlike muted chats");
+        assert_eq!(item_ids(&sections[3]), ["quiet-sync"]);
+
+        // Teams tells where the section is.
+        directory
+            .folders
+            .insert(0, folder("meeting-id", FolderKind::Meeting, &[]));
+        assert_eq!(
+            ids(&directory).0,
+            ["meeting-id", "work", OTHERS_ID, MUTED_ID]
+        );
     }
 
     #[test]

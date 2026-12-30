@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chatsvc::{ConversationState, MentionActivity};
 use chrono::{DateTime, Duration, Utc};
@@ -9,6 +10,7 @@ use tokio::sync::broadcast;
 use crate::bot_partners::BotPartners;
 use crate::channel_mentions::channel_mentions;
 use crate::chat_paging::ChatPaging;
+use crate::confirmed_reads::ConfirmedReads;
 use crate::engine::{SidebarSummary, SyncEngine};
 use crate::error::{Error, Result};
 use crate::events::CoreEvent;
@@ -38,22 +40,79 @@ pub(crate) struct TeamsRefresh {
     failed: usize,
 }
 
+/// How far the two halves of one sidebar read are, for showing what is stored before both end.
+#[derive(Default)]
+struct SidebarSteps {
+    /// This read got the read marks of all conversations.
+    marks_read: AtomicBool,
+    chats_shown: AtomicBool,
+    teams_ended: AtomicBool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StateScope {
+    All,
+    Recent,
+}
+
+/// Hidden or its history removed: the chat is off the list until a newer message.
+fn gone_until_ms(state: &ConversationState) -> Option<i64> {
+    state.hidden_at_ms.max(state.history_cleared_ms)
+}
+
 impl<R: Remote> SyncEngine<R> {
     pub async fn refresh_sidebar(&self) -> Result<SidebarSummary> {
-        self.refresh_sidebar_with(false).await
+        self.refresh_sidebar_with(false, StateScope::All).await
+    }
+
+    /// For the reads between two full ones: read marks and mute of the conversations with the
+    /// latest activity only. An account with thousands of conversations has many pages of them.
+    pub async fn refresh_recent_sidebar(&self) -> Result<SidebarSummary> {
+        self.refresh_sidebar_with(false, StateScope::Recent).await
     }
 
     pub async fn refresh_sidebar_full(&self) -> Result<SidebarSummary> {
-        self.refresh_sidebar_with(true).await
+        self.refresh_sidebar_with(true, StateScope::All).await
     }
 
-    async fn refresh_sidebar_with(&self, force: bool) -> Result<SidebarSummary> {
+    async fn refresh_sidebar_with(&self, force: bool, scope: StateScope) -> Result<SidebarSummary> {
         // Before anything can fail: the save below must never write a cache that was not loaded.
-        crate::native::load_caches(&self.store);
-        let (chats, teams) = tokio::join!(self.refresh_chats(force), self.refresh_teams(force));
+        let native = self.remote.native_cache();
+        if let Some(native) = &native {
+            native.load(&self.store);
+        }
+        let steps = SidebarSteps::default();
+        // The teams go first: when they are not due they end at once, before the chats can.
+        let (teams, chats) = tokio::join!(
+            async {
+                let teams = self.refresh_teams(force).await;
+                steps.teams_ended.store(true, Ordering::Relaxed);
+                // Not before the first chats: their read marks come with the chats, and teams next
+                // to an empty chat list look like an account without chats.
+                if teams.refreshed && steps.chats_shown.load(Ordering::Relaxed) {
+                    if steps.marks_read.load(Ordering::Relaxed) {
+                        self.mark_new_channels().await;
+                    }
+                    let _ = self.events.send(CoreEvent::SidebarChanged);
+                }
+                teams
+            },
+            async {
+                let chats = self.refresh_chats(force, scope, &steps).await;
+                if chats.is_ok() && !steps.teams_ended.load(Ordering::Relaxed) {
+                    self.show_chats_so_far(&steps).await;
+                }
+                chats
+            }
+        );
         // Also on error: a sync that fails halfway keeps the members and profiles it learned.
-        crate::native::save_caches(&self.store);
+        if let Some(native) = &native {
+            native.save(&self.store);
+        }
         if chats.is_ok() {
+            if scope == StateScope::All && teams.refreshed {
+                self.mark_new_channels().await;
+            }
             let _ = self.events.send(CoreEvent::SidebarChanged);
         }
         self.refresh_receipts_of_changed_chats().await;
@@ -69,7 +128,33 @@ impl<R: Remote> SyncEngine<R> {
         })
     }
 
-    async fn refresh_chats(&self, force: bool) -> Result<ChatRefresh> {
+    /// Lets the window show the stored chats while the rest of the read goes on.
+    async fn show_chats_so_far(&self, steps: &SidebarSteps) {
+        let first = !steps.chats_shown.swap(true, Ordering::Relaxed);
+        if first && steps.marks_read.load(Ordering::Relaxed) {
+            self.mark_new_channels().await;
+        }
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+    }
+
+    /// The channel list arrives alongside the read marks: a channel stored after them has none yet.
+    async fn mark_new_channels(&self) {
+        let Ok(my_user_id) = self.my_user_id().await else {
+            return;
+        };
+        // Held until the states are stored: "Mark all as read" must not come in between.
+        let horizon = self.app_channel_horizon_ms.lock().unwrap();
+        let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
+        let known = self.confirmed_chat_states(&mut confirmed, std::time::Instant::now());
+        self.apply_channel_read_states(Some(&known), &my_user_id, *horizon);
+    }
+
+    async fn refresh_chats(
+        &self,
+        force: bool,
+        scope: StateScope,
+        steps: &SidebarSteps,
+    ) -> Result<ChatRefresh> {
         let my_user_id = self.my_user_id().await?;
         self.ensure_display_name().await?;
         let full = force || self.chat_refresh_is_full()?;
@@ -77,17 +162,25 @@ impl<R: Remote> SyncEngine<R> {
             full,
             ..ChatRefresh::default()
         };
-        let mut kept_ids = Vec::new();
-        let mut hidden_ids = Vec::new();
+        let stored_before = if full {
+            self.store.chat_ids()?
+        } else {
+            HashSet::new()
+        };
+        let mut kept_ids = HashSet::new();
         let mut complete = false;
         let mut continuation = None;
         let asked = self.receipts.member_changes.ask();
         // The first page does not depend on the other three, so fetch it alongside them.
         let (mut states, app_horizon_ms, mentions, first_page) = tokio::join!(
-            self.refresh_chat_states(),
+            self.refresh_chat_states(scope),
             self.refresh_app_channel_horizon(),
             self.refresh_activity_feed(),
             self.remote.chats_page(self.config.chat_page_size)
+        );
+        steps.marks_read.store(
+            scope == StateScope::All && states.is_some(),
+            Ordering::Relaxed,
         );
         let first_listed = first_page.as_ref().map_or(&[][..], |page| &page.items[..]);
         self.drop_chats_hidden_by_chatsvc(states.as_deref(), first_listed)?;
@@ -102,10 +195,18 @@ impl<R: Remote> SyncEngine<R> {
             self.store.upsert_chats(&records)?;
             self.store_external_people().await?;
             self.fill_kept_previews(&records)?;
+            self.store.remove_chats(&hidden)?;
+            if states.is_some() {
+                self.apply_known_mutes(&records)?;
+            }
             kept_ids.extend(records.iter().map(|record| record.id.clone()));
-            hidden_ids.extend(hidden);
             let wants_more = full || any_changed;
             let within_limit = refresh.fetched < self.config.chat_limit;
+            let is_last = page.next_link.is_none() || !wants_more || !within_limit;
+            // After the last page of a full read the notes chat may take a request of its own.
+            if any_changed && (full || !is_last) {
+                self.show_chats_so_far(steps).await;
+            }
             let Some(link) = page.next_link.clone() else {
                 complete = true;
                 break;
@@ -116,11 +217,15 @@ impl<R: Remote> SyncEngine<R> {
             }
             page = self.remote.chats_at(&link).await?;
         }
-        crate::native::refresh_saved_profiles(self.remote.guest_tenant());
-        self.store.remove_chats(&hidden_ids)?;
+        if let Some(native) = self.remote.native_cache() {
+            native.refresh_saved_profiles();
+        }
         kept_ids.extend(
-            self.refresh_notes_chat(states.as_deref(), &my_user_id)
-                .await,
+            self.refresh_notes_chat(
+                states.as_ref().map(|_| self.known_chat_states()).as_deref(),
+                &my_user_id,
+            )
+            .await,
         );
         {
             // A mark-all response can arrive while the sidebar's requests are in flight.
@@ -128,18 +233,22 @@ impl<R: Remote> SyncEngine<R> {
             let horizon = app_horizon_ms.max(*known);
             // So can the answer to a channel's own read mark. Held until the states are stored.
             let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
-            confirmed.apply_to_states(
-                states.as_deref_mut().unwrap_or_default(),
-                std::time::Instant::now(),
-            );
+            let now = std::time::Instant::now();
+            confirmed.apply_to_states(states.as_deref_mut().unwrap_or_default(), now);
             self.apply_channel_read_states(states.as_deref(), &my_user_id, horizon);
-            self.apply_channel_mentions(states.as_deref(), mentions, &my_user_id, horizon);
+            // The counts replace all stored ones, so they need every channel.
+            let known = states
+                .as_ref()
+                .map(|_| self.confirmed_chat_states(&mut confirmed, now));
+            self.apply_channel_mentions(known.as_deref(), mentions, &my_user_id, horizon);
         }
         self.apply_muted_chats(states);
         if full {
             if complete {
                 kept_ids.extend(self.folder_chat_ids()?);
-                self.store.remove_chats_except(&kept_ids)?;
+                // Only what was there before: a chat started during the read is on no page of it.
+                let gone: Vec<String> = stored_before.difference(&kept_ids).cloned().collect();
+                self.store.remove_chats(&gone)?;
             }
             self.store.set_meta_time(META_CHATS_FULL_AT, Utc::now())?;
             self.remember_chat_continuation(continuation.filter(|_| !complete))?;
@@ -147,13 +256,43 @@ impl<R: Remote> SyncEngine<R> {
         Ok(refresh)
     }
 
-    async fn refresh_chat_states(&self) -> Option<Vec<ConversationState>> {
-        match self.remote.chat_states().await {
+    fn known_chat_states(&self) -> Vec<ConversationState> {
+        self.chat_states.lock().unwrap().values().cloned().collect()
+    }
+
+    /// Keeps the read marks sent from here in the known states: a read of the recent ones does
+    /// not list an older channel again.
+    fn confirmed_chat_states(
+        &self,
+        confirmed: &mut ConfirmedReads,
+        now: std::time::Instant,
+    ) -> Vec<ConversationState> {
+        let mut states = self.known_chat_states();
+        confirmed.apply_to_states(&mut states, now);
+        let mut known = self.chat_states.lock().unwrap();
+        for state in &states {
+            if let Some(known) = known.get_mut(&state.id) {
+                known.read.consumed_until_ms = state.read.consumed_until_ms;
+            }
+        }
+        states
+    }
+
+    /// The states the server listed now; the known ones keep the rest.
+    async fn refresh_chat_states(&self, scope: StateScope) -> Option<Vec<ConversationState>> {
+        let recent = scope == StateScope::Recent && !self.chat_states.lock().unwrap().is_empty();
+        let listed = if recent {
+            self.remote.recent_chat_states().await
+        } else {
+            self.remote.chat_states().await
+        };
+        match listed {
             Ok(states) => {
-                *self.chat_states.lock().unwrap() = states
-                    .iter()
-                    .map(|state| (state.id.clone(), state.clone()))
-                    .collect();
+                let mut known = self.chat_states.lock().unwrap();
+                if !recent {
+                    known.clear();
+                }
+                known.extend(states.iter().map(|state| (state.id.clone(), state.clone())));
                 Some(states)
             }
             Err(error) => {
@@ -170,6 +309,17 @@ impl<R: Remote> SyncEngine<R> {
         listed: &[graph::Chat],
     ) -> Result<()> {
         let states = states.unwrap_or_default();
+        // Also a history removed in another Teams client.
+        let cleared: Vec<(String, i64)> = states
+            .iter()
+            .filter_map(|state| Some((state.id.clone(), state.history_cleared_ms?)))
+            .collect();
+        self.clear_histories(&cleared)?;
+        let retained_from: Vec<(String, i64)> = states
+            .iter()
+            .filter_map(|state| Some((state.id.clone(), state.retained_from_ms?)))
+            .collect();
+        self.apply_retention(&retained_from)?;
         let reported: Vec<&str> = states
             .iter()
             .filter(|state| state.hidden == Some(true))
@@ -177,7 +327,7 @@ impl<R: Remote> SyncEngine<R> {
             .collect();
         let timed_ids: Vec<String> = states
             .iter()
-            .filter(|state| state.hidden_at_ms.is_some())
+            .filter(|state| gone_until_ms(state).is_some())
             .map(|state| state.id.clone())
             .collect();
         let cached_times = self
@@ -206,7 +356,7 @@ impl<R: Remote> SyncEngine<R> {
         let hidden_by_time: Vec<&str> = states
             .iter()
             .filter(|state| {
-                let Some(hidden_at_ms) = state.hidden_at_ms else {
+                let Some(gone_until_ms) = gone_until_ms(state) else {
                     return false;
                 };
                 cached_times.get(&state.id).is_some_and(|last_message_at| {
@@ -215,7 +365,7 @@ impl<R: Remote> SyncEngine<R> {
                     (*last_message_at)
                         .max(departure)
                         .max(listed)
-                        .is_none_or(|last| last.timestamp_millis() <= hidden_at_ms)
+                        .is_none_or(|last| last.timestamp_millis() <= gone_until_ms)
                 })
             })
             .map(|state| state.id.as_str())
@@ -257,8 +407,10 @@ impl<R: Remote> SyncEngine<R> {
         let Ok(my_user_id) = self.my_user_id().await else {
             return;
         };
-        let (mut states, mentions) =
-            tokio::join!(self.refresh_chat_states(), self.refresh_activity_feed());
+        let (mut states, mentions) = tokio::join!(
+            self.refresh_chat_states(StateScope::All),
+            self.refresh_activity_feed()
+        );
         let known = self.app_channel_horizon_ms.lock().unwrap();
         let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
         confirmed.apply_to_states(
@@ -321,9 +473,14 @@ impl<R: Remote> SyncEngine<R> {
         let Some(states) = states else {
             return;
         };
+        // A chat muted here during the read is newer than its answer. Held until the store has it.
+        let known = self.chat_states.lock().unwrap();
         let muted: Vec<(String, bool)> = states
             .into_iter()
-            .map(|state| (state.id, state.muted))
+            .map(|state| {
+                let muted = known.get(&state.id).map_or(state.muted, |now| now.muted);
+                (state.id, muted)
+            })
             .collect();
         if let Err(error) = self.store.apply_muted_states(&muted) {
             self.report(format!("cannot refresh muted chats: {error}"));
@@ -478,6 +635,56 @@ impl<R: Remote> SyncEngine<R> {
         Ok(searched)
     }
 
+    /// Fetches a chat the list does not reach, such as an old one a link leads to. False when the
+    /// user is not in it or hid it.
+    pub async fn load_chat(&self, chat_id: &str) -> Result<bool> {
+        if self.store.chat(chat_id)?.is_some() {
+            return Ok(true);
+        }
+        let me = self.my_user_id().await?;
+        let asked = self.receipts.member_changes.ask();
+        let chat = self.remote.chat(chat_id).await?;
+        if chat.id != chat_id {
+            return Ok(false);
+        }
+        let page = ChatsPage {
+            items: vec![chat],
+            next_link: None,
+        };
+        self.resolve_bot_partners(&page.items, &me).await;
+        self.store_external_people().await?;
+        // A live message may have stored it during the fetch.
+        if self.store.chat(chat_id)?.is_none() {
+            self.store_older_page(&me, &page, asked)?;
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+        Ok(self.store.chat(chat_id)?.is_some())
+    }
+
+    /// Chats by their ids, for the name of a hidden one. They are not stored: that would put them
+    /// back into the list on the left. A chat that Teams does not give out is left out.
+    pub async fn chats_outside_the_list(&self, chat_ids: Vec<String>) -> Vec<ChatRecord> {
+        use futures_util::{StreamExt, stream};
+        let Ok(me) = self.my_user_id().await else {
+            return Vec::new();
+        };
+        let chats: Vec<_> = stream::iter(chat_ids)
+            .map(|id| async move {
+                self.remote
+                    .chat(&id)
+                    .await
+                    .ok()
+                    .filter(|chat| chat.id == id)
+            })
+            .buffered(3)
+            .filter_map(std::future::ready)
+            .collect()
+            .await;
+        self.resolve_bot_partners(&chats, &me).await;
+        let records = chats.iter().map(|chat| self.partner_chat_record(chat, &me));
+        records.collect()
+    }
+
     pub fn has_older_chats(&self) -> bool {
         self.chat_paging.lock().unwrap().has_more()
     }
@@ -548,7 +755,7 @@ impl<R: Remote> SyncEngine<R> {
     async fn fetch_older_chats(&self, link: &str) -> Result<(String, ChatsPage, u64)> {
         let my_user_id = self.my_user_id().await?;
         if self.chat_states.lock().unwrap().is_empty() {
-            self.refresh_chat_states().await;
+            self.refresh_chat_states(StateScope::All).await;
         }
         let asked = self.receipts.member_changes.ask();
         let page = self.remote.chats_at(link).await?;
@@ -607,12 +814,13 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     async fn store_external_people(&self) -> Result<()> {
+        let Some(native) = self.remote.native_cache() else {
+            return Ok(());
+        };
         let home_tenant = self.my_tenant_id().await.ok();
         self.store
-            .upsert_external_people(&crate::native::external_people(
-                self.remote.guest_tenant(),
-                home_tenant.as_deref(),
-            ))?;
+            .upsert_external_people(&native.external_people(home_tenant.as_deref()))?;
+        self.store.add_guests(&native.guests())?;
         Ok(())
     }
 
@@ -621,14 +829,17 @@ impl<R: Remote> SyncEngine<R> {
         self.store.upsert_chats(&records)?;
         self.fill_kept_previews(&records)?;
         self.store.remove_chats(&hidden)?;
-        let muted: Vec<(String, bool)> = {
-            let states = self.chat_states.lock().unwrap();
-            records
-                .iter()
-                .filter_map(|record| states.get(&record.id))
-                .map(|state| (state.id.clone(), state.muted))
-                .collect()
-        };
+        self.apply_known_mutes(&records)
+    }
+
+    fn apply_known_mutes(&self, records: &[ChatRecord]) -> Result<()> {
+        // Held until the store has it: a chat muted in between would be reset.
+        let states = self.chat_states.lock().unwrap();
+        let muted: Vec<(String, bool)> = records
+            .iter()
+            .filter_map(|record| states.get(&record.id))
+            .map(|state| (state.id.clone(), state.muted))
+            .collect();
         self.store.apply_muted_states(&muted)?;
         Ok(())
     }
@@ -666,16 +877,32 @@ impl<R: Remote> SyncEngine<R> {
                 && let Some(stored) = self.store.chat(&record.id)?
             {
                 record.members = stored.members;
+                record.bots = stored.bots;
             }
         }
         Ok(())
     }
 
     pub(crate) fn keep_confirmed_reads(&self, records: &mut [ChatRecord]) {
-        self.confirmed_reads
+        let changed_elsewhere = self
+            .confirmed_reads
             .lock()
             .unwrap()
             .apply(records, std::time::Instant::now());
+        for mark in changed_elsewhere {
+            let _ = self.events.send(CoreEvent::ChatUnreadMarkChanged {
+                chat_id: mark.chat_id,
+                marked_unread: mark.is_set,
+            });
+        }
+    }
+
+    /// Whether the user has marked the chat as unread, here or on another device.
+    pub fn is_marked_unread(&self, chat_id: &str) -> bool {
+        self.confirmed_reads
+            .lock()
+            .unwrap()
+            .is_marked_unread(chat_id)
     }
 
     fn any_chat_changed(&self, records: &[ChatRecord]) -> Result<bool> {
@@ -742,14 +969,154 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
+    /// Teams the user is not in, but has shared channels of, from Teams' own list and from Graph:
+    /// each may know a team the other does not. When one of them cannot be read, the teams known
+    /// from before stay as they are.
+    async fn channel_only_teams(&self, joined: &[String]) -> ChannelOnlyTeams {
+        let mut listed = Vec::new();
+        let mut failed = false;
+        if let Some(source) = &self.folder_source {
+            match source.team_listing().await {
+                Ok(teams) => listed = teams,
+                Err(error) => {
+                    failed = true;
+                    self.report(format!("cannot list teams with shared channels: {error}"));
+                }
+            }
+        }
+        // Read before the filter: a team added from Graph below may be in this list too.
+        let thread_ids = (listed.iter())
+            .filter_map(|team| Some((team.id.clone(), team.thread_id.clone()?)))
+            .collect();
+        listed.retain(|team| {
+            team.channel_only && !team.channels.is_empty() && !joined.contains(&team.id)
+        });
+        failed |= !self.add_associated_teams(joined, &mut listed).await;
+        let mut ids: Vec<String> = listed.iter().map(|team| team.id.clone()).collect();
+        if failed {
+            let stored: Vec<String> = (self.store.meta(META_CHANNEL_ONLY_TEAMS).ok().flatten())
+                .and_then(|ids| serde_json::from_str(&ids).ok())
+                .unwrap_or_default();
+            for id in stored {
+                if !ids.contains(&id) && !joined.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        let json = serde_json::to_string(&ids).unwrap_or_default();
+        if let Err(error) = self.store.set_meta(META_CHANNEL_ONLY_TEAMS, &json) {
+            self.report(format!(
+                "cannot store the teams with shared channels: {error}"
+            ));
+        }
+        ChannelOnlyTeams {
+            ids,
+            listed,
+            thread_ids,
+        }
+    }
+
+    /// Adds the shared channels of the teams Graph associates with the user that are not in
+    /// `listed` yet. `false` when not all of them could be read.
+    async fn add_associated_teams(
+        &self,
+        joined: &[String],
+        listed: &mut Vec<chatsvc::ListedTeam>,
+    ) -> bool {
+        let report = |error: Error| {
+            self.report(format!("cannot list teams with shared channels: {error}"));
+        };
+        let mut teams = match self.remote.associated_teams().await {
+            Ok(teams) => teams,
+            Err(error) => {
+                report(error);
+                return false;
+            }
+        };
+        let left = self.left_team_ids();
+        teams.retain(|team| !joined.contains(&team.id) && !left.contains_key(&team.id));
+        if teams.is_empty() {
+            return true;
+        }
+        let ids: Vec<String> = teams.iter().map(|team| team.id.clone()).collect();
+        let listings = match self.remote.channels_for_teams(&ids).await {
+            Ok(listings) => listings,
+            Err(error) => {
+                report(error);
+                return false;
+            }
+        };
+        let mut complete = true;
+        for (team, listing) in teams.into_iter().zip(listings) {
+            let channels = match listing {
+                Ok(channels) => channels,
+                Err(error) => {
+                    complete = false;
+                    report(error);
+                    continue;
+                }
+            };
+            // The user is in the team only through shared channels: nothing else can be opened.
+            let channels: Vec<_> = (channels.into_iter())
+                .filter(|channel| channel.membership_type.as_deref() == Some("shared"))
+                .map(|channel| chatsvc::ListedChannel {
+                    id: channel.id,
+                    name: channel.display_name,
+                    membership_type: "shared".to_owned(),
+                })
+                .collect();
+            if let Some(known) = listed.iter_mut().find(|known| known.id == team.id) {
+                for channel in channels {
+                    if !known.channels.iter().any(|listed| listed.id == channel.id) {
+                        known.channels.push(channel);
+                    }
+                }
+            } else if !channels.is_empty() {
+                listed.push(chatsvc::ListedTeam {
+                    id: team.id,
+                    name: team.display_name,
+                    thread_id: None,
+                    channel_only: true,
+                    channels,
+                });
+            }
+        }
+        complete
+    }
+
+    /// `None` for a team whose shared channels cannot be read.
+    async fn incoming_channels(
+        &self,
+        team_ids: &[String],
+    ) -> Vec<Option<Vec<graph::IncomingChannel>>> {
+        let report = |error: Error| {
+            self.report(format!("cannot list shared channels of a team: {error}"));
+        };
+        match self.remote.incoming_channels_for_teams(team_ids).await {
+            Ok(listings) => (listings.into_iter())
+                .map(|listing| listing.map_err(report).ok())
+                .collect(),
+            Err(error) => {
+                report(error);
+                team_ids.iter().map(|_| None).collect()
+            }
+        }
+    }
+
     async fn refresh_teams_now(&self, refresh: &mut TeamsRefresh) -> Result<()> {
         let (teams, listed) = match self.remote.joined_teams().await {
-            Ok(teams) => (teams, None),
+            Ok(mut teams) => {
+                let left = self.left_team_ids();
+                teams.retain(|team| !left.contains_key(&team.id));
+                (teams, None)
+            }
             Err(error) if is_forbidden(&error) => {
                 let Some(source) = &self.folder_source else {
                     return Err(error);
                 };
-                let listed = source.team_listing().await?;
+                let mut listed = source.team_listing().await?;
+                let left = self.left_team_ids();
+                listed.retain(|team| !left.contains_key(&team.id));
                 let teams = listed
                     .iter()
                     .map(|team| graph::Team {
@@ -761,33 +1128,127 @@ impl<R: Remote> SyncEngine<R> {
             }
             Err(error) => return Err(error),
         };
-        let records: Vec<_> = teams.iter().map(team_record).collect();
-        self.store.upsert_teams(&records)?;
-        let team_ids: Vec<String> = records.iter().map(|team| team.id.clone()).collect();
-        self.store.remove_teams_except(&team_ids)?;
-        refresh.teams = records.len();
+        let mut records: Vec<_> = teams.iter().map(team_record).collect();
+        let mut team_ids: Vec<String> = records.iter().map(|team| team.id.clone()).collect();
+        let (incoming, shared) = match &listed {
+            Some(_) => (Vec::new(), ChannelOnlyTeams::default()),
+            None => (
+                self.incoming_channels(&team_ids).await,
+                self.channel_only_teams(&team_ids).await,
+            ),
+        };
+        // Read before anything is removed: another team can hold the row of such a channel.
+        let mut unread_shares = HashMap::new();
+        for (team_id, _) in (team_ids.iter().zip(&incoming)).filter(|(_, read)| read.is_none()) {
+            unread_shares.insert(team_id.clone(), self.store.incoming_channels(team_id)?);
+        }
+        let reported: HashSet<String> = (incoming.iter().flatten().flatten())
+            .map(|channel| channel.id.clone())
+            .collect();
+        let kept: Vec<String> = team_ids.iter().chain(&shared.ids).cloned().collect();
+        self.store.remove_teams_except(&kept)?;
         let listings = match listed {
-            Some(listed) => listed
+            Some(listed) => Ok(listed
                 .into_iter()
                 .map(|team| Ok(team.channels.into_iter().map(listed_channel).collect()))
-                .collect(),
-            None => self.remote.channels_for_teams(&team_ids).await?,
+                .collect()),
+            None => self.remote.channels_for_teams(&team_ids).await,
         };
+        let listings = listings.map(|mut listings: Vec<_>| {
+            for team in shared.listed {
+                records.push(team_record(&graph::Team {
+                    id: team.id.clone(),
+                    display_name: team.name,
+                }));
+                team_ids.push(team.id);
+                listings.push(Ok(team.channels.into_iter().map(listed_channel).collect()));
+            }
+            listings
+        });
+        // After the channels arrived: the window may read the store in between, and a team without
+        // its channels would show as an empty one.
+        self.store.upsert_teams(&records)?;
+        for (team_id, thread_id) in &shared.thread_ids {
+            self.store.set_team_thread_id(team_id, thread_id)?;
+        }
+        refresh.teams = records.len();
+        let listings: Vec<_> = listings?;
         let deleted = self.deleted_channel_ids();
+        // A channel has one row. Where it is listed already, a team it is shared with shows that row.
+        let mut listed_ids: HashSet<String> = (listings.iter().flatten().flatten())
+            .map(|channel| channel.id.clone())
+            .collect();
+        let mut incoming = incoming.into_iter();
         for (team_id, listing) in team_ids.iter().zip(listings) {
+            let incoming = incoming.next();
             match listing {
                 Ok(channels) => {
-                    let channel_records: Vec<_> = channels
+                    let mut channel_records: Vec<_> = channels
                         .iter()
                         .filter(|channel| !deleted.contains_key(&channel.id))
                         .map(|channel| channel_record(team_id, channel))
                         .collect();
+                    let mut hosts: HashMap<String, String> = HashMap::new();
+                    // `None` when they could not be read: the stored ones stay.
+                    let mut shares = None;
+                    match incoming {
+                        Some(Some(shared_in)) => {
+                            let mut also_here = Vec::new();
+                            for channel in shared_in {
+                                let Some(host) = channel.host_team_id() else {
+                                    continue;
+                                };
+                                if deleted.contains_key(&channel.id) {
+                                    continue;
+                                }
+                                if !listed_ids.insert(channel.id.clone()) {
+                                    also_here.push(channel.id);
+                                    continue;
+                                }
+                                hosts.insert(channel.id.clone(), host.to_owned());
+                                channel_records.push(channel_record(
+                                    team_id,
+                                    &graph::Channel {
+                                        id: channel.id,
+                                        display_name: channel.display_name,
+                                        membership_type: Some("shared".to_owned()),
+                                    },
+                                ));
+                            }
+                            shares = Some(also_here);
+                        }
+                        // Keep the ones known from before.
+                        Some(None) => {
+                            let stored = unread_shares.remove(team_id).unwrap_or_default();
+                            for (mut record, host) in stored {
+                                let elsewhere =
+                                    record.team_id != *team_id && reported.contains(&record.id);
+                                if elsewhere
+                                    || deleted.contains_key(&record.id)
+                                    || !listed_ids.insert(record.id.clone())
+                                {
+                                    continue;
+                                }
+                                record.team_id = team_id.clone();
+                                hosts.insert(record.id.clone(), host);
+                                channel_records.push(record);
+                            }
+                        }
+                        None => {}
+                    }
                     self.store.upsert_channels(&channel_records)?;
+                    for record in &channel_records {
+                        let host = hosts.get(&record.id).map(String::as_str);
+                        self.store.set_channel_host(&record.id, host)?;
+                    }
                     let kept: Vec<String> = channel_records
                         .iter()
                         .map(|channel| channel.id.clone())
                         .collect();
                     self.store.remove_channels_except(team_id, &kept)?;
+                    if let Some(shares) = shares {
+                        self.store.set_channel_shares(team_id, &shares)?;
+                    }
                     self.store.remove_chats(&kept)?;
                     refresh.channels += channel_records.len();
                 }
@@ -801,6 +1262,15 @@ impl<R: Remote> SyncEngine<R> {
     }
 }
 
+const META_CHANNEL_ONLY_TEAMS: &str = "channel_only_teams";
+
+#[derive(Default)]
+struct ChannelOnlyTeams {
+    ids: Vec<String>,
+    listed: Vec<chatsvc::ListedTeam>,
+    thread_ids: Vec<(String, String)>,
+}
+
 /// Chats a folder can hold. Channels (`@thread.tacv2`) and message links stay on the team list.
 /// Work 1:1 chats use `@unq.gbl.spaces`; group and meeting chats use `@thread.v2`.
 fn is_folder_chat(id: &str) -> bool {
@@ -808,15 +1278,14 @@ fn is_folder_chat(id: &str) -> bool {
 }
 
 /// Graph refuses `/me/joinedTeams` for a guest of an org that does not let guests read its groups
-/// (`GetUserGroupsRequest` … Forbidden), while Teams itself still lists the teams.
+/// (`GetUserGroupsRequest` … Forbidden) or whose Conditional Access asks for more than this
+/// sign-in has (401), while Teams itself still lists the teams.
 fn is_forbidden(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Graph(graph::Error::Session(session::Error::Api {
-            status: 403,
-            ..
-        }))
-    )
+    let Error::Graph(graph::Error::Session(session::Error::Api { status, body, .. })) = error
+    else {
+        return false;
+    };
+    *status == 403 || session::is_policy_refusal(*status, body)
 }
 
 fn listed_channel(channel: chatsvc::ListedChannel) -> graph::Channel {

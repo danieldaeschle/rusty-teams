@@ -33,7 +33,7 @@ const MARKER_FILE: &str = "sign-out-pending";
 const LEFTOVER_FILE: &str = "sign-out-pending-profiles";
 /// Account files and folders in the data folder, besides the cache databases. Both contexts are
 /// covered: a personal sign-in keeps its images and its `account-context.json` too.
-const ACCOUNT_ENTRIES: [&str; 11] = [
+const ACCOUNT_ENTRIES: [&str; 12] = [
     app_base::orgs::ORGS_FILE,
     state::account_context::CONTEXT_FILE,
     "account-context.json.tmp",
@@ -44,16 +44,18 @@ const ACCOUNT_ENTRIES: [&str; 11] = [
     "banners",
     crate::views::image_viewer::PICTURE_FOLDER,
     crate::views::image_viewer::PERSONAL_PICTURE_FOLDER,
+    crate::agent_api::files::AGENT_FILES_FOLDER,
     // An email typed before must not sign in after both contexts are gone.
     WORK_SIGN_OUT_FILE,
 ];
 /// The entries of [`ACCOUNT_ENTRIES`] that go with the work account alone. `images` is the
 /// picture cache of both contexts: what the personal one had in it loads again.
-const WORK_ENTRIES: [&str; 4] = [
+const WORK_ENTRIES: [&str; 5] = [
     app_base::orgs::ORGS_FILE,
     "images",
     "banners",
     crate::views::image_viewer::PICTURE_FOLDER,
+    crate::agent_api::files::AGENT_FILES_FOLDER,
 ];
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const BOTH_CONTEXTS: &[TeamsContext] = &[TeamsContext::Work, TeamsContext::Personal];
@@ -68,9 +70,6 @@ const SET_ASIDE_EXTENSION: &str = "removing";
 /// Every org's cache: `cache.sqlite3`, `cache-<tenant id>.sqlite3` and their `-wal`/`-shm`.
 const CACHE_PREFIX: &str = "cache";
 const CACHE_EXTENSION: &str = ".sqlite3";
-/// Start flags that point the app at a session or cache other than the default ones, which a
-/// sign-out does not know how to remove.
-const CUSTOM_SESSION_FLAGS: [&str; 2] = ["--database", "--endpoint"];
 /// How long a sign-out waits for the call to end before it restarts anyway.
 const HANG_UP_WAIT: Duration = Duration::from_secs(3);
 const HANG_UP_POLL: Duration = Duration::from_millis(100);
@@ -127,9 +126,13 @@ fn confirm_with(
         state.update(cx, |state, cx| state.raise_notice(tr(key), None, cx));
         return;
     }
-    let state = crate::loaded_orgs::call_or_shown(cx).unwrap_or_else(|| state.clone());
+    let state = crate::loaded_accounts::call_or_shown(cx).unwrap_or_else(|| state.clone());
     let app = [("app", app_base::APP_NAME)];
-    let mut description = tr_with("sign_out.body", &app);
+    let mut description = format!(
+        "{}\n\n{}",
+        tr_with("sign_out.body", &app),
+        tr("sign_out.stays")
+    );
     if let Some(change) = &change {
         let accounts = [
             ("signed_in", change.signed_in.as_str()),
@@ -163,10 +166,12 @@ fn confirm_with(
     });
 }
 
+/// The app runs on a session or cache other than the default ones, which a sign-out does not know
+/// how to remove. With `--chrome-approval` the user's own Chrome keeps the session, so the restart
+/// after a sign-out would sign straight back in.
 fn custom_session(arguments: impl IntoIterator<Item = String>) -> bool {
-    arguments
-        .into_iter()
-        .any(|argument| CUSTOM_SESSION_FLAGS.contains(&argument.as_str()))
+    crate::parse_arguments(arguments.into_iter().skip(1))
+        .is_ok_and(|arguments| arguments.database.is_some() || arguments.external_browser())
 }
 
 /// Hangs up a running call and waits for it to end, then restarts into the sign-out. With
@@ -206,7 +211,7 @@ fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
         .ok_or_else(|| std::io::Error::other("no data folder"));
     let request = folder.and_then(|folder| leave_request(&folder, next_email));
     let result = request.and_then(|(marker, earlier)| {
-        let spawned = std::env::current_exe().and_then(|exe| {
+        let spawned = app_base::updater::running_program().and_then(|exe| {
             std::process::Command::new(exe)
                 .args(arguments)
                 .env(
@@ -535,7 +540,7 @@ fn remove_work_files(
     let listed = profiles_gone()
         .and_then(|()| work_paths(data_dir))
         .and_then(|paths| {
-            remove_calendar_credentials(&paths);
+            remove_saved_credentials(&paths);
             // Listed again: opening a cache may have left its journal files.
             work_paths(data_dir)
         });
@@ -664,7 +669,7 @@ fn remove_account(account: &Account, data_dir: &Path) -> RemovalOutcome {
         data_dir,
         AccountContext::path(account),
         REMOVE_WAIT,
-        remove_calendar_credentials,
+        remove_saved_credentials,
     )
 }
 
@@ -690,7 +695,7 @@ fn remove_account(account: &Account, data_dir: &Path) -> RemovalOutcome {
     let mut others: Vec<PathBuf> = AccountContext::path(account).into_iter().collect();
     others.extend(browser_profiles(account, BOTH_CONTEXTS));
     others.retain(|path| !held_profiles.iter().any(|(held, _)| held == path));
-    let files = remove_account_files(data_dir, others, REMOVE_WAIT, remove_calendar_credentials);
+    let files = remove_account_files(data_dir, others, REMOVE_WAIT, remove_saved_credentials);
     let mut errors = Vec::new();
     let mut remaining = Vec::new();
     for (path, error) in held_profiles {
@@ -853,7 +858,7 @@ fn remove_remaining(paths: &[PathBuf]) -> RemovalOutcome {
         .cloned()
         .collect();
     // Credentials only when a cache path is still listed.
-    remove_calendar_credentials(&targets);
+    remove_saved_credentials(&targets);
     let mut errors = Vec::new();
     let mut remaining = Vec::new();
     for (path, error) in held {
@@ -924,9 +929,9 @@ fn cache_suffix(name: &str) -> Option<&str> {
     .then_some(suffix)
 }
 
-/// Calendar credentials sit in the OS keyring, outside the files, for every org.
-fn remove_calendar_credentials(targets: &[PathBuf]) {
-    let accounts: Vec<store::CalendarAccounts> = targets
+/// Calendar credentials and the keys of AI providers sit in the OS keyring, outside the files.
+fn remove_saved_credentials(targets: &[PathBuf]) {
+    let stores: Vec<store::Store> = targets
         .iter()
         .filter(|path| {
             path.file_name()
@@ -935,14 +940,34 @@ fn remove_calendar_credentials(targets: &[PathBuf]) {
                 == Some("")
         })
         .filter_map(|path| store::Store::open(path).ok())
-        .filter_map(|store| store.meta(store::CALENDAR_ACCOUNTS_KEY).ok().flatten())
+        .collect();
+    let saved = |key| {
+        stores
+            .iter()
+            .filter_map(move |store| store.meta(key).ok().flatten())
+    };
+    let accounts: Vec<_> = saved(store::CALENDAR_ACCOUNTS_KEY)
         .filter_map(|json| store::CalendarAccounts::from_json(&json).ok())
         .collect();
-    if accounts.is_empty() {
+    let agent_keys: Vec<_> = saved(agents::SETTINGS_KEY)
+        .filter_map(|json| agents::AgentSettings::from_json(&json).ok())
+        .flat_map(|settings| settings.agents)
+        .map(|agent| agent.key_id)
+        .filter(|key_id| !key_id.is_empty())
+        .collect();
+    drop(stores);
+    if accounts.is_empty() && agent_keys.is_empty() {
         return;
     }
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        for key_id in agent_keys {
+            if let Err(error) = app_agents_state::agents::provider_keys::delete(&key_id) {
+                app_base::diagnostics::record(format!(
+                    "sign-out: key of an AI provider not removed: {error}"
+                ));
+            }
+        }
         for accounts in accounts {
             for account in accounts.caldav_accounts {
                 if let Err(error) = crate::caldav_credentials::delete_password(&account.id) {
@@ -1213,6 +1238,7 @@ mod tests {
             "banners",
             "opened-pictures",
             "opened-pictures-personal",
+            "agent-files",
             "sign-out-pending-work",
         ] {
             assert!(is_account_entry(name), "{name}");
@@ -1263,7 +1289,13 @@ mod tests {
             "/tmp/x"
         ])));
         assert!(custom_session(arguments(&["teams", "--endpoint", "x"])));
+        assert!(custom_session(arguments(&["teams", "--chrome-approval"])));
         assert!(!custom_session(arguments(&["teams", "--channels-tab"])));
+        assert!(!custom_session(arguments(&[
+            "teams",
+            "--type",
+            "--chrome-approval"
+        ])));
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1352,6 +1384,7 @@ mod tests {
     #[test]
     fn another_work_email_takes_the_files_of_the_work_account_alone() {
         let work = [
+            "agent-files",
             "banners",
             "cache-aaaa-01.sqlite3",
             "cache.sqlite3",

@@ -1,29 +1,36 @@
 #!/bin/sh
-# Installs Rusty Teams from its GitHub releases on Linux (x86_64) and macOS (Apple silicon).
+# Installs Rusty Teams from its GitHub releases on Linux (x86_64 and ARM64) and macOS (Apple silicon).
 #
 #   curl -fsSL https://rusty-teams.app/install.sh | sh
 #   curl -fsSL https://rusty-teams.app/install.sh | sh -s -- --nightly
 #
 # Linux gets the package for its distro (.deb, .rpm or Arch), or the plain binary in
 # ~/.local/share/rusty-teams when there is no such package or no sudo. macOS gets the app in
-# /Applications. Every download is checked against the release's SHA256SUMS first.
+# /Applications. Every download is checked against the release's SHA256SUMS first, and that list
+# against the signature of the release key.
 set -eu
 
 REPO="danieldaeschle/rusty-teams"
-API="https://api.github.com/repos/$REPO/releases"
+# By number, which stays the same when the repository moves to another owner.
+API="https://api.github.com/repositories/1409045630/releases"
+# The public halves of the release signing key, the same as RELEASE_PUBLIC_KEY of the builds.
+PUBLIC_KEYS="DVs5kaAXBQW5hJghxqqTl5YEEWTYtaPJGwYcnBkt5cU= aQO8Hgv6sosAY2U2GwgPBkOR81bvssSCIyoeRZkP6zE="
 
 channel="stable"
 version=""
 prefix=""
+check_signature="yes"
 work=""
+staged_file=""
 
 usage() {
   cat <<'EOF'
-Usage: install [--nightly | --version X.Y.Z] [--prefix DIR]
+Usage: install [--nightly | --version X.Y.Z] [--prefix DIR] [--no-signature]
 
   --nightly        newest build, pre-releases included
   --version X.Y.Z  that release, e.g. 0.10.1 or 0.11.0-nightly.202612170836
   --prefix DIR     install the plain binary (Linux) or the app (macOS) into DIR
+  --no-signature   install although this computer cannot check the signature
   --help           show this help
 EOF
 }
@@ -53,6 +60,7 @@ parse_args() {
       esac
       shift
       ;;
+    --no-signature) check_signature="no" ;;
     -h | --help)
       usage
       exit 0
@@ -116,13 +124,72 @@ expected_hash() {
   return 0
 }
 
+# The releases from before the list was signed, each with the SHA-256 of its SHA256SUMS.
+UNSIGNED_RELEASES="
+v0.11.0 94231973f3165d27e2234b260dce43e0cdca27300807608920d763fd794cc206
+v0.12.0-nightly.202612230854 64322cc1d5e883412437251738a3c9dc51f5e682bfb419a50ec0bd9a77f5297b
+v0.12.0 fcb016b9ba73b56b3c627661de5c6e032890647ef83e96282e98ff2b6c0a4051
+v0.13.0-nightly.202612240859 ebbab0ef0647c05e185780cba09c99fbb3cd234f381cd828f448e7789221e5a3
+v0.13.0-nightly.202612250913 61d566e1de6d05a75d6e6a559753211e9ccd86339f40c85b0e2925d8077f7daa
+v0.13.0-nightly.202612260848 abd5e800517b8de3304bbb9015e7901d1504d0410a1b9ace8b2f1865bf83503d
+v0.13.0-nightly.202612270900 56b9f5b0121806cbf221ad4d3893b4fffeef0460797970a31928391b64fab05d
+v0.13.0-nightly.202612280958 5ff20f20361ea3bd0cbf121605c46b9c02dc3f99f266e3077f779c28109dff48
+"
+
+# True when the SHA256SUMS in $work is the one that release $1 had.
+is_known_unsigned_release() {
+  printf '%s\n' "$UNSIGNED_RELEASES" | grep -qxF "$1 $(sha256_of "$work/SHA256SUMS")"
+}
+
+# True when openssl knows Ed25519 signatures. The LibreSSL of macOS and openssl 1 do not.
+can_verify() {
+  has openssl && has base64 && openssl pkeyutl -help 2>&1 | grep -q -e -rawin
+}
+
+# Stops unless a release key signed the SHA256SUMS in $work. $1 is the folder of the release.
+verify_checksum_list() {
+  if is_known_unsigned_release "${1##*/}"; then
+    say "This release is from before the checksums were signed; its list is the known one"
+    return 0
+  fi
+  if ! can_verify; then
+    # A Mac has no openssl 3 of its own. The app goes to /Applications without administrator rights.
+    if [ "$check_signature" = "yes" ] && [ "$(uname -s)" != "Darwin" ]; then
+      fail "the signature of the release needs openssl 3 to be checked, nothing installed; --no-signature installs without the check"
+    fi
+    say "The signature of the checksums was not checked: that needs openssl 3"
+    return 0
+  fi
+  fetch -o "$work/SHA256SUMS.sig" "$1/SHA256SUMS.sig" || fail "the release has no signature for its checksums, nothing installed"
+  base64 -d <"$work/SHA256SUMS.sig" >"$work/signature" 2>/dev/null || fail "the signature of the checksums is broken, nothing installed"
+  for key in $PUBLIC_KEYS; do
+    {
+      printf '\060\052\060\005\006\003\053\145\160\003\041\000'
+      printf '%s' "$key" | base64 -d
+    } >"$work/key.der"
+    if openssl pkeyutl -verify -pubin -keyform DER -inkey "$work/key.der" -rawin \
+      -in "$work/SHA256SUMS" -sigfile "$work/signature" >/dev/null 2>&1; then
+      say "Signature OK"
+      return 0
+    fi
+  done
+  fail "the checksums are not signed by the release key, nothing installed"
+}
+
 # Downloads $1 and its release's SHA256SUMS into $work, stops unless the hash matches.
 download_verified() {
   url="$1"
   file="$work/${url##*/}"
+  tag="${url%/*}"
+  tag="${tag##*/}"
+  case "${url##*/}" in
+  rusty-teams-"${tag#v}"-*) ;;
+  *) fail "${url##*/} is not from the release $tag, nothing installed" ;;
+  esac
   say "Downloading ${url##*/}"
   fetch -o "$file" "$url"
   fetch -o "$work/SHA256SUMS" "${url%/*}/SHA256SUMS"
+  verify_checksum_list "${url%/*}"
   expected="$(expected_hash "${url##*/}" "$work/SHA256SUMS")"
   [ -n "$expected" ] || fail "${url##*/} is not listed in the release's SHA256SUMS"
   [ "$(sha256_of "$file")" = "$expected" ] || fail "checksum mismatch for ${url##*/}, nothing installed"
@@ -217,43 +284,73 @@ Keywords=Teams;Chat;Microsoft;
 EOF
 }
 
+# Copies $1 to $folder/$2 through a hidden staging file inside $folder, setting the
+# mode to $3 when given. $work can be on another filesystem than $folder (a tmpfs
+# /tmp, or --prefix on another disk), where mv cannot rename and falls back to
+# unlink+copy: the destination disappears during the copy and an interrupted install
+# leaves it truncated. Staging inside $folder makes the publish a same-filesystem
+# rename, like install_macos does. The staging file gets a unique mktemp name so
+# concurrent installers never share one, and the EXIT trap removes it when the run
+# stops before the rename (errors and INT/TERM/HUP); a kill -9 or a power loss can
+# still leave it behind — hidden, with whatever mode the copy had reached, and not
+# removed by later runs, which never touch other runs' staging files.
+install_file() {
+  staged_file=$(mktemp "$folder/.$2.XXXXXX")
+  cp -p "$1" "$staged_file"
+  if [ $# -ge 3 ]; then
+    chmod "$3" "$staged_file"
+  fi
+  mv -f "$staged_file" "$folder/$2"
+  staged_file=""
+}
+
 # The plain binary, where the app's own installer and self-update keep it.
 install_linux_binary() {
   tarball="$1"
   folder="${prefix:-${XDG_DATA_HOME:-$HOME/.local/share}/rusty-teams}"
   mkdir -p "$folder"
   tar --no-same-owner -xzf "$tarball" -C "$work"
-  mv -f "$work/teams" "$folder/teams"
-  chmod 755 "$folder/teams"
+  install_file "$work/teams" teams 755
   # Named after the app, because --prefix can be a shared folder. Releases up to 0.11.0 have none.
   for notice in LICENSE THIRD_PARTY_LICENSES; do
-    [ ! -f "$work/$notice" ] || mv -f "$work/$notice" "$folder/teams-$notice"
+    [ ! -f "$work/$notice" ] || install_file "$work/$notice" "teams-$notice"
   done
   write_desktop_entry "$folder/teams"
   say "Installed to $folder/teams. Start Rusty Teams from your app menu or run that file."
 }
 
+# Sets $machine and $arch, the two names of the processor in the file names.
+detect_linux_processor() {
+  case "$(uname -m)" in
+  x86_64) machine="x86_64" arch="amd64" ;;
+  aarch64 | arm64) machine="aarch64" arch="arm64" ;;
+  *) fail "Rusty Teams has Linux builds for x86_64 and ARM64 only, not $(uname -m)" ;;
+  esac
+  # A 32-bit system can run on a 64-bit kernel, e.g. on a Raspberry Pi.
+  [ "$(getconf LONG_BIT 2>/dev/null)" != "32" ] || fail "Rusty Teams needs a 64-bit system"
+}
+
+# The download of package kind $1 (deb, rpm or arch), if the release has it.
+linux_package_url() {
+  case "$1" in
+  arch) pick_asset "-linux-$machine.pkg.tar.zst" "$urls" ;;
+  *) pick_asset "-linux-$machine.$1" "$urls" ;;
+  esac
+}
+
 install_linux() {
-  [ "$(uname -m)" = "x86_64" ] || fail "Rusty Teams has Linux builds for x86_64 only, not $(uname -m)"
+  detect_linux_processor
   kind=""
   [ -n "$prefix" ] || kind="$(linux_package_kind)"
-  if [ -n "$kind" ] && ! can_install_packages "$kind"; then
-    say "No administrator rights, so installing the plain binary instead."
-    kind=""
-  fi
-  case "$kind" in
-  deb) suffix="-linux-x86_64.deb" ;;
-  rpm) suffix="-linux-x86_64.rpm" ;;
-  arch) suffix="-linux-x86_64.pkg.tar.zst" ;;
-  *) suffix="-linux-amd64.tar.gz" ;;
-  esac
-  url="$(pick_asset "$suffix" "$urls")" || fail "found no $suffix download with a SHA256SUMS; releases before 0.11.0 have none, so use --nightly until then"
-  download_verified "$url"
-  if [ -n "$kind" ]; then
+  if [ -n "$kind" ] && url="$(linux_package_url "$kind")" && can_install_packages "$kind"; then
+    download_verified "$url"
     install_linux_package "$kind" "$work/${url##*/}"
-  else
-    install_linux_binary "$work/${url##*/}"
+    return
   fi
+  url="$(pick_asset "-linux-$arch.tar.gz" "$urls")" || fail "found no Linux download for $machine with a SHA256SUMS; older releases have none"
+  [ -z "$kind" ] || say "No $kind package in the release or no administrator rights, so installing the plain binary instead."
+  download_verified "$url"
+  install_linux_binary "$work/${url##*/}"
 }
 
 # Also true in a terminal running under Rosetta, where uname says x86_64.
@@ -293,7 +390,7 @@ main() {
   work="$(mktemp -d)"
   # apt reads the package as its own user, so the folder must be readable.
   chmod 755 "$work"
-  trap 'rm -rf "$work"' EXIT
+  trap 'rm -rf "$work"; [ -z "$staged_file" ] || rm -f "$staged_file"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
   json="$(fetch "$(releases_url)")" || fail "could not read the release from GitHub"
