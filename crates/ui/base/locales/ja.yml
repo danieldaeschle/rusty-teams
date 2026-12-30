@@ -2570,6 +2570,7 @@ state:
   restore_failed: "メッセージを復元できませんでした。もう一度お試しください"
   share_outlook: "Outlook で共有"
   channel:
+    max_pinned_messages: "固定されたメッセージの上限 10 件に達しました。新しいメッセージを固定するには、いずれかの固定を解除してください。"
     notifications: "チャネルの通知"
     pin: "ピン留め"
     unpin: "ピン留めを外す"

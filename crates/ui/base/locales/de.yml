@@ -2961,6 +2961,7 @@ state:
     post_unpinned: "Beitrag losgelöst"
     post_pin_failed: "Wir konnten den Beitrag nicht anheften."
     post_unpin_failed: "Wir konnten den Beitrag nicht lösen."
+    max_pinned_messages: "Maximal 10 angeheftete Nachrichten erreicht. Lösen Sie eine Nachricht, um eine neue anzuheften."
     title_fallback: "Kanal"
   team_admin:
     create_failed: "Der Kanal konnte nicht erstellt werden."

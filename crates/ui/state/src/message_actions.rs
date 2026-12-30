@@ -113,6 +113,16 @@ fn saved_entry(record: &MessageRecord, is_channel: bool) -> SavedMessage {
     }
 }
 
+pub const MAX_PINNED_MESSAGES: usize = 10;
+
+pub fn pin_limit_notice() -> String {
+    app_base::ui_locale::tr("state.channel.max_pinned_messages")
+}
+
+pub(crate) fn reaches_pin_limit(pinned_count: usize, already_pinned: bool) -> bool {
+    !already_pinned && pinned_count >= MAX_PINNED_MESSAGES
+}
+
 impl AppState {
     pub fn message_record(&self, conversation_id: &str, message_id: &str) -> Option<MessageRecord> {
         self.store
@@ -146,6 +156,13 @@ impl AppState {
         self.pinned_messages(chat_id)
             .iter()
             .any(|pin| pin.message_id == message_id)
+    }
+
+    pub fn pin_limit_reached(&self, chat_id: &str, message_id: &str) -> bool {
+        reaches_pin_limit(
+            self.pinned_messages(chat_id).len(),
+            self.is_pinned(chat_id, message_id),
+        )
     }
 
     pub fn refresh_saved(&mut self, cx: &mut Context<Self>) {
@@ -278,6 +295,10 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
+        if pinned && self.pin_limit_reached(chat_id, message_id) {
+            self.raise_notice(pin_limit_notice(), None, cx);
+            return;
+        }
         let channel = self.channel_name(chat_id).is_some();
         let previous = self.pinned_messages(chat_id).to_vec();
         let parent_id = previous
@@ -559,7 +580,7 @@ mod tests {
     use gpui_kit::WindowId;
     use teams_core::SavedMessage;
 
-    use super::{SavedSet, take_for_window};
+    use super::{SavedSet, pin_limit_notice, reaches_pin_limit, take_for_window};
 
     #[test]
     fn viewer_request_goes_only_to_the_window_that_asked() {
@@ -622,5 +643,17 @@ mod tests {
             Some("m2".into())
         );
         assert_eq!(set.remove("chat", "m2"), None);
+    }
+
+    #[test]
+    fn pin_limit_allows_up_to_ten_and_allows_existing_pins() {
+        assert!(!reaches_pin_limit(9, false));
+        assert!(reaches_pin_limit(10, false));
+        assert!(reaches_pin_limit(11, false));
+        assert!(!reaches_pin_limit(10, true));
+        assert_eq!(
+            pin_limit_notice(),
+            "Max of 10 pinned messages has been reached. Unpin a message to pin a new one."
+        );
     }
 }

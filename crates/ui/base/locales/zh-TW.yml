@@ -2926,6 +2926,7 @@ state:
   restore_failed: "訊息還原失敗。請再試一次"
   share_outlook: "分享至 Outlook"
   channel:
+    max_pinned_messages: "已達到最多 10 則釘選訊息的上限。請取消釘選一則訊息後再釘選新訊息。"
     notifications: "頻道通知"
     pin: "釘選"
     unpin: "取消釘選"

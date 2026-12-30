@@ -2926,6 +2926,7 @@ state:
   restore_failed: "Falha na restauração da mensagem. Tente novamente"
   share_outlook: "Compartilhar com o Outlook"
   channel:
+    max_pinned_messages: "O máximo de 10 mensagens fixadas foi atingido. Desafixe uma mensagem para fixar uma nova."
     notifications: "Notificações do canal"
     pin: "Fixar"
     unpin: "Desafixar"
