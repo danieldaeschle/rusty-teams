@@ -2113,12 +2113,17 @@ mod tests {
         assert!(grid(cx).is_empty());
     }
 
-    fn poll(app: &Entity<AppState>, events: Vec<CalendarEvent>, cx: &mut TestAppContext) {
+    fn poll(
+        app: &Entity<AppState>,
+        events: Vec<CalendarEvent>,
+        failed_sources: Vec<CalendarSource>,
+        cx: &mut TestAppContext,
+    ) {
         let start = event("", "").start;
         let load = crate::call::calendar::AgendaLoad {
             events,
             window: start - chrono::Duration::hours(1)..start + chrono::Duration::hours(1),
-            failed_sources: Vec::new(),
+            failed_sources,
         };
         app.update(cx, |state, cx| {
             state.apply(crate::backend::BackendEvent::Calendar(load), cx)
@@ -2148,16 +2153,14 @@ mod tests {
             state.save_calendar_cache();
         });
         assert_eq!(saved(cx), [deleted]);
-        poll(&app, Vec::new(), cx);
+        poll(&app, Vec::new(), Vec::new(), cx);
         assert_eq!(saved(cx), []);
         calendar.update(cx, |state, cx| state.report_grid(cx));
         assert!(app.read_with(cx, |state, _| state.grid_events.events.is_empty()));
     }
 
     #[gpui_kit::test]
-    fn the_copies_of_a_deleted_meeting_go_unless_the_poll_still_lists_them(
-        cx: &mut TestAppContext,
-    ) {
+    fn the_copies_of_a_deleted_meeting_go_unless_listed_or_not_read(cx: &mut TestAppContext) {
         let copy = |source: CalendarSource| CalendarEvent {
             source,
             ical_uid: Some("standup".into()),
@@ -2180,18 +2183,29 @@ mod tests {
             sources: copies[..3].iter().map(|copy| copy.source).collect(),
             ..outlook
         };
-        for (listed, kept) in [
-            (vec![other.clone()], vec![shared.clone(), other.clone()]),
+        let outlook_only = CalendarEvent {
+            sources: vec![CalendarSource::Outlook],
+            ..merged.clone()
+        };
+        let without_google = vec![shared.clone(), other.clone()];
+        let with_google = vec![google.clone(), shared, other.clone()];
+        let google_failed = vec![CalendarSource::Google];
+        // What the grid shows, what the poll lists, what it could not read, what stays.
+        for (shown, listed, failed, kept) in [
+            (&merged, vec![other.clone()], vec![], without_google),
             (
-                vec![google.clone(), other.clone()],
-                vec![google, shared, other],
+                &merged,
+                vec![google, other.clone()],
+                vec![],
+                with_google.clone(),
             ),
+            (&outlook_only, vec![other], google_failed, with_google),
         ] {
-            let (app, calendar) = in_agenda_and_grid(&[], std::slice::from_ref(&merged), cx);
+            let (app, calendar) = in_agenda_and_grid(&[], std::slice::from_ref(shown), cx);
             calendar.update(cx, |state, _| {
                 state.calendar_week.source_events = copies.to_vec()
             });
-            poll(&app, listed, cx);
+            poll(&app, listed, failed, cx);
             let left = calendar.read_with(cx, |state, _| state.calendar_week.source_events.clone());
             assert_eq!(left, kept);
         }

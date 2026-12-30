@@ -24,11 +24,8 @@ pub struct GridEvents {
     pub from_cache: bool,
     /// The events that the last poll no longer found.
     pub deleted: Vec<CalendarEvent>,
-}
-
-/// Whether the poll behind the reminders reads this kind of calendar.
-pub fn is_polled(source: CalendarSource) -> bool {
-    matches!(source, CalendarSource::Outlook | CalendarSource::Google)
+    /// The kinds of calendar that the last poll could read.
+    pub polled: Vec<CalendarSource>,
 }
 
 /// What a poll of the Outlook and Google calendars read.
@@ -39,10 +36,17 @@ pub struct AgendaLoad {
 }
 
 impl AgendaLoad {
+    fn read_sources(&self) -> Vec<CalendarSource> {
+        [CalendarSource::Outlook, CalendarSource::Google]
+            .into_iter()
+            .filter(|source| !self.failed_sources.contains(source))
+            .collect()
+    }
+
     /// Whether the poll would have read `event` if it still existed.
     fn covers(&self, event: &CalendarEvent) -> bool {
-        let polled =
-            |source: &CalendarSource| is_polled(*source) && !self.failed_sources.contains(source);
+        let read = self.read_sources();
+        let polled = |source: &CalendarSource| read.contains(source);
         // A copy in a shared calendar never reminds.
         let without_reminder = |source: &CalendarSource| *source == CalendarSource::OutlookOther;
         // An all-day event never reminds, and its start in UTC says little about the local window.
@@ -217,6 +221,7 @@ impl AppState {
             !listed.contains(event.object_id.as_str()) && load.covers(event)
         };
         self.grid_events.deleted = self.grid_events.events.extract_if(.., deleted).collect();
+        self.grid_events.polled = load.read_sources();
         self.meeting_toasts.recheck();
     }
 

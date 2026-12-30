@@ -10,7 +10,7 @@ use gpui_kit::Context;
 
 use crate::CalendarState;
 use crate::call::agenda::demo_events;
-use crate::call::calendar::{demo_anchor, is_polled, same_source_event};
+use crate::call::calendar::{demo_anchor, same_source_event};
 use crate::call::week_grid::{
     CalendarSpan, WeekLayout, dates_range, local_midnight, visible_dates, week_start,
 };
@@ -316,10 +316,11 @@ impl CalendarState {
                 .iter()
                 .any(|event| same_meeting(event, copy))
         };
-        // The poll reads the copies of a meeting in Outlook and in Google, so all of them are gone.
+        // The copy in the other calendar is gone too, if the poll could read that calendar.
         let gone = |copy: &CalendarEvent| {
             deleted.iter().any(|event| {
-                let other_copy = is_polled(copy.source) && same_meeting(event, copy);
+                let other_copy =
+                    app.grid_events.polled.contains(&copy.source) && same_meeting(event, copy);
                 same_source_event(event, copy) || (other_copy && !listed(copy))
             })
         };
