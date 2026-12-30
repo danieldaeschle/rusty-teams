@@ -541,8 +541,9 @@ public class GpuiInputActivity extends NativeActivity {
                 + "for(const x of unnamed){if(!x.title&&x.mris.length>0){const names=x.mris.map(m=>nameMap[m]).filter(Boolean);if(names.length>0)x.title=names.slice(0,3).join(', ');}}"
                 + "}}catch(e){}}"
                 // Tune (You), Favorites, and "Just me" matching desktop Teams Web.
-                + "const selfNorm=(window.__rtSkype&&window.__rtSkype.selfId)?String(window.__rtSkype.selfId).replace(/^8:live:(\\.cid\\.)?/i,''):'';"
-                + "const selfMri=selfNorm?('8:live:.cid.'+selfNorm):'';"
+                + "const rawSelf=(window.__rtSkype&&window.__rtSkype.selfId)?String(window.__rtSkype.selfId):'';"
+                + "const selfNorm=rawSelf.replace(/^8:live:(\\.cid\\.)?/i,'').replace(/^8:/i,'');"
+                + "const selfMri=rawSelf.startsWith('8:')?rawSelf:(selfNorm?('8:live:.cid.'+selfNorm):'');"
                 + "for(const x of list){"
                 + "if(!x.title){if(x.ptt==='Chat'&&x.memberCount<=1)x.title='Just me';else if(x.ptt==='OneToOneChat'&&!x.hasCh){x.favorite=true;x.title=myName?(myName+' (You)'):'You';}else x.title=myName||'Chat';}"
                 + "if(x.favorite&&myName&&x.title===myName)x.title=myName+' (You)';"
@@ -576,8 +577,10 @@ public class GpuiInputActivity extends NativeActivity {
                 + "const b64=await __blobToBase64(await ar.blob());if(!b64)return;"
                 + "const saved=RustyBridge.saveMediaFile('avatars',key,b64);if(saved)avatarMap[m]=saved;"
                 + "}catch(e){}}));}"
+                + "const usedAv=new Set();for(const x of list){if(!x.favorite&&x.mris&&x.mris[0]&&avatarMap[x.mris[0]])usedAv.add(avatarMap[x.mris[0]]);}"
+                + "const selfAv=avatarMap[selfMri]||Object.values(avatarMap).find(p=>!usedAv.has(p))||'';"
                 + "list.sort((a,b)=>{if(a.favorite!==b.favorite)return a.favorite?-1:1;return b.tsMs-a.tsMs;});"
-                + "const clean=list.map(x=>{const m=(x.mris&&x.mris[0])||(x.favorite?selfMri:'');const av=avatarMap[m]||(x.favorite?(avatarMap[selfMri]||''):'');return {id:x.id,title:x.title,preview:x.preview,time:x.time,unread:x.unread,favorite:x.favorite,meeting:x.meeting,request:x.request,peerMri:(x.mris&&x.mris[0])||'',avatarPath:av,presence:presMap[m]||presMap[selfMri]||'',device:devMap[m]||''};});"
+                + "const clean=list.map(x=>{const m=(x.mris&&x.mris[0])||(x.favorite?selfMri:'');const av=avatarMap[m]||(x.favorite?selfAv:'');const pr=presMap[m]||(x.favorite?(presMap[selfMri]||''):'');return {id:x.id,title:x.title,preview:x.preview,time:x.time,unread:x.unread,favorite:x.favorite,meeting:x.meeting,request:x.request,peerMri:(x.mris&&x.mris[0])||'',avatarPath:av,presence:pr,device:devMap[m]||''};});"
                 + "RustyBridge.onSyncChats(JSON.stringify(clean));"
                 + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
     }
