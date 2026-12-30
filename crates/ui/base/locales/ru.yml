@@ -1880,6 +1880,7 @@ sidebar:
   mark_all_read_question: "Отметить всё в этом списке как прочитанное?"
   mark_all_read_detail: "Это действие необратимо."
   collapse_all: Свернуть все разделы
+  expand_all: Развернуть все разделы
   hidden_teams: Скрытые команды
   shared_channel: "Общий канал"
   shared_with_other_orgs: "К этому каналу предоставлен доступ участникам из других организаций"

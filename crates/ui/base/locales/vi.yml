@@ -1880,6 +1880,7 @@ sidebar:
   mark_all_read_question: "Đánh dấu mọi thứ trong danh sách này là đã đọc?"
   mark_all_read_detail: "Không thể hoàn tác thao tác này."
   collapse_all: "Thu gọn tất cả các mục"
+  expand_all: "Mở rộng tất cả các mục"
   hidden_teams: "Nhóm đã ẩn"
   shared_channel: "Kênh chung"
   shared_with_other_orgs: "Kênh này được chia sẻ với các thành viên trong các tổ chức khác"

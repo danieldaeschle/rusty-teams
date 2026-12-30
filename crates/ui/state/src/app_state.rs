@@ -1236,6 +1236,24 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn expand_sections(&mut self, section_ids: &[String], cx: &mut Context<Self>) {
+        let newly_expanded: Vec<String> = section_ids
+            .iter()
+            .filter(|id| !data::is_pending_folder(id) && self.collapsed.contains(*id))
+            .cloned()
+            .collect();
+        if newly_expanded.is_empty() {
+            return;
+        }
+        for id in &newly_expanded {
+            self.collapsed.remove(id);
+            self.sync_folder_expanded(id, true);
+        }
+        self.save_collapsed();
+        cx.emit(AppEvent::Sidebar);
+        cx.notify();
+    }
+
     pub fn mark_all_chats_read(&mut self, cx: &mut Context<Self>) {
         let unread: Vec<String> = self
             .sidebar

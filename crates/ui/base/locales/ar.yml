@@ -1880,6 +1880,7 @@ sidebar:
   mark_all_read_question: "هل تريد وضع علامة مقروء على كل ما في هذه القائمة؟"
   mark_all_read_detail: "لا يمكن التراجع عن هذا."
   collapse_all: "طي جميع المقاطع"
+  expand_all: "توسيع جميع المقاطع"
   hidden_teams: "الفرق المخفية"
   shared_channel: "قناة مشتركة"
   shared_with_other_orgs: "تتم مشاركة هذه القناة مع أعضاء في مؤسسات أخرى"
