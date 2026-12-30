@@ -2316,6 +2316,7 @@ conversation:
     new: "Новая цепочка"
     send_to: "Отправить в: только цепочка"
     send_to_both: "Отправить в: цепочка и чат"
+    send_to_both_channel: "Отправить в: цепочка и канал"
     close: "Закрыть цепочку"
   header:
     back_to_channel: Назад к каналу
@@ -2649,6 +2650,7 @@ composer:
     bad_time: "Введите время в формате 14:30."
     blocked_blank: "Пока нечего отложить"
     blocked_chat_thread: "В цепочках чата пока недоступно"
+    blocked_shared_reply: "Недоступно при отправке в цепочку и канал"
     blocked_editing: "Нельзя отложить сообщение во время изменения"
     blocked_upload: "Один из файлов ещё не загружен"
     blocked_new_chat: "В новом чате пока недоступно"

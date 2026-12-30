@@ -2316,6 +2316,7 @@ conversation:
     new: "New Thread"
     send_to: "Send to: thread only"
     send_to_both: "Send to: thread and chat"
+    send_to_both_channel: "Send to: thread and channel"
     close: "Close thread"
   header:
     back_to_channel: Back to channel
@@ -2649,6 +2650,7 @@ composer:
     bad_time: "Enter a time like 14:30."
     blocked_blank: "Nothing to schedule yet"
     blocked_chat_thread: "Not available in chat threads yet"
+    blocked_shared_reply: "Not available when sending to thread and channel"
     blocked_editing: "Can't schedule while editing"
     blocked_upload: "A file is not uploaded yet"
     blocked_new_chat: "Not available in a new chat yet"

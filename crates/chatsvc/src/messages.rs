@@ -335,7 +335,11 @@ impl<T: MessageTransport> Messages<T> {
             self.base_url,
             encode(&conversation.conversation_id())
         );
-        let body = message_body(client_message_id, html, display_name, properties, None);
+        let mut body = message_body(client_message_id, html, display_name, properties, None);
+        // Teams web names the root of a thread in the body as well as in the address.
+        if let ConversationRef::ChannelReply { root_id, .. } = conversation {
+            body["replyChainId"] = json!(root_id);
+        }
         let answer = self
             .transport
             .send(Request::with_body(Method::Post, &url, body))

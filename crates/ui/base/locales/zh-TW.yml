@@ -2316,6 +2316,7 @@ conversation:
     new: "新討論串"
     send_to: "傳送至：僅討論串"
     send_to_both: "傳送至：討論串和聊天"
+    send_to_both_channel: "傳送至：討論串和頻道"
     close: "關閉討論串"
   header:
     back_to_channel: 返回頻道
@@ -2649,6 +2650,7 @@ composer:
     bad_time: "請輸入例如 14:30 的時間格式。"
     blocked_blank: "尚無可排程的內容"
     blocked_chat_thread: "尚未支援在聊天的討論串中排程"
+    blocked_shared_reply: "傳送至討論串和頻道時無法使用"
     blocked_editing: "編輯訊息時無法排程"
     blocked_upload: "有檔案尚未上傳"
     blocked_new_chat: "尚未支援在新建聊天中排程"

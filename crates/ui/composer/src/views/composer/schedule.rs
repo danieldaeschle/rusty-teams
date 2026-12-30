@@ -96,6 +96,8 @@ impl Composer {
             Some(tr("composer.schedule.blocked_new_chat"))
         } else if self.writes_in_chat_thread(cx) {
             Some(tr("composer.schedule.blocked_chat_thread"))
+        } else if self.shares_in_main() {
+            Some(tr("composer.schedule.blocked_shared_reply"))
         } else if self.editing.is_some() {
             Some(tr("composer.schedule.blocked_editing"))
         } else if self.tray.blocks_send() {

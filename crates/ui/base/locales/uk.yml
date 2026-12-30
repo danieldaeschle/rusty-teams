@@ -2316,6 +2316,7 @@ conversation:
     new: "Нова гілка"
     send_to: "Надіслати до: лише гілка"
     send_to_both: "Надіслати до: гілка та чат"
+    send_to_both_channel: "Надіслати до: гілка та канал"
     close: "Закрити гілку"
   header:
     back_to_channel: Назад до каналу
@@ -2649,6 +2650,7 @@ composer:
     bad_time: "Введіть час у форматі 14:30."
     blocked_blank: "Поки що нема чого планувати"
     blocked_chat_thread: "Поки що недоступно в гілках чату"
+    blocked_shared_reply: "Недоступно під час надсилання до гілки та каналу"
     blocked_editing: "Не можна планувати під час редагування"
     blocked_upload: "Один із файлів ще не завантажено"
     blocked_new_chat: "Поки що недоступно в новому чаті"

@@ -6345,6 +6345,31 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_reply_for_thread_and_channel_cannot_be_scheduled_and_the_choice_stays(
+        cx: &mut TestAppContext,
+    ) {
+        let _guard = crate::i18n::locale_test_lock();
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                crate::demo::seed(&composer.app.read(cx).store);
+                composer.set_conversation_thread("demo-channel-1-1", Some("root"), window, cx);
+                composer.set_text("later", window, cx);
+                assert_eq!(composer.schedule_blocker(cx), None, "thread only");
+                composer.set_share_in_main(true, cx);
+                assert!(composer.shares_in_main());
+                assert_eq!(
+                    composer.schedule_blocker(cx),
+                    Some(crate::i18n::tr("composer.schedule.blocked_shared_reply"))
+                );
+                composer.set_share_in_main(false, cx);
+                assert_eq!(composer.schedule_blocker(cx), None, "back to thread only");
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn a_reply_scheduled_in_one_thread_leaves_the_drafts_of_the_others(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {

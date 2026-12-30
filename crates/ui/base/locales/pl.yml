@@ -2316,6 +2316,7 @@ conversation:
     new: "Nowy wątek"
     send_to: "Wyślij do: tylko wątek"
     send_to_both: "Wyślij do: wątek i czat"
+    send_to_both_channel: "Wyślij do: wątek i kanał"
     close: "Zamknij wątek"
   header:
     back_to_channel: Wróć do kanału
@@ -2649,6 +2650,7 @@ composer:
     bad_time: "Wpisz godzinę, np. 14:30."
     blocked_blank: "Nie ma jeszcze czego planować"
     blocked_chat_thread: "Jeszcze niedostępne w wątkach czatu"
+    blocked_shared_reply: "Niedostępne przy wysyłaniu do wątku i kanału"
     blocked_editing: "Nie można planować podczas edycji"
     blocked_upload: "Jeden z plików nie został jeszcze przekazany"
     blocked_new_chat: "Jeszcze niedostępne w nowym czacie"

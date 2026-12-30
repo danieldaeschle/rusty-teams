@@ -141,6 +141,65 @@ async fn a_reply_to_thread_and_chat_is_flagged_and_marked() {
 }
 
 #[tokio::test]
+async fn a_reply_to_thread_and_channel_goes_through_chatsvc_flagged_and_marked() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let shared = MessageExtras {
+        share_in_main: true,
+        ..Default::default()
+    };
+    let sent = engine
+        .send_message_with_extras(CHANNEL, "<p>yes</p>", Some("m0030"), &[], &shared)
+        .await
+        .unwrap();
+    assert!(
+        !fake.calls().contains(&"reply to m0030".to_owned()),
+        "Graph has no flag for it"
+    );
+    {
+        let posts = fake.chatsvc_posts.lock().unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].0, format!("{CHANNEL};messageid=m0030"));
+        assert_eq!(posts[0].3["isSharedInMain"], true);
+    }
+    let marked = engine.store().shared_reply_ids(CHANNEL).unwrap();
+    assert_eq!(marked.into_iter().collect::<Vec<_>>(), [sent.message_id]);
+
+    // Only for the thread it stays a Graph reply, as before.
+    engine
+        .send_message_with_extras(
+            CHANNEL,
+            "<p>no</p>",
+            Some("m0030"),
+            &[],
+            &MessageExtras::default(),
+        )
+        .await
+        .unwrap();
+    assert!(fake.calls().contains(&"reply to m0030".to_owned()));
+    assert_eq!(fake.chatsvc_posts.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_shared_channel_reply_with_a_mention_chatsvc_cannot_write_is_refused() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let shared = MessageExtras {
+        share_in_main: true,
+        ..Default::default()
+    };
+    let squad = [MentionInput::team("team-1", "Squad")];
+    let sent = engine
+        .send_message_with_extras(CHANNEL, "@Squad", Some("m0030"), &squad, &shared)
+        .await;
+    assert!(matches!(sent, Err(Error::Unsupported(_))), "{sent:?}");
+    assert!(fake.chatsvc_posts.lock().unwrap().is_empty());
+    assert!(!fake.calls().contains(&"reply to m0030".to_owned()));
+}
+
+#[tokio::test]
 async fn a_first_voice_message_makes_the_chat_before_the_upload() {
     let fake = Arc::new(Fake::default());
     let engine = engine_with(&fake, small_pages());

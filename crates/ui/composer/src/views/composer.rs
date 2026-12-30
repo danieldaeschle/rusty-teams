@@ -1769,6 +1769,11 @@ impl Composer {
         self.editing.is_some()
     }
 
+    /// A scheduled message is on its way to Teams.
+    pub fn is_scheduling(&self) -> bool {
+        self.scheduling.is_some()
+    }
+
     pub fn is_editing_message(&self, message_id: &str) -> bool {
         self.editing
             .as_ref()

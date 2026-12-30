@@ -2316,6 +2316,7 @@ conversation:
     new: "Novo thread"
     send_to: "Enviar para: somente o thread"
     send_to_both: "Enviar para: thread e chat"
+    send_to_both_channel: "Enviar para: thread e canal"
     close: "Fechar thread"
   header:
     back_to_channel: "Voltar ao canal"
@@ -2649,6 +2650,7 @@ composer:
     bad_time: "Insira um horário como 14:30."
     blocked_blank: "Nada para agendar ainda"
     blocked_chat_thread: "Ainda não disponível em threads de um chat"
+    blocked_shared_reply: "Não disponível ao enviar para o thread e o canal"
     blocked_editing: "Não é possível agendar durante a edição"
     blocked_upload: "Um arquivo ainda não foi carregado"
     blocked_new_chat: "Ainda não disponível em um novo chat"

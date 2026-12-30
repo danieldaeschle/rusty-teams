@@ -676,6 +676,7 @@ async fn post_message_sends_rich_text_to_the_reply_thread_and_returns_the_arriva
     assert_eq!(body["imdisplayname"], "Daniel");
     assert_eq!(body["properties"], properties);
     assert_eq!(body["amsreferences"], serde_json::json!([]));
+    assert_eq!(body["replyChainId"], "99", "the body names the root too");
     let client_message_id = body["clientmessageid"].as_str().unwrap();
     assert!((2..=19).contains(&client_message_id.len()));
     assert!(
@@ -683,6 +684,27 @@ async fn post_message_sends_rich_text_to_the_reply_thread_and_returns_the_arriva
             .chars()
             .all(|character| character.is_ascii_digit())
     );
+}
+
+#[tokio::test]
+async fn only_a_reply_names_the_root_of_its_thread_in_the_body() {
+    let mock = ArrivalMock {
+        requests: Mutex::new(Vec::new()),
+    };
+    let properties = serde_json::json!({"importance": ""});
+    for conversation in [
+        ConversationRef::channel_root("19:c@thread.tacv2"),
+        ConversationRef::chat("19:chat@thread.v2"),
+    ] {
+        Messages::with_transport(&mock, "emea")
+            .post_message(&conversation, "<p>hi</p>", "Daniel", &properties)
+            .await
+            .unwrap();
+    }
+    for request in mock.requests.lock().unwrap().iter() {
+        let body = request.body.as_ref().unwrap();
+        assert!(body.get("replyChainId").is_none(), "{}", request.url);
+    }
 }
 
 #[tokio::test]

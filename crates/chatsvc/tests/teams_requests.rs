@@ -106,6 +106,7 @@ fn check(name: &str, request: &Request) {
         .as_str()
         .unwrap()
         .replace("{conversation}", CHAT)
+        .replace("{thread}", &format!("{CHAT};messageid=99"))
         .replace("{message}", "42")
         .replace("{draft}", "42")
         .replace("{app}", "app")
@@ -178,6 +179,13 @@ async fn messages_are_written_as_teams_does() {
         &properties
     ));
     check("send a message", &request);
+    let request = sent!(posted(), |messages| messages.post_message(
+        &ConversationRef::channel_reply(CHAT, "99"),
+        "<p>hi</p>",
+        "Ada",
+        &properties
+    ));
+    check("send a reply in a thread", &request);
     let quiet = Recorder::default;
     let recorder = quiet();
     Messages::with_transport(&recorder, "emea")

@@ -2316,6 +2316,7 @@ conversation:
     new: "Nouveau fil"
     send_to: "Envoyer à : fil uniquement"
     send_to_both: "Envoyer à : fil et conversation"
+    send_to_both_channel: "Envoyer à : fil et canal"
     close: "Fermer le fil"
   header:
     back_to_channel: Retour au canal
@@ -2649,6 +2650,7 @@ composer:
     bad_time: "Saisissez une heure du type 14:30."
     blocked_blank: "Rien à planifier pour le moment"
     blocked_chat_thread: "Pas encore disponible dans les fils d'une conversation"
+    blocked_shared_reply: "Indisponible pour un envoi au fil et au canal"
     blocked_editing: "Impossible de planifier pendant la modification"
     blocked_upload: "Un fichier n'est pas encore chargé"
     blocked_new_chat: "Pas encore disponible dans une nouvelle conversation"

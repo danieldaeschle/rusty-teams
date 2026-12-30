@@ -2316,6 +2316,7 @@ conversation:
     new: "Nové vlákno"
     send_to: "Odoslať do: iba vlákno"
     send_to_both: "Odoslať do: vlákno a chat"
+    send_to_both_channel: "Odoslať do: vlákno a kanál"
     close: "Zavrieť vlákno"
   header:
     back_to_channel: Späť na kanál
@@ -2649,6 +2650,7 @@ composer:
     bad_time: "Zadajte čas v tvare 14:30."
     blocked_blank: "Zatiaľ nie je čo naplánovať"
     blocked_chat_thread: "Zatiaľ nie je dostupné vo vláknach chatu"
+    blocked_shared_reply: "Nie je dostupné pri odosielaní do vlákna a kanála"
     blocked_editing: "Počas úprav nemožno naplánovať odoslanie"
     blocked_upload: "Jeden zo súborov ešte nie je nahratý"
     blocked_new_chat: "Zatiaľ nie je dostupné v novom chate"
