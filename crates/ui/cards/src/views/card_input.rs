@@ -1,4 +1,5 @@
 use crate::views::image_memory::bounded;
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::date_picker::DatePicker;
@@ -14,6 +15,7 @@ use teams_core::{
     RatingColor, RatingDisplay, RatingInput, RatingSize, RatingStyle, ToggleInput,
 };
 
+use super::adaptive_card::{action_name, action_state};
 use super::widgets::{icon, symbol};
 use crate::app_state::AppHandle;
 use crate::card_inputs::{InputField, inline_action_key, uses_select};
@@ -48,7 +50,9 @@ pub fn input_view(
     let label = input
         .label
         .as_deref()
-        .filter(|label| !label.trim().is_empty());
+        .filter(|label| !label.trim().is_empty())
+        .map(|label| shown_label(label, input.required));
+    let name = field_name(input, label.as_deref(), error.as_deref());
     v_flex()
         .id(ElementId::Name(format!("{key}-input").into()))
         .w_full()
@@ -60,15 +64,12 @@ pub fn input_view(
                     .text_size(px(LABEL_SIZE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_strong())
-                    .child(if input.required {
-                        format!("{label} *")
-                    } else {
-                        label.to_owned()
-                    }),
+                    .child(label),
             )
         })
         .child(
             div()
+                .id("control")
                 .w_full()
                 .rounded(px(FIELD_RADIUS))
                 .border_1()
@@ -77,8 +78,13 @@ pub fn input_view(
                 } else {
                     transparent_black()
                 })
+                .when_some(
+                    name.clone().filter(|_| !names_its_control(input)),
+                    |field, name| field.role(Role::Group).aria_label(name),
+                )
                 .child(control_view(
                     input,
+                    name,
                     &key,
                     scope,
                     state,
@@ -98,8 +104,42 @@ pub fn input_view(
         .into_any_element()
 }
 
+fn shown_label(label: &str, required: bool) -> String {
+    match required {
+        true => format!("{label} *"),
+        false => label.to_owned(),
+    }
+}
+
+/// What a screen reader says for a field: its label or else its placeholder, and what is wrong.
+fn field_name(input: &CardInput, label: Option<&str>, error: Option<&str>) -> Option<String> {
+    let placeholder = || match &input.kind {
+        CardInputKind::Text(text) => text.placeholder.clone(),
+        CardInputKind::Number(number) => number.placeholder.clone(),
+        CardInputKind::Choice(choice) => choice.placeholder.clone(),
+        CardInputKind::Date(_) => Some(DATE_PLACEHOLDER.to_owned()),
+        _ => None,
+    };
+    let name = label.map(str::to_owned).or_else(placeholder);
+    let spoken = joined([
+        name.unwrap_or_default(),
+        error.unwrap_or_default().to_owned(),
+    ]);
+    Some(spoken).filter(|spoken| !spoken.is_empty())
+}
+
+/// Whether the control says the name of the field. The others have words of their own to say.
+fn names_its_control(input: &CardInput) -> bool {
+    match &input.kind {
+        CardInputKind::Toggle(_) | CardInputKind::Rating(_) => false,
+        CardInputKind::Choice(choice) => uses_select(choice),
+        _ => true,
+    }
+}
+
 fn control_view(
     input: &CardInput,
+    name: Option<String>,
     key: &str,
     scope: &CardScope,
     state: &CardState,
@@ -121,6 +161,7 @@ fn control_view(
                     _ => None,
                 };
                 Input::new(field)
+                    .when_some(name, |line, name| line.aria_label(name))
                     .when_some(inline, |line, inline| {
                         line.suffix(inline_action_view(
                             inline,
@@ -134,12 +175,16 @@ fn control_view(
                     })
                     .into_any_element()
             }
-            Some(InputField::Area(field)) => Textarea::new(field).into_any_element(),
+            Some(InputField::Area(field)) => Textarea::new(field)
+                .when_some(name, |area, name| area.aria_label(name))
+                .into_any_element(),
             Some(InputField::Date(field)) => DatePicker::new(field)
+                .when_some(name, |field, name| field.accessibility_label(name))
                 .placeholder(DATE_PLACEHOLDER)
                 .cleanable(!input.required)
                 .into_any_element(),
             Some(InputField::Time(field)) => TimeField::new(field)
+                .when_some(name, |field, name| field.accessibility_label(name))
                 .invalid(state.input_error(key).is_some())
                 .into_any_element(),
             Some(InputField::Select(field)) => {
@@ -148,6 +193,7 @@ fn control_view(
                     _ => None,
                 };
                 Select::new(field)
+                    .when_some(name, |field, name| field.accessibility_label(name))
                     .w_full()
                     .when_some(placeholder, |select, placeholder| {
                         select.placeholder(placeholder)
@@ -199,6 +245,12 @@ fn inline_action_view(
     let (scope, action, inputs) = (scope.clone(), inline.action.clone(), inputs.to_vec());
     div()
         .id(ElementId::Name(action_key.clone().into()))
+        .button_named(joined([
+            action_name(&inline.action, ""),
+            source_name.unwrap_or_default().to_owned(),
+            action_state(&inline.action, &phase, false),
+        ]))
+        .aria_disabled(phase == Some(ActionPhase::Busy))
         .p(px(INLINE_BUTTON_PADDING))
         .rounded(px(FIELD_RADIUS))
         .cursor_pointer()
@@ -208,7 +260,7 @@ fn inline_action_view(
         })
         .child(glyph)
         .when_some(source_name, |button, name| button.child(name.to_owned()))
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             let (scope, action, action_key, inputs) = (
                 scope.clone(),
@@ -299,10 +351,13 @@ fn rating_input_view(
                                         .id(ElementId::Name(
                                             format!("{key}-star-{position}-{zone_index}").into(),
                                         ))
+                                        .role(Role::RadioButton)
+                                        .aria_label(format!("{zone_value}/{}", rating.max))
+                                        .aria_toggled((zone_value == value).into())
                                         .flex_1()
                                         .h_full()
                                         .cursor_pointer()
-                                        .on_click(move |_, _, cx| {
+                                        .on_press(move |_, _, cx| {
                                             cx.stop_propagation();
                                             pick(
                                                 &scope,

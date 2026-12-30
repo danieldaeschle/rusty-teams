@@ -2,11 +2,11 @@
 
 use gpui_kit::{AccessibleAction, Entity, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
-use state::card_state::CardScope;
+use state::card_state::{CardScope, Surface, TaskDialogState};
 use teams_core::CoreEvent;
 
 use super::chat_list_speech_tests::{change, node, nodes, offers, press, tree};
-use crate::app_state::{AppState, Selection};
+use crate::app_state::{AppEvent, AppState, Selection};
 use crate::backend::BackendEvent;
 use crate::demo;
 use crate::i18n::locale_test_lock;
@@ -371,6 +371,117 @@ fn the_panel_and_the_people_of_a_card_open_at_a_request(cx: &mut TestAppContext)
     press(&mut visual, "Zoe Example", Click);
     let card = visual.debug_bounds("profile-card").expect("a profile card");
     assert!(card.left() > px(300.), "{card:?}");
+}
+
+#[gpui_kit::test]
+fn the_fields_of_a_card_have_names_and_can_be_filled_in(cx: &mut TestAppContext) {
+    use AccessibleAction::{Click, Collapse, Expand};
+    let _english = locale_test_lock();
+    let card = json!({"type": "AdaptiveCard", "body": [
+        {"type": "TextBlock", "text": "Your visit"},
+        {"type": "Input.Text", "id": "name", "label": "Name", "isRequired": true, "errorMessage": "Name needed"},
+        {"type": "Input.Text", "id": "note", "placeholder": "Anything else?", "isMultiline": true},
+        {"type": "Input.Text", "id": "ask", "label": "Question",
+            "inlineAction": {"type": "Action.Submit", "title": "Ask"}},
+        {"type": "Input.Number", "id": "guests", "placeholder": "How many?"},
+        {"type": "Input.Date", "id": "day", "label": "Day", "value": "2026-03-10"},
+        {"type": "Input.Date", "id": "end", "label": "Until"},
+        {"type": "Input.Time", "id": "hour", "label": "Hour", "value": "09:30"},
+        {"type": "Input.ChoiceSet", "id": "city", "label": "City", "choices": [{"title": "Rome", "value": "rome"}]},
+        {"type": "Input.ChoiceSet", "id": "meal", "label": "Meal", "style": "expanded",
+            "choices": [{"title": "Soup", "value": "soup"}, {"title": "Salad", "value": "salad"}]},
+        {"type": "Input.Toggle", "id": "news", "title": "Send me news", "label": "News"},
+        {"type": "Input.Rating", "id": "stars", "label": "Rating", "max": 3, "allowHalf": true}
+    ], "actions": [{"type": "Action.Submit", "title": "Reserve"}]});
+    let (mut visual, ..) = opened_with_card(cx, card);
+    for (role, name) in [
+        ("TextInput", "Name *"),
+        ("MultilineTextInput", "Anything else?"),
+        ("TextInput", "Question"),
+        ("TextInput", "How many?"),
+        ("ComboBox", "Day"),
+        ("TimeInput", "Hour"),
+        ("ComboBox", "City"),
+        ("Group", "Meal"),
+        ("Group", "News"),
+        ("Group", "Rating"),
+    ] {
+        node(&mut visual, role, name);
+    }
+    for (request, open) in [
+        (Expand, true),
+        (Collapse, false),
+        (Click, true),
+        (Click, false),
+    ] {
+        press(&mut visual, "Day", request);
+        assert_eq!(node(&mut visual, "ComboBox", "Day")["expanded"], open);
+    }
+    press(&mut visual, "Day", Expand);
+    node(&mut visual, "Button", "Clear");
+    node(&mut visual, "Button", "Previous page");
+    assert_eq!(node(&mut visual, "Button", "2026-03-10")["toggled"], "True");
+    press(&mut visual, "2026-03-11", Click);
+    assert_eq!(node(&mut visual, "ComboBox", "Day")["value"], "2026-03-11");
+
+    visual.update(|window, _| window.activate_window());
+    press(&mut visual, "Day", Expand);
+    // No forced frames: a calendar has to leave the screen by itself.
+    visual.update(|window, cx| window.request_a11y_action_for_test("Until", Expand, cx));
+    visual.run_until_parked();
+    let is_open = |visual: &mut _, name: &str| node(visual, "ComboBox", name)["expanded"] == true;
+    assert!(is_open(&mut visual, "Until"));
+    assert!(!is_open(&mut visual, "Day"));
+    visual.simulate_keystrokes("escape");
+    assert!(!is_open(&mut visual, "Until"));
+
+    press(&mut visual, "City", Expand);
+    press(&mut visual, "Rome", Click);
+    assert_eq!(node(&mut visual, "ComboBox", "City")["value"], "Rome");
+    assert!(offers(&node(&mut visual, "Button", "Ask"), "Click"));
+
+    for (role, name) in [
+        ("RadioButton", "Salad"),
+        ("CheckBox", "Send me news"),
+        ("RadioButton", "2.5/3"),
+    ] {
+        assert_eq!(node(&mut visual, role, name)["toggled"], "False", "{name}");
+        press(&mut visual, name, Click);
+        assert_eq!(node(&mut visual, role, name)["toggled"], "True", "{name}");
+    }
+
+    press(&mut visual, "Reserve", Click);
+    node(&mut visual, "TextInput", "Name *, Name needed");
+}
+
+#[gpui_kit::test]
+fn the_dialog_of_a_card_is_read_and_can_be_closed(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, Selection::Chat(THREAD_CHAT.into()), 1280.);
+    let card = json!({"type": "AdaptiveCard", "body": [
+        {"type": "TextBlock", "text": "Which room?"},
+        {"type": "Input.Text", "id": "room", "label": "Room"}
+    ]});
+    change(&mut visual, &app, |state, cx| {
+        state.task_dialog = Some(TaskDialogState {
+            title: "Book a room".into(),
+            card: teams_core::AdaptiveCard::parse(&card.to_string()).unwrap(),
+            scope: CardScope {
+                surface: Surface::Dialog,
+                ..CardScope::message(THREAD_CHAT, "1", 0)
+            },
+            width: chatsvc::DialogLength::Small,
+            height: chatsvc::DialogLength::Small,
+            recipient: None,
+            feedback: None,
+        });
+        cx.emit(AppEvent::TaskDialog);
+    });
+    assert_eq!(nodes(&mut visual, "Dialog", "Book a room").len(), 1);
+    node(&mut visual, "Group", "Which room?");
+    node(&mut visual, "TextInput", "Room");
+    press(&mut visual, "Close", AccessibleAction::Click);
+    assert!(nodes(&mut visual, "Dialog", "Book a room").is_empty());
 }
 
 /// Two nodes with one id panic here, and a release build loses the second.
