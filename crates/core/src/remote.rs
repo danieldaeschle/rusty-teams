@@ -4,6 +4,7 @@ use std::sync::atomic::AtomicBool;
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
 use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTags};
+use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::sound_settings::{SoundSettings, SoundSettingsClient};
 use chatsvc::substrate_search::{
     QueryRequest, QueryResults, SearchIdentity, SearchSession, SubstrateSearch, Suggestions,
@@ -238,6 +239,18 @@ pub trait Remote {
         extras: &MessageExtras,
         subject: Option<&str>,
     ) -> Result<()>;
+    /// What the sender may do about a message that a rule stopped; `None` is nothing.
+    async fn policy_case(&self, _target: &MessageTarget) -> Result<Option<PolicyCase>> {
+        Err(Error::Unsupported("the rule of a message"))
+    }
+    async fn decide_policy(
+        &self,
+        _target: &MessageTarget,
+        _case: &PolicyCase,
+        _decision: &PolicyDecision,
+    ) -> Result<()> {
+        Err(Error::Unsupported("the rule of a message"))
+    }
     async fn soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
     async fn undo_soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
     /// Open an existing chat or a local draft without creating a server thread.
@@ -1501,6 +1514,28 @@ impl Remote for Graph {
             }
             None => Ok(Graph::edit_message(self, target, html, mentions, extras, subject).await?),
         }
+    }
+
+    async fn policy_case(&self, target: &MessageTarget) -> Result<Option<PolicyCase>> {
+        let Some(conversation) = chatsvc_conversation(target) else {
+            return Ok(None);
+        };
+        Ok(Messages::new(self.session())
+            .policy_case(&conversation, target.message_id())
+            .await?)
+    }
+
+    async fn decide_policy(
+        &self,
+        target: &MessageTarget,
+        case: &PolicyCase,
+        decision: &PolicyDecision,
+    ) -> Result<()> {
+        let conversation =
+            chatsvc_conversation(target).ok_or(Error::Unsupported("the rule of a message here"))?;
+        Ok(Messages::new(self.session())
+            .decide_policy(&conversation, target.message_id(), case, decision)
+            .await?)
     }
 
     async fn soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()> {

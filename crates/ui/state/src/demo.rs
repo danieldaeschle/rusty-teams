@@ -2182,6 +2182,7 @@ fn marked_messages() -> Vec<MessageRecord> {
                 rule,
                 blocked,
                 reported: false,
+                has_case: rule == PolicyRule::Organization,
             };
             let attachments = serde_json::json!([{
                 "content_type": POLICY_MARK_TYPE,

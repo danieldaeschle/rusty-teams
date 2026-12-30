@@ -46,6 +46,7 @@ pub mod outlook_cloud_settings;
 pub mod outlook_people_calendars;
 pub mod personal;
 pub mod pins;
+pub mod policy_case;
 pub mod post_follow;
 pub mod presence;
 pub mod priority_contacts;

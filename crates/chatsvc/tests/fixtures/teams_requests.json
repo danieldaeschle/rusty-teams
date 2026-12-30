@@ -120,6 +120,30 @@
         "properties.edittime": "the script only reads this property; whether it also sends it is not visible there"
       }
     },
+    "decide about a blocked message": {
+      "source": "chunk 6095 (the dialog), `policyViolation` in chunk 129368 and in the worker: the edit of a message with the decision",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}",
+      "body": {
+        "id": "<string>",
+        "messagetype": "RichText/Html",
+        "contenttype": "text",
+        "content": "<string>",
+        "properties": {
+          "policyViolation": {
+            "verdictDetails": "<number>",
+            "dlpAction": "<number>",
+            "genericStreamItemId": "<string>",
+            "state": "<number>",
+            "userAction": "<number>",
+            "justificationText?": "<string>"
+          }
+        }
+      },
+      "differs": {
+        "properties.edittime": "the script only reads this property; whether it also sends it is not visible there"
+      }
+    },
     "delete a message": {
       "source": "chunk 129368 `eT`",
       "method": "DELETE",

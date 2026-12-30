@@ -2696,6 +2696,7 @@ mod tests {
                 rule: teams_core::PolicyRule::Organization,
                 blocked,
                 reported: false,
+                has_case: false,
             };
             let mut message = record("m1", None, 9, 1);
             message.sender_id = Some("someone".into());

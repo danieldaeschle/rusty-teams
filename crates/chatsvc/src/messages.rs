@@ -191,12 +191,7 @@ impl<T: MessageTransport> Messages<T> {
             listed.extend_from_slice(changes.new_files);
             *files = json!(Value::Array(listed).to_string());
         }
-        let mut answer = self.put(&url, &body).await?;
-        if answer.status == 404 {
-            tokio::time::sleep(self.retry_delay).await;
-            answer = self.put(&url, &body).await?;
-        }
-        ensure_success(&answer)
+        self.put_again(&url, &body).await
     }
 
     /// `cards` is the JSON text of the cards array; Teams web reads each card's `content` as an object.
@@ -211,12 +206,7 @@ impl<T: MessageTransport> Messages<T> {
             self.message_url(conversation, message_id)
         );
         let body = json!({ "cards": cards });
-        let mut answer = self.put(&url, &body).await?;
-        if answer.status == 404 {
-            tokio::time::sleep(self.retry_delay).await;
-            answer = self.put(&url, &body).await?;
-        }
-        ensure_success(&answer)
+        self.put_again(&url, &body).await
     }
 
     pub async fn soft_delete_message(
@@ -393,13 +383,28 @@ impl<T: MessageTransport> Messages<T> {
 
     /// Without them nothing is written: an edit that loses a file is worse than none.
     async fn current_properties(&self, url: &str) -> Result<Value> {
+        Ok(self.current(url).await?["properties"].take())
+    }
+
+    /// The message as the service has it now.
+    pub(crate) async fn current(&self, url: &str) -> Result<Value> {
         let mut answer = self.transport.send(Request::get(url)).await?;
         if answer.status == 404 {
             tokio::time::sleep(self.retry_delay).await;
             answer = self.transport.send(Request::get(url)).await?;
         }
         ensure_success(&answer)?;
-        Ok(answer.body["properties"].take())
+        Ok(answer.body)
+    }
+
+    /// A message written a moment ago can be unknown for a short time.
+    pub(crate) async fn put_again(&self, url: &str, body: &Value) -> Result<()> {
+        let mut answer = self.put(url, body).await?;
+        if answer.status == 404 {
+            tokio::time::sleep(self.retry_delay).await;
+            answer = self.put(url, body).await?;
+        }
+        ensure_success(&answer)
     }
 
     async fn put(&self, url: &str, body: &Value) -> Result<ApiResponse> {
@@ -422,7 +427,7 @@ pub struct EditChanges<'a> {
     pub new_files: &'a [Value],
 }
 
-fn edit_body(message_id: &str, html: &str, mut properties: Map<String, Value>) -> Value {
+pub(crate) fn edit_body(message_id: &str, html: &str, mut properties: Map<String, Value>) -> Value {
     let edited_at = Utc::now().timestamp_millis().to_string();
     properties.insert("edittime".to_owned(), json!(edited_at));
     json!({
@@ -451,7 +456,7 @@ const KEPT_ON_EDIT: [&str; 9] = [
 const FORWARD_CONTEXT: &str = "originalMessageContext";
 const MENTION_TYPE: &str = "schema.skype.com/Mention";
 
-fn kept_properties(current: &Value, html: &str) -> Map<String, Value> {
+pub(crate) fn kept_properties(current: &Value, html: &str) -> Map<String, Value> {
     let kept = |name: &str| {
         KEPT_ON_EDIT.contains(&name)
             || name.starts_with(FORWARD_CONTEXT)

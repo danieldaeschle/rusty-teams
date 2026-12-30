@@ -20,6 +20,7 @@ use super::jump_highlight::{JumpHighlight, jump_tint};
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
 use super::message_appear::{Appear, appear};
+use super::policy_dialog::open_policy_dialog;
 use super::profile_card::{opens_profile, opens_profile_on_avatar};
 use super::reaction_picker::PickHandler;
 use super::reaction_pills::{ReactionControls, reaction_pills};
@@ -77,6 +78,7 @@ pub const BUBBLE_TAGS: [&str; 12] = [
 ];
 pub const BOT_NOTES_TAG: &str = "message-bot-notes";
 pub const POLICY_LINE_TAG: &str = "message-policy-line";
+pub const POLICY_LINK_TAG: &str = "message-policy-link";
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
 pub const SUBJECT_TAG: &str = "message-subject";
 /// Teams draws the title of a post in a bubble larger than its text.
@@ -527,10 +529,7 @@ fn bubble(
     let saved = extras.saved;
     let reminder = extras.reminder.as_ref();
     let mut content = v_flex().gap(px(6.));
-    content = content.children(
-        row.policy_mark
-            .map(|mark| policy_line(&row.key, mark, row.own)),
-    );
+    content = content.children(row.policy_mark.map(|mark| policy_line(row, mark)));
     content = content.children(
         row.bot_notes
             .as_ref()
@@ -797,7 +796,11 @@ pub(super) fn bot_notes_line(key: &str, notes: &teams_core::BotNotes) -> Option<
 }
 
 /// Above the text, or in place of it: which rule stopped the message or warns about it.
-pub(super) fn policy_line(key: &str, mark: teams_core::PolicyMark, own: bool) -> Div {
+pub(super) fn policy_line(row: &MessageRow, mark: teams_core::PolicyMark) -> Div {
+    let (key, own) = (&row.key, row.own);
+    let asks = own && mark.has_case && !mark.reported;
+    let asks = asks && mark.rule == teams_core::PolicyRule::Organization;
+    let ids = (row.conversation_id.clone(), row.key.clone());
     let (text, link_text, link) = policy_texts(mark, own);
     let symbol = if mark.blocked {
         IconName::Ban
@@ -828,16 +831,27 @@ pub(super) fn policy_line(key: &str, mark: teams_core::PolicyMark, own: bool) ->
                 .gap_x(px(6.))
                 .child(tr(text))
                 .children(link_text.map(|link_text| {
+                    let link_text = if asks {
+                        "message_row.policy.what_can_i_do"
+                    } else {
+                        link_text
+                    };
                     div()
+                        .debug_selector(|| POLICY_LINK_TAG.into())
                         .id(ElementId::Name(format!("{key}-policy").into()))
                         .cursor_pointer()
                         .text_color(theme::accent_text())
                         .hover(|link| link.underline())
                         .child(tr(link_text))
                         .button_named(tr(link_text))
-                        .on_press(move |_, _, cx| {
+                        .on_press(move |_, window, cx| {
                             cx.stop_propagation();
-                            app_ui_kit::render::hooks::open_link(link, cx);
+                            if asks {
+                                let (conversation, message) = ids.clone();
+                                open_policy_dialog(conversation, message, link, window, cx);
+                            } else {
+                                app_ui_kit::render::hooks::open_link(link, cx);
+                            }
                         })
                 })),
         )
