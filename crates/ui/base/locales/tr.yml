@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Duyduğunuz seslerdeki arka plan gürültüsünü kaldırır. Müzik ve paylaşılan bilgisayar sesi daha kötü duyulur"
     off_in_music_mode: Müzik modu açıkken kapalı
     auto_framing: Otomatik çerçeveleme
+    green_screen: "Yeşil Ekran"
+    green_screen_detail: "Sanal arka plan kullanırken daha iyi bir görünüm için Yeşil ekranı açın."
+    screen_color: "Arka plan renginiz nedir?"
+    pick_screen_color: "Bir renk seçin"
     camera_in_use: Kamera arama tarafından kullanılıyor
     music_mode_detail: Yankı engellemeyi korur, geri kalanını kapatır
     report: Her aramadan sonra bir test raporu kaydet
@@ -832,6 +836,9 @@ calls:
     call_transferred: Arama aktarıldı
     call_transferred_to: "Arama %{name} kişisine aktarıldı"
     hand_raised: "Eliniz kaldırılır"
+    role_presenter: "Sunucusunuz. İçerik paylaşabilir ve toplantıya yardımcı olabilirsiniz."
+    role_attendee: "Rolünüz katılımcı olarak değiştirildi"
+    role_organizer: "Rolünüz değiştirildi. Artık ortak düzenleyicisiniz ve toplantıyı yönetebilirsiniz."
     pick_background_picture: "JPG veya PNG biçiminde bir resim seçin"
     transfer_failed: Aktarma gerçekleşmedi
     recording_join_failed: Kayıt hizmeti katılamadı
@@ -1042,7 +1049,9 @@ calls:
     soft_focus: Yumuşak odak
     background: Arka plan
     background_none: Yok
-    background_blur: "Bulanık"
+    background_standard_blur: "Standart bulanıklaştırma"
+    background_portrait_blur: "Portre bulanıklaştırma"
+    green_screen_settings: "Yeşil ekran ayarları"
     add_image: Resim ekle...
     mic: Mikrofon
     camera: Kamera
@@ -1358,6 +1367,11 @@ calls:
     bypass_lobby: Lobiyi kimler atlayabilir
     chat: Toplantı sohbeti
     co_organizers: "Ortak düzenleyiciler"
+    interpretation: "Dil çevirisini etkinleştir"
+    interpreters: "Çevirmenler"
+    interpreters_need_people: "Çevirmen atamak için öncelikle katılımcıları toplantıya ekleyin."
+    source_language: "Kaynak dil"
+    target_language: "Hedef dil"
     choice:
       default: "Varsayılan"
       everyone: Herkes
@@ -1430,6 +1444,8 @@ calls:
     make_attendee: Katılımcı yap
     make_presenter: Sunucu yap
     more: Diğer
+    mute_notifications: "Bildirimlerin sesini kapat"
+    allow_notifications: "Bildirimlere izin ver"
     mute: Sesi kapat
     pin_for_me: Benim için sabitle
     remove_detail: Aramadan ayrılırlar ve yalnızca yeniden katılırlarsa geri gelebilirler.
@@ -1482,6 +1498,7 @@ calls:
     surprised: Şaşırmış
   recap:
     content: İçerik
+    new_window: "Özeti yeni pencerede aç"
     expires_many: "%{count} gün içinde sona eriyor"
     expires_one: 1 gün içinde sona eriyor
     view: Özeti görüntüle

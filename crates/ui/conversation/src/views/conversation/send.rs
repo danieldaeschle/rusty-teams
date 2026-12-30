@@ -165,6 +165,9 @@ impl ConversationView {
         }
     }
     pub(super) fn read_kept_unread(&self, cx: &mut Context<Self>) {
+        if self.recap_only {
+            return;
+        }
         if let Some(chat_id) = self.conversation_id() {
             self.app
                 .update(cx, |state, cx| state.read_kept_unread(&chat_id, cx));

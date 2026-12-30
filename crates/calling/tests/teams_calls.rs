@@ -106,7 +106,7 @@ fn a_call_says_what_teams_says() {
 }
 
 #[test]
-fn an_organizer_chooses_co_organizers_as_teams_does() {
+fn an_organizer_gives_roles_as_teams_does() {
     let person =
         |name: &str| json!({"mri": format!("8:orgid:{name}"), "objectId": name, "upn": name});
     let option = |name: &str, value: &str| json!({"name": name, "currentValue": value});
@@ -119,6 +119,10 @@ fn an_organizer_chooses_co_organizers_as_teams_does() {
             {"name": "AllowTeamsMeetingReactions", "currentValue": true},
             option("AutoRecordAndTranscribeMode", "Off"),
             {"name": "CoOrganizers", "selectedPeople": [], "maxPeopleSelectionAllowed": 10},
+            {
+                "name": "Interpretation", "currentValue": false, "interpreters": [],
+                "languages": ["en", "de"],
+            },
         ],
         "invitees": [person("bo")],
     });
@@ -127,6 +131,13 @@ fn an_organizer_chooses_co_organizers_as_teams_does() {
     after.co_organizers.as_mut().unwrap().toggle("8:orgid:bo");
     let writes = before.changes(&after);
     check("choose co-organizers", writes[0].body());
+    let mut after = before.clone();
+    let interpreters = after.interpreters.as_mut().unwrap();
+    interpreters.turn(true);
+    interpreters.groups[0].people = interpreters.people.clone();
+    interpreters.groups[0].source = "en".into();
+    interpreters.groups[0].target = "de".into();
+    check("set interpreters", before.changes(&after)[0].body());
 }
 
 #[test]

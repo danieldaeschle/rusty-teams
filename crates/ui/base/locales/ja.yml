@@ -107,6 +107,10 @@ settings:
     incoming_noise_detail: "聞こえる声から背景ノイズを除去します。音楽や共有されたコンピューターの音は悪くなります"
     off_in_music_mode: "音楽モードがオンの間はオフ"
     auto_framing: "自動フレーミング"
+    green_screen: "グリーン スクリーン"
+    green_screen_detail: "仮想背景を使用しているときは、グリーン スクリーンをオンにすると見た目が良くなります。"
+    screen_color: "背景色は何ですか?"
+    pick_screen_color: "色を選択"
     camera_in_use: "カメラは通話で使用中です"
     music_mode_detail: "エコー キャンセルは維持し、それ以外はオフにします"
     report: "通話ごとにテスト レポートを保存する"
@@ -699,6 +703,9 @@ calls:
     role_title: "役割を変更しますか?"
   camera_blocked_by_windows: "Windows がデスクトップ アプリのカメラ使用をブロックしています。Windows の設定の [プライバシーとセキュリティ] > [カメラ] で許可してください。"
   notice:
+    role_presenter: "あなたは発表者です。コンテンツの共有と会議の進行を行うことができます。"
+    role_attendee: "あなたの役割は出席者に変更されました"
+    role_organizer: "あなたの役割が変更されました。共同開催者として会議を管理できます。"
     not_connected: まだ Teams に接続していません
     already_in_call: "すでに通話中です"
     call_elsewhere: "別の組織ですでに通話中です"
@@ -925,7 +932,9 @@ calls:
     soft_focus: ソフト フォーカス
     background: 背景
     background_none: なし
-    background_blur: ぼかし
+    background_standard_blur: "標準ぼかし"
+    background_portrait_blur: "人物背景用ぼかし"
+    green_screen_settings: "グリーン スクリーンの設定"
     add_image: 画像を追加...
     mic: マイク
     camera: カメラ
@@ -1191,6 +1200,11 @@ calls:
     bypass_lobby: "ロビーをバイパスできるユーザー"
     chat: "会議チャット"
     co_organizers: "共同開催者"
+    interpretation: "言語通訳を有効にする"
+    interpreters: "インタープリター"
+    interpreters_need_people: "インタープリターを割り当てるには、まず参加者を会議に追加してください。"
+    source_language: "ソース言語"
+    target_language: "ターゲット言語"
     choice:
       default: "既定"
       everyone: "全員"
@@ -1250,6 +1264,8 @@ calls:
     make_attendee: "出席者にする"
     make_presenter: "発表者にする"
     more: "その他"
+    mute_notifications: "通知をミュート"
+    allow_notifications: "通知を許可"
     mute: "ミュート"
     pin_for_me: "自分用にピン留めする"
     remove_detail: "このユーザーは通話から退出し、再び参加しない限り戻れません。"
@@ -1302,6 +1318,7 @@ calls:
     surprised: "びっくり"
   recap:
     content: "コンテンツ"
+    new_window: "要約を新しいウィンドウで開く"
     expires_many: "%{count} 日後に期限切れ"
     expires_one: "1 日後に期限切れ"
     view: "要約を表示"

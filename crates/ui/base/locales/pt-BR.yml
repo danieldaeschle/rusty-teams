@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Remove ruídos de fundo das vozes que você ouve. Música e som compartilhado do computador ficam piores"
     off_in_music_mode: "Desativado enquanto o modo música estiver ligado"
     auto_framing: "Enquadramento automático"
+    green_screen: "Tela Verde"
+    green_screen_detail: "Ative a tela verde para uma melhor aparência quando você estiver usando um plano de fundo virtual."
+    screen_color: "Qual é a cor da tela de fundo?"
+    pick_screen_color: "Escolha uma cor"
     camera_in_use: "A câmera está em uso pela chamada"
     music_mode_detail: "Mantém o cancelamento de eco e desativa o restante"
     report: "Salvar um relatório de teste após cada chamada"
@@ -832,6 +836,9 @@ calls:
     call_transferred: Chamada transferida
     call_transferred_to: "Chamada transferida para %{name}"
     hand_raised: "Sua mão é levantada"
+    role_presenter: "Você é um apresentador. Você pode compartilhar conteúdo e facilitar a reunião."
+    role_attendee: "A sua função foi mudada para participante."
+    role_organizer: "Sua função foi alterada. Agora você é coorganizador e pode gerenciar a reunião."
     pick_background_picture: "Escolha uma imagem JPG ou PNG"
     transfer_failed: A transferência não foi concluída
     recording_join_failed: O serviço de gravação não conseguiu entrar
@@ -1042,7 +1049,9 @@ calls:
     soft_focus: Foco suave
     background: Plano de fundo
     background_none: Nenhum
-    background_blur: Desfoque
+    background_standard_blur: "Desfoque padrão"
+    background_portrait_blur: "Desfoque retrato"
+    green_screen_settings: "Configurações de tela verde"
     add_image: Adicionar imagem...
     mic: "Microfone"
     camera: "Câmera"
@@ -1358,6 +1367,11 @@ calls:
     bypass_lobby: "Quem pode ignorar o lobby"
     chat: "Chat de reunião"
     co_organizers: "Coorganizadores"
+    interpretation: "Habilitar a interpretação de idiomas"
+    interpreters: "Intérpretes"
+    interpreters_need_people: "Para atribuir intérpretes, adicione os participantes à reunião primeiro."
+    source_language: "Idioma de origem"
+    target_language: "Idioma de destino"
     choice:
       default: "Padrão"
       everyone: "Todos"
@@ -1430,6 +1444,8 @@ calls:
     make_attendee: "Tornar participante"
     make_presenter: "Tornar apresentador"
     more: "Mais"
+    mute_notifications: "Silenciar notificações"
+    allow_notifications: "Permitir notificações"
     mute: "Ativar mudo"
     pin_for_me: "Fixar para mim"
     remove_detail: "A pessoa sai da chamada e só pode voltar se entrar novamente."
@@ -1482,6 +1498,7 @@ calls:
     surprised: "Surpreso"
   recap:
     content: "Conteúdo"
+    new_window: "Abrir resumo em uma nova janela"
     expires_many: "Expira em %{count} dias"
     expires_one: "Expira em 1 dia"
     view: "Exibir resumo"

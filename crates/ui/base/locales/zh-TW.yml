@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "濾除您聽到的聲音中的背景雜音。音樂和共用的電腦音效會變差"
     off_in_music_mode: "音樂模式開啟時會停用"
     auto_framing: "自動取景"
+    green_screen: "綠幕"
+    green_screen_detail: "當您使用虛擬背景時，開啟綠色螢幕以獲得更佳的觀看效果。"
+    screen_color: "您的背景色彩是什麼?"
+    pick_screen_color: "挑選色彩"
     camera_in_use: "通話正在使用攝影機"
     music_mode_detail: "保留回音消除，停用其他效果"
     report: "每次通話結束後儲存測試報告"
@@ -832,6 +836,9 @@ calls:
     call_transferred: 通話已轉接
     call_transferred_to: "通話已轉接給 %{name}"
     hand_raised: "您的手已上移"
+    role_presenter: "您是簡報者。您可以分享內容並協助會議。"
+    role_attendee: "您的角色已變更為出席者"
+    role_organizer: "您的角色已變更。您現在是共同召集人，可以管理會議。"
     pick_background_picture: "請選擇 JPG 或 PNG 圖片"
     transfer_failed: 轉接未完成
     recording_join_failed: 錄製服務無法加入
@@ -1042,7 +1049,9 @@ calls:
     soft_focus: 柔焦效果
     background: 背景
     background_none: 無
-    background_blur: 模糊
+    background_standard_blur: "標準背景模糊"
+    background_portrait_blur: "人像背景模糊"
+    green_screen_settings: "綠幕設定"
     add_image: 新增圖片...
     mic: 麥克風
     camera: 攝影機
@@ -1358,6 +1367,11 @@ calls:
     bypass_lobby: "誰可以略過大廳"
     chat: "會議聊天"
     co_organizers: "共同召集人"
+    interpretation: "啟用語言口譯"
+    interpreters: "即時口譯"
+    interpreters_need_people: "若要指派即時口譯，請先將參與者新增至會議。"
+    source_language: "來源語言"
+    target_language: "目標語言"
     choice:
       default: "預設"
       everyone: "所有人"
@@ -1430,6 +1444,8 @@ calls:
     make_attendee: "設為出席者"
     make_presenter: "設為簡報者"
     more: "其他"
+    mute_notifications: "將通知設為靜音"
+    allow_notifications: "允許通知"
     mute: "靜音"
     pin_for_me: "為我釘選"
     remove_detail: "他們將離開通話，僅能透過重新加入回到通話中。"
@@ -1482,6 +1498,7 @@ calls:
     surprised: "驚訝"
   recap:
     content: "內容"
+    new_window: "在新視窗中開啟回顧"
     expires_many: "將於 %{count} 天後到期"
     expires_one: "將於 1 天後到期"
     view: "檢視回顧"

@@ -1082,7 +1082,10 @@ pub(super) fn apply_background(
     match choice {
         BackgroundChoice::None => local_video.set_background(false, None),
         BackgroundChoice::Pending => local_video.wait_for_background(),
-        BackgroundChoice::Blur => local_video.set_background(true, None),
+        BackgroundChoice::Blur | BackgroundChoice::PortraitBlur => {
+            local_video.set_light_blur(choice == BackgroundChoice::PortraitBlur);
+            local_video.set_background(true, None);
+        }
         BackgroundChoice::Image(path) => {
             let request = local_video.begin_picture_load();
             let updates = control.updates().downgrade();

@@ -53,6 +53,7 @@ use crate::views::channel_tabs::{
     ChannelPane, FOLDED_TABS_WIDTH, TabAction, TabBarActions, fallback_tab_link, render_tab_bar,
     tab_action,
 };
+use crate::views::chat_pop_out;
 use crate::views::shared_tab::{
     AccessActions, AccessOverviewView, AccessTab, LibraryView, Listing, MessageItemAction,
     MessageList, MessagesView, SharedCommand, SharedRun, SharedScope, access_unique_change_role,
@@ -2145,6 +2146,13 @@ impl ConversationView {
                         cx,
                     );
                 }
+            }
+            MessageItemAction::JumpToPost if self.recap_only => {
+                let chat = Selection::Chat(conversation_id.to_owned());
+                let message_id = item.message_id.clone();
+                self.app
+                    .update(cx, |state, cx| state.jump_to_message(chat, message_id, cx));
+                chat_pop_out::activate_main_window(cx);
             }
             MessageItemAction::JumpToPost => {
                 self.select_pane(ChannelPane::Posts, cx);

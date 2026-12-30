@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Usuwa szum tła z głosów, które słyszysz. Muzyka i udostępniany dźwięk komputera brzmią z nim gorzej"
     off_in_music_mode: "Wyłączone, gdy tryb muzyki jest włączony"
     auto_framing: "Automatyczne kadrowanie"
+    green_screen: "Zielony ekran"
+    green_screen_detail: "Włącz zielony ekran, aby uzyskać lepszy wygląd, gdy używasz wirtualnego tła."
+    screen_color: "Jaki jest Twój kolor tła?"
+    pick_screen_color: "Wybierz kolor"
     camera_in_use: "Kamera jest używana przez połączenie"
     music_mode_detail: "Zostawia usuwanie echa, wyłącza resztę"
     report: "Zapisuj raport testowy po każdym połączeniu"
@@ -832,6 +836,9 @@ calls:
     call_transferred: Połączenie przekazane
     call_transferred_to: "Połączenie przekazane do: %{name}"
     hand_raised: "Twoja dłoń jest podniesiona"
+    role_presenter: "Jesteś osobą prowadzącą. Możesz udostępniać zawartość i ułatwiać prowadzenie spotkania."
+    role_attendee: "Twoja rola została zmieniona na uczestnika"
+    role_organizer: "Twoja rola została zmieniona. Jesteś teraz współorganizatorem i możesz zarządzać spotkaniem."
     pick_background_picture: "Wybierz obraz JPG lub PNG"
     transfer_failed: Przekazanie się nie powiodło
     recording_join_failed: Usługa nagrywania nie mogła dołączyć
@@ -1042,7 +1049,9 @@ calls:
     soft_focus: Łagodna ostrość
     background: Tło
     background_none: Brak
-    background_blur: Rozmycie
+    background_standard_blur: "Rozmycie standardowe"
+    background_portrait_blur: "Rozmycie portretowe"
+    green_screen_settings: "Ustawienia zielonego ekranu"
     add_image: Dodaj obraz...
     mic: Mikrofon
     camera: Kamera
@@ -1358,6 +1367,11 @@ calls:
     bypass_lobby: "Kto może pominąć poczekalnię"
     chat: "Czat spotkania"
     co_organizers: "Współorganizatorzy"
+    interpretation: "Włącz tłumaczenie języka"
+    interpreters: "Tłumacze"
+    interpreters_need_people: "Aby przypisać tłumaczy, najpierw dodaj uczestników do spotkania."
+    source_language: "Język źródłowy"
+    target_language: "Język docelowy"
     choice:
       default: "Domyślny"
       everyone: "Wszyscy"
@@ -1430,6 +1444,8 @@ calls:
     make_attendee: "Ustaw jako uczestnika"
     make_presenter: "Ustaw jako prezentera"
     more: "Więcej"
+    mute_notifications: "Wycisz powiadomienia"
+    allow_notifications: "Zezwalaj na powiadomienia"
     mute: "Wycisz"
     pin_for_me: "Przypnij dla mnie"
     remove_detail: "Ta osoba opuści połączenie i wróci tylko wtedy, gdy dołączy ponownie."
@@ -1482,6 +1498,7 @@ calls:
     surprised: "Zaskoczenie"
   recap:
     content: "Zawartość"
+    new_window: "Otwórz podsumowanie w nowym oknie"
     expires_many: "Wygasa za %{count} dni"
     expires_one: "Wygasa za 1 dzień"
     view: "Wyświetl podsumowanie"

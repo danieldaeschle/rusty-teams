@@ -1620,6 +1620,8 @@ mod tests {
     #[gpui_kit::test]
     fn a_filled_in_form_is_not_lost(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
+        // The dialogs slide in by the real clock, and a click would miss a moving button.
+        cx.update(|cx| cx.set_reduce_motion(true));
         let store = Arc::new(Store::open_in_memory().unwrap());
         let (handle, _) = cx.update(|cx| {
             gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {

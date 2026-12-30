@@ -23,6 +23,7 @@ pub enum BackgroundChoice {
     /// The camera must stay covered until the requested background is ready.
     Pending,
     Blur,
+    PortraitBlur,
     Image(PathBuf),
 }
 

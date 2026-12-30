@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Supprime le bruit de fond des voix que vous entendez. La musique et le son d'ordinateur partagé en pâtissent"
     off_in_music_mode: Désactivé lorsque le mode musique est actif
     auto_framing: "Cadrage automatique"
+    green_screen: "Écran vert"
+    green_screen_detail: "Activez le mode Fond vert pour obtenir un meilleur rendu lorsque vous utilisez un arrière-plan virtuel."
+    screen_color: "Quelle est votre couleur d’arrière-plan ?"
+    pick_screen_color: "Choisir une couleur"
     camera_in_use: "La caméra est utilisée par l'appel"
     music_mode_detail: "Conserve l'annulation d'écho, désactive le reste"
     report: "Enregistrer un rapport de test après chaque appel"
@@ -832,6 +836,9 @@ calls:
     call_transferred: Appel transféré
     call_transferred_to: "Appel transféré à %{name}"
     hand_raised: "Votre main est levée"
+    role_presenter: "Vous êtes présentateur. Vous pouvez partager du contenu et organiser la réunion."
+    role_attendee: "Votre rôle a été modifié en participant"
+    role_organizer: "Votre rôle a été modifié. Vous êtes maintenant co-organisateur et pouvez gérer la réunion."
     pick_background_picture: "Sélectionnez une image JPG ou PNG"
     transfer_failed: "Le transfert n'a pas abouti"
     recording_join_failed: "Le service d'enregistrement n'a pas pu rejoindre l'appel"
@@ -1042,7 +1049,9 @@ calls:
     soft_focus: Mise au point douce
     background: Arrière-plan
     background_none: Aucun
-    background_blur: Flou
+    background_standard_blur: "Flou standard"
+    background_portrait_blur: "Flou portrait"
+    green_screen_settings: "Paramètres du fond vert"
     add_image: Ajouter une image…
     mic: Micro
     camera: Caméra
@@ -1358,6 +1367,11 @@ calls:
     bypass_lobby: "Qui peut contourner la salle d'attente"
     chat: "Conversation de la réunion"
     co_organizers: "Co-organisateurs"
+    interpretation: "Activer l’interprétation de langue"
+    interpreters: "Interprètes"
+    interpreters_need_people: "Pour affecter des interprètes, ajoutez d’abord des participants à la réunion."
+    source_language: "Langue source"
+    target_language: "Langue cible"
     choice:
       default: "Par défaut"
       everyone: "Tout le monde"
@@ -1430,6 +1444,8 @@ calls:
     make_attendee: "Définir comme participant"
     make_presenter: "Définir comme présentateur"
     more: "Plus"
+    mute_notifications: "Désactiver les notifications"
+    allow_notifications: "Autoriser les notifications"
     mute: "Couper le son"
     pin_for_me: "Épingler pour moi"
     remove_detail: "Cette personne quitte l'appel et ne peut revenir qu'en rejoignant à nouveau la réunion."
@@ -1482,6 +1498,7 @@ calls:
     surprised: "Surpris"
   recap:
     content: "Contenu"
+    new_window: "Ouvrir le résumé dans une nouvelle fenêtre"
     expires_many: "Expire dans %{count} jours"
     expires_one: "Expire dans 1 jour"
     view: "Afficher le résumé"

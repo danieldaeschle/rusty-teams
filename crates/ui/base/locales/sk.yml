@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Odstraňuje šum v pozadí z hlasov, ktoré počujete. Hudba a zdieľaný zvuk počítača znejú horšie"
     off_in_music_mode: "Vypnuté počas hudobného režimu"
     auto_framing: "Automatické orámovanie"
+    green_screen: "Zelená obrazovka"
+    green_screen_detail: "Ak používate virtuálne pozadie, zapnite si Zelené plátno, aby ste dosiahli lepší vzhľad."
+    screen_color: "Akú farbu má vaše pozadie?"
+    pick_screen_color: "Vybrať farbu"
     camera_in_use: "Kamera sa používa počas hovoru"
     music_mode_detail: "Ponechá potlačenie ozveny, ostatné vypne"
     report: "Po každom hovore uložiť testovaciu správu"
@@ -832,6 +836,9 @@ calls:
     call_transferred: Hovor bol presmerovaný
     call_transferred_to: "Hovor bol presmerovaný na používateľa %{name}"
     hand_raised: "Vaša ruka je zdvihnutá"
+    role_presenter: "Ste prezentujúci. Môžete zdieľať obsah a schôdzu moderovať."
+    role_attendee: "Vaša rola bola zmenená na účastníka."
+    role_organizer: "Vaša rola bola zmenená. Teraz ste spoluorganizátor a môžete spravovať schôdzu."
     pick_background_picture: "Vyberte obrázok JPG alebo PNG"
     transfer_failed: Presmerovanie sa nepodarilo
     recording_join_failed: Služba nahrávania sa nemohla pripojiť
@@ -1042,7 +1049,9 @@ calls:
     soft_focus: Jemné zaostrenie
     background: Pozadie
     background_none: Žiadne
-    background_blur: Rozostriť
+    background_standard_blur: "Štandardné rozmazanie"
+    background_portrait_blur: "Portrétové rozmazanie"
+    green_screen_settings: "Nastavenia zeleného plátna"
     add_image: Pridať obrázok...
     mic: Mikrofón
     camera: Kamera
@@ -1358,6 +1367,11 @@ calls:
     bypass_lobby: "Kto môže obísť čakáreň"
     chat: "Chat v schôdzi"
     co_organizers: "Spoluorganizátori"
+    interpretation: "Povoliť tlmočenie jazyka"
+    interpreters: "Tlmočníci"
+    interpreters_need_people: "Ak chcete priradiť tlmočníkov, najskôr pridajte do schôdze účastníkov."
+    source_language: "Zdrojový jazyk"
+    target_language: "Cieľový jazyk"
     choice:
       default: "Predvolené"
       everyone: "Všetci"
@@ -1430,6 +1444,8 @@ calls:
     make_attendee: "Zmeniť na účastníka"
     make_presenter: "Zmeniť na prezentujúceho"
     more: "Viac"
+    mute_notifications: "Stlmiť oznámenia"
+    allow_notifications: "Povoliť oznámenia"
     mute: "Stlmiť"
     pin_for_me: "Pripnúť pre mňa"
     remove_detail: "Opustia hovor a môžu sa vrátiť iba opätovným pripojením."
@@ -1482,6 +1498,7 @@ calls:
     surprised: "Prekvapený"
   recap:
     content: "Obsah"
+    new_window: "Otvoriť rekapituláciu v novom okne"
     expires_many: "Platnosť vyprší o %{count} dní"
     expires_one: "Platnosť vyprší o 1 deň"
     view: "Zobraziť rekapituláciu"

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use gpui_kit::{AccessibleAction, TestAppContext, VisualTestContext, point, px};
 use serde_json::Value;
 
-use super::chat_list_speech_tests::{change, node, nodes, offers, press, tree};
+use super::chat_list_speech_tests::{change, node, nodes, offers, press, spoken_texts, tree};
 use super::message_speech_tests::opened;
 use crate::app_state::Selection;
 use crate::demo;
@@ -290,20 +290,6 @@ fn the_card_of_a_person_and_of_a_source_take_the_place_of_each_other(cx: &mut Te
         assert_eq!(nodes(&mut visual, "Dialog", "").len(), 1);
         node(&mut visual, "Dialog", "Priya Nair");
     }
-}
-
-fn spoken_texts(visual: &mut VisualTestContext) -> Vec<String> {
-    let labels = tree(visual)
-        .into_values()
-        .filter(|node| node["aria"]["role"] == "Label");
-    labels
-        .map(|node| {
-            node["aria"]["value"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned()
-        })
-        .collect()
 }
 
 fn text(aria: &Value) -> String {

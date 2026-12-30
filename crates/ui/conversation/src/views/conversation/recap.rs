@@ -15,9 +15,10 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::ConversationView;
+use super::header::drag_area;
 use super::render_env::recap_share;
 use crate::active_locale::localized_input;
-use crate::app_state::{AppState, Selection};
+use crate::app_state::{AppState, Selection, selection_title};
 use crate::attendance_report::attendance_file;
 use crate::channel_files::SharedContent;
 use crate::demo_recap;
@@ -28,8 +29,10 @@ use crate::notice::short_error;
 use crate::recap::{Load, RecordingAccess, delete_question, occurrence_label, save_name};
 use crate::rows::{MeetingInfo, MeetingSlot};
 use crate::runtime;
+use crate::theme;
 use crate::views::call_notice::RecapShare;
-use crate::views::channel_tabs::{ChannelPane, render_chat_bar};
+use crate::views::channel_tabs::{ChannelPane, TITLE_TEXT_SIZE, render_chat_bar};
+use crate::views::chat_pop_out;
 use crate::views::recap_tab::{RecapCommand, RecapDownload, RecapRun, RecapView, render_recap};
 use crate::views::shared_tab::{SharedCommand, SharedRun};
 
@@ -120,6 +123,24 @@ impl Default for RecapState {
     }
 }
 
+/// The title of a recap in a window of its own.
+const TITLE_HEIGHT: f32 = 48.;
+
+/// What the window of a recap takes over from the chat it was opened in.
+#[derive(Clone)]
+pub(in crate::views) struct RecapStart {
+    pub chat_id: String,
+    occurrences: Vec<Occurrence>,
+    selected: usize,
+}
+
+impl RecapStart {
+    /// One window per meeting, also when it is one of a series.
+    pub fn message_id(&self) -> &str {
+        &self.occurrences[self.selected].message_id
+    }
+}
+
 enum SaveEvent {
     Progress(u8),
     Finished(Result<PathBuf, String>),
@@ -142,6 +163,52 @@ impl ConversationView {
 
     fn occurrences(&self) -> &[Occurrence] {
         self.recap.listing.ready().map_or(&[], Vec::as_slice)
+    }
+
+    fn recap_start(&self) -> Option<RecapStart> {
+        let start = RecapStart {
+            chat_id: self.conversation_id()?,
+            occurrences: self.occurrences().to_vec(),
+            selected: self.recap.selected,
+        };
+        self.selected_occurrence().map(|_| start)
+    }
+
+    /// The meeting that the window was asked for again, whatever was picked in it since.
+    pub(in crate::views) fn show_recap_of(&mut self, message_id: &str, cx: &mut Context<Self>) {
+        let mut occurrences = self.occurrences().iter();
+        let index = occurrences.position(|occurrence| occurrence.message_id == message_id);
+        if let Some(index) = index.filter(|index| *index != self.recap.selected) {
+            self.select_occurrence(index, cx);
+        }
+    }
+
+    pub(super) fn start_recap(&mut self, start: RecapStart, cx: &mut Context<Self>) {
+        self.pane = ChannelPane::Recap;
+        self.recap.listing = Load::Ready(start.occurrences);
+        self.refresh_shared_items(cx);
+        self.select_occurrence(start.selected, cx);
+    }
+
+    pub(super) fn render_recap_title(&self, cx: &App) -> Div {
+        let title = self
+            .current
+            .as_ref()
+            .map(|open| selection_title(&self.app.read(cx).sidebar, &open.selection));
+        let title = div()
+            .flex()
+            .items_center()
+            .size_full()
+            .px(px(20.))
+            .text_size(px(TITLE_TEXT_SIZE))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme::text())
+            .child(div().truncate().child(title.unwrap_or_default()));
+        let title = match cfg!(target_os = "linux") {
+            true => drag_area(title),
+            false => title,
+        };
+        div().w_full().h(px(TITLE_HEIGHT)).flex_none().child(title)
     }
 
     pub(super) fn selected_occurrence(&self) -> Option<Occurrence> {
@@ -169,6 +236,9 @@ impl ConversationView {
     /// most once per meeting chat and session until a recording event arrives, and stops when the
     /// view moves to another conversation.
     pub(super) fn reset_recap(&mut self, cx: &mut Context<Self>) {
+        if self.recap_only {
+            return;
+        }
         if let Some(task) = self.recap.listing_task.take() {
             task.abort();
         }
@@ -603,6 +673,7 @@ impl ConversationView {
                 search: &self.recap_search,
                 query: &self.recap.query,
                 can_delete,
+                in_own_window: self.recap_only,
                 recording_state: self.recap.downloads.get(&RecapDownload::Recording),
                 vtt_state: self
                     .recap
@@ -657,6 +728,11 @@ impl ConversationView {
     fn run_recap(&mut self, command: RecapCommand, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             RecapCommand::Occurrence(index) => self.select_occurrence(index, cx),
+            RecapCommand::PopOut => {
+                if let Some(start) = self.recap_start() {
+                    chat_pop_out::pop_out_recap(&self.app, start, cx);
+                }
+            }
             RecapCommand::Retry => self.select_occurrence(self.recap.selected, cx),
             RecapCommand::Play => {
                 if let Some(occurrence) = self.selected_occurrence() {

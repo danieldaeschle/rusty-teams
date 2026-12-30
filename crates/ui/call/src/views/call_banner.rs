@@ -2,6 +2,7 @@
 //! small window, beside a wide chat or in another language, they go on in the next line.
 
 use app_ui_kit::spoken::SpokenControl as _;
+use calling::MeetingRole;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
@@ -18,6 +19,7 @@ use crate::theme;
 pub const SPEAKER_BANNER_TAG: &str = "call-speaker-banner";
 pub const SPOTLIGHT_STARTED_TAG: &str = "call-spotlight-started";
 pub const SPOTLIGHT_ENDED_TAG: &str = "call-spotlight-ended";
+pub const ROLE_BANNER_TAG: &str = "call-role-banner";
 const HEIGHT: f32 = 40.;
 /// Only counts once the banner has several lines.
 const PADDING_Y: f32 = 4.;
@@ -186,6 +188,18 @@ pub(super) fn spotlight_banner(model: &CallModel) -> Option<AnyElement> {
         .child(banner_text(tr(text)))
         .into_any_element()
     })
+}
+
+pub(super) fn role_banner(model: &CallModel) -> Option<AnyElement> {
+    let text = match model.role_alert.shown()? {
+        MeetingRole::Organizer => "calls.notice.role_organizer",
+        MeetingRole::Presenter => "calls.notice.role_presenter",
+        MeetingRole::Attendee => "calls.notice.role_attendee",
+    };
+    let banner = call_banner(ROLE_BANNER_TAG, theme::surface_raised(), theme::text())
+        .debug_selector(|| ROLE_BANNER_TAG.into())
+        .child(banner_text(tr(text)));
+    Some(banner.into_any_element())
 }
 
 pub(super) fn lower_hand_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {
