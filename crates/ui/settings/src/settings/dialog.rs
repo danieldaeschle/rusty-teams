@@ -1,5 +1,6 @@
 use app_ui_kit::settings_controls::PAGE_PADDING;
 use app_ui_kit::settings_search;
+use app_ui_kit::spoken::{SpokenControl as _, announcement, read_heading};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -383,11 +384,12 @@ impl SettingsDialog {
                     .line_height(px(28.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text())
-                    .child(label(self.section)),
+                    .child(read_heading("settings-page-title", label(self.section))),
             )
             .child(
                 div()
                     .id("settings-close")
+                    .button_named(tr("common.close"))
                     .debug_selector(|| "settings/main/header/close".into())
                     .size(px(CLOSE_SIZE))
                     .flex_none()
@@ -397,7 +399,7 @@ impl SettingsDialog {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::popup_hover()))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsDialogEvent::Close)))
+                    .on_press(cx.listener(|_, _, _, cx| cx.emit(SettingsDialogEvent::Close)))
                     .child(icon(IconName::X, 16., theme::text_muted())),
             )
     }
@@ -505,6 +507,8 @@ impl Render for SettingsDialog {
             .child(
                 h_flex()
                     .id("settings-dialog")
+                    .role(Role::Dialog)
+                    .aria_label(tr("common.settings"))
                     .debug_selector(|| "settings".into())
                     .track_focus(&self.focus_handle)
                     .on_key_down(cx.listener(Self::on_key_down))
@@ -519,6 +523,13 @@ impl Render for SettingsDialog {
                     .text_color(theme::text())
                     .occlude()
                     .child(nav)
+                    .when(
+                        !query.trim().is_empty() && matches(self.section, &query),
+                        |dialog| {
+                            // Typing can show another page.
+                            dialog.child(announcement("settings-found-page", label(self.section)))
+                        },
+                    )
                     .child(
                         v_flex()
                             .debug_selector(|| "settings/main".into())

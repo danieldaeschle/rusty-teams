@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use gpui_kit::component::input::{Input, InputContentType, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
@@ -169,12 +170,13 @@ impl Render for GoogleClientForm {
             .child(stacked_field(
                 tr("settings.calendar.google_client_id"),
                 "",
-                Input::new(&self.client_id),
+                Input::new(&self.client_id).aria_label(tr("settings.calendar.google_client_id")),
             ))
             .child(stacked_field(
                 tr("settings.calendar.google_client_secret"),
                 "",
                 Input::new(&self.secret)
+                    .aria_label(tr("settings.calendar.google_client_secret"))
                     .content_type(InputContentType::Password)
                     .mask_toggle(),
             ))
@@ -188,7 +190,7 @@ impl Render for GoogleClientForm {
                             "settings-google-client-save",
                             tr("settings.calendar.google_client_save"),
                         )
-                        .on_click(move |_, window, cx| {
+                        .on_press(move |_, window, cx| {
                             save.update(cx, |form, cx| form.submit(false, window, cx))
                         }),
                     )
@@ -197,7 +199,7 @@ impl Render for GoogleClientForm {
                             "settings-google-client-reset",
                             tr("settings.calendar.google_client_reset"),
                         )
-                        .on_click(move |_, window, cx| {
+                        .on_press(move |_, window, cx| {
                             reset.update(cx, |form, cx| form.submit(true, window, cx))
                         }),
                     ),
@@ -205,22 +207,26 @@ impl Render for GoogleClientForm {
     }
 }
 
+const GUIDE: [&str; 5] = [
+    "settings.calendar.google_client_guide_1",
+    "settings.calendar.google_client_guide_2",
+    "settings.calendar.google_client_guide_3",
+    "settings.calendar.google_client_guide_4",
+    "settings.calendar.google_client_guide_5",
+];
+
 fn guide() -> Div {
     v_flex()
         .w_full()
         .px(px(ROW_INSET))
-        .child(guide_line(tr("settings.calendar.google_client_guide_1")))
-        .child(guide_line(tr("settings.calendar.google_client_guide_2")))
-        .child(guide_line(tr("settings.calendar.google_client_guide_3")))
-        .child(guide_line(tr("settings.calendar.google_client_guide_4")))
-        .child(guide_line(tr("settings.calendar.google_client_guide_5")))
+        .children(GUIDE.into_iter().map(guide_line))
 }
 
-fn guide_line(text: String) -> Div {
+fn guide_line(key: &'static str) -> Div {
     div()
         .w_full()
         .text_size(theme::text_small())
         .line_height(px(16.))
         .text_color(theme::text_muted())
-        .child(text)
+        .child(read_text(key, tr(key)))
 }

@@ -122,7 +122,7 @@ pub fn account_select<T: PartialEq + Copy + 'static>(
     options: &'static [Labeled<T>],
     current: T,
     change: fn(T) -> ChatSettingChange,
-) -> Div {
+) -> Stateful<Div> {
     let choices = options
         .iter()
         .map(|option| {

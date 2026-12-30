@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::ClipboardItem;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
@@ -14,8 +15,8 @@ use crate::call::calendar_prefs::{CalendarPrefs, DefaultView, TimeScale, Weekend
 use crate::i18n::tr;
 use crate::theme;
 use crate::views::settings_rows::{
-    Choice, caption, control_group, control_row, locked_toggle_row, select, select_with_width,
-    text_button, toggle_row,
+    Choice, Detail, caption, control_group, control_row, locked_toggle_row, named_part, select,
+    select_with_width, text_button, toggle_row,
 };
 use app_calendar_state::CalendarState;
 
@@ -122,7 +123,7 @@ fn show_secondary_time_zone_row(
         theme::text_muted(),
         on,
     )
-    .on_click(move |_, _, cx| {
+    .on_press(move |_, _, cx| {
         calendar_state.update(cx, |state, cx| {
             state.update_calendar_behaviour(
                 |prefs| prefs.show_secondary_time_zone = !prefs.show_secondary_time_zone,
@@ -144,7 +145,7 @@ fn show_week_numbers_row(calendar_state: &Entity<CalendarState>, on: bool) -> im
         theme::text_muted(),
         on,
     )
-    .on_click(move |_, _, cx| {
+    .on_press(move |_, _, cx| {
         calendar_state.update(cx, |state, cx| {
             state.update_calendar_behaviour(
                 |prefs| prefs.show_week_numbers = !prefs.show_week_numbers,
@@ -164,7 +165,7 @@ fn open_expanded_row(calendar_state: &Entity<CalendarState>, on: bool) -> impl I
         theme::text_muted(),
         on,
     )
-    .on_click(move |_, _, cx| {
+    .on_press(move |_, _, cx| {
         calendar_state.update(cx, |state, cx| {
             state.update_calendar_behaviour(|prefs| prefs.open_expanded = !prefs.open_expanded, cx)
         })
@@ -223,7 +224,7 @@ pub fn render_accounts(
                 theme::text_muted(),
                 selected,
             )
-            .on_click(move |_, _, cx| {
+            .on_press(move |_, _, cx| {
                 write_app.update(cx, |state, cx| {
                     state.toggle_write_target(target.clone(), cx)
                 })
@@ -239,7 +240,11 @@ pub fn render_accounts(
     body
 }
 
-fn connect_row(calendar_state: &Entity<CalendarState>, connected: bool, pending: bool) -> Div {
+fn connect_row(
+    calendar_state: &Entity<CalendarState>,
+    connected: bool,
+    pending: bool,
+) -> Stateful<Div> {
     let calendar_state = calendar_state.clone();
     if connected {
         control_row(
@@ -253,20 +258,20 @@ fn connect_row(calendar_state: &Entity<CalendarState>, connected: bool, pending:
         let cancel = calendar_state.clone();
         control_row(
             tr("settings.calendar.google_title"),
-            tr("settings.calendar.finish_in_browser"),
+            Detail::news(tr("settings.calendar.finish_in_browser")),
             control_group()
                 .child(
                     text_button(
                         "settings-google-reopen",
                         tr("settings.calendar.open_browser_again"),
                     )
-                    .on_click(move |_, _, cx| {
+                    .on_press(move |_, _, cx| {
                         reopen.update(cx, |state, cx| state.reopen_google_connect(cx))
                     }),
                 )
                 .child(
                     text_button("settings-google-copy", tr("settings.calendar.copy_link"))
-                        .on_click(move |_, _, cx| {
+                        .on_press(move |_, _, cx| {
                             if let Some(url) =
                                 copy.read(cx).google_connect_pending().map(str::to_owned)
                             {
@@ -275,7 +280,7 @@ fn connect_row(calendar_state: &Entity<CalendarState>, connected: bool, pending:
                         }),
                 )
                 .child(
-                    text_button("settings-google-cancel", tr("common.cancel")).on_click(
+                    text_button("settings-google-cancel", tr("common.cancel")).on_press(
                         move |_, _, cx| {
                             cancel.update(cx, |state, cx| state.cancel_google_connect(cx))
                         },
@@ -291,7 +296,7 @@ fn connect_row(calendar_state: &Entity<CalendarState>, connected: bool, pending:
                 "settings-google-connect",
                 tr("settings.calendar.connect_button"),
             )
-            .on_click(move |_, _, cx| {
+            .on_press(move |_, _, cx| {
                 connect.update(cx, |state, cx| state.connect_google_calendar(cx))
             }),
         )
@@ -302,17 +307,18 @@ fn account_block(
     calendar_state: &Entity<CalendarState>,
     account: &store::GoogleAccount,
     accounts: &store::CalendarAccounts,
-) -> Div {
+) -> Stateful<Div> {
     let disconnect_app = calendar_state.clone();
     let account_id = account.id.clone();
-    let mut block = v_flex().w_full().child(control_row(
+    let block_id = SharedString::from(format!("settings-google-account-{}", account.id));
+    let mut block = v_flex().id(block_id).w_full().child(control_row(
         account.email.clone(),
         tr("settings.calendar.google_account"),
         text_button(
             format!("settings-google-disconnect-{}", account.id),
             tr("settings.calendar.disconnect"),
         )
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             disconnect_app.update(cx, |state, cx| {
                 state.disconnect_google_account(&account_id, cx)
             })
@@ -328,19 +334,22 @@ fn account_block(
             .write_targets
             .iter()
             .any(|target| target.key() == write_ref.key());
+        let detail = if calendar.primary {
+            tr("settings.calendar.primary")
+        } else {
+            tr("settings.calendar.show_in_grid")
+        };
+        let description = joined([account.email.clone(), detail.clone()]);
         block = block.child(
             toggle_row(
                 format!("settings-google-cal-{}", calendar.id),
                 calendar.summary.clone(),
-                if calendar.primary {
-                    tr("settings.calendar.primary")
-                } else {
-                    tr("settings.calendar.show_in_grid")
-                },
+                detail,
                 theme::text_muted(),
                 calendar.selected,
             )
-            .on_click(move |_, _, cx| {
+            .aria_description(description)
+            .on_press(move |_, _, cx| {
                 toggle_app.update(cx, |state, cx| {
                     state.toggle_google_calendar_selected(&account_id, &calendar_id, cx)
                 })
@@ -357,7 +366,8 @@ fn account_block(
                     theme::text_muted(),
                     is_write,
                 )
-                .on_click(move |_, _, cx| {
+                .aria_description(account.email.clone())
+                .on_press(move |_, _, cx| {
                     write_app.update(cx, |state, cx| {
                         state.toggle_write_target(target.clone(), cx)
                     })
@@ -378,17 +388,20 @@ fn caldav_account_block(
     calendar_state: &Entity<CalendarState>,
     account: &store::CalDavAccount,
     accounts: &store::CalendarAccounts,
-) -> Div {
+) -> Stateful<Div> {
     let disconnect_app = calendar_state.clone();
     let account_id = account.id.clone();
-    let mut block = v_flex().w_full().child(control_row(
-        format!("{} · {}", account.display_name, account.url),
+    let block_id = SharedString::from(format!("settings-caldav-account-{}", account.id));
+    let account_name = format!("{} · {}", account.display_name, account.url);
+    let spoken_account = joined([account.username.clone(), account.url.clone()]);
+    let mut block = v_flex().id(block_id).w_full().child(control_row(
+        account_name.clone(),
         tr("settings.calendar.caldav_title"),
         text_button(
             format!("settings-caldav-disconnect-{}", account.id),
             tr("settings.calendar.disconnect"),
         )
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             disconnect_app.update(cx, |state, cx| {
                 state.disconnect_caldav_account(&account_id, cx)
             })
@@ -409,6 +422,7 @@ fn caldav_account_block(
         } else {
             tr("settings.calendar.caldav_readonly")
         };
+        let description = joined([spoken_account.clone(), detail.clone()]);
         block = block.child(
             toggle_row(
                 format!("settings-caldav-cal-{}", calendar.id),
@@ -417,7 +431,8 @@ fn caldav_account_block(
                 theme::text_muted(),
                 calendar.selected,
             )
-            .on_click(move |_, _, cx| {
+            .aria_description(description)
+            .on_press(move |_, _, cx| {
                 toggle_app.update(cx, |state, cx| {
                     state.toggle_caldav_calendar_selected(&account_id, &calendar_id, cx)
                 })
@@ -434,7 +449,8 @@ fn caldav_account_block(
                     theme::text_muted(),
                     is_write,
                 )
-                .on_click(move |_, _, cx| {
+                .aria_description(spoken_account.clone())
+                .on_press(move |_, _, cx| {
                     write_app.update(cx, |state, cx| {
                         state.toggle_write_target(target.clone(), cx)
                     })
@@ -445,12 +461,19 @@ fn caldav_account_block(
     block
 }
 
-fn ics_block(calendar_state: &Entity<CalendarState>, subscription: &store::IcsSubscription) -> Div {
+fn ics_block(
+    calendar_state: &Entity<CalendarState>,
+    subscription: &store::IcsSubscription,
+) -> Stateful<Div> {
     let disconnect = calendar_state.clone();
     let toggle = calendar_state.clone();
     let id = subscription.id.clone();
     let id_toggle = subscription.id.clone();
     v_flex()
+        .id(SharedString::from(format!(
+            "settings-ics-{}",
+            subscription.id
+        )))
         .w_full()
         .child(control_row(
             subscription.summary.clone(),
@@ -459,7 +482,7 @@ fn ics_block(calendar_state: &Entity<CalendarState>, subscription: &store::IcsSu
                 format!("settings-ics-disconnect-{}", subscription.id),
                 tr("settings.calendar.disconnect"),
             )
-            .on_click(move |_, _, cx| {
+            .on_press(move |_, _, cx| {
                 disconnect.update(cx, |state, cx| state.disconnect_ics_subscription(&id, cx))
             }),
         ))
@@ -471,7 +494,11 @@ fn ics_block(calendar_state: &Entity<CalendarState>, subscription: &store::IcsSu
                 theme::text_muted(),
                 subscription.selected,
             )
-            .on_click(move |_, _, cx| {
+            .aria_label(joined([
+                subscription.summary.clone(),
+                tr("settings.calendar.show_in_grid"),
+            ]))
+            .on_press(move |_, _, cx| {
                 toggle.update(cx, |state, cx| {
                     state.toggle_ics_subscription_selected(&id_toggle, cx)
                 })
@@ -491,7 +518,7 @@ fn home_choices(calendar_state: &Entity<CalendarState>, accounts: &store::Calend
             theme::text_muted(),
             outlook_home,
         )
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             outlook_app.update(cx, |state, cx| {
                 state.set_home_calendar(CalendarRef::outlook(), cx)
             })
@@ -504,7 +531,7 @@ fn home_choices(calendar_state: &Entity<CalendarState>, accounts: &store::Calend
             let selected = accounts.home.key() == target.key();
             choices = choices.child(
                 toggle_row(
-                    format!("settings-home-google-{}", calendar.id),
+                    format!("settings-home-google-{}-{}", account.id, calendar.id),
                     format!(
                         "{} · {}",
                         tr("settings.calendar.google_label"),
@@ -514,7 +541,7 @@ fn home_choices(calendar_state: &Entity<CalendarState>, accounts: &store::Calend
                     theme::text_muted(),
                     selected,
                 )
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     home_app.update(cx, |state, cx| state.set_home_calendar(target.clone(), cx))
                 }),
             );
@@ -530,13 +557,13 @@ fn home_choices(calendar_state: &Entity<CalendarState>, accounts: &store::Calend
             let selected = accounts.home.key() == target.key();
             choices = choices.child(
                 toggle_row(
-                    format!("settings-home-caldav-{}", calendar.id),
+                    format!("settings-home-caldav-{}-{}", account.id, calendar.id),
                     format!("CalDAV · {}", calendar.summary),
                     account.username.clone(),
                     theme::text_muted(),
                     selected,
                 )
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     home_app.update(cx, |state, cx| state.set_home_calendar(target.clone(), cx))
                 }),
             );
@@ -553,7 +580,7 @@ fn view_rows(
     calendar_state: &Entity<CalendarState>,
     prefs: &CalendarPrefs,
     first_day: Weekday,
-) -> Vec<Div> {
+) -> Vec<Stateful<Div>> {
     vec![
         control_row(
             tr("settings.calendar.default_view"),
@@ -585,8 +612,14 @@ fn view_rows(
             tr("settings.calendar.mailbox_detail"),
             h_flex()
                 .gap(px(8.))
-                .child(work_time_select(calendar_state, prefs, true))
-                .child(work_time_select(calendar_state, prefs, false)),
+                .child(named_part(
+                    tr("settings.calendar.work_start"),
+                    work_time_select(calendar_state, prefs, true),
+                ))
+                .child(named_part(
+                    tr("settings.calendar.work_end"),
+                    work_time_select(calendar_state, prefs, false),
+                )),
         ),
         control_row(
             tr("settings.calendar.time_scale"),
@@ -690,6 +723,8 @@ fn work_day_chips(
                 .rounded(px(6.))
                 .text_size(theme::text_small())
                 .font_weight(FontWeight::SEMIBOLD)
+                .button_named(weekday_name(day, WeekdayWidth::Full))
+                .aria_toggled(on.into())
                 .map(|chip| {
                     if on {
                         chip.bg(theme::accent()).text_color(theme::on_accent())
@@ -699,8 +734,11 @@ fn work_day_chips(
                             .hover(|chip| chip.bg(theme::popup_hover()))
                     }
                 })
-                .when(!last, |chip| {
-                    chip.cursor_pointer().on_click(move |_, _, cx| {
+                .map(|chip| {
+                    if last {
+                        return chip.on_press_nothing();
+                    }
+                    chip.cursor_pointer().on_press(move |_, _, cx| {
                         let mut hours = hours.clone();
                         if on {
                             hours.days.retain(|existing| *existing != day);

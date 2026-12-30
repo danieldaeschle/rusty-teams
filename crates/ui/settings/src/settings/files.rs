@@ -3,6 +3,7 @@
 use app_base::open_link::{
     OfficeOpen, desktop_app_opens_links, load_office_open, save_office_open,
 };
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -22,7 +23,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .child(ask_where_row(app, cx))
 }
 
-fn office_row(app: &Entity<AppState>, cx: &App) -> Div {
+fn office_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     let store = app.read(cx).store.clone();
     let shows_documents = app.read(cx).shows_documents;
     let current = match load_office_open(&store) {
@@ -73,7 +74,7 @@ fn ask_where_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
         theme::text_muted(),
         enabled,
     )
-    .on_click(move |_, window, _| {
+    .on_press(move |_, window, _| {
         app_base::downloads::save_ask_where(&store, !enabled);
         window.refresh();
     })

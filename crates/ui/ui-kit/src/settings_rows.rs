@@ -1,3 +1,4 @@
+use std::panic::Location;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -12,6 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::settings_search::marked;
+use crate::spoken::SpokenControl as _;
 use crate::theme;
 use crate::widgets::icon;
 
@@ -102,33 +104,79 @@ pub fn radio(selected: bool) -> Div {
         })
 }
 
-pub fn titled(
-    title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    detail_color: Hsla,
-) -> Div {
-    let detail = detail.into();
+fn title_text(title: SharedString) -> Div {
+    div()
+        .text_size(theme::text_body())
+        .line_height(px(20.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::text())
+        .child(marked(title))
+}
+
+fn detail_text(detail: SharedString, color: Hsla) -> Div {
+    div()
+        .text_size(theme::text_small())
+        .line_height(px(16.))
+        .text_color(color)
+        .child(marked(detail))
+}
+
+/// What a row says under its title.
+pub struct Detail {
+    text: SharedString,
+    is_news: bool,
+}
+
+impl Detail {
+    /// A detail that a screen reader says when it appears.
+    pub fn news(text: impl Into<SharedString>) -> Self {
+        Detail {
+            text: text.into(),
+            is_news: true,
+        }
+    }
+
+    fn read(self, color: Hsla) -> Stateful<Div> {
+        detail_text(self.text.clone(), color)
+            .id("detail")
+            .text_reading(self.text)
+            .when(self.is_news, |detail| detail.aria_live_polite())
+    }
+}
+
+impl<T: Into<SharedString>> From<T> for Detail {
+    fn from(text: T) -> Self {
+        Detail {
+            text: text.into(),
+            is_news: false,
+        }
+    }
+}
+
+fn title_column(title: SharedString) -> Div {
     v_flex()
         .flex_1()
         .min_w(px(0.))
         .gap(px(2.))
-        .child(
-            div()
-                .text_size(theme::text_body())
-                .line_height(px(20.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::text())
-                .child(marked(title.into())),
-        )
-        .when(!detail.is_empty(), |column| {
-            column.child(
-                div()
-                    .text_size(theme::text_small())
-                    .line_height(px(16.))
-                    .text_color(detail_color)
-                    .child(marked(detail)),
-            )
-        })
+        .child(title_text(title))
+}
+
+/// A title over its explanation, for a parent that is named after the title.
+pub fn titled(
+    title: impl Into<SharedString>,
+    detail: impl Into<Detail>,
+    detail_color: Hsla,
+) -> Div {
+    let detail = detail.into();
+    title_column(title.into()).when(!detail.text.is_empty(), |column| {
+        column.child(detail.read(detail_color))
+    })
+}
+
+/// The place in the code tells two rows with the same title apart, but not two rows of one list.
+#[track_caller]
+fn row_id(title: &SharedString) -> ElementId {
+    (ElementId::from(Location::caller()), title.clone()).into()
 }
 
 pub fn row() -> Div {
@@ -141,16 +189,46 @@ pub fn row() -> Div {
         .rounded(px(ROW_RADIUS))
 }
 
+/// The control is read as a part of the row, so "Remove" needs no name of its own. Rows of a list go
+/// into a `listed_row`.
+#[track_caller]
 pub fn control_row(
     title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
+    detail: impl Into<Detail>,
     control: impl IntoElement,
-) -> Div {
-    let title = titled(title, detail, theme::text_muted());
+) -> Stateful<Div> {
+    let name = title.into();
+    let title = titled(name.clone(), detail, theme::text_muted());
     row()
+        .id(row_id(&name))
+        .group_named(name)
         .flex_wrap()
         .child(title.min_w(px(TITLE_MIN_WIDTH)))
         .child(control)
+}
+
+/// Tells the rows of a list apart, whose titles can be the same.
+pub fn listed_row(id: impl Into<ElementId>, row: impl IntoElement) -> Stateful<Div> {
+    div().id(id).w_full().child(row)
+}
+
+/// One of several controls in a row, named for a screen reader only.
+pub fn named_part(name: impl Into<SharedString>, control: impl IntoElement) -> Stateful<Div> {
+    let name = name.into();
+    div().id(name.clone()).group_named(name).child(control)
+}
+
+/// A row that only says something.
+#[track_caller]
+pub fn note_row(title: impl Into<SharedString>, detail: impl Into<Detail>) -> Stateful<Div> {
+    let (title, detail): (SharedString, Detail) = (title.into(), detail.into());
+    row()
+        .id(row_id(&title))
+        .map(|row| match detail.text.is_empty() {
+            true => row.text_reading(title.clone()),
+            false => row.group_named(title.clone()),
+        })
+        .child(titled(title, detail, theme::text_muted()))
 }
 
 /// Several controls of one row, on more lines when they don't fit on one.
@@ -160,34 +238,24 @@ pub fn control_group() -> Div {
 
 /// Label above a full-width control. Use for text inputs so `Input::size_full`
 /// does not squeeze a horizontal title to zero width.
+#[track_caller]
 pub fn stacked_field(
     title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
+    detail: impl Into<Detail>,
     control: impl IntoElement,
-) -> Div {
-    let detail = detail.into();
+) -> Stateful<Div> {
+    let (title, detail): (SharedString, Detail) = (title.into(), detail.into());
     v_flex()
+        .id(row_id(&title))
+        .group_named(title.clone())
         .w_full()
         .px(px(ROW_INSET))
         .py(px(ROW_PADDING))
         .gap(px(6.))
         .rounded(px(ROW_RADIUS))
-        .child(
-            div()
-                .text_size(theme::text_body())
-                .line_height(px(20.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::text())
-                .child(marked(title.into())),
-        )
-        .when(!detail.is_empty(), |column| {
-            column.child(
-                div()
-                    .text_size(theme::text_small())
-                    .line_height(px(16.))
-                    .text_color(theme::text_muted())
-                    .child(marked(detail)),
-            )
+        .child(title_text(title))
+        .when(!detail.text.is_empty(), |column| {
+            column.child(detail.read(theme::text_muted()))
         })
         .child(div().w_full().child(control))
 }
@@ -199,7 +267,7 @@ pub fn toggle_row(
     detail_color: Hsla,
     on: bool,
 ) -> Stateful<Div> {
-    locked_toggle_row(id, title, detail, detail_color, on)
+    switch_row(id, title, detail, detail_color, on)
         .cursor_pointer()
         .hover(|row| row.bg(theme::popup_hover()))
 }
@@ -212,14 +280,37 @@ pub fn locked_toggle_row(
     detail_color: Hsla,
     on: bool,
 ) -> Stateful<Div> {
+    switch_row(id, title, detail, detail_color, on).aria_disabled(true)
+}
+
+/// The whole row is the switch: what is drawn inside it is its name and its description.
+fn switch_row(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    detail_color: Hsla,
+    on: bool,
+) -> Stateful<Div> {
+    let (title, detail) = (title.into(), detail.into());
+    let texts = title_column(title.clone()).when(!detail.is_empty(), |column| {
+        column.child(detail_text(detail.clone(), detail_color))
+    });
     row()
         .id(id)
-        .child(titled(title, detail, detail_color))
+        .role(Role::Switch)
+        .aria_label(title)
+        .when(!detail.is_empty(), |row| row.aria_description(detail))
+        .aria_toggled(on.into())
+        .child(texts)
         .child(switch(on))
 }
 
-pub fn caption(label: impl Into<SharedString>) -> Div {
+#[track_caller]
+pub fn caption(label: impl Into<SharedString>) -> Stateful<Div> {
+    let label = label.into();
     div()
+        .id(row_id(&label))
+        .heading_reading(label.clone())
         .w_full()
         .px(px(ROW_INSET))
         .pt(px(18.))
@@ -227,12 +318,14 @@ pub fn caption(label: impl Into<SharedString>) -> Div {
         .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
-        .child(marked(label.into()))
+        .child(marked(label))
 }
 
 pub fn text_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
+        .button_named(label.clone())
         .h(px(BUTTON_HEIGHT))
         .px(px(14.))
         .flex()
@@ -246,7 +339,7 @@ pub fn text_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> 
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text())
         .hover(|button| button.bg(theme::popup_hover()))
-        .child(label.into())
+        .child(label)
 }
 
 pub fn select_selector(id: &str) -> String {
@@ -301,8 +394,9 @@ pub fn menu_select(
     disabled: bool,
     build: impl Fn(PopupMenu) -> PopupMenu + 'static,
 ) -> impl IntoElement {
-    let id: ElementId = id.into();
+    let (id, label): (ElementId, SharedString) = (id.into(), label.into());
     Button::new(id.clone())
+        .accessibility_label(label.clone())
         .debug_selector(|| select_selector(&id.to_string()))
         .outline()
         .w(px(width))
@@ -315,7 +409,7 @@ pub fn menu_select(
                 .gap(px(8.))
                 .items_center()
                 .justify_between()
-                .child(div().flex_1().min_w_0().truncate().child(label.into()))
+                .child(div().flex_1().min_w_0().truncate().child(label))
                 .child(icon(IconName::ChevronDown, 12., theme::text_muted())),
         )
         .dropdown_menu(move |menu, _, _| build(menu))

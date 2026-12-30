@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
@@ -370,70 +371,82 @@ pub fn render_nav(
         )
         .child(
             v_flex()
-                .id("settings-nav-groups")
+                .id("settings-sections")
+                .role(Role::TabList)
                 .w_full()
                 .flex_1()
                 .min_h(px(0.))
-                .overflow_y_scrollbar()
                 .gap(px(ITEM_GAP))
-                .child(group(teams))
-                .when(nothing_found, |groups| {
-                    groups.child(
-                        div()
-                            .px(px(2. * NAV_PADDING_X))
-                            .py(px(ITEM_PADDING_Y))
-                            .text_size(theme::text_label())
-                            .text_color(theme::text_muted())
-                            .child(tr("settings.search.no_results")),
+                .child(
+                    v_flex()
+                        .id("settings-nav-groups")
+                        .w_full()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .overflow_y_scrollbar()
+                        .gap(px(ITEM_GAP))
+                        .child(group(teams))
+                        .when(nothing_found, |groups| {
+                            groups.child(
+                                div()
+                                    .px(px(2. * NAV_PADDING_X))
+                                    .py(px(ITEM_PADDING_Y))
+                                    .text_size(theme::text_label())
+                                    .text_color(theme::text_muted())
+                                    .child(read_news(
+                                        "settings-nav-no-results",
+                                        tr("settings.search.no_results"),
+                                    )),
+                            )
+                        })
+                        .when(!rusty.is_empty(), |groups| {
+                            groups
+                                .child(
+                                    // No debug_selector: scroll content bounds are unclipped, so a
+                                    // tagged divider under settings/nav false-overlaps sticky About.
+                                    div()
+                                        .w_full()
+                                        .h(px(1.))
+                                        .flex_none()
+                                        .mt(px(10.))
+                                        .bg(theme::border_strong()),
+                                )
+                                .child(
+                                    div()
+                                        .px(px(2. * NAV_PADDING_X))
+                                        .pt(px(12.))
+                                        .pb(px(6.))
+                                        .text_size(theme::text_small())
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme::text_muted())
+                                        .child(read_text("settings-nav-own", "RUSTY TEAMS")),
+                                )
+                                .child(group(rusty))
+                        }),
+                )
+                .when(help_shown || about_shown, |nav| {
+                    nav.child(
+                        v_flex()
+                            .w_full()
+                            .flex_none()
+                            .px(px(NAV_PADDING_X))
+                            .pt(px(6.))
+                            .gap(px(ITEM_GAP))
+                            .when(help_shown, |footer| {
+                                footer.child(
+                                    item(SettingsSection::Help)
+                                        .debug_selector(|| "settings/nav/help".into()),
+                                )
+                            })
+                            .when(about_shown, |footer| {
+                                footer.child(
+                                    item(SettingsSection::About)
+                                        .debug_selector(|| "settings/nav/about".into()),
+                                )
+                            }),
                     )
-                })
-                .when(!rusty.is_empty(), |groups| {
-                    groups
-                        .child(
-                            // No debug_selector: scroll content bounds are unclipped, so a
-                            // tagged divider under settings/nav false-overlaps sticky About.
-                            div()
-                                .w_full()
-                                .h(px(1.))
-                                .flex_none()
-                                .mt(px(10.))
-                                .bg(theme::border_strong()),
-                        )
-                        .child(
-                            div()
-                                .px(px(2. * NAV_PADDING_X))
-                                .pt(px(12.))
-                                .pb(px(6.))
-                                .text_size(theme::text_small())
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme::text_muted())
-                                .child("RUSTY TEAMS"),
-                        )
-                        .child(group(rusty))
                 }),
         )
-        .when(help_shown || about_shown, |nav| {
-            nav.child(
-                v_flex()
-                    .w_full()
-                    .flex_none()
-                    .px(px(NAV_PADDING_X))
-                    .pt(px(6.))
-                    .gap(px(ITEM_GAP))
-                    .when(help_shown, |footer| {
-                        footer.child(
-                            item(SettingsSection::Help)
-                                .debug_selector(|| "settings/nav/help".into()),
-                        )
-                    })
-                    .when(about_shown, |footer| {
-                        footer.child(
-                            item(SettingsSection::About)
-                                .debug_selector(|| "settings/nav/about".into()),
-                        )
-                    }),
-            )
-        })
 }
 
 fn nav_item(
@@ -444,6 +457,9 @@ fn nav_item(
     let label_text = label(section);
     h_flex()
         .id(element_id(section))
+        .role(Role::Tab)
+        .aria_label(label_text.clone())
+        .aria_selected(active)
         .debug_selector(move || item_selector(section))
         .w_full()
         .min_h(px(ITEM_MIN_HEIGHT))
@@ -479,7 +495,7 @@ fn nav_item(
                 .min_w_0()
                 .child(label_text),
         )
-        .on_click(move |_, window, cx| on_select(section, window, cx))
+        .on_press(move |_, window, cx| on_select(section, window, cx))
 }
 
 #[cfg(test)]

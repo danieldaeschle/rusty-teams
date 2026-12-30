@@ -13,7 +13,7 @@ use crate::views::settings_rows::{Choice, control_row, select_with_width};
 const SELECT_WIDTH: f32 = 240.;
 const FIRST_DAY_CHOICES: [Weekday; 3] = [Weekday::Mon, Weekday::Sun, Weekday::Sat];
 
-pub fn rows(app: &Entity<AppState>, cx: &App) -> Vec<Div> {
+pub fn rows(app: &Entity<AppState>, cx: &App) -> Vec<Stateful<Div>> {
     let state = app.read(cx);
     let prefs = state.regional_prefs;
     let system = SystemFormat::read();
