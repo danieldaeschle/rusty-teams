@@ -302,7 +302,7 @@ impl CalendarState {
 
     /// A closed calendar does not reload, so what a poll found deleted goes from its copies here,
     /// also from those saved for the next time it opens.
-    pub(crate) fn drop_deleted_events(&mut self, cx: &gpui_kit::App) {
+    pub(crate) fn drop_deleted_events(&mut self, cx: &mut Context<Self>) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
@@ -325,14 +325,24 @@ impl CalendarState {
             })
         };
         let week = &mut self.calendar_week;
-        for events in [
-            &mut week.events,
-            &mut week.source_events,
-            &mut week.restored_events,
-        ] {
-            events.retain(|event| !gone(event));
-        }
+        week.source_events.retain(|event| !gone(event));
+        week.restored_events.retain(|event| !gone(event));
+        self.merge_copies_again();
         self.save_calendar_cache();
+        self.report_grid(cx);
+    }
+
+    /// A meeting that lost the copy shown for it shows another one that is left.
+    fn merge_copies_again(&mut self) {
+        let home = store::load_calendar_accounts(&self.store).home;
+        let week = &mut self.calendar_week;
+        let mut events = merge_fresh_and_restored(
+            &week.source_events,
+            &week.restored_events,
+            home_calendar(&home),
+        );
+        retain_peek_details(&week.events, &mut events);
+        week.events = events;
     }
 
     /// Reload the visible range after an agenda poll while the calendar is on screen.

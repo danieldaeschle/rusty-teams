@@ -2199,7 +2199,12 @@ mod tests {
                 vec![],
                 with_google.clone(),
             ),
-            (&outlook_only, vec![other], google_failed, with_google),
+            (
+                &outlook_only,
+                vec![other.clone()],
+                google_failed,
+                with_google,
+            ),
         ] {
             let (app, calendar) = in_agenda_and_grid(&[], std::slice::from_ref(shown), cx);
             calendar.update(cx, |state, _| {
@@ -2208,6 +2213,12 @@ mod tests {
             poll(&app, listed, failed, cx);
             let left = calendar.read_with(cx, |state, _| state.calendar_week.source_events.clone());
             assert_eq!(left, kept);
+            // The reminders read the grid, where the first copy left now stands for the meeting.
+            let in_grid = app.read_with(cx, |state, _| state.grid_events.events.clone());
+            let ids = |events: &[CalendarEvent]| -> Vec<String> {
+                events.iter().map(|event| event.object_id.clone()).collect()
+            };
+            assert_eq!(ids(&in_grid), ids(&[kept[0].clone(), other.clone()]));
         }
     }
 }
