@@ -170,6 +170,8 @@ Base and token resource come from `POST {origin}/api/authsvc/v1.0/authz` (`crate
 | `/me/reportmyactivity/` | POST | `crates/chatsvc/src/presence.rs` | active / inactive | W | no |
 | `/me/publishnote` | PUT | `crates/chatsvc/src/presence.rs` | status note | W | partly - `setStatusMessage`; no "show when messaged" flag |
 | `/me/workLocation/` | PUT | `crates/chatsvc/src/presence.rs` | work location | W | no |
+| `teams.cloud.microsoft/loc/<region>/v1/me/ssid-allowlist` | GET | `crates/chatsvc/src/workplace.rs` | names of the organization's Wi-Fi networks, `{SSIDList: [..]}`. Base from `regionGtms.iC3LocationService`, token for `ic3.teams.office.com`, header `x-ms-endpoint-id` | R | no |
+| `teams.cloud.microsoft/loc/<region>/v1/me/endpoints/{endpointId}/location/network`, `/location/wifiNetwork` | PUT, DELETE | `crates/chatsvc/src/workplace.rs` | sets the work location from the Wi-Fi network this device is on, or takes it back after leaving. 200 names the building, 207 is the office without a building, 404 an unknown place. Only when `teamsWorkLocationDetectionPolicy` allows it and the user turned it on (`placesSettings.autoUpdateLocationPreference`). Not tried live | W | no |
 
 ## Trouter (push)
 

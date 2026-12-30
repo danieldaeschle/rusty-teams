@@ -93,6 +93,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.privacy.manage_vips"),
             tr("settings.chats.read_receipts"),
             tr("settings.privacy.in_reports"),
+            tr("settings.privacy.location"),
             tr("settings.caption.blocked_contacts"),
         ],
         SettingsSection::Notifications => vec![
@@ -591,6 +592,7 @@ mod tests {
                 "settings.privacy.manage_vips",
                 "settings.chats.read_receipts",
                 "settings.privacy.in_reports",
+                "settings.privacy.location",
                 "settings.caption.blocked_contacts",
             ],
             SettingsSection::Chats => &[

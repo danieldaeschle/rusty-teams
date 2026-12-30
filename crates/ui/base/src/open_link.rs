@@ -290,6 +290,11 @@ pub fn open_notification_settings(cx: &mut App) {
     });
 }
 
+/// The page of the system settings where the user lets apps see the location.
+pub fn open_location_settings(cx: &mut App) {
+    cx.open_url("ms-settings:privacy-location");
+}
+
 /// The page of the Windows settings where the user picks this app for a kind of link.
 pub fn open_default_apps_settings(cx: &mut App) {
     cx.open_url(&default_apps_page(&crate::app_name()));

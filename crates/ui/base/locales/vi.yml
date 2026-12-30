@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Bạn vẫn có thể nhận thông báo từ các liên hệ VIP (những người rất quan trọng) ngay cả khi trạng thái của bạn là Không làm phiền."
     in_reports: "Xác định tôi trong báo cáo tham dự"
     in_reports_detail: "Cho người tổ chức cuộc họp hoặc hội thảo trên web biết thông tin tham dự của bạn."
+    location: "Quản lý địa điểm làm việc của tôi"
+    location_detail: "Tự động đặt vị trí của tôi trên mọi thiết bị khi kết nối với mạng và thiết bị của tổ chức."
+    location_hidden: "Chúng tôi không thể tự động đặt vị trí công việc của bạn trên thiết bị này. Bạn sẽ cần bật quyền vị trí của hệ điều hành cho Rusty Teams. Sau khi bật, hãy khởi động lại Rusty Teams để áp dụng thay đổi."
+    location_open: "Mở cài đặt Quyền riêng tư vị trí hệ điều hành"
   chats:
     unblock: "Bỏ chặn"
     no_blocked: "Không có liên hệ bị chặn"

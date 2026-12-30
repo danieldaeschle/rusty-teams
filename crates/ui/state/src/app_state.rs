@@ -555,6 +555,7 @@ pub struct AppState {
     /// The call has the sound choice of one share, not the saved one.
     pub(crate) call_share_sound_once: Option<bool>,
     pub recording_policy: teams_core::RecordingPolicy,
+    pub workplace: crate::workplace_link::Workplace,
     pub allow_priority_messages: bool,
     pub(crate) safe_links: crate::safe_links::SafeLinks,
     /// The user ids of the people who come through "Do not disturb".
@@ -1117,6 +1118,7 @@ impl AppState {
             call_share_sound: false,
             call_share_sound_once: None,
             recording_policy: teams_core::RecordingPolicy::default(),
+            workplace: Default::default(),
             allow_priority_messages: true,
             safe_links: Default::default(),
             priority_contacts: Default::default(),
@@ -3828,6 +3830,10 @@ impl AppState {
                 self.browser_sign_in = sign_in;
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
+                cx.notify();
+            }
+            BackendEvent::Workplace(workplace) => {
+                self.workplace = workplace;
                 cx.notify();
             }
             BackendEvent::LoginEnded(ended) => {

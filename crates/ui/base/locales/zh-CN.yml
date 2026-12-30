@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "即使在请勿打扰状态下，你仍然可以接收来自 VIP (非常重要的人) 的通知。"
     in_reports: "在出勤报告中识别我的身份"
     in_reports_detail: "让会议或活动组织者知道你的出席信息。"
+    location: "管理我的工作位置"
+    location_detail: "连接到组织的网络和设备时，在所有设备上自动设置我的位置。"
+    location_hidden: "无法在此设备上自动设置你的工作位置。需要为 Rusty Teams 启用 OS 位置权限。启用后，重启 Rusty Teams 以应用更改。"
+    location_open: "打开操作系统位置隐私设置"
   chats:
     unblock: "取消阻止"
     no_blocked: "没有已阻止的联系人"

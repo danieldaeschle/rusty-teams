@@ -342,7 +342,7 @@ fn endpoint_body(
     })
 }
 
-fn endpoint_headers(endpoint_id: &str) -> Vec<(String, String)> {
+pub(crate) fn endpoint_headers(endpoint_id: &str) -> Vec<(String, String)> {
     let mut headers = service_headers(WEB_USER_AGENT);
     headers.insert(1, (ENDPOINT_ID_HEADER.into(), endpoint_id.to_owned()));
     headers

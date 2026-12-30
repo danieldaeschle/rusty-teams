@@ -131,6 +131,7 @@ pub enum BackendEvent {
     SignInHost(Option<String>),
     /// Microsoft ended the login while the tokens already there still work, or it works again.
     LoginEnded(bool),
+    Workplace(crate::workplace_link::Workplace),
     Engine(Arc<Engine>),
     // Registration stays at home; conversation metadata belongs to this org.
     Calls(Arc<CallLauncher>, Arc<Session>),
@@ -210,6 +211,7 @@ impl BackendEvent {
             BackendEvent::BrowserSignIn(_) => "BrowserSignIn".into(),
             BackendEvent::SignInHost(_) => "SignInHost".into(),
             BackendEvent::LoginEnded(ended) => format!("LoginEnded({ended})"),
+            BackendEvent::Workplace(_) => "Workplace".into(),
             BackendEvent::Engine(_) => "Engine".into(),
             BackendEvent::Calls(..) => "Calls".into(),
             BackendEvent::CallPresence(_) => "CallPresence".into(),
@@ -877,6 +879,7 @@ impl OrgBackend {
             store,
             engine,
         } = self;
+        let at_work = activity.clone();
         // Owned here, so stopping a guest org stops all of its loops.
         let mut tasks = tokio::task::JoinSet::new();
         tasks.spawn(forward_core_events(engine.clone(), events.clone()));
@@ -928,6 +931,13 @@ impl OrgBackend {
         // A guest has no calendar in the org it visits: the home org keeps the Outlook calendar.
         if guest_tenant.is_none() {
             tasks.spawn(login_watch(home.session.clone(), events.clone()));
+            tasks.spawn(crate::workplace_link::run(
+                session.clone(),
+                engine.clone(),
+                store.clone(),
+                at_work,
+                events.clone(),
+            ));
             tasks.spawn(calendar_loop(
                 home.account.clone(),
                 home.session.clone(),

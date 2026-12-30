@@ -171,6 +171,21 @@ impl AppState {
         })
     }
 
+    /// "Manage my work location"; `None` where the organization or the system leaves no choice.
+    pub fn updates_work_location(&self) -> Option<bool> {
+        let policy = match self.mode.demo {
+            true => chatsvc::workplace::WorkplacePolicy {
+                allowed: true,
+                on_by_default: false,
+            },
+            false => self.workplace.policy,
+        };
+        policy.allowed.then(|| {
+            let chosen = self.account_chat_settings().update_location;
+            crate::workplace_link::wanted(policy, chosen)
+        })
+    }
+
     /// The list on the account; the caller shows the change once this answers `true`.
     pub fn set_priority_contact(
         &mut self,

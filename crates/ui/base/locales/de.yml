@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Sie können Benachrichtigungen von VIPs (sehr wichtigen Personen) auch erhalten, wenn Ihr Status «Nicht stören» ist."
     in_reports: "Mich in Anwesenheitsberichten identifizieren"
     in_reports_detail: "Teilen Sie dem Besprechungs- oder Ereignisorganisator Ihre Anwesenheitsinformationen mit."
+    location: "Meinen Arbeitsplatz verwalten"
+    location_detail: "Meinen Ort auf allen Geräten automatisch festlegen, wenn eine Verbindung mit den Netzwerken und Geräten meiner Organisation hergestellt wird."
+    location_hidden: "Wir können Ihren Arbeitsort auf diesem Gerät nicht automatisch festlegen. Sie müssen die Standortberechtigungen des Betriebssystems für Rusty Teams aktivieren. Starten Sie Rusty Teams nach der Aktivierung neu, um die Änderung anzuwenden."
+    location_open: "Datenschutzeinstellungen für Betriebssystemspeicherort öffnen"
   chats:
     unblock: "Entsperren"
     no_blocked: "Keine blockierten Kontakte"

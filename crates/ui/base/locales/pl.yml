@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Możesz otrzymywać powiadomienia od VIP(bardzo ważnych osób) nawet wtedy, gdy masz status Nie przeszkadzać."
     in_reports: "Zidentyfikuj mnie w raportach obecności"
     in_reports_detail: "Przekaż organizatorowi spotkania lub wydarzenia informacje o swojej obecności."
+    location: "Zarządzaj moją lokalizacją pracy"
+    location_detail: "Automatycznie ustaw moją lokalizację na wszystkich urządzeniach podczas łączenia się z sieciami i urządzeniami mojej organizacji."
+    location_hidden: "Nie możemy automatycznie ustawić Twojej lokalizacji pracy na tym urządzeniu. Musisz włączyć uprawnienia lokalizacji systemu operacyjnego dla usługi Rusty Teams. Po włączeniu uruchom ponownie usługę Rusty Teams, aby zastosować zmianę."
+    location_open: "Otwórz ustawienia prywatności lokalizacji systemu operacyjnego"
   chats:
     unblock: "Odblokuj"
     no_blocked: "Brak zablokowanych kontaktów"

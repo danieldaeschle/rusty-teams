@@ -11,6 +11,7 @@ use crate::messaging_policy::{
 use crate::pins::{CsaTransport, DEFAULT_REGION, SessionTransport};
 use crate::recording_policy::{RecordingPolicy, parse_recording_policy, recording_policy_body};
 use crate::translate::language_code;
+use crate::workplace::{self, WorkplacePolicy};
 
 const SKYPE_SCOPE: &str = "user_impersonation";
 const CLIENT_TYPE: &str = "TeamsV2Web";
@@ -215,6 +216,20 @@ impl<T: CsaTransport> LanguageSettingsClient<T> {
             .await?;
         ensure_success(&answer)?;
         Ok(parse_recording_policy(&answer.body))
+    }
+
+    pub async fn read_workplace_policy(&self) -> Result<WorkplacePolicy> {
+        let url = format!("{}/useraggregatesettings", self.base_url);
+        let answer = self
+            .transport
+            .send(with_headers(Request::with_body(
+                Method::Post,
+                url,
+                workplace::policy_body(),
+            )))
+            .await?;
+        ensure_success(&answer)?;
+        Ok(workplace::parse_policy(&answer.body))
     }
 
     pub async fn read_allow_priority_messages(&self) -> Result<bool> {

@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "상태가 방해 금지인 경우에도 VIP(매우 중요한 사람)로부터 알림을 받을 수 있습니다."
     in_reports: "참석 보고서에서 나를 식별합니다"
     in_reports_detail: "모임 또는 이벤트 이끌이가 사용자의 참석 정보를 알 수 있도록 합니다."
+    location: "내 근무지 위치 관리"
+    location_detail: "조직의 네트워크와 디바이스에 연결할 때 모든 디바이스에서 자동으로 내 위치를 설정합니다."
+    location_hidden: "이 디바이스에서 회사 위치를 자동으로 설정할 수 없습니다. Rusty Teams에 대한 OS 위치 권한을 사용하도록 설정해야 합니다. 사용하도록 설정되면 Rusty Teams를 다시 시작하여 변경 내용을 적용합니다."
+    location_open: "OS 위치 개인 정보 설정 열기"
   chats:
     unblock: "차단 해제"
     no_blocked: "차단된 대화 상대 없음"

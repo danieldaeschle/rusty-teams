@@ -1,3 +1,4 @@
+use chatsvc::workplace::WorkplacePolicy;
 use chatsvc::{RecordingPolicy, SafeLinksPolicy, StorylinePolicy};
 
 use crate::engine::SyncEngine;
@@ -7,6 +8,10 @@ use crate::remote::Remote;
 impl<R: Remote> SyncEngine<R> {
     pub async fn recording_policy(&self) -> Result<RecordingPolicy> {
         self.remote.recording_policy().await
+    }
+
+    pub async fn workplace_policy(&self) -> Result<WorkplacePolicy> {
+        self.remote.workplace_policy().await
     }
 
     pub async fn priority_contacts(&self) -> Result<Vec<String>> {

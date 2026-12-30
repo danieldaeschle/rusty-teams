@@ -76,6 +76,7 @@ pub mod user_profiles;
 pub mod window;
 mod workflow_ids;
 pub mod workflows;
+pub mod workplace;
 
 const CLIENT_VERSION: &str = "1415/26091712213";
 

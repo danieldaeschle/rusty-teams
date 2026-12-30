@@ -9,6 +9,8 @@ use crate::settings::UserSettings;
 const READ_RECEIPTS_KEY: &str = "readReceiptsEnabled";
 const MEETING_REPORT_KEY: &str = "showInMeetingReport";
 const CALL_ACCESSIBILITY_KEY: &str = "callAccessibilitySettings";
+const PLACES_KEY: &str = "placesSettings";
+const UPDATE_LOCATION_FIELD: &str = "autoUpdateLocationPreference";
 const SIGN_LANGUAGE_FIELD: &str = "accessibilityModeEnabledV2";
 const SIGN_INTERPRETERS_FIELD: &str = "selectedDHHInterpreters";
 const MESSAGE_DENSITY_KEY: &str = "messageDensity";
@@ -60,7 +62,8 @@ const EVENT_FORWARD_FIELDS: [&str; 4] = [
     "privateMeetingForwardedNotificationWithTwoAttendee",
     "privateMeetingForwardedNotificationWithAttendeeAndTotal",
 ];
-const ACCOUNT_KEYS: [&str; 7] = [
+const ACCOUNT_KEYS: [&str; 8] = [
+    PLACES_KEY,
     CALL_ACCESSIBILITY_KEY,
     READ_RECEIPTS_KEY,
     MEETING_REPORT_KEY,
@@ -277,6 +280,8 @@ pub struct ChatAccountSettings {
     pub read_receipts: bool,
     /// "Identify me in attendance reports"; `None` until the user chooses, then the policy decides.
     pub in_attendance_reports: Option<bool>,
+    /// Set the work location from the organization's networks; `None` until the user chooses.
+    pub update_location: Option<bool>,
     pub message_density: MessageDensity,
     pub enter_key: EnterKeyBehavior,
     pub up_arrow: UpArrowBehavior,
@@ -289,6 +294,7 @@ impl Default for ChatAccountSettings {
         ChatAccountSettings {
             read_receipts: true,
             in_attendance_reports: None,
+            update_location: None,
             message_density: MessageDensity::default(),
             enter_key: EnterKeyBehavior::default(),
             up_arrow: UpArrowBehavior::default(),
@@ -315,6 +321,7 @@ pub enum ChatSettingChange {
     },
     ReadReceipts(bool),
     InAttendanceReports(bool),
+    UpdateLocation(bool),
     MessageDensity(MessageDensity),
     EnterKey(EnterKeyBehavior),
     UpArrow(UpArrowBehavior),
@@ -397,6 +404,14 @@ impl ChatSettingsDocument {
                 .and_then(flag)
                 .unwrap_or(defaults.read_receipts),
             in_attendance_reports: self.properties.get(MEETING_REPORT_KEY).and_then(flag),
+            update_location: match text_at(
+                &self.json_property(PLACES_KEY),
+                &[UPDATE_LOCATION_FIELD],
+            ) {
+                Some("Enabled") => Some(true),
+                Some("Disabled") => Some(false),
+                _ => None,
+            },
             message_density: self
                 .properties
                 .get(MESSAGE_DENSITY_KEY)
@@ -468,6 +483,12 @@ impl ChatSettingsDocument {
             }
             ChatSettingChange::InAttendanceReports(identified) => {
                 (MEETING_REPORT_KEY, Value::String(identified.to_string()))
+            }
+            ChatSettingChange::UpdateLocation(enabled) => {
+                let mut places = self.json_property(PLACES_KEY);
+                let choice = if enabled { "Enabled" } else { "Disabled" };
+                places.insert(UPDATE_LOCATION_FIELD.to_owned(), json!(choice));
+                (PLACES_KEY, Value::String(Value::Object(places).to_string()))
             }
             ChatSettingChange::MessageDensity(density) => (
                 MESSAGE_DENSITY_KEY,
@@ -698,6 +719,7 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
         | ChatSettingChange::SignInterpreter { .. }
         | ChatSettingChange::ReadReceipts(_)
         | ChatSettingChange::InAttendanceReports(_)
+        | ChatSettingChange::UpdateLocation(_)
         | ChatSettingChange::MessageDensity(_)
         | ChatSettingChange::EnterKey(_)
         | ChatSettingChange::EventInvites(_)
@@ -837,6 +859,23 @@ mod tests {
             ("showInMeetingReport", json!("false"))
         );
         assert_eq!(document.settings().in_attendance_reports, Some(false));
+    }
+
+    #[test]
+    fn the_automatic_work_location_is_saved_beside_the_other_places() {
+        let mut document = ChatSettingsDocument::from_properties(&json!({
+            "placesSettings": "{\"autoUpdateLocationPreference\":\"Unknown\",\"nearbyBadgeCompleted\":true}"
+        }));
+        assert_eq!(document.settings().update_location, None);
+        let (name, value) = document.apply(ChatSettingChange::UpdateLocation(true));
+        assert_eq!(name, "placesSettings");
+        assert_eq!(
+            parsed(value.as_str().unwrap()),
+            json!({"autoUpdateLocationPreference": "Enabled", "nearbyBadgeCompleted": true})
+        );
+        assert_eq!(document.settings().update_location, Some(true));
+        document.apply(ChatSettingChange::UpdateLocation(false));
+        assert_eq!(document.settings().update_location, Some(false));
     }
 
     #[test]

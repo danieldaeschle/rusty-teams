@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Môžete dostávať oznámenia od VIPveľmi dôležitých ľudí aj v prípade, že máte nastavený stav Nerušiť."
     in_reports: "Identifikovať ma v zostavách o účasti"
     in_reports_detail: "Poskytnite organizátorovi schôdze alebo udalosti informácie o svojej dochádzke."
+    location: "Spravovať moju polohu práce"
+    location_detail: "Automaticky nastaviť moju polohu vo všetkých zariadeniach pri pripájaní k sieťam a zariadeniam mojej organizácie."
+    location_hidden: "Nepodarilo sa nám automaticky nastaviť vašu polohu práce v tomto zariadení. Budete musieť povoliť prístupové povolenia operačného systému na polohu pre aplikáciu Rusty Teams. Po zapnutí reštartujte aplikáciu Rusty Teams, aby sa zmena použila."
+    location_open: "Otvoriť nastavenia ochrany osobných údajov operačného systému"
   chats:
     unblock: "Odblokovať"
     no_blocked: "Žiadne zablokované kontakty"

@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Vous pouvez recevoir des notifications de vos contacts VIP (personnes très importantes) même lorsque votre statut est défini sur « Ne pas déranger »."
     in_reports: "M’identifier dans les rapports de présence"
     in_reports_detail: "Informez l’organisateur de la réunion ou de l’événement de vos informations de participation."
+    location: "Gérer mon emplacement professionnel"
+    location_detail: "Définissez automatiquement mon emplacement sur tous les appareils lors de la connexion aux réseaux et appareils de mon organisation."
+    location_hidden: "Nous ne pouvons pas définir automatiquement votre lieu de travail sur cet appareil. Vous devrez activer les autorisations de localisation du système d'exploitation pour Rusty Teams. Une fois cette fonction activée, redémarrez Rusty Teams pour appliquer la modification."
+    location_open: "Ouvrir les paramètres de confidentialité de l'emplacement du système d'exploitation"
   chats:
     unblock: "Débloquer"
     no_blocked: "Aucun contact bloqué"

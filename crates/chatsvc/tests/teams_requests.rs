@@ -17,6 +17,7 @@ use chatsvc::presence::{
     WorkLocationKind,
 };
 use chatsvc::recap::RecordingFile;
+use chatsvc::workplace::{CheckIn, WifiNetwork, WorkplaceService};
 use chatsvc::{
     ActivityFeed, ChatRequests, Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result,
     ScheduledDrafts, TeamAdmin, TeamPrivacy, ThreadMembers,
@@ -29,6 +30,7 @@ const CHAT: &str = "19:chat@thread.v2";
 const PERSON: &str = "00000000-0000-0000-0000-0000000000aa";
 const SERVICE: &str = "https://teams.cloud.microsoft/api/chatsvc/emea/";
 const PRESENCE_SERVICE: &str = "https://presence.teams.microsoft.com/";
+const LOCATION_SERVICE: &str = "https://teams.cloud.microsoft/loc/emea/";
 const MIDDLE_TIER: &str = "https://teams.cloud.microsoft/api/mt/emea/";
 const PERSONAL_PRESENCE_SERVICE: &str = "https://teams.live.com/ups/global/";
 const PERSONAL_SERVICE: &str = "https://teams.live.com/api/chatsvc/consumer/";
@@ -117,6 +119,7 @@ fn check(name: &str, request: &Request) {
         Some("personal presence") => PERSONAL_PRESENCE_SERVICE,
         Some("middle tier") => MIDDLE_TIER,
         Some("chat list service") => "https://teams.cloud.microsoft/api/csa/emea/api/v1/",
+        Some("location") => LOCATION_SERVICE,
         Some("sharepoint") => "https://contoso-my.sharepoint.com/_api/v2.1/",
         Some("provisioning") => "https://teams.cloud.microsoft/fabric/emea/templates/api/",
         _ => SERVICE,
@@ -371,6 +374,23 @@ async fn the_status_is_set_as_teams_does() {
     check("register this device", &recorder.only());
     presence.unregister_endpoint("device").await.unwrap();
     check("remove this device", &recorder.only());
+}
+
+#[tokio::test]
+async fn the_office_network_sets_the_work_location_as_teams_does() {
+    let recorder = Recorder::answering(json!({"placeId": "place", "name": "Building 1"}));
+    let base = LOCATION_SERVICE.trim_end_matches('/').to_owned();
+    let workplace = WorkplaceService::with_transport(&recorder, base);
+    let network = WifiNetwork {
+        name: "Contoso".into(),
+        access_point: "00:01:02:03:04:05".into(),
+    };
+    let at = DateTime::<Utc>::from_timestamp(1_790_000_000, 0).unwrap();
+    let place = workplace.check_in("device", &network, at).await.unwrap();
+    assert_eq!(place, CheckIn::Building("Building 1".into()));
+    check("join the office network", &recorder.only());
+    workplace.check_out("device").await.unwrap();
+    check("leave the office network", &recorder.only());
 }
 
 #[tokio::test]

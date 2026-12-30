@@ -724,6 +724,26 @@
         "locationIdType?": "<number>"
       }
     },
+    "join the office network": {
+      "source": "Teams web worker inner~1-bcc041b2085f37ac, workplace check-in with the Wi-Fi network (static trace)",
+      "service": "location",
+      "method": "PUT",
+      "path": "v1/me/endpoints/{endpoint}/location/network",
+      "body": {
+        "bssid": "<string>",
+        "ssid": "<string>",
+        "eventTime": "<string>",
+        "shouldUpdate": true,
+        "canShareLocationDetails": true
+      }
+    },
+    "leave the office network": {
+      "source": "Teams web worker inner~1-bcc041b2085f37ac, workplace check-out (static trace)",
+      "service": "location",
+      "method": "DELETE",
+      "path": "v1/me/endpoints/{endpoint}/location/wifiNetwork",
+      "body": null
+    },
     "report activity": {
       "source": "presence-service `k`",
       "service": "presence",

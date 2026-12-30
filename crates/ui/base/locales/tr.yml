@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Durumunuz Rahatsız Etmeyin olsa bile VIPs'den (çok önemli kişiler) bildirim alabilirsiniz."
     in_reports: "Katılım raporlarında beni tanımla"
     in_reports_detail: "Toplantı veya etkinlik düzenleyicinin katılım bilgilerinizi öğrenmesine izin verin."
+    location: "İş yeri konumumu yönet"
+    location_detail: "Kuruluşumdaki ağlara ve cihazlara bağlanırken konumumu tüm cihazlarda otomatik olarak ayarla."
+    location_hidden: "Bu cihazda iş konumunuzu otomatik olarak ayarlayamıyoruz. Rusty Teams için işletim sistemi konum izinlerini etkinleştirmeniz gerekiyor. İzinleri etkinleştirildikten sonra, değişikliği uygulamak için Rusty Teams'i yeniden başlatın."
+    location_open: "İşletim Sistemi Konumu Gizlilik Ayarlarını Aç"
   chats:
     unblock: "Engellemeyi kaldır"
     no_blocked: "Engellenen kişi yok"

@@ -9,6 +9,7 @@ use chatsvc::sound_settings::{SoundSettings, SoundSettingsClient};
 use chatsvc::substrate_search::{
     QueryRequest, QueryResults, SearchIdentity, SearchSession, SubstrateSearch, Suggestions,
 };
+use chatsvc::workplace::WorkplacePolicy;
 use chatsvc::{
     ActivityFeed, ActivitySnapshot, AppBarClient, AppConsumptionHorizon, ChatNotificationMode,
     ChatNotificationWrite, ChatSettingChange, ChatSettingsClient, ChatSettingsDocument,
@@ -925,6 +926,10 @@ pub trait Remote {
 
     async fn patch_language_settings(&self, _patch: serde_json::Value) -> Result<()> {
         Err(Error::Unsupported("translation settings"))
+    }
+
+    async fn workplace_policy(&self) -> Result<WorkplacePolicy> {
+        Err(Error::Unsupported("workplace policy"))
     }
 
     async fn recording_policy(&self) -> Result<RecordingPolicy> {
@@ -2444,6 +2449,12 @@ impl Remote for Graph {
 
     async fn language_settings(&self) -> Result<LanguageSettings> {
         Ok(LanguageSettingsClient::new(self.session()).read().await?)
+    }
+
+    async fn workplace_policy(&self) -> Result<WorkplacePolicy> {
+        Ok(LanguageSettingsClient::new(self.session())
+            .read_workplace_policy()
+            .await?)
     }
 
     async fn recording_policy(&self) -> Result<RecordingPolicy> {

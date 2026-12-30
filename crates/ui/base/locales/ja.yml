@@ -389,6 +389,10 @@ settings:
     manage_vips_detail: "状態が応答不可の場合でも、VIP(非常に重要なユーザー) からの通知を受け取ることができます。"
     in_reports: "出席レポートで自分を識別する"
     in_reports_detail: "会議またはイベントの開催者に出席情報を知らせます。"
+    location: "勤務先の場所を管理する"
+    location_detail: "組織のネットワークとデバイスに接続するときに、すべてのデバイスで場所を自動的に設定します。"
+    location_hidden: "このデバイスでは作業場所を自動的に設定できません。Rusty Teams の OS の位置情報アクセス許可を有効にする必要があります。有効にしたら、Rusty Teams を再起動して変更を適用してください。"
+    location_open: "OS の位置情報のプライバシーの設定を開く"
   chats:
     unblock: "ブロック解除"
     no_blocked: "ブロックされた連絡先はありません"

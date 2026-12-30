@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "即使您的狀態為 [請勿打擾]，您也可以從 VIP(非常重要的人) 收到通知。"
     in_reports: "在出席報告中識別我"
     in_reports_detail: "讓會議或事件召集人知道您的出席資訊。"
+    location: "管理我的工作位置"
+    location_detail: "連線到我組織的網路和裝置時，自動在所有裝置上設定我的位置。"
+    location_hidden: "我們無法在此裝置上自動設定您的工作位置。您需要啟用 Rusty Teams 的作業系統位置權限。啟用後，請重新啟動 Rusty Teams 以套用變更。"
+    location_open: "開啟 [作業系統位置隱私權] 設定"
   chats:
     unblock: "解除封鎖"
     no_blocked: "沒有已封鎖的連絡人"

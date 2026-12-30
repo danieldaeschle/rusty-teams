@@ -84,6 +84,8 @@ pub struct ServiceEndpoints {
     pub registrar: String,
     pub conversation_service_url: String,
     pub presence: PresenceEndpoint,
+    /// The service behind the automatic work location.
+    pub location: Option<String>,
     pub trouter_host: Option<String>,
     /// Validated origin of the Teams tab (`location.origin`), set once `region_gtms.js` succeeds.
     /// `None` until discovery runs, so native callers never guess a commercial host for sovereign tabs.
@@ -103,6 +105,7 @@ impl Default for ServiceEndpoints {
             registrar: DEFAULT_REGISTRAR.to_owned(),
             conversation_service_url: DEFAULT_CONVERSATION_SERVICE.to_owned(),
             presence: PresenceEndpoint::default(),
+            location: None,
             trouter_host: None,
             authz_origin: None,
         }
@@ -214,6 +217,7 @@ struct DiscoveredFields {
     registrar: Option<DiscoveredUrl>,
     conversation_service_url: Option<DiscoveredUrl>,
     presence: Option<PresenceEndpoint>,
+    location: Option<String>,
     trouter_host: Option<String>,
     authz_origin: Option<String>,
     copilot_licence: Option<bool>,
@@ -260,6 +264,7 @@ impl DiscoveredFields {
                 previous.conversation_service_url.as_ref(),
             ),
             presence: previous.presence.clone().or(self.presence),
+            location: self.location.or_else(|| previous.location.clone()),
             trouter_host: previous.trouter_host.clone().or(self.trouter_host),
             authz_origin: previous.authz_origin.clone().or(self.authz_origin),
             copilot_licence: self.copilot_licence.or(previous.copilot_licence),
@@ -285,6 +290,7 @@ impl DiscoveredFields {
                 .map(|value| value.url)
                 .unwrap_or(defaults.conversation_service_url),
             presence: self.presence.unwrap_or(defaults.presence),
+            location: self.location,
             trouter_host: self.trouter_host,
             authz_origin: self.authz_origin,
         }
@@ -575,7 +581,11 @@ fn discover_from_region_gtms(gtms: &Value) -> Option<DiscoveredFields> {
         .and_then(clean_conversation_service_url)
         .map(DiscoveredUrl::explicit);
 
+    let location =
+        str_field("iC3LocationService").and_then(|raw| clean_service_url(raw, &TEAMS_FRONT_HOSTS));
+
     let fields = DiscoveredFields {
+        location,
         middle_tier,
         csa,
         chatsvc,

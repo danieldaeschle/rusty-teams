@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Puoi ricevere notifiche dai VIP (persone molto importanti) anche quando il tuo stato è Non disturbare."
     in_reports: "Identificami nei report sulle presenze"
     in_reports_detail: "Consenti all'organizzatore della riunione o dell’evento di conoscere le informazioni sulla tua partecipazione."
+    location: "Gestisci la mia posizione di lavoro"
+    location_detail: "Imposta automaticamente la mia posizione in tutti i dispositivi quando mi connetti alle reti e ai dispositivi della mia organizzazione."
+    location_hidden: "Non è possibile configurare automaticamente la tua sede di lavoro su questo dispositivo. Devi abilitare le autorizzazioni per la posizione del sistema operativo per Rusty Teams. Dopo l'abilitazione, riavvia Rusty Teams per applicare la modifica."
+    location_open: "Apri le impostazioni di privacy della posizione del sistema operativo"
   chats:
     unblock: "Sblocca"
     no_blocked: "Nessun contatto bloccato"
