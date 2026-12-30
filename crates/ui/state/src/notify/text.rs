@@ -74,12 +74,16 @@ pub fn describe(model: &ToastModel, preview_on: bool) -> ToastText {
     let subtitle = match &model.org {
         Some(org) => org.name.clone(),
         None if model.reminder => app_base::ui_locale::tr("state.reminder.toast_subtitle"),
+        None if model.event.is_some() => app_base::ui_locale::tr("rail.calendar"),
         None => subtitle_of(&model.kind),
     };
     let body = match model.preview.text() {
-        Some(text) if preview_on || model.status_change => text.to_owned(),
+        Some(text) if preview_on || (model.status_change && model.event.is_none()) => {
+            text.to_owned()
+        }
         None if preview_on => app_base::ui_locale::tr("state.notify.image"),
         _ if model.reminder => app_base::ui_locale::tr("state.reminder.toast_hidden"),
+        _ if model.event.is_some() => String::new(),
         _ => app_base::ui_locale::tr("state.notify.new_message"),
     };
     let prefix = if preview_on && model.kind != ChatKind::Direct {
@@ -172,6 +176,7 @@ mod tests {
             fade: Fade::shown(Instant::now()),
             agent: None,
             status_change: false,
+            event: None,
             reminder: false,
             urgent: false,
             os_sound: false,

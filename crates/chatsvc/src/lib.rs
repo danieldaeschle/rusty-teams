@@ -169,8 +169,8 @@ pub use realtime::{
     TrouterEndpoint, TypingEvent,
 };
 pub use recap::{
-    Attendance, AttendanceRecord, Occurrence, Recap, RecordingDetails, TranscriptFormat,
-    days_until_expiry,
+    Attendance, AttendanceRecord, AttendanceReport, AttendanceVisit, Occurrence, Recap,
+    RecordingDetails, TranscriptFormat, days_until_expiry,
 };
 pub use receipts::{MemberHorizon, Receipts};
 pub use recording_policy::{RecordingPolicy, parse_recording_policy};
@@ -186,8 +186,8 @@ pub use substrate_search::{
 };
 pub use team_admin::{
     ChannelEdit, ChannelPrivacy, CreateTeamOutcome, ExistingChannel, JoinableTeam, JoinedByCode,
-    LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, TeamAdmin, TeamCreation,
-    TeamMemberChange, TeamMemberOutcome, TeamPrivacy,
+    LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, TeamAdmin, TeamChange,
+    TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy,
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};

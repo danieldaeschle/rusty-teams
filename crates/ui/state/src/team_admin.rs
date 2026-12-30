@@ -1,6 +1,7 @@
+use crate::channel_menu::OwnerMenu;
 use gpui_kit::*;
 use store::{ChannelAccess, TeamRights};
-use teams_core::{ChannelPrivacy, LeaveTeamOutcome, MAX_CHANNEL_NAME_LENGTH};
+use teams_core::{ChannelPrivacy, LeaveTeamOutcome, MAX_CHANNEL_NAME_LENGTH, TeamChange};
 
 use crate::app_state::{AppState, Selection};
 
@@ -87,6 +88,22 @@ pub fn channel_admin(rights: TeamRights, kind: ChannelKind) -> ChannelAdmin {
             can_edit: rights.edit_channel,
             can_delete: rights.delete_channel,
         },
+    }
+}
+
+/// The texts after a change and after a failure.
+fn team_change_notices(change: &TeamChange) -> (Option<&'static str>, &'static str) {
+    match change {
+        TeamChange::Edit { .. } => (None, "state.team.change_failed"),
+        TeamChange::Archive { .. } => (
+            Some("state.team_admin.team_archived"),
+            "state.team_admin.team_archive_failed",
+        ),
+        TeamChange::Restore => (
+            Some("state.team_admin.team_restored"),
+            "state.team_admin.team_restore_failed",
+        ),
+        TeamChange::Delete => (None, "state.team.change_failed"),
     }
 }
 
@@ -400,6 +417,70 @@ impl AppState {
                 None => {
                     let notice = app_base::ui_locale::tr("state.team_admin.leave_channel_failed");
                     state.raise_notice(notice, None, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn owner_menu(&self, team_id: &str) -> OwnerMenu {
+        let team = self
+            .sidebar
+            .teams
+            .iter()
+            .find(|team| team.team.id == team_id);
+        let Some(team) = team else {
+            return OwnerMenu::None;
+        };
+        let archived = team.channels.iter().any(|channel| {
+            team.channel_access(&channel.id).post_lock == Some(store::ChannelLock::TeamArchived)
+        });
+        // Of an archived team only an owner can leave.
+        match (team.rights.owner, archived && team.rights.leave) {
+            (true, _) => OwnerMenu::Active,
+            (_, true) => OwnerMenu::Archived,
+            _ => OwnerMenu::None,
+        }
+    }
+
+    pub fn load_team_description(
+        &self,
+        team_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<String>> {
+        // The General channel has the description of the team.
+        match self.store.team_thread_id(team_id).ok().flatten() {
+            Some(general) => self.load_channel_description(&general, cx),
+            None => Task::ready(None),
+        }
+    }
+
+    pub fn change_team(&mut self, team_id: &str, change: TeamChange, cx: &mut Context<Self>) {
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let team_id = team_id.to_owned();
+        let Some(engine) = engine else {
+            if change == TeamChange::Delete {
+                let _ = self.store.remove_team(&team_id);
+                self.after_leaving(cx);
+            }
+            return;
+        };
+        let (done, failed) = team_change_notices(&change);
+        let deleted = change == TeamChange::Delete;
+        let receiver =
+            crate::runtime::spawn(async move { engine.change_team(&team_id, change).await });
+        cx.spawn(async move |this, cx| {
+            let changed = matches!(receiver.await, Ok(Ok(())));
+            this.update(cx, |state, cx| {
+                if changed && deleted {
+                    state.after_leaving(cx);
+                }
+                let notice = if changed { done } else { Some(failed) };
+                if let Some(key) = notice {
+                    state.raise_notice(app_base::ui_locale::tr(key), None, cx);
                 }
             })
             .ok();

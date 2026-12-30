@@ -266,6 +266,8 @@ settings:
     urgent_sound: Sonido urgente
     chat_messages: Notificaciones de mensajes de chat
     meeting_chats: "Notificaciones de chat de la reunión"
+    event_invites: "Nuevas invitaciones, actualizaciones y cancelaciones que me envíen"
+    event_forwards: "Cuando alguien reenvíe las reuniones que he organizado"
     likes_reactions: Me gusta y reacciones
     teams_channels: Teams y canales
     show_preview: Mostrar vista previa del mensaje
@@ -1184,6 +1186,15 @@ channel_dialog:
   layout_unavailable: "No se pudo verificar el equipo, el tipo de canal estándar o los permisos de edición. Revisa el canal en Teams y vuelve a intentarlo."
   layout_shared: "El diseño cambiará para todos los miembros del canal."
   layout_failed: "Teams no pudo confirmar el cambio. Actualiza el canal."
+team_dialog:
+  name: "Nombre del equipo"
+  description: "Descripción"
+  archive_title: "¿Desea archivar el equipo %{team}?"
+  archive_text: "La actividad del equipo se detendrá, pero podrá quitar miembros y actualizar roles."
+  archive: "Archivar"
+  archive_check: "Hacer que el sitio de SharePoint sea de solo lectura para los miembros del equipo"
+  delete_title: "Eliminar el equipo \"%{team}\""
+  delete_check: "Soy consciente de que todo se eliminará"
 team_page:
   tags: "Etiquetas"
   create_tag: "Crear etiqueta"

@@ -14,6 +14,7 @@ use store::Sidebar;
 use teams_core::{ForcedAvailability, ForcedKind};
 
 use super::badge::{Badge, badge_for};
+use super::calendar_alerts::{CalendarAlert, CalendarAlerts, EventTarget};
 #[cfg(target_os = "linux")]
 use super::desktop_payload::{
     self, DesktopKey, DesktopPayload, MeetingLabels, MessageLabels, RingLabels, action,
@@ -84,6 +85,7 @@ const SLIDE_DISTANCE: f32 = 48.;
 const DEMO_SPEC_DELAY: Duration = Duration::from_secs(3);
 const DEMO_RING_ENV: &str = "TEAMS_DEMO_RING";
 const DEMO_RING_KIND_ENV: &str = "TEAMS_DEMO_RING_KIND";
+const DEMO_INVITE_ENV: &str = "TEAMS_DEMO_INVITE";
 const DEMO_CALL_ENV: &str = "TEAMS_DEMO_CALL";
 const DEMO_SCENE_DELAY: Duration = Duration::from_millis(1500);
 const AGENT_BODY_LINES: usize = 2;
@@ -163,6 +165,7 @@ impl OpenWindow {
 struct Source {
     state: Entity<AppState>,
     tracker: IncomingTracker,
+    calendar_alerts: CalendarAlerts,
     _subscription: Subscription,
 }
 
@@ -171,6 +174,7 @@ impl Source {
         Source {
             state: state.clone(),
             tracker: IncomingTracker::new(Utc::now()),
+            calendar_alerts: CalendarAlerts::new(Utc::now()),
             _subscription: cx.subscribe(state, |this, state, event: &AppEvent, cx| {
                 this.on_app_event(&state, event, cx);
             }),
@@ -932,6 +936,7 @@ impl NotificationCenter {
                 }
             }
             AppEvent::Messages(conversation_id) => self.on_messages(source, conversation_id, cx),
+            AppEvent::Activity if *source == self.home => self.on_calendar_news(cx),
             AppEvent::OrgMessage(message) => self.present_org_message(message, cx),
             AppEvent::Ring if *source == self.home => self.on_rings_changed(cx),
             AppEvent::MeetingReminder if *source == self.home => self.on_meeting_reminder(cx),
@@ -1319,6 +1324,7 @@ impl NotificationCenter {
                     is_channel: matches!(model.kind, ChatKind::Channel { .. }),
                     proposal_id: None,
                     from_agent: false,
+                    event: None,
                 },
             ) {
                 cx.dismiss_system_notification(&format!("{}{evicted}", native_prefix()));
@@ -1383,6 +1389,65 @@ impl NotificationCenter {
             self.trigger_toast_sound(id, false, cx);
         }
         self.sync_windows(cx);
+    }
+
+    /// Teams takes these from the mailbox, which the home org has.
+    fn on_calendar_news(&mut self, cx: &mut Context<Self>) {
+        let state = self.home.read(cx);
+        if !state.calendar_available() {
+            return;
+        }
+        let Some(feed) = teams_core::stored_activity_feed(&state.store) else {
+            return;
+        };
+        let settings = state.chat_settings.settings().notifications;
+        let Some(source) = self
+            .sources
+            .iter_mut()
+            .find(|source| source.state == self.home)
+        else {
+            return;
+        };
+        for alert in source.calendar_alerts.collect(&feed, &settings) {
+            self.present_calendar_alert(&alert, cx);
+        }
+    }
+
+    fn present_calendar_alert(&mut self, alert: &CalendarAlert, cx: &mut Context<Self>) {
+        let decision = self.own_feature_decision(cx);
+        if !decision.toast {
+            return;
+        }
+        let now = Instant::now();
+        let id = self.stack.push_calendar_alert(alert, now);
+        if let Some(model) = self.stack.get_mut(id) {
+            model.time = crate::format::clock_label(&chrono::Local::now());
+        }
+        if let Some(sender_id) = alert.sender_id.clone() {
+            self.home
+                .update(cx, |state, cx| state.request_avatars(vec![sender_id], cx));
+        }
+        if decision.sound && self.throttle.allow("calendar", now) {
+            self.trigger_toast_sound(id, false, cx);
+        }
+        self.sync_windows(cx);
+    }
+
+    fn open_event(&mut self, target: EventTarget, cx: &mut Context<Self>) {
+        if let Some(entry_id) = target.entry_id {
+            // The Activity list is the one of the org in the window.
+            if self.app == self.home {
+                self.activity
+                    .update(cx, |activity, cx| activity.mark_read(&entry_id, cx));
+            } else {
+                self.home
+                    .update(cx, |state, cx| state.mark_activity_read(vec![entry_id], cx));
+            }
+        }
+        app_calendar_state::calendar(&self.home, cx).update(cx, |calendar, cx| {
+            calendar.show_calendar_event(target.start, target.subjects, cx);
+        });
+        self.show_calendar_page(cx);
     }
 
     fn present_status_change(&mut self, user_id: &str, text: &str, cx: &mut Context<Self>) {
@@ -2669,7 +2734,7 @@ impl NotificationCenter {
             self.withdraw_desktop(withdraw);
         }
         for toast in desktop_payload::one_per_replace_key(&message_toasts) {
-            if !toast.conversation_id.is_empty() {
+            if !toast.conversation_id.is_empty() || toast.event.is_some() {
                 self.desktop_targets.remember(
                     toast.id,
                     super::desktop_targets::DesktopTarget {
@@ -2687,6 +2752,7 @@ impl NotificationCenter {
                             .as_ref()
                             .and_then(|agent| agent.proposal_id().map(str::to_owned)),
                         from_agent: toast.agent.is_some(),
+                        event: toast.event.clone(),
                     },
                 );
             }
@@ -2937,17 +3003,12 @@ impl NotificationCenter {
                             });
                         }
                         super::up_next::TrayAction::Open(event) => {
-                            app_calendar_state::calendar(&self.home, cx).update(
-                                cx,
-                                |calendar, cx| {
-                                    calendar.show_calendar_event(
-                                        event.start,
-                                        vec![event.subject],
-                                        cx,
-                                    );
-                                },
-                            );
-                            self.show_calendar_page(cx);
+                            let target = EventTarget {
+                                start: event.start,
+                                subjects: vec![event.subject],
+                                entry_id: None,
+                            };
+                            self.open_event(target, cx);
                         }
                     }
                 }
@@ -3287,6 +3348,7 @@ impl NotificationCenter {
                         seen_unread: false,
                         proposal_id: None,
                         from_agent: false,
+                        event: None,
                     };
                     center.open_target(target, cx);
                     center.show_unsent_text(&submitted.reply_text, cx);
@@ -3615,6 +3677,11 @@ impl NotificationCenter {
         if self.is_dismissed(id) {
             return;
         }
+        if let Some(event) = self.stack.get(id).and_then(|toast| toast.event.clone()) {
+            self.drop_toast(id, cx);
+            self.open_event(event, cx);
+            return;
+        }
         if let Some((org, conversation_id, message_id)) = self.stack.get(id).and_then(|toast| {
             // The window may show another org by now than when the toast came up.
             let org = match &toast.source {
@@ -3709,6 +3776,10 @@ impl NotificationCenter {
         target: super::desktop_targets::DesktopTarget,
         cx: &mut Context<Self>,
     ) {
+        if let Some(event) = target.event {
+            self.open_event(event, cx);
+            return;
+        }
         if let Some(proposal_id) = &target.proposal_id {
             agent_api::mark_proposal_seen(proposal_id, cx);
         }
@@ -3932,6 +4003,10 @@ impl NotificationCenter {
     }
 
     fn show_demo_toasts(&mut self, cx: &mut Context<Self>) {
+        if std::env::var_os(DEMO_INVITE_ENV).is_some() {
+            self.present_calendar_alert(&CalendarAlert::demo(Utc::now()), cx);
+            return;
+        }
         let channels = self.app.read(cx).mode.capabilities().teams_and_channels;
         for incoming in demo_incoming() {
             if !channels && matches!(incoming.kind, ChatKind::Channel { .. }) {
@@ -4699,6 +4774,7 @@ mod tests {
                         seen_unread: false,
                         proposal_id: None,
                         from_agent: false,
+                        event: None,
                     },
                 );
                 center.reply_to_target(id, "On my way".into(), cx);
@@ -4974,6 +5050,7 @@ mod tests {
                         seen_unread: false,
                         proposal_id: None,
                         from_agent: false,
+                        event: None,
                     },
                 );
                 center.reply_to_target(id, "Keep this reply".into(), cx);
@@ -5253,6 +5330,7 @@ mod tests {
                     seen_unread: false,
                     proposal_id: None,
                     from_agent,
+                    event: None,
                 };
                 center.open_target(target, cx);
             });

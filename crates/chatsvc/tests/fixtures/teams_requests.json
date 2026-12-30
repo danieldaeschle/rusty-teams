@@ -267,6 +267,34 @@
       "path": "beta/teams/19:team@thread.tacv2/channels/{conversation}/members/{person}",
       "body": null
     },
+    "edit a team": {
+      "source": "web worker inner~4 `editTeam`, body from team-settings.js",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/teams/19:team@thread.tacv2",
+      "body": { "displayName": "<string>", "description": "<string>", "validationRequired": false }
+    },
+    "archive a team": {
+      "source": "web worker inner~2 `archiveTeam`, inner~4 `groups/${group}/archive`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "groups/group/archive?setSpoSiteReadOnlyForMembers=true",
+      "body": null
+    },
+    "restore a team": {
+      "source": "web worker inner~2 `unArchiveTeam`, inner~4 `groups/${group}/unarchive`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "groups/group/unarchive",
+      "body": null
+    },
+    "delete a team": {
+      "source": "web worker inner~2 `deleteTeamRequest`, inner~4 `beta/teams/${team}/delete`",
+      "service": "middle tier",
+      "method": "DELETE",
+      "path": "beta/teams/19:team@thread.tacv2/delete",
+      "body": null
+    },
     "remove an agent from a chat": {
       "source": "captured in Teams web with a work account and a test chat, see pull request 1830",
       "service": "middle tier",

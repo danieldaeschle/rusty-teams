@@ -487,6 +487,34 @@ async fn a_channel_is_left_as_teams_does() {
 }
 
 #[tokio::test]
+async fn a_team_is_changed_as_teams_does() {
+    use chatsvc::TeamChange;
+
+    let recorder = Recorder::answering(json!({}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let edit = TeamChange::Edit {
+        name: Some("Platform".into()),
+        description: Some("Builds and releases".into()),
+        check_name: false,
+    };
+    let archive = TeamChange::Archive {
+        read_only_site: true,
+    };
+    for (fixture, change) in [
+        ("edit a team", edit),
+        ("archive a team", archive),
+        ("restore a team", TeamChange::Restore),
+        ("delete a team", TeamChange::Delete),
+    ] {
+        admin
+            .change_team("19:team@thread.tacv2", "group", &change)
+            .await
+            .unwrap();
+        check(fixture, &recorder.only());
+    }
+}
+
+#[tokio::test]
 async fn tag_changes_are_written_as_teams_does() {
     use chatsvc::pins::{Pins, TagChange};
 

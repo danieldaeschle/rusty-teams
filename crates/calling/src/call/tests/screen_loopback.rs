@@ -2636,12 +2636,12 @@ async fn incoming_one_to_one_start_share_negotiates_cleanly_with_real_ice_in_all
             .create_peer_connection(RtcConfiguration::default())
             .unwrap();
         let local_gathered = Gathered::default();
-        let candidate_sink = local_gathered.candidates.clone();
+        let candidate_sink = local_gathered.clone();
         let (to_remote, mut for_remote) = mpsc::unbounded_channel();
         let (to_local, mut for_local) = mpsc::unbounded_channel();
         local_pc.on_ice_candidate(Some(Box::new(move |c| {
             if c.sdp_mline_index() == 0 {
-                candidate_sink.lock().unwrap().push(c.candidate());
+                candidate_sink.push(c.candidate());
             }
             let _ = to_remote.send(c);
         })));

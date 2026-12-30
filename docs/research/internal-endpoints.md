@@ -99,6 +99,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/beta/teams/findJoinRequests` | POST | `crates/chatsvc/src/join_requests.rs` | who asks to join a private team | R | no - Graph has no join requests |
 | `/beta/teams/joinRequestAdminAction?silentAction=false`, `/beta/teams/bulkJoinRequestAdminAction?silentAction=false` | POST | `crates/chatsvc/src/join_requests.rs` | accept or deny one or all of them | W | no - Graph can only add the person as a member, the request stays open |
 | `/beta/teams/create` | POST | `crates/chatsvc/src/team_admin.rs` | create a team | W | yes - `POST /teams`, but the Teams web token has no `Team.Create` |
+| `/beta/teams/{teamThreadId}`, `/beta/teams/{teamThreadId}/delete` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename a team or change its description, delete it | W | yes - `PATCH /teams/{id}`, `DELETE /groups/{id}`, but the Teams web token has no `TeamSettings.ReadWrite.All` / `Group.ReadWrite.All` |
 | `/beta/teams/{teamThreadId}/channels` | POST | `crates/chatsvc/src/team_admin.rs` | create standard channel | W | yes - `POST /teams/{id}/channels`, but the Teams web token has no `Channel.Create` |
 | `/beta/teams/{teamThreadId}/channels/{channelId}` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename / delete standard channel | W | yes - `PATCH`/`DELETE /teams/{id}/channels/{id}`, no `Channel.ReadWrite.All` / `Channel.Delete.All` in the Teams web token |
 | `/beta/teams/{teamThreadId}/channels/{channelId}` | PATCH | `crates/chatsvc/src/team_admin.rs` | switch a standard channel between Posts and Threads with `chatModalityType` | W | no documented Graph equivalent for writing this modality |
@@ -139,6 +140,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
+| `/groups/{groupId}/archive?setSpoSiteReadOnlyForMembers=true`, `/groups/{groupId}/unarchive` | POST | `crates/chatsvc/src/team_admin.rs` | archive or restore a team | W | yes - `POST /teams/{id}/archive`, but the Teams web token has no `TeamSettings.ReadWrite.All` |
 | `/teams/{groupId}/channels?forceSync=false` | POST | `crates/chatsvc/src/team_admin.rs` | create private channel | W | yes - `POST /teams/{id}/channels` with `membershipType: private`, no `Channel.Create` in the Teams web token |
 | `/teams/{groupId}/channels/{OID:substrateGroupId@tenant}?forceSync=false` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename / delete private channel | W | yes - as for standard channels, same missing scopes |
 

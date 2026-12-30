@@ -2,8 +2,9 @@ use chatsvc::{
     CallLogEntry, EventKind, ForwardResult, MessageEvent, MessageReminder, PinnedMessage,
     PostFollowState, ReminderChange, SavedMessage,
 };
+use graph::MessageExtras;
 
-use crate::draft::sent_html;
+use crate::draft::{Draft, Mark, MarkKind, sent_html};
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
 use crate::events::CoreEvent;
@@ -19,22 +20,15 @@ pub struct Pinbar {
     pub tabs: Vec<store::ChannelTabRecord>,
 }
 
-fn recording_markdown(comment: &str, title: &str, url: &str) -> String {
-    let mut label = String::with_capacity(title.len());
-    for character in title.chars() {
-        if character.is_ascii_punctuation() {
-            label.push('\\');
-        }
-        label.push(character);
-    }
-    let url = url
-        .replace(' ', "%20")
-        .replace('(', "%28")
-        .replace(')', "%29");
-    let link = format!("[{label}]({url})");
-    match comment.trim() {
+fn recording_html(comment_markdown: &str, title: &str, url: &str) -> String {
+    let link = Mark {
+        range: 0..title.len(),
+        kind: MarkKind::Link(url.to_owned()),
+    };
+    let link = Draft::inline(title, &[link]).to_html();
+    match comment_markdown.trim() {
         "" => link,
-        comment => format!("{comment}\n\n{link}"),
+        comment => format!("{}{link}", sent_html(comment)),
     }
 }
 
@@ -108,8 +102,9 @@ impl<R: Remote> SyncEngine<R> {
                 self.remote.share_file(&file, &recipients).await?;
             }
         }
-        let markdown = recording_markdown(comment_markdown, title, url);
-        self.send_message(target_conversation_id, &markdown, None)
+        let html = recording_html(comment_markdown, title, url);
+        let extras = MessageExtras::default();
+        self.send_message_with_extras(target_conversation_id, &html, None, &[], &extras)
             .await?;
         Ok(())
     }
@@ -337,24 +332,16 @@ impl<R: Remote> SyncEngine<R> {
 
 #[cfg(test)]
 mod tests {
-    use crate::draft::sent_html;
-
     #[test]
     fn the_link_to_a_recording_keeps_its_title_and_address() {
         assert_eq!(
-            super::recording_markdown("", "Plan [Q1]", "https://contoso.example/a b(1).mp4"),
-            "[Plan \\[Q1\\]](https://contoso.example/a%20b%281%29.mp4)"
+            super::recording_html("", "Plan [Q1]_2 * a", "https://contoso.example/a(1).mp4"),
+            "<p><a href=\"https://contoso.example/a(1).mp4\">Plan [Q1]_2 * a</a></p>"
         );
-        let html = sent_html(&super::recording_markdown(
-            "Have a look",
-            "Release_2 * plan",
-            "https://contoso.example/r.mp4",
-        ));
-        assert!(html.contains("Have a look"), "{html}");
-        assert!(html.contains(">Release_2 * plan</a>"), "{html}");
-        assert!(
-            html.contains("href=\"https://contoso.example/r.mp4\""),
-            "{html}"
+        let html = super::recording_html("**Look**", "Plan", "https://contoso.example/r.mp4");
+        assert_eq!(
+            html,
+            "<p><b>Look</b></p><p><a href=\"https://contoso.example/r.mp4\">Plan</a></p>"
         );
     }
 }
