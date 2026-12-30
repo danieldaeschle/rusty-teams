@@ -1,16 +1,21 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use app_ui_kit::spoken::SpokenControl as _;
 use calling::camera::{CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraHotplug, list_cameras};
 use calling::devices::{DeviceLists, list_devices, shared_factory};
+use calling::green_screen::ScreenColor;
 use calling::{CameraEffects, DeviceChoice, DeviceEntry, MicSettings, camera_entries};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ElementExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app_state::AppState;
-use crate::call::CameraPreview;
 use crate::call::device_name::device_name;
 use crate::call::second_ringer::{SecondRinger, ringer_from_entry};
+use crate::call::{BackgroundPick, CameraPreview};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 use crate::views::camera_menu::{CameraMenu, background_items, demo_devices};
@@ -33,6 +38,9 @@ const SOFT_FOCUS_LEVELS: [(&str, &str, u8); 3] = [
     ("soft-focus-high", "settings.devices.soft_focus_high", 75),
 ];
 const DISABLED_OPACITY: f32 = 0.4;
+const SWATCH: f32 = 28.;
+pub const PREVIEW_TAG: &str = "settings/devices/preview";
+pub const SWATCH_TAG: &str = "settings/devices/screen-color";
 
 struct Effect {
     id: &'static str,
@@ -86,6 +94,11 @@ pub struct DevicesView {
     audio_devices: DeviceLists,
     camera: DeviceChoice,
     preview_blocked: bool,
+    /// The next click into the preview picks the colour of the green screen.
+    picking: bool,
+    /// The colour under the pointer meanwhile.
+    hovered: Option<ScreenColor>,
+    preview_area: Rc<Cell<Bounds<Pixels>>>,
     /// Counts device listings so only the newest one is applied.
     devices_load: u64,
     _app_subscription: Subscription,
@@ -138,6 +151,9 @@ impl DevicesView {
             },
             camera,
             preview_blocked,
+            picking: false,
+            hovered: None,
+            preview_area: Rc::default(),
             devices_load: 0,
             _app_subscription: app_subscription,
             _release: release,
@@ -236,6 +252,9 @@ impl DevicesView {
             return;
         }
         self.preview_blocked = blocked;
+        if blocked && self.picking {
+            self.set_picking(false, cx);
+        }
         if blocked {
             self.preview.stop(cx);
         } else {
@@ -255,10 +274,16 @@ impl DevicesView {
     /// The menu sets the app's background, as in a call; the preview follows it.
     fn sync_background(&mut self, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
-        if self
-            .preview
-            .sync_background(&state.call_backgrounds, &state.call_background)
-        {
+        let (library, chosen) = (&state.call_backgrounds, &state.call_background);
+        let effects = state.call_effects;
+        let keyed = effects.green_screen && effects.screen_color.is_some();
+        // As in Teams the green screen shows with some picture when none is chosen.
+        let pick = match (self.picking, keyed && !chosen.is_picture()) {
+            (true, _) => BackgroundPick::None,
+            (false, true) => library.ready_picture().unwrap_or_else(|| chosen.clone()),
+            (false, false) => chosen.clone(),
+        };
+        if self.preview.sync_background(library, &pick) {
             cx.notify();
         }
     }
@@ -276,9 +301,89 @@ impl DevicesView {
         cx.notify();
     }
 
+    fn set_picking(&mut self, picking: bool, cx: &mut Context<Self>) {
+        self.picking = picking && !self.preview_blocked;
+        self.hovered = None;
+        self.preview.set_picking(self.picking);
+        self.sync_background(cx);
+        cx.notify();
+    }
+
+    fn set_green_screen(&mut self, on: bool, cx: &mut Context<Self>) {
+        let effects = CameraEffects {
+            green_screen: on,
+            ..self.app.read(cx).call_effects
+        };
+        self.set_effects(effects, cx);
+        self.set_picking(on && effects.screen_color.is_none(), cx);
+    }
+
+    fn color_under(&self, position: Point<Pixels>) -> Option<ScreenColor> {
+        let area = self.preview_area.get();
+        let inside = position - area.origin;
+        self.preview.color_at(
+            (inside.x / area.size.width, inside.y / area.size.height),
+            area.size.width / area.size.height,
+        )
+    }
+
+    fn pick_color(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(color) = self.color_under(position) else {
+            return;
+        };
+        let effects = CameraEffects {
+            screen_color: Some(color),
+            ..self.app.read(cx).call_effects
+        };
+        self.set_effects(effects, cx);
+        self.set_picking(false, cx);
+    }
+
+    fn green_screen_rows(&self, effects: CameraEffects, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let on = effects.green_screen;
+        let toggle = toggle_row(
+            "effect-green-screen",
+            tr("settings.devices.green_screen"),
+            tr("settings.devices.green_screen_detail"),
+            theme::text_muted(),
+            on,
+        )
+        .on_click(cx.listener(move |view, _, _, cx| view.set_green_screen(!on, cx)));
+        let color = (self.hovered.or(effects.screen_color))
+            .map(|color| rgb(u32::from_be_bytes([0, color.0[0], color.0[1], color.0[2]])));
+        let picking = self.picking;
+        let swatch = div()
+            .id("screen-color")
+            .debug_selector(|| SWATCH_TAG.into())
+            .size(px(SWATCH))
+            .rounded(px(6.))
+            .bg(color.map_or(theme::surface_raised(), Into::into))
+            .button_named(tr("settings.devices.pick_screen_color"))
+            .aria_toggled(picking.into())
+            .tooltip(|window, cx| {
+                Tooltip::new(tr("settings.devices.pick_screen_color")).build(window, cx)
+            })
+            .map(|swatch| match self.preview_blocked {
+                true => swatch.opacity(DISABLED_OPACITY).on_press_nothing(),
+                false => swatch
+                    .cursor_pointer()
+                    .on_press(cx.listener(move |view, _, _, cx| view.set_picking(!picking, cx))),
+            });
+        let color_row = on.then(|| {
+            control_row(tr("settings.devices.screen_color"), "", swatch).into_any_element()
+        });
+        [toggle.into_any_element()]
+            .into_iter()
+            .chain(color_row)
+            .collect()
+    }
+
     fn preview_status(&self) -> String {
         if self.preview_blocked {
             return tr("settings.devices.camera_in_use");
+        }
+        if self.picking && self.preview.failure().is_none() {
+            return tr("settings.devices.pick_screen_color");
         }
         match self.preview.failure() {
             Some(reason) => tr_with(
@@ -529,7 +634,8 @@ impl DevicesView {
             .collect();
         let state = self.app.read(cx);
         // The app's choice, not the one the preview shows: a picture still downloading is chosen.
-        let background_menu = CameraMenu::of(state);
+        let mut background_menu = CameraMenu::of(state);
+        background_menu.links_green_screen = false;
         let background_label = background_menu.label();
         let background_app = self.app.clone();
         let image = self.preview.image(Instant::now());
@@ -541,6 +647,31 @@ impl DevicesView {
                     .flex_wrap()
                     .child(
                         div()
+                            .id("camera-preview")
+                            .debug_selector(|| PREVIEW_TAG.into())
+                            .on_prepaint({
+                                let area = self.preview_area.clone();
+                                move |bounds, _, _| area.set(bounds)
+                            })
+                            .when(self.picking, |preview| {
+                                preview
+                                    .cursor(CursorStyle::Crosshair)
+                                    .on_mouse_move(cx.listener(
+                                        |view, event: &MouseMoveEvent, _, cx| {
+                                            view.hovered = view.color_under(event.position);
+                                            cx.notify();
+                                        },
+                                    ))
+                                    .on_hover(cx.listener(|view, inside: &bool, _, cx| {
+                                        if !inside {
+                                            view.hovered = None;
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
+                                        view.pick_color(event.position(), cx)
+                                    }))
+                            })
                             .w(px(PREVIEW_WIDTH))
                             .h(px(PREVIEW_HEIGHT))
                             .flex_none()
@@ -610,6 +741,7 @@ impl DevicesView {
         if effects.soft_focus {
             rows.push(self.strength_row(effects, cx).into_any_element());
         }
+        rows.extend(self.green_screen_rows(effects, cx));
         rows
     }
 

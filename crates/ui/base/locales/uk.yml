@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Прибирає фоновий шум із голосів, які ви чуєте. Музика та спільний звук комп’ютера звучать гірше"
     off_in_music_mode: "Вимкнено, поки ввімкнено музичний режим"
     auto_framing: "Автоматичне кадрування"
+    green_screen: "Зелений екран"
+    green_screen_detail: "Увімкніть Зелений екран, щоб покращити вигляд під час використання віртуального фону."
+    screen_color: "Який фоновий колір ви використовуєте?"
+    pick_screen_color: "Вибрати колір"
     camera_in_use: "Камера зайнята викликом"
     music_mode_detail: "Лишає придушення відлуння, решту вимикає"
     report: "Зберігати тестовий звіт після кожного виклику"
@@ -386,6 +390,12 @@ settings:
     hide_in_calls_detail: Без спливних повідомлень, поки триває виклик
     position: Розташування на екрані
     position_detail: Кут основного екрана
+    stay: "Закрити сповіщення через визначений час"
+    stay_detail: "Автоматично: 6 секунд, згадки 10"
+    stay_automatic: "Автоматично"
+    stay_seconds: "%{count} секунд"
+    stay_minute: "1 хвилина"
+    stay_minutes: "%{count} хвилин"
     test: Тестове сповіщення
     test_detail: Показує спливне сповіщення з налаштуваннями вище
     system_notifications: Використовувати системні сповіщення для повідомлень
@@ -1045,7 +1055,9 @@ calls:
     soft_focus: М’який фокус
     background: Фон
     background_none: Немає
-    background_blur: Розмиття
+    background_standard_blur: "Стандартне розмиття"
+    background_portrait_blur: "Портретне розмиття"
+    green_screen_settings: "Параметри зеленого екрана"
     add_image: Додати зображення...
     mic: Мікрофон
     camera: Камера
@@ -1490,6 +1502,7 @@ calls:
     surprised: "Здивування"
   recap:
     content: "Вміст"
+    new_window: "Відкрити зведення наради в новому вікні"
     expires_many: "Термін спливає через %{count} дн."
     expires_one: "Термін спливає через 1 день"
     view: "Переглянути зведення"
@@ -3466,6 +3479,7 @@ new_chat:
   no_messages: "Повідомлень ще немає. Привітайтеся."
   no_people: "Нікого не знайдено за запитом «%{query}»"
   people: "Люди"
+  picked: "Додано: %{name}"
   search_failed: "Не вдалося виконати пошук"
   searching: "Пошук ..."
   starting_hint: "Введіть нижче своє перше повідомлення."
@@ -3473,6 +3487,7 @@ new_chat:
   suggested: "Пропоновані"
   to_placeholder: "Введіть ім’я або адресу електронної пошти"
   to_label: "Кому:"
+  unpicked: "Вилучено: %{name}"
 notice_toast:
   update_failed: "Не вдалося оновити: %{message}"
 post_card:

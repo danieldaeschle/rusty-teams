@@ -133,32 +133,34 @@ fn assert_close(cpu: &I420Buffer, gpu: &I420Buffer) {
     }
 }
 
-fn check(mask: Mask, picture: Option<&PicturePlanes>) {
-    check_on(frame, mask, picture);
+fn check<'a>(mask: Mask, backdrop: impl Into<Backdrop<'a>>) {
+    check_on(frame, mask, backdrop);
 }
 
-fn check_on(frame: impl Fn() -> I420Buffer, mask: Mask, picture: Option<&PicturePlanes>) {
+fn check_on<'a>(frame: impl Fn() -> I420Buffer, mask: Mask, backdrop: impl Into<Backdrop<'a>>) {
+    let backdrop = backdrop.into();
     let Some(mut effects) = gpu() else {
         return;
     };
     let mut cpu = frame();
     let matte = refine(&mask, Planes::of(&cpu));
-    composite(
-        &mut cpu,
-        &matte,
-        picture.map_or(Backdrop::Blur, Backdrop::Picture),
-    );
+    composite(&mut cpu, &matte, backdrop);
     let mut gpu = frame();
     effects
-        .compose(&mut gpu, &mask, picture)
+        .compose(&mut gpu, &mask, backdrop)
         .expect("GPU compose");
     assert_close(&cpu, &gpu);
     // A second frame reuses every buffer.
     let mut again = frame();
     effects
-        .compose(&mut again, &mask, picture)
+        .compose(&mut again, &mask, backdrop)
         .expect("GPU compose again");
     assert_close(&cpu, &again);
+}
+
+#[test]
+fn light_blur_matches_cpu() {
+    check(mask(), Backdrop::LightBlur);
 }
 
 #[test]

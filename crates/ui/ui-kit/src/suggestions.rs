@@ -1,22 +1,25 @@
 //! What the lists that open while typing tell a screen reader. The focus stays in the text, so the
 //! row that Enter picks is announced.
-use app_ui_kit::spoken::announcement;
 use gpui_kit::*;
 
-pub(super) struct SuggestionList {
+use crate::spoken::announcement;
+
+pub struct SuggestionList {
     pub name: String,
     pub count: usize,
     pub highlighted: Option<usize>,
-    /// The row that Enter picks, or what the list says without one.
+    /// The row that Enter picks, or what the list says without one. Empty: nothing to say.
     pub spoken: String,
 }
 
-pub(super) trait Suggestions: StatefulInteractiveElement + ParentElement + Sized {
+pub trait Suggestions: StatefulInteractiveElement + ParentElement + Sized {
     fn suggestion_list(self, list: SuggestionList) -> Self {
         self.role(Role::ListBox)
             .aria_label(list.name)
             .aria_size_of_set(list.count)
-            .child(row_announcement(list.highlighted, list.spoken))
+            .children(
+                (!list.spoken.is_empty()).then(|| row_announcement(list.highlighted, list.spoken)),
+            )
     }
 
     /// `index` counts from 0: the platform adapters add 1.

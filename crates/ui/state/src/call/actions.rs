@@ -2279,7 +2279,7 @@ impl AppState {
         if self.call.is_none() {
             return;
         }
-        let pick = if self.call_background == BackgroundPick::Blur {
+        let pick = if self.call_background.is_blur() {
             BackgroundPick::None
         } else {
             BackgroundPick::Blur

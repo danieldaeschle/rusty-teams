@@ -31,6 +31,8 @@ pub mod notice_toast;
 #[cfg(test)]
 mod notifications_dialog_tests;
 #[cfg(test)]
+mod people_speech_tests;
+#[cfg(test)]
 mod popup_tooltip_tests;
 pub mod shell;
 pub mod shortcuts_dialog;

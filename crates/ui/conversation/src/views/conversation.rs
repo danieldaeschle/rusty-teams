@@ -65,6 +65,7 @@ mod header_fit;
 pub use header::BACK_TO_CHANNEL_TAG;
 #[cfg(any(test, feature = "test-support"))]
 pub use header_fit::TITLE_MIN_WIDTH as HEADER_TITLE_MIN_WIDTH;
+pub(in crate::views) use recap::RecapStart;
 mod channel_lock;
 mod chat_request;
 mod jump;
@@ -388,6 +389,8 @@ pub struct ConversationView {
     thread_pane_width: f32,
     pane_dragging: bool,
     popped_out: bool,
+    /// Shows the recap of one meeting and nothing of its chat.
+    recap_only: bool,
     // call window and pop-out each show the image viewer in there own window
     window_handle: AnyWindowHandle,
     scroller: Entity<MessageScrollerState>,
@@ -1109,10 +1112,35 @@ impl ConversationView {
         }
     }
 
+    /// The recap of one meeting in a window of its own.
+    pub(super) fn recap_window(
+        app: Entity<AppState>,
+        start: recap::RecapStart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let chat = Selection::Chat(start.chat_id.clone());
+        let mut view = Self::build_for(app, Some(chat), None, true, window, cx);
+        view.popped_out = true;
+        view.start_recap(start, cx);
+        view
+    }
+
     fn build(
         app: Entity<AppState>,
         pinned: Option<Selection>,
         pinned_thread: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build_for(app, pinned, pinned_thread, false, window, cx)
+    }
+
+    fn build_for(
+        app: Entity<AppState>,
+        pinned: Option<Selection>,
+        pinned_thread: Option<String>,
+        recap_only: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -1204,6 +1232,7 @@ impl ConversationView {
             thread_pane_width,
             pane_dragging: false,
             popped_out: false,
+            recap_only,
             window_handle: window.window_handle(),
             scroller,
             composer,
@@ -2462,6 +2491,50 @@ impl ConversationView {
 const GROUP_KIND: &str = "group";
 const HEADER_DIVIDER_HEIGHT: f32 = 20.;
 
+impl ConversationView {
+    fn render_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let notice = self.notice.as_ref()?;
+        let sync_failed = self
+            .current
+            .as_ref()
+            .is_some_and(|current| current.sync.failed);
+        Some(
+            h_flex()
+                .px(px(20.))
+                .py_1()
+                .gap(px(8.))
+                .items_center()
+                .text_xs()
+                .bg(theme::amber().opacity(0.15))
+                .text_color(theme::amber())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(SelectableText::new("conversation-notice", notice.clone())),
+                )
+                .children(error_details(notice).map(|details| {
+                    Button::new("copy-notice")
+                        .ghost()
+                        .compact()
+                        .label(tr("common.copy"))
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(details.clone()))
+                        })
+                }))
+                .when(sync_failed, |bar| {
+                    bar.child(
+                        Button::new("retry-fetch")
+                            .ghost()
+                            .compact()
+                            .label(tr("common.retry"))
+                            .on_click(cx.listener(|this, _, _, cx| this.retry_fetch(cx))),
+                    )
+                }),
+        )
+    }
+}
+
 impl Render for ConversationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background = theme::surface();
@@ -2497,6 +2570,14 @@ impl Render for ConversationView {
             .on_action(cx.listener(|this, _: &ScrollMessagesToBottom, _, cx| {
                 this.scroll_messages(MessageScroll::Bottom, cx)
             }));
+        if self.recap_only {
+            self.hide_transcript(cx);
+            return root
+                .child(self.render_recap_title(cx))
+                .children(self.render_notice(cx))
+                .child(div().flex_1().min_h_0().child(self.render_recap(cx)))
+                .into_any_element();
+        }
         self.follow_chat_call(cx);
         let drafting = self.draft_active;
         if self.current.is_none() && !drafting {
@@ -2776,47 +2857,8 @@ impl Render for ConversationView {
             }
             None => root.child(self.draft.clone()),
         };
-        let sync_failed = self
-            .current
-            .as_ref()
-            .is_some_and(|current| current.sync.failed);
         root = root.children(self.not_sent_bar(cx));
-        if let Some(notice) = &self.notice {
-            root = root.child(
-                h_flex()
-                    .px(px(20.))
-                    .py_1()
-                    .gap(px(8.))
-                    .items_center()
-                    .text_xs()
-                    .bg(theme::amber().opacity(0.15))
-                    .text_color(theme::amber())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(SelectableText::new("conversation-notice", notice.clone())),
-                    )
-                    .children(error_details(notice).map(|details| {
-                        Button::new("copy-notice")
-                            .ghost()
-                            .compact()
-                            .label(tr("common.copy"))
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(details.clone()))
-                            })
-                    }))
-                    .when(sync_failed, |bar| {
-                        bar.child(
-                            Button::new("retry-fetch")
-                                .ghost()
-                                .compact()
-                                .label(tr("common.retry"))
-                                .on_click(cx.listener(|this, _, _, cx| this.retry_fetch(cx))),
-                        )
-                    }),
-            );
-        }
+        root = root.children(self.render_notice(cx));
         let recap_active = self.recap_active();
         let storyline_active = self.storyline_active();
         // Rows still building or a fetch in flight: placeholders follow, not the empty state.

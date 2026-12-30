@@ -173,6 +173,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("calls.chrome.adjust_brightness"),
             tr("calls.chrome.mirror_video"),
             tr("settings.devices.auto_framing"),
+            tr("settings.devices.green_screen"),
             tr("status_menu.test_call"),
             tr("settings.devices.report"),
         ]

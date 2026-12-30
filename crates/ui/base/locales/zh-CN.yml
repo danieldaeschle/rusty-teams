@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "滤除您听到的声音中的背景噪音。音乐和共享的计算机声音效果会变差"
     off_in_music_mode: "开启音乐模式时自动关闭"
     auto_framing: "自动取景"
+    green_screen: "绿幕"
+    green_screen_detail: "在使用虚拟背景时打开绿屏可获得更好的外观。"
+    screen_color: "你的背景色是什么?"
+    pick_screen_color: "选择一种颜色"
     camera_in_use: "通话正在使用摄像头"
     music_mode_detail: "仅保留回声消除，关闭其他音频处理功能"
     report: "每次通话后保存测试报告"
@@ -386,6 +390,12 @@ settings:
     hide_in_calls_detail: 通话期间不弹出消息通知
     position: 屏幕上的位置
     position_detail: 主显示器的角落
+    stay: "在此时间后关闭通知"
+    stay_detail: "自动：6 秒，提及为 10 秒"
+    stay_automatic: "自动"
+    stay_seconds: "%{count} 秒"
+    stay_minute: "1 分钟"
+    stay_minutes: "%{count} 分钟"
     test: 测试通知
     test_detail: 按上述设置显示一条弹出通知
     system_notifications: 使用系统通知接收消息提醒
@@ -1045,7 +1055,9 @@ calls:
     soft_focus: 柔焦
     background: 背景
     background_none: 无
-    background_blur: 模糊
+    background_standard_blur: "标准模糊"
+    background_portrait_blur: "纵向模糊"
+    green_screen_settings: "绿屏设置"
     add_image: 添加图片…
     mic: 麦克风
     camera: 摄像头
@@ -1490,6 +1502,7 @@ calls:
     surprised: "惊讶"
   recap:
     content: "内容"
+    new_window: "在新窗口中打开概括"
     expires_many: "%{count} 天后过期"
     expires_one: "1 天后过期"
     view: "查看概括"
@@ -3466,6 +3479,7 @@ new_chat:
   no_messages: "还没有消息。打个招呼吧。"
   no_people: "未找到与“%{query}”匹配的人员"
   people: "人员"
+  picked: "已添加 %{name}"
   search_failed: "搜索失败"
   searching: "正在搜索…"
   starting_hint: "请在下方键入你的第一条消息。"
@@ -3473,6 +3487,7 @@ new_chat:
   suggested: "建议"
   to_placeholder: "输入姓名或电子邮件地址"
   to_label: "收件人："
+  unpicked: "已移除 %{name}"
 notice_toast:
   update_failed: "更新失败：%{message}"
 post_card:

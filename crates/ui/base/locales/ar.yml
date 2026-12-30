@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "يزيل الضوضاء الخلفية من الأصوات التي تسمعها. تتأثر جودة الموسيقى وصوت الحاسوب المشترك"
     off_in_music_mode: "معطّل أثناء تفعيل وضع الموسيقى"
     auto_framing: "إطار تلقائي"
+    green_screen: "شاشة خضراء"
+    green_screen_detail: "قم بتشغيل الشاشة الخضراء للحصول على مظهر أفضل عند استخدام خلفية ظاهرية."
+    screen_color: "ما لون الخلفية لديك؟"
+    pick_screen_color: "انتقاء لون"
     camera_in_use: "الكاميرا قيد الاستخدام في المكالمة"
     music_mode_detail: "يحافظ على إلغاء الصدى، ويعطّل الباقي"
     report: "حفظ تقرير اختبار بعد كل مكالمة"
@@ -386,6 +390,12 @@ settings:
     hide_in_calls_detail: لا رسائل منبثقة أثناء نشاط مكالمة
     position: الموضع على الشاشة
     position_detail: زاوية الشاشة الرئيسية
+    stay: "تجاهل الإعلامات بعد هذا المقدار من الوقت"
+    stay_detail: "تلقائي: 6 ثوانٍ، والإشارات 10"
+    stay_automatic: "تلقائي"
+    stay_seconds: "عدد الثواني: %{count}"
+    stay_minute: "دقيقة واحدة"
+    stay_minutes: "عدد الدقائق: %{count}"
     test: إشعار اختبار
     test_detail: يعرض رسالة منبثقة بالإعدادات أعلاه
     system_notifications: استخدام إشعارات النظام للرسائل
@@ -1045,7 +1055,9 @@ calls:
     soft_focus: تركيز ناعم
     background: خلفية
     background_none: لا شيء
-    background_blur: ضبابية
+    background_standard_blur: "تمويه قياسي"
+    background_portrait_blur: "تمويه الصورة الشخصية"
+    green_screen_settings: "إعدادات الشاشة الخضراء"
     add_image: إضافة صورة...
     mic: ميكروفون
     camera: كاميرا
@@ -1490,6 +1502,7 @@ calls:
     surprised: "متفاجئ"
   recap:
     content: "محتوى"
+    new_window: "فتح ملخص في نافذة جديدة"
     expires_many: "ينتهي خلال %{count} أيام"
     expires_one: "ينتهي خلال يوم واحد"
     view: "عرض الملخص"
@@ -3466,6 +3479,7 @@ new_chat:
   no_messages: "لا توجد رسائل بعد. قل مرحبًا."
   no_people: "لم يتم العثور على أشخاص لـ \"%{query}\""
   people: "أشخاص"
+  picked: "تمت إضافة %{name}"
   search_failed: "فشل البحث"
   searching: "جارٍ البحث ..."
   starting_hint: "اكتب رسالتك الأولى أدناه."
@@ -3473,6 +3487,7 @@ new_chat:
   suggested: "مقترح"
   to_placeholder: "أدخل الاسم أو البريد الإلكتروني"
   to_label: "إلى:"
+  unpicked: "تمت إزالة %{name}"
 notice_toast:
   update_failed: "فشل التحديث: %{message}"
 post_card:

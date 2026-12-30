@@ -4636,6 +4636,56 @@ pub(crate) mod frames {
         }
     }
 
+    #[gpui_kit::test]
+    fn a_recap_opens_once_in_its_own_window_and_leaves_the_chat_unread(cx: &mut TestAppContext) {
+        use crate::views::recap_tab::RECAP_POP_OUT_TAG;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let select = |chat: &str, visual: &mut VisualTestContext| {
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    state.select(Selection::Chat(chat.into()), cx)
+                })
+            })
+        };
+        select(RECAP_MEETING_CHAT, &mut visual);
+        collect(&mut visual, Some(RECAP_TAB));
+        let tab = visual.debug_bounds(RECAP_TAB).expect("recap tab");
+        visual.simulate_click(tab.center(), Default::default());
+        let press = |visual: &mut VisualTestContext| {
+            collect(visual, Some(RECAP_POP_OUT_TAG));
+            let button = visual.debug_bounds(RECAP_POP_OUT_TAG).expect("button");
+            visual.simulate_click(button.center(), Default::default());
+            visual.run_until_parked();
+        };
+        press(&mut visual);
+        press(&mut visual);
+        let others = visual.update(|window, cx| {
+            let main = window.window_handle();
+            let windows = cx.windows().into_iter();
+            windows.filter(|other| *other != main).collect::<Vec<_>>()
+        });
+        assert_eq!(others.len(), 1);
+        select("demo-chat-mara", &mut visual);
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.mark_chat_unread(RECAP_MEETING_CHAT, cx)
+            })
+        });
+        let mut recap = VisualTestContext::from_window(others[0], &visual);
+        for (width, height) in [(760., 820.), (420., 480.)] {
+            recap.simulate_resize(size(px(width), px(height)));
+            recap.update(|window, _| window.activate_window());
+            collect(&mut recap, Some(RECAP_REGION));
+            let region = recap.debug_bounds(RECAP_REGION).expect("the recap");
+            assert!(region.right() <= px(width) && region.bottom() <= px(height));
+            assert!(region.size.height >= px(height - 60.));
+            assert!(recap.debug_bounds(RECAP_POP_OUT_TAG).is_none());
+        }
+        let store = visual.update(|_, cx| state.read(cx).store.clone());
+        assert!(store.chat(RECAP_MEETING_CHAT).unwrap().unwrap().unread);
+    }
+
     // Devices opens a camera preview; the effects worker schedules onto the
     // deterministic test scheduler and trips "Your test is not deterministic".
     #[gpui_kit::test]

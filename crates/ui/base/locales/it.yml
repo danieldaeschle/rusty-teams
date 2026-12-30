@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Rimuove il rumore di fondo dalle voci che senti. La musica e l'audio del computer condiviso ne risentono"
     off_in_music_mode: Non disponibile con la modalità musica attiva
     auto_framing: Inquadratura automatica
+    green_screen: "Schermo verde"
+    green_screen_detail: "Attiva lo Sfondo verde per un aspetto migliore quando usi uno sfondo virtuale."
+    screen_color: "Qual è il tuo colore di sfondo?"
+    pick_screen_color: "Scegli un colore"
     camera_in_use: La fotocamera è in uso nella chiamata
     music_mode_detail: "Mantiene la cancellazione dell'eco e disattiva il resto"
     report: Salva un report di test dopo ogni chiamata
@@ -386,6 +390,12 @@ settings:
     hide_in_calls_detail: Nessun avviso di messaggio mentre è attiva una chiamata
     position: Posizione sullo schermo
     position_detail: Angolo dello schermo principale
+    stay: "Ignora le notifiche dopo questo periodo di tempo"
+    stay_detail: "Automatico: 6 secondi, 10 per le menzioni"
+    stay_automatic: "Automatico"
+    stay_seconds: "%{count} secondi"
+    stay_minute: "1 minuto"
+    stay_minutes: "%{count} minuti"
     test: Notifica di prova
     test_detail: Mostra un avviso con le impostazioni qui sopra
     system_notifications: Usa le notifiche di sistema per i messaggi
@@ -1045,7 +1055,9 @@ calls:
     soft_focus: Messa a fuoco morbida
     background: Sfondo
     background_none: Nessuno
-    background_blur: Sfocatura
+    background_standard_blur: "Sfocatura standard"
+    background_portrait_blur: "Sfocatura verticale"
+    green_screen_settings: "Impostazioni schermo verde"
     add_image: Aggiungi immagine...
     mic: Mic
     camera: Video
@@ -1490,6 +1502,7 @@ calls:
     surprised: "Sorpreso"
   recap:
     content: Contenuto
+    new_window: "Apri il riepilogo in una nuova finestra"
     expires_many: "Scade tra %{count} giorni"
     expires_one: Scade tra 1 giorno
     view: Visualizza riepilogo
@@ -3466,6 +3479,7 @@ new_chat:
   no_messages: Ancora nessun messaggio. Invia un saluto.
   no_people: "Nessuna persona trovata per \"%{query}\""
   people: Persone
+  picked: "Persona aggiunta: %{name}"
   search_failed: Ricerca non riuscita
   searching: Ricerca in corso...
   starting_hint: "Digita in basso il tuo primo messaggio."
@@ -3473,6 +3487,7 @@ new_chat:
   suggested: Suggeriti
   to_placeholder: Immetti nome o email
   to_label: "A:"
+  unpicked: "Persona rimossa: %{name}"
 notice_toast:
   update_failed: "Aggiornamento non riuscito: %{message}"
 post_card:

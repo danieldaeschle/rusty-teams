@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Remove ruídos de fundo das vozes que você ouve. Música e som compartilhado do computador ficam piores"
     off_in_music_mode: "Desativado enquanto o modo música estiver ligado"
     auto_framing: "Enquadramento automático"
+    green_screen: "Tela Verde"
+    green_screen_detail: "Ative a tela verde para uma melhor aparência quando você estiver usando um plano de fundo virtual."
+    screen_color: "Qual é a cor da tela de fundo?"
+    pick_screen_color: "Escolha uma cor"
     camera_in_use: "A câmera está em uso pela chamada"
     music_mode_detail: "Mantém o cancelamento de eco e desativa o restante"
     report: "Salvar um relatório de teste após cada chamada"
@@ -386,6 +390,12 @@ settings:
     hide_in_calls_detail: Sem notificações de mensagens enquanto uma chamada estiver ativa
     position: Posição na tela
     position_detail: Canto da tela principal
+    stay: "Ignorar as notificações após esse período de tempo"
+    stay_detail: "Automático: 6 segundos, 10 para menções"
+    stay_automatic: "Automático"
+    stay_seconds: "%{count} segundos"
+    stay_minute: "1 minuto"
+    stay_minutes: "%{count} minutos"
     test: Notificação de teste
     test_detail: Mostra um aviso com as configurações acima
     system_notifications: Usar notificações do sistema para mensagens
@@ -1045,7 +1055,9 @@ calls:
     soft_focus: Foco suave
     background: Plano de fundo
     background_none: Nenhum
-    background_blur: Desfoque
+    background_standard_blur: "Desfoque padrão"
+    background_portrait_blur: "Desfoque retrato"
+    green_screen_settings: "Configurações de tela verde"
     add_image: Adicionar imagem...
     mic: "Microfone"
     camera: "Câmera"
@@ -1490,6 +1502,7 @@ calls:
     surprised: "Surpreso"
   recap:
     content: "Conteúdo"
+    new_window: "Abrir resumo em uma nova janela"
     expires_many: "Expira em %{count} dias"
     expires_one: "Expira em 1 dia"
     view: "Exibir resumo"
@@ -3466,6 +3479,7 @@ new_chat:
   no_messages: "Nenhuma mensagem ainda. Diga oi."
   no_people: "Nenhuma pessoa encontrada para \"%{query}\""
   people: "Pessoas"
+  picked: "Pessoa adicionada: %{name}"
   search_failed: "Falha na pesquisa"
   searching: "Pesquisando ..."
   starting_hint: "Digite a primeira mensagem abaixo."
@@ -3473,6 +3487,7 @@ new_chat:
   suggested: "Sugestões"
   to_placeholder: "Digite o nome ou e-mail"
   to_label: "Para:"
+  unpicked: "Pessoa removida: %{name}"
 notice_toast:
   update_failed: "Falha na atualização: %{message}"
 post_card:

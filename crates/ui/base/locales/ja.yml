@@ -107,6 +107,10 @@ settings:
     incoming_noise_detail: "聞こえる声から背景ノイズを除去します。音楽や共有されたコンピューターの音は悪くなります"
     off_in_music_mode: "音楽モードがオンの間はオフ"
     auto_framing: "自動フレーミング"
+    green_screen: "グリーン スクリーン"
+    green_screen_detail: "仮想背景を使用しているときは、グリーン スクリーンをオンにすると見た目が良くなります。"
+    screen_color: "背景色は何ですか?"
+    pick_screen_color: "色を選択"
     camera_in_use: "カメラは通話で使用中です"
     music_mode_detail: "エコー キャンセルは維持し、それ以外はオフにします"
     report: "通話ごとにテスト レポートを保存する"
@@ -324,6 +328,12 @@ settings:
     hide_in_calls_detail: 通話中はメッセージのトーストを表示しません
     position: 画面上の位置
     position_detail: メイン画面の隅
+    stay: "この時間が経過したら通知を破棄する"
+    stay_detail: "自動: 6 秒、メンションは 10 秒"
+    stay_automatic: "自動"
+    stay_seconds: "%{count} 秒"
+    stay_minute: "1 分"
+    stay_minutes: "%{count} 分"
     test: テスト通知
     test_detail: 上の設定でトーストを表示します
     system_notifications: メッセージにシステム通知を使用する
@@ -928,7 +938,9 @@ calls:
     soft_focus: ソフト フォーカス
     background: 背景
     background_none: なし
-    background_blur: ぼかし
+    background_standard_blur: "標準ぼかし"
+    background_portrait_blur: "人物背景用ぼかし"
+    green_screen_settings: "グリーン スクリーンの設定"
     add_image: 画像を追加...
     mic: マイク
     camera: カメラ
@@ -1310,6 +1322,7 @@ calls:
     surprised: "びっくり"
   recap:
     content: "コンテンツ"
+    new_window: "要約を新しいウィンドウで開く"
     expires_many: "%{count} 日後に期限切れ"
     expires_one: "1 日後に期限切れ"
     view: "要約を表示"
@@ -3059,6 +3072,7 @@ new_chat:
   no_messages: "まだメッセージはありません。あいさつしましょう。"
   no_people: "「%{query}」に該当するユーザーは見つかりません"
   people: "ユーザー"
+  picked: "%{name} を追加しました"
   search_failed: "検索に失敗しました"
   searching: "検索しています..."
   starting_hint: "下に最初のメッセージを入力してください。"
@@ -3066,6 +3080,7 @@ new_chat:
   suggested: "おすすめ"
   to_placeholder: "名前またはメール アドレスを入力"
   to_label: "宛先:"
+  unpicked: "%{name} を削除しました"
 notice_toast:
   update_failed: "更新できませんでした: %{message}"
 post_card:
@@ -3367,6 +3382,7 @@ team_page:
   open_in_browser: "ブラウザーで開く"
   owner: "所有者"
   owners: "所有者"
+  remove: "%{name} を削除"
   search_placeholder: "メンバーを検索"
   tags: "タグ"
   create_tag: "タグを作成"

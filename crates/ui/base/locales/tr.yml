@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Duyduğunuz seslerdeki arka plan gürültüsünü kaldırır. Müzik ve paylaşılan bilgisayar sesi daha kötü duyulur"
     off_in_music_mode: Müzik modu açıkken kapalı
     auto_framing: Otomatik çerçeveleme
+    green_screen: "Yeşil Ekran"
+    green_screen_detail: "Sanal arka plan kullanırken daha iyi bir görünüm için Yeşil ekranı açın."
+    screen_color: "Arka plan renginiz nedir?"
+    pick_screen_color: "Bir renk seçin"
     camera_in_use: Kamera arama tarafından kullanılıyor
     music_mode_detail: Yankı engellemeyi korur, geri kalanını kapatır
     report: Her aramadan sonra bir test raporu kaydet
@@ -386,6 +390,12 @@ settings:
     hide_in_calls_detail: Arama sürerken ileti bildirimi gösterilmez
     position: "Ekranda konum"
     position_detail: Ana ekranın köşesi
+    stay: "Bu süre sonunda bildirimleri kapat"
+    stay_detail: "Otomatik: 6 saniye, bahsetmeler 10"
+    stay_automatic: "Otomatik"
+    stay_seconds: "%{count} saniye"
+    stay_minute: "1 dakika"
+    stay_minutes: "%{count} dakika"
     test: Test bildirimi
     test_detail: Yukarıdaki ayarlarla bir bildirim gösterir
     system_notifications: Mesajlar için sistem bildirimlerini kullan
@@ -1045,7 +1055,9 @@ calls:
     soft_focus: Yumuşak odak
     background: Arka plan
     background_none: Yok
-    background_blur: "Bulanık"
+    background_standard_blur: "Standart bulanıklaştırma"
+    background_portrait_blur: "Portre bulanıklaştırma"
+    green_screen_settings: "Yeşil ekran ayarları"
     add_image: Resim ekle...
     mic: Mikrofon
     camera: Kamera
@@ -1490,6 +1502,7 @@ calls:
     surprised: Şaşırmış
   recap:
     content: İçerik
+    new_window: "Özeti yeni pencerede aç"
     expires_many: "%{count} gün içinde sona eriyor"
     expires_one: 1 gün içinde sona eriyor
     view: Özeti görüntüle
@@ -3466,6 +3479,7 @@ new_chat:
   no_messages: Henüz ileti yok. Merhaba deyin.
   no_people: "\"%{query}\" için kişi bulunamadı"
   people: Kişiler
+  picked: "%{name} eklendi"
   search_failed: Arama başarısız oldu
   searching: Aranıyor ...
   starting_hint: "Aşağıya ilk iletinizi yazın."
@@ -3473,6 +3487,7 @@ new_chat:
   suggested: Önerilenler
   to_placeholder: Ad veya e-posta girin
   to_label: "Alıcı:"
+  unpicked: "%{name} kaldırıldı"
 notice_toast:
   update_failed: "Güncelleme başarısız oldu: %{message}"
 post_card:

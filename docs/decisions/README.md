@@ -141,5 +141,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0133](0133-several-accounts-in-one-window.md) | One window for several accounts |
 | [0134](0134-the-storyline-tab-signs-in-to-engage.md) | The Storyline tab signs in to Viva Engage and to nothing else |
 | [0136](0136-mirrored-interface.md) | The interface is turned around in GPUI, not in every view |
+| [0137](0137-green-screen-falls-back-to-the-model.md) | Without the green screen in the picture, the model finds the person |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

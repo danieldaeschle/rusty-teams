@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "濾除您聽到的聲音中的背景雜音。音樂和共用的電腦音效會變差"
     off_in_music_mode: "音樂模式開啟時會停用"
     auto_framing: "自動取景"
+    green_screen: "綠幕"
+    green_screen_detail: "當您使用虛擬背景時，開啟綠色螢幕以獲得更佳的觀看效果。"
+    screen_color: "您的背景色彩是什麼?"
+    pick_screen_color: "挑選色彩"
     camera_in_use: "通話正在使用攝影機"
     music_mode_detail: "保留回音消除，停用其他效果"
     report: "每次通話結束後儲存測試報告"
@@ -386,6 +390,12 @@ settings:
     hide_in_calls_detail: 通話進行中不顯示訊息快顯通知
     position: "在畫面上的位置"
     position_detail: 主螢幕的角落
+    stay: "超過此時間後關閉通知"
+    stay_detail: "自動：6 秒，提及為 10 秒"
+    stay_automatic: "自動"
+    stay_seconds: "%{count} 秒"
+    stay_minute: "1 分鐘"
+    stay_minutes: "%{count} 分鐘"
     test: 測試通知
     test_detail: 依上方設定顯示測試通知
     system_notifications: 使用系統通知接收訊息提醒
@@ -1045,7 +1055,9 @@ calls:
     soft_focus: 柔焦效果
     background: 背景
     background_none: 無
-    background_blur: 模糊
+    background_standard_blur: "標準背景模糊"
+    background_portrait_blur: "人像背景模糊"
+    green_screen_settings: "綠幕設定"
     add_image: 新增圖片...
     mic: 麥克風
     camera: 攝影機
@@ -1490,6 +1502,7 @@ calls:
     surprised: "驚訝"
   recap:
     content: "內容"
+    new_window: "在新視窗中開啟回顧"
     expires_many: "將於 %{count} 天後到期"
     expires_one: "將於 1 天後到期"
     view: "檢視回顧"
@@ -3466,6 +3479,7 @@ new_chat:
   no_messages: "尚無訊息，打聲招呼吧。"
   no_people: "找不到符合「%{query}」的人員"
   people: "人員"
+  picked: "已新增 %{name}"
   search_failed: "搜尋失敗"
   searching: "搜尋中..."
   starting_hint: "請在下方輸入您的第一個訊息。"
@@ -3473,6 +3487,7 @@ new_chat:
   suggested: "建議"
   to_placeholder: "輸入名稱或電子郵件"
   to_label: "收件者："
+  unpicked: "已移除 %{name}"
 notice_toast:
   update_failed: "更新失敗：%{message}"
 post_card:

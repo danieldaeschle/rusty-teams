@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Supprime le bruit de fond des voix que vous entendez. La musique et le son d'ordinateur partagé en pâtissent"
     off_in_music_mode: Désactivé lorsque le mode musique est actif
     auto_framing: "Cadrage automatique"
+    green_screen: "Écran vert"
+    green_screen_detail: "Activez le mode Fond vert pour obtenir un meilleur rendu lorsque vous utilisez un arrière-plan virtuel."
+    screen_color: "Quelle est votre couleur d’arrière-plan ?"
+    pick_screen_color: "Choisir une couleur"
     camera_in_use: "La caméra est utilisée par l'appel"
     music_mode_detail: "Conserve l'annulation d'écho, désactive le reste"
     report: "Enregistrer un rapport de test après chaque appel"
@@ -388,6 +392,12 @@ settings:
     hide_in_calls_detail: "Pas de notifications de message pendant qu'un appel est actif"
     position: "Position sur l’écran"
     position_detail: "Coin de l'écran principal"
+    stay: "Ignorer les notifications après ce délai"
+    stay_detail: "Automatique : 6 secondes, 10 pour les mentions"
+    stay_automatic: "Automatique"
+    stay_seconds: "%{count} secondes"
+    stay_minute: "1 minute"
+    stay_minutes: "%{count} minutes"
     test: Notification de test
     test_detail: Affiche une notification avec les paramètres ci-dessus
     system_notifications: Utiliser les notifications système pour les messages
@@ -1045,7 +1055,9 @@ calls:
     soft_focus: Mise au point douce
     background: Arrière-plan
     background_none: Aucun
-    background_blur: Flou
+    background_standard_blur: "Flou standard"
+    background_portrait_blur: "Flou portrait"
+    green_screen_settings: "Paramètres du fond vert"
     add_image: Ajouter une image…
     mic: Micro
     camera: Caméra
@@ -1490,6 +1502,7 @@ calls:
     surprised: "Surpris"
   recap:
     content: "Contenu"
+    new_window: "Ouvrir le résumé dans une nouvelle fenêtre"
     expires_many: "Expire dans %{count} jours"
     expires_one: "Expire dans 1 jour"
     view: "Afficher le résumé"
@@ -3466,6 +3479,7 @@ new_chat:
   no_messages: "Aucun message pour l'instant. Dites bonjour."
   no_people: "Aucune personne trouvée pour « %{query} »"
   people: "Personnes"
+  picked: "Personne ajoutée : %{name}"
   search_failed: "Échec de la recherche"
   searching: "Recherche en cours..."
   starting_hint: "Tapez votre premier message ci-dessous."
@@ -3473,6 +3487,7 @@ new_chat:
   suggested: "Suggestions"
   to_placeholder: "Saisissez un nom ou une adresse e-mail"
   to_label: "À :"
+  unpicked: "Personne retirée : %{name}"
 notice_toast:
   update_failed: "Échec de la mise à jour : %{message}"
 post_card:

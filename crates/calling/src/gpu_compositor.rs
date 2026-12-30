@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use libwebrtc::video_frame::I420Buffer;
 
-use crate::composite::PicturePlanes;
+use crate::composite::Backdrop;
 use crate::mask::Mask;
 
 /// Errors produced when opening, polling, or running a GPU camera compositor.
@@ -135,12 +135,12 @@ pub trait GpuCompositor: Send + 'static {
         &self.open_info().adapter_name
     }
 
-    /// Composes `mask` and optional `picture` (or blur) into `buffer` in place.
+    /// Composes `mask` and `backdrop` into `buffer` in place.
     fn compose(
         &mut self,
         buffer: &mut I420Buffer,
         mask: &Mask,
-        picture: Option<&PicturePlanes>,
+        backdrop: Backdrop,
     ) -> Result<(), GpuComposeError>;
 
     /// Non-blocking check for whether an earlier timed-out submission has finished.
@@ -330,12 +330,7 @@ impl GpuCompositorController {
 
     /// Attempts to compose `buffer` on the GPU.
     /// Returns `true` if `buffer` was composed on the GPU, or `false` if untouched for CPU fallback.
-    pub fn compose(
-        &mut self,
-        buffer: &mut I420Buffer,
-        mask: &Mask,
-        picture: Option<&PicturePlanes>,
-    ) -> bool {
+    pub fn compose(&mut self, buffer: &mut I420Buffer, mask: &Mask, backdrop: Backdrop) -> bool {
         let Some(factory) = self.factory.as_ref().cloned() else {
             return false;
         };
@@ -377,11 +372,11 @@ impl GpuCompositorController {
             ControllerState::Active {
                 gpu,
                 in_flight_since,
-            } => self.compose_with_gpu(gpu, in_flight_since, false, buffer, mask, picture),
+            } => self.compose_with_gpu(gpu, in_flight_since, false, buffer, mask, backdrop),
             ControllerState::ProbePending {
                 gpu,
                 in_flight_since,
-            } => self.compose_with_gpu(gpu, in_flight_since, true, buffer, mask, picture),
+            } => self.compose_with_gpu(gpu, in_flight_since, true, buffer, mask, backdrop),
             other => {
                 self.state = other;
                 false
@@ -396,7 +391,7 @@ impl GpuCompositorController {
         probing: bool,
         buffer: &mut I420Buffer,
         mask: &Mask,
-        picture: Option<&PicturePlanes>,
+        backdrop: Backdrop,
     ) -> bool {
         if let Some(submitted_at) = in_flight_since {
             match gpu.poll_in_flight() {
@@ -439,7 +434,7 @@ impl GpuCompositorController {
             }
         }
         let submitted_at = self.clock.now();
-        match gpu.compose(buffer, mask, picture) {
+        match gpu.compose(buffer, mask, backdrop) {
             Ok(()) => {
                 if probing {
                     self.events.push(CompositorEvent::Recovered {
@@ -682,7 +677,7 @@ mod tests {
             &mut self,
             buffer: &mut I420Buffer,
             _mask: &Mask,
-            _picture: Option<&PicturePlanes>,
+            _backdrop: Backdrop,
         ) -> Result<(), GpuComposeError> {
             self.composed.fetch_add(1, Ordering::SeqCst);
             buffer.data_mut().0.fill(210);
@@ -732,7 +727,7 @@ mod tests {
         let mut buffer = I420Buffer::new(64, 36);
         let mask = Mask::filled(16, 9, 1.);
 
-        assert!(!controller.compose(&mut buffer, &mask, None));
+        assert!(!controller.compose(&mut buffer, &mask, Backdrop::Blur));
         assert_eq!(opens.load(Ordering::SeqCst), 0);
         assert_eq!(composed.load(Ordering::SeqCst), 0);
     }
@@ -753,7 +748,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let mut buffer = I420Buffer::new(64, 36);
-            if controller.compose(&mut buffer, &mask, None) {
+            if controller.compose(&mut buffer, &mask, Backdrop::Blur) {
                 assert!(buffer.data().0.iter().all(|&y| y == 210));
                 break;
             }
@@ -827,7 +822,7 @@ mod tests {
                 &mut self,
                 _buffer: &mut I420Buffer,
                 _mask: &Mask,
-                _picture: Option<&PicturePlanes>,
+                _backdrop: Backdrop,
             ) -> Result<(), GpuComposeError> {
                 self.results.lock().unwrap().pop_front().unwrap_or(Ok(()))
             }
@@ -882,7 +877,7 @@ mod tests {
         let mask = Mask::filled(16, 9, 1.);
 
         // 1. Fresh open -> Active (reused=false)
-        assert!(controller.compose(&mut buffer, &mask, None));
+        assert!(controller.compose(&mut buffer, &mask, Backdrop::Blur));
         assert_eq!(
             controller.drain_events(),
             vec![CompositorEvent::Active {
@@ -893,7 +888,7 @@ mod tests {
 
         // 2. 3 consecutive timeouts -> TimeoutFallback on 1st, CooldownEntered(15s) on 3rd
         for _ in 0..3 {
-            assert!(!controller.compose(&mut buffer, &mask, None));
+            assert!(!controller.compose(&mut buffer, &mask, Backdrop::Blur));
         }
         let events = controller.drain_events();
         assert_eq!(events.len(), 2);
@@ -906,7 +901,7 @@ mod tests {
 
         // 3. After 15s cooldown -> Probe succeeds -> Recovered
         clock.advance(Duration::from_secs(15));
-        assert!(controller.compose(&mut buffer, &mask, None));
+        assert!(controller.compose(&mut buffer, &mask, Backdrop::Blur));
         assert_eq!(
             controller.drain_events(),
             vec![CompositorEvent::Recovered {
@@ -915,7 +910,7 @@ mod tests {
         );
 
         // 4. Device fault -> DeviceRebuildTriggered + CooldownEntered
-        assert!(!controller.compose(&mut buffer, &mask, None));
+        assert!(!controller.compose(&mut buffer, &mask, Backdrop::Blur));
         let events = controller.drain_events();
         assert_eq!(events.len(), 2);
         assert!(matches!(
@@ -929,7 +924,7 @@ mod tests {
 
         // 5. After 15s cooldown -> Reopen (reused=true) + Probe succeeds -> Active + Recovered
         clock.advance(Duration::from_secs(15));
-        assert!(controller.compose(&mut buffer, &mask, None));
+        assert!(controller.compose(&mut buffer, &mask, Backdrop::Blur));
         assert_eq!(
             controller.drain_events(),
             vec![
@@ -950,7 +945,7 @@ mod tests {
         });
         let mut disabled_controller =
             GpuCompositorController::with_factory(disabled_factory, Arc::new(ScriptedClock::new()));
-        assert!(!disabled_controller.compose(&mut buffer, &mask, None));
+        assert!(!disabled_controller.compose(&mut buffer, &mask, Backdrop::Blur));
         let disabled_events = disabled_controller.drain_events();
         assert_eq!(disabled_events.len(), 1);
         assert!(matches!(
