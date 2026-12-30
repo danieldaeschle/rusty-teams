@@ -91,6 +91,13 @@ public class GpuiInputActivity extends NativeActivity {
                 }
             } else if (action == 9) {
                 runSyncJs(buildSyncActivityJs());
+            } else if (action == 10) {
+                runSyncJs(buildGetReadReceiptsJs());
+            } else if (action == 11) {
+                String arg = nativeGetSyncArg();
+                if (arg != null && !arg.isEmpty()) {
+                    runSyncJs(buildSetReadReceiptsJs("true".equals(arg)));
+                }
             }
             actionHandler.postDelayed(this, 100);
         }
@@ -680,7 +687,33 @@ public class GpuiInputActivity extends NativeActivity {
                 + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
     }
 
+    private String buildGetReadReceiptsJs() {
+        return "(async function(){try{" + skypeHelperJs()
+                + "const t=await __getSkype();"
+                + "const headers={Authentication:'skypetoken='+t,'X-Skypetoken':t,'ms-ic3-product':'tfl','ms-ic3-additional-product':'Sfl'};"
+                + "const r=await fetch('https://teams.live.com/api/chatsvc/consumer/v1/users/ME/properties?name=readReceiptsEnabled',{credentials:'include',headers});"
+                + "if(!r.ok)return;"
+                + "const data=await r.json();"
+                + "const v=data&&data.readReceiptsEnabled;"
+                + "if(v!==undefined&&v!==null){RustyBridge.onReadReceipts(String(v).toLowerCase()!=='false');}"
+                + "}catch(e){}})();";
+    }
+
+    private String buildSetReadReceiptsJs(boolean enabled) {
+        String val = enabled ? "true" : "false";
+        return "(async function(){try{" + skypeHelperJs()
+                + "const t=await __getSkype();"
+                + "const headers={'Content-Type':'application/json',Authentication:'skypetoken='+t,'X-Skypetoken':t,'ms-ic3-product':'tfl','ms-ic3-additional-product':'Sfl'};"
+                + "const r=await fetch('https://teams.live.com/api/chatsvc/consumer/v1/users/ME/properties?name=readReceiptsEnabled',{method:'PUT',credentials:'include',headers,body:JSON.stringify({readReceiptsEnabled:'" + val + "'})});"
+                + "if(!r.ok)throw new Error('readReceipts HTTP '+r.status);"
+                + "RustyBridge.onReadReceipts(" + val + ");"
+                + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
+    }
+
     private final class RustyBridge {
+        @JavascriptInterface public void onReadReceipts(boolean enabled) {
+            nativeOnReadReceipts(enabled ? 1 : 0);
+        }
         @JavascriptInterface public void onSyncChats(String json) {
             nativeOnSyncChats(json);
         }
@@ -941,6 +974,7 @@ public class GpuiInputActivity extends NativeActivity {
     private static native void nativeOnSyncChats(String json);
     private static native void nativeOnSyncMessages(String convId, String json);
     private static native void nativeOnSyncActivity(String json);
+    private static native void nativeOnReadReceipts(int enabled);
     private static native void nativeOnSyncError(String message);
     private static native void nativeRequestRefresh();
 }

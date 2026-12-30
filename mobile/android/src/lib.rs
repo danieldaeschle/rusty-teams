@@ -73,6 +73,11 @@ const META_ACCOUNT_HOST: &str = "mobile_account_host";
 const META_ACCOUNT_LABEL: &str = "mobile_account_label";
 const META_CACHED_CHATS: &str = "mobile_cached_chats_json";
 const META_CACHED_ACTIVITY: &str = "mobile_cached_activity_json";
+const META_SHOW_PREVIEWS: &str = "mobile_show_previews";
+const META_SHOW_TIMESTAMPS: &str = "mobile_show_timestamps";
+const META_SHOW_FAVORITES: &str = "mobile_show_favorites";
+const META_DENSITY: &str = "mobile_density";
+const META_READ_RECEIPTS: &str = "mobile_read_receipts";
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 struct WireChat {
@@ -133,6 +138,7 @@ enum SyncEvent {
     Chats(String),
     Messages(String, String),
     Activity(String),
+    ReadReceipts(bool),
     Error(String),
 }
 
@@ -344,6 +350,19 @@ pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSyncActivity(
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnReadReceipts(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+    enabled: i32,
+) {
+    if let Ok(mut q) = SYNC_EVENTS.lock() {
+        q.push(SyncEvent::ReadReceipts(enabled != 0));
+        SYNC_DIRTY.store(true, Ordering::SeqCst);
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSyncError(
     mut env: ::jni::JNIEnv,
     _class: ::jni::objects::JClass,
@@ -424,6 +443,12 @@ impl AssetSource for EmbeddedAssets {
             "icons/chevron_right.svg" => Some(include_bytes!(
                 "../../../crates/app/assets/symbols/chevron_right.svg"
             )),
+            "icons/lock.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/lock.svg"
+            )),
+            "icons/info.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/info.svg"
+            )),
             "icons/logo.png" => Some(include_bytes!(
                 "../../../crates/app/assets/icon/teams-fast-256.png"
             )),
@@ -448,6 +473,8 @@ impl AssetSource for EmbeddedAssets {
             "icons/close.svg".into(),
             "icons/mail.svg".into(),
             "icons/chevron_right.svg".into(),
+            "icons/lock.svg".into(),
+            "icons/info.svg".into(),
             "icons/logo.png".into(),
         ])
     }
@@ -458,6 +485,14 @@ enum ChatFilter {
     All,
     Unread,
     Meetings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsPage {
+    Root,
+    Chats,
+    Privacy,
+    About,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -582,6 +617,12 @@ struct MobileShell {
     search_open: bool,
     search_query: String,
     requests_open: bool,
+    settings_page: SettingsPage,
+    show_previews: bool,
+    show_timestamps: bool,
+    show_favorites: bool,
+    compact_density: bool,
+    read_receipts: bool,
 }
 
 fn chats_from_wire(wire: Vec<WireChat>) -> Vec<DemoChat> {
@@ -712,6 +753,26 @@ impl MobileShell {
             })
             .unwrap_or_default();
 
+        let read_bool = |key: &str, default: bool| -> bool {
+            opened_store
+                .as_ref()
+                .and_then(|s| s.meta(key).ok().flatten())
+                .map(|v| match v.as_str() {
+                    "true" | "1" => true,
+                    "false" | "0" => false,
+                    _ => default,
+                })
+                .unwrap_or(default)
+        };
+        let show_previews = read_bool(META_SHOW_PREVIEWS, true);
+        let show_timestamps = read_bool(META_SHOW_TIMESTAMPS, true);
+        let show_favorites = read_bool(META_SHOW_FAVORITES, true);
+        let compact_density = opened_store
+            .as_ref()
+            .and_then(|s| s.meta(META_DENSITY).ok().flatten())
+            .is_some_and(|v| v == "compact");
+        let read_receipts = read_bool(META_READ_RECEIPTS, true);
+
         Self {
             active_tab: MobileTab::Chats,
             open_chat: None,
@@ -733,6 +794,12 @@ impl MobileShell {
             search_open: false,
             search_query: String::new(),
             requests_open: false,
+            settings_page: SettingsPage::Root,
+            show_previews,
+            show_timestamps,
+            show_favorites,
+            compact_density,
+            read_receipts,
             chats: cached_chats.unwrap_or_default(),
             activities: cached_activity,
         }
@@ -745,12 +812,22 @@ impl MobileShell {
             self.requests_open = false;
             self.close_keyboard();
         }
+        if tab != MobileTab::Settings {
+            self.settings_page = SettingsPage::Root;
+        }
         if tab == MobileTab::Activity
             && self.account_mode.as_deref() == Some("personal")
             && self.account_label.is_some()
         {
             #[cfg(target_os = "android")]
             PENDING_JAVA_ACTION.store(9, Ordering::SeqCst);
+        }
+        if tab == MobileTab::Settings
+            && self.account_mode.as_deref() == Some("personal")
+            && self.account_label.is_some()
+        {
+            #[cfg(target_os = "android")]
+            PENDING_JAVA_ACTION.store(10, Ordering::SeqCst);
         }
         cx.notify();
     }
@@ -805,6 +882,36 @@ impl MobileShell {
             PENDING_JAVA_ACTION.store(4, Ordering::SeqCst);
             cx.notify();
         }
+    }
+
+    fn set_bool_pref(&mut self, key: &str, value: bool) {
+        if let Some(store) = &self.store {
+            let _ = store.set_meta(key, if value { "true" } else { "false" });
+        }
+    }
+
+    fn toggle_read_receipts(&mut self, cx: &mut Context<Self>) {
+        let next = !self.read_receipts;
+        self.read_receipts = next;
+        self.set_bool_pref(META_READ_RECEIPTS, next);
+        if self.account_mode.as_deref() == Some("personal") && self.account_label.is_some() {
+            #[cfg(target_os = "android")]
+            {
+                if let Ok(mut arg) = PENDING_SYNC_ARG.lock() {
+                    *arg = Some(if next { "true" } else { "false" }.to_owned());
+                }
+                PENDING_JAVA_ACTION.store(11, Ordering::SeqCst);
+            }
+        }
+        cx.notify();
+    }
+
+    fn set_compact_density(&mut self, compact: bool, cx: &mut Context<Self>) {
+        self.compact_density = compact;
+        if let Some(store) = &self.store {
+            let _ = store.set_meta(META_DENSITY, if compact { "compact" } else { "comfy" });
+        }
+        cx.notify();
     }
 
     #[cfg(target_os = "android")]
@@ -900,6 +1007,11 @@ impl MobileShell {
                         .collect();
                     log::info!("synced {} activity items", self.activities.len());
                 }
+            }
+            SyncEvent::ReadReceipts(enabled) => {
+                self.read_receipts = enabled;
+                self.set_bool_pref(META_READ_RECEIPTS, enabled);
+                log::info!("synced readReceiptsEnabled={enabled}");
             }
             SyncEvent::Error(msg) => {
                 self.syncing = false;
@@ -1190,6 +1302,8 @@ impl Render for MobileShell {
             CAN_GO_BACK.store(
                 self.open_chat.is_some()
                     || self.requests_open
+                    || (self.active_tab == MobileTab::Settings
+                        && self.settings_page != SettingsPage::Root)
                     || self.active_tab != MobileTab::Chats,
                 Ordering::SeqCst,
             );
@@ -1200,6 +1314,10 @@ impl Render for MobileShell {
                     self.close_keyboard();
                 } else if self.requests_open {
                     self.requests_open = false;
+                } else if self.active_tab == MobileTab::Settings
+                    && self.settings_page != SettingsPage::Root
+                {
+                    self.settings_page = SettingsPage::Root;
                 } else if self.active_tab != MobileTab::Chats {
                     self.active_tab = MobileTab::Chats;
                 }
@@ -1214,10 +1332,19 @@ impl Render for MobileShell {
         let composer_bottom = (safe_bottom.max(ime_bottom) + 8.0).max(16.0);
         let nav_bottom = (safe_bottom + 4.0).max(10.0);
 
+        let in_settings_sub =
+            self.active_tab == MobileTab::Settings && self.settings_page != SettingsPage::Root;
         let header_title: String = if let Some(index) = self.open_chat {
             self.chats[index].title.clone()
         } else if self.requests_open && self.active_tab == MobileTab::Chats {
             "Requests".to_owned()
+        } else if in_settings_sub {
+            match self.settings_page {
+                SettingsPage::Root => "Settings".to_owned(),
+                SettingsPage::Chats => "Chats".to_owned(),
+                SettingsPage::Privacy => "Privacy".to_owned(),
+                SettingsPage::About => "About".to_owned(),
+            }
         } else {
             match self.active_tab {
                 MobileTab::Chats => "Chats".to_owned(),
@@ -1297,14 +1424,39 @@ impl Render for MobileShell {
                     )
                 },
             )
-            .when(self.open_chat.is_none() && !self.requests_open, |row| {
+            .when(self.open_chat.is_none() && in_settings_sub, |row| {
                 row.child(
-                    img("icons/logo.png")
-                        .size(px(34.))
+                    div()
+                        .id("settings-back-button")
+                        .size(px(36.))
                         .flex_none()
-                        .rounded(px(8.)),
+                        .rounded(px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.settings_page = SettingsPage::Root;
+                            cx.notify();
+                        }))
+                        .child(
+                            svg()
+                                .path("icons/back.svg")
+                                .size(px(22.))
+                                .text_color(rgb(0xF2F2F5)),
+                        ),
                 )
             })
+            .when(
+                self.open_chat.is_none() && !self.requests_open && !in_settings_sub,
+                |row| {
+                    row.child(
+                        img("icons/logo.png")
+                            .size(px(34.))
+                            .flex_none()
+                            .rounded(px(8.)),
+                    )
+                },
+            )
             .child(
                 div()
                     .flex_1()
@@ -1506,12 +1658,17 @@ impl Render for MobileShell {
                         .min_h_0()
                         .w_full()
                         .overflow_y_scroll()
-                        .p(px(16.))
+                        .p(px(if self.compact_density { 10. } else { 16. }))
                         .flex()
                         .flex_col()
-                        .gap(px(12.))
+                        .gap(px(if self.compact_density { 6. } else { 12. }))
                         .children(messages.into_iter().map(|message| {
                             let bubble_bg = if message.own { 0x5B3520 } else { 0x26262B };
+                            let meta_line = if self.show_timestamps && !message.time.is_empty() {
+                                format!("{} · {}", message.sender, message.time)
+                            } else {
+                                message.sender.clone()
+                            };
                             div()
                                 .w_full()
                                 .flex()
@@ -1521,21 +1678,18 @@ impl Render for MobileShell {
                                 .child(
                                     div()
                                         .max_w(px(300.))
-                                        .px(px(14.))
-                                        .py(px(10.))
+                                        .px(px(if self.compact_density { 11. } else { 14. }))
+                                        .py(px(if self.compact_density { 7. } else { 10. }))
                                         .rounded(px(14.))
                                         .bg(rgb(bubble_bg))
                                         .flex()
                                         .flex_col()
-                                        .gap(px(4.))
+                                        .gap(px(if self.compact_density { 2. } else { 4. }))
                                         .child(
                                             div()
                                                 .text_size(px(12.))
                                                 .text_color(rgb(0xB4B4BE))
-                                                .child(format!(
-                                                    "{} · {}",
-                                                    message.sender, message.time
-                                                )),
+                                                .child(meta_line),
                                         )
                                         .when_some(message.image_path, |col, path| {
                                             col.child(
@@ -1698,17 +1852,24 @@ impl Render for MobileShell {
                         c.title.to_lowercase().contains(&query)
                             || c.preview.to_lowercase().contains(&query)
                     };
-                    let favorites: Vec<(usize, &DemoChat)> = self
-                        .chats
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, c)| !c.request && c.favorite && matches(c))
-                        .collect();
+                    let show_previews = self.show_previews;
+                    let show_timestamps = self.show_timestamps;
+                    let show_favorites = self.show_favorites;
+                    let row_py = if self.compact_density { 6.0 } else { 10.0 };
+                    let favorites: Vec<(usize, &DemoChat)> = if show_favorites {
+                        self.chats
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, c)| !c.request && c.favorite && matches(c))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                     let regular: Vec<(usize, &DemoChat)> = self
                         .chats
                         .iter()
                         .enumerate()
-                        .filter(|(_, c)| !c.request && !c.favorite && matches(c))
+                        .filter(|(_, c)| !c.request && (!show_favorites || !c.favorite) && matches(c))
                         .collect();
                     let search_full = format!("{}{}", self.search_query, self.composing);
                     let search_display = if search_full.is_empty() {
@@ -1770,7 +1931,7 @@ impl Render for MobileShell {
                             .id(SharedString::from(chat.id.clone()))
                             .w_full()
                             .px(px(12.))
-                            .py(px(10.))
+                            .py(px(row_py))
                             .rounded(px(12.))
                             .bg(rgb(0x161618))
                             .border_b_1()
@@ -1842,15 +2003,17 @@ impl Render for MobileShell {
                                                     .truncate()
                                                     .child(chat.title.clone()),
                                             )
-                                            .child(
-                                                div()
-                                                    .flex_none()
-                                                    .text_size(px(12.))
-                                                    .text_color(rgb(0x9A9AA6))
-                                                    .child(time),
-                                            ),
+                                            .when(show_timestamps && !time.is_empty(), |row| {
+                                                row.child(
+                                                    div()
+                                                        .flex_none()
+                                                        .text_size(px(12.))
+                                                        .text_color(rgb(0x9A9AA6))
+                                                        .child(time),
+                                                )
+                                            }),
                                     )
-                                    .when(!preview.is_empty() || chat.unread, |col| {
+                                    .when((show_previews && !preview.is_empty()) || chat.unread, |col| {
                                         col.child(
                                             div()
                                                 .flex()
@@ -1865,7 +2028,11 @@ impl Render for MobileShell {
                                                         .text_size(px(13.))
                                                         .text_color(rgb(0xB8B8C2))
                                                         .truncate()
-                                                        .child(preview),
+                                                        .child(if show_previews {
+                                                            preview
+                                                        } else {
+                                                            String::new()
+                                                        }),
                                                 )
                                                 .when(chat.unread, |row| {
                                                     row.child(
@@ -2233,153 +2400,628 @@ impl Render for MobileShell {
                     })),
                 MobileTab::Settings => {
                     let signed_in = self.account_label.is_some();
-                    let account_label = match (
+                    let self_avatar_path = self
+                        .chats
+                        .iter()
+                        .find(|c| c.favorite && c.title.contains("(You)"))
+                        .and_then(|c| c.avatar_path.clone());
+                    let display_name = self
+                        .account_label
+                        .clone()
+                        .unwrap_or_else(|| "Not signed in".to_owned());
+                    let account_meta = match (
                         self.account_mode.as_deref(),
-                        self.account_label.as_deref(),
                         self.account_host.as_deref(),
                     ) {
-                        (Some("personal"), Some(label), Some(host)) => {
-                            format!("● Personal · {label} ({host})")
-                        }
-                        (Some("work"), Some(label), Some(host)) => {
-                            format!("● Work · {label} ({host})")
-                        }
-                        _ => "○ Not signed in".to_owned(),
+                        (Some("personal"), Some(host)) => format!("Personal · {host}"),
+                        (Some("work"), Some(host)) => format!("Work · {host}"),
+                        _ => "Sign in to sync your Teams account".to_owned(),
                     };
-                    let account_color = if signed_in { 0x78C890 } else { 0xB8B8C2 };
+                    let request_count = self.chats.iter().filter(|c| c.request).count();
 
-                    div()
-                        .id("settings-scroll")
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .overflow_y_scroll()
-                        .p(px(16.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .child(
+                    let section_caption = |label: &'static str| {
+                        div()
+                            .px(px(6.))
+                            .pt(px(10.))
+                            .pb(px(4.))
+                            .text_size(px(12.))
+                            .text_color(rgb(0x9A9AA6))
+                            .child(label)
+                    };
+
+                    let toggle_switch = |on: bool| {
+                        div()
+                            .w(px(46.))
+                            .h(px(26.))
+                            .flex_none()
+                            .p(px(3.))
+                            .rounded(px(13.))
+                            .bg(rgb(if on { 0xD96B2B } else { 0x3A3A42 }))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .when(on, |r| r.justify_end())
+                            .when(!on, |r| r.justify_start())
+                            .child(
+                                div()
+                                    .size(px(20.))
+                                    .rounded(px(10.))
+                                    .bg(rgb(0xFFFFFF)),
+                            )
+                    };
+
+                    let nav_row = |id: &'static str,
+                                   icon: &'static str,
+                                   title: &'static str,
+                                   subtitle: &'static str,
+                                   page: SettingsPage,
+                                   cx: &mut Context<Self>| {
+                        div()
+                            .id(id)
+                            .w_full()
+                            .px(px(14.))
+                            .py(px(12.))
+                            .border_b_1()
+                            .border_color(rgb(0x232328))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(12.))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.settings_page = page;
+                                if page == SettingsPage::Privacy
+                                    && this.account_mode.as_deref() == Some("personal")
+                                    && this.account_label.is_some()
+                                {
+                                    #[cfg(target_os = "android")]
+                                    PENDING_JAVA_ACTION.store(10, Ordering::SeqCst);
+                                }
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .size(px(36.))
+                                    .flex_none()
+                                    .rounded(px(18.))
+                                    .bg(rgb(0x2E2119))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        svg()
+                                            .path(icon)
+                                            .size(px(18.))
+                                            .text_color(rgb(0xF58A4B)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(px(15.))
+                                            .text_color(rgb(0xF2F2F5))
+                                            .child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(rgb(0x9A9AA6))
+                                            .child(subtitle),
+                                    ),
+                            )
+                            .child(
+                                svg()
+                                    .path("icons/chevron_right.svg")
+                                    .size(px(18.))
+                                    .text_color(rgb(0x7A7A86)),
+                            )
+                    };
+
+                    let toggle_item = |id: &'static str,
+                                       title: &'static str,
+                                       subtitle: &'static str,
+                                       on: bool,
+                                       on_tap: Box<dyn Fn(&mut Self, &mut Context<Self>)>| {
+                        div()
+                            .id(id)
+                            .w_full()
+                            .px(px(14.))
+                            .py(px(12.))
+                            .border_b_1()
+                            .border_color(rgb(0x232328))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .on_click(cx.listener(move |this, _, _, cx| on_tap(this, cx)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(px(15.))
+                                            .text_color(rgb(0xF2F2F5))
+                                            .child(title),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(rgb(0x9A9AA6))
+                                            .child(subtitle),
+                                    ),
+                            )
+                            .child(toggle_switch(on))
+                    };
+
+                    match self.settings_page {
+                        SettingsPage::Root => {
+                            let avatar_el = if let Some(path) = self_avatar_path {
+                                img(std::path::PathBuf::from(path))
+                                    .size(px(58.))
+                                    .flex_none()
+                                    .rounded(px(29.))
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .size(px(58.))
+                                    .flex_none()
+                                    .rounded(px(29.))
+                                    .bg(rgb(if signed_in { 0xC45C2E } else { 0x303036 }))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(20.))
+                                    .text_color(rgb(0xFFFFFF))
+                                    .child(if signed_in {
+                                        initials_for(&display_name)
+                                    } else {
+                                        "?".to_owned()
+                                    })
+                                    .into_any_element()
+                            };
+
                             div()
+                                .id("settings-scroll")
+                                .flex_1()
+                                .min_h_0()
                                 .w_full()
-                                .p(px(16.))
-                                .rounded(px(14.))
-                                .bg(rgb(0x232327))
+                                .overflow_y_scroll()
+                                .px(px(14.))
+                                .py(px(12.))
                                 .flex()
                                 .flex_col()
                                 .gap(px(10.))
+                                // Profile card (inspired by Teams mobile Profile view)
                                 .child(
                                     div()
-                                        .text_size(px(15.))
-                                        .text_color(rgb(0xFFFFFF))
-                                        .child("Account (M7)"),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .text_color(rgb(account_color))
-                                        .child(account_label),
-                                )
-                                .child(
-                                    div()
-                                        .id("sign-in-personal")
                                         .w_full()
-                                        .py(px(10.))
-                                        .px(px(14.))
-                                        .rounded(px(10.))
-                                        .bg(rgb(0xD96B2B))
-                                        .text_size(px(14.))
-                                        .text_color(rgb(0xFFFFFF))
+                                        .p(px(16.))
+                                        .rounded(px(16.))
+                                        .bg(rgb(0x232327))
                                         .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.start_sign_in(true, cx);
-                                        }))
-                                        .child("Sign in · Personal (Teams Free)"),
+                                        .flex_col()
+                                        .gap(px(12.))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(14.))
+                                                .child(avatar_el)
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .gap(px(3.))
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(17.))
+                                                                .text_color(rgb(0xFFFFFF))
+                                                                .truncate()
+                                                                .child(display_name),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(12.))
+                                                                .text_color(rgb(if signed_in {
+                                                                    0x78C890
+                                                                } else {
+                                                                    0x9A9AA6
+                                                                }))
+                                                                .truncate()
+                                                                .child(account_meta),
+                                                        ),
+                                                ),
+                                        )
+                                        .when(!signed_in, |card| {
+                                            card.child(
+                                                div()
+                                                    .id("sign-in-personal")
+                                                    .w_full()
+                                                    .py(px(10.))
+                                                    .px(px(14.))
+                                                    .rounded(px(10.))
+                                                    .bg(rgb(0xD96B2B))
+                                                    .text_size(px(14.))
+                                                    .text_color(rgb(0xFFFFFF))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.start_sign_in(true, cx);
+                                                    }))
+                                                    .child("Sign in · Personal (Teams Free)"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("sign-in-work")
+                                                    .w_full()
+                                                    .py(px(10.))
+                                                    .px(px(14.))
+                                                    .rounded(px(10.))
+                                                    .bg(rgb(0x303036))
+                                                    .text_size(px(14.))
+                                                    .text_color(rgb(0xF2F2F5))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.start_sign_in(false, cx);
+                                                    }))
+                                                    .child("Sign in · Work / School"),
+                                            )
+                                        })
+                                        .when(signed_in, |card| {
+                                            card.child(
+                                                div()
+                                                    .id("sign-out-button")
+                                                    .w_full()
+                                                    .py(px(9.))
+                                                    .px(px(14.))
+                                                    .rounded(px(10.))
+                                                    .bg(rgb(0x3A2020))
+                                                    .text_size(px(13.))
+                                                    .text_color(rgb(0xF2A0A0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.sign_out(cx);
+                                                    }))
+                                                    .child("Sign out & clear WebView cookies"),
+                                            )
+                                        }),
                                 )
+                                // Grouped settings navigation (matching Teams mobile hierarchy)
+                                .child(section_caption("PREFERENCES"))
                                 .child(
                                     div()
-                                        .id("sign-in-work")
                                         .w_full()
-                                        .py(px(10.))
-                                        .px(px(14.))
-                                        .rounded(px(10.))
-                                        .bg(rgb(0x303036))
-                                        .text_size(px(14.))
-                                        .text_color(rgb(0xF2F2F5))
+                                        .rounded(px(14.))
+                                        .bg(rgb(0x1D1D21))
+                                        .overflow_hidden()
                                         .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.start_sign_in(false, cx);
-                                        }))
-                                        .child("Sign in · Work / School"),
+                                        .flex_col()
+                                        .child(nav_row(
+                                            "settings-nav-chats",
+                                            "icons/chats.svg",
+                                            "Chats",
+                                            "Message previews, timestamps, density",
+                                            SettingsPage::Chats,
+                                            cx,
+                                        ))
+                                        .child(nav_row(
+                                            "settings-nav-privacy",
+                                            "icons/lock.svg",
+                                            "Privacy",
+                                            "Read receipts, message requests",
+                                            SettingsPage::Privacy,
+                                            cx,
+                                        ))
+                                        .child(nav_row(
+                                            "settings-nav-about",
+                                            "icons/info.svg",
+                                            "About",
+                                            "Version, cache & linked crates",
+                                            SettingsPage::About,
+                                            cx,
+                                        )),
                                 )
-                                .when(signed_in, |card| {
-                                    card.child(
-                                        div()
-                                            .id("sign-out-button")
-                                            .w_full()
-                                            .py(px(9.))
-                                            .px(px(14.))
-                                            .rounded(px(10.))
-                                            .bg(rgb(0x3A2020))
-                                            .text_size(px(13.))
-                                            .text_color(rgb(0xF2A0A0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.sign_out(cx);
-                                            }))
-                                            .child("Sign out & clear WebView cookies"),
-                                    )
-                                }),
-                        )
-                        .child(
+                        }
+                        SettingsPage::Chats => {
+                            let is_compact = self.compact_density;
                             div()
+                                .id("settings-chats-scroll")
+                                .flex_1()
+                                .min_h_0()
                                 .w_full()
-                                .p(px(16.))
-                                .rounded(px(14.))
-                                .bg(rgb(0x232327))
+                                .overflow_y_scroll()
+                                .px(px(14.))
+                                .py(px(10.))
                                 .flex()
                                 .flex_col()
                                 .gap(px(6.))
+                                .child(section_caption("SHOW IN LIST"))
                                 .child(
                                     div()
-                                        .text_size(px(15.))
-                                        .text_color(rgb(0xFFFFFF))
-                                        .child("Build & Cache"),
+                                        .w_full()
+                                        .rounded(px(14.))
+                                        .bg(rgb(0x1D1D21))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_col()
+                                        .child(toggle_item(
+                                            "toggle-message-previews",
+                                            "Message previews",
+                                            "Show the latest message under each chat name",
+                                            self.show_previews,
+                                            Box::new(|this, cx| {
+                                                let next = !this.show_previews;
+                                                this.show_previews = next;
+                                                this.set_bool_pref(META_SHOW_PREVIEWS, next);
+                                                cx.notify();
+                                            }),
+                                        ))
+                                        .child(toggle_item(
+                                            "toggle-timestamps",
+                                            "Time stamps",
+                                            "Show times in chat list and message bubbles",
+                                            self.show_timestamps,
+                                            Box::new(|this, cx| {
+                                                let next = !this.show_timestamps;
+                                                this.show_timestamps = next;
+                                                this.set_bool_pref(META_SHOW_TIMESTAMPS, next);
+                                                cx.notify();
+                                            }),
+                                        )),
                                 )
+                                .child(section_caption("SECTIONS"))
                                 .child(
                                     div()
-                                        .text_size(px(13.))
-                                        .text_color(rgb(0xB8B8C2))
-                                        .child(format!("Milestone: {}", experimental_milestone())),
+                                        .w_full()
+                                        .rounded(px(14.))
+                                        .bg(rgb(0x1D1D21))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_col()
+                                        .child(toggle_item(
+                                            "toggle-favorites",
+                                            "Favorites",
+                                            "Keep pinned favorites grouped at the top",
+                                            self.show_favorites,
+                                            Box::new(|this, cx| {
+                                                let next = !this.show_favorites;
+                                                this.show_favorites = next;
+                                                this.set_bool_pref(META_SHOW_FAVORITES, next);
+                                                cx.notify();
+                                            }),
+                                        )),
                                 )
+                                .child(section_caption("MESSAGE DENSITY"))
                                 .child(
                                     div()
-                                        .text_size(px(13.))
-                                        .text_color(rgb(0x78C890))
-                                        .child(format!("● {}", self.core_status)),
+                                        .w_full()
+                                        .p(px(12.))
+                                        .rounded(px(14.))
+                                        .bg(rgb(0x1D1D21))
+                                        .flex()
+                                        .flex_row()
+                                        .gap(px(8.))
+                                        .child(
+                                            div()
+                                                .id("density-comfy")
+                                                .flex_1()
+                                                .py(px(10.))
+                                                .rounded(px(10.))
+                                                .bg(rgb(if !is_compact {
+                                                    0x3A261A
+                                                } else {
+                                                    0x26262C
+                                                }))
+                                                .border_1()
+                                                .border_color(rgb(if !is_compact {
+                                                    0xF58A4B
+                                                } else {
+                                                    0x35353C
+                                                }))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(14.))
+                                                .text_color(rgb(if !is_compact {
+                                                    0xF58A4B
+                                                } else {
+                                                    0xB8B8C2
+                                                }))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.set_compact_density(false, cx);
+                                                }))
+                                                .child("Comfy"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("density-compact")
+                                                .flex_1()
+                                                .py(px(10.))
+                                                .rounded(px(10.))
+                                                .bg(rgb(if is_compact {
+                                                    0x3A261A
+                                                } else {
+                                                    0x26262C
+                                                }))
+                                                .border_1()
+                                                .border_color(rgb(if is_compact {
+                                                    0xF58A4B
+                                                } else {
+                                                    0x35353C
+                                                }))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(14.))
+                                                .text_color(rgb(if is_compact {
+                                                    0xF58A4B
+                                                } else {
+                                                    0xB8B8C2
+                                                }))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.set_compact_density(true, cx);
+                                                }))
+                                                .child("Compact"),
+                                        ),
                                 )
-                                .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .text_color(rgb(if self.store.is_some() {
-                                            0x78C890
-                                        } else {
-                                            0xE0B060
-                                        }))
-                                        .child(format!("● {}", self.db_status)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .text_color(rgb(0x9A9AA6))
-                                        .child("SDK 37.2 · Build-Tools 37.0.0 · NDK 30"),
-                                ),
-                        )
+                        }
+                        SettingsPage::Privacy => div()
+                            .id("settings-privacy-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .overflow_y_scroll()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(section_caption("MESSAGING"))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .rounded(px(14.))
+                                    .bg(rgb(0x1D1D21))
+                                    .overflow_hidden()
+                                    .flex()
+                                    .flex_col()
+                                    .child(toggle_item(
+                                        "toggle-read-receipts",
+                                        "Read receipts",
+                                        "Synced with your Microsoft Teams account",
+                                        self.read_receipts,
+                                        Box::new(|this, cx| {
+                                            this.toggle_read_receipts(cx);
+                                        }),
+                                    )),
+                            )
+                            .child(section_caption("REQUESTS"))
+                            .child(
+                                div()
+                                    .id("privacy-open-requests")
+                                    .w_full()
+                                    .px(px(14.))
+                                    .py(px(12.))
+                                    .rounded(px(14.))
+                                    .bg(rgb(0x1D1D21))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.active_tab = MobileTab::Chats;
+                                        this.requests_open = true;
+                                        this.settings_page = SettingsPage::Root;
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(15.))
+                                                    .text_color(rgb(0xF2F2F5))
+                                                    .child("Message requests"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .text_color(rgb(0x9A9AA6))
+                                                    .child(format!(
+                                                        "{request_count} pending"
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        svg()
+                                            .path("icons/chevron_right.svg")
+                                            .size(px(18.))
+                                            .text_color(rgb(0x7A7A86)),
+                                    ),
+                            ),
+                        SettingsPage::About => div()
+                            .id("settings-about-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .overflow_y_scroll()
+                            .px(px(16.))
+                            .py(px(24.))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(14.))
+                            .child(
+                                img("icons/logo.png")
+                                    .size(px(72.))
+                                    .rounded(px(16.)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(20.))
+                                    .text_color(rgb(0xF58A4B))
+                                    .child("Rusty Teams Mobile"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(0xB8B8C2))
+                                    .child(format!("Milestone: {}", experimental_milestone())),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .mt(px(8.))
+                                    .p(px(16.))
+                                    .rounded(px(14.))
+                                    .bg(rgb(0x1D1D21))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(rgb(0x78C890))
+                                            .child(format!("● {}", self.core_status)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(rgb(if self.store.is_some() {
+                                                0x78C890
+                                            } else {
+                                                0xE0B060
+                                            }))
+                                            .child(format!("● {}", self.db_status)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(rgb(0x9A9AA6))
+                                            .child("SDK 37.2 · Build-Tools 37.0.0 · NDK 30"),
+                                    ),
+                            ),
+                    }
                 }
             }
             .into_any_element()
@@ -2436,7 +3078,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v13-m7-avatars"
+    "android-gpui-v14-settings-ux"
 }
 
 #[cfg(target_os = "android")]
@@ -2548,6 +3190,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v13-m7-avatars");
+        assert_eq!(experimental_milestone(), "android-gpui-v14-settings-ux");
     }
 }
