@@ -542,7 +542,7 @@ public class GpuiInputActivity extends NativeActivity {
                 // Tune (You), Favorites, and "Just me" matching desktop Teams Web.
                 + "const selfMri=(window.__rtSkype&&window.__rtSkype.selfId)?('8:live:.cid.'+window.__rtSkype.selfId.replace(/^8:live:(\\.cid\\.)?/i,'')):'';"
                 + "for(const x of list){"
-                + "if(!x.title){if(x.ptt==='Chat')x.title='Just me';else if(x.ptt==='OneToOneChat'&&!x.hasCh){x.favorite=true;x.title=myName?(myName+' (You)'):'You';}else x.title=myName||'Chat';}"
+                + "if(!x.title||x.ptt==='Chat'&&x.memberCount===1){if(x.ptt==='Chat'&&x.memberCount<=1)x.title='Just me';else if(!x.title){if(x.ptt==='OneToOneChat'&&!x.hasCh){x.favorite=true;x.title=myName?(myName+' (You)'):'You';}else x.title=myName||'Chat';}}"
                 + "if(x.favorite&&myName&&x.title===myName)x.title=myName+' (You)';"
                 + "if(x.mris.length===0&&selfMri&&x.ptt==='OneToOneChat')x.mris.push(selfMri);"
                 + "}"
@@ -557,13 +557,16 @@ public class GpuiInputActivity extends NativeActivity {
                 + "for(const pu of pUrls){try{const pr=await fetch(pu,{method:'POST',credentials:'include',headers:{'X-Skypetoken':t,'x-ms-client-consumer-type':'teams4life','Content-Type':'application/json'},body:pBody});"
                 + "if(pr.ok){const arr=await pr.json();if(Array.isArray(arr)){for(const item of arr){const p=item&&item.presence;if(item&&item.mri&&p){const av=String(p.availability||'');if(av&&av!=='PresenceUnknown'){presMap[item.mri]=av;devMap[item.mri]=String(p.deviceType||'');}}}break;}}"
                 + "}catch(e){}}}"
-                // Fetch profile avatars with imageUri or fetchSkypeAvatar=true (required by teams.live.com).
+                // Fetch profile avatars with imageauth cookie + imageUri/fetchSkypeAvatar=true.
                 + "const avatarMap={};"
-                + "if(mtBearer){const avTargets=Array.from(presTargets).slice(0,12);"
+                + "await __ensureImageCookie(t);"
+                + "if(presTargets.size>0){const avTargets=Array.from(presTargets).slice(0,12);"
                 + "await Promise.allSettled(avTargets.map(async m=>{"
                 + "try{const key='av_'+__safeKey(m)+'.png';"
                 + "const q=imgUriMap[m]?('imageUri='+encodeURIComponent(imgUriMap[m])):'fetchSkypeAvatar=true';"
-                + "const ar=await fetch('https://teams.live.com/api/mt/beta/users/'+encodeURIComponent(m)+'/profilepicturev2?size=HR64x64&'+q,{credentials:'include',headers:{Authorization:'Bearer '+mtBearer,'X-Skypetoken':t}});"
+                + "const url='https://teams.live.com/api/mt/beta/users/'+encodeURIComponent(m)+'/profilepicturev2?size=HR64x64&'+q;"
+                + "let ar=await fetch(url,{credentials:'include',headers:{'X-Skypetoken':t}});"
+                + "if(ar.status===401&&mtBearer){ar=await fetch(url,{credentials:'include',headers:{Authorization:'Bearer '+mtBearer,'X-Skypetoken':t}});}"
                 + "if(!ar.ok)return;const ct=String(ar.headers.get('content-type')||'');if(ct.indexOf('image/')<0)return;"
                 + "const b64=await __blobToBase64(await ar.blob());if(!b64)return;"
                 + "const saved=RustyBridge.saveMediaFile('avatars',key,b64);if(saved)avatarMap[m]=saved;"
