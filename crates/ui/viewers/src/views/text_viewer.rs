@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use app_ui_kit::render::{CODE_ROW_HEIGHT, highlight_styles, render_code_row};
 use app_ui_kit::spinner::spinner;
-use app_ui_kit::spoken::read_heading;
+use app_ui_kit::spoken::{read_heading, read_news};
 use gpui_kit::base::{AutoScroll, Scrollbar};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::Dialog;
@@ -589,7 +589,7 @@ impl TextViewer {
             .gap(px(12.))
             .text_size(theme::text_label())
             .text_color(theme::text_muted())
-            .child(text)
+            .child(read_news("text-viewer-notice", text))
             .children(buttons.then(|| {
                 h_flex()
                     .gap(px(8.))

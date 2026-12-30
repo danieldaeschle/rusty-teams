@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::read_news;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -265,7 +266,7 @@ impl Splash {
                     .h(px(16.))
                     .text_size(px(HINT_SIZE))
                     .text_color(theme::text_faint())
-                    .children(hint),
+                    .children(hint.map(|hint| read_news("splash-hint", hint))),
             )
             .children(action.map(|action| div().mt(px(12.)).child(action)));
         Some(match fading {
@@ -454,10 +455,9 @@ fn bar(running: bool, still: bool) -> Div {
 }
 
 fn status_line(status: String, still: bool) -> AnyElement {
-    let line = div()
+    let line = read_news("splash-status", status.clone())
         .text_size(px(STATUS_SIZE))
-        .text_color(theme::text_muted())
-        .child(status.clone());
+        .text_color(theme::text_muted());
     let slot = div()
         .mt(px(STATUS_TOP_GAP))
         .h(px(STATUS_SIZE * 1.4))

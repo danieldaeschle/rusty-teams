@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, read_news};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -1645,7 +1646,9 @@ impl ConversationView {
                     .as_ref()
                     .is_some_and(|current| current.selection.conversation_id() == conversation_id);
                 if is_current && !self.has_draft_pending() {
+                    let failed_before = self.failed_sends();
                     self.reload_pending(cx);
+                    self.say_failed_sends(&failed_before, cx);
                     self.rebuild_unless_opening(cx);
                 }
             }
@@ -2484,7 +2487,7 @@ impl ConversationView {
                 .items_center()
                 .text_size(theme::text_small())
                 .text_color(theme::red_soft())
-                .child(message)
+                .child(read_news("new-chat-problem", message))
                 .child(
                     Button::new("retry-new-chat")
                         .ghost()
@@ -2519,6 +2522,9 @@ impl ConversationView {
                 .text_color(theme::amber())
                 .child(
                     div()
+                        .id("conversation-news")
+                        .text_reading(notice.clone())
+                        .aria_live_polite()
                         .flex_1()
                         .min_w_0()
                         .child(SelectableText::new("conversation-notice", notice.clone())),

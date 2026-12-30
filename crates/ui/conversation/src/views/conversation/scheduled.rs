@@ -536,6 +536,7 @@ impl ConversationView {
                             draft_id: draft.id.clone(),
                             action,
                         });
+                        this.say(crate::i18n::tr("message_row.scheduled_change_failed"), cx);
                         this.rebuild(false, cx);
                     }
                 }

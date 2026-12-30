@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -260,7 +261,11 @@ impl ConversationView {
             Ok(text) => CopilotAnswer::Ready(text),
             Err(error) => CopilotAnswer::Failed(error),
         };
+        let words = spoken_answer(&turn.answer);
         self.copilot.scroll.scroll_to_bottom();
+        if self.copilot.open {
+            self.say(words, cx);
+        }
         cx.notify();
     }
 
@@ -338,6 +343,7 @@ impl ConversationView {
                     index,
                     &turn.answer,
                     &working,
+                    self.new_messages.read_aloud,
                     cx,
                 ));
             }
@@ -463,21 +469,35 @@ fn prompt_bubble(prompt: &str) -> Div {
     )
 }
 
-fn answer_view(index: usize, answer: &CopilotAnswer, working: &str, cx: &App) -> AnyElement {
+fn spoken_answer(answer: &CopilotAnswer) -> String {
     match answer {
-        CopilotAnswer::Waiting => div()
+        CopilotAnswer::Waiting => String::new(),
+        CopilotAnswer::Failed(error) => error.clone(),
+        CopilotAnswer::Ready(text) => teams_core::Draft::from_markdown(text).plain_text(),
+    }
+}
+
+fn answer_view(
+    index: usize,
+    answer: &CopilotAnswer,
+    working: &str,
+    read_aloud: bool,
+    cx: &App,
+) -> AnyElement {
+    match answer {
+        CopilotAnswer::Waiting => read_news(("copilot-working", index), working.to_owned())
             .text_size(theme::text_label())
             .text_color(theme::text_muted())
-            .child(working.to_owned())
             .into_any_element(),
-        CopilotAnswer::Failed(error) => div()
+        CopilotAnswer::Failed(error) => read_text(("copilot-problem", index), error.clone())
             .text_size(theme::text_label())
             .text_color(theme::red())
-            .child(error.clone())
             .into_any_element(),
         CopilotAnswer::Ready(text) => {
             let spans = teams_core::html_to_spans(&teams_core::markdown_to_html(text));
             div()
+                .id(("copilot-answer", index))
+                .when(read_aloud, |view| view.text_reading(spoken_answer(answer)))
                 .w_full()
                 .text_size(theme::text_label())
                 .child(render_blocks(

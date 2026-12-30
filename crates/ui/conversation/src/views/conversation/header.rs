@@ -1,4 +1,5 @@
 use super::*;
+use app_ui_kit::spoken::read_news;
 
 use super::super::avatar::{bot_tile, person_avatar, spec_avatar, team_avatar, with_presence};
 use super::super::call_controls::header_call_controls;
@@ -711,22 +712,24 @@ impl ConversationView {
     }
 
     /// Why the window stayed, until nothing holds it any more.
-    pub(super) fn not_sent_bar(&self, cx: &App) -> Option<Div> {
+    pub(super) fn not_sent_bar(&self, cx: &App) -> Option<Stateful<Div>> {
         let leaving = self.stays_for.get()?;
         if !self.holds_unstored(cx) {
             self.stays_for.set(None);
             return None;
         }
-        let bar = div()
-            .px(px(20.))
-            .py_1()
-            .text_xs()
-            .bg(theme::amber().opacity(0.15))
-            .text_color(theme::amber());
-        Some(bar.child(tr(match leaving {
+        let reason = match leaving {
             Leaving::Return => "chat_pop_out.not_sent",
             Leaving::Close => "chat_pop_out.close_again",
-        })))
+        };
+        Some(
+            read_news(reason, tr(reason))
+                .px(px(20.))
+                .py_1()
+                .text_xs()
+                .bg(theme::amber().opacity(0.15))
+                .text_color(theme::amber()),
+        )
     }
 
     /// Back to the main window from a window of its own. It would take a file, an edit or a reply

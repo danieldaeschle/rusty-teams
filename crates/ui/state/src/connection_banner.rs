@@ -181,6 +181,10 @@ pub struct BannerTiming {
     /// Since when the Teams tab is missing: Sign in waits for this episode alone, not for an
     /// earlier bad state or a banner already on screen.
     lost_since: Option<Instant>,
+    /// What is wrong, also while the app tries again.
+    problem: Option<BannerKind>,
+    /// Someone asked for the next try, so its result is said also when it is the same.
+    try_requested: bool,
 }
 
 impl BannerTiming {
@@ -205,9 +209,27 @@ impl BannerTiming {
             wanted
         };
         let recheck = self.update_kind(wanted, now);
+        self.remember_problem();
         match (recheck, lost_wait) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
+        }
+    }
+
+    /// The banner a screen reader says. A failed try shows Connecting before the problem is back.
+    fn said(&self) -> Option<BannerKind> {
+        self.problem.or(self.visible())
+    }
+
+    fn remember_problem(&mut self) {
+        match self.visible() {
+            None => (self.problem, self.try_requested) = (None, false),
+            Some(BannerKind::Connecting | BannerKind::Reconnecting) => {
+                if std::mem::take(&mut self.try_requested) {
+                    self.problem = None;
+                }
+            }
+            problem => self.problem = problem,
         }
     }
 
@@ -310,6 +332,13 @@ impl AppState {
         Some(banner)
     }
 
+    /// What a screen reader says about the banner when it changes.
+    pub fn connection_news(&self) -> String {
+        let kind = self.connection_banner.said();
+        kind.map(|kind| banner_text(kind, None).text)
+            .unwrap_or_default()
+    }
+
     /// The banner the current state asks for. Sign in needs the managed browser (none with
     /// `--endpoint`), and its plain window signs in to the home org only, so a guest org that
     /// lost its tab keeps the offline banner and its way home.
@@ -385,6 +414,7 @@ impl AppState {
             return;
         };
         retry.notify_one();
+        self.connection_banner.try_requested = true;
         if self.wanted_banner() == Some(BannerKind::Offline) {
             self.apply(BackendEvent::Connection(ConnectionState::Connecting), cx);
         }
@@ -491,6 +521,33 @@ mod tests {
         assert_eq!(timing.visible(), Some(BannerKind::Offline));
         assert_eq!(timing.update(None, shown_at + MIN_VISIBLE), None);
         assert_eq!(timing.visible(), None);
+    }
+
+    #[test]
+    fn a_problem_is_not_said_again_after_each_try() {
+        let mut timing = BannerTiming::default();
+        let start = Instant::now();
+        let later = start + CONNECTING_SHOW_AFTER;
+        timing.update(Some(BannerKind::Connecting), start);
+        timing.update(Some(BannerKind::Connecting), later);
+        assert_eq!(timing.said(), Some(BannerKind::Connecting));
+        for kind in [BannerKind::Offline, BannerKind::Connecting] {
+            timing.update(Some(kind), later);
+            assert_eq!(timing.visible(), Some(kind));
+            assert_eq!(timing.said(), Some(BannerKind::Offline));
+        }
+        timing.try_requested = true;
+        // The old problem can still be on screen after the press.
+        for kind in [
+            BannerKind::Offline,
+            BannerKind::Connecting,
+            BannerKind::Offline,
+        ] {
+            timing.update(Some(kind), later);
+            assert_eq!(timing.said(), Some(kind));
+        }
+        timing.update(None, later + MIN_VISIBLE);
+        assert_eq!(timing.said(), None);
     }
 
     #[test]

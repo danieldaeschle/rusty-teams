@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use app_ui_kit::spoken::{SpokenControl as _, joined};
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -1426,6 +1426,11 @@ fn chip<T: 'static>(
     let access = choose_access
         .zip(item.access())
         .and_then(|(choose, (role, _))| access_button(id, role, choose, cx));
+    // The percent of an upload would be said all the time.
+    let subtitle = match state.failed {
+        true => read_news("attachment-problem", state.subtitle),
+        false => read_text("attachment-state", state.subtitle),
+    };
     let subtitle_color = match state.tone {
         Tone::Muted => theme::text_muted(),
         Tone::Danger => theme::red(),
@@ -1454,22 +1459,20 @@ fn chip<T: 'static>(
                 .flex_1()
                 .min_w_0()
                 .child(
-                    div()
+                    read_text("attachment-name", item.name.to_string())
                         .truncate()
                         .text_size(theme::text_small())
-                        .text_color(theme::text())
-                        .child(item.name.clone()),
+                        .text_color(theme::text()),
                 )
                 .child(
                     h_flex()
                         .gap(px(4.))
                         .child(
-                            div()
+                            subtitle
                                 .min_w_0()
                                 .truncate()
                                 .text_size(theme::text_caption())
-                                .text_color(subtitle_color)
-                                .child(state.subtitle),
+                                .text_color(subtitle_color),
                         )
                         .children(access),
                 ),

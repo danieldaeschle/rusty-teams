@@ -72,6 +72,7 @@ use crate::window_corners::WindowCorners as _;
 use app_ui_kit::layout::{ISLAND_GAP, rail_collapsed, rail_space};
 use app_ui_kit::render::hooks::RenderHooks;
 use app_ui_kit::render::link_menu::DocumentOpener;
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use state::documents;
 
@@ -2104,7 +2105,7 @@ impl AppShell {
             .map(|label| {
                 super::connection_banner::banner_button("splash-way-home", label)
                     .debug_selector(|| "shell/splash-way-home".into())
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_press(cx.listener(|this, _, _, cx| {
                         this.state.update(cx, |state, cx| state.leave_guest_org(cx))
                     }))
                     .into_any_element()
@@ -2347,6 +2348,7 @@ impl Render for AppShell {
             .map(|banner| {
                 render_connection_banner(
                     banner,
+                    state.connection_news(),
                     rail_space(window_width),
                     cx.listener(|this, _, _, cx| {
                         this.state.update(cx, |state, cx| {

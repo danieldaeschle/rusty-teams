@@ -1,4 +1,4 @@
-use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_text};
+use app_ui_kit::spoken::{SpokenControl as _, announcement, joined, read_heading, read_text};
 use calling::AcceptMode;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -172,6 +172,18 @@ impl Render for RingView {
             .rounded(toast_radius(window))
             .bg(theme::popup())
             .overflow_hidden()
+            .child(announcement(
+                "ring-news",
+                joined([
+                    entry.caller_name().to_owned(),
+                    entry.subtitle().to_owned(),
+                    if ends_current {
+                        tr("notify.ends_current_call")
+                    } else {
+                        String::new()
+                    },
+                ]),
+            ))
             .child(
                 div().size_full().p(px(TOAST_PADDING)).child(
                     h_flex()

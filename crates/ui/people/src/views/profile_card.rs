@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use crate::i18n::{tr, tr_with};
-use app_ui_kit::spoken::{SpokenControl as _, announcement, counted, joined, open_words};
+use app_ui_kit::spoken::{
+    SpokenControl as _, announcement, counted, joined, open_words, read_news,
+};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{ElementExt as _, SelectableText, TextSelectionScopeId};
@@ -846,7 +848,7 @@ impl ProfileCard {
             .gap(px(6.))
             .text_size(theme::text_small())
             .text_color(theme::red_soft())
-            .child(div().min_w_0().child(tr("profile_card.load_failed")))
+            .child(read_news("profile-problem", tr("profile_card.load_failed")).min_w_0())
             .child(
                 div()
                     .id("profile-retry")

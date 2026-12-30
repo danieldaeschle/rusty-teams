@@ -1,5 +1,5 @@
 use crate::views::image_memory::bounded;
-use app_ui_kit::spoken::{SpokenControl as _, joined};
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_news};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::date_picker::DatePicker;
@@ -95,10 +95,9 @@ pub fn input_view(
         )
         .when_some(error, |column, error| {
             column.child(
-                div()
+                read_news(SharedString::from(format!("{key}-problem")), error)
                     .text_size(px(ERROR_SIZE))
-                    .text_color(theme::red_soft())
-                    .child(error),
+                    .text_color(theme::red_soft()),
             )
         })
         .into_any_element()

@@ -1,5 +1,6 @@
 //! "Join a team", laid out like in Teams: search and the kind of list on the left, cards on the right.
 
+use app_ui_kit::spoken::{read_news, read_text};
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
@@ -251,13 +252,12 @@ impl JoinTeamPage {
         let text = if failed {
             warning(tr("join_team.failed"))
         } else {
-            div()
+            read_text("join-team-description", team.description.clone())
                 .w_full()
                 .text_center()
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .line_clamp(DESCRIPTION_LINES)
-                .child(team.description.clone())
         };
         let button = Button::new(SharedString::from(format!("{group}-button")))
             .small()
@@ -297,13 +297,12 @@ fn join_label(step: Option<JoinStep>) -> String {
     })
 }
 
-fn warning(text: String) -> Div {
-    div()
+fn warning(text: String) -> Stateful<Div> {
+    read_news("join-team-problem", text)
         .w_full()
         .text_center()
         .text_size(theme::text_small())
         .text_color(theme::red())
-        .child(text)
 }
 
 fn card(image: impl IntoElement, title: String) -> Div {

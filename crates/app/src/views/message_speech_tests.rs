@@ -584,7 +584,7 @@ fn a_message_that_arrives_in_the_open_chat_is_said(cx: &mut TestAppContext) {
 
     visual.executor().advance_clock(Duration::from_secs(6));
     visual.run_until_parked();
-    assert_eq!(spoken_texts(&mut visual), Vec::<String>::new());
+    assert_eq!(said(&mut visual, "Look at"), Vec::<String>::new());
 }
 
 #[gpui_kit::test]
@@ -603,7 +603,9 @@ fn messages_that_arrive_together_are_said_in_their_order(cx: &mut TestAppContext
         "Priya Nair, Third part",
     ];
     assert_eq!(said(&mut visual, " part"), spoken);
-    assert_eq!(spoken_texts(&mut visual).len(), 1);
+    let announced = spoken_texts(&mut visual);
+    let with_a_part = announced.iter().filter(|text| text.contains(" part"));
+    assert_eq!(with_a_part.count(), 1);
 }
 
 #[gpui_kit::test]

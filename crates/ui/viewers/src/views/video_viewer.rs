@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::read_news;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -387,12 +388,11 @@ impl VideoViewer {
             .justify_center()
             .child(symbol("error", 28., white().opacity(0.6)))
             .child(
-                div()
+                read_news("video-problem", message)
                     .max_w(px(ERROR_TEXT_MAX_WIDTH))
                     .text_center()
                     .text_size(theme::text_label())
-                    .text_color(white().opacity(0.8))
-                    .child(message),
+                    .text_color(white().opacity(0.8)),
             )
             .child(
                 h_flex()
