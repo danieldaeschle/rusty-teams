@@ -459,15 +459,23 @@ public class GpuiInputActivity extends NativeActivity {
                 + "for(const item of (f.conversationFolderItems||f.items||[])){const cid=item&&(item.conversationId||item.id||item);if(cid)favIds.add(String(cid));}"
                 + "}}}catch(e){}}"
                 + "const skipTypes=new Set(['StreamOfNotifications','StreamOfCallLogs','StreamOfAnnotations','StreamOfThreads','Drafts']);"
-                + "const ids=csaIds.size>0?Array.from(csaIds):Array.from(convMap.keys());"
+                + "const skipThreadTypes=new Set(['streamofnotifications','streamofcalllogs','streamofbookmarks','streamofannotations','streamofthreads']);"
+                // Always start from conversations (on personal Teams Free, CSA updates only lists meetings, not 1:1/group chats).
+                + "const ids=Array.from(convMap.keys());"
                 + "const raw=ids.map(id=>({id,c:convMap.get(id)||{},ch:csaMeta.get(id)||{}})).filter(({id,c,ch})=>{"
                 + "if(id.startsWith('48:')&&id!=='48:notes')return false;"
-                + "const tp=c.threadProperties||{};const pr=c.properties||{};"
-                + "if(skipTypes.has(tp.productThreadType||''))return false;"
+                + "const tp=c.threadProperties||{};const pr=c.properties||{};const lm=c.lastMessage||{};"
+                + "const ptt=String(tp.productThreadType||'');"
+                + "const tt=String(tp.threadType||'').toLowerCase();"
+                + "if(skipTypes.has(ptt)||skipThreadTypes.has(tt))return false;"
                 + "if(pr.hidden==='true'||pr.isdeleted==='true'||tp.isDeleted==='true')return false;"
                 + "if(pr.ishidden==='true'||pr.chatdelete==='true')return false;"
                 + "if(ch.isDeleted===true||ch.isHidden===true)return false;"
-                // When CSA is unavailable, drop old meeting-creation-only threads with no topic match.
+                // Hide empty threads (like removed/unused groups) unless explicitly favorited.
+                + "if(!lm.id&&!favIds.has(id)&&id!=='48:notes')return false;"
+                // Hide stale meeting-invite-only threads with no real chat messages.
+                + "const lmPlain=__stripHtml(lm.content||'');"
+                + "if(tt==='meeting'&&(!ptt||lmPlain.startsWith('Your meeting is created.')))return false;"
                 + "return true;"
                 + "});"
                 + "const list=raw.map(({id,c,ch})=>{"
