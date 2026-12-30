@@ -210,10 +210,7 @@ impl RenderOnce for Select {
                 let on_open_change = on_open_change.clone();
                 let content_focus_handle = content_focus_handle.clone();
                 let close = close.clone();
-
-                // Platform adapters may flatten the trigger child.
-                // Expose activation on the semantic root itself.
-                this.on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                let toggle = Rc::new(move |window: &mut Window, cx: &mut App| {
                     if open {
                         close(window, cx);
                         return;
@@ -225,7 +222,21 @@ impl RenderOnce for Select {
                     if let Some(handle) = content_focus_handle.as_ref() {
                         handle.focus(window, cx);
                     }
-                })
+                });
+
+                // Platform adapters may flatten the trigger child.
+                // Expose activation on the semantic root itself.
+                // Windows asks for `Expand` or `Collapse`, never for a click.
+                let fold = match open {
+                    true => AccessibleAction::Collapse,
+                    false => AccessibleAction::Expand,
+                };
+                [AccessibleAction::Click, fold]
+                    .into_iter()
+                    .fold(this, |this, request| {
+                        let toggle = toggle.clone();
+                        this.on_a11y_action(request, move |_, window, cx| toggle(window, cx))
+                    })
             })
             .on_action({
                 let on_open_change = on_open_change.clone();

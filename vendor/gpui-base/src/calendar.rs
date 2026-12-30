@@ -5,8 +5,9 @@ use crate::{h_flex, styled::StyledExt as _, v_flex};
 use chrono::{Datelike, Local, NaiveDate, Weekday};
 use gpui::{
     AnyElement, App, Context, ElementId, Empty, Entity, EventEmitter, FocusHandle,
-    InteractiveElement, IntoElement, ParentElement, Render, RenderOnce, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    InteractiveElement, IntoElement, ParentElement, Render, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 
 /// A controlled calendar value.
@@ -407,6 +408,13 @@ pub enum CalendarItemKind {
     Year,
 }
 
+impl CalendarItemKind {
+    /// Whether the item can be the chosen one, and not only be pressed.
+    fn is_choice(self) -> bool {
+        !matches!(self, Self::Previous | Self::Next | Self::Weekday)
+    }
+}
+
 /// State exposed to a calendar item slot. Applications may use it solely to
 /// decorate the unstyled primitive; all interaction remains owned by base.
 ///
@@ -506,8 +514,8 @@ impl CalendarItem {
             children: vec![],
         }
     }
-    // Keep the default visible label available to assistive technology even
-    // when a presentation assigns a role that does not derive a name from children.
+    // Keep the default visible label available to assistive technology also
+    // when a presentation replaces the children.
     fn with_label(self, label: SharedString) -> Self {
         self.aria_label(label.clone()).child(label)
     }
@@ -545,7 +553,16 @@ impl InteractiveElement for CalendarItem {
 impl StatefulInteractiveElement for CalendarItem {}
 impl RenderOnce for CalendarItem {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.base.children(self.children).refine_style(&self.style)
+        let state = self.state;
+        self.base
+            .when(state.kind() != CalendarItemKind::Weekday, |this| {
+                this.role(Role::Button).aria_disabled(state.is_disabled())
+            })
+            .when(state.kind().is_choice(), |this| {
+                this.aria_toggled(state.is_active().into())
+            })
+            .children(self.children)
+            .refine_style(&self.style)
     }
 }
 

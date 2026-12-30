@@ -192,7 +192,7 @@ pub fn cards_text(
 
 /// The text a card shows now. The card is built for it, so the text follows what its buttons have
 /// shown, hidden and opened, and the page and the width that are drawn.
-fn card_text(card: &AdaptiveCard, scope: &CardScope, cx: &App) -> String {
+pub(super) fn card_text(card: &AdaptiveCard, scope: &CardScope, cx: &App) -> String {
     let context = CardContext::new(card, scope, None, cx);
     let id = scope.card_key();
     context.tell(|lines| lines.extend(context.source_name.as_deref().map(via_app)));
@@ -913,7 +913,7 @@ trait ClickableArea: SpokenControl {
 impl<E: SpokenControl> ClickableArea for E {}
 
 /// Never empty: a card can leave out the title and show only a picture.
-fn action_name(action: &CardAction, words: &str) -> String {
+pub(super) fn action_name(action: &CardAction, words: &str) -> String {
     let tooltip = action.tooltip.as_deref().unwrap_or_default();
     let title = Some(action.title.trim()).filter(|title| !title.is_empty());
     let title = title.unwrap_or(tooltip);
@@ -1466,7 +1466,7 @@ fn refusal(action: &CardAction) -> Option<String> {
 }
 
 /// What the look of the button tells about it.
-fn action_state(action: &CardAction, phase: &Option<ActionPhase>, open: bool) -> String {
+pub(super) fn action_state(action: &CardAction, phase: &Option<ActionPhase>, open: bool) -> String {
     match phase {
         Some(ActionPhase::Busy) => tr("common.sending"),
         Some(ActionPhase::Done) => tr("common.done"),
