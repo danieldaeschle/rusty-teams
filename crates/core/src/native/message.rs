@@ -263,8 +263,8 @@ fn file_attachments(properties: &Value) -> Vec<Value> {
                 .pointer("/fileInfo/fileUrl")
                 .and_then(Value::as_str)
                 .or_else(|| text(file, &["objectUrl"]))?;
-            let url = with_personal_item_fragment(raw_url, id)
-                .unwrap_or_else(|| raw_url.to_owned());
+            let url =
+                with_personal_item_fragment(raw_url, id).unwrap_or_else(|| raw_url.to_owned());
             Some(json!({
                 "id": id,
                 "contentType": "reference",
@@ -583,7 +583,9 @@ mod tests {
         assert_eq!(graph.attachments[0].name.as_deref(), Some("notes.txt"));
         assert_eq!(
             graph.attachments[0].content_url.as_deref(),
-            Some("https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/Documents/Microsoft%20Teams%20Chat%20Files/notes.txt#itemid=11111111-2222-3333-4444-555555555555")
+            Some(
+                "https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/Documents/Microsoft%20Teams%20Chat%20Files/notes.txt#itemid=11111111-2222-3333-4444-555555555555"
+            )
         );
     }
 
