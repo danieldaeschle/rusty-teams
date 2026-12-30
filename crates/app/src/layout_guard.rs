@@ -7320,6 +7320,7 @@ pub(crate) mod frames {
         collect(&mut visual, Some(THREAD_FOOTER_TAG));
         let footer = visual.debug_bounds(THREAD_FOOTER_TAG).expect("footer");
         visual.simulate_click(footer.center(), Default::default());
+        let mut thread_only_width = None;
         for language in ["en", "de", "fr", "ru", "vi"] {
             app_base::ui_locale::apply_locale(language);
             collect(&mut visual, Some(THREAD_PANE_SEND_TO_TAG));
@@ -7331,6 +7332,35 @@ pub(crate) mod frames {
                 choice.left() >= pane.left() && choice.right() <= pane.right(),
                 "{language}: the choice {choice:?} must stay inside the pane {pane:?}"
             );
+            thread_only_width.get_or_insert(choice.size.width);
+        }
+        // The longer label, "thread and channel": open the menu, take its second entry.
+        app_base::ui_locale::apply_locale("en");
+        collect(&mut visual, Some(THREAD_PANE_SEND_TO_TAG));
+        let choice = visual
+            .debug_bounds(THREAD_PANE_SEND_TO_TAG)
+            .expect("choice");
+        visual.simulate_click(choice.center(), Default::default());
+        collect(&mut visual, Some(THREAD_PANE_SEND_TO_TAG));
+        visual.simulate_keystrokes("down down enter");
+        collect(&mut visual, Some(THREAD_PANE_SEND_TO_TAG));
+        for language in ["en", "de", "fr", "ru", "vi"] {
+            app_base::ui_locale::apply_locale(language);
+            collect(&mut visual, Some(THREAD_PANE_SEND_TO_TAG));
+            let pane = visual.debug_bounds(THREAD_PANE_TAG).expect("pane");
+            let choice = visual
+                .debug_bounds(THREAD_PANE_SEND_TO_TAG)
+                .expect("the choice stays");
+            assert!(
+                choice.left() >= pane.left() && choice.right() <= pane.right(),
+                "{language}: the long label {choice:?} must stay inside the pane {pane:?}"
+            );
+            if language == "en" {
+                assert!(
+                    Some(choice.size.width) > thread_only_width,
+                    "the menu entry was taken: the label is longer now"
+                );
+            }
         }
     }
 

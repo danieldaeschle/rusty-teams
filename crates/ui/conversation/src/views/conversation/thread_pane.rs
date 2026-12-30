@@ -1176,6 +1176,36 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_choice_of_a_threads_channel_goes_while_a_reply_is_edited(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let reply = a_reply_of(&s);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open_thread(s.answered.clone(), window, cx);
+                let pane = view.pane_composer(cx).unwrap();
+                pane.update(cx, |composer, cx| {
+                    composer.set_text("the sent words", window, cx);
+                    let mut sent = composer.unsent(cx).unwrap();
+                    sent.edit = Some(crate::views::composer::EditPreview {
+                        message_id: reply.clone(),
+                        excerpt: String::new(),
+                        scheduled: None,
+                        post: false,
+                    });
+                    composer.set_text("", window, cx);
+                    composer.set_share_in_main(true, cx);
+                    assert!(composer.shares_in_main());
+                    composer.begin_edit(sent, window, cx);
+                    assert!(!composer.shares_in_main(), "an edit is never sent to both");
+                });
+            });
+        })
+        .unwrap();
+        let pane = pane_of(&s.view, cx);
+        pane.read_with(cx, |pane, cx| assert!(!pane.can_share_in_main(cx)));
+    }
+
+    #[gpui_kit::test]
     fn a_thread_that_comes_back_leaves_the_focus_where_it_was(cx: &mut TestAppContext) {
         let s = setup(cx);
         cx.update_window(s.window, |_, window, cx| {
