@@ -53,6 +53,7 @@ use super::call_view_menu::{menu_switch, switch_item, view_button};
 use super::camera_menu::{CameraMenu, MENU_WIDTH};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
+use super::interpretation::interpretation_banner;
 use super::share_panel::share_panel;
 use super::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
 use super::title_bar::TITLE_BAR_HEIGHT;
@@ -1861,6 +1862,7 @@ pub fn render_call_view(
         .children(health_banner(app, model))
         .children(meeting_end_banner(app, model))
         .children(language_banner(app, model))
+        .children(interpretation_banner(app, model))
         .children(speaker_banner(app, state))
         .children(lower_hand_banner(app, model))
         .children(spotlight_banner(model))

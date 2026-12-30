@@ -14,6 +14,7 @@ use crate::effects::CameraEffects;
 use crate::error::{Error, Result};
 use crate::health::CallHealth;
 use crate::hold::HoldState;
+use crate::interpretation::Interpretation;
 use crate::meeting_options::{MeetingOptions, OptionWrite};
 use crate::meeting_timer::{MeetingTimerAction, MeetingTimerState};
 use crate::mic_processing::MicSettings;
@@ -145,6 +146,8 @@ pub enum CallCommand {
         title: String,
     },
     MeetingTimer(MeetingTimerAction),
+    /// The language group to listen to, None for the original sound.
+    ListenTo(Option<String>),
     Hangup,
     EndMeeting,
 }
@@ -269,6 +272,7 @@ pub enum CallUpdate {
     },
     MeetingTenant(String),
     MeetingTimer(MeetingTimerState),
+    Interpretation(Interpretation),
     Notice(String),
 }
 

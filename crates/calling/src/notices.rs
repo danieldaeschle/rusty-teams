@@ -58,6 +58,7 @@ pub const ATTENDEE_SETTINGS_FAILED_NOTICE: &str = "calls.notice.attendee_setting
 pub const INVITE_PERSON_FAILED_NOTICE: &str = "calls.notice.invite_person_failed";
 pub const SPOTLIGHT_FAILED_NOTICE: &str = "calls.notice.spotlight_failed";
 pub const STOP_SPOTLIGHT_FAILED_NOTICE: &str = "calls.notice.stop_spotlight_failed";
+pub const LISTEN_TO_FAILED_NOTICE: &str = "calls.notice.listen_to_failed";
 pub const MEETING_TIMER_FAILED_NOTICE: &str = "calls.notice.meeting_timer_failed";
 
 pub const CAPTIONS_NO_CHAT_NOTICE: &str = "calls.notice.captions_no_chat";
