@@ -241,28 +241,56 @@ async fn download_avatar_mri(
     .await
 }
 
-/// Downloads an AMS or link-proxy image inside the personal tab using the page's consumer
-/// SkypeToken (never returned to Rust).
+/// Upper bound for page-fetched image previews buffered over CDP (matches `MAX_PERSONAL_IMAGE_BYTES`).
+const IMAGE_DOWNLOAD_MAX_BYTES: usize = 20 * 1024 * 1024;
+
+/// Downloads an AMS, link-proxy, or personal OneDrive (`download.aspx`) image inside the
+/// personal tab using the page's token (never returned to Rust).
 pub async fn download_image(session: &Session, url: &str) -> Result<LinkImage> {
-    let Some(target) = personal_image_url(url) else {
-        return Err(Error::UnexpectedAnswer(format!(
-            "not a personal AMS or link image url: {url}"
-        )));
-    };
-    let args = json!({
-        "url": target,
-        "method": "GET",
-        "headers": {},
-        "binary": true,
-        "authMode": "skype_token",
-    });
-    fetch_image_view(&target, || async {
-        let answer = session
-            .run_page_script(App::Personal, &PERSONAL_COOKIE_FETCH, &args, false)
-            .await?;
-        Ok(skype_fetch_answer(answer))
-    })
-    .await
+    if let Some(target) = personal_image_url(url) {
+        let args = json!({
+            "url": target,
+            "method": "GET",
+            "headers": {},
+            "binary": true,
+            "authMode": "skype_token",
+        });
+        return fetch_image_view(&target, || async {
+            let answer = session
+                .run_page_script(App::Personal, &PERSONAL_COOKIE_FETCH, &args, false)
+                .await?;
+            Ok(skype_fetch_answer(answer))
+        })
+        .await;
+    }
+    if let Some(target) = personal_content_download_url(url) {
+        let args = json!({
+            "url": target,
+            "method": "POST",
+            "headers": {},
+            "binary": true,
+            "authMode": "personal_content",
+            "maxBytes": IMAGE_DOWNLOAD_MAX_BYTES,
+            "timeoutMs": FILE_DOWNLOAD_ALLOWANCE.as_millis().saturating_sub(5_000),
+        });
+        return fetch_image_view(&target, || async {
+            let answer = session
+                .with_independent_page_queue()
+                .run_page_script_allowing(
+                    App::Personal,
+                    &PERSONAL_COOKIE_FETCH,
+                    &args,
+                    FILE_DOWNLOAD_ALLOWANCE,
+                    false,
+                )
+                .await?;
+            Ok(skype_fetch_answer(answer))
+        })
+        .await;
+    }
+    Err(Error::UnexpectedAnswer(
+        "not a personal AMS, link, or OneDrive image url".into(),
+    ))
 }
 
 /// Resolves a personal OneDrive (`my.microsoftpersonalcontent.com`) URL to a canonical,
