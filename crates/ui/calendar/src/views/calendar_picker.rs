@@ -100,6 +100,7 @@ pub fn render(
         ))
         .children(people_groups(
             calendar_state,
+            &accounts,
             &state.people_calendars,
             prefs,
         ))
@@ -260,7 +261,7 @@ fn outlook_group(
     let others: Vec<&OutlookCalendarInfo> = accounts
         .outlook_calendars
         .iter()
-        .filter(|calendar| !calendar.group)
+        .filter(|calendar| !calendar.group && !calendar.shared)
         .collect();
     let selected: Vec<bool> = std::iter::once(on)
         .chain(others.iter().map(|calendar| calendar.selected))
@@ -369,22 +370,35 @@ fn outlook_groups(
 
 /// Colleagues from the account's calendar list, all of them as in Teams, in "People's
 /// calendars", "Other calendars", the teams of the org chart and the groups the user made.
+/// Calendars shared into the mailbox stand in "People's calendars" too.
 fn people_groups(
     app: &Entity<CalendarState>,
+    accounts: &CalendarAccounts,
     calendars: &PeopleCalendars,
     prefs: &CalendarPrefs,
 ) -> Vec<Div> {
-    let list = &calendars.list;
+    let shared: Vec<&OutlookCalendarInfo> = accounts
+        .outlook_calendars
+        .iter()
+        .filter(|calendar| calendar.shared)
+        .collect();
+    let list = &with_place_for_shared(&calendars.list, !shared.is_empty());
     let colors = calendars.colors();
     let rows: Vec<_> = list.people.iter().zip(colors).collect();
     list.groups
         .iter()
-        .filter(|group| shows_group(list, group))
+        .filter(|group| shows_group(list, group) || (is_people(group) && !shared.is_empty()))
         .map(|people| {
+            let shared: &[_] = if is_people(people) { &shared } else { &[] };
             let members = rows
                 .iter()
                 .filter(|(person, _)| person.group == people.guid);
-            let selected: Vec<bool> = members.clone().map(|(person, _)| person.selected).collect();
+            let selected: Vec<bool> = members
+                .clone()
+                .map(|(person, _)| person.selected)
+                .chain(shared.iter().map(|calendar| calendar.selected))
+                .collect();
+            let (has_shared, only_shared) = (!shared.is_empty(), selected.len() == shared.len());
             let check = group_check(&selected);
             let key = if people.custom || people.org_team {
                 people.guid.clone()
@@ -404,7 +418,13 @@ fn people_groups(
                 collapsed,
                 move |cx| {
                     toggle_group.update(cx, |state, cx| {
-                        state.select_people_group(&toggle_id, check != GroupCheck::All, cx)
+                        let on = check != GroupCheck::All;
+                        if has_shared {
+                            state.set_shared_calendars_selected(on, cx);
+                        }
+                        if !(has_shared && only_shared) {
+                            state.select_people_group(&toggle_id, on, cx);
+                        }
                     })
                 },
                 move |cx| {
@@ -412,13 +432,13 @@ fn people_groups(
                         state.update_calendar_prefs(|prefs| prefs.toggle_group(&collapse_key), cx)
                     })
                 },
-                Some(
+                (!people.guid.is_empty()).then(|| {
                     row_menu_button(format!("calendar-group-menu-{key}"), hover.clone(), {
                         let (app, people, list) = (app.clone(), people.clone(), list.clone());
                         move |menu, _, _| group_menu(menu, &app, &people, &list)
                     })
-                    .into_any_element(),
-                ),
+                    .into_any_element()
+                }),
             )
             .group(hover)
             .when(!people.custom, |body| {
@@ -435,6 +455,7 @@ fn people_groups(
                 return body;
             }
             body.children(members.map(|(person, color)| person_row(app, calendars, person, *color)))
+                .children((shared.iter()).map(|calendar| outlook_row(app, accounts, calendar)))
         })
         .collect()
 }
@@ -469,6 +490,19 @@ fn people_not_listed(app: &Entity<CalendarState>) -> Div {
                     app.update(cx, |state, cx| state.retry_calendar_week(cx))
                 }),
         )
+}
+
+fn is_people(group: &PeopleGroup) -> bool {
+    !group.custom && !group.org_team && !group.outlook_other
+}
+
+/// The list has no "People's calendars" until it is read, and never for an on-premises mailbox.
+fn with_place_for_shared(list: &PeopleList, has_shared: bool) -> PeopleList {
+    let mut list = list.clone();
+    if has_shared && !list.groups.iter().any(is_people) {
+        list.groups.push(PeopleGroup::default());
+    }
+    list
 }
 
 /// An empty "People's calendars" shows only beside a group people can move back from.
@@ -1101,7 +1135,10 @@ fn check_box(check: GroupCheck, color: Hsla) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{PeopleGroup, PeopleList, PersonCalendar, move_targets, shows_group};
+    use super::{
+        PeopleGroup, PeopleList, PersonCalendar, is_people, move_targets, shows_group,
+        with_place_for_shared,
+    };
 
     #[test]
     fn nobody_is_moved_to_other_calendars() {
@@ -1151,5 +1188,10 @@ mod tests {
         assert_eq!(shown(&list), [true, false]);
         list.people.push(person("mara", "people"));
         assert_eq!(shown(&list), [true, true]);
+
+        assert_eq!(with_place_for_shared(&list, true), list);
+        let unread = PeopleList::default();
+        assert_eq!(with_place_for_shared(&unread, false), unread);
+        assert!(is_people(&with_place_for_shared(&unread, true).groups[0]));
     }
 }

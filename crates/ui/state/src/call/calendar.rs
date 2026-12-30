@@ -78,11 +78,15 @@ pub fn seed_demo_outlook_calendars(store: &store::Store) {
     let mut marketing = store::OutlookCalendarInfo::new("demo-group-marketing", "Marketing", true);
     marketing.selected = true;
     marketing.no_access = true;
+    let mut support = store::OutlookCalendarInfo::new("demo-support", "Support desk", false);
+    support.selected = false;
+    support.shared = true;
     let _ = store::merge_outlook_calendars(
         store,
         Some(vec![
             store::OutlookCalendarInfo::new("demo-holidays", "Holidays", false),
             store::OutlookCalendarInfo::new("demo-birthdays", "Birthdays", false),
+            support,
         ]),
         Some(vec![
             store::OutlookCalendarInfo::new("demo-group-design", "Design guild", true),
