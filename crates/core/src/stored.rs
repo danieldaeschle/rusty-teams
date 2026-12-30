@@ -803,12 +803,20 @@ pub fn files(record: &MessageRecord) -> Vec<FileCard> {
 pub fn files_from_attachments(all: &[AttachmentInfo]) -> Vec<FileCard> {
     all.iter()
         .filter(|attachment| attachment.is_file())
-        .map(|attachment| FileCard {
-            kind: attachment.file_kind(),
-            name: attachment.name.clone().unwrap_or_default(),
-            content_type: attachment.content_type.clone(),
-            size: attachment.size,
-            open_url: attachment.url.clone().unwrap_or_default(),
+        .map(|attachment| {
+            let raw_url = attachment.url.clone().unwrap_or_default();
+            let open_url = attachment
+                .id
+                .as_deref()
+                .and_then(|id| crate::native::with_personal_item_fragment(&raw_url, id))
+                .unwrap_or(raw_url);
+            FileCard {
+                kind: attachment.file_kind(),
+                name: attachment.name.clone().unwrap_or_default(),
+                content_type: attachment.content_type.clone(),
+                size: attachment.size,
+                open_url,
+            }
         })
         .chain(all.iter().filter_map(|attachment| {
             Some(FileCard {
