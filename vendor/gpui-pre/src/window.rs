@@ -7021,6 +7021,38 @@ impl Window {
             .push((action, Box::new(listener)));
     }
 
+    /// Answers the requests to expand and to collapse this node with a click.
+    pub(crate) fn click_to_expand(&mut self, node_id: accesskit::NodeId) {
+        for action in [accesskit::Action::Expand, accesskit::Action::Collapse] {
+            self.on_a11y_action(node_id, action, move |_, window, cx| {
+                window.click_a11y_node(node_id, cx)
+            });
+        }
+    }
+
+    /// Clicks the middle of the node.
+    fn click_a11y_node(&mut self, node_id: accesskit::NodeId, cx: &mut App) {
+        let Some(bounds) = self.a11y.node_bounds.get(&node_id).copied() else {
+            return;
+        };
+        let center = bounds.center();
+        let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
+            button: MouseButton::Left,
+            position: center,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        let mouse_up = PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: center,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+        self.dispatch_event(mouse_down, cx);
+        self.dispatch_event(mouse_up, cx);
+    }
+
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
         // Take listeners out temporarily so the closures can borrow Window
@@ -7044,26 +7076,7 @@ impl Window {
 
         // Fall back to built-in action handling.
         match request.action {
-            accesskit::Action::Click => {
-                if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
-                    let center = bounds.center();
-                    let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
-                        button: MouseButton::Left,
-                        position: center,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                        first_mouse: false,
-                    });
-                    let mouse_up = PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
-                        position: center,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                    });
-                    self.dispatch_event(mouse_down, cx);
-                    self.dispatch_event(mouse_up, cx);
-                }
-            }
+            accesskit::Action::Click => self.click_a11y_node(request.target_node, cx),
             accesskit::Action::Focus => {
                 if let Some(focus_id) = self.a11y.focus_ids.get(&request.target_node).copied()
                     && let Some(handle) = FocusHandle::for_id(focus_id, &cx.focus_handles)

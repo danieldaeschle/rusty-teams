@@ -572,6 +572,7 @@ fn section_menu(
                     .text_color(theme::red_soft())
                     .child(tr("sidebar.delete_section"))
             })
+            .aria_label(tr("sidebar.delete_section"))
             .icon(menu_icon(IconName::Trash).text_color(theme::red_soft()))
             .disabled(target.read_only)
             .on_click(move |_, window, cx| {

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{
     Copy, Cut, InlineToken, InputContent, InputEvent, Paste, Textarea, TextareaState,
@@ -922,6 +923,8 @@ impl Composer {
             let edit = *edit;
             div()
                 .id(ElementId::Name(format!("table-menu-{edit:?}").into()))
+                .role(Role::MenuItem)
+                .aria_label(edit_label(edit))
                 .debug_selector(move || format!("composer/table-menu-{edit:?}").into())
                 .px(px(MENU_ROW_PADDING_X))
                 .py(px(MENU_ROW_PADDING_Y))
@@ -978,6 +981,7 @@ impl Composer {
                         let covered = row <= picker.rows && column <= picker.columns;
                         div()
                             .id(ElementId::Name(format!("table-size-{row}-{column}").into()))
+                            .button_named(format!("{row} × {column}"))
                             .size(px(PICKER_SQUARE))
                             .rounded(px(2.))
                             .bg(if covered {

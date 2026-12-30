@@ -14,7 +14,7 @@ use crate::layout_guard::frames::mount;
 const THREAD_CHAT: &str = "demo-chat-atlas";
 
 /// The demo with this chat or channel open, in a window of this width and tall enough for all.
-fn opened(
+pub(super) fn opened(
     cx: &mut TestAppContext,
     selection: Selection,
     width: f32,

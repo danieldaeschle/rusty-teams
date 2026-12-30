@@ -2,6 +2,7 @@ use crate::i18n::tr;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::base::PopoverState;
 use gpui_kit::component::{
     h_flex,
@@ -24,6 +25,11 @@ use crate::emoticons;
 use crate::rows::{custom_emoji_image, reaction_glyph};
 use crate::theme;
 use crate::views::image_memory::bounded;
+
+/// Screen readers have words for the standard ones.
+pub(super) fn emoji_name(glyph: &str) -> String {
+    chatsvc::custom_emoji(glyph).map_or(glyph.to_owned(), |emoji| format!(":{}:", emoji.name))
+}
 
 const PICKER_QUICK: [&str; 6] = [
     "\u{1F44D}",
@@ -370,6 +376,7 @@ impl ReactionPicker {
         (!self.customizing).then(|| {
             div()
                 .id("customize-reactions-trigger")
+                .button_named(tr("reactions.customize_tooltip"))
                 .size(px(CELL_SIZE))
                 .flex_none()
                 .flex()
@@ -431,6 +438,8 @@ impl ReactionPicker {
             .contains(&emoticons::without_tone(&reaction_glyph(&glyph)));
         div()
             .id(("reaction-picker-cell", index))
+            .button_named(emoji_name(&shown))
+            .aria_toggled(selected.into())
             .relative()
             .size(px(CELL_SIZE))
             .flex()
@@ -446,7 +455,7 @@ impl ReactionPicker {
                 let Some(emoji) = chatsvc::custom_emoji(&shown) else {
                     return cell.child(emoticons::picture(&shown, 20.));
                 };
-                let label = format!(":{}:", emoji.name);
+                let label = emoji_name(&shown);
                 let cell =
                     cell.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
                 match self.app.read(cx).directory.image(&emoji.image_url()) {
@@ -477,7 +486,7 @@ impl ReactionPicker {
                     }),
                 )
             })
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            .on_press(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.pick(&picked, event.modifiers().shift, window, cx)
             }))
     }
@@ -574,6 +583,7 @@ impl ReactionPicker {
     ) -> Stateful<Div> {
         div()
             .id(("reaction-picker-category", position))
+            .button_named(tr(label))
             .size(px(CATEGORY_TAB_SIZE))
             .flex()
             .flex_none()
@@ -680,22 +690,25 @@ impl ReactionPicker {
     }
 
     fn category(&self, custom: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let label = tr(if custom {
+            "fun_picker.custom"
+        } else {
+            "fun_picker.all_emojis"
+        });
         div()
             .id(if custom {
                 "custom-reactions"
             } else {
                 "all-reactions"
             })
+            .button_named(label.clone())
+            .aria_toggled((self.custom_tab == custom).into())
             .cursor_pointer()
             .when(self.custom_tab == custom, |tab| {
                 tab.text_color(theme::accent_text())
             })
             .hover(|tab| tab.text_color(theme::text()))
-            .child(tr(if custom {
-                "fun_picker.custom"
-            } else {
-                "fun_picker.all_emojis"
-            }))
+            .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.custom_tab = custom;
                 this.refresh_results(true, cx);

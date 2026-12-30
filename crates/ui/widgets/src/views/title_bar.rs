@@ -1,6 +1,7 @@
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{TitleBar, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -110,9 +111,16 @@ pub fn update_button(
         UpdateStatus::Installing => true,
         UpdateStatus::UpToDate | UpdateStatus::Failed(_) => return None,
     };
+    let label = if installing {
+        tr("shell.restarting")
+    } else {
+        tr("shell.restart_to_update")
+    };
     Some(
         div()
             .id("title-update-restart")
+            .button_named(label.clone())
+            .aria_disabled(installing)
             .debug_selector(|| "shell/title-bar/update".into())
             .flex_none()
             .h(px(24.))
@@ -131,11 +139,7 @@ pub fn update_button(
                     .on_click(on_restart)
             })
             .when(installing, |button| button.opacity(0.7))
-            .child(if installing {
-                tr("shell.restarting")
-            } else {
-                tr("shell.restart_to_update")
-            })
+            .child(label)
             .into_any_element(),
     )
 }
@@ -254,6 +258,8 @@ fn nav_button(direction: Direction, enabled: bool, on_step: NavStep) -> AnyEleme
     div()
         .id(id)
         .debug_selector(move || selector.into())
+        .button_named(tooltip.clone())
+        .aria_disabled(!enabled)
         .size(px(NAV_BUTTON_SIZE))
         .flex()
         .items_center()
@@ -333,6 +339,10 @@ fn search_box(span: SearchSpan, search: TitleSearch) -> impl IntoElement {
     };
     h_flex()
         .id("title-search")
+        .button_named(joined([
+            tr("shell.search_hint"),
+            query.clone().unwrap_or_default(),
+        ]))
         .debug_selector(|| "shell/title-bar/search".into())
         .occlude()
         .absolute()

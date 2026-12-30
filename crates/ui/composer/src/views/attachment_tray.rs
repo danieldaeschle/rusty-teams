@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
@@ -1177,9 +1178,15 @@ pub fn chip_state(item: &TrayItem) -> ChipState {
 
 type ItemAction<T> = fn(&mut T, u64, &mut Window, &mut Context<T>);
 
-fn remove_button<T: 'static>(id: u64, remove: ItemAction<T>, cx: &mut Context<T>) -> Stateful<Div> {
+fn remove_button<T: 'static>(
+    id: u64,
+    name: &str,
+    remove: ItemAction<T>,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
     div()
         .id(ElementId::Name(format!("attachment-remove-{id}").into()))
+        .button_named(joined([tr("common.remove"), name.to_owned()]))
         .size(px(CHIP_REMOVE_SIZE))
         .flex_none()
         .flex()
@@ -1264,6 +1271,7 @@ pub fn inline_preview(
                 .child(
                     div()
                         .id(ElementId::Name(format!("image-remove-{id}").into()))
+                        .button_named(joined([tr("common.remove"), tr("composer.draft.image")]))
                         .absolute()
                         .top(px(6.))
                         .right(px(6.))
@@ -1297,6 +1305,7 @@ fn alt_button(id: u64, alt: AltButton, group: SharedString) -> Stateful<Div> {
     };
     div()
         .id(ElementId::Name(format!("image-alt-{id}").into()))
+        .button_named(tr(label))
         .debug_selector(|| "composer/image-alt".into())
         .absolute()
         .bottom(px(6.))
@@ -1379,6 +1388,7 @@ fn chip<T: 'static>(
             chip.child(
                 div()
                     .id(ElementId::Name(format!("attachment-retry-{id}").into()))
+                    .button_named(joined([tr("common.retry"), item.name.to_string()]))
                     .flex_none()
                     .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
@@ -1389,7 +1399,7 @@ fn chip<T: 'static>(
                     .on_click(cx.listener(move |this, _, window, cx| retry(this, id, window, cx))),
             )
         })
-        .child(remove_button(id, remove, cx))
+        .child(remove_button(id, &item.name, remove, cx))
         .when_some(state.progress, |chip, percent| {
             chip.child(
                 div()

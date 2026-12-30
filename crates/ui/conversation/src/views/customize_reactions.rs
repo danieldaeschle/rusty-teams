@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -10,7 +11,7 @@ use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::reaction_picker::{Offer, ReactionPicker};
+use super::reaction_picker::{Offer, ReactionPicker, emoji_name};
 use super::reaction_pills::quick_reaction;
 use super::widgets::{Corner, corner_badge, icon};
 use crate::app_state::{AppEvent, AppState};
@@ -133,10 +134,13 @@ impl CustomizeForm {
         } else {
             tr("reactions.choose_emoji")
         };
+        let chosen = glyph.as_deref().map(emoji_name).unwrap_or_default();
+        let remove_label = joined([tr("reactions.remove"), chosen.clone()]);
         let trigger = Button::new(("customize-reaction-slot", index))
             .size(px(SLOT_SIZE))
             .rounded(px(10.))
             .tooltip(label)
+            .accessibility_label(joined([tr("reactions.choose_emoji"), chosen]))
             .map(|button| match &glyph {
                 Some(glyph) => button.child(
                     div()
@@ -186,6 +190,7 @@ impl CustomizeForm {
             corner_badge(Corner::TopRight, REMOVE_OVERHANG).child(
                 div()
                     .id(("customize-reaction-remove", index))
+                    .button_named(remove_label)
                     .size(px(REMOVE_SIZE))
                     .flex()
                     .items_center()
@@ -211,8 +216,11 @@ impl CustomizeForm {
 
     fn tone_choice(&self, tone: u8, cx: &mut Context<Self>) -> AnyElement {
         let selected = tone == self.skin_tone;
+        let sample = with_tone(TONE_SAMPLE, tone);
         div()
             .id(("customize-skin-tone", usize::from(tone)))
+            .button_named(sample.clone())
+            .aria_toggled(selected.into())
             .size(px(TONE_SIZE))
             .flex()
             .items_center()
@@ -225,7 +233,7 @@ impl CustomizeForm {
             .when(!selected, |choice| {
                 choice.hover(|choice| choice.bg(theme::popup_hover()))
             })
-            .child(picture(&with_tone(TONE_SAMPLE, tone), TONE_GLYPH_SIZE))
+            .child(picture(&sample, TONE_GLYPH_SIZE))
             .on_click(cx.listener(move |form, _, window, cx| {
                 form.skin_tone = tone;
                 changed(window, cx);

@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::base::POPUP_PRIORITY;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -41,8 +42,11 @@ pub fn tone_choices(
     let choices: Vec<_> = (0..=SKIN_TONE_COUNT)
         .map(|tone| {
             let pick = pick.clone();
+            let toned = with_tone(glyph, tone);
             div()
                 .id(ElementId::Name(format!("{id}-{tone}").into()))
+                .button_named(toned.clone())
+                .aria_toggled((tone == current).into())
                 .size(px(CHOICE_SIZE))
                 .flex()
                 .items_center()
@@ -52,7 +56,7 @@ pub fn tone_choices(
                 .cursor_pointer()
                 .when(tone == current, |choice| choice.bg(theme::popup_hover()))
                 .hover(|choice| choice.bg(theme::popup_hover()))
-                .child(picture(&with_tone(glyph, tone), CHOICE_GLYPH_SIZE))
+                .child(picture(&toned, CHOICE_GLYPH_SIZE))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     pick(tone, window, cx);

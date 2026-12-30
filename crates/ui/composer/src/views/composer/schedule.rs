@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::component::time_field::{TimeField, TimeFieldState};
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
@@ -54,9 +55,11 @@ fn preset_glyph(kind: PresetKind) -> &'static str {
     }
 }
 
-fn menu_row(id: ElementId, highlighted: bool) -> Stateful<Div> {
+fn menu_row(id: ElementId, name: String, highlighted: bool) -> Stateful<Div> {
     h_flex()
         .id(id)
+        .role(Role::MenuItem)
+        .aria_label(name)
         .h(px(ROW_HEIGHT))
         .flex_none()
         .px(px(10.))
@@ -342,11 +345,17 @@ impl Composer {
 
     fn render_schedule_menu(&self, cx: &mut Context<Self>) -> Div {
         let blocker = self.schedule_blocker(cx);
-        let row = menu_row("schedule-send-entry".into(), true)
-            .child(symbol("schedule_send", ICON_SIZE, theme::text_soft()))
-            .child(tr("composer.schedule.send"));
+        let row = menu_row(
+            "schedule-send-entry".into(),
+            tr("composer.schedule.send"),
+            true,
+        )
+        .child(symbol("schedule_send", ICON_SIZE, theme::text_soft()))
+        .child(tr("composer.schedule.send"));
         let row = match blocker {
             Some(reason) => row
+                .aria_label(joined([tr("composer.schedule.send"), reason.clone()]))
+                .aria_disabled(true)
                 .opacity(DISABLED_OPACITY)
                 .cursor_default()
                 .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx)),
@@ -361,6 +370,7 @@ impl Composer {
             list = list.child(
                 menu_row(
                     ElementId::Name(format!("schedule-preset-{index}").into()),
+                    joined([preset.label.clone(), preset.time_label.clone()]),
                     index == popover.highlighted && popover.custom.is_none(),
                 )
                 .child(symbol(
@@ -391,6 +401,7 @@ impl Composer {
             .child(
                 menu_row(
                     "schedule-custom".into(),
+                    tr("composer.schedule.custom"),
                     popover.highlighted == popover.custom_index() && popover.custom.is_none(),
                 )
                 .child(symbol("event", ICON_SIZE, theme::text_soft()))
@@ -411,6 +422,8 @@ impl Composer {
             let date = day.date;
             div()
                 .id(ElementId::Name(format!("schedule-day-{index}").into()))
+                .button_named(day.label.clone())
+                .aria_toggled(selected.into())
                 .h(px(26.))
                 .px(px(8.))
                 .flex()
@@ -464,6 +477,8 @@ impl Composer {
                     .child(
                         div()
                             .id("schedule-confirm")
+                            .button_named(tr("composer.schedule.confirm"))
+                            .aria_disabled(!valid)
                             .h(px(30.))
                             .px(px(14.))
                             .flex()

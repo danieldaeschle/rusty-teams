@@ -2,6 +2,7 @@ use crate::views::image_memory::bounded;
 use std::rc::Rc;
 use std::time::Duration;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::base::PopoverState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
@@ -265,6 +266,12 @@ fn section_header(label: &'static str) -> Div {
         .text_size(theme::text_caption())
         .text_color(theme::text_muted())
         .child(tr(label))
+}
+
+/// Not every GIF comes with a title.
+fn gif_name(gif: &Gif) -> String {
+    let title = Some(gif.title.trim()).filter(|title| !title.is_empty());
+    title.unwrap_or("GIF").to_owned()
 }
 
 impl FunPicker {
@@ -583,6 +590,9 @@ impl FunPicker {
         let selected = tab == self.tab;
         div()
             .id(("fun-picker-tab", tab as usize))
+            .role(Role::Tab)
+            .aria_label(tab.label())
+            .aria_selected(selected)
             .h(px(32.))
             .px(px(14.))
             .flex()
@@ -607,18 +617,21 @@ impl FunPicker {
     }
 
     fn category(&self, custom_only: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let label = tr(if custom_only {
+            "fun_picker.custom"
+        } else {
+            "fun_picker.all_emojis"
+        });
         div()
             .id(("fun-picker-category", usize::from(custom_only)))
+            .button_named(label.clone())
+            .aria_toggled((self.custom_only == custom_only).into())
             .cursor_pointer()
             .when(self.custom_only == custom_only, |category| {
                 category.text_color(theme::accent_text())
             })
             .hover(|category| category.text_color(theme::text()))
-            .child(tr(if custom_only {
-                "fun_picker.custom"
-            } else {
-                "fun_picker.all_emojis"
-            }))
+            .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.custom_only = custom_only;
                 this.refresh(false, cx);
@@ -687,6 +700,7 @@ impl FunPicker {
                 let (label, row) = (*label, *row);
                 div()
                     .id(("fun-picker-section", section))
+                    .button_named(tr(label))
                     .size(px(SECTION_TAB))
                     .flex()
                     .flex_none()
@@ -728,6 +742,7 @@ impl FunPicker {
             let custom_name = chatsvc::custom_emoji(glyph).map(|emoji| format!(":{}:", emoji.name));
             div()
                 .id(("fun-picker-emoji", cell_id))
+                .button_named(custom_name.clone().unwrap_or_else(|| shown.clone()))
                 .relative()
                 .size(px(EMOJI_CELL))
                 .flex_none()
@@ -756,7 +771,7 @@ impl FunPicker {
                         }),
                     )
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.pick_emoji(&picked, cx)))
+                .on_press(cx.listener(move |this, _, _, cx| this.pick_emoji(&picked, cx)))
         });
         h_flex()
             .h(px(EMOJI_ROW))
@@ -823,6 +838,7 @@ impl FunPicker {
         let picked = RemoteImage::gif(gif);
         div()
             .id(("fun-picker-gif", index))
+            .button_named(gif_name(gif))
             .w(px(gif_tile_width()))
             .h(px(gif_tile_height(gif)))
             .flex_none()
@@ -837,7 +853,7 @@ impl FunPicker {
                     .size_full()
                     .object_fit(ObjectFit::Cover),
             )
-            .on_click(
+            .on_press(
                 cx.listener(move |this, _, window, cx| this.pick_image(picked.clone(), window, cx)),
             )
             .into_any_element()
@@ -908,6 +924,7 @@ impl FunPicker {
                     .child(
                         div()
                             .id("fun-picker-gif-retry")
+                            .button_named(tr("common.retry"))
                             .h(px(28.))
                             .px(px(12.))
                             .flex()
@@ -944,6 +961,7 @@ impl FunPicker {
                 let editable = sticker.edit.is_some();
                 div()
                     .id(("fun-picker-sticker", index * STICKER_COLUMNS + column))
+                    .button_named(sticker.name)
                     .debug_selector(move || format!("fun-picker/sticker-{}", sticker.id))
                     .relative()
                     .size(px(size))
@@ -973,7 +991,7 @@ impl FunPicker {
                                 .child(symbol("edit", EDIT_BADGE * 0.6, theme::text())),
                         )
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_press(cx.listener(move |this, _, window, cx| {
                         this.pick_sticker(sticker, window, cx)
                     }))
             });
@@ -992,6 +1010,8 @@ impl FunPicker {
         let selected = self.query.is_empty() && chip == self.chip;
         div()
             .id(ElementId::Name(format!("fun-picker-chip-{id}").into()))
+            .button_named(label.clone())
+            .aria_toggled(selected.into())
             .h(px(26.))
             .px(px(10.))
             .flex_none()
