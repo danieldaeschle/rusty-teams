@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "Хто може оминати фойє"
     chat: "Чат наради"
     co_organizers: "Співорганізатори"
+    interpretation: "Увімкнути переклад мовлення"
+    interpreters: "Перекладачі"
+    interpreters_need_people: "Щоб призначити перекладачів, спочатку додайте учасників до наради."
+    source_language: "Вихідна мова"
+    target_language: "Цільова мова"
     choice:
       default: "Типовий"
       everyone: "Усі"

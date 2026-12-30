@@ -1,6 +1,30 @@
 {
   "about": "What the public Teams web script (teams.microsoft.com, 2026-12-24) sends to the call service. The addresses come from the service, `link` is their name in its answers. The words in <> are explained in crates/chatsvc/tests/fixtures/teams_requests.json. No data of a real account.",
   "requests": {
+    "set interpreters": {
+      "source": "data-resolvers-meeting-options: `optionInterpretation` is written as name, type, currentValue and interpreters with upn, mri, objectId, source and target. Not captured from a real request.",
+      "method": "POST",
+      "link": "meeting options",
+      "body": {
+        "options": [
+          {
+            "name": "Interpretation",
+            "type": "Interpretation",
+            "isRecommended": null,
+            "currentValue": "<boolean>",
+            "interpreters": [
+              {
+                "upn": "<string>",
+                "mri": "<string>",
+                "objectId": "<string>",
+                "source": "<string>",
+                "target": "<string>"
+              }
+            ]
+          }
+        ]
+      }
+    },
     "choose co-organizers": {
       "source": "data-resolvers-meeting-options: `optionPerson` of type PeopleSelection is written as name, type, selectedPeople and maxPeopleSelectionAllowed. Not captured from a real request.",
       "method": "POST",

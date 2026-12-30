@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "누가 대기실를 우회할 수 있나요?"
     chat: "모임 채팅"
     co_organizers: "공동 이끌이"
+    interpretation: "언어 해석 사용"
+    interpreters: "통역사"
+    interpreters_need_people: "통역사를 할당하려면 먼저 모임에 참가자를 추가하세요."
+    source_language: "원본 언어"
+    target_language: "대상 언어"
     choice:
       default: "기본값"
       everyone: "모든 사용자"

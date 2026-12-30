@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "Кто может обходить зал ожидания"
     chat: "Чат собрания"
     co_organizers: "Соорганизаторы"
+    interpretation: "Включить перевод языка"
+    interpreters: "Переводчики"
+    interpreters_need_people: "Чтобы назначить переводчиков, сначала добавьте участников в собрание."
+    source_language: "Исходный язык"
+    target_language: "Язык перевода"
     choice:
       default: "По умолчанию"
       everyone: "Все"

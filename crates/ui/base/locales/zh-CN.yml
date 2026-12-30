@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "谁可以绕过大厅"
     chat: "会议聊天"
     co_organizers: "共同组织者"
+    interpretation: "启用语言口译"
+    interpreters: "语音同传"
+    interpreters_need_people: "要分配语音同传，请先将参与者添加到会议中。"
+    source_language: "源语言"
+    target_language: "目标语言"
     choice:
       default: "默认"
       everyone: "所有人"

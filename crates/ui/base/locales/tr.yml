@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: Lobiyi kimler atlayabilir
     chat: Toplantı sohbeti
     co_organizers: "Ortak düzenleyiciler"
+    interpretation: "Dil çevirisini etkinleştir"
+    interpreters: "Çevirmenler"
+    interpreters_need_people: "Çevirmen atamak için öncelikle katılımcıları toplantıya ekleyin."
+    source_language: "Kaynak dil"
+    target_language: "Hedef dil"
     choice:
       default: "Varsayılan"
       everyone: Herkes

@@ -1189,6 +1189,11 @@ calls:
     bypass_lobby: "ロビーをバイパスできるユーザー"
     chat: "会議チャット"
     co_organizers: "共同開催者"
+    interpretation: "言語通訳を有効にする"
+    interpreters: "インタープリター"
+    interpreters_need_people: "インタープリターを割り当てるには、まず参加者を会議に追加してください。"
+    source_language: "ソース言語"
+    target_language: "ターゲット言語"
     choice:
       default: "既定"
       everyone: "全員"

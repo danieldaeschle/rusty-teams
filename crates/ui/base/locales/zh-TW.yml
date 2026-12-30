@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "誰可以略過大廳"
     chat: "會議聊天"
     co_organizers: "共同召集人"
+    interpretation: "啟用語言口譯"
+    interpreters: "即時口譯"
+    interpreters_need_people: "若要指派即時口譯，請先將參與者新增至會議。"
+    source_language: "來源語言"
+    target_language: "目標語言"
     choice:
       default: "預設"
       everyone: "所有人"

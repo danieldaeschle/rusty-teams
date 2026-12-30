@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::meeting_options::OptionWrite;
 
 const CO_ORGANIZERS: &str = "CoOrganizers";
-const SPECIFIED_PRESENTERS: &str = "SpecifiedPresenters";
+pub(crate) const SPECIFIED_PRESENTERS: &str = "SpecifiedPresenters";
 pub(crate) const PEOPLE: &str = "PeopleSelection";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -17,7 +17,7 @@ pub struct OptionPerson {
 }
 
 impl OptionPerson {
-    fn from_answer(person: &Value) -> Option<OptionPerson> {
+    pub(crate) fn from_answer(person: &Value) -> Option<OptionPerson> {
         let text = |name: &str| {
             let text = person[name].as_str().filter(|text| !text.is_empty());
             text.map(str::to_owned)
@@ -36,11 +36,11 @@ impl OptionPerson {
     }
 
     /// Teams does not offer people it does not know, such as somebody without an account.
-    fn is_known(&self) -> bool {
+    pub(crate) fn is_known(&self) -> bool {
         self.object_id.is_some() && self.upn.is_some()
     }
 
-    fn body(&self) -> Value {
+    pub(crate) fn body(&self) -> Value {
         json!({"upn": self.upn, "mri": self.mri, "objectId": self.object_id})
     }
 }
@@ -50,10 +50,10 @@ pub struct CoOrganizers {
     pub chosen: Vec<OptionPerson>,
     /// Everybody who can be chosen, the chosen ones included.
     pub people: Vec<OptionPerson>,
-    limit: Option<usize>,
+    pub(crate) limit: Option<usize>,
 }
 
-fn people_in(list: &Value) -> impl Iterator<Item = OptionPerson> + '_ {
+pub(crate) fn people_in(list: &Value) -> impl Iterator<Item = OptionPerson> + '_ {
     let list = list.as_array().into_iter().flatten();
     list.filter_map(OptionPerson::from_answer)
 }

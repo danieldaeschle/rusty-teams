@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "Ai có thể bỏ qua phòng chờ"
     chat: "Trò chuyện trong cuộc họp"
     co_organizers: "Người đồng tổ chức"
+    interpretation: "Bật phiên dịch ngôn ngữ"
+    interpreters: "Phiên dịch viên"
+    interpreters_need_people: "Để chỉ định phiên dịch viên, trước tiên hãy thêm người dự vào cuộc họp."
+    source_language: "Ngôn ngữ nguồn"
+    target_language: "Ngôn ngữ mục tiêu"
     choice:
       default: "Mặc định"
       everyone: "Mọi người"

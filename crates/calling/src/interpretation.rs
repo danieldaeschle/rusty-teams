@@ -5,10 +5,57 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::captions::SPOKEN_LANGUAGES;
 use crate::trouter_events::find_key;
 
 /// Teams: `joinMeetingGroupCompletionTimeoutSec`.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// Languages of interpreters that captions do not know (Teams: `liveInterpretationLanguages`).
+const MORE_LANGUAGES: [(&str, &str); 21] = [
+    ("af", "Afrikaans"),
+    ("am", "አማርኛ"),
+    ("bs", "Bosanski"),
+    ("ca_es_valencia", "Valencià"),
+    ("eu", "Euskara"),
+    ("fa", "فارسی"),
+    ("ga", "Gaeilge"),
+    ("gd", "Gàidhlig"),
+    ("gl", "Galego"),
+    ("ht", "Kreyòl ayisyen"),
+    ("mg", "Malagasy"),
+    ("mi", "Māori"),
+    ("mww", "Hmong Daw"),
+    ("otq", "Hñähñu"),
+    ("sm", "Gagana Sāmoa"),
+    ("so", "Soomaali"),
+    ("sw", "Kiswahili"),
+    ("to", "Lea faka-Tonga"),
+    ("ty", "Reo Tahiti"),
+    ("ur", "اردو"),
+    ("yua", "Maaya T'aan"),
+];
+
+/// The language in its own words, without a region the label does not name.
+pub fn language_name(label: &str) -> Option<String> {
+    let exact = SPOKEN_LANGUAGES
+        .iter()
+        .find(|(tag, ..)| tag.eq_ignore_ascii_case(label))
+        .map(|(_, name, _)| (*name).to_owned());
+    exact.or_else(|| {
+        let more = MORE_LANGUAGES
+            .iter()
+            .find(|(tag, _)| tag.eq_ignore_ascii_case(label));
+        if let Some((_, name)) = more {
+            return Some((*name).to_owned());
+        }
+        let (_, name, _) = SPOKEN_LANGUAGES.iter().find(|(tag, ..)| {
+            let language = tag.split('-').next().unwrap_or_default();
+            language.eq_ignore_ascii_case(label)
+        })?;
+        Some(name.split(" (").next().unwrap_or(name).to_owned())
+    })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LanguageGroup {

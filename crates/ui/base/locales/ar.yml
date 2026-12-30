@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "من يمكنه تجاوز ساحة الانتظار"
     chat: "دردشة الاجتماع"
     co_organizers: "المنظمون المشاركون"
+    interpretation: "تمكين الترجمة الفورية للغة"
+    interpreters: "المترجمون"
+    interpreters_need_people: "لتعيين مترجمين، أضف المشاركين إلى الاجتماع أولاً."
+    source_language: "اللغة المصدر"
+    target_language: "اللغة الهدف"
     choice:
       default: "افتراضي"
       everyone: "الجميع"

@@ -1079,6 +1079,12 @@ pub fn demo_options() -> MeetingOptions {
             "maxPeopleSelectionAllowed": 10,
         }),
         serde_json::json!({
+            "name": "Interpretation",
+            "currentValue": false,
+            "interpreters": [],
+            "languages": ["de", "en", "es", "fr", "pt", "pt-pt"],
+        }),
+        serde_json::json!({
             "name": "SelectedSensitivityLabel",
             "currentValue": {"id": DEMO_SENSITIVITY_LABEL, "name": "Staff only"},
             "values": [

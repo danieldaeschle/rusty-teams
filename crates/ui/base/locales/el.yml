@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "Ποιοι μπορούν να παρακάμπτουν τον χώρο αναμονής"
     chat: "Συνομιλία σύσκεψης"
     co_organizers: "Συνδιοργανωτές"
+    interpretation: "Ενεργοποίηση διερμηνείας γλώσσας"
+    interpreters: "Διερμηνείς"
+    interpreters_need_people: "Για να αντιστοιχίσετε διερμηνείς, προσθέστε πρώτα συμμετέχοντες στη σύσκεψη."
+    source_language: "Γλώσσα προέλευσης"
+    target_language: "Γλώσσα προορισμού"
     choice:
       default: "Προεπιλογή"
       everyone: "Όλοι"

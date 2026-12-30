@@ -1,7 +1,8 @@
 //! Meetings with interpreters: the notice about them and the choice of the language to hear.
 
 use app_ui_kit::spoken::SpokenControl as _;
-use calling::{Interpretation, SPOKEN_LANGUAGES};
+use calling::Interpretation;
+use calling::interpretation::language_name;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -37,21 +38,6 @@ impl SearchableListItem for HeardLanguage {
     fn value(&self) -> &Option<String> {
         &self.group
     }
-}
-
-/// The language in its own words, without a region the label does not name.
-fn language_name(label: &str) -> Option<String> {
-    let exact = SPOKEN_LANGUAGES
-        .iter()
-        .find(|(tag, ..)| tag.eq_ignore_ascii_case(label))
-        .map(|(_, name, _)| (*name).to_owned());
-    exact.or_else(|| {
-        let (_, name, _) = SPOKEN_LANGUAGES.iter().find(|(tag, ..)| {
-            let language = tag.split('-').next().unwrap_or_default();
-            language.eq_ignore_ascii_case(label)
-        })?;
-        Some(name.split(" (").next().unwrap_or(name).to_owned())
-    })
 }
 
 /// The original sound first, then the languages by name, as in Teams.

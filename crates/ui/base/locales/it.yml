@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "Chi può evitare la sala d'attesa"
     chat: Chat della riunione
     co_organizers: "Co-organizzatori"
+    interpretation: "Abilita l'interpretazione della lingua"
+    interpreters: "Interpreti"
+    interpreters_need_people: "Per assegnare gli interpreti, aggiungi prima i partecipanti alla riunione."
+    source_language: "Lingua di origine"
+    target_language: "Lingua d'arrivo"
     choice:
       default: "Predefinito"
       everyone: Tutti

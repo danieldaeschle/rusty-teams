@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "Kto môže obísť čakáreň"
     chat: "Chat v schôdzi"
     co_organizers: "Spoluorganizátori"
+    interpretation: "Povoliť tlmočenie jazyka"
+    interpreters: "Tlmočníci"
+    interpreters_need_people: "Ak chcete priradiť tlmočníkov, najskôr pridajte do schôdze účastníkov."
+    source_language: "Zdrojový jazyk"
+    target_language: "Cieľový jazyk"
     choice:
       default: "Predvolené"
       everyone: "Všetci"

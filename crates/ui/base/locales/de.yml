@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "Wer den Wartebereich umgehen kann"
     chat: "Besprechungschat"
     co_organizers: "Mitorganisatoren"
+    interpretation: "Sprachdolmetschen aktivieren"
+    interpreters: "Dolmetschende"
+    interpreters_need_people: "Um Dolmetschende zuzuweisen, fügen Sie der Besprechung zuerst Teilnehmende hinzu."
+    source_language: "Quellsprache"
+    target_language: "Zielsprache"
     choice:
       default: "Standard"
       everyone: "Alle"

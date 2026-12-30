@@ -3,6 +3,7 @@ use session::{Method, Request, SPACES, Scope, Session};
 
 use crate::co_organizers::{CoOrganizers, PEOPLE};
 use crate::error::{Error, Result};
+use crate::interpreters::{INTERPRETATION, Interpreters};
 use crate::organizer::restrictions_value;
 use crate::signaling::{CHATSVC_REGION, MeetingTarget};
 use crate::whiteboard::encoded;
@@ -188,6 +189,7 @@ pub struct MeetingOptions {
     pub facilitator: Option<bool>,
     pub sensitivity_label: Option<LabelOption>,
     pub co_organizers: Option<CoOrganizers>,
+    pub interpreters: Option<Interpreters>,
     record_mode: String,
 }
 
@@ -263,13 +265,17 @@ impl OptionWrite {
 
     pub fn body(&self) -> Value {
         let mut option = json!({"name": self.name, "type": self.kind, "isRecommended": null});
-        if self.kind == PEOPLE {
-            for name in ["selectedPeople", "maxPeopleSelectionAllowed"] {
-                if let Some(value) = self.value.get(name) {
-                    option[name] = value.clone();
-                }
+        let fields: &[&str] = match self.kind {
+            PEOPLE => &["selectedPeople", "maxPeopleSelectionAllowed"],
+            INTERPRETATION => &["currentValue", "interpreters"],
+            _ => &[],
+        };
+        for name in fields {
+            if let Some(value) = self.value.get(name) {
+                option[name] = value.clone();
             }
-        } else {
+        }
+        if fields.is_empty() {
             option["currentValue"] = self.value.clone();
         }
         json!({"options": [option]})
@@ -323,6 +329,7 @@ impl MeetingOptions {
                 .filter(|option| option["isDisabled"] != true && option["isLocked"] != true)
                 .and_then(LabelOption::from_option),
             co_organizers: CoOrganizers::from_response(body),
+            interpreters: Interpreters::from_response(body),
             record_mode,
         })
     }
@@ -417,10 +424,38 @@ impl MeetingOptions {
                 !edited.attendee_camera,
             ));
         }
-        if let (Some(before), Some(after)) = (&self.co_organizers, &edited.co_organizers) {
-            writes.extend(after.write(before));
+        let co_organizers = match (&self.co_organizers, &edited.co_organizers) {
+            (Some(before), Some(after)) => after.write(before),
+            _ => None,
+        };
+        let interpreters = match (&self.interpreters, &edited.interpreters) {
+            (Some(before), Some(after)) => after.write(before),
+            _ => None,
+        };
+        // Nobody has two roles, so an interpreter gives up that one before getting the other.
+        let interpreted = (&self.interpreters, &edited.co_organizers);
+        if matches!(interpreted, (Some(before), Some(after)) if before.has_one_of(&after.chosen)) {
+            writes.extend(interpreters.into_iter().chain(co_organizers));
+        } else {
+            writes.extend(co_organizers.into_iter().chain(interpreters));
         }
         writes
+    }
+
+    /// Somebody who becomes a co-organizer does not interpret any more.
+    pub fn choose_co_organizers(&mut self, people: CoOrganizers) {
+        if let Some(interpreters) = &mut self.interpreters {
+            interpreters.take_out(&people.chosen);
+        }
+        self.co_organizers = Some(people);
+    }
+
+    /// Whether nothing is half filled in compared to `before`.
+    pub fn is_ready(&self, before: &MeetingOptions) -> bool {
+        match (&before.interpreters, &self.interpreters) {
+            (Some(before), Some(after)) => after.is_ready(before),
+            _ => true,
+        }
     }
 
     /// The label is less sensitive than in `before`, and the user gave no reason yet.

@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "Qui peut contourner la salle d'attente"
     chat: "Conversation de la réunion"
     co_organizers: "Co-organisateurs"
+    interpretation: "Activer l’interprétation de langue"
+    interpreters: "Interprètes"
+    interpreters_need_people: "Pour affecter des interprètes, ajoutez d’abord des participants à la réunion."
+    source_language: "Langue source"
+    target_language: "Langue cible"
     choice:
       default: "Par défaut"
       everyone: "Tout le monde"

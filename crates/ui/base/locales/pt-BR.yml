@@ -1356,6 +1356,11 @@ calls:
     bypass_lobby: "Quem pode ignorar o lobby"
     chat: "Chat de reunião"
     co_organizers: "Coorganizadores"
+    interpretation: "Habilitar a interpretação de idiomas"
+    interpreters: "Intérpretes"
+    interpreters_need_people: "Para atribuir intérpretes, adicione os participantes à reunião primeiro."
+    source_language: "Idioma de origem"
+    target_language: "Idioma de destino"
     choice:
       default: "Padrão"
       everyone: "Todos"

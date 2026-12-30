@@ -55,7 +55,9 @@ impl OptionsDialog {
     }
 
     pub fn can_save(&self) -> bool {
-        !self.saving && !self.changes().is_empty()
+        let ready = matches!((&self.original, &self.draft), (Some(original), Some(draft))
+            if draft.is_ready(original));
+        !self.saving && ready && !self.changes().is_empty()
     }
 
     pub fn begin_save(&mut self) -> Option<Vec<OptionWrite>> {
