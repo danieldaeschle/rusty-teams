@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: Kuruluşumdaki ve güvenilen kuruluşlardaki kişiler
       people_in_my_org_no_guests: Kuruluşumdaki kişiler, konuklar hariç
       specific_people: "Belirli kişiler"
+    facilitator: "Facilitator"
     loading: Toplantı seçenekleri yükleniyor...
     no_label: "Hiçbiri"
     label_reason_title: "Gerekçe gerekiyor"

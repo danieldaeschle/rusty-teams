@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "الأشخاص في منظمتي والمنظمات الموثوقة"
       people_in_my_org_no_guests: "الأشخاص في منظمتي، دون الضيوف"
       specific_people: "أشخاص معينون"
+    facilitator: "Facilitator"
     loading: "جارٍ تحميل خيارات الاجتماع..."
     no_label: "بدون"
     label_reason_title: "المبرر مطلوب"

@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Люди з моєї та довірених організацій"
       people_in_my_org_no_guests: "Люди з моєї організації, без гостей"
       specific_people: "Певні учасники"
+    facilitator: "Facilitator"
     loading: "Завантаження параметрів наради..."
     no_label: "Немає"
     label_reason_title: "Потрібне обґрунтування"

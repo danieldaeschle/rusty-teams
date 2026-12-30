@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Άτομα στον οργανισμό μου και σε αξιόπιστους οργανισμούς"
       people_in_my_org_no_guests: "Άτομα στον οργανισμό μου, χωρίς επισκέπτες"
       specific_people: "Συγκεκριμένα άτομα"
+    facilitator: "Facilitator"
     loading: "Φόρτωση επιλογών σύσκεψης…"
     no_label: "Καμία"
     label_reason_title: "Απαιτείται αιτιολόγηση"

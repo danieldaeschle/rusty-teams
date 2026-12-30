@@ -509,6 +509,20 @@
           "allowMoveParticipantsAutomatically": "<string>"
         }
       }
+    },
+    "toggle Facilitator in meeting options": {
+      "source": "live Teams web capture (teams.cloud.microsoft, 2026-12-29), Meeting options -> Facilitator",
+      "method": "POST",
+      "body": {
+        "options": [
+          {
+            "name": "IsGroupCopilotEnabled",
+            "type": "Boolean",
+            "currentValue": "<boolean>",
+            "isRecommended": null
+          }
+        ]
+      }
     }
   }
 }

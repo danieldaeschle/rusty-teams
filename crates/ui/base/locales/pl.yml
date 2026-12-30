@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Osoby z mojej organizacji i zaufanych organizacji"
       people_in_my_org_no_guests: "Osoby z mojej organizacji, bez gości"
       specific_people: "Określone osoby"
+    facilitator: "Facilitator"
     loading: "Wczytywanie opcji spotkania..."
     no_label: "Brak"
     label_reason_title: "Wymagane uzasadnienie"

@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Personen in meiner Organisation und in vertrauenswürdigen Organisationen"
       people_in_my_org_no_guests: "Personen in meiner Organisation, ohne Gäste"
       specific_people: "Bestimmte Personen"
+    facilitator: "Facilitator"
     loading: "Besprechungsoptionen werden geladen..."
     no_label: "Keine"
     label_reason_title: "Begründung erforderlich"

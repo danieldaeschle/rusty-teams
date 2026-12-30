@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: Persone della mia organizzazione e di organizzazioni attendibili
       people_in_my_org_no_guests: "Persone della mia organizzazione, esclusi gli ospiti"
       specific_people: "Persone specifiche"
+    facilitator: "Facilitator"
     loading: Caricamento delle opzioni della riunione...
     no_label: "Nessuno"
     label_reason_title: "Giustificazione necessaria"
