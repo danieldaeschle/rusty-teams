@@ -758,6 +758,7 @@ impl ConversationView {
             error: String::new(),
         };
         let recipients_for_finish = user_ids.clone();
+        let to_edit = outgoing.files_to_edit();
         let (app, store) = (self.app.clone(), self.app.read(cx).store.clone());
         let outbox_id = new_outbox_id();
         app.update(cx, |state, _| state.begin_outbox_compose(outbox_id.clone()));
@@ -847,6 +848,9 @@ impl ConversationView {
                 ) = &result
                 {
                     state.outbox_changed(chat_id.clone(), cx);
+                }
+                if let Ok(NewChatResult::Sent { chat_id, .. }) = &result {
+                    state.give_edit_access(chat_id.clone(), to_edit, cx);
                 }
             });
             this.update_in(cx, |this, _, cx| {
@@ -1444,6 +1448,9 @@ fn settle_send(
         let told = crate::agent_direct::delivery_result(&result);
         cx.update(|_, cx| crate::agent_api::settle_delivery(id, told, cx))
             .ok();
+    }
+    if matches!(result, Ok(Ok(_))) {
+        app.update(cx, |state, cx| state.give_sent_edit_access(id, cx));
     }
     let mut result = Some(result);
     let handed = this.update(cx, |this, cx| {

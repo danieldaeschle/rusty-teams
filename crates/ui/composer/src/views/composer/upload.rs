@@ -743,9 +743,18 @@ impl Composer {
                 content_url: format!("https://demo.invalid/files/{}", job.name),
                 name: job.name,
             };
+            let uploaded = UploadedFile {
+                drive_id: "demo-drive".to_owned(),
+                item_id: reference.attachment_id.clone(),
+                name: reference.name.clone(),
+                web_url: reference.content_url.clone(),
+                web_dav_url: None,
+                etag: String::new(),
+                home_drive: false,
+            };
             let done = DoneFile {
                 reference,
-                uploaded: None,
+                uploaded: Some(uploaded),
             };
             this.update(cx, |this, cx| {
                 this.finish_upload_in_demo(id, UploadResult::Done(done), cx)

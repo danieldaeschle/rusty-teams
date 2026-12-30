@@ -164,6 +164,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
             size: 9,
             kind: FileKind::Pdf,
             uploaded: None,
+            access: None,
             reference: teams_core::FileReference {
                 attachment_id: "guid".into(),
                 content_url: "https://files.example/plan.pdf".into(),

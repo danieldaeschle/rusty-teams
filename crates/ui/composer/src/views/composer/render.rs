@@ -26,7 +26,9 @@ use super::super::actions::{
     ToggleNumberedList, ToggleQuote, ToggleStrike, ToggleSubscript, ToggleSuperscript,
     ToggleUnderline,
 };
-use super::super::attachment_tray::{AltButton, PreviewImage, inline_preview, render_tray};
+use super::super::attachment_tray::{
+    AccessAction, AltButton, Destination, PreviewImage, inline_preview, render_tray,
+};
 use super::super::format_toolbar::{self};
 use super::super::link_preview::{draft_link, link_preview_card, meeting_join_chip};
 use super::super::shortcuts::{
@@ -654,12 +656,15 @@ impl Render for Composer {
                     .child(context.token().label().clone())
                     .into_any_element()
             });
+        let in_chat = self.destination(cx) == Destination::Chat;
+        let choose_access: Option<AccessAction<Self>> = in_chat.then_some(Self::choose_file_access);
         let tray = can_attach
             .then(|| {
                 render_tray(
                     &self.tray,
                     Self::remove_attachment,
                     Self::retry_attachment,
+                    choose_access,
                     cx,
                 )
             })

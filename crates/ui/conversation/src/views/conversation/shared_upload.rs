@@ -188,5 +188,6 @@ async fn upload(
         name,
         reference,
         uploaded: Some(uploaded),
+        access: None,
     })
 }

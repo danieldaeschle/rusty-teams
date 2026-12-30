@@ -57,6 +57,7 @@ pub fn scheduled_outgoing(draft: &ScheduledDraft) -> Outgoing {
                     name,
                 },
                 uploaded: None,
+                access: None,
             })
         })
         .collect();

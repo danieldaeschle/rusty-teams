@@ -525,7 +525,8 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
-    async fn share_with_chat(
+    /// `Some` as in [`Self::share_attachment`].
+    pub async fn share_with_chat(
         &self,
         conversation_id: &str,
         uploaded: &UploadedFile,

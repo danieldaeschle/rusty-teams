@@ -50,7 +50,7 @@ pub struct UploadedFile {
     pub home_drive: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShareRole {
     Read,
     Write,
