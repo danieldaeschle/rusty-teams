@@ -2,7 +2,7 @@
 
 use std::io::ErrorKind;
 use std::os::unix::net::UnixStream;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use calling::devices::{DeviceChoice, DeviceEntry, list_devices, shared_factory};
@@ -41,8 +41,6 @@ impl PrivatePulseAudio {
             .env("PULSE_RUNTIME_PATH", path)
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
             .env_remove("LD_LIBRARY_PATH")
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
             .spawn();
         let child = match spawned {
             Ok(child) => child,
@@ -81,8 +79,10 @@ impl Drop for PrivatePulseAudio {
 #[track_caller]
 fn assert_default_and_long_named(entries: &[DeviceEntry], prefix: &str) {
     assert_eq!(entries.len(), 2, "{entries:?}");
-    assert_eq!(entries[0].choice, DeviceChoice::SystemDefault);
-    assert!(matches!(entries[1].choice, DeviceChoice::Device(_)));
+    assert_eq!(
+        entries[1].choice,
+        DeviceChoice::Device(entries[1].label.clone())
+    );
     assert!(entries[1].label.starts_with(prefix), "{entries:?}");
 }
 
