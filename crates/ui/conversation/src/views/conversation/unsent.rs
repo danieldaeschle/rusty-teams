@@ -101,6 +101,7 @@ mod tests {
     use crate::app_state::{AppState, Mode, Selection};
     use crate::views::composer::ComposerEvent;
     use crate::views::conversation::{ConversationView, Delivery};
+    use crate::views::new_chat::Pick;
 
     const CHANNEL: &str = "demo-channel-1-1";
 
@@ -183,6 +184,79 @@ mod tests {
                 view.leave_draft(window, cx);
                 view.open(channel(), window, cx);
                 assert_eq!(files(view, cx), (true, false));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_draft_of_a_chat_stays_there_when_new_chat_passes_it(cx: &mut TestAppContext) {
+        let (app, window, view) = open_channel(cx);
+        let mara_chat = "demo-chat-mara";
+        let person = |user_id: &str| Pick {
+            user_id: user_id.into(),
+            name: user_id.into(),
+            mail: None,
+            aliases: Vec::new(),
+            organization: None,
+        };
+        cx.update_window(window, |_, window, cx| {
+            app.update(cx, |state, cx| state.reload_sidebar(cx));
+            let state = app.read(cx);
+            let chat = state.sidebar.chats.iter().find(|chat| chat.id == mara_chat);
+            let mut members = chat.unwrap().members.iter();
+            let mara = members
+                .find_map(|member| {
+                    let id = member.user_id.as_deref()?;
+                    (id != crate::demo::DEMO_USER_ID).then(|| person(id))
+                })
+                .unwrap();
+            let both = vec![mara.clone(), person("somebody")];
+            let mara = vec![mara];
+            let store = state.store.clone();
+            let draft_for_mara = || Some(store.draft(mara_chat).unwrap()?.preview);
+            view.update(cx, |view, cx| {
+                let choose = |view: &mut ConversationView,
+                              people: &[Pick],
+                              window: &mut _,
+                              cx: &mut Context<_>| {
+                    view.draft
+                        .update(cx, |draft, cx| draft.set_chips(people.to_vec(), cx));
+                    view.on_draft_changed(window, cx);
+                    let unsent = view.composer.read(cx).unsent(cx);
+                    unsent.map_or_else(String::new, |unsent| unsent.text().to_owned())
+                };
+                view.open(Selection::Chat(mara_chat.into()), window, cx);
+                view.set_composer_text("for Mara", window, cx);
+                view.enter_draft(window, cx);
+
+                assert_eq!(choose(view, &mara, window, cx), "for Mara");
+                assert_eq!(choose(view, &both, window, cx), "");
+                assert_eq!(draft_for_mara().as_deref(), Some("for Mara"));
+                assert_eq!(choose(view, &mara, window, cx), "for Mara");
+
+                view.set_composer_text("for both", window, cx);
+                assert_eq!(choose(view, &both, window, cx), "for both");
+                // As it was loaded in Mara's chat, but here it is the text of the group.
+                view.set_composer_text("for Mara", window, cx);
+                assert_eq!(choose(view, &mara, window, cx), "for Mara");
+                view.set_composer_text("for both", window, cx);
+                assert_eq!(choose(view, &both, window, cx), "for both");
+                view.set_composer_text("", window, cx);
+                assert_eq!(choose(view, &mara, window, cx), "for both");
+                assert_eq!(choose(view, &[], window, cx), "");
+
+                view.set_composer_text("written first", window, cx);
+                assert_eq!(choose(view, &mara, window, cx), "written first");
+
+                assert_eq!(choose(view, &both, window, cx), "written first");
+                view.set_composer_text("", window, cx);
+                assert_eq!(choose(view, &mara, window, cx), "written first");
+                view.composer
+                    .update(cx, |composer, cx| composer.submit_current(window, cx));
+                // The same words again, but not the draft that was sent.
+                view.set_composer_text("written first", window, cx);
+                assert_eq!(choose(view, &both, window, cx), "written first");
             });
         })
         .unwrap();

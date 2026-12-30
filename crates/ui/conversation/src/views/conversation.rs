@@ -4439,6 +4439,17 @@ mod tests {
         assert_eq!(text.as_deref(), Some("Lunch"));
         assert!(chat.is_some(), "the chat with that person");
 
+        app.update(cx, |state, cx| {
+            state.select(crate::demo::first_selection(), cx)
+        });
+        cx.run_until_parked();
+        let (.., text, _) = open(cx, "mara.lindqvist@example.com&message=Dinner");
+        assert_eq!(
+            text.as_deref(),
+            Some("Dinner"),
+            "not the unsent earlier link"
+        );
+
         let (.., text, _) = open(cx, &format!("{pair}&message=Hello"));
         assert_eq!(text.as_deref(), Some("Hello"));
         view.update(cx, |view, _| view.link_text = None);

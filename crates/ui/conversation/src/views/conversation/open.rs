@@ -334,9 +334,8 @@ impl ConversationView {
             .app
             .update(cx, |state, _| std::mem::take(&mut state.new_chat_start));
         let plain = start.people.is_empty() && start.text.is_none();
-        if !plain {
-            self.drop_link_text(window, cx);
-        }
+        let earlier_link_text = self.link_text.take_if(|_| !plain);
+        self.drop_link_text(earlier_link_text.as_deref(), window, cx);
         if !start.people.is_empty() {
             let chips = start
                 .people
@@ -359,6 +358,7 @@ impl ConversationView {
         if let Some(text) = start.text {
             // Opens the chat with that person first: it has a compose text of its own.
             self.on_draft_changed(window, cx);
+            self.drop_link_text(earlier_link_text.as_deref(), window, cx);
             self.composer.update(cx, |composer, cx| {
                 if composer.is_empty(cx) {
                     composer.set_text(&text, window, cx);
@@ -377,13 +377,11 @@ impl ConversationView {
             .update(cx, |draft, cx| draft.focus_query(window, cx));
         cx.notify();
     }
-    fn drop_link_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = self.link_text.take() else {
-            return;
-        };
+    /// Empties the box if it still holds the text of an earlier link.
+    fn drop_link_text(&self, text: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |composer, cx| {
             let unsent = composer.unsent(cx);
-            if unsent.is_some_and(|unsent| unsent.text() == text) {
+            if unsent.is_some_and(|unsent| Some(unsent.text().as_str()) == text) {
                 composer.set_text("", window, cx);
             }
         });
@@ -440,14 +438,13 @@ impl ConversationView {
         if target != self.conversation_id() {
             match target {
                 Some(chat_id) => {
-                    self.composer.update(cx, |composer, _| {
-                        composer.carry_images_into(chat_id.clone())
-                    });
+                    self.composer
+                        .update(cx, |composer, cx| composer.follow_recipients(&chat_id, cx));
                     self.open(Selection::Chat(chat_id), window, cx)
                 }
                 None => {
                     self.composer.update(cx, |composer, cx| {
-                        composer.carry_images_into(String::new());
+                        composer.follow_recipients("", cx);
                         composer.set_conversation("", window, cx);
                     });
                     self.shared.cancel_bulk_delete();
