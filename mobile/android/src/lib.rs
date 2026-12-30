@@ -1332,13 +1332,13 @@ impl Render for MobileShell {
                         .chats
                         .iter()
                         .enumerate()
-                        .filter(|(_, c)| c.favorite && matches(c))
+                        .filter(|(_, c)| !c.request && c.favorite && matches(c))
                         .collect();
                     let regular: Vec<(usize, &DemoChat)> = self
                         .chats
                         .iter()
                         .enumerate()
-                        .filter(|(_, c)| !c.favorite && matches(c))
+                        .filter(|(_, c)| !c.request && !c.favorite && matches(c))
                         .collect();
                     let search_full = format!("{}{}", self.search_query, self.composing);
                     let search_display = if search_full.is_empty() {
