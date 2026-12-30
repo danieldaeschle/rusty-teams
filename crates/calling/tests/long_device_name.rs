@@ -20,19 +20,17 @@ impl PrivatePulseAudio {
         let path = dir.path();
         let socket = path.join("sock");
         let config = path.join("test.pa");
-        // The protocol module comes last: once the socket accepts, the devices exist.
-        std::fs::write(
-            &config,
-            format!(
-                "load-module module-null-sink sink_name=longsink sink_properties=\"device.description='{device_name}'\"\n\
-                 load-module module-remap-source source_name=longmic master=longsink.monitor source_properties=\"device.description='{device_name}'\"\n\
-                 set-default-sink longsink\n\
-                 set-default-source longmic\n\
-                 load-module module-native-protocol-unix auth-anonymous=1 socket={}\n",
-                socket.display()
-            ),
-        )
-        .expect("server config");
+        let create_devices = format!(
+            "load-module module-null-sink sink_name=longsink sink_properties=\"device.description='{device_name}'\"\n\
+             load-module module-remap-source source_name=longmic master=longsink.monitor source_properties=\"device.description='{device_name}'\"\n\
+             set-default-sink longsink\n\
+             set-default-source longmic\n"
+        );
+        let open_socket = format!(
+            "load-module module-native-protocol-unix auth-anonymous=1 socket={}\n",
+            socket.display()
+        );
+        std::fs::write(&config, format!("{create_devices}{open_socket}")).expect("server config");
 
         let spawned = Command::new("pulseaudio")
             .args(["-n", "-F"])

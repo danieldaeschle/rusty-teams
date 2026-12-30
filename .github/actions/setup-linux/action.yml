@@ -18,7 +18,6 @@ runs:
         # (bindgen wants libclang), xkbcommon and fontconfig for GPUI
         # (font lookup via yeslogic-fontconfig-sys),
         # libva enables the hardware video codecs of webrtc-sys.
-        # The calling tests start pulseaudio.
         printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' |
           sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
         sudo apt-get update
