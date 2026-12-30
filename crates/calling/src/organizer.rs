@@ -340,7 +340,7 @@ pub fn add_participants_body(
             if let Some(replaces) = &invitee.replaces {
                 person["replacementDetails"] = replaces.details();
             }
-            if meeting.is_some() {
+            if meeting.is_some() && room_code.is_none() {
                 person["invitationPreferences"] = json!({"requestedMeetingRoles": [PRESENTER]});
             }
             person
@@ -354,6 +354,7 @@ pub fn add_participants_body(
     };
     if let Some(code) = room_code {
         invitation_data["invitationData"]["proximitySource"] = json!(FOUND_BY_BLUETOOTH);
+        invitation_data["invitationData"]["deviceType"] = json!("computer");
         invitation_data["invitationData"]["autoAcceptAuthorization"] = json!({"token": code});
     }
     let mut body = json!({
