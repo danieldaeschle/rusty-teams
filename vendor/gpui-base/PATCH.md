@@ -56,6 +56,7 @@ Upstream: crates.io `gpui-base 0.7.1` (git `87d10ae5`, `crates/base`). Wired in 
 | `src/time_field.rs` | `accessibility_label()`; a field that is off says so (`aria_disabled`) | a screen reader said only the time, not what it is for |
 | `src/date_picker.rs`, `src/select.rs` | a request to expand or collapse opens and closes the popup, for the date picker, which takes the focus, a click of assistive technology too; a date picker that is off says so | a screen reader could not open a date picker, and on Windows no select either: it asks for `Expand` there, never for a click |
 | `src/calendar.rs` | the days, months, years and arrows are `Role::Button`, and the chosen one is pressed | without a role a screen reader saw nothing in an opened calendar |
+| `src/text_selection.rs` | the wrapper of `text_selection_scope` passes on the role, name and state of its element | the profile card is such an element, and a screen reader did not notice that it opened |
 
 ## Limits
 

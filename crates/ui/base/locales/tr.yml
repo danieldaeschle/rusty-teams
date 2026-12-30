@@ -3465,11 +3465,14 @@ profile_card:
   email: E-posta
   load_failed: Profil ayrıntıları yüklenemedi.
   manager: Yönetici
+  mobile_phone: "Cep telefonu"
+  office: "Ofis"
   one_direct_report: 1 doğrudan bağlı
   organization: Kuruluş
   schedule_meeting: "Toplantı zamanla"
   unknown_person: Bilinmeyen kişi
   video_call_with: "%{name} adlı kullanıcı ile görüntülü arama başlat"
+  work_phone: "İş telefonu"
 quick_view:
   complete: "Tamamla"
   reminder_due: "Zamanı geldi"

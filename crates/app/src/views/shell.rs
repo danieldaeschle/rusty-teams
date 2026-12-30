@@ -1808,6 +1808,7 @@ impl AppShell {
             return;
         };
         self.close_lightbox(window, cx);
+        self.citation_card = None;
         if let Some(card) = &self.profile_card {
             card.update(cx, |card, cx| {
                 card.move_to(request.user_id, request.anchor, window, cx)
@@ -1820,8 +1821,7 @@ impl AppShell {
             &card,
             window,
             |this, _, _: &ProfileCardEvent, window, cx| {
-                this.profile_card = None;
-                gpui_kit::component::set_overlay_text_selection_scope(None, window, cx);
+                this.drop_profile_card(window, cx);
                 this.restore_focus(window, cx);
                 cx.notify();
             },
@@ -1831,6 +1831,12 @@ impl AppShell {
         cx.notify();
     }
 
+    fn drop_profile_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.profile_card.take().is_some() {
+            gpui_kit::component::set_overlay_text_selection_scope(None, window, cx);
+        }
+    }
+
     fn open_citation_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let request = self
             .state
@@ -1838,6 +1844,7 @@ impl AppShell {
         let Some((citation, anchor)) = request else {
             return;
         };
+        self.drop_profile_card(window, cx);
         let card = cx.new(|cx| CitationCard::new(citation, anchor, window, cx));
         cx.subscribe_in(&card, window, |this, _, _: &CitationClosed, window, cx| {
             this.citation_card = None;

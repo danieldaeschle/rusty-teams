@@ -12,7 +12,7 @@ use gpui_kit::*;
 use teams_core::{
     AdaptiveCard, CardAction, CardActionKind, CardArrangement, CardChart, CardColumn, CardElement,
     CardFact, CardImage, CardInput, CardItem, CardSpacing, CardText, ColumnWidth, ContainerLayout,
-    ContainerStyle, HorizontalAlignment, ImageSize, RatingDisplay, TextColor, TextSize,
+    ContainerStyle, HorizontalAlignment, ImageSize, RatingDisplay, Span, TextColor, TextSize,
     VerticalAlignment, WidthClass, split_overflow,
 };
 
@@ -34,7 +34,7 @@ use super::widgets::symbol;
 use crate::app_state::{AppHandle, AppState};
 use crate::card_state::{ActionPhase, CardScope, CardState, Surface};
 use crate::notice::truncated;
-use crate::render::{layout_card_blocks, render_blocks};
+use crate::render::{has_links, layout_card_blocks, render_blocks};
 use crate::theme;
 
 const CARD_WIDTH: f32 = 480.;
@@ -512,7 +512,7 @@ pub(super) fn element_view(
         context.count_control();
     }
     match element {
-        CardElement::Text(text) => text_view(text, id, context.cx),
+        CardElement::Text(text) => text_view(text, id, context),
         CardElement::Image(image) => aligned_image(image, id, context),
         CardElement::ImageSet(images) => {
             h_flex()
@@ -534,7 +534,7 @@ pub(super) fn element_view(
             id,
             context,
         ),
-        CardElement::Facts(facts) => facts_view(facts, id, context.cx),
+        CardElement::Facts(facts) => facts_view(facts, id, context),
         CardElement::Media(media) => media_view(media, id, context.cx),
         CardElement::Icon(icon) => select_fitted(
             || icon_view(icon),
@@ -692,7 +692,7 @@ pub(super) fn card_color(color: TextColor, subtle: bool) -> Hsla {
     }
 }
 
-fn text_view(text: &CardText, id: &str, cx: &App) -> AnyElement {
+fn text_view(text: &CardText, id: &str, context: &CardContext) -> AnyElement {
     div()
         .w_full()
         .min_w(px(0.))
@@ -703,7 +703,7 @@ fn text_view(text: &CardText, id: &str, cx: &App) -> AnyElement {
             element.font_weight(FontWeight::SEMIBOLD)
         })
         .when(text.monospace, |element| {
-            element.font_family(cx.theme().mono_font_family.clone())
+            element.font_family(context.cx.theme().mono_font_family.clone())
         })
         .map(|element| match text.alignment {
             Some(HorizontalAlignment::Left) => element.text_left(),
@@ -720,16 +720,19 @@ fn text_view(text: &CardText, id: &str, cx: &App) -> AnyElement {
             (true, Some(lines)) => element.text_ellipsis().line_clamp(lines),
             (true, None) => element,
         })
-        .child(render_blocks(
-            &layout_card_blocks(&text.spans),
-            id,
-            false,
-            cx,
-        ))
+        .child(card_words(&text.spans, id, context))
         .into_any_element()
 }
 
-fn facts_view(facts: &[CardFact], id: &str, cx: &App) -> AnyElement {
+fn card_words(spans: &[Span], id: &str, context: &CardContext) -> AnyElement {
+    let blocks = layout_card_blocks(spans);
+    if has_links(&blocks) {
+        context.count_control();
+    }
+    render_blocks(&blocks, id, false, context.cx)
+}
+
+fn facts_view(facts: &[CardFact], id: &str, context: &CardContext) -> AnyElement {
     v_flex()
         .w_full()
         .gap(px(FACT_GAP))
@@ -748,11 +751,10 @@ fn facts_view(facts: &[CardFact], id: &str, cx: &App) -> AnyElement {
                         .text_color(theme::text_muted())
                         .child(fact.title.clone()),
                 )
-                .child(div().flex_1().min_w(px(0.)).child(render_blocks(
-                    &layout_card_blocks(&fact.value),
+                .child(div().flex_1().min_w(px(0.)).child(card_words(
+                    &fact.value,
                     &format!("{id}-{index}"),
-                    false,
-                    cx,
+                    context,
                 )))
         }))
         .into_any_element()

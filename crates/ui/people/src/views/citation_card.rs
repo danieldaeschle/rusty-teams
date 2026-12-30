@@ -8,6 +8,7 @@ use crate::app_state::AppHandle;
 use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
 use app_ui_kit::render::hooks::{is_openable_link, open_link};
+use app_ui_kit::spoken::SpokenControl as _;
 
 const CARD_WIDTH: f32 = 300.;
 const CARD_PADDING: f32 = 14.;
@@ -60,6 +61,7 @@ impl CitationCard {
 impl Render for CitationCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let citation = &self.citation;
+        let title = format!("{}. {}", citation.number, citation.title);
         let link = citation.link.clone().filter(|link| is_openable_link(link));
         let close = |_: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
             cx.emit(CitationClosed)
@@ -74,6 +76,9 @@ impl Render for CitationCard {
             }))
             .id(CITATION_CARD_TAG)
             .debug_selector(|| CITATION_CARD_TAG.into())
+            .role(Role::Dialog)
+            .aria_label(title.clone())
+            .aria_description(citation.excerpt.clone().unwrap_or_default())
             .w(px(CARD_WIDTH))
             .p(px(CARD_PADDING))
             .gap(px(8.))
@@ -83,11 +88,7 @@ impl Render for CitationCard {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("{}. {}", citation.number, citation.title)),
-            )
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .children(citation.excerpt.clone().map(|excerpt| {
                 div()
                     .text_size(theme::text_label())
@@ -104,7 +105,8 @@ impl Render for CitationCard {
                         .text_color(theme::accent_text())
                         .hover(|button| button.underline())
                         .child(tr("message_row.citation_open"))
-                        .on_click(cx.listener(move |_, _, _, cx| {
+                        .button_named(tr("message_row.citation_open"))
+                        .on_press(cx.listener(move |_, _, _, cx| {
                             open_link(&link, cx);
                             cx.emit(CitationClosed);
                         })),
