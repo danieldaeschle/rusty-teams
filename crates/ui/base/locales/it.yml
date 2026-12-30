@@ -3479,6 +3479,10 @@ quick_view:
   reminder_completed: "Completati"
   unknown_author: Sconosciuto
   unsave: Rimuovi dai salvati
+  saved_chats: "Messaggi in chat"
+  saved_channels: "Post del canale"
+  saved_chats_empty: "Non hai messaggi di chat salvati."
+  saved_channels_empty: "Non hai messaggi di canale salvati."
   saved_detail_empty: "Quando selezioni un messaggio di chat salvato, verrà visualizzato qui."
 reactions:
   choose_emoji: "Scegli un'emoji"

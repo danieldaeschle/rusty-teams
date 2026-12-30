@@ -3479,6 +3479,10 @@ quick_view:
   reminder_completed: "Завершено"
   unknown_author: "Неизвестно"
   unsave: "Убрать из сохраненных"
+  saved_chats: "Сообщения чата"
+  saved_channels: "Публикации канала"
+  saved_chats_empty: "У вас нет сохраненных сообщений чата."
+  saved_channels_empty: "У вас нет сохраненных сообщений канала."
   saved_detail_empty: "При выборе сохраненного сообщения чата оно появится здесь."
 reactions:
   choose_emoji: "Выбрать эмодзи"

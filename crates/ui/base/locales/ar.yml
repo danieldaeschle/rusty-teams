@@ -3479,6 +3479,10 @@ quick_view:
   reminder_completed: "مكتملة"
   unknown_author: "غير معروف"
   unsave: "إلغاء الحفظ"
+  saved_chats: "رسائل الدردشة"
+  saved_channels: "منشورات القناة"
+  saved_chats_empty: "ليس لديك أي رسائل دردشة محفوظة."
+  saved_channels_empty: "لا توجد لديك أي رسائل قناة محفوظة."
   saved_detail_empty: "عند تحديد رسالة دردشة محفوظة، ستظهر هنا."
 reactions:
   choose_emoji: "اختيار رمز مشاعر"

@@ -3480,6 +3480,10 @@ quick_view:
   saved_detail_empty: "Quando você selecionar uma mensagem de chat salva, ela aparecerá aqui."
   unknown_author: "Desconhecido"
   unsave: "Remover dos salvos"
+  saved_chats: "Mensagens de chat"
+  saved_channels: "Postagens de canal"
+  saved_chats_empty: "Você não tem mensagens de chat salvas."
+  saved_channels_empty: "Você não tem mensagens de canal salvas."
 reactions:
   choose_emoji: "Escolher um emoji"
   customize_description: "Clique em uma reação abaixo e escolha um emoji para substituí-la."

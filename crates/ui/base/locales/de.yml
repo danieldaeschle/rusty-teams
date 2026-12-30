@@ -3479,6 +3479,10 @@ quick_view:
   reminder_completed: "Abgeschlossen"
   unknown_author: "Unbekannt"
   unsave: "Speichern aufheben"
+  saved_chats: "Chatnachrichten"
+  saved_channels: "Kanalbeiträge"
+  saved_chats_empty: "Sie haben keine gespeicherten Chatnachrichten."
+  saved_channels_empty: "Sie haben keine gespeicherten Kanalnachrichten."
   saved_detail_empty: "Wenn Sie eine gespeicherte Chatnachricht auswählen, wird sie hier angezeigt."
 reactions:
   choose_emoji: "Emoji auswählen"

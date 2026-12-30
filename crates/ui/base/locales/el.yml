@@ -3479,6 +3479,10 @@ quick_view:
   reminder_completed: "Ολοκληρωμένες"
   unknown_author: "Άγνωστο"
   unsave: "Κατάργηση από τα αποθηκευμένα"
+  saved_chats: "Μηνύματα συνομιλίας"
+  saved_channels: "Δημοσιεύσεις καναλιού"
+  saved_chats_empty: "Δεν έχετε αποθηκευμένα μηνύματα συνομιλίας."
+  saved_channels_empty: "Δεν έχετε αποθηκευμένα μηνύματα καναλιού."
   saved_detail_empty: "Όταν επιλέγετε ένα αποθηκευμένο μήνυμα συνομιλίας, θα εμφανίζεται εδώ."
 reactions:
   choose_emoji: "Επιλογή emoji"

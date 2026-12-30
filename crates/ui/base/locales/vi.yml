@@ -3479,6 +3479,10 @@ quick_view:
   reminder_completed: "Đã hoàn thành"
   unknown_author: "Không xác định"
   unsave: "Bỏ lưu"
+  saved_chats: "Tin nhắn trò chuyện"
+  saved_channels: "Bài đăng trên kênh"
+  saved_chats_empty: "Bạn không có tin nhắn cuộc trò chuyện đã lưu nào."
+  saved_channels_empty: "Bạn không có Tin nhắn kênh đã lưu nào."
   saved_detail_empty: "Khi bạn chọn tin nhắn trò chuyện đã lưu, tin nhắn đó sẽ hiển thị ở đây."
 reactions:
   choose_emoji: "Chọn emoji"

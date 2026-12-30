@@ -3479,6 +3479,10 @@ quick_view:
   reminder_completed: "已完成"
   unknown_author: "未知"
   unsave: "取消儲存"
+  saved_chats: "聊天訊息"
+  saved_channels: "頻道文章"
+  saved_chats_empty: "您沒有任何已儲存的聊天訊息。"
+  saved_channels_empty: "您沒有任何已儲存的頻道訊息。"
   saved_detail_empty: "當您選取已儲存的聊天訊息時，它將顯示在這裡。"
 reactions:
   choose_emoji: "選擇表情圖示"

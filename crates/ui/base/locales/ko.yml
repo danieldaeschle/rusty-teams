@@ -3479,6 +3479,10 @@ quick_view:
   reminder_completed: "완료"
   unknown_author: "알 수 없음"
   unsave: "저장 취소"
+  saved_chats: "채팅 메시지"
+  saved_channels: "채널 게시물"
+  saved_chats_empty: "저장된 채팅 메시지가 없습니다."
+  saved_channels_empty: "저장된 채널 메시지가 없습니다."
   saved_detail_empty: "저장된 채팅 메시지를 선택하면 여기에 표시됩니다."
 reactions:
   choose_emoji: "이모지 선택"
