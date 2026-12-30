@@ -567,6 +567,7 @@ public class GpuiInputActivity extends NativeActivity {
                 + "if(presTargets.size>0){const avTargets=Array.from(presTargets).slice(0,12);"
                 + "await Promise.allSettled(avTargets.map(async m=>{"
                 + "try{const key='av_'+__safeKey(m)+'.png';"
+                + "const cached=RustyBridge.existingMediaPath('avatars',key);if(cached){avatarMap[m]=cached;return;}"
                 + "if(!imgUriMap[m]){try{const pr=await fetch('https://teams.live.com/api/mt/beta/users/'+encodeURIComponent(m),{credentials:'include',headers:mtBearer?{Authorization:'Bearer '+mtBearer,'X-Skypetoken':t}:{'X-Skypetoken':t}});if(pr.ok){const pj=await pr.json();const iu=(pj&&pj.value&&pj.value.imageUri)||(pj&&pj.imageUri)||'';if(iu)imgUriMap[m]=String(iu);}}catch(e){}}"
                 + "const q=imgUriMap[m]?('imageUri='+encodeURIComponent(imgUriMap[m])):'fetchSkypeAvatar=true';"
                 + "const url='https://teams.live.com/api/mt/beta/users/'+encodeURIComponent(m)+'/profilepicturev2?size=HR64x64&'+q;"
@@ -664,6 +665,15 @@ public class GpuiInputActivity extends NativeActivity {
         }
         @JavascriptInterface public void onRequestDone() {
             runSyncJs(buildSyncChatsJs());
+        }
+        @JavascriptInterface public String existingMediaPath(String folder, String filename) {
+            try {
+                if (filename == null || filename.contains("/") || filename.contains("..")) return "";
+                File f = new File(new File(getFilesDir(), folder), filename);
+                return (f.exists() && f.length() > 100) ? f.getAbsolutePath() : "";
+            } catch (Exception e) {
+                return "";
+            }
         }
         @JavascriptInterface public String saveMediaFile(String folder, String filename, String base64) {
             try {

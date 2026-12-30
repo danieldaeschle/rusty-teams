@@ -26,6 +26,8 @@ use gpui::{
 };
 
 #[cfg(target_os = "android")]
+static APP_STARTED: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "android")]
 static CAN_GO_BACK: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "android")]
 static BACK_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -1262,32 +1264,59 @@ impl Render for MobileShell {
                 |row| {
                     row.child(
                         div()
-                            .id("search-toggle-button")
-                            .size(px(36.))
                             .flex_none()
-                            .rounded(px(18.))
                             .flex()
+                            .flex_row()
                             .items_center()
-                            .justify_center()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.search_open = !this.search_open;
-                                if this.search_open {
-                                    this.open_keyboard(cx);
-                                } else {
-                                    this.search_query.clear();
-                                    this.close_keyboard();
-                                    cx.notify();
-                                }
-                            }))
+                            .gap(px(2.))
+                            .when(self.account_label.is_some(), |actions| {
+                                actions.child(
+                                    div()
+                                        .id("chats-refresh-button")
+                                        .size(px(34.))
+                                        .rounded(px(17.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.request_sync_chats(cx);
+                                        }))
+                                        .child(
+                                            svg()
+                                                .path("icons/refresh.svg")
+                                                .size(px(20.))
+                                                .text_color(rgb(0xF2F2F5)),
+                                        ),
+                                )
+                            })
                             .child(
-                                svg()
-                                    .path(if self.search_open {
-                                        "icons/close.svg"
-                                    } else {
-                                        "icons/search.svg"
-                                    })
-                                    .size(px(20.))
-                                    .text_color(rgb(0xF2F2F5)),
+                                div()
+                                    .id("search-toggle-button")
+                                    .size(px(34.))
+                                    .rounded(px(17.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.search_open = !this.search_open;
+                                        if this.search_open {
+                                            this.open_keyboard(cx);
+                                        } else {
+                                            this.search_query.clear();
+                                            this.close_keyboard();
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .child(
+                                        svg()
+                                            .path(if self.search_open {
+                                                "icons/close.svg"
+                                            } else {
+                                                "icons/search.svg"
+                                            })
+                                            .size(px(20.))
+                                            .text_color(rgb(0xF2F2F5)),
+                                    ),
                             ),
                     )
                 },
@@ -2258,7 +2287,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v12-m7-ux"
+    "android-gpui-v13-m7-avatars"
 }
 
 #[cfg(target_os = "android")]
@@ -2272,6 +2301,10 @@ fn android_main(app: android_activity::AndroidApp) {
     jni::install_panic_hook();
     log::info!("android_main: initializing gpui-mobile platform");
 
+    if APP_STARTED.swap(true, Ordering::SeqCst) {
+        log::info!("android_main: GPUI platform already initialized; skipping duplicate start");
+        return;
+    }
     let _platform = jni::init_platform(&app);
     let Some(shared) = jni::shared_platform() else {
         log::error!("android_main: shared_platform() returned None");
@@ -2366,6 +2399,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v12-m7-ux");
+        assert_eq!(experimental_milestone(), "android-gpui-v13-m7-avatars");
     }
 }
