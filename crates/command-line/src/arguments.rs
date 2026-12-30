@@ -1597,6 +1597,9 @@ mod tests {
         let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
         assert!(parses("teams message list --saved"));
         assert!(parses("teams message list 19:x --saved --since 7d"));
+        assert!(parses("teams event watch --once --quiet 5 --since v1:a:b"));
+        assert!(!parses("teams event watch --quiet 5"));
+        assert!(!parses("teams event watch --once --quiet 51"));
         assert!(parses("teams message list 19:x --pinned"));
         assert!(!parses("teams message list --pinned"));
         assert!(!parses("teams message list 19:x --pinned --saved"));

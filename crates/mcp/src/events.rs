@@ -330,12 +330,12 @@ fn cursor_key(epoch: &str) -> [u8; 32] {
     Sha256::digest(format!("rusty-teams-events-cursor:{epoch}").as_bytes()).into()
 }
 
-fn epoch_tag(epoch: &str) -> String {
+pub(crate) fn epoch_tag(epoch: &str) -> String {
     let digest = Sha256::digest(epoch.as_bytes());
     URL_SAFE_NO_PAD.encode(&digest[..6])
 }
 
-fn cursor_from_seq(epoch: &str, seq: u64) -> String {
+pub(crate) fn cursor_from_seq(epoch: &str, seq: u64) -> String {
     let nonce = (uuid::Uuid::new_v4().as_u128() & u128::from(u64::MAX)) as u64;
     let key = cursor_key(epoch);
     let mask = Sha256::digest([&key[..], &nonce.to_le_bytes()[..]].concat());
@@ -352,7 +352,7 @@ fn cursor_from_seq(epoch: &str, seq: u64) -> String {
     format!("v1:{}:{}", epoch_tag(epoch), URL_SAFE_NO_PAD.encode(token))
 }
 
-fn parse_cursor(epoch: &str, cursor: &str) -> Result<Option<u64>, ()> {
+pub(crate) fn parse_cursor(epoch: &str, cursor: &str) -> Result<Option<u64>, ()> {
     let Some(rest) = cursor.strip_prefix("v1:") else {
         return Err(());
     };

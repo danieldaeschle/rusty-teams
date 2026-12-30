@@ -30,6 +30,7 @@ struct ChatRefresh {
     fetched: usize,
     pages: usize,
     full: bool,
+    marks_read: bool,
 }
 
 #[derive(Default)]
@@ -125,6 +126,7 @@ impl<R: Remote> SyncEngine<R> {
             teams: teams.teams,
             channels: teams.channels,
             failed_teams: teams.failed,
+            marks_read: chats.marks_read,
         })
     }
 
@@ -182,6 +184,7 @@ impl<R: Remote> SyncEngine<R> {
             scope == StateScope::All && states.is_some(),
             Ordering::Relaxed,
         );
+        refresh.marks_read = states.is_some();
         let first_listed = first_page.as_ref().map_or(&[][..], |page| &page.items[..]);
         self.drop_chats_hidden_by_chatsvc(states.as_deref(), first_listed)?;
         let mut page = first_page?;

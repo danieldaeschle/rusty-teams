@@ -416,6 +416,15 @@ impl TeamsSource for AppSource {
 
     fn load_older(&self, conversation_id: String) -> SourceFuture<'_, ()> {
         Box::pin(async move {
+            // A personal account has no engine.
+            let personal = self.personal.lock().unwrap().clone();
+            if let Some(session) = personal {
+                let store = self.store.clone();
+                return state::personal_sync::load_older_personal(session, store, conversation_id)
+                    .await
+                    .map(drop)
+                    .map_err(|error| SourceError::Failed(error.to_string()));
+            }
             match self.engine()?.load_older(&conversation_id).await {
                 // Teams creates a new chat with its first message.
                 Err(error) if !error.is_missing_thread() => {

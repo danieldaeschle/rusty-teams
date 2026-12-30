@@ -268,6 +268,7 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
         AppEvent::EngineReady | AppEvent::PersonalSessionChanged => session_ready(&app, cx),
         AppEvent::Call => expire_call_changes(&app, cx),
+        AppEvent::Status => note_sync(&app, cx),
         AppEvent::Messages(chat_id) => personal_chat_changed(&app, chat_id, cx),
         AppEvent::Outbox {
             posted: Some(sent), ..
@@ -321,7 +322,19 @@ fn expire_call_changes(app: &Entity<AppState>, cx: &mut App) {
     api.read(cx).hub.expire_stale_call_changes(active_call_id);
 }
 
+/// Only after a sync the app knows what was written while it was closed or had no connection.
+fn note_sync(app: &Entity<AppState>, cx: &mut App) {
+    let Some(api) = handle(cx) else {
+        return;
+    };
+    let (api, state) = (api.read(cx), app.read(cx));
+    if Arc::ptr_eq(&api.store, &state.store) {
+        api.hub.set_chat_list_read(state.knows_what_is_new());
+    }
+}
+
 fn session_ready(app: &Entity<AppState>, cx: &mut App) {
+    note_sync(app, cx);
     let Some(api) = handle(cx) else {
         return;
     };

@@ -805,21 +805,25 @@ pub async fn refresh_personal_conversation(
     conversation_id: &str,
 ) -> bool {
     let transport = chatsvc::personal::PersonalCookieTransport::new(session);
-    let Ok(natives) = chatsvc::personal::fetch_messages(&transport, conversation_id).await else {
+    let page = chatsvc::personal::fetch_messages_page(&transport, conversation_id, None).await;
+    let Ok(page) = page else {
         return false;
     };
-    let synced: Vec<_> = natives
+    let synced: Vec<_> = page
+        .messages
         .iter()
         .filter_map(|native| {
             let graph = teams_core::native::graph_message(conversation_id, native)?;
             teams_core::message_record(conversation_id, &graph)
         })
         .collect();
-    if synced.is_empty() {
-        return false;
-    }
-    let _ = store.upsert_messages(&synced);
-    true
+    let newest = synced.iter().map(|record| record.created_at).max();
+    let note_page = |state: &mut store::SyncState, prior_newest, _| {
+        crate::personal_sync::note_newest_page(state, &page, newest, prior_newest);
+    };
+    store
+        .upsert_messages_with_sync_state(conversation_id, &synced, false, note_page)
+        .is_ok()
 }
 
 async fn personal_resend(

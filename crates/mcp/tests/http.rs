@@ -580,6 +580,7 @@ impl TeamsSource for FakeSource {
                 }
                 if id == "19:user_other@unq.gbl.spaces"
                     || id == "19:selected_uncached@unq.gbl.spaces"
+                    || id.starts_with("19:many_")
                 {
                     let chat = ChatRecord {
                         id: id.clone(),
@@ -876,6 +877,25 @@ impl Harness {
     }
 
     async fn start_limited(
+        write: bool,
+        calendar: bool,
+        calendar_details: bool,
+        transcripts: bool,
+        calendar_limit: Option<chrono::Duration>,
+    ) -> Harness {
+        let harness = Harness::start_before_the_first_sync(
+            write,
+            calendar,
+            calendar_details,
+            transcripts,
+            calendar_limit,
+        );
+        let harness = harness.await;
+        harness.hub.set_chat_list_read(true);
+        harness
+    }
+
+    async fn start_before_the_first_sync(
         write: bool,
         calendar: bool,
         calendar_details: bool,
@@ -4406,6 +4426,149 @@ async fn the_command_sees_only_allowed_conversations() {
     }
 }
 
+fn chat_with_news(id: &str) -> ChatRecord {
+    ChatRecord {
+        id: id.to_owned(),
+        kind: "oneOnOne".to_owned(),
+        last_message_at: Some(Utc::now()),
+        ..ChatRecord::default()
+    }
+}
+
+fn all_chats() -> AgentPolicy {
+    AgentPolicy {
+        enabled: true,
+        chats: Access::All,
+        ..AgentPolicy::default()
+    }
+}
+
+#[tokio::test]
+async fn a_list_loads_the_newer_messages_of_all_chats_or_says_that_some_are_missing() {
+    let harness = Harness::start(false).await;
+    harness.hub.set_policy(all_chats());
+    let chats: Vec<_> = (0..12)
+        .map(|number| chat_with_news(&format!("19:many_{number}@thread.v2")))
+        .collect();
+    harness.store.upsert_chats(&chats).unwrap();
+    let asked = json!({"since": Utc::now() - chrono::Duration::hours(1), "limit": 50});
+
+    // The tool loads some at a time and says that there are more.
+    let client = harness.client().await;
+    let first = json_of(&call(&client, "recent_messages", asked.clone()).await.1);
+    assert_eq!(first["messages"].as_array().unwrap().len(), 10);
+    assert_eq!(first["incomplete"], true);
+    let second = json_of(&call(&client, "recent_messages", asked.clone()).await.1);
+    assert_eq!(second["messages"].as_array().unwrap().len(), 12);
+    assert!(second["incomplete"].is_null());
+
+    // The command goes on by itself.
+    let chats: Vec<_> = (12..36)
+        .map(|number| chat_with_news(&format!("19:many_{number}@thread.v2")))
+        .collect();
+    harness.store.upsert_chats(&chats).unwrap();
+    let (_, list) = command(&harness, "message/list", asked.clone()).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 36);
+    assert!(list["incomplete"].is_null());
+
+    let unreachable = chat_with_news(UNREACHABLE_CHAT);
+    harness.store.upsert_chats(&[unreachable]).unwrap();
+    let (_, list) = command(&harness, "message/list", asked.clone()).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 36);
+    assert_eq!(list["incomplete"], true);
+    let mut asked = asked;
+    asked["conversation"] = json!(UNREACHABLE_CHAT);
+    let (status, _) = command(&harness, "message/list", asked.clone()).await;
+    assert_ne!(status, 200);
+    asked["conversation"] = json!("19:many_3@thread.v2");
+    let (_, list) = command(&harness, "message/list", asked).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    assert!(list["incomplete"].is_null());
+}
+
+#[tokio::test]
+async fn a_list_loads_a_chat_back_to_the_asked_time_or_says_that_it_did_not() {
+    let harness = Harness::start(false).await;
+    harness.hub.set_policy(all_chats());
+    let ago = |minutes| Utc::now() - chrono::Duration::minutes(minutes);
+    let id = "19:many_1@thread.v2";
+    harness.store.upsert_chats(&[chat_with_news(id)]).unwrap();
+    // The newest page ends 10 minutes ago.
+    let state = SyncState {
+        newest_seen: Some(Utc::now() + chrono::Duration::hours(1)),
+        oldest_loaded: Some(ago(10)),
+        has_more: true,
+        ..SyncState::default()
+    };
+    harness.store.set_sync_state(id, &state).unwrap();
+    let older = |message_id: &str, minutes| MessageRecord {
+        conversation_id: id.to_owned(),
+        message_id: message_id.to_owned(),
+        body_html: "older".to_owned(),
+        created_at: ago(minutes),
+        ..MessageRecord::default()
+    };
+    let pages = [
+        (ago(30), vec![older("m-30", 30)]),
+        (ago(90), vec![older("m-90", 90)]),
+        (ago(200), vec![older("m-200", 200)]),
+    ];
+    harness.older_pages.lock().unwrap().extend(pages);
+
+    let list = |minutes| command(&harness, "message/list", json!({"since": ago(minutes)}));
+    let (_, hour) = list(60).await;
+    assert_eq!(hour["items"].as_array().unwrap().len(), 2, "{hour}");
+    assert!(hour["incomplete"].is_null());
+    assert_eq!(harness.older_pages.lock().unwrap().len(), 1);
+
+    // The load above stored the chat without the time of its last message.
+    harness.store.upsert_chats(&[chat_with_news(id)]).unwrap();
+    let (_, day) = list(24 * 60).await;
+    assert_eq!(day["items"].as_array().unwrap().len(), 4, "{day}");
+    assert!(day["incomplete"].is_null(), "the chat begins there");
+}
+
+#[tokio::test]
+async fn a_list_right_after_the_start_waits_for_what_was_written_meanwhile() {
+    let harness = Harness::start_before_the_first_sync(false, false, false, false, None).await;
+    harness.hub.set_policy(all_chats());
+    let since = Utc::now() - chrono::Duration::hours(1);
+    let all = command(&harness, "message/list", json!({"since": since}));
+    let one = json!({"since": since, "conversation": "19:many_1@thread.v2"});
+    let one = command(&harness, "message/list", one);
+    let sync = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let chat = chat_with_news("19:many_1@thread.v2");
+        harness.store.upsert_chats(&[chat]).unwrap();
+        harness.hub.set_chat_list_read(true);
+    };
+    let ((_, all), (_, one), ()) = tokio::join!(all, one, sync);
+    for list in [all, one] {
+        assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+        assert!(list["incomplete"].is_null());
+    }
+}
+
+#[tokio::test]
+async fn a_list_that_needs_a_new_sign_in_says_that_messages_can_be_missing() {
+    let harness = Harness::start(false).await;
+    harness.hub.set_policy(all_chats());
+    let since = Utc::now() - chrono::Duration::hours(1);
+    let incomplete = async || {
+        let all = command(&harness, "message/list", json!({"since": since}));
+        let one = json!({"since": since, "conversation": ALLOWED_CHAT});
+        let one = command(&harness, "message/list", one);
+        let ((_, all), (_, one)) = tokio::join!(all, one);
+        assert_eq!(all["incomplete"], one["incomplete"]);
+        all["incomplete"] == true
+    };
+    assert!(!incomplete().await);
+    harness.hub.set_sign_in_needed(true);
+    assert!(incomplete().await);
+    harness.hub.set_sign_in_needed(false);
+    assert!(!incomplete().await);
+}
+
 #[tokio::test]
 async fn the_command_pages_messages_newest_first() {
     let harness = Harness::start(false).await;
@@ -4586,11 +4749,96 @@ async fn the_command_watches_the_conversations_and_kinds_it_asked_for() {
     )
     .await;
     assert_eq!(other["items"], json!([]));
-    assert_eq!(other["since"], seen["since"]);
+    assert!(other["since"].is_string());
     let asked = watch(json!([]), json!([HIDDEN_CHAT]));
     assert_eq!(command(&harness, "event/wait", asked).await.0, 404);
     let asked = watch(json!(["nonsense"]), json!([]));
     assert_eq!(command(&harness, "event/wait", asked).await.0, 400);
+}
+
+#[tokio::test]
+async fn a_watch_goes_on_from_the_cursor_of_an_event() {
+    let harness = Harness::start(true).await;
+    let from = |since: &Value| json!({"since": since, "timeout_seconds": 0});
+    let (_, start) = command(&harness, "event/wait", from(&Value::Null)).await;
+    for _ in 0..3 {
+        harness.hub.user_typing(ALLOWED_CHAT);
+    }
+    let (_, all) = command(&harness, "event/wait", from(&start["since"])).await;
+    let items = all["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    let (_, rest) = command(&harness, "event/wait", from(&items[0]["cursor"])).await;
+    assert_eq!(rest["items"].as_array().unwrap().len(), 2);
+    let (_, none) = command(&harness, "event/wait", from(&items[2]["cursor"])).await;
+    assert_eq!(none["items"], json!([]));
+    let (status, _) = command(&harness, "event/wait", from(&json!("nonsense"))).await;
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
+async fn a_watch_says_when_events_are_gone() {
+    let before = Harness::start(true).await;
+    let from = |since: &Value| json!({"since": since, "timeout_seconds": 5});
+    let now = json!({"timeout_seconds": 0});
+    let (_, old) = command(&before, "event/wait", now.clone()).await;
+
+    // Another run of the app: what happened in it so far comes after the mark.
+    let harness = Harness::start(true).await;
+    harness.hub.user_typing(ALLOWED_CHAT);
+    let (_, answer) = command(&harness, "event/wait", from(&old["since"])).await;
+    let items = answer["items"].as_array().unwrap();
+    assert_eq!(items[0]["type"], "events_missing");
+    assert_eq!(items[1]["type"], "user_typing");
+    let (_, again) = command(&harness, "event/wait", from(&items[0]["cursor"])).await;
+    assert_eq!(again["items"][0]["type"], "user_typing", "said only once");
+
+    // More than the app keeps.
+    let (_, start) = command(&harness, "event/wait", now).await;
+    for _ in 0..1001 {
+        harness.hub.user_typing(ALLOWED_CHAT);
+    }
+    let (_, answer) = command(&harness, "event/wait", from(&start["since"])).await;
+    let items = answer["items"].as_array().unwrap();
+    assert_eq!(items[0]["type"], "events_missing");
+    assert_eq!(items.len(), 1001);
+
+    // None of those left is of this type: the watch can go on from the mark all the same.
+    let of_type =
+        |since: &Value| json!({"since": since, "types": ["new_message"], "timeout_seconds": 0});
+    let (_, answer) = command(&harness, "event/wait", of_type(&start["since"])).await;
+    let items = answer["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["type"], "events_missing");
+    harness.hub.user_typing(ALLOWED_CHAT);
+    let (_, again) = command(&harness, "event/wait", of_type(&items[0]["cursor"])).await;
+    assert_eq!(again["items"], json!([]));
+}
+
+#[tokio::test]
+async fn waiting_from_a_position_that_is_gone_says_so_at_once() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let ask = |since: u64| json!({"timeout_seconds": 5, "since": since});
+    let known = json_of(
+        &call(&client, "wait_for_event", json!({"timeout_seconds": 1}))
+            .await
+            .1,
+    );
+    assert!(known["run"].is_string());
+    assert!(known["events_missing"].is_null());
+    let gone = json_of(&call(&client, "wait_for_event", ask(9_999)).await.1);
+    assert_eq!(gone["events_missing"], true);
+    assert_eq!(gone["run"], known["run"]);
+
+    // Also with quiet_seconds the next call can go on from a known position.
+    for _ in 0..1002 {
+        harness.hub.user_typing(ALLOWED_CHAT);
+    }
+    let ask = json!({"timeout_seconds": 5, "since": 0, "quiet_seconds": 4});
+    let gone = json_of(&call(&client, "wait_for_event", ask).await.1);
+    assert_eq!(gone["events_missing"], true);
+    assert_eq!(gone["events"].as_array().unwrap().len(), 1000);
+    assert!(gone["next"].as_u64().unwrap() >= 1002);
 }
 
 #[tokio::test]

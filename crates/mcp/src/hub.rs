@@ -1103,7 +1103,15 @@ pub struct AgentHub {
     sign_in_needed: std::sync::atomic::AtomicBool,
     /// Identifies this process's event sequence so cursors from an earlier run are detected.
     epoch: String,
+    /// Whether the app read the chat list since it started and since the live updates last broke
+    /// off. Before that it does not know what was written meanwhile.
+    chat_list_read: tokio::sync::watch::Sender<bool>,
+    started: Instant,
 }
+
+/// How long after the start somebody waits for the first chat list. Without a network it may never
+/// come, and the stored messages must not be held back each time.
+const FIRST_LIST_LIMIT: Duration = Duration::from_secs(30);
 
 impl AgentHub {
     pub fn new(store: Arc<Store>, policy: AgentPolicy, ui: UnboundedSender<UiEvent>) -> Arc<Self> {
@@ -1121,7 +1129,25 @@ impl AgentHub {
             headless: std::sync::atomic::AtomicBool::new(false),
             sign_in_needed: std::sync::atomic::AtomicBool::new(false),
             epoch: uuid::Uuid::new_v4().simple().to_string(),
+            chat_list_read: tokio::sync::watch::Sender::new(false),
+            started: Instant::now(),
         })
+    }
+
+    pub fn set_chat_list_read(&self, read: bool) {
+        self.chat_list_read.send_replace(read);
+    }
+
+    /// Waits until the chat list was read. False when that takes longer than `limit`, does not work
+    /// soon after the start, or Teams wants a new sign-in.
+    pub(crate) async fn chat_list_ready(&self, limit: Duration) -> bool {
+        if self.sign_in_needed() {
+            return false;
+        }
+        let limit = limit.min(FIRST_LIST_LIMIT.saturating_sub(self.started.elapsed()));
+        let mut read = self.chat_list_read.subscribe();
+        let ready = tokio::time::timeout(limit, read.wait_for(|read| *read)).await;
+        matches!(ready, Ok(Ok(_)))
     }
 
     pub fn set_headless(&self, headless: bool) {
@@ -2497,6 +2523,13 @@ impl AgentHub {
         &self.epoch
     }
 
+    /// Whether events after `since` are gone, or it is no position of this process at all.
+    pub(crate) fn events_gone(&self, since: u64) -> bool {
+        let state = self.lock();
+        let oldest = state.events.front();
+        since > state.last_seq || oldest.is_some_and(|first| first.seq > since.saturating_add(1))
+    }
+
     /// Events after `since` with their strict visibility, plus whether the ring buffer had
     /// already dropped events the caller asked for. Events with a failed lookup are returned as
     /// `Unknown` so the subscription can decide whether they are in scope. `writers` narrows
@@ -3457,6 +3490,18 @@ mod tests {
             hub.add_reaction_proposal(change(MessageAction::Delete))
                 .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn the_chat_list_is_not_ready_after_a_break_until_it_was_read_again() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let ready = || hub.chat_list_ready(SHORT);
+        for read in [false, true, false, true] {
+            hub.set_chat_list_read(read);
+            assert_eq!(ready().await, read);
+        }
+        hub.set_sign_in_needed(true);
+        assert!(!ready().await);
     }
 
     #[tokio::test]

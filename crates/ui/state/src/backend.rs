@@ -146,7 +146,12 @@ pub enum BackendEvent {
     Synced {
         at: DateTime<Utc>,
         full: bool,
+        /// The read has every message that live updates may have missed before it.
+        closes_gap: bool,
     },
+    /// New messages may be missing until a read closes the gap: after a sleep, or when a personal
+    /// account could not be read.
+    MayHaveMissed,
     /// `None` when the sync is over, also after an error or a stop.
     SyncProgress(Option<SyncProgress>),
     LiveRetry(Arc<Notify>),
@@ -214,6 +219,7 @@ impl BackendEvent {
             BackendEvent::Live(_) => "Live".into(),
             BackendEvent::Typing(_) => "Typing".into(),
             BackendEvent::Synced { .. } => "Synced".into(),
+            BackendEvent::MayHaveMissed => "MayHaveMissed".into(),
             BackendEvent::SyncProgress(_) => "SyncProgress".into(),
             BackendEvent::LiveRetry(_) => "LiveRetry".into(),
             BackendEvent::Orgs(_) => "Orgs".into(),
@@ -879,6 +885,7 @@ impl OrgBackend {
         let live_retry = Arc::new(Notify::new());
         let live_refused = Arc::new(AtomicBool::new(false));
         let live = Arc::new(AtomicBool::new(false));
+        let gaps = Arc::new(AtomicU64::new(0));
         let first_read_started = Arc::new(AtomicBool::new(false));
         let network_back = Arc::new(Notify::new());
         // The banner's retry and a finished sign-in reconnect everything at once, not only live updates.
@@ -902,6 +909,7 @@ impl OrgBackend {
             live_retry,
             live_refused.clone(),
             live.clone(),
+            gaps.clone(),
             first_read_started.clone(),
             network_back.clone(),
             home.renewal.clone(),
@@ -927,6 +935,7 @@ impl OrgBackend {
             open_guest,
             live_refused,
             live,
+            gaps,
             first_read_started,
             network_back,
             home.renewal,
@@ -1131,6 +1140,7 @@ async fn refresh_loop(
     open_guest: Option<(String, Session)>,
     live_refused: Arc<AtomicBool>,
     live: Arc<AtomicBool>,
+    gaps: Arc<AtomicU64>,
     first_read_started: Arc<AtomicBool>,
     network_back: Arc<Notify>,
     renewal: Arc<RenewalWait>,
@@ -1170,12 +1180,18 @@ async fn refresh_loop(
         let started = Instant::now();
         // Before the read: a live connect from here on may come after the chat list snapshot.
         first_read_started.store(true, Ordering::SeqCst);
+        let live_before = live.load(Ordering::SeqCst);
+        let gaps_before = gaps.load(Ordering::SeqCst);
         let read = match resync {
             Resync::Full => engine.refresh_sidebar().await,
             Resync::Chats => engine.refresh_recent_sidebar().await,
         };
         match read {
-            Ok(_) => {
+            Ok(summary) => {
+                // Without the marks nobody knows which channels have new posts.
+                let closes_gap = || {
+                    live_before && summary.marks_read && gaps.load(Ordering::SeqCst) == gaps_before
+                };
                 // Only a live start waiting out its backoff hears this; nothing is kept for later.
                 if std::mem::take(&mut sync_failing) {
                     network_back.notify_waiters();
@@ -1209,6 +1225,7 @@ async fn refresh_loop(
                 let _ = events.send(BackendEvent::Synced {
                     at: Utc::now(),
                     full: false,
+                    closes_gap: closes_gap(),
                 });
                 if resync == Resync::Chats {
                     clock.record(resync, started, true, false);
@@ -1249,7 +1266,7 @@ async fn refresh_loop(
                 clock.record(
                     resync,
                     started,
-                    true,
+                    summary.marks_read,
                     folders.is_ok() && matches!(folder_chats, Ok(true)),
                 );
                 match folders {
@@ -1257,6 +1274,7 @@ async fn refresh_loop(
                         let _ = events.send(BackendEvent::Synced {
                             at: Utc::now(),
                             full: true,
+                            closes_gap: closes_gap(),
                         });
                     }
                     Ok(_) => {}
@@ -1327,12 +1345,13 @@ async fn realtime_loop(
     live_retry: Arc<Notify>,
     live_refused: Arc<AtomicBool>,
     live: Arc<AtomicBool>,
+    gaps: Arc<AtomicU64>,
     first_read_started: Arc<AtomicBool>,
     network_back: Arc<Notify>,
     renewal: Arc<RenewalWait>,
     mut wake_rx: tokio::sync::broadcast::Receiver<crate::wake::WakeEvent>,
 ) {
-    let mut gap = LiveGap::default();
+    let mut gap = LiveGap::new(gaps);
     let mut failed_starts = 0u32;
     let mut pending_starts = 0;
     let mut last_failure = None;
@@ -1388,6 +1407,9 @@ async fn realtime_loop(
                                 wake_open = false;
                                 continue;
                             };
+                            // The connection can look alive although pushes got lost in the sleep.
+                            gap.missed();
+                            let _ = events.send(BackendEvent::MayHaveMissed);
                             if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
                                 events.record("wake: work chat probe skipped (already in flight)");
                                 continue;
@@ -1721,11 +1743,26 @@ fn live_after(kind: StatusKind, live: bool) -> bool {
 struct LiveGap {
     open: bool,
     connected: bool,
+    /// Counts the times pushes may have been missed, for the reads that run meanwhile.
+    count: Arc<AtomicU64>,
 }
 
 impl LiveGap {
+    fn new(count: Arc<AtomicU64>) -> Self {
+        Self {
+            count,
+            ..Self::default()
+        }
+    }
+
     fn lost(&mut self) {
         self.open = true;
+        self.missed();
+    }
+
+    /// Pushes may have been missed although the connection did not end.
+    fn missed(&self) {
+        self.count.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The resync this status asks for: a full one after a connect that follows a loss, or a
@@ -1743,7 +1780,10 @@ impl LiveGap {
                     None
                 }
             }
-            StatusKind::MessageLoss => Some(Resync::Full),
+            StatusKind::MessageLoss => {
+                self.missed();
+                Some(Resync::Full)
+            }
             StatusKind::Disconnected | StatusKind::Error => {
                 self.lost();
                 None
@@ -2327,6 +2367,8 @@ mod tests {
             gap.resync_after(StatusKind::Connected, true),
             Some(Resync::Full)
         );
+        // Every loss counts, a connect does not: a read that saw the count change is not enough.
+        assert_eq!(gap.count.load(Ordering::SeqCst), 4);
         // A first connect before the first read started needs none: that read follows it.
         let mut early_start = LiveGap::default();
         assert_eq!(early_start.resync_after(StatusKind::Connected, false), None);
