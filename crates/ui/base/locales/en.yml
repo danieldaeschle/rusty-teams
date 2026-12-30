@@ -2501,6 +2501,8 @@ composer:
     copy: Copy
     paste: Paste
     select_all: Select all
+    edit_link: "Edit link"
+    remove_link: "Remove link"
   attach:
     attach_failed: "Couldn't attach %{name}."
     button: "Attach file"
@@ -2599,6 +2601,8 @@ composer:
     more: "More options"
     link_apply: "Apply"
     link_invalid: "Only http, https and mailto links"
+    link_text: "Text to display"
+    link_address: "Address"
     style_paragraph: "Paragraph"
     style_heading_1: "Heading 1"
     style_heading_2: "Heading 2"

@@ -2501,6 +2501,8 @@ composer:
     copy: نسخ
     paste: لصق
     select_all: تحديد الكل
+    edit_link: "تحرير الرابط"
+    remove_link: "إزالة الرابط"
   attach:
     attach_failed: "تعذّر إرفاق %{name}."
     button: "إرفاق ملف"
@@ -2599,6 +2601,8 @@ composer:
     more: "خيارات إضافية"
     link_apply: "تطبيق"
     link_invalid: "روابط http و https و mailto فقط"
+    link_text: "النص المراد عرضه"
+    link_address: "العنوان"
     style_paragraph: "فقرة"
     style_heading_1: "عنوان 1"
     style_heading_2: "عنوان 2"

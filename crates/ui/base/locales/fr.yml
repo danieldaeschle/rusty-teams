@@ -2501,6 +2501,8 @@ composer:
     copy: Copier
     paste: Coller
     select_all: Tout sélectionner
+    edit_link: "Modifier le lien"
+    remove_link: "Supprimer le lien"
   attach:
     attach_failed: "Impossible de joindre %{name}."
     button: "Joindre un fichier"
@@ -2599,6 +2601,8 @@ composer:
     more: "Plus d'options"
     link_apply: "Appliquer"
     link_invalid: "Seuls les liens http, https et mailto sont acceptés"
+    link_text: "Texte à afficher"
+    link_address: "Adresse"
     style_paragraph: "Paragraphe"
     style_heading_1: "Titre 1"
     style_heading_2: "Titre 2"

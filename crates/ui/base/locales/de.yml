@@ -2501,6 +2501,8 @@ composer:
     copy: Kopieren
     paste: Einfügen
     select_all: Alles auswählen
+    edit_link: "Link bearbeiten"
+    remove_link: "Link entfernen"
   attach:
     attach_failed: "%{name} konnte nicht angehängt werden."
     button: "Datei anhängen"
@@ -2599,6 +2601,8 @@ composer:
     more: "Weitere Optionen"
     link_apply: "Anwenden"
     link_invalid: "Nur http-, https- und mailto-Links"
+    link_text: "Anzuzeigender Text"
+    link_address: "Adresse"
     style_paragraph: "Absatz"
     style_heading_1: "Überschrift 1"
     style_heading_2: "Überschrift 2"

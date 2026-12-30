@@ -2501,6 +2501,8 @@ composer:
     copy: "Sao chép"
     paste: "Dán"
     select_all: "Chọn tất cả"
+    edit_link: "Chỉnh sửa liên kết"
+    remove_link: "Xóa liên kết"
   attach:
     attach_failed: "Không đính kèm được %{name}."
     button: "Đính kèm tệp"
@@ -2599,6 +2601,8 @@ composer:
     more: "Tùy chọn khác"
     link_apply: "Áp dụng"
     link_invalid: "Chỉ chấp nhận liên kết http, https và mailto"
+    link_text: "Văn bản hiển thị"
+    link_address: "Địa chỉ"
     style_paragraph: "Đoạn văn"
     style_heading_1: "Đầu đề 1"
     style_heading_2: "Đầu đề 2"

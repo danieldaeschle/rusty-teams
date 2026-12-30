@@ -1,5 +1,6 @@
 use super::*;
 
+use super::edits::changed_span;
 use super::lines::overlaps;
 use super::shortcuts::autolink_prefix;
 
@@ -71,6 +72,18 @@ impl Draft {
             }
             _ => None,
         })
+    }
+    /// The link `selection` lies in, with its whole range. Its ends count, and a cursor between
+    /// two links is in the second one.
+    pub fn link_around(&self, selection: &Range<usize>) -> Option<(Range<usize>, &str)> {
+        self.marks
+            .iter()
+            .filter(|mark| mark.range.start <= selection.start && selection.end <= mark.range.end)
+            .filter_map(|mark| match &mark.kind {
+                MarkKind::Link(url) => Some((mark.range.clone(), url.as_str())),
+                _ => None,
+            })
+            .max_by_key(|(range, _)| range.start)
     }
     /// Mixed or off: the whole range gets `kind`. On: it loses it.
     pub fn toggle(&mut self, range: Range<usize>, kind: MarkKind) {
@@ -178,6 +191,31 @@ impl Draft {
         self.splice(offset..offset, text, &[]);
         self.add_mark(offset..offset + text.len(), MarkKind::Link(url.to_owned()));
         offset + text.len()
+    }
+    /// Replaces the text on `range` and links it to `url`, an empty one leaves it without a link.
+    /// Returns the offset after the text.
+    pub fn replace_link(&mut self, range: Range<usize>, text: &str, url: &str) -> usize {
+        let linked = range.start..range.start + text.len();
+        // Only what differs, so the rest keeps its formats.
+        let old = &self.text[range.clone()];
+        let (start, mut old_end, mut new_end) = changed_span(old, text);
+        if old_end == 0
+            && let Some(first) = old.chars().next()
+        {
+            // Text put before the first character takes its formats, not those before the link.
+            old_end += first.len_utf8();
+            new_end += first.len_utf8();
+        }
+        self.replace(
+            range.start + start..range.start + old_end,
+            &text[start..new_end],
+        );
+        let link = MarkKind::Link(url.to_owned());
+        self.remove_marks(linked.clone(), &link);
+        if !url.is_empty() {
+            self.add_mark(linked.clone(), link);
+        }
+        linked.end
     }
     pub(super) fn style_for_insertion(&self, start: usize, old_end: usize) -> Vec<MarkKind> {
         let mut kinds: Vec<MarkKind> = self

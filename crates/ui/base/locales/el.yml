@@ -2501,6 +2501,8 @@ composer:
     copy: Αντιγραφή
     paste: Επικόλληση
     select_all: Επιλογή όλων
+    edit_link: "Επεξεργασία συνδέσμου"
+    remove_link: "Κατάργηση συνδέσμου"
   attach:
     attach_failed: "Δεν ήταν δυνατή η επισύναψη του %{name}."
     button: "Επισύναψη αρχείου"
@@ -2599,6 +2601,8 @@ composer:
     more: "Περισσότερες επιλογές"
     link_apply: "Εφαρμογή"
     link_invalid: "Επιτρέπονται μόνο σύνδεσμοι http, https και mailto"
+    link_text: "Κείμενο για εμφάνιση"
+    link_address: "Διεύθυνση"
     style_paragraph: "Παράγραφος"
     style_heading_1: "Επικεφαλίδα 1"
     style_heading_2: "Επικεφαλίδα 2"

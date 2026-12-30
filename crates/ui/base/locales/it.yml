@@ -2501,6 +2501,8 @@ composer:
     copy: Copia
     paste: Incolla
     select_all: Seleziona tutto
+    edit_link: "Modifica link"
+    remove_link: "Rimuovi link"
   attach:
     attach_failed: "Impossibile allegare %{name}."
     button: Allega file
@@ -2599,6 +2601,8 @@ composer:
     more: Altre opzioni
     link_apply: Applica
     link_invalid: "Solo link http, https e mailto"
+    link_text: "Testo da visualizzare"
+    link_address: "Indirizzo"
     style_paragraph: Paragrafo
     style_heading_1: Titolo 1
     style_heading_2: Titolo 2

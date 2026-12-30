@@ -2501,6 +2501,8 @@ composer:
     copy: 複製
     paste: 貼上
     select_all: 全選
+    edit_link: "編輯連結"
+    remove_link: "移除連結"
   attach:
     attach_failed: "無法附加 %{name}。"
     button: "附加檔案"
@@ -2599,6 +2601,8 @@ composer:
     more: "更多選項"
     link_apply: "套用"
     link_invalid: "僅支援 http、https 與 mailto 連結"
+    link_text: "要顯示的文字"
+    link_address: "網址"
     style_paragraph: "段落"
     style_heading_1: "標題 1"
     style_heading_2: "標題 2"

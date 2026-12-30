@@ -2501,6 +2501,8 @@ composer:
     copy: "Копіювати"
     paste: "Вставити"
     select_all: "Вибрати все"
+    edit_link: "Редагувати посилання"
+    remove_link: "Видалити посилання"
   attach:
     attach_failed: "Не вдалося вкласти %{name}."
     button: "Вкласти файл"
@@ -2599,6 +2601,8 @@ composer:
     more: "Інші параметри"
     link_apply: "Застосувати"
     link_invalid: "Лише посилання http, https і mailto"
+    link_text: "Текст для відображення"
+    link_address: "Адреса"
     style_paragraph: "Абзац"
     style_heading_1: "Заголовок 1"
     style_heading_2: "Заголовок 2"

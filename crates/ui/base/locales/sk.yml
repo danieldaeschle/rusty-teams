@@ -2501,6 +2501,8 @@ composer:
     copy: Kopírovať
     paste: Vložiť
     select_all: Vybrať všetko
+    edit_link: "Upraviť odkaz"
+    remove_link: "Odstrániť odkaz"
   attach:
     attach_failed: "Nepodarilo sa priložiť %{name}."
     button: "Priložiť súbor"
@@ -2599,6 +2601,8 @@ composer:
     more: "Ďalšie možnosti"
     link_apply: "Použiť"
     link_invalid: "Iba odkazy http, https a mailto"
+    link_text: "Text na zobrazenie"
+    link_address: "Adresa"
     style_paragraph: "Odsek"
     style_heading_1: "Nadpis 1"
     style_heading_2: "Nadpis 2"
