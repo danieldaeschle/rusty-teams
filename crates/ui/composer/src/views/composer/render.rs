@@ -2,6 +2,7 @@ use super::*;
 use app_ui_kit::spoken::{SpokenControl as _, joined};
 
 use app_ui_kit::render::elements::emoji_text;
+use app_ui_kit::render::hooks::open_link;
 
 use super::BUTTON_ICON_SCALE;
 use super::COMPOSER_ACTIONS_TAG;
@@ -39,6 +40,7 @@ use super::alt_text;
 use super::code_language::is_code_header_token;
 use super::rule::{is_rule_token, render_rule_token};
 use super::table::{SelectTableLine, TableKey, TableLineMenu, is_table_token};
+use super::toolbar;
 use crate::i18n::{platform_keys, tr, tr_with};
 use crate::runtime;
 use crate::scheduled_rows::scheduled_label;
@@ -754,6 +756,15 @@ impl Render for Composer {
                     this.add_to_dictionary(action, cx)
                 }),
             )
+            .on_action(|action: &toolbar::OpenDraftLink, _, cx| open_link(&action.url, cx))
+            .on_action(cx.listener(|this, _: &toolbar::EditDraftLink, window, cx| {
+                this.open_link_editor(window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &toolbar::RemoveDraftLink, window, cx| {
+                    this.remove_link(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &InsertTableRowAbove, window, cx| {
                 this.edit_table(TableEdit::InsertRowAbove, window, cx)
             }))
@@ -970,6 +981,9 @@ impl Render for Composer {
                 if this.table_key(TableKey::Next, window, cx) {
                     cx.stop_propagation();
                 } else if this.link_editor.is_some() {
+                    if this.step_link_field(false, window, cx) {
+                        cx.stop_propagation();
+                    }
                 } else if this.popup_row_is_highlighted() {
                     this.accept_popup(window, cx);
                     cx.stop_propagation();
@@ -982,6 +996,7 @@ impl Render for Composer {
                     return;
                 }
                 if this.table_key(TableKey::Previous, window, cx)
+                    || this.step_link_field(true, window, cx)
                     || (this.link_editor.is_none() && this.indent(true, window, cx))
                 {
                     cx.stop_propagation();

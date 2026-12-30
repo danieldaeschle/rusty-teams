@@ -6,6 +6,8 @@ mod call_speech_tests;
 #[cfg(test)]
 mod calls_page_speech_tests;
 #[cfg(test)]
+mod captions_settings_tests;
+#[cfg(test)]
 mod chat_list_menu_tests;
 #[cfg(test)]
 mod chat_list_speech_tests;
@@ -13,6 +15,8 @@ pub mod cold_start_email;
 pub mod connection_banner;
 #[cfg(test)]
 mod create_channel_dialog_tests;
+#[cfg(test)]
+mod dialog_speech_tests;
 pub mod join_team_page;
 mod manage_team_channels;
 pub mod manage_team_page;
@@ -34,6 +38,8 @@ mod notifications_dialog_tests;
 mod people_speech_tests;
 #[cfg(test)]
 mod popup_tooltip_tests;
+#[cfg(test)]
+mod profile_hint_tests;
 pub mod shell;
 pub mod shortcuts_dialog;
 #[cfg(test)]

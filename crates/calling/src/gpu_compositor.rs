@@ -230,14 +230,14 @@ pub struct GpuCompositorController {
 impl GpuCompositorController {
     /// Creates the default controller for the current platform.
     pub fn default_for_platform() -> Self {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             Self::with_async_factory(
                 Arc::new(crate::gpu_effects::WgpuCompositorFactory),
                 Arc::new(SystemClock),
             )
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             Self::disabled()
         }

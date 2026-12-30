@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use app_base::release_feed::{self, AvailableUpdate, TaggedRelease, UpdateFetchError};
 use app_ui_kit::render::{layout_blocks, render_blocks, strip_image_placeholders};
+use app_ui_kit::spoken::{announcement, read_news, read_text};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -658,10 +659,23 @@ fn failure_message(error: String, downloading: bool) -> String {
     tr_args(key, &args("detail", error))
 }
 
+/// Said once while something runs that ends by itself.
+fn progress_words(stage: &Stage) -> Option<String> {
+    match stage {
+        Stage::Downloading { update, .. } => {
+            let version = args("version", update.tag.clone());
+            Some(tr_args("install.update_started", &version))
+        }
+        Stage::Installing => Some(tr("settings.mcp.installing")),
+        _ => None,
+    }
+}
+
 fn build_dialog(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
     let running = app_base::version::release_tag().unwrap_or_default();
     let current_stage = stage(cx);
     let is_idle = matches!(current_stage, Stage::Idle);
+    let progress = progress_words(&current_stage);
     let (title, body, notes, footer) = match current_stage {
         Stage::Offer(update) => {
             let mut text_args = args("version", update.tag.clone());
@@ -828,10 +842,16 @@ fn build_dialog(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
             .overflow_y_scrollbar()
             .child(render_blocks(&blocks, "update-notes", false, cx))
     });
+    // The dialog stays open from stage to stage. Not every percent of the download is said.
+    let body = match progress.is_some() {
+        true => read_text("update-body", body),
+        false => read_news("update-news", body),
+    };
     let content = v_flex()
         .gap(px(8.))
         .text_color(theme::text())
         .child(body)
+        .children(progress.map(|words| announcement("update-progress", words)))
         .children(notes_el);
     // Only the buttons close an active stage, so the stage and the open flag stay in step.
     dialog
@@ -846,9 +866,12 @@ fn build_dialog(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::{nightly_from_store, percent, tag_allowed_for_preference};
+    use app_base::release_feed::{AvailableUpdate, ReleaseAsset};
+
+    use super::{Stage, nightly_from_store, percent, progress_words, tag_allowed_for_preference};
 
     #[test]
     fn stable_tagged_prerelease_is_rejected_when_nightlies_are_off() {
@@ -879,6 +902,38 @@ mod tests {
             super::tr_args("install.update_failed", &super::args("detail", "timeout")),
             "Update check failed: timeout"
         );
+    }
+
+    #[test]
+    fn a_download_is_said_once_and_not_every_percent() {
+        let _english = crate::i18n::locale_test_lock();
+        let update = AvailableUpdate {
+            tag: "v1.0.0".into(),
+            asset: ReleaseAsset {
+                name: String::new(),
+                browser_download_url: String::new(),
+                size: 100,
+                digest: None,
+            },
+            signature_url: None,
+            notes: None,
+            tag_signature_url: None,
+            prerelease: false,
+        };
+        let at = |bytes| Stage::Downloading {
+            update: update.clone(),
+            progress: Arc::new(AtomicU64::new(bytes)),
+        };
+        assert_eq!(
+            progress_words(&at(0)).as_deref(),
+            Some("Downloading v1.0.0...")
+        );
+        assert_eq!(progress_words(&at(0)), progress_words(&at(40)));
+        assert_eq!(
+            progress_words(&Stage::Installing).as_deref(),
+            Some("Installing...")
+        );
+        assert_eq!(progress_words(&Stage::Offer(update)), None);
     }
 
     #[test]

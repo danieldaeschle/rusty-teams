@@ -95,6 +95,34 @@
         ]
       }
     },
+    "together mode for everyone": {
+      "source": "calling-pluginless `requestName` PUBLISH_STATE",
+      "method": "POST",
+      "link": "publishState",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "publishedState": {
+          "content": {
+            "pinningUserMri": "<string>"
+          },
+          "level": "user",
+          "stateType": "togetherMode",
+          "sequenceNumber": "<number>"
+        },
+        "scope": "specified",
+        "to": [
+          {
+            "id": "<string>"
+          }
+        ]
+      }
+    },
     "spotlight yourself": {
       "source": "calling-pluginless `requestName` PUBLISH_STATE",
       "method": "POST",
@@ -149,6 +177,23 @@
         "sequenceNumber": "<number>",
         "scope": "all",
         "stateType": "raiseHands"
+      }
+    },
+    "stop together mode for everyone": {
+      "source": "calling-pluginless `requestName` REMOVE_STATE",
+      "method": "POST",
+      "link": "removeState",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "sequenceNumber": "<number>",
+        "scope": "all",
+        "stateType": "togetherMode"
       }
     },
     "mute somebody": {

@@ -32,13 +32,14 @@ pub mod speed_dial;
 pub mod summary;
 pub mod system_mic;
 pub mod target;
+pub mod together_actions;
 pub mod view_actions;
 
 pub use app_call_model::{
     agenda, alone, background, bubbles, calendar_list, calendar_now, calendar_prefs, caption_style,
     demo, end_screen, fullscreen, health, media, meeting_info, mic, model, options_dialog, people,
     preview, record_rights, recording_menu, report, ring, share_view, side_panel, slot_select,
-    stage_layout, stage_split, transcript, view_settings, week_grid,
+    stage_layout, stage_split, together, transcript, view_settings, week_grid,
 };
 
 pub use actions::{
@@ -54,7 +55,7 @@ pub use background::{
 pub use bubbles::{BUBBLE_SHOWN, shown_bubbles};
 pub use calling::call::prejoin::{Attendance, Attendee};
 pub use caption_attribution::CaptionAttribution;
-pub use caption_style::{CaptionPosition, CaptionSize};
+pub use caption_style::{CaptionColor, CaptionPosition, CaptionSize};
 pub use chat_call::ChatCallRoster;
 pub use demo::DemoScene;
 pub use features::TransferCandidate;

@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Durumunuz Rahatsız Etmeyin olsa bile VIPs'den (çok önemli kişiler) bildirim alabilirsiniz."
     in_reports: "Katılım raporlarında beni tanımla"
     in_reports_detail: "Toplantı veya etkinlik düzenleyicinin katılım bilgilerinizi öğrenmesine izin verin."
+    location: "İş yeri konumumu yönet"
+    location_detail: "Kuruluşumdaki ağlara ve cihazlara bağlanırken konumumu tüm cihazlarda otomatik olarak ayarla."
+    location_hidden: "Bu cihazda iş konumunuzu otomatik olarak ayarlayamıyoruz. Rusty Teams için işletim sistemi konum izinlerini etkinleştirmeniz gerekiyor. İzinleri etkinleştirildikten sonra, değişikliği uygulamak için Rusty Teams'i yeniden başlatın."
+    location_open: "İşletim Sistemi Konumu Gizlilik Ayarlarını Aç"
   chats:
     unblock: "Engellemeyi kaldır"
     no_blocked: "Engellenen kişi yok"
@@ -773,6 +777,7 @@ install:
   update_available_body: Rusty Teams %{version} kullanılabilir. Sizdeki sürüm %{current}.
   update_now: Güncelle
   update_downloading: "%{version} indiriliyor... %{percent}%"
+  update_started: "%{version} indiriliyor..."
   hide: Gizle
   update_ready_title: Güncelleme hazır
   update_ready_body: "%{version} indirildi. Güncellemeyi tamamlamak için Rusty Teams'i yeniden başlatın."
@@ -1223,6 +1228,9 @@ calls:
     size_large: Büyük
     position_bottom: Alt
     position_top: Üst
+    color_black: "Siyah"
+    color_white: "Beyaz"
+    color_aqua: "Açık deniz mavisi"
     layout_gallery: Galeri
     layout_speaker: Konuşmacı
     layout_content: İçeriğe odaklan
@@ -1507,6 +1515,7 @@ calls:
     expires_one: 1 gün içinde sona eriyor
     view: Özeti görüntüle
   record:
+    background_color: "Arka plan rengi"
     captions_settings: Altyazı ayarları
     label: "Kaydet ve döküm oluştur"
     position: Konum
@@ -1536,6 +1545,26 @@ calls:
     no_match: Aramayla eşleşen kayıt yok.
     search: Dökümde ara
     title: Döküm
+  together:
+    needs_people: "4 kişiden itibaren"
+    title: "Birlikte modu"
+    apply: "Uygula"
+    for_all: "Herkes için birlikte modunu seçin"
+    applied_by: "%{name} birlikte modunu herkese uyguladı"
+    applied_for_all: "Birlikte modu herkese uygulanıyor"
+    change_scene: "Görünümü değiştir"
+    choose_scene: "Görünüm seçin"
+    confirm_title: "Birlikte Modu paylaşılan görünümü açılsın mı?"
+    confirm_detail: "Katılımcıların görüşleri de birlikte moduna değiştirilir."
+    scene_detail: "Yeni bir sahne uygulandığında, sahne herkes için değişir."
+    scene_changed: "Herkes için görünümü değiştirdiniz."
+    scene_changed_by: "%{name} görünümü değiştirdi."
+    scene_failed: "Görünüm uygulanamadı. Daha sonra yeniden deneyin."
+    unavailable: "Birlikte modu şu anda kullanılamıyor."
+    for_all_failed: "Herkes için birlikte modu seçilemedi. Yeniden deneyin."
+    stop_for_all_failed: "Herkes için birlikte modunun seçimi kaldırılamadı. Yeniden deneyin."
+    stopped: "Birlikte modu durduruldu"
+    turn_on: "Aç"
   view:
     chat_bubbles: Sohbet balonları
     hide_me: Beni gizle
@@ -2494,6 +2523,8 @@ composer:
     copy: "Kopyala"
     paste: "Yapıştır"
     select_all: "Tümünü seç"
+    edit_link: "Bağlantıyı düzenle"
+    remove_link: "Bağlantıyı kaldır"
   attach:
     attach_failed: "%{name} eklenemedi."
     button: Dosya ekle
@@ -2592,6 +2623,8 @@ composer:
     more: Diğer seçenekler
     link_apply: Uygula
     link_invalid: Yalnızca http, https ve mailto bağlantıları
+    link_text: "Görüntülenecek metin"
+    link_address: "Adres"
     style_paragraph: Paragraf
     style_heading_1: Başlık 1
     style_heading_2: Başlık 2

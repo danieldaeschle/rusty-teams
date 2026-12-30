@@ -45,6 +45,8 @@ pub(super) struct Spelling {
     selection: Range<usize>,
     copyable: bool,
     editable: bool,
+    /// Kept here because the menu is built while the input is being updated.
+    link_has_mention: bool,
     task: Option<Task<()>>,
     _events: Subscription,
 }
@@ -70,6 +72,7 @@ impl Spelling {
             selection: 0..0,
             copyable: false,
             editable: true,
+            link_has_mention: false,
             task: None,
             _events: events,
         }
@@ -101,6 +104,10 @@ impl Composer {
         self.spelling.selection = state.selected_range();
         self.spelling.copyable = capabilities.is_copyable();
         self.spelling.editable = capabilities.is_editable();
+        self.spelling.link_has_mention = self
+            .draft
+            .link_around(&self.spelling.selection)
+            .is_some_and(|(range, _)| self.mention_touches(&range, cx));
         if cursor != self.spelling.cursor {
             self.spelling.cursor = cursor;
             let (text, at) = &self.spelling.checked;
@@ -312,6 +319,9 @@ impl Composer {
                     Box::new(AddToDictionary { word }),
                 )
                 .separator();
+        }
+        if spelling.editable {
+            menu = self.link_menu(menu, &target, !spelling.link_has_mention);
         }
         menu.menu_with_disabled(
             tr("composer.menu.cut"),

@@ -6980,7 +6980,8 @@ impl Window {
         self.a11y.activate_for_test();
     }
 
-    /// Does what a screen reader's request does, on the only node whose label starts with `label`.
+    /// Does what a screen reader's request does, on the only node with this label, or
+    /// else the only one whose label starts with it.
     #[cfg(any(test, feature = "test-support"))]
     pub fn request_a11y_action_for_test(
         &mut self,

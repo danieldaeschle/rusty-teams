@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Sie können Benachrichtigungen von VIPs (sehr wichtigen Personen) auch erhalten, wenn Ihr Status «Nicht stören» ist."
     in_reports: "Mich in Anwesenheitsberichten identifizieren"
     in_reports_detail: "Teilen Sie dem Besprechungs- oder Ereignisorganisator Ihre Anwesenheitsinformationen mit."
+    location: "Meinen Arbeitsplatz verwalten"
+    location_detail: "Meinen Ort auf allen Geräten automatisch festlegen, wenn eine Verbindung mit den Netzwerken und Geräten meiner Organisation hergestellt wird."
+    location_hidden: "Wir können Ihren Arbeitsort auf diesem Gerät nicht automatisch festlegen. Sie müssen die Standortberechtigungen des Betriebssystems für Rusty Teams aktivieren. Starten Sie Rusty Teams nach der Aktivierung neu, um die Änderung anzuwenden."
+    location_open: "Datenschutzeinstellungen für Betriebssystemspeicherort öffnen"
   chats:
     unblock: "Entsperren"
     no_blocked: "Keine blockierten Kontakte"
@@ -773,6 +777,7 @@ install:
   update_available_body: "Rusty Teams %{version} ist verfügbar. Installiert ist %{current}."
   update_now: Aktualisieren
   update_downloading: "%{version} wird heruntergeladen... %{percent} %"
+  update_started: "%{version} wird heruntergeladen..."
   hide: Ausblenden
   update_ready_title: Update bereit
   update_ready_body: "%{version} ist heruntergeladen. Starten Sie Rusty Teams neu, um das Update abzuschliessen."
@@ -1223,6 +1228,9 @@ calls:
     size_large: "Gross"
     position_bottom: "Unten"
     position_top: "Oben"
+    color_black: "Schwarz"
+    color_white: "Weiss"
+    color_aqua: "Aqua"
     layout_gallery: "Galerie"
     layout_speaker: "Sprecher"
     layout_content: "Fokus auf Inhalte"
@@ -1507,6 +1515,7 @@ calls:
     expires_one: "Läuft in 1 Tag ab"
     view: "Zusammenfassung anzeigen"
   record:
+    background_color: "Hintergrundfarbe"
     captions_settings: "Einstellungen für Untertitel"
     label: "Aufzeichnen und transkribieren"
     position: "Position"
@@ -1536,6 +1545,26 @@ calls:
     no_match: "Kein Eintrag entspricht der Suche."
     search: "Im Transkript suchen"
     title: "Transkript"
+  together:
+    needs_people: "Ab 4 Personen"
+    title: "Zusammen-Modus"
+    apply: "Anwenden"
+    for_all: "Zusammen-Modus für alle auswählen"
+    applied_by: "%{name} hat den Zusammen-Modus für alle Benutzer angewendet"
+    applied_for_all: "Der Zusammen-Modus wird für alle Benutzer angewendet"
+    change_scene: "Szene ändern"
+    choose_scene: "Eine Szene auswählen"
+    confirm_title: "Freigegebene Ansicht im Zusammen-Modus aktivieren?"
+    confirm_detail: "Die Ansichten der Teilnehmer werden ebenfalls in den Zusammen-Modus geändert."
+    scene_detail: "Wenn Sie eine neue Szene anwenden, ändert sich die Szene für alle."
+    scene_changed: "Sie haben die Szene für alle geändert."
+    scene_changed_by: "%{name} hat die Szene geändert."
+    scene_failed: "Die Szene konnte nicht angewendet werden. Versuchen Sie es später noch einmal."
+    unavailable: "Der Zusammen-Modus ist zurzeit nicht verfügbar."
+    for_all_failed: "Der Zusammen-Modus konnte nicht für alle Benutzer ausgewählt werden. Versuchen Sie es erneut."
+    stop_for_all_failed: "Die Auswahl des Zusammen-Modus für alle Benutzer konnte nicht aufgehoben werden. Versuchen Sie es erneut."
+    stopped: "Der Zusammen-Modus wurde beendet"
+    turn_on: "Aktivieren"
   view:
     chat_bubbles: "Chatblasen"
     hide_me: "Mich ausblenden"
@@ -2494,6 +2523,8 @@ composer:
     copy: Kopieren
     paste: Einfügen
     select_all: Alles auswählen
+    edit_link: "Link bearbeiten"
+    remove_link: "Link entfernen"
   attach:
     attach_failed: "%{name} konnte nicht angehängt werden."
     button: "Datei anhängen"
@@ -2592,6 +2623,8 @@ composer:
     more: "Weitere Optionen"
     link_apply: "Anwenden"
     link_invalid: "Nur http-, https- und mailto-Links"
+    link_text: "Anzuzeigender Text"
+    link_address: "Adresse"
     style_paragraph: "Absatz"
     style_heading_1: "Überschrift 1"
     style_heading_2: "Überschrift 2"

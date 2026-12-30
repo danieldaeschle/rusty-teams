@@ -365,6 +365,11 @@ fn describe(command: &CallCommand) -> Option<(&'static str, String)> {
         Deny { mri } => ("people action", format!("deny {mri}")),
         MuteParticipant { mri } => ("people action", format!("mute {mri}")),
         MuteAll => ("people action", "mute all".to_owned()),
+        ChooseTogetherScene(_) => ("layout", "together mode scene".to_owned()),
+        TogetherForAll(on) => (
+            "layout",
+            format!("together mode for everyone {}", on_off(*on)),
+        ),
         Spotlight { mri } => ("people action", format!("spotlight {mri}")),
         StopSpotlight { mri } => ("people action", format!("stop spotlight {mri}")),
         RemoveParticipant { mri } => ("people action", format!("remove {mri}")),

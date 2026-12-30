@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "即使在请勿打扰状态下，你仍然可以接收来自 VIP (非常重要的人) 的通知。"
     in_reports: "在出勤报告中识别我的身份"
     in_reports_detail: "让会议或活动组织者知道你的出席信息。"
+    location: "管理我的工作位置"
+    location_detail: "连接到组织的网络和设备时，在所有设备上自动设置我的位置。"
+    location_hidden: "无法在此设备上自动设置你的工作位置。需要为 Rusty Teams 启用 OS 位置权限。启用后，重启 Rusty Teams 以应用更改。"
+    location_open: "打开操作系统位置隐私设置"
   chats:
     unblock: "取消阻止"
     no_blocked: "没有已阻止的联系人"
@@ -773,6 +777,7 @@ install:
   update_available_body: "Rusty Teams %{version} 现已推出。你当前使用的是 %{current}。"
   update_now: 更新
   update_downloading: "正在下载 %{version}… %{percent}%"
+  update_started: "正在下载 %{version}…"
   hide: 隐藏
   update_ready_title: 更新已就绪
   update_ready_body: "已下载 %{version}。请重启 Rusty Teams 以完成更新。"
@@ -1223,6 +1228,9 @@ calls:
     size_large: "大"
     position_bottom: "底部"
     position_top: "顶部"
+    color_black: "黑色"
+    color_white: "白色"
+    color_aqua: "水绿色"
     layout_gallery: "画廊模式"
     layout_speaker: "演讲者"
     layout_content: "关注内容"
@@ -1507,6 +1515,7 @@ calls:
     expires_one: "1 天后过期"
     view: "查看概括"
   record:
+    background_color: "背景颜色"
     captions_settings: "字幕设置"
     label: "录制和转录"
     position: "位置"
@@ -1536,6 +1545,26 @@ calls:
     no_match: "未找到匹配的记录。"
     search: "搜索文字记录"
     title: "文字记录"
+  together:
+    needs_people: "4 人起"
+    title: "同框场景模式"
+    apply: "应用"
+    for_all: "为所有人选择一起模式"
+    applied_by: "%{name} 已为所有人应用同框场景模式"
+    applied_for_all: "同框场景模式适用于所有人"
+    change_scene: "更改场景"
+    choose_scene: "选择场景"
+    confirm_title: "启用“同框场景模式”共享视图?"
+    confirm_detail: "参与者的视图也将更改为同框场景模式。"
+    scene_detail: "应用新场景时，场景将为所有人更改。"
+    scene_changed: "你已为所有人更改场景。"
+    scene_changed_by: "%{name} 更改了场景。"
+    scene_failed: "无法应用场景。请稍后再试。"
+    unavailable: "同框场景模式暂时不可用。"
+    for_all_failed: "无法为所有人选择同框场景模式。再试一次。"
+    stop_for_all_failed: "无法为所有人取消选择同框场景模式。再试一次。"
+    stopped: "同框场景模式已停止"
+    turn_on: "启用"
   view:
     chat_bubbles: "聊天气泡"
     hide_me: "隐藏我"
@@ -2494,6 +2523,8 @@ composer:
     copy: 复制
     paste: 粘贴
     select_all: 全选
+    edit_link: "编辑链接"
+    remove_link: "移除链接"
   attach:
     attach_failed: "无法附加 %{name}。"
     button: "附加文件"
@@ -2592,6 +2623,8 @@ composer:
     more: "更多选项"
     link_apply: "应用"
     link_invalid: "仅支持 http、https 和 mailto 链接"
+    link_text: "要显示的文本"
+    link_address: "地址"
     style_paragraph: "段落"
     style_heading_1: "标题 1"
     style_heading_2: "标题 2"

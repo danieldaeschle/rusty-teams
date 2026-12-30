@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{read_news, read_text};
 use chatsvc::CalendarEvent;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -110,9 +111,8 @@ impl Render for ForwardForm {
             .debug_selector(|| "forward-meeting".into())
             .gap(px(FIELD_GAP))
             .child(
-                div()
-                    .text_color(theme::text_soft())
-                    .child(self.event.subject.clone()),
+                read_text("forward-subject", self.event.subject.clone())
+                    .text_color(theme::text_soft()),
             )
             .child(
                 div()
@@ -125,10 +125,9 @@ impl Render for ForwardForm {
             .child(Textarea::new(&self.note))
             .when_some(self.error.clone(), |form, error| {
                 form.child(
-                    div()
+                    read_news("forward-problem", error)
                         .text_size(px(LABEL_SIZE))
-                        .text_color(theme::red_soft())
-                        .child(error),
+                        .text_color(theme::red_soft()),
                 )
             })
     }

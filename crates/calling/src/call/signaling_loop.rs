@@ -2440,7 +2440,14 @@ pub(super) async fn on_peer_event(
             ));
         }
         PeerEvent::Data(frame) => {
-            if let Some(message) = s.depacketizer.push(&frame)
+            let message = s.depacketizer.push(&frame);
+            if let Some(message) = &message
+                && message.data_id == TOGETHER_DATA_ID
+                && let Some(news) = parse_together_message(&message.payload)
+            {
+                control.send(CallUpdate::TogetherScene(news));
+            }
+            if let Some(message) = message
                 && message.data_id == CAPTIONS_DATA_ID
             {
                 for entry in parse_caption_message(&message.payload) {

@@ -1,9 +1,11 @@
+use app_ui_kit::spoken::read_text;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{MAX_TEAM_NAME_LENGTH, TeamChange, TeamPrivacy};
 
@@ -197,7 +199,7 @@ pub(super) fn confirm_end_team(
     } else {
         (
             "archive_title",
-            Some("team_dialog.archive_text"),
+            Some(tr("team_dialog.archive_text")),
             "archive_check",
             "team_dialog.archive",
         )
@@ -237,11 +239,12 @@ pub(super) fn confirm_end_team(
             });
         dialog
             .title(title.clone())
+            .when_some(text.clone(), Dialog::accessibility_description)
             .w(px(DIALOG_WIDTH))
             .child(
                 v_flex()
                     .gap_4()
-                    .children(text.map(|key| div().child(tr(key))))
+                    .children(text.clone().map(|text| read_text("end-team-text", text)))
                     .child(check),
             )
             .on_ok(|_, _, _| false)

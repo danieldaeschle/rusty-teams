@@ -1,6 +1,7 @@
 //! Asks why a meeting gets a less sensitive label, as Teams does when the organization wants it.
 use std::rc::Rc;
 
+use app_ui_kit::spoken::read_text;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -55,7 +56,10 @@ impl Render for LabelReason {
         v_flex()
             .gap(px(12.))
             .text_size(theme::text_body())
-            .child(tr("calls.options.label_reason_text"))
+            .child(read_text(
+                "label-reason-text",
+                tr("calls.options.label_reason_text"),
+            ))
             .child(
                 RadioGroup::vertical("label-reason")
                     .selected_index(Some(self.picked))

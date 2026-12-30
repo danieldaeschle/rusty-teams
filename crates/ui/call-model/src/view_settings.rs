@@ -1,4 +1,4 @@
-use super::caption_style::{CaptionPosition, CaptionSize};
+use super::caption_style::{CaptionColors, CaptionPosition, CaptionSize};
 use super::side_panel::SIDE_PANEL_WIDTH;
 
 const LAYOUT_META_KEY: &str = "call_layout";
@@ -7,6 +7,8 @@ const CHAT_BUBBLES_META_KEY: &str = "call_chat_bubbles";
 const HIDE_TIMER_META_KEY: &str = "call_hide_timer";
 const CAPTION_SIZE_META_KEY: &str = "call_caption_size";
 const CAPTION_POSITION_META_KEY: &str = "call_caption_position";
+const CAPTION_TEXT_COLOR_META_KEY: &str = "call_caption_text_color";
+const CAPTION_BACKGROUND_META_KEY: &str = "call_caption_background";
 const GALLERY_ON_TOP_META_KEY: &str = "call_gallery_on_top";
 const SIDE_PANEL_WIDTH_META_KEY: &str = "call_side_panel_width";
 const SHARE_AS_LIST_META_KEY: &str = "call_share_as_list";
@@ -18,6 +20,8 @@ pub enum CallLayout {
     Gallery,
     Speaker,
     Content,
+    /// Never saved: it belongs to one meeting.
+    Together,
 }
 
 impl CallLayout {
@@ -26,12 +30,13 @@ impl CallLayout {
             CallLayout::Gallery => crate::i18n::tr_static("calls.model.layout_gallery"),
             CallLayout::Speaker => crate::i18n::tr_static("calls.model.layout_speaker"),
             CallLayout::Content => crate::i18n::tr_static("calls.model.layout_content"),
+            CallLayout::Together => crate::i18n::tr_static("calls.together.title"),
         }
     }
 
     fn meta(self) -> &'static str {
         match self {
-            CallLayout::Gallery => "gallery",
+            CallLayout::Gallery | CallLayout::Together => "gallery",
             CallLayout::Speaker => "speaker",
             CallLayout::Content => "content",
         }
@@ -58,6 +63,7 @@ pub struct ViewSettings {
     pub hide_timer: bool,
     pub caption_size: CaptionSize,
     pub caption_position: CaptionPosition,
+    pub caption_colors: CaptionColors,
     /// Width the user dragged the side panels to, in whole pixels.
     pub side_panel_width: u32,
     /// The share panel lists the windows without pictures.
@@ -77,6 +83,7 @@ impl Default for ViewSettings {
             hide_timer: false,
             caption_size: CaptionSize::Medium,
             caption_position: CaptionPosition::Bottom,
+            caption_colors: CaptionColors::default(),
             side_panel_width: SIDE_PANEL_WIDTH as u32,
             share_as_list: false,
             share_preview_small: false,
@@ -91,6 +98,7 @@ impl ViewSettings {
             Some("0") => false,
             _ => default,
         };
+        let text = |key: &str| store.meta(key).ok().flatten();
         let layout = store
             .meta(LAYOUT_META_KEY)
             .ok()
@@ -116,6 +124,10 @@ impl ViewSettings {
                 .map_or(CaptionPosition::default(), |value| {
                     CaptionPosition::from_meta(&value)
                 }),
+            caption_colors: CaptionColors::from_meta(
+                text(CAPTION_TEXT_COLOR_META_KEY).as_deref(),
+                text(CAPTION_BACKGROUND_META_KEY).as_deref(),
+            ),
             side_panel_width: store
                 .meta(SIDE_PANEL_WIDTH_META_KEY)
                 .ok()
@@ -144,6 +156,14 @@ impl ViewSettings {
         let _ = store.set_meta(CAPTION_SIZE_META_KEY, self.caption_size.meta());
         let _ = store.set_meta(CAPTION_POSITION_META_KEY, self.caption_position.meta());
         let _ = store.set_meta(
+            CAPTION_TEXT_COLOR_META_KEY,
+            self.caption_colors.text().meta(),
+        );
+        let _ = store.set_meta(
+            CAPTION_BACKGROUND_META_KEY,
+            self.caption_colors.background().meta(),
+        );
+        let _ = store.set_meta(
             SIDE_PANEL_WIDTH_META_KEY,
             &self.side_panel_width.to_string(),
         );
@@ -167,6 +187,7 @@ impl ViewSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::caption_style::CaptionColor;
 
     #[test]
     fn the_defaults_are_gallery_with_bubbles_on() {
@@ -180,6 +201,8 @@ mod tests {
         assert!(!settings.hide_timer);
         assert_eq!(settings.caption_size, CaptionSize::Medium);
         assert_eq!(settings.caption_position, CaptionPosition::Bottom);
+        assert_eq!(settings.caption_colors.text(), CaptionColor::White);
+        assert_eq!(settings.caption_colors.background(), CaptionColor::Black);
         assert_eq!(settings.side_panel_width, 320);
     }
 
@@ -195,6 +218,9 @@ mod tests {
         settings.hide_timer = true;
         settings.caption_size = CaptionSize::Large;
         settings.caption_position = CaptionPosition::Top;
+        settings.caption_colors = CaptionColors::default()
+            .with_text(CaptionColor::Yellow)
+            .with_background(CaptionColor::Blue);
         settings.side_panel_width = 480;
         settings.share_as_list = true;
         settings.share_preview_small = true;
@@ -208,6 +234,7 @@ mod tests {
         assert!(loaded.hide_timer);
         assert_eq!(loaded.caption_size, CaptionSize::Large);
         assert_eq!(loaded.caption_position, CaptionPosition::Top);
+        assert_eq!(loaded.caption_colors, settings.caption_colors);
         assert_eq!(loaded.side_panel_width, 480);
     }
 

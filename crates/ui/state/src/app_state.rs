@@ -555,6 +555,7 @@ pub struct AppState {
     /// The call has the sound choice of one share, not the saved one.
     pub(crate) call_share_sound_once: Option<bool>,
     pub recording_policy: teams_core::RecordingPolicy,
+    pub workplace: crate::workplace_link::Workplace,
     pub allow_priority_messages: bool,
     pub(crate) safe_links: crate::safe_links::SafeLinks,
     /// The user ids of the people who come through "Do not disturb".
@@ -562,6 +563,8 @@ pub struct AppState {
     pub(crate) priority_contacts_task: Option<Task<()>>,
     pub storyline_policy: teams_core::StorylinePolicy,
     pub account_sounds: Option<chatsvc::sound_settings::SoundSettings>,
+    /// The sounds before a choice that waits for the connection to the account.
+    pub(crate) unsent_sounds_from: Option<chatsvc::sound_settings::SoundSettings>,
     pub chat_settings: teams_core::ChatSettingsDocument,
     pub markdown_mode: bool,
     pub actions_on_right_click: bool,
@@ -1117,12 +1120,14 @@ impl AppState {
             call_share_sound: false,
             call_share_sound_once: None,
             recording_policy: teams_core::RecordingPolicy::default(),
+            workplace: Default::default(),
             allow_priority_messages: true,
             safe_links: Default::default(),
             priority_contacts: Default::default(),
             priority_contacts_task: None,
             storyline_policy: teams_core::StorylinePolicy::default(),
             account_sounds: None,
+            unsent_sounds_from: None,
             chat_settings,
             markdown_mode,
             actions_on_right_click,
@@ -3762,6 +3767,7 @@ impl AppState {
             BackendEvent::Connection(connection) => {
                 if matches!(connection, ConnectionState::LoginRequired) {
                     chatsvc::forget_skype_tokens();
+                    self.unsent_sounds_from = None;
                     // A stored Teams Free session would keep sending through a tab that no
                     // longer matches the expected account. Clones in the outbox and the
                     // realtime receiver share this revoke.
@@ -3828,6 +3834,10 @@ impl AppState {
                 self.browser_sign_in = sign_in;
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
+                cx.notify();
+            }
+            BackendEvent::Workplace(workplace) => {
+                self.workplace = workplace;
                 cx.notify();
             }
             BackendEvent::LoginEnded(ended) => {
@@ -4257,6 +4267,7 @@ impl AppState {
                 self.refresh_own_status(cx);
                 self.follow_personal_status(cx);
                 self.refresh_chat_settings(cx);
+                self.refresh_sound_settings(cx);
                 self.refresh_personal_call_launcher(old_session_revoked, cx);
                 self.resend_outbox(cx);
                 cx.emit(AppEvent::Directory);

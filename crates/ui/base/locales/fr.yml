@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Vous pouvez recevoir des notifications de vos contacts VIP (personnes très importantes) même lorsque votre statut est défini sur « Ne pas déranger »."
     in_reports: "M’identifier dans les rapports de présence"
     in_reports_detail: "Informez l’organisateur de la réunion ou de l’événement de vos informations de participation."
+    location: "Gérer mon emplacement professionnel"
+    location_detail: "Définissez automatiquement mon emplacement sur tous les appareils lors de la connexion aux réseaux et appareils de mon organisation."
+    location_hidden: "Nous ne pouvons pas définir automatiquement votre lieu de travail sur cet appareil. Vous devrez activer les autorisations de localisation du système d'exploitation pour Rusty Teams. Une fois cette fonction activée, redémarrez Rusty Teams pour appliquer la modification."
+    location_open: "Ouvrir les paramètres de confidentialité de l'emplacement du système d'exploitation"
   chats:
     unblock: "Débloquer"
     no_blocked: "Aucun contact bloqué"
@@ -773,6 +777,7 @@ install:
   update_available_body: "Rusty Teams %{version} est disponible. Votre version : %{current}."
   update_now: Mettre à jour
   update_downloading: "Téléchargement de %{version}… %{percent} %"
+  update_started: "Téléchargement de %{version}…"
   hide: Masquer
   update_ready_title: Mise à jour prête
   update_ready_body: "%{version} est téléchargé. Redémarrez Rusty Teams pour terminer la mise à jour."
@@ -1223,6 +1228,9 @@ calls:
     size_large: "Grande"
     position_bottom: "En bas"
     position_top: "En haut"
+    color_black: "Noir"
+    color_white: "Blanc"
+    color_aqua: "Cyan"
     layout_gallery: "Galerie"
     layout_speaker: "Intervenant"
     layout_content: "Focalisation sur le contenu"
@@ -1507,6 +1515,7 @@ calls:
     expires_one: "Expire dans 1 jour"
     view: "Afficher le résumé"
   record:
+    background_color: "Couleur d’arrière-plan"
     captions_settings: "Paramètres des sous-titres"
     label: "Enregistrer et transcrire"
     position: "Position"
@@ -1536,6 +1545,26 @@ calls:
     no_match: "Aucune entrée ne correspond à la recherche."
     search: "Rechercher dans la transcription"
     title: "Transcription"
+  together:
+    needs_people: "À partir de 4 personnes"
+    title: "Mode ensemble"
+    apply: "Appliquer"
+    for_all: "Sélectionner le mode Ensemble pour tout le monde"
+    applied_by: "%{name} a appliqué le Mode Ensemble pour tout le monde"
+    applied_for_all: "Le mode Ensemble est appliqué pour tout le monde"
+    change_scene: "Changez de scène"
+    choose_scene: "Choisissez une scène"
+    confirm_title: "Activer la vue partagée en mode ensemble ?"
+    confirm_detail: "Les affichages des participants seront également modifiées en mode Ensemble."
+    scene_detail: "Lorsque vous appliquez une nouvelle scène, la scène change pour tout le monde."
+    scene_changed: "Vous avez modifié la scène pour tout le monde."
+    scene_changed_by: "%{name} a modifié la scène."
+    scene_failed: "Impossible d’appliquer la scène. Réessayez plus tard."
+    unavailable: "Le mode Ensemble n'est pas disponible pour le moment."
+    for_all_failed: "Impossible de sélectionner le mode Ensemble pour tout le monde. Veuillez réessayer."
+    stop_for_all_failed: "Impossible de désélectionner le mode Ensemble pour tout le monde. Veuillez réessayez."
+    stopped: "Le mode Ensemble s’est arrêté"
+    turn_on: "Activer"
   view:
     chat_bubbles: "Bulles de conversation"
     hide_me: "Me masquer"
@@ -2494,6 +2523,8 @@ composer:
     copy: Copier
     paste: Coller
     select_all: Tout sélectionner
+    edit_link: "Modifier le lien"
+    remove_link: "Supprimer le lien"
   attach:
     attach_failed: "Impossible de joindre %{name}."
     button: "Joindre un fichier"
@@ -2592,6 +2623,8 @@ composer:
     more: "Plus d'options"
     link_apply: "Appliquer"
     link_invalid: "Seuls les liens http, https et mailto sont acceptés"
+    link_text: "Texte à afficher"
+    link_address: "Adresse"
     style_paragraph: "Paragraphe"
     style_heading_1: "Titre 1"
     style_heading_2: "Titre 2"

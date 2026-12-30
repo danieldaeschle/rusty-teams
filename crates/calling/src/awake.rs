@@ -2,30 +2,30 @@
 pub struct StayAwake {
     #[cfg(windows)]
     request: Option<windows::Win32::Foundation::HANDLE>,
-    #[cfg(not(windows))]
-    inhibitor: Option<std::process::Child>,
     #[cfg(target_os = "linux")]
-    _portal: Option<portal::Inhibitor>,
+    inhibitor: Option<linux::Inhibitor>,
+    #[cfg(target_os = "macos")]
+    activity: Option<macos::Activity>,
 }
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 const REASON: &str = "Teams call in progress";
 
-/// GNOME dims and locks the screen despite a logind idle inhibitor; it follows the desktop portal.
 #[cfg(target_os = "linux")]
-mod portal {
+mod linux {
     use std::collections::HashMap;
+    use std::time::Duration;
 
     use tokio::sync::oneshot;
     use zbus::Connection;
-    use zbus::zvariant::{OwnedObjectPath, Value};
+    use zbus::zvariant::{OwnedFd, OwnedObjectPath, Value};
 
-    const SERVICE: &str = "org.freedesktop.portal.Desktop";
-    const PATH: &str = "/org/freedesktop/portal/desktop";
-    const INTERFACE: &str = "org.freedesktop.portal.Inhibit";
+    const PORTAL_SERVICE: &str = "org.freedesktop.portal.Desktop";
     const SUSPEND: u32 = 4;
     const IDLE: u32 = 8;
+    const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
-    /// The portal drops the inhibitor when its bus connection closes, so a thread owns the connection.
+    /// A thread owns the logind lock and the portal's bus connection; closing either one releases it.
     pub struct Inhibitor {
         _release: oneshot::Sender<()>,
     }
@@ -34,58 +34,118 @@ mod portal {
         let (release, released) = oneshot::channel();
         let reason = reason.to_owned();
         std::thread::Builder::new()
-            .name("portal-inhibit".into())
+            .name("stay-awake".into())
             .spawn(move || hold(&reason, released))
             .ok()?;
         Some(Inhibitor { _release: release })
     }
 
-    fn hold(reason: &str, released: oneshot::Receiver<()>) {
-        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+    fn hold(reason: &str, mut released: oneshot::Receiver<()>) {
+        let runtime = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-        else {
-            return;
+        {
+            Ok(runtime) => runtime,
+            Err(error) => return log::warn!("stay awake: {error}"),
         };
         runtime.block_on(async {
-            let mut released = released;
-            // A portal that never answers must not keep this thread alive after the call.
-            let inhibited = tokio::select! {
-                inhibited = inhibit(reason) => inhibited,
+            // GNOME dims and locks the screen despite a logind idle inhibitor; it follows the portal.
+            // A Flatpak reaches only the portal, and a system without a portal only logind.
+            let inhibited = async {
+                tokio::join!(
+                    async {
+                        let lock = logind(reason).await;
+                        lock.inspect_err(|error| log::debug!("stay awake: logind: {error}"))
+                    },
+                    async {
+                        let request = portal(reason).await;
+                        request.inspect_err(|error| log::debug!("stay awake: portal: {error}"))
+                    },
+                )
+            };
+            // A service that never answers must not keep this thread alive after the call.
+            let (lock, request) = tokio::select! {
+                inhibited = inhibited => inhibited,
                 _ = &mut released => return,
             };
-            let Some((connection, request)) = inhibited else {
-                return;
-            };
+            if lock.is_err() && request.is_err() {
+                return log::warn!("stay awake: neither logind nor the desktop portal accepted it");
+            }
             let _ = released.await;
-            let _ = connection
-                .call_method(
-                    Some(SERVICE),
+            drop(lock);
+            if let Ok((connection, request)) = request {
+                let close = connection.call_method(
+                    Some(PORTAL_SERVICE),
                     &request,
                     Some("org.freedesktop.portal.Request"),
                     "Close",
                     &(),
-                )
-                .await;
+                );
+                let _ = tokio::time::timeout(CLOSE_TIMEOUT, close).await;
+            }
         });
     }
 
-    async fn inhibit(reason: &str) -> Option<(Connection, OwnedObjectPath)> {
-        let connection = Connection::session().await.ok()?;
+    /// logind inhibits until the last copy of this descriptor closes, so a crash releases it too.
+    async fn logind(reason: &str) -> zbus::Result<OwnedFd> {
+        let connection = Connection::system().await?;
+        let reply = connection
+            .call_method(
+                Some("org.freedesktop.login1"),
+                "/org/freedesktop/login1",
+                Some("org.freedesktop.login1.Manager"),
+                "Inhibit",
+                &("idle:sleep", "Rusty Teams", reason, "block"),
+            )
+            .await?;
+        let lock = reply.body().deserialize()?;
+        Ok(lock)
+    }
+
+    async fn portal(reason: &str) -> zbus::Result<(Connection, OwnedObjectPath)> {
+        let connection = Connection::session().await?;
         let options = HashMap::from([("reason", Value::from(reason))]);
         let reply = connection
             .call_method(
-                Some(SERVICE),
-                PATH,
-                Some(INTERFACE),
+                Some(PORTAL_SERVICE),
+                "/org/freedesktop/portal/desktop",
+                Some("org.freedesktop.portal.Inhibit"),
                 "Inhibit",
                 &("", IDLE | SUSPEND, options),
             )
-            .await
-            .ok()?;
-        let request = reply.body().deserialize().ok()?;
-        Some((connection, request))
+            .await?;
+        let request = reply.body().deserialize()?;
+        Ok((connection, request))
     }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+
+    pub struct Activity(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+    pub fn acquire(reason: &str) -> Activity {
+        let options =
+            NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled;
+        Activity(
+            NSProcessInfo::processInfo()
+                .beginActivityWithOptions_reason(options, &NSString::from_str(reason)),
+        )
+    }
+
+    impl Drop for Activity {
+        fn drop(&mut self) {
+            // SAFETY: the token comes from `beginActivityWithOptions_reason` and ends once.
+            unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
+        }
+    }
+
+    // SAFETY: the token is opaque and only handed back to `NSProcessInfo`, which is thread-safe.
+    unsafe impl Send for Activity {}
+    unsafe impl Sync for Activity {}
 }
 
 #[cfg(windows)]
@@ -137,45 +197,32 @@ impl StayAwake {
 
     #[cfg(not(windows))]
     pub fn new() -> Self {
-        // `cat` ends on EOF when this process dies, so a crash cannot leave the inhibitor behind.
-        let inhibitor = std::process::Command::new("systemd-inhibit")
-            .args([
-                "--what=idle:sleep",
-                "--who=Rusty Teams",
-                &format!("--why={REASON}"),
-                "--mode=block",
-                "cat",
-            ])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok();
         StayAwake {
-            inhibitor,
             #[cfg(target_os = "linux")]
-            _portal: portal::acquire(REASON),
+            inhibitor: linux::acquire(REASON),
+            #[cfg(target_os = "macos")]
+            activity: Some(macos::acquire(REASON)),
         }
     }
 
-    pub fn holding(&self) -> bool {
+    /// Whether the system was asked. On Linux the answer comes later; a refusal is only logged.
+    pub fn requested(&self) -> bool {
         #[cfg(windows)]
         return self.request.is_some();
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         return self.inhibitor.is_some();
+        #[cfg(target_os = "macos")]
+        return self.activity.is_some();
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+        return false;
     }
 }
 
+#[cfg(windows)]
 impl Drop for StayAwake {
     fn drop(&mut self) {
-        #[cfg(windows)]
         if let Some(request) = self.request.take() {
             platform::release(request);
-        }
-        #[cfg(not(windows))]
-        if let Some(mut inhibitor) = self.inhibitor.take() {
-            let _ = inhibitor.kill();
-            let _ = inhibitor.wait();
         }
     }
 }

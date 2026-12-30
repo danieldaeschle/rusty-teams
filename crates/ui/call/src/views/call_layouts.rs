@@ -2,11 +2,14 @@ use std::time::Instant;
 
 use app_ui_kit::render::elements::emoji_text;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_text};
+use calling::VideoKey;
+use calling::together::TOGETHER_BOT_MRI;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     popover::Popover,
+    spinner::Spinner,
     tooltip::Tooltip,
     v_flex,
 };
@@ -15,7 +18,7 @@ use gpui_kit::*;
 
 use super::avatar::person_avatar;
 use super::call_organizer::render_focus_stage;
-use super::call_view::{own_tile, person_tile};
+use super::call_view::{own_tile, person_tile, picture_filling};
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{
@@ -705,6 +708,28 @@ fn content_aside_body(
         .into_any_element()
 }
 
+fn together_body(call: &ActiveCall, now: Instant) -> AnyElement {
+    let key = VideoKey::Person(TOGETHER_BOT_MRI.to_owned());
+    let title = tr("calls.together.title");
+    let picture = match call.pictures.live(&key, now) {
+        Some(image) => picture_filling(image)
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        None => Spinner::new().into_any_element(),
+    };
+    h_flex()
+        .id("call-together")
+        .debug_selector(|| "call-together".into())
+        .group_named(title)
+        .absolute()
+        .inset_0()
+        .p(px(GRID_PADDING))
+        .items_center()
+        .justify_center()
+        .child(picture)
+        .into_any_element()
+}
+
 pub(super) fn stage_region(
     app: &Entity<AppState>,
     state: &AppState,
@@ -735,13 +760,16 @@ pub(super) fn stage_region(
     } else {
         OVERLAY_INSET
     };
-    let shows_people = hold.is_none() && !(share_stage.is_some() && layout == CallLayout::Content);
+    let shows_people = hold.is_none()
+        && layout != CallLayout::Together
+        && !(share_stage.is_some() && layout == CallLayout::Content);
     let body = match (hold, share_stage) {
         (Some(hold), _) => v_flex().absolute().inset_0().child(hold).into_any_element(),
         (None, Some(share)) if !aside => share_body(app, state, model, now, share, layout, stage),
         (None, share) => {
             let people = match layout {
                 CallLayout::Speaker => speaker_body(app, state, model, now, people_stage),
+                CallLayout::Together => together_body(call, now),
                 _ => gallery_body(app, state, model, now, people_stage),
             };
             match share {

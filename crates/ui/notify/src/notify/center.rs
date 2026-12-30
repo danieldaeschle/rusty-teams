@@ -5238,6 +5238,25 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_chosen_sound_stays_while_nobody_is_signed_in(cx: &mut TestAppContext) {
+        use crate::notify::sounds::AlertSound;
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        app.update(window, |state, _| state.mode.read_only = false);
+        center.update(window, |center, cx| {
+            center.update_settings(cx, |settings| {
+                settings.sounds.notification_sound_type = AlertSound::Tap;
+            });
+        });
+        window.run_until_parked();
+        let store = app.read_with(window, |state, _| state.store.clone());
+        let shown = center.read_with(window, |center, _| center.settings().sounds.clone());
+        assert_eq!(shown.notification_sound_type, AlertSound::Tap);
+        assert_eq!(crate::notify::settings::load(&store).sounds, shown);
+    }
+
+    #[gpui_kit::test]
     fn a_sound_preview_belongs_to_one_button_until_it_ends(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let window = cx.add_empty_window();

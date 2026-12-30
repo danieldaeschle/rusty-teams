@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::read_news;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -18,6 +19,8 @@ struct JoinForm {
     meeting_id: Entity<InputState>,
     passcode: Entity<InputState>,
     error: Option<String>,
+    /// How often it was tried: the same error is said again.
+    tries: usize,
     _subscriptions: [Subscription; 2],
 }
 
@@ -38,6 +41,7 @@ impl JoinForm {
             meeting_id,
             passcode,
             error: None,
+            tries: 0,
             _subscriptions: subscriptions,
         }
     }
@@ -61,6 +65,7 @@ impl JoinForm {
             state.join_meeting_by_id(&meeting_id, &passcode, cx)
         });
         self.error = joined.as_ref().err().cloned();
+        self.tries += 1;
         cx.notify();
         joined.is_ok()
     }
@@ -92,10 +97,9 @@ impl Render for JoinForm {
             ))
             .when_some(self.error.clone(), |form, error| {
                 form.child(
-                    div()
+                    read_news(("join-problem", self.tries), error)
                         .text_size(px(LABEL_SIZE))
-                        .text_color(theme::red_soft())
-                        .child(error),
+                        .text_color(theme::red_soft()),
                 )
             })
     }

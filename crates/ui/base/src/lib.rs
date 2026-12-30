@@ -53,6 +53,7 @@ pub mod updater;
 pub mod user_activity;
 pub mod version;
 pub mod wake;
+pub mod wifi;
 pub mod window_focus;
 
 pub const APP_NAME: &str = "Rusty Teams";

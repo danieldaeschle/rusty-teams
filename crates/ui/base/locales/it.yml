@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Puoi ricevere notifiche dai VIP (persone molto importanti) anche quando il tuo stato è Non disturbare."
     in_reports: "Identificami nei report sulle presenze"
     in_reports_detail: "Consenti all'organizzatore della riunione o dell’evento di conoscere le informazioni sulla tua partecipazione."
+    location: "Gestisci la mia posizione di lavoro"
+    location_detail: "Imposta automaticamente la mia posizione in tutti i dispositivi quando mi connetti alle reti e ai dispositivi della mia organizzazione."
+    location_hidden: "Non è possibile configurare automaticamente la tua sede di lavoro su questo dispositivo. Devi abilitare le autorizzazioni per la posizione del sistema operativo per Rusty Teams. Dopo l'abilitazione, riavvia Rusty Teams per applicare la modifica."
+    location_open: "Apri le impostazioni di privacy della posizione del sistema operativo"
   chats:
     unblock: "Sblocca"
     no_blocked: "Nessun contatto bloccato"
@@ -773,6 +777,7 @@ install:
   update_available_body: "Rusty Teams %{version} è disponibile. Hai la versione %{current}."
   update_now: Aggiorna
   update_downloading: "Download di %{version} in corso... %{percent}%"
+  update_started: "Download di %{version} in corso..."
   hide: Nascondi
   update_ready_title: Aggiornamento pronto
   update_ready_body: "%{version} è stata scaricata. Riavvia Rusty Teams per completare l'aggiornamento."
@@ -1223,6 +1228,9 @@ calls:
     size_large: Grande
     position_bottom: In basso
     position_top: In alto
+    color_black: "Nero"
+    color_white: "Bianco"
+    color_aqua: "Verde acqua"
     layout_gallery: Raccolta
     layout_speaker: Relatore
     layout_content: "Focus sul contenuto"
@@ -1507,6 +1515,7 @@ calls:
     expires_one: Scade tra 1 giorno
     view: Visualizza riepilogo
   record:
+    background_color: "Colore di sfondo"
     captions_settings: Impostazioni dei sottotitoli
     label: Registra e trascrivi
     position: Posizione
@@ -1536,6 +1545,26 @@ calls:
     no_match: Nessuna voce corrisponde alla ricerca.
     search: Cerca nella trascrizione
     title: Trascrizione
+  together:
+    needs_people: "Da 4 persone"
+    title: "Modalità Insieme"
+    apply: "Applica"
+    for_all: "Seleziona la modalità Insieme per tutti"
+    applied_by: "%{name} ha applicato la Modalità Insieme per tutti"
+    applied_for_all: "La modalità Insieme viene applicata a tutti"
+    change_scene: "Cambia scena"
+    choose_scene: "Scegli una scena"
+    confirm_title: "Attivare la visualizzazione condivisa modalità insieme?"
+    confirm_detail: "Anche le visualizzazioni dei partecipanti verranno modificate in modalità insieme."
+    scene_detail: "Quando si applica una nuova scena, la scena cambia per tutti."
+    scene_changed: "Hai cambiato la scena per tutti."
+    scene_changed_by: "%{name} ha modificato la scena."
+    scene_failed: "Impossibile applicare la scena. Riprova più tardi."
+    unavailable: "La modalità Insieme non è disponibile al momento."
+    for_all_failed: "Non è stato possibile selezionare la modalità Insieme per tutti. Riprova."
+    stop_for_all_failed: "Non è stato possibile deselezionare la modalità Insieme per tutti. Riprova."
+    stopped: "La modalità Insieme è stata interrotta"
+    turn_on: "Abilita"
   view:
     chat_bubbles: Fumetti di chat
     hide_me: Nascondimi
@@ -2494,6 +2523,8 @@ composer:
     copy: Copia
     paste: Incolla
     select_all: Seleziona tutto
+    edit_link: "Modifica link"
+    remove_link: "Rimuovi link"
   attach:
     attach_failed: "Impossibile allegare %{name}."
     button: Allega file
@@ -2592,6 +2623,8 @@ composer:
     more: Altre opzioni
     link_apply: Applica
     link_invalid: "Solo link http, https e mailto"
+    link_text: "Testo da visualizzare"
+    link_address: "Indirizzo"
     style_paragraph: Paragrafo
     style_heading_1: Titolo 1
     style_heading_2: Titolo 2

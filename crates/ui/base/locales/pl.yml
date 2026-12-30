@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Możesz otrzymywać powiadomienia od VIP(bardzo ważnych osób) nawet wtedy, gdy masz status Nie przeszkadzać."
     in_reports: "Zidentyfikuj mnie w raportach obecności"
     in_reports_detail: "Przekaż organizatorowi spotkania lub wydarzenia informacje o swojej obecności."
+    location: "Zarządzaj moją lokalizacją pracy"
+    location_detail: "Automatycznie ustaw moją lokalizację na wszystkich urządzeniach podczas łączenia się z sieciami i urządzeniami mojej organizacji."
+    location_hidden: "Nie możemy automatycznie ustawić Twojej lokalizacji pracy na tym urządzeniu. Musisz włączyć uprawnienia lokalizacji systemu operacyjnego dla usługi Rusty Teams. Po włączeniu uruchom ponownie usługę Rusty Teams, aby zastosować zmianę."
+    location_open: "Otwórz ustawienia prywatności lokalizacji systemu operacyjnego"
   chats:
     unblock: "Odblokuj"
     no_blocked: "Brak zablokowanych kontaktów"
@@ -773,6 +777,7 @@ install:
   update_available_body: "Dostępna jest wersja Rusty Teams %{version}. Masz %{current}."
   update_now: Aktualizuj
   update_downloading: "Pobieranie %{version}... %{percent}%"
+  update_started: "Pobieranie %{version}..."
   hide: Ukryj
   update_ready_title: Aktualizacja gotowa
   update_ready_body: "Pobrano %{version}. Uruchom Rusty Teams ponownie, aby dokończyć aktualizację."
@@ -1223,6 +1228,9 @@ calls:
     size_large: "Duży"
     position_bottom: "Na dole"
     position_top: "Na górze"
+    color_black: "Czarny"
+    color_white: "Biały"
+    color_aqua: "Akwamaryna"
     layout_gallery: "Galeria"
     layout_speaker: "Prelegent"
     layout_content: "Skoncentruj się na zawartości"
@@ -1507,6 +1515,7 @@ calls:
     expires_one: "Wygasa za 1 dzień"
     view: "Wyświetl podsumowanie"
   record:
+    background_color: "Kolor tła"
     captions_settings: "Ustawienia napisów"
     label: "Nagrywaj i transkrybuj"
     position: "Położenie"
@@ -1536,6 +1545,26 @@ calls:
     no_match: "Żaden wpis nie pasuje do wyszukiwania."
     search: "Szukaj w transkrypcji"
     title: "Transkrypcja"
+  together:
+    needs_people: "Od 4 osób"
+    title: "Tryb Razem"
+    apply: "Zastosuj"
+    for_all: "Wybierz tryb Razem dla wszystkich"
+    applied_by: "Użytkownik %{name} zastosował tryb Razem dla wszystkich"
+    applied_for_all: "Tryb Razem jest stosowany dla wszystkich"
+    change_scene: "Zmień scenę"
+    choose_scene: "Wybierz scenę"
+    confirm_title: "Włączyć widok udostępniony w trybie Razem?"
+    confirm_detail: "Widoki uczestników również zostaną zmienione na tryb Razem."
+    scene_detail: "Gdy zastosujesz nową scenę, zostanie ona zmieniona dla wszystkich."
+    scene_changed: "Zmieniono wygląd dla wszystkich."
+    scene_changed_by: "Uczestnik %{name} zmienił wygląd."
+    scene_failed: "Nie można zastosować wyglądu. Spróbuj ponownie później."
+    unavailable: "Tryb Razem jest obecnie niedostępny."
+    for_all_failed: "Nie można zaznaczyć trybu Razem dla wszystkich. Próbuj ponownie."
+    stop_for_all_failed: "Nie można usunąć zaznaczenia trybu Razem dla wszystkich. Próbuj ponownie."
+    stopped: "Tryb Razem został zatrzymany"
+    turn_on: "Włącz"
   view:
     chat_bubbles: "Dymki czatu"
     hide_me: "Ukryj mnie"
@@ -2494,6 +2523,8 @@ composer:
     copy: Kopiuj
     paste: Wklej
     select_all: Zaznacz wszystko
+    edit_link: "Edytuj link"
+    remove_link: "Usuń link"
   attach:
     attach_failed: "Nie udało się dołączyć: %{name}."
     button: "Dołącz plik"
@@ -2592,6 +2623,8 @@ composer:
     more: "Więcej opcji"
     link_apply: "Zastosuj"
     link_invalid: "Tylko linki http, https i mailto"
+    link_text: "Tekst do wyświetlenia"
+    link_address: "Adres"
     style_paragraph: "Akapit"
     style_heading_1: "Nagłówek 1"
     style_heading_2: "Nagłówek 2"

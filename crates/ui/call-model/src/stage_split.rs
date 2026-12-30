@@ -307,6 +307,14 @@ pub fn video_wants(
             .map(|tile| strip_tile(&tile.mri, split.plan.tile_width))
             .collect();
     }
+    if model.effective_layout() == CallLayout::Together {
+        let shown = (contain_size(stage, VIDEO_ASPECT).0, None);
+        let bot = calling::together::TOGETHER_BOT_MRI;
+        return (model.together.bot_here)
+            .then(|| sized(bot, shown.0, shown.1))
+            .into_iter()
+            .collect();
+    }
     if model.effective_layout() == CallLayout::Speaker {
         let split = speaker_split(model, stage);
         let focus_size = split.focus_size(stage);
@@ -389,6 +397,7 @@ mod tests {
             organizer: false,
             role: None,
             limits: Default::default(),
+            together_for_all: None,
         }
     }
 

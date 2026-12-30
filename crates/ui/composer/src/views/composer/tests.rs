@@ -2982,6 +2982,213 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_new_link_shows_the_text_typed_for_it(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("see ");
+        typist.press("ctrl-k");
+        typist.type_text("https://a.b");
+        typist.press("shift-tab");
+        typist.type_text("the docs");
+        typist.press("enter");
+        typist.type_text(" now");
+        assert_eq!(
+            typist.outgoing().html(),
+            "<p>see <a href=\"https://a.b\">the docs</a> now</p>"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_new_link_without_a_text_shows_its_address(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("see ");
+        typist.press("ctrl-k");
+        typist.type_text("https://a.b");
+        typist.press("enter");
+        assert_eq!(typist.value(), "see https://a.b");
+    }
+
+    #[gpui_kit::test]
+    fn a_link_text_without_an_address_keeps_the_editor_open(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("see ");
+        let composer = typist.composer.clone();
+        for open in ["ctrl-k shift-tab", "escape secondary-a ctrl-k shift-tab"] {
+            typist.press(open);
+            typist.type_text("docs");
+            typist.press("enter");
+            assert!(typist.cx.update(|cx| {
+                composer
+                    .read(cx)
+                    .link_editor
+                    .as_ref()
+                    .is_some_and(|editor| editor.refused)
+            }));
+            assert_eq!(typist.value(), "see ");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_k_in_a_link_edits_the_whole_link(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("docs");
+        typist.press("secondary-a ctrl-k");
+        typist.type_text("https://a.b");
+        typist.press("enter home right ctrl-k escape");
+        let input = typist
+            .composer
+            .read_with(typist.cx, |composer, _| composer.input.clone());
+        let selection =
+            |typist: &mut Typist| input.read_with(typist.cx, |state, _| state.selected_range());
+        assert_eq!(selection(&mut typist), 1..1);
+
+        typist.press("ctrl-k shift-tab");
+        typist.type_text("notes");
+        typist.press("tab");
+        typist.type_text("https://c.d");
+        typist.press("enter");
+        assert_eq!(
+            typist.outgoing().html(),
+            "<p><a href=\"https://c.d\">notes</a></p>"
+        );
+        typist.press("secondary-z");
+        assert_eq!(
+            typist.outgoing().html(),
+            "<p><a href=\"https://a.b\">docs</a></p>"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_link_editor_follows_a_list_marker_set_while_it_is_open(cx: &mut TestAppContext) {
+        use super::super::FormatButton;
+
+        for (text, keys) in [
+            ("docs", "secondary-a ctrl-k"),
+            ("go now", "home shift-right shift-right ctrl-k"),
+        ] {
+            let mut typist = typist(cx);
+            typist.type_text(text);
+            typist.press(keys);
+            typist.type_text("https://a.b");
+            let composer = typist.composer.clone();
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.press_format(FormatButton::Bulleted, window, cx)
+                })
+            });
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| composer.apply_link(window, cx))
+            });
+            assert_eq!(typist.value(), format!("• {text}"));
+            let linked = text.split(' ').next().unwrap();
+            assert_eq!(
+                typist.draft().link_around(&(5..5)),
+                Some((4..4 + linked.len(), "https://a.b"))
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_link_editor_opens_while_an_ime_composes(cx: &mut TestAppContext) {
+        use gpui_kit::EntityInputHandler as _;
+
+        let mut typist = typist(cx);
+        typist.type_text("see ");
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            let input = composer.read(cx).input.clone();
+            input.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, "か", None, window, cx)
+            });
+            composer.update(cx, |composer, cx| composer.open_link_editor(window, cx));
+        });
+        assert!(composer.read_with(typist.cx, |composer, _| composer.link_editor.is_some()));
+        assert_eq!(typist.draft().text(), "see か");
+    }
+
+    #[gpui_kit::test]
+    fn a_selection_inside_a_link_edits_the_whole_link(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("the docs");
+        typist.press("secondary-a ctrl-k");
+        typist.type_text("https://a.b");
+        typist.press("enter end shift-left shift-left ctrl-k");
+        typist.type_text("https://c.d");
+        typist.press("enter");
+        assert_eq!(
+            typist.outgoing().html(),
+            "<p><a href=\"https://c.d\">the docs</a></p>"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_link_text_leaves_the_list_marker_and_other_lines_out(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("- docs");
+        typist.press("secondary-a ctrl-k");
+        let composer = typist.composer.clone();
+        let text = |typist: &mut Typist| {
+            typist.cx.update(|cx| {
+                let editor = composer.read(cx).link_editor.as_ref().unwrap();
+                editor
+                    .text
+                    .as_ref()
+                    .map(|text| text.read(cx).value().to_string())
+            })
+        };
+        assert_eq!(text(&mut typist).as_deref(), Some("docs"));
+        typist.press("escape end enter");
+        typist.type_text("more");
+        typist.press("secondary-a ctrl-k");
+        assert_eq!(text(&mut typist), None);
+        typist.type_text("https://a.b");
+        typist.press("enter");
+        assert_eq!(typist.value(), "• docs\n• more");
+        assert_eq!(typist.draft().marks().len(), 2);
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_of_a_link_opens_edits_and_removes_it(cx: &mut TestAppContext) {
+        use super::super::toolbar::{EditDraftLink, OpenDraftLink, RemoveDraftLink};
+        use gpui_kit::component::native_menu::NativeMenu;
+
+        let mut typist = typist(cx);
+        typist.type_text("docs");
+        typist.press("secondary-a ctrl-k");
+        typist.type_text("https://a.b");
+        typist.press("enter home right");
+        let url = "https://a.b".to_owned();
+        typist.act(|window, cx| window.dispatch_action(Box::new(OpenDraftLink { url }), cx));
+        assert!(
+            typist
+                .cx
+                .opened_url()
+                .is_some_and(|url| url.starts_with("https://a.b"))
+        );
+        typist.act(|window, cx| window.dispatch_action(Box::new(EditDraftLink), cx));
+        let composer = typist.composer.clone();
+        assert!(composer.read_with(typist.cx, |composer, _| composer.link_editor.is_some()));
+        typist.press("escape");
+        composer.read_with(typist.cx, |composer, _| {
+            let shown = |target| {
+                !composer
+                    .link_menu(NativeMenu::new(), &target, true)
+                    .is_empty()
+            };
+            assert!(shown(1..1) && shown(1..3) && shown(4..4));
+        });
+        typist.act(|window, cx| window.dispatch_action(Box::new(RemoveDraftLink), cx));
+        composer.read_with(typist.cx, |composer, _| {
+            assert!(
+                composer
+                    .link_menu(NativeMenu::new(), &(1..1), true)
+                    .is_empty()
+            );
+        });
+        assert!(typist.draft().marks().is_empty());
+        assert_eq!(typist.value(), "docs");
+    }
+
+    #[gpui_kit::test]
     fn enter_in_a_list_links_the_url_before_the_cursor(cx: &mut TestAppContext) {
         use teams_core::{Mark, MarkKind};
 
@@ -7163,6 +7370,34 @@ two https://c.d"
         visual.simulate_keystrokes("escape");
         let open = composer.read_with(&visual, |composer, _| composer.open_menus());
         assert_eq!(open, OpenMenus::default());
+    }
+
+    #[gpui_kit::test]
+    fn a_right_click_on_a_link_opens_the_menu(cx: &mut TestAppContext) {
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        visual.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let end = composer
+                    .draft
+                    .insert_link(0, "the release notes", "https://a.b");
+                composer.commit(Some(end), window, cx);
+            })
+        });
+        visual.update(|window, cx| window.render_frame(cx));
+        let input = visual
+            .debug_bounds(super::super::COMPOSER_INPUT_TAG)
+            .unwrap();
+        let position = gpui_kit::point(input.left() + gpui_kit::px(20.), input.center().y);
+        let right = gpui_kit::MouseButton::Right;
+        visual.simulate_mouse_down(position, right, Default::default());
+        visual.simulate_mouse_up(position, right, Default::default());
+        visual.run_until_parked();
+        composer.read_with(&visual, |composer, cx| {
+            let cursor = composer.selection(cx);
+            assert!(cursor.is_empty() && cursor.start < 17);
+            assert!(composer.draft.link_around(&cursor).is_some());
+        });
     }
 
     #[gpui_kit::test]

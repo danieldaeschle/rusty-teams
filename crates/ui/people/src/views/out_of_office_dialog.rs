@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{read_news, read_text};
 use chrono::{DateTime, Local, NaiveDate, Timelike, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Disableable as _;
@@ -540,12 +541,11 @@ impl Render for OutOfOfficeForm {
                             ),
                     )
                     .child(
-                        div()
+                        read_text("out-of-office-intro", tr("out_of_office.intro"))
                             .debug_selector(|| "out-of-office-intro".into())
                             .text_size(px(LABEL_SIZE))
                             .line_height(relative(1.35))
-                            .text_color(theme::text_muted())
-                            .child(tr("out_of_office.intro")),
+                            .text_color(theme::text_muted()),
                     ),
             )
             .map(|form| {
@@ -655,10 +655,12 @@ impl Render for OutOfOfficeForm {
                             .gap(px(8.))
                             .when(schedule_unresolved, |rows| {
                                 rows.child(
-                                    div()
-                                        .text_size(px(LABEL_SIZE))
-                                        .text_color(theme::red_soft())
-                                        .child(tr("out_of_office.err_time")),
+                                    read_news(
+                                        "out-of-office-time-problem",
+                                        tr("out_of_office.err_time"),
+                                    )
+                                    .text_size(px(LABEL_SIZE))
+                                    .text_color(theme::red_soft()),
                                 )
                             })
                             .child(Self::schedule_row(
@@ -678,11 +680,10 @@ impl Render for OutOfOfficeForm {
             })
             .when_some(self.error.clone(), |form, error| {
                 form.child(
-                    div()
+                    read_news("out-of-office-problem", error)
                         .debug_selector(|| "out-of-office-error".into())
                         .text_size(px(LABEL_SIZE))
-                        .text_color(theme::red_soft())
-                        .child(error),
+                        .text_color(theme::red_soft()),
                 )
             })
     }

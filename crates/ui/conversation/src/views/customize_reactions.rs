@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use app_ui_kit::spoken::{SpokenControl as _, joined};
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -255,9 +255,8 @@ impl Render for CustomizeForm {
             .text_size(px(TEXT_SIZE))
             .text_color(theme::text())
             .child(
-                div()
-                    .text_color(theme::text_soft())
-                    .child(tr("reactions.customize_description")),
+                read_text("customize-text", tr("reactions.customize_description"))
+                    .text_color(theme::text_soft()),
             )
             .child(
                 h_flex()
@@ -267,9 +266,8 @@ impl Render for CustomizeForm {
                     .children(slots),
             )
             .child(
-                div()
-                    .text_color(theme::text_soft())
-                    .child(tr("reactions.skin_tone_text")),
+                read_text("skin-tone-text", tr("reactions.skin_tone_text"))
+                    .text_color(theme::text_soft()),
             )
             .child(h_flex().gap(px(6.)).children(tones))
     }

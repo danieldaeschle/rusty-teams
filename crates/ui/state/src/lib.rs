@@ -112,6 +112,7 @@ mod warm_thread_states;
 pub mod webview_sign_in;
 pub mod work_sign_out;
 pub mod workflows;
+pub mod workplace_link;
 
 use app_base::{
     avatar_image, diagnostics, downloads, format, regional, runtime, schedule_time, support, wake,

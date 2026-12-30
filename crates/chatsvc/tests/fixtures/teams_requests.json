@@ -234,6 +234,15 @@
         }
       }
     },
+    "choose a sound on a personal account": {
+      "source": "Teams web, `userPersonalSettings` with `toastSettings.alertSoundType`; a personal account keeps its settings in the same property of its own service",
+      "service": "personal",
+      "method": "PUT",
+      "path": "v1/users/ME/properties?name=userPersonalSettings",
+      "body": {
+        "userPersonalSettings": "<string>"
+      }
+    },
     "take a reaction back on a personal account": {
       "source": "reaction picker of the Teams desktop client 26334.1703.5459.7547 for a personal account, which sends `emoji.id`",
       "service": "personal",
@@ -748,6 +757,26 @@
         "locationId?": "<string>",
         "locationIdType?": "<number>"
       }
+    },
+    "join the office network": {
+      "source": "Teams web worker inner~1-bcc041b2085f37ac, workplace check-in with the Wi-Fi network (static trace)",
+      "service": "location",
+      "method": "PUT",
+      "path": "v1/me/endpoints/{endpoint}/location/network",
+      "body": {
+        "bssid": "<string>",
+        "ssid": "<string>",
+        "eventTime": "<string>",
+        "shouldUpdate": true,
+        "canShareLocationDetails": true
+      }
+    },
+    "leave the office network": {
+      "source": "Teams web worker inner~1-bcc041b2085f37ac, workplace check-out (static trace)",
+      "service": "location",
+      "method": "DELETE",
+      "path": "v1/me/endpoints/{endpoint}/location/wifiNetwork",
+      "body": null
     },
     "report activity": {
       "source": "presence-service `k`",

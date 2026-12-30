@@ -34,6 +34,7 @@ pub mod slot_select;
 pub mod speaker_level;
 pub mod stage_layout;
 pub mod stage_split;
+pub mod together;
 pub mod transcript;
 pub mod view_settings;
 pub mod week_grid;

@@ -46,6 +46,14 @@ fn a_call_says_what_teams_says() {
         signaling::remove_all_hands_body(from(), 3),
     );
     check(
+        "together mode for everyone",
+        organizer::together_for_all_body(from(), 4, &me.mri),
+    );
+    check(
+        "stop together mode for everyone",
+        signaling::stop_together_for_all_body(from(), 4),
+    );
+    check(
         "spotlight somebody",
         organizer::spotlight_body(from(), 4, &bo, &me.mri),
     );

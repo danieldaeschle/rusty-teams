@@ -206,6 +206,12 @@ impl<R: Remote> SyncEngine<R> {
         outcome
     }
 
+    /// The id this device is known by, while the live connection has one.
+    pub fn presence_endpoint_id(&self) -> Option<String> {
+        let endpoint = locked(&self.presence_endpoint);
+        Some(endpoint.as_ref()?.endpoint_id.clone())
+    }
+
     pub async fn resubscribe_presence(&self) -> Result<()> {
         let _subscribing = self.presence_subscribing.lock().await;
         let endpoint = locked(&self.presence_endpoint).clone();

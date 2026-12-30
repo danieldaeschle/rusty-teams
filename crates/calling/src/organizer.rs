@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use crate::roster::{AttendeeLimits, MeetingRole};
 use crate::signaling::{Callee, MEETING_MESSAGE_ID, MeetingTarget};
+use crate::together::{TOGETHER_BOT_MRI, TOGETHER_STATE};
 use crate::transfer::Replacement;
 use crate::trouter_events::{CallbackLinks, find_key};
 
@@ -248,6 +249,21 @@ pub fn spotlight_body(from: Value, sequence_number: u32, mri: &str, own_mri: &st
         body["to"] = json!([{"id": mri}]);
     }
     body
+}
+
+/// Applies together mode for everyone: a state on the bot that draws it.
+pub fn together_for_all_body(from: Value, sequence_number: u32, own_mri: &str) -> Value {
+    json!({
+        "from": from,
+        "publishedState": {
+            "stateType": TOGETHER_STATE,
+            "level": "user",
+            "content": {"pinningUserMri": own_mri},
+            "sequenceNumber": sequence_number,
+        },
+        "scope": SPECIFIED,
+        "to": [{"id": TOGETHER_BOT_MRI}],
+    })
 }
 
 pub fn lock_body(from: Value, locked: bool, sequence_number: u32) -> Value {

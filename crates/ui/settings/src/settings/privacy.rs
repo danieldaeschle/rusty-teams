@@ -1,5 +1,6 @@
 //! Teams' Settings > Privacy.
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use teams_core::ChatSettingChange;
@@ -9,7 +10,7 @@ use super::people_list::{PeopleKind, PeopleList};
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme;
-use crate::views::settings_rows::toggle_row;
+use crate::views::settings_rows::{control_row, text_button, toggle_row};
 
 pub struct PrivacyView {
     app: Entity<AppState>,
@@ -59,11 +60,35 @@ impl Render for PrivacyView {
                 ChatSettingChange::InAttendanceReports(!named),
             )
         });
+        let location = state.updates_work_location().map(|on| {
+            toggle(
+                "settings-work-location",
+                "settings.privacy.location",
+                "settings.privacy.location_detail",
+                on,
+                ChatSettingChange::UpdateLocation(!on),
+            )
+        });
+        let hidden = (state.workplace.wifi_hidden && state.updates_work_location() == Some(true))
+            .then(|| {
+                control_row(
+                    tr("settings.privacy.location_hidden"),
+                    "",
+                    text_button(
+                        "settings-open-location",
+                        tr("settings.privacy.location_open"),
+                    )
+                    .button_named(tr("settings.privacy.location_open"))
+                    .on_press(|_, _, cx| app_base::open_link::open_location_settings(cx)),
+                )
+            });
         v_flex()
             .w_full()
             .child(self.vips.clone())
             .child(receipts)
             .children(reports)
+            .children(location)
+            .children(hidden)
             .child(self.blocked.clone())
     }
 }

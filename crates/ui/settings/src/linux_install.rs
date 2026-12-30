@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use app_base::linux_desktop::{self, Layout};
+use app_ui_kit::spoken::read_text;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::{WindowExt as _, v_flex};
@@ -97,12 +98,13 @@ fn offer_install(executable: PathBuf, layout: Layout, cx: &mut App) {
                     );
                 dialog
                     .title(tr("install.title"))
+                    .accessibility_description(body.clone())
                     .w(px(DIALOG_WIDTH))
                     .child(
                         v_flex()
                             .gap(px(8.))
                             .text_color(theme::text())
-                            .child(body.clone()),
+                            .child(read_text("install-body", body.clone())),
                     )
                     .footer(footer)
             });

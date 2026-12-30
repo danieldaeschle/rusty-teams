@@ -179,7 +179,7 @@ fn main() {
         return;
     }
     // `--gpu <busy threads>`: only the comparison with the GPU, beside that much other work.
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     if arguments.next_if(|argument| argument == "--gpu").is_some() {
         let busy: usize = arguments
             .next()
@@ -364,7 +364,7 @@ fn main() {
         "blur compose i420 {SEND_WIDTH}x{SEND_HEIGHT} (incl. frame fill): {:.2} ms/frame",
         milliseconds_per_frame(started)
     );
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     gpu_against_cpu(&oval, &backdrop);
     let source = send_frame();
     let crop = Crop {
@@ -397,7 +397,7 @@ fn process_cpu() -> std::time::Duration {
 }
 
 /// CPU time of the whole process, so the CPU path's band threads count too.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn process_cpu() -> std::time::Duration {
     let mut time = libc::timespec {
         tv_sec: 0,
@@ -409,7 +409,7 @@ fn process_cpu() -> std::time::Duration {
 }
 
 /// Background replacement in the call path: matte refinement and composite, CPU and GPU.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn gpu_against_cpu(mask: &calling::mask::Mask, picture: &PicturePlanes) {
     // As in a call: one frame every 33 ms, so neither side runs warm.
     let report = |label: &str, run: &mut dyn FnMut()| {

@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "You can get notifications from VIPs (very important people) even when your status is Do not disturb."
     in_reports: "Identify me in attendance reports"
     in_reports_detail: "Let meeting or event organizer know your attendance information."
+    location: "Manage my work location"
+    location_detail: "Automatically set my location across all devices when connecting to my organization's networks and devices."
+    location_hidden: "We're unable to automatically set your work location on this device. You'll need to enable OS location permissions for Rusty Teams. Once enabled, restart Rusty Teams to apply the change."
+    location_open: "Open OS Location Privacy settings"
   chats:
     unblock: "Unblock"
     no_blocked: "No blocked contacts"
@@ -773,6 +777,7 @@ install:
   update_available_body: "Rusty Teams %{version} is available. You have %{current}."
   update_now: Update
   update_downloading: "Downloading %{version}... %{percent}%"
+  update_started: "Downloading %{version}..."
   hide: Hide
   update_ready_title: Update ready
   update_ready_body: "%{version} is downloaded. Restart Rusty Teams to finish the update."
@@ -1223,6 +1228,9 @@ calls:
     size_large: "Large"
     position_bottom: "Bottom"
     position_top: "Top"
+    color_black: "Black"
+    color_white: "White"
+    color_aqua: "Aqua"
     layout_gallery: "Gallery"
     layout_speaker: "Speaker"
     layout_content: "Focus on content"
@@ -1507,6 +1515,7 @@ calls:
     expires_one: "Expires in 1 day"
     view: "View recap"
   record:
+    background_color: "Background colour"
     captions_settings: "Captions settings"
     label: "Record and transcribe"
     position: "Position"
@@ -1536,6 +1545,26 @@ calls:
     no_match: "No entry matches the search."
     search: "Search transcript"
     title: "Transcript"
+  together:
+    needs_people: "From 4 people"
+    title: "Together mode"
+    apply: "Apply"
+    for_all: "Select together mode for everyone"
+    applied_by: "%{name} applied together mode for everyone"
+    applied_for_all: "Together mode is applied for everyone"
+    change_scene: "Change scene"
+    choose_scene: "Choose a scene"
+    confirm_title: "Turn on Together Mode shared view?"
+    confirm_detail: "Participants' views will be changed to together mode as well."
+    scene_detail: "When you apply a new scene, the scene will change for everyone."
+    scene_changed: "You've changed the scene for everyone."
+    scene_changed_by: "%{name} changed the scene."
+    scene_failed: "Couldn't apply the scene. Try again later."
+    unavailable: "Together mode isn't available right now."
+    for_all_failed: "Couldn't select together mode for everyone. Try again."
+    stop_for_all_failed: "Couldn't unselect together mode for everyone. Try again."
+    stopped: "Together mode has stopped"
+    turn_on: "Turn on"
   view:
     chat_bubbles: "Chat bubbles"
     hide_me: "Hide me"
@@ -2494,6 +2523,8 @@ composer:
     copy: Copy
     paste: Paste
     select_all: Select all
+    edit_link: "Edit link"
+    remove_link: "Remove link"
   attach:
     attach_failed: "Couldn't attach %{name}."
     button: "Attach file"
@@ -2592,6 +2623,8 @@ composer:
     more: "More options"
     link_apply: "Apply"
     link_invalid: "Only http, https and mailto links"
+    link_text: "Text to display"
+    link_address: "Address"
     style_paragraph: "Paragraph"
     style_heading_1: "Heading 1"
     style_heading_2: "Heading 2"

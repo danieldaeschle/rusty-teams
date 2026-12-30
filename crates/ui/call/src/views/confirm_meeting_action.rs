@@ -17,6 +17,7 @@ pub enum MeetingAction {
     AdmitAll,
     Lock,
     Spotlight(String),
+    TogetherForAll,
     Role(String, MeetingRole),
 }
 
@@ -45,6 +46,11 @@ impl MeetingAction {
                 Some("calls.confirm.spotlight_detail"),
                 "calls.organizer.spotlight_all",
             ),
+            Self::TogetherForAll => (
+                "calls.together.confirm_title",
+                Some("calls.together.confirm_detail"),
+                "calls.together.turn_on",
+            ),
             Self::Role(_, MeetingRole::Attendee) => (
                 "calls.confirm.role_title",
                 None,
@@ -72,6 +78,7 @@ impl MeetingAction {
                     state.toggle_call_spotlight(mri, cx);
                 }
             }
+            Self::TogetherForAll => state.set_together_for_all(true),
             Self::Role(mri, role) => state.set_call_role(mri, role, cx),
         }
     }
@@ -136,6 +143,7 @@ mod tests {
             MeetingAction::AdmitAll,
             MeetingAction::Lock,
             MeetingAction::Spotlight(person()),
+            MeetingAction::TogetherForAll,
             MeetingAction::Role(person(), MeetingRole::Attendee),
             MeetingAction::Role(person(), MeetingRole::Presenter),
         ] {

@@ -1459,6 +1459,7 @@ pub(super) async fn on_command(
             callees,
             group_thread,
         }) => {
+            let only_bot = callees.iter().all(|callee| callee.mri == TOGETHER_BOT_MRI);
             let thread = group_thread.or_else(|| s.meeting_chat.clone());
             let result = on_heap(|| {
                 s.remote.signaling.add_participants(
@@ -1474,6 +1475,10 @@ pub(super) async fn on_command(
             if result.is_err() {
                 let mris = callees.into_iter().map(|callee| callee.mri).collect();
                 control.send(CallUpdate::InviteFailed(mris));
+            }
+            if only_bot && let Err(error) = &result {
+                timeline.record("together mode bot", error.to_string());
+                return Ok(DriveStep::Next);
             }
             report_organizer_result(
                 result,
@@ -1553,6 +1558,46 @@ pub(super) async fn on_command(
                 control.send(CallUpdate::Capability(s.capability));
             }
             control.send(CallUpdate::MeetingOptionsSaved(update));
+        }
+        Some(CallCommand::ChooseTogetherScene(url)) => {
+            let bot = (s.roster.together_bot()).and_then(|bot| bot.data_source);
+            let sent = match (bot, &s.current.data_channel) {
+                (Some(bot), Some(channel)) => {
+                    s.together_messages += 1;
+                    let message = select_scene_message(&url, s.together_messages).to_string();
+                    let sequence = (s.together_messages - 1) as u16;
+                    let bytes = packetize(TOGETHER_DATA_ID, sequence, bot, message.as_bytes());
+                    channel.send(&bytes, true).is_ok()
+                }
+                _ => false,
+            };
+            timeline.record("together mode scene", format!("sent {sent}"));
+            if !sent {
+                control.send(CallUpdate::TogetherScene(TogetherNews::SceneRefused));
+            }
+        }
+        Some(CallCommand::TogetherForAll(on)) => {
+            let (signaling, conversation, own) = (
+                &s.remote.signaling,
+                &s.remote.conversation,
+                &s.remote.participant,
+            );
+            let (result, notice) = if on {
+                (
+                    on_heap(|| signaling.together_for_all(conversation, own)).await,
+                    TOGETHER_FOR_ALL_FAILED_NOTICE,
+                )
+            } else {
+                let stopped = on_heap(|| signaling.stop_together_for_all(conversation, own)).await;
+                (stopped.map(|()| 200), STOP_TOGETHER_FOR_ALL_FAILED_NOTICE)
+            };
+            report_organizer_result(
+                result,
+                "together mode for everyone",
+                notice,
+                control,
+                timeline,
+            );
         }
         Some(CallCommand::Spotlight { mri }) => {
             let result = on_heap(|| {

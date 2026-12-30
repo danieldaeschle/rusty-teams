@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::read_text;
 use calling::{RecordingKind, SPOKEN_LANGUAGES};
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::WindowExt as _;
@@ -117,8 +118,10 @@ pub fn open_start_dialog(
                 start_picked(cx);
                 window.close_dialog(cx);
             });
+        let detail = tr("calls.record.spoken_language_detail");
         dialog
             .title(RecordAction::Start(kind).label())
+            .accessibility_description(detail.clone())
             .w(px(DIALOG_WIDTH))
             .on_ok(move |_, _, cx| {
                 on_enter(cx);
@@ -130,10 +133,9 @@ pub fn open_start_dialog(
                     .gap(px(12.))
                     .child(language_section(&select))
                     .child(
-                        div()
+                        read_text("spoken-language-detail", detail)
                             .text_size(theme::text_small())
-                            .text_color(theme::text_muted())
-                            .child(tr("calls.record.spoken_language_detail")),
+                            .text_color(theme::text_muted()),
                     ),
             )
             .footer(DialogFooter::new().child(cancel).child(start))

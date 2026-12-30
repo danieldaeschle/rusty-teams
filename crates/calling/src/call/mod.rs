@@ -84,7 +84,7 @@ use crate::captions::{
     parse_caption_message, parse_language_detections,
 };
 use crate::control::{CallCommand, CallControl, CallUpdate, Progress};
-use crate::data_channel::Depacketizer;
+use crate::data_channel::{Depacketizer, packetize};
 use crate::device_watch::{self, Debounce};
 use crate::devices::{self, AppliedDevice, AudioDevice, DeviceChoice, Flow, Reselect};
 use crate::diagnostics::{CallDiagnostics, StatsSample};
@@ -120,7 +120,8 @@ use crate::notices::{
     RECORDING_STOP_FAILED_NOTICE, REMOVE_PARTICIPANT_FAILED_NOTICE, RESUME_FAILED_NOTICE,
     SHARE_QUEUED_NOTICE, SHARE_REFUSED_NOTICE, SHARE_STOPPED_GROUP_CALL_NOTICE,
     SHARING_START_NOTICE, SPEAKING_WHILE_MUTED_NOTICE, SPOTLIGHT_FAILED_NOTICE,
-    STOP_SPOTLIGHT_FAILED_NOTICE, TRANSFER_CALL_FAILED_NOTICE, TRANSFER_FAILED_NOTICE,
+    STOP_SPOTLIGHT_FAILED_NOTICE, STOP_TOGETHER_FOR_ALL_FAILED_NOTICE,
+    TOGETHER_FOR_ALL_FAILED_NOTICE, TRANSFER_CALL_FAILED_NOTICE, TRANSFER_FAILED_NOTICE,
     TRANSFER_NOT_ALLOWED_NOTICE, TRANSFERRING_NOTICE, VIDEO_FAILED_NOTICE,
     WHITEBOARD_OPEN_FAILED_NOTICE, WHITEBOARDS_MEETINGS_ONLY_NOTICE, notice_with_detail,
 };
@@ -149,6 +150,9 @@ use crate::signaling::{
 use crate::software_audio::{SoftwareAudio, SoftwareAudioPlan};
 use crate::state::{CallSignal, CallState};
 use crate::timeline::{Timeline, TimelineEntry};
+use crate::together::{
+    TOGETHER_BOT_MRI, TOGETHER_DATA_ID, TogetherNews, parse_together_message, select_scene_message,
+};
 use crate::transfer::{Replacement, TransferEvent, TransferTarget};
 use crate::trouter_events::{
     CallEnd, CallEvent, CallbackLinks, ProgressStatus, callback_tag, classify, decode_body,
@@ -497,8 +501,8 @@ impl CallEngine {
         let stay_awake = crate::awake::StayAwake::new();
         timeline.record(
             "stay awake",
-            if stay_awake.holding() {
-                "system and display kept awake"
+            if stay_awake.requested() {
+                "asked to keep the system and display awake"
             } else {
                 "not available"
             },

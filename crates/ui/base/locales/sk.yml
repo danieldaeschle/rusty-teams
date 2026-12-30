@@ -466,6 +466,10 @@ settings:
     manage_vips_detail: "Môžete dostávať oznámenia od VIPveľmi dôležitých ľudí aj v prípade, že máte nastavený stav Nerušiť."
     in_reports: "Identifikovať ma v zostavách o účasti"
     in_reports_detail: "Poskytnite organizátorovi schôdze alebo udalosti informácie o svojej dochádzke."
+    location: "Spravovať moju polohu práce"
+    location_detail: "Automaticky nastaviť moju polohu vo všetkých zariadeniach pri pripájaní k sieťam a zariadeniam mojej organizácie."
+    location_hidden: "Nepodarilo sa nám automaticky nastaviť vašu polohu práce v tomto zariadení. Budete musieť povoliť prístupové povolenia operačného systému na polohu pre aplikáciu Rusty Teams. Po zapnutí reštartujte aplikáciu Rusty Teams, aby sa zmena použila."
+    location_open: "Otvoriť nastavenia ochrany osobných údajov operačného systému"
   chats:
     unblock: "Odblokovať"
     no_blocked: "Žiadne zablokované kontakty"
@@ -773,6 +777,7 @@ install:
   update_available_body: "Je dostupná verzia Rusty Teams %{version}. Momentálne používate verziu %{current}."
   update_now: Aktualizovať
   update_downloading: "Sťahuje sa verzia %{version}... %{percent}%"
+  update_started: "Sťahuje sa verzia %{version}..."
   hide: Skryť
   update_ready_title: Aktualizácia je pripravená
   update_ready_body: "Verzia %{version} je stiahnutá. Reštartujte Rusty Teams a dokončite aktualizáciu."
@@ -1223,6 +1228,9 @@ calls:
     size_large: "Veľké"
     position_bottom: "Dole"
     position_top: "Hore"
+    color_black: "Čierna"
+    color_white: "Biela"
+    color_aqua: "Akvamarínová"
     layout_gallery: "Galéria"
     layout_speaker: "Rečník"
     layout_content: "Zamerať sa na obsah"
@@ -1507,6 +1515,7 @@ calls:
     expires_one: "Platnosť vyprší o 1 deň"
     view: "Zobraziť rekapituláciu"
   record:
+    background_color: "Farba pozadia"
     captions_settings: "Nastavenia titulkov"
     label: "Zaznamenať a prepísať"
     position: "Poloha"
@@ -1536,6 +1545,26 @@ calls:
     no_match: "Vyhľadávaniu nezodpovedá žiadna položka."
     search: "Hľadať v prepise"
     title: "Prepis"
+  together:
+    needs_people: "Od 4 osôb"
+    title: "Režim Spolu"
+    apply: "Použiť"
+    for_all: "Vybrať režim Spolu pre všetkých"
+    applied_by: "Používateľ %{name} použil režim Spoločne pre všetkých"
+    applied_for_all: "Režim Spoločne platí pre všetkých"
+    change_scene: "Zmeniť scénu"
+    choose_scene: "Vyberte scénu"
+    confirm_title: "Chcete zapnúť zdieľané zobrazenie režimu Spolu?"
+    confirm_detail: "Zobrazenia účastníkov sa zmenia aj na režim Spolu."
+    scene_detail: "Keď použijete novú scénu, scéna sa zmení pre každého."
+    scene_changed: "Zmenili ste scénu pre všetkých."
+    scene_changed_by: "%{name} zmenil/-a scénu."
+    scene_failed: "Nepodarilo sa použiť scénu. Skúste to znova neskôr."
+    unavailable: "Režim Spolu momentálne nie je k dispozícii."
+    for_all_failed: "Nepodarilo sa vybrať režim Spolu pre všetkých. Skúste to znova."
+    stop_for_all_failed: "Nepodarilo sa zrušiť výber režimu Spolu pre všetkých. Skúste to znova."
+    stopped: "Režim Spolu sa zastavil"
+    turn_on: "Zapnúť"
   view:
     chat_bubbles: "Bubliny chatu"
     hide_me: "Skryť ma"
@@ -2494,6 +2523,8 @@ composer:
     copy: Kopírovať
     paste: Vložiť
     select_all: Vybrať všetko
+    edit_link: "Upraviť odkaz"
+    remove_link: "Odstrániť odkaz"
   attach:
     attach_failed: "Nepodarilo sa priložiť %{name}."
     button: "Priložiť súbor"
@@ -2592,6 +2623,8 @@ composer:
     more: "Ďalšie možnosti"
     link_apply: "Použiť"
     link_invalid: "Iba odkazy http, https a mailto"
+    link_text: "Text na zobrazenie"
+    link_address: "Adresa"
     style_paragraph: "Odsek"
     style_heading_1: "Nadpis 1"
     style_heading_2: "Nadpis 2"

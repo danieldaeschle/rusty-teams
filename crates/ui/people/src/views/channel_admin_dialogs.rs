@@ -1,4 +1,5 @@
 use super::widgets::icon;
+use app_ui_kit::spoken::read_news;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -488,10 +489,9 @@ impl Render for EditChannelForm {
             ))
             .when_some(problem, |form, problem| {
                 form.child(
-                    div()
+                    read_news("channel-problem", problem)
                         .text_size(px(ERROR_SIZE))
-                        .text_color(theme::red_soft())
-                        .child(problem),
+                        .text_color(theme::red_soft()),
                 )
             })
             .child(labeled(

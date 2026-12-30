@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use app_ui_kit::spoken::read_text;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::{Disableable as _, WindowExt as _, v_flex};
@@ -66,10 +67,9 @@ pub fn open_share_contact(
                             .child(people.clone()),
                     )
                     .child(
-                        div()
+                        read_text("share-contact-info", tr("share_contact.info"))
                             .text_size(theme::text_small())
-                            .text_color(theme::text_muted())
-                            .child(tr("share_contact.info")),
+                            .text_color(theme::text_muted()),
                     ),
             )
             .on_ok(|_, _, _| false)

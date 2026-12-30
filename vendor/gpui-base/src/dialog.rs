@@ -6,9 +6,9 @@ use std::{
 
 use gpui::{
     AnyElement, App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    MouseButton, ParentElement, Pixels, RenderOnce, Role, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, anchored, deferred, div, point, prelude::FluentBuilder as _,
-    px,
+    MouseButton, ParentElement, Pixels, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, anchored, deferred, div,
+    point, prelude::FluentBuilder as _, px,
 };
 use smallvec::SmallVec;
 
@@ -21,6 +21,22 @@ type Closed = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type CloseRequest = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type OpenRequest = Rc<dyn Fn(&mut Window, &mut App)>;
 type OpenChange = Rc<dyn Fn(bool, DialogChangeReason, &mut Window, &mut App)>;
+
+/// The words of an element that is only text, for its name in the accessibility tree.
+pub fn plain_text(element: &mut AnyElement) -> Option<SharedString> {
+    let text = match element.downcast_mut::<SharedString>() {
+        Some(text) => text.clone(),
+        None => SharedString::from(*element.downcast_mut::<&'static str>()?),
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+fn only_text(children: &mut [AnyElement]) -> Option<SharedString> {
+    match children {
+        [child] => plain_text(child),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DialogChangeReason {
@@ -125,6 +141,8 @@ pub struct Dialog {
     style: StyleRefinement,
     focus: FocusHandle,
     role: Role,
+    accessibility_label: Option<SharedString>,
+    accessibility_description: Option<SharedString>,
     layer: usize,
     keyboard: bool,
     overlay_closable: bool,
@@ -283,9 +301,13 @@ impl ParentElement for DialogTitle {
     }
 }
 impl RenderOnce for DialogTitle {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let title = only_text(&mut self.children);
         self.base
             .id("dialog-title")
+            .when_some(title, |this, title| {
+                this.role(Role::Heading).aria_label(title)
+            })
             .children(self.children)
             .refine_style(&self.style)
     }
@@ -325,9 +347,13 @@ impl ParentElement for DialogDescription {
     }
 }
 impl RenderOnce for DialogDescription {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let description = only_text(&mut self.children);
         self.base
             .id("dialog-description")
+            .when_some(description, |this, description| {
+                this.role(Role::Label).aria_value(description)
+            })
             .children(self.children)
             .refine_style(&self.style)
     }
@@ -426,6 +452,8 @@ impl Dialog {
             style: StyleRefinement::default(),
             focus: cx.focus_handle(),
             role: Role::Dialog,
+            accessibility_label: None,
+            accessibility_description: None,
             layer: 0,
             keyboard: true,
             overlay_closable: true,
@@ -488,6 +516,16 @@ impl Dialog {
     }
     pub(crate) fn role(mut self, role: Role) -> Self {
         self.role = role;
+        self
+    }
+    /// The name a screen reader says when the dialog opens, usually its title.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
+    }
+    /// What a screen reader says after the name when the dialog opens.
+    pub fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.accessibility_description = Some(description.into());
         self
     }
     #[doc(hidden)]
@@ -561,6 +599,12 @@ impl RenderOnce for Dialog {
                     .items_center()
                     .justify_center()
                     .role(self.role)
+                    .when_some(self.accessibility_label, |this, label| {
+                        this.aria_label(label)
+                    })
+                    .when_some(self.accessibility_description, |this, description| {
+                        this.aria_description(description)
+                    })
                     .track_focus(&self.focus)
                     .focus_trap(format!("dialog-{}", self.layer), &self.focus)
                     .when(self.keyboard, |this| this.key_context(CONTEXT))

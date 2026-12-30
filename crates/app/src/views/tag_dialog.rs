@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use app_ui_kit::spoken::read_news;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -294,11 +295,10 @@ impl TagForm {
     }
 }
 
-fn hint(text: String) -> Div {
-    div()
+fn hint(text: String) -> Stateful<Div> {
+    read_news("tag-hint", text)
         .text_size(theme::text_small())
         .text_color(theme::text_muted())
-        .child(text)
 }
 
 impl Render for TagForm {

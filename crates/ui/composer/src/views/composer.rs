@@ -254,6 +254,12 @@ struct HistoryStep {
 
 struct LinkEditor {
     range: Range<usize>,
+    /// The draft text `range` belongs to. The format bar or a loaded picture can change it.
+    draft_text: String,
+    /// What was selected before, for the way back into the message.
+    selection: Range<usize>,
+    /// `None` when the selection has more than one line or pictures a text field cannot hold.
+    text: Option<Entity<InputState>>,
     field: Entity<InputState>,
     refused: bool,
     _edits: Subscription,
