@@ -1,13 +1,17 @@
-use app_base::open_link::open_url;
+use std::sync::Arc;
+
+use app_base::task_dialog::sdk::{HostContext, HostPage};
+use chatsvc::cards::task_url_allowed;
 use gpui_kit::*;
 use store::ChatRecord;
-use teams_core::{ChatApp, StorylinePolicy, entity_tab_link, is_notes_chat};
+use teams_core::{StorylinePolicy, entity_tab_link, is_notes_chat};
 
 use crate::account_context::TeamsContext;
 use crate::app_state::{AppEvent, AppState};
 use crate::backend::Engine;
 use crate::data::{Directory, Person, is_one_on_one, one_on_one_bot, others};
 use crate::runtime;
+use crate::task_dialog::fetch_identity;
 
 pub const STORYLINE_APP_ID: &str = "683f3525-d193-4a67-8d91-22093beab1ca";
 pub const STORYLINE_ENTITY_ID: &str = "storyline";
@@ -56,30 +60,84 @@ pub fn can_show_storyline_tab(
     !directory.is_external(partner_id)
 }
 
-pub fn storyline_fallback_url(chat_id: &str) -> String {
+/// The tab in Teams itself, for a browser: the page of the tab works only inside Teams.
+pub fn storyline_link(chat_id: &str) -> String {
     entity_tab_link(chat_id, STORYLINE_APP_ID, STORYLINE_ENTITY_ID)
 }
 
-pub fn storyline_url(chat_id: &str, app: Option<&ChatApp>) -> String {
-    app.and_then(|app| app.static_tab(STORYLINE_ENTITY_ID))
-        .map(|tab| tab.content_url.clone())
-        .unwrap_or_else(|| storyline_fallback_url(chat_id))
+/// The address that Teams web opens for the tab: the storyline of one person. The start page of the
+/// app shows nothing.
+fn page_url(user_id: &str, session_id: &str) -> Option<String> {
+    uuid::Uuid::parse_str(user_id).ok()?;
+    Some(format!(
+        "https://engage.cloud.microsoft/teams-branded-exp/officeusers/{user_id}/storyline?hostappname=Teams&appsessionid={session_id}"
+    ))
 }
 
-pub async fn resolve_storyline_url(engine: &Engine, chat_id: &str) -> String {
-    let app = match engine.user_apps().await {
-        Ok(apps) => apps
-            .into_iter()
-            .find(|app| app.app_id.eq_ignore_ascii_case(STORYLINE_APP_ID)),
+/// Whose storyline the chat shows: the other person's, in the notes chat the user's own.
+pub fn storyline_person(chat: &ChatRecord, me: Option<&Person>) -> Option<String> {
+    if is_self_chat(chat, me) {
+        return me.map(|me| me.user_id.clone());
+    }
+    others(chat, me).into_iter().next()?.0
+}
+
+/// The page of the tab inside our host page, with what the app may ask about.
+#[derive(Clone)]
+pub struct StorylinePage {
+    pub html: String,
+    pub context: HostContext,
+}
+
+pub async fn storyline_page(
+    engine: Arc<Engine>,
+    chat_id: &str,
+    person_id: &str,
+) -> Option<StorylinePage> {
+    let apps = match engine.user_apps().await {
+        Ok(apps) => apps,
         Err(error) => {
-            log::warn!("storyline user_apps lookup failed: {error}");
-            None
+            log::warn!("storyline apps: {error}");
+            return None;
         }
     };
-    storyline_url(chat_id, app)
+    let app = apps
+        .iter()
+        .find(|app| app.app_id.eq_ignore_ascii_case(STORYLINE_APP_ID))?;
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let url = page_url(person_id, &session_id)?;
+    if !task_url_allowed(&app.valid_domains, &url) {
+        log::warn!("storyline: refused a page outside the app's domains");
+        return None;
+    }
+    let web_application_resource = app.web_application_resource.clone();
+    let identity = fetch_identity(Some(engine.clone())).await;
+    let context = HostContext {
+        user_id: identity.user_id,
+        user_display_name: identity.display_name,
+        tenant_id: identity.tenant_id,
+        conversation_id: chat_id.to_owned(),
+        app_id: STORYLINE_APP_ID.to_owned(),
+        session_id,
+        dark: crate::theme::custom::is_dark(crate::theme::background_hex()),
+        web_application_resource,
+        tab: Some(STORYLINE_ENTITY_ID.to_owned()),
+    };
+    let html = HostPage {
+        task_url: &url,
+        background: crate::theme::background_hex(),
+        token_acquirer_script: &session::token_acquirer_script(),
+    }
+    .html();
+    Some(StorylinePage { html, context })
 }
 
 impl AppState {
+    pub fn storyline_person(&self, chat_id: &str) -> Option<String> {
+        let chat = self.sidebar.chats.iter().find(|chat| chat.id == chat_id)?;
+        storyline_person(chat, self.directory.me.as_ref())
+    }
+
     pub fn can_show_storyline_tab(&self, chat_id: &str) -> bool {
         let Some(chat) = self.sidebar.chats.iter().find(|chat| chat.id == chat_id) else {
             return false;
@@ -119,22 +177,6 @@ impl AppState {
         })
         .detach();
     }
-
-    pub fn open_storyline_tab(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        let chat_id = chat_id.to_owned();
-        let Some(engine) = self.engine.clone().filter(|_| !self.mode.demo) else {
-            open_url(cx, &storyline_fallback_url(&chat_id));
-            return;
-        };
-        let lookup = runtime::spawn(async move { resolve_storyline_url(&engine, &chat_id).await });
-        cx.spawn(async move |_, cx| {
-            let Some(url) = lookup.await.ok() else {
-                return;
-            };
-            cx.update(|cx| open_url(cx, &url));
-        })
-        .detach();
-    }
 }
 
 #[cfg(test)]
@@ -142,7 +184,7 @@ mod tests {
     use store::{ChatRecord, MemberRecord};
     use teams_core::StorylinePolicy;
 
-    use super::{can_show_storyline_tab, storyline_fallback_url};
+    use super::{can_show_storyline_tab, page_url, storyline_link, storyline_person};
     use crate::data::{Directory, Person};
 
     fn me() -> Person {
@@ -335,8 +377,8 @@ mod tests {
     }
 
     #[test]
-    fn fallback_url_targets_storyline_entity() {
-        let url = storyline_fallback_url("19:a@unq.gbl.spaces");
+    fn the_browser_opens_the_tab_in_teams() {
+        let url = storyline_link("19:a@unq.gbl.spaces");
         assert!(url.starts_with(
             "https://teams.microsoft.com/l/entity/683f3525-d193-4a67-8d91-22093beab1ca/storyline?context="
         ));
@@ -356,31 +398,19 @@ mod tests {
     }
 
     #[test]
-    fn storyline_url_uses_static_tab_and_keeps_chat_context_fallback() {
-        assert_eq!(
-            super::storyline_url("19:a@unq.gbl.spaces", None),
-            storyline_fallback_url("19:a@unq.gbl.spaces")
-        );
+    fn the_page_is_the_storyline_of_the_other_person_or_my_own() {
+        let mine = me();
+        let person = |chat| storyline_person(&chat, Some(&mine));
+        assert_eq!(person(colleague_chat()).as_deref(), Some("colleague-1"));
+        assert_eq!(person(self_chat()).as_deref(), Some("me-1"));
 
-        let app = teams_core::ChatApp {
-            app_id: super::STORYLINE_APP_ID.into(),
-            name: "Viva Engage".into(),
-            short_description: None,
-            bot_ids: Vec::new(),
-            icon_url: None,
-            accent_color: None,
-            web_application_resource: Some("api://engage.cloud.microsoft/app-1".into()),
-            valid_domains: vec!["engage.cloud.microsoft".into()],
-            static_tabs: vec![teams_core::StaticTab {
-                entity_id: "storyline".into(),
-                name: Some("Storyline".into()),
-                content_url: "https://engage.cloud.microsoft/storyline".into(),
-                website_url: Some("https://engage.cloud.microsoft/web".into()),
-            }],
-        };
+        let id = "00000000-0000-4000-8000-000000000001";
         assert_eq!(
-            super::storyline_url("19:a@unq.gbl.spaces", Some(&app)),
-            "https://engage.cloud.microsoft/storyline"
+            page_url(id, "session-1").unwrap(),
+            format!(
+                "https://engage.cloud.microsoft/teams-branded-exp/officeusers/{id}/storyline?hostappname=Teams&appsessionid=session-1"
+            )
         );
+        assert_eq!(page_url("../feed", "session-1"), None);
     }
 }

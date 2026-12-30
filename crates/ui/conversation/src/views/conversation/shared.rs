@@ -1123,14 +1123,7 @@ impl ConversationView {
             .definition_id
             .eq_ignore_ascii_case(state::storyline::STORYLINE_APP_ID)
         {
-            if let Some(Selection::Chat(chat_id)) = self
-                .current
-                .as_ref()
-                .map(|current| current.selection.clone())
-            {
-                self.app
-                    .update(cx, |state, cx| state.open_storyline_tab(&chat_id, cx));
-            }
+            self.open_storyline_in_browser(cx);
             return;
         }
         let resolved = self.tab_links.get(&tab.tab_id).map(String::as_str);

@@ -1,6 +1,8 @@
 use app_base::open_link::open_url;
+use app_base::task_dialog::sdk::{self, Effect};
 use app_viewers::web_embed::Native;
 use gpui_kit::*;
+use state::storyline::{StorylinePage, storyline_link, storyline_page};
 
 use super::ConversationView;
 use crate::app_state::Selection;
@@ -9,23 +11,20 @@ use crate::theme;
 use crate::views::channel_tabs::ChannelPane;
 
 struct StorylineShown {
-    url: String,
-    native: Option<Native>,
-    _new_windows: Task<()>,
+    native: Native,
+    _messages: Task<()>,
 }
 
 impl Drop for StorylineShown {
     fn drop(&mut self) {
-        if let Some(native) = self.native.take() {
-            native.close();
-        }
+        self.native.close();
     }
 }
 
 #[derive(Default)]
 pub(super) struct StorylinePane {
     generation: u64,
-    url: Option<String>,
+    page: Option<StorylinePage>,
     lookup_task: Option<Task<()>>,
     shown: Option<StorylineShown>,
 }
@@ -48,104 +47,97 @@ impl ConversationView {
             return;
         };
         let chat_id = chat_id.clone();
-        self.storyline.generation += 1;
-        self.storyline.url = None;
-        self.storyline.shown = None;
-        self.storyline.lookup_task = None;
-
+        self.close_storyline();
         let state = self.app.read(cx);
-        let engine = state.engine.clone().filter(|_| !state.mode.demo);
-        let Some(engine) = engine else {
-            self.storyline.url = Some(state::storyline::storyline_fallback_url(&chat_id));
-            cx.notify();
+        if state.mode.demo {
+            return;
+        }
+        let engine = state.engine.clone().filter(|_| state.web_pages.is_some());
+        let Some((engine, person_id)) = engine.zip(state.storyline_person(&chat_id)) else {
+            self.leave_storyline_for_browser(cx);
             return;
         };
         let generation = self.storyline.generation;
-        let receiver = runtime::spawn(async move {
-            state::storyline::resolve_storyline_url(&engine, &chat_id).await
-        });
-        let task = cx.spawn(async move |this, cx| {
-            let Ok(url) = receiver.await else {
-                return;
-            };
+        let page =
+            runtime::spawn(async move { storyline_page(engine, &chat_id, &person_id).await });
+        self.storyline.lookup_task = Some(cx.spawn(async move |this, cx| {
+            let page = page.await.ok().flatten();
             this.update(cx, |this, cx| {
                 if generation != this.storyline.generation {
                     return;
                 }
                 this.storyline.lookup_task = None;
-                this.storyline.url = Some(url);
+                if page.is_none() {
+                    this.leave_storyline_for_browser(cx);
+                }
+                this.storyline.page = page;
                 cx.notify();
             })
             .ok();
-        });
-        self.storyline.lookup_task = Some(task);
+        }));
+    }
+
+    /// Opens the tab in Teams web and goes back to the messages.
+    fn leave_storyline_for_browser(&mut self, cx: &mut Context<Self>) {
+        self.open_storyline_in_browser(cx);
+        self.select_pane(ChannelPane::Posts, cx);
+    }
+
+    pub(super) fn open_storyline_in_browser(&self, cx: &mut App) {
+        if let Some(Selection::Chat(chat_id)) =
+            self.current.as_ref().map(|current| &current.selection)
+        {
+            open_url(cx, &storyline_link(chat_id));
+        }
     }
 
     pub(super) fn close_storyline(&mut self) {
         self.storyline.generation += 1;
-        self.storyline.url = None;
+        self.storyline.page = None;
         self.storyline.lookup_task = None;
         self.storyline.shown = None;
     }
 
     fn sync_storyline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(url) = self.storyline.url.clone() else {
+        if self.storyline.shown.is_some() {
+            return;
+        }
+        let Some(StorylinePage { html, context }) = self.storyline.page.clone() else {
             return;
         };
-        if self
-            .storyline
-            .shown
-            .as_ref()
-            .is_some_and(|shown| shown.url == url)
-        {
+        let profile = self.app.read(cx).web_pages.clone();
+        let opened = profile.and_then(|profile| Native::open_hosted(&profile, html, window));
+        let Some((native, mut messages)) = opened else {
+            cx.defer_in(window, |this, _, cx| this.leave_storyline_for_browser(cx));
             return;
-        }
-        self.storyline.shown = None;
-        let state = self.app.read(cx);
-        if state.mode.demo {
-            self.storyline.shown = Some(StorylineShown {
-                url,
-                native: None,
-                _new_windows: Task::ready(()),
-            });
-            return;
-        }
-        let profile = state.web_pages.clone();
-        let opened = profile.and_then(|profile| Native::open(&profile, &url, window));
-        let Some((native, mut new_windows)) = opened else {
-            self.storyline.url = None;
-            let view = cx.weak_entity();
-            cx.defer(move |cx| {
-                open_url(cx, &url);
-                view.update(cx, |this, cx| {
-                    if this.storyline_active() {
-                        this.select_pane(ChannelPane::Posts, cx);
+        };
+        let task = cx.spawn(async move |this, cx| {
+            while let Some(raw) = messages.recv().await {
+                let handled = sdk::handle(&raw, &context);
+                let alive = this.update(cx, |this, cx| {
+                    if let Some(shown) = &this.storyline.shown {
+                        for directive in &handled.directives {
+                            shown.native.post(directive.to_string());
+                        }
                     }
-                })
-                .ok();
-            });
-            return;
-        };
-        let view = cx.weak_entity();
-        let fallback_url = url.clone();
-        let task = cx.spawn(async move |_, cx| {
-            while let Some(target) = new_windows.recv().await {
-                cx.update(|cx| open_url(cx, &target));
+                    if let Some(Effect::OpenLink(link)) = handled.effect {
+                        open_url(cx, &link);
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
             }
-            cx.update(|cx| {
-                view.update(cx, |this, cx| {
-                    if this.storyline_active() {
-                        open_url(cx, &fallback_url);
-                        this.select_pane(ChannelPane::Posts, cx);
-                    }
-                })
-                .ok();
-            });
+            this.update(cx, |this, cx| {
+                if this.storyline_active() {
+                    this.leave_storyline_for_browser(cx);
+                }
+            })
+            .ok();
         });
         self.storyline.shown = Some(StorylineShown {
-            url,
-            native: Some(native),
-            _new_windows: task,
+            native,
+            _messages: task,
         });
     }
 
@@ -168,14 +160,10 @@ impl ConversationView {
                         let visible = !covers
                             .iter()
                             .any(|cover| cover.intersect(&bounds) == bounds);
-                        if let Some(native) = view
-                            .read(cx)
-                            .storyline
-                            .shown
-                            .as_ref()
-                            .and_then(|shown| shown.native.as_ref())
-                        {
-                            native.place(bounds, &covers, window.scale_factor(), visible);
+                        if let Some(shown) = &view.read(cx).storyline.shown {
+                            shown
+                                .native
+                                .place(bounds, &covers, window.scale_factor(), visible);
                         }
                     },
                 )

@@ -3765,6 +3765,7 @@ impl Commands {
                 .iter()
                 .filter(|event| {
                     asked.conversations.is_empty()
+                        || matches!(event.kind, EventKind::ConnectionChanged { .. })
                         || asked
                             .conversations
                             .iter()

@@ -17,6 +17,7 @@ Columns: R = read, W = write. "Graph?" = could Graph replace it.
 | `teams.live.com/robots.txt` | page load | `crates/session/src/app.rs` | parked tab of a personal account (ADR 0067) | R | no |
 | `outlook.office.com/mail/`, `outlook.cloud.microsoft/mail/`, `outlook.cloud.microsoft/owa/favicon.ico` | page load | `crates/browser/src/targets.rs`, `crates/session/src/app.rs`, `crates/webview/src/host.rs` | second token source (Graph `Chat.*` tokens), parked tab | R | no |
 | `teams.cloud.microsoft/__rusty/dialog` | page load (served locally) | `crates/ui/base/src/task_dialog/sdk.rs`, `crates/webview/src/host_dialog.rs` | task dialog host origin | R | no |
+| `engage.cloud.microsoft/teams-branded-exp/officeusers/{userId}/storyline` | page load | `crates/ui/state/src/storyline.rs` | Storyline tab of a one-on-one chat (Windows), token for the resource `https://engage.cloud.microsoft/teams-branded-exp` of the Engage app. Source: Teams web | R | no |
 | bot task dialog URL (server data) | page load | `crates/webview/src/host_dialog.rs` | bot task dialogs | R | no - third-party hosts |
 
 Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.office.com`, `presence.teams.microsoft.com`, `outlook.office.com`, `api.spaces.skype.com`; `crates/chatsvc/src/channel_notifications.rs` - `uis.teams.microsoft.com`; chatsvcagg for CSA.

@@ -137,6 +137,14 @@ const EVENT_TYPES: &[EventType] = &[
         payload_schema: late_message_payload,
     },
     EventType {
+        name: "teams.connection_changed",
+        title: "Connection changed",
+        description: "Live updates from Teams stopped (lost), work again (restored) or some were dropped (messages_missed).",
+        kind: "connection_changed",
+        conversation_filter: false,
+        payload_schema: connection_payload,
+    },
+    EventType {
         name: "teams.free_writing_changed",
         title: "Free writing changed",
         description: "The user granted or ended a review-free writing window.",
@@ -325,6 +333,14 @@ fn late_message_payload() -> Value {
     })
 }
 
+fn connection_payload() -> Value {
+    json!({
+        "type": "object",
+        "properties": {"state": {"type": "string", "enum": ["lost", "restored", "messages_missed"]}},
+        "required": ["state"]
+    })
+}
+
 fn message_batch_payload() -> Value {
     json!({
         "type": "object",
@@ -377,6 +393,7 @@ fn kind_name(kind: &EventKind) -> &'static str {
         EventKind::MessageDeleted { .. } => "message_deleted",
         EventKind::OwnMessage { .. } => "own_message",
         EventKind::LateMessage { .. } => "late_message",
+        EventKind::ConnectionChanged { .. } => "connection_changed",
         EventKind::FreeWritingChanged { .. } => "free_writing_changed",
         EventKind::MeetingResolved { .. } => "meeting_resolved",
         EventKind::ChangeResolved { .. } => "change_resolved",
@@ -583,7 +600,8 @@ pub fn poll_result_for(
         .ok_or_else(not_found)?;
     let conversation_id =
         conversation_argument(params.arguments.as_ref(), event_type.conversation_filter)?;
-    if !hub.events_authorized(conversation_id.as_deref(), !event_type.conversation_filter) {
+    let meeting_events = event_type.kind == "meeting_resolved";
+    if !hub.events_authorized(conversation_id.as_deref(), meeting_events) {
         return Err(forbidden("conversation not allowed"));
     }
     if params.max_events == Some(0) {
@@ -798,6 +816,19 @@ mod tests {
         };
         let (ui, _rx) = tokio::sync::mpsc::unbounded_channel();
         AgentHub::new(store, policy, ui)
+    }
+
+    #[test]
+    fn the_connection_can_be_polled_without_the_right_to_organize_meetings() {
+        let hub = hub();
+        let poll = |cursor: Option<&Value>| {
+            let params = json!({"name": "teams.connection_changed", "cursor": cursor});
+            poll_result_for(&hub, &params, Utc::now(), &[]).unwrap().0
+        };
+        let start = poll(None);
+        hub.connection_changed(crate::LiveConnection::Lost);
+        let polled = poll(Some(&start["cursor"]));
+        assert_eq!(polled["events"][0]["data"], json!({"state": "lost"}));
     }
 
     #[test]

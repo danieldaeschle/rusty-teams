@@ -2381,7 +2381,6 @@ fn bot_app() -> ChatApp {
         web_application_resource: None,
         // The demo page dialog shows example.com.
         valid_domains: vec!["example.com".to_owned()],
-        static_tabs: Vec::new(),
     }
 }
 
