@@ -105,8 +105,7 @@ fn members_panel(
         )
     } else {
         format!(
-            "{} · {}, {}",
-            tr("members.participants"),
+            "{}, {}",
             tr_with("members.people_count", &[("count", &people.to_string())]),
             tr_with("members.agents_count", &[("count", &agents.to_string())]),
         )

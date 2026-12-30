@@ -16,7 +16,7 @@ use crate::rows::{
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
 use crate::sidebar_model::ChannelKind;
-use crate::sidebar_model::channel_unread;
+use crate::sidebar_model::{avatar_for, channel_unread};
 use crate::views::app_hooks::{UserActive, UserInputHandle};
 use app_ui_kit::copy_guard::{allow, block};
 use chrono::{DateTime, Local, Utc};
@@ -1015,8 +1015,15 @@ impl ConversationView {
             }
             Selection::Channel(_) => (None, None, false),
         };
+        let group_avatar = match &current.selection {
+            Selection::Chat(chat_id) => (app.sidebar.chats.iter())
+                .find(|chat| &chat.id == chat_id && !is_one_on_one(chat))
+                .map(|chat| avatar_for(chat, app.directory.me.as_ref())),
+            _ => None,
+        };
         Some(StartInfo {
             title: current.title.clone(),
+            group_avatar,
             user_id,
             avatar_name: member_name
                 .filter(|name| !name.is_empty())

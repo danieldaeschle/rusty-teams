@@ -533,7 +533,6 @@ calls:
     stop_sharing: Dejar de compartir
     raise_hand: Levantar la mano
     lower_hand: Bajar la mano
-    lower_all_hands: Bajar todas las manos
     end_meeting_for_all: Finalizar la reunión para todos
     open_chat: Abrir el chat
     close_chat: Cerrar el chat
@@ -606,7 +605,8 @@ calls:
     title: Unirse con un id. de reunión
     meeting_id: Id. de reunión
     passcode: Código de acceso
-    passcode_placeholder: Código de acceso (si la invitación tiene uno)
+    passcode_placeholder: "Escriba un código de acceso de reunión"
+    meeting_id_placeholder: "Escriba un id. de reunión"
   meeting:
     new_title: Nueva reunión
     title_label: Título
@@ -985,6 +985,7 @@ shortcuts:
   empty: "No hay atajos que coincidan"
   title: Métodos abreviados de teclado
   key:
+    ctrl: Ctrl
     space: Espacio
   group:
     general: General
@@ -1173,7 +1174,6 @@ chat_pop_out:
   new_window_thread: "Abrir conversación en una ventana nueva"
   not_sent: "Primero envía o quita el archivo, el mensaje de voz, la edición o la respuesta de esta ventana."
 members:
-  participants: "Participantes"
   participants_count: "Participantes (%{count})"
   agents_count: "Agentes (%{count})"
   agent: "Agente"

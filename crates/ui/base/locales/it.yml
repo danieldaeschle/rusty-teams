@@ -954,7 +954,6 @@ calls:
     stop_sharing: Interrompi condivisione
     raise_hand: Alza la mano
     lower_hand: Abbassa la mano
-    lower_all_hands: Abbassa tutte le mani
     end_meeting_for_all: Termina la riunione per tutti
     open_chat: Apri la chat
     close_chat: Chiudi la chat
@@ -1042,7 +1041,8 @@ calls:
     title: Partecipa con un ID riunione
     meeting_id: ID riunione
     passcode: Passcode
-    passcode_placeholder: "Passcode (se presente nell'invito)"
+    passcode_placeholder: "Digita un passcode per la riunione"
+    meeting_id_placeholder: "Digita un ID riunione"
   meeting:
     new_title: Nuova riunione
     title_label: Titolo
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: Nessuna scorciatoia trovata
   title: Tasti di scelta rapida
   key:
+    ctrl: Ctrl
     shift: Shift
     up: Su
     down: Giù
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: Aggiungi persone
   people_count: "Persone (%{count})"
-  participants: "Partecipanti"
   participants_count: "Partecipanti (%{count})"
   agents_count: "Agenti (%{count})"
   agent: "Agente"

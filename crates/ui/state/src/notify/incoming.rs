@@ -446,7 +446,7 @@ pub(crate) fn mentions_me(record: &MessageRecord, my_user_id: Option<&str>) -> b
 
 pub fn preview_of(record: &MessageRecord) -> Preview {
     if let Some(preview) = teams_core::preview_with_emoji(&record.body_html) {
-        return if preview.emoji.is_empty() {
+        return if preview.emoji.is_empty() && preview.mentions.is_empty() {
             Preview::Text(preview.text)
         } else {
             Preview::EmojiText(preview)

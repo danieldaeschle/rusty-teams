@@ -954,7 +954,6 @@ calls:
     stop_sharing: Διακοπή κοινής χρήσης
     raise_hand: Σήκωμα χεριού
     lower_hand: Κατέβασμα χεριού
-    lower_all_hands: Κατέβασμα όλων των χεριών
     end_meeting_for_all: Λήξη σύσκεψης για όλους
     open_chat: Άνοιγμα συνομιλίας
     close_chat: Κλείσιμο συνομιλίας
@@ -1042,7 +1041,8 @@ calls:
     title: Συμμετοχή με αναγνωριστικό σύσκεψης
     meeting_id: Αναγνωριστικό σύσκεψης
     passcode: Κωδικός πρόσβασης
-    passcode_placeholder: Κωδικός πρόσβασης (αν υπάρχει στην πρόσκληση)
+    passcode_placeholder: "Πληκτρολογήστε έναν κωδικό πρόσβασης σύσκεψης"
+    meeting_id_placeholder: "Πληκτρολογήστε ένα αναγνωριστικό σύσκεψης"
   meeting:
     new_title: Νέα σύσκεψη
     title_label: Τίτλος
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "Δεν βρέθηκαν αντίστοιχες συντομεύσεις"
   title: Συντομεύσεις πληκτρολογίου
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "Επάνω"
     down: "Κάτω"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "Προσθήκη ατόμων"
   people_count: "Άτομα (%{count})"
-  participants: "Συμμετέχοντες"
   participants_count: "Συμμετέχοντες (%{count})"
   agents_count: "Βοηθοί AI (%{count})"
   agent: "Παράγοντας"

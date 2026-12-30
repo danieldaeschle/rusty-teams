@@ -15,9 +15,10 @@ use super::{ChannelPane, ConversationView};
 use crate::app_state::Selection;
 use crate::channel_files::{SharedContent, SharedItem};
 use crate::chat_members::{MemberRow, member_rows};
+use crate::data::is_one_on_one;
 use crate::find_in_chat::find_in_channel;
 use crate::format;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::rows::reply_excerpt;
 use crate::theme;
 use crate::views::avatar::{person_avatar, with_presence};
@@ -269,6 +270,9 @@ impl ConversationView {
                 .map(|chat| member_rows(chat, directory.me.as_ref()))
                 .unwrap_or_default()
         };
+        // The other side of a chat with a bot counts as a person, as in the header.
+        let one_on_one =
+            (state.sidebar.chats.iter()).any(|chat| chat.id == channel_id && is_one_on_one(chat));
         let mut wanted_people: Vec<String> = Vec::new();
         if !people.is_empty() {
             let faces = !is_chat && !self.details_people_expanded;
@@ -287,11 +291,7 @@ impl ConversationView {
                 .w_full()
                 .gap(px(4.))
                 .debug_selector(|| CHANNEL_DETAILS_PEOPLE_TAG.into())
-                .child(section_title(format!(
-                    "{} ({})",
-                    tr("conversation.details.people"),
-                    people.len()
-                )));
+                .child(section_title(people_title(&people, one_on_one)));
             if faces {
                 section = section.child(self.channel_faces(&channel_id, &people, directory, cx));
             } else {
@@ -642,6 +642,23 @@ impl ConversationView {
     }
 }
 
+fn people_title(rows: &[MemberRow], one_on_one: bool) -> String {
+    let agents = match one_on_one {
+        true => 0,
+        false => rows.iter().filter(|row| row.is_agent).count(),
+    };
+    let people = format!(
+        "{} ({})",
+        tr("conversation.details.people"),
+        rows.len() - agents
+    );
+    if agents == 0 {
+        return people;
+    }
+    let agents = tr_with("members.agents_count", &[("count", &agents.to_string())]);
+    format!("{people}, {agents}")
+}
+
 fn shown_people_count(total: usize, expanded: bool) -> usize {
     if expanded {
         total
@@ -677,7 +694,7 @@ mod tests {
 
     use teams_core::{FileCard, FileKind};
 
-    use super::{pinned_post_item, shared_file_rows, shown_pin_count};
+    use super::{MemberRow, people_title, pinned_post_item, shared_file_rows, shown_pin_count};
     use crate::channel_files::{SharedContent, SharedItem};
 
     fn record(subject: Option<&str>) -> MessageRecord {
@@ -715,6 +732,23 @@ mod tests {
         assert_eq!(item.message_id, "9");
         assert_eq!(item.title, "Pinned post");
         assert!(item.byline.is_empty());
+    }
+
+    #[test]
+    fn agents_are_counted_apart_from_people() {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let row = |is_agent| MemberRow {
+            user_id: None,
+            name: "Ada".into(),
+            is_self: false,
+            is_agent,
+            removable: false,
+        };
+        let rows = [row(false), row(true), row(false)];
+        assert_eq!(people_title(&rows, false), "People (2), Agents (1)");
+        assert_eq!(people_title(&rows, true), "People (3)");
+        assert_eq!(people_title(&rows[..1], false), "People (1)");
     }
 
     #[test]

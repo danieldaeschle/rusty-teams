@@ -486,6 +486,12 @@ impl Block {
         }
     }
 
+    /// An entry of a checklist: the box stands for the bullet.
+    pub fn starts_with_checkbox(&self) -> bool {
+        matches!(self, Block::Paragraph(inline)
+            if inline.text.starts_with(['\u{2610}', '\u{2611}']))
+    }
+
     pub fn ends_rtl(&self) -> bool {
         match self {
             Block::Paragraph(inline) => inline.is_rtl(),

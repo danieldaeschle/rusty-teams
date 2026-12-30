@@ -16,6 +16,7 @@ use crate::data::Directory;
 use crate::i18n::tr_with;
 use crate::theme;
 use app_ui_kit::file_badge::file_badge;
+use app_ui_kit::render::elements::emoji_text_with;
 
 pub const ROW_PADDING: f32 = 6.;
 pub const ROW_INSET: f32 = 6.;
@@ -145,7 +146,7 @@ pub fn message_text(message: &MessageResult) -> StyledText {
             (range.start + sender.len()..range.end + sender.len(), mark)
         })
         .collect();
-    StyledText::new(sender + &message.snippet).with_highlights(marks)
+    emoji_text_with(sender + &message.snippet, marks)
 }
 
 pub fn message_row(

@@ -954,7 +954,6 @@ calls:
     stop_sharing: Parar compartilhamento
     raise_hand: Levantar a mão
     lower_hand: Abaixar a mão
-    lower_all_hands: "Baixar todas as mãos"
     end_meeting_for_all: Encerrar reunião para todos
     open_chat: Abrir o chat
     close_chat: Fechar o chat
@@ -1042,7 +1041,8 @@ calls:
     title: "Ingressar com uma ID de reunião"
     meeting_id: ID da reunião
     passcode: Senha
-    passcode_placeholder: Senha (se o convite tiver uma)
+    passcode_placeholder: "Digite uma senha de reunião"
+    meeting_id_placeholder: "Digite um ID de reunião"
   meeting:
     new_title: Nova reunião
     title_label: Título
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "Nenhum atalho encontrado"
   title: Atalhos de teclado
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "Seta para cima"
     down: "Seta para baixo"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "Adicionar pessoas"
   people_count: "Pessoas (%{count})"
-  participants: "Participantes"
   participants_count: "Participantes (%{count})"
   agents_count: "Agentes (%{count})"
   agent: "Agente"

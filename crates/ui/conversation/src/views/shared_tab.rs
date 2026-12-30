@@ -2008,7 +2008,7 @@ pub fn item_row(
         .gap(px(4.))
         .text_size(theme::text_small())
         .text_color(theme::text_muted())
-        .child(format!("{} in", item.author))
+        .child(format!("{} \u{b7}", item.author))
         .child(
             div()
                 .id(ElementId::NamedInteger("shared-post".into(), index as u64))

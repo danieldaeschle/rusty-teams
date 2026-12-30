@@ -954,7 +954,6 @@ calls:
     stop_sharing: Зупинити поширення
     raise_hand: Підняти руку
     lower_hand: Опустити руку
-    lower_all_hands: Опустити всі руки
     end_meeting_for_all: Завершити нараду для всіх
     open_chat: Відкрити чат
     close_chat: Закрити чат
@@ -1042,7 +1041,8 @@ calls:
     title: "Приєднатися до наради за ідентифікатором"
     meeting_id: Ідентифікатор наради
     passcode: Код доступу
-    passcode_placeholder: Код доступу (якщо є в запрошенні)
+    passcode_placeholder: "Введіть код доступу до наради"
+    meeting_id_placeholder: "Введіть ідентифікатор наради"
   meeting:
     new_title: Нова нарада
     title_label: Назва
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "Немає відповідних комбінацій клавіш"
   title: Комбінації клавіш
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "Вгору"
     down: "Вниз"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "Додати користувачів"
   people_count: "Користувачі (%{count})"
-  participants: "Учасники"
   participants_count: "Учасники (%{count})"
   agents_count: "Агенти (%{count})"
   agent: "Агент"

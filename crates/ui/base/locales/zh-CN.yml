@@ -954,7 +954,6 @@ calls:
     stop_sharing: 停止共享
     raise_hand: 举手
     lower_hand: 放下手
-    lower_all_hands: "全部手放下"
     end_meeting_for_all: 为所有人结束会议
     open_chat: 打开聊天
     close_chat: 关闭聊天
@@ -1042,7 +1041,8 @@ calls:
     title: 使用会议 ID 加入
     meeting_id: 会议 ID
     passcode: 密码
-    passcode_placeholder: 密码（如邀请中有提供）
+    passcode_placeholder: "键入会议密码"
+    meeting_id_placeholder: "键入会议 ID"
   meeting:
     new_title: 新建会议
     title_label: 标题
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "未找到匹配的键盘快捷方式"
   title: 键盘快捷方式
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "向上键"
     down: "向下键"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "添加人员"
   people_count: "人员（%{count}）"
-  participants: "参与者"
   participants_count: "参与者（%{count}）"
   agents_count: "智能体（%{count}）"
   agent: "智能体"

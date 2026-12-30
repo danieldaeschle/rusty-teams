@@ -6,25 +6,27 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ElementExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
-use super::new_chat::{Pick, find_people, search_results};
+use super::new_chat::{Pick, find_people, floating_list, search_results};
 use super::switcher::{Candidate, candidate_avatar, clamp_highlight};
 use super::widgets::icon;
 use crate::app_state::{AppState, Selection};
 use crate::data::{existing_group, existing_one_on_one, is_one_on_one, others};
 use crate::fuzzy;
 use crate::i18n::tr;
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 
 const MAX_RESULTS: usize = 8;
 /// Chats shown while somebody types, so people without a chat find room below them.
 const MAX_CHATS_IN_SEARCH: usize = 5;
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(200);
 const ROW_HEIGHT: f32 = 40.;
+/// The cut row at the end shows that the list goes on.
+const LIST_MAX_HEIGHT: f32 = 6.5 * ROW_HEIGHT;
 const AVATAR_SIZE: f32 = 28.;
 const CHIP_AVATAR_SIZE: f32 = 20.;
 const FIELD_MIN_HEIGHT: f32 = 36.;
@@ -65,6 +67,9 @@ pub struct ChatTarget {
     rows: Vec<Row>,
     highlighted: usize,
     search: Option<Task<()>>,
+    list_open: bool,
+    /// Where the field was drawn, for the list below it.
+    bounds: Bounds<Pixels>,
     _subscription: Subscription,
 }
 
@@ -114,6 +119,8 @@ impl ChatTarget {
             rows: Vec::new(),
             highlighted: 0,
             search: None,
+            list_open: true,
+            bounds: Bounds::default(),
             _subscription: subscription,
         };
         target.rebuild_rows(cx);
@@ -221,10 +228,16 @@ impl ChatTarget {
         cx: &mut Context<Self>,
     ) {
         match event {
-            InputEvent::Change => self.on_query_changed(cx),
+            InputEvent::Change => {
+                self.list_open = true;
+                self.on_query_changed(cx);
+            }
             InputEvent::PressEnter { .. } => {
                 if self.query(cx).is_empty() && !self.is_empty() {
                     cx.emit(ChatTargetEvent::Done);
+                } else if !self.list_open {
+                    self.list_open = true;
+                    cx.notify();
                 } else {
                     self.choose(self.highlighted, window, cx);
                 }
@@ -330,6 +343,7 @@ impl ChatTarget {
             }
             _ => return,
         };
+        self.list_open = true;
         self.highlighted = clamp_highlight(self.highlighted, delta, self.rows.len());
         cx.notify();
     }
@@ -494,7 +508,8 @@ impl ChatTarget {
 impl Render for ChatTarget {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Once somebody is chosen the list comes back only for a search.
-        let show_rows = matches!(self.chosen, Chosen::People(_))
+        let show_rows = self.list_open
+            && matches!(self.chosen, Chosen::People(_))
             && (self.is_empty() || !self.query(cx).is_empty());
         let rows: Vec<AnyElement> = if show_rows {
             let rows = self.rows.clone();
@@ -506,24 +521,58 @@ impl Render for ChatTarget {
             Vec::new()
         };
         // A scrolling list has no height of its own.
-        let list_height = ROW_HEIGHT * rows.len().min(MAX_RESULTS) as f32;
+        let list_height = (ROW_HEIGHT * rows.len() as f32).min(LIST_MAX_HEIGHT);
+        let view = cx.weak_entity();
         v_flex()
             .w_full()
-            .min_h_0()
-            .gap(px(12.))
+            .flex_none()
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(self.field(cx))
-            .when(!rows.is_empty(), |target| {
-                target.child(
-                    v_flex()
-                        .id("chat-target-rows")
-                        .w_full()
-                        .min_h_0()
-                        .h(px(list_height))
-                        .overflow_y_scrollbar()
-                        .children(rows),
-                )
-            })
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .child(self.field(cx))
+                    .on_prepaint(move |bounds, _, cx| {
+                        view.update(cx, |this, cx| {
+                            if this.bounds != bounds {
+                                this.bounds = bounds;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.list_open = true;
+                            cx.notify();
+                        }),
+                    ),
+            )
+            // The first frame does not know yet where the field is.
+            .when(
+                !rows.is_empty() && self.bounds != Bounds::default(),
+                |target| {
+                    let list = v_flex()
+                        .p(px(6.))
+                        .rounded(px(10.))
+                        .flyout_surface()
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.list_open = false;
+                            cx.notify();
+                        }))
+                        .child(
+                            v_flex()
+                                .id("chat-target-rows")
+                                .w_full()
+                                .h(px(list_height))
+                                .overflow_y_scrollbar()
+                                .children(rows),
+                        );
+                    target.child(floating_list(self.bounds, list))
+                },
+            )
     }
 }
 

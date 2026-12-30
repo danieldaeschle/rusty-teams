@@ -5390,17 +5390,20 @@ pub(crate) mod frames {
                     describe(preview)
                 ));
             }
-            // A search leaves few rows, so the card is small.
+            // The list lies over the dialog, which keeps its size.
             for search in ["", "Release"] {
                 visual.simulate_input(search);
                 collect(&mut visual, Some(FORWARD_PREVIEW_TAG));
-                let preview = visual.debug_bounds(FORWARD_PREVIEW_TAG).expect("preview");
+                let searched = visual.debug_bounds(FORWARD_CARD_TAG).expect("dialog card");
                 let first_row = visual
                     .debug_bounds("chat-target-0")
                     .expect("a chat to pick");
-                if height >= 600. && first_row.bottom() > preview.top() {
+                if searched != card || !contains(window, first_row) {
                     found.push(format!(
-                        "forward@{width}x{height}: no room for the chats after \"{search}\""
+                        "forward@{width}x{height}: card {} moved to {} or row {} clipped after \"{search}\"",
+                        describe(card),
+                        describe(searched),
+                        describe(first_row)
                     ));
                 }
             }
@@ -10085,11 +10088,6 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
         "views/call_notice.rs",
         "theme::border_strong()",
         "outlined button, not a surface",
-    ),
-    (
-        "views/composer/schedule.rs",
-        "theme::accent()",
-        "input field",
     ),
     (
         "views/sidebar.rs",

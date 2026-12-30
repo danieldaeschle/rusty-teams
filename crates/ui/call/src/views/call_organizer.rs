@@ -513,6 +513,7 @@ pub fn more_button(
     app: &Entity<AppState>,
     model: &CallModel,
     folded: &FoldedControls,
+    fullscreen: bool,
 ) -> Option<AnyElement> {
     if !matches!(
         model.kind,
@@ -544,6 +545,11 @@ pub fn more_button(
             let Some(model) = app.read(cx).call.as_ref().map(|call| call.model.clone()) else {
                 return popup;
             };
+            let max_height = super::call_view::header_menu_max_height(
+                f32::from(window.viewport_size().height),
+                fullscreen,
+            );
+            let popup = popup.max_h(px(max_height)).scrollable(true);
             more_menu(popup, window, cx, &app, &model, &folded)
         })
         .into_any_element(),

@@ -313,8 +313,13 @@ impl ConversationView {
         let pane = self.thread_pane.as_ref()?;
         // A width chosen in a bigger window gives way when this one has less room.
         let room = self.header_width(window, cx);
-        let width = fit_pane_width(self.thread_pane_width, room);
+        // Without room for both, the pane takes all of it: messages beside it would be cut off.
         let overlays = room < THREAD_PANE_MIN_WIDTH + MIN_TIMELINE_WIDTH;
+        let width = if overlays {
+            room
+        } else {
+            fit_pane_width(self.thread_pane_width, room)
+        };
         let view = cx.weak_entity();
         let grip = div()
             .id("thread-pane-handle")
@@ -351,7 +356,7 @@ impl ConversationView {
                 .when(overlays, |pane| {
                     super::laid_over_the_chat(pane).bg(theme::surface())
                 })
-                .child(grip)
+                .when(!overlays, |pane| pane.child(grip))
                 .child(
                     div()
                         .debug_selector(|| THREAD_PANE_TAG.into())

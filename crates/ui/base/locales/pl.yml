@@ -954,7 +954,6 @@ calls:
     stop_sharing: Zatrzymaj udostępnianie
     raise_hand: Podnieś rękę
     lower_hand: Opuść rękę
-    lower_all_hands: Opuść wszystkie ręce
     end_meeting_for_all: Zakończ spotkanie dla wszystkich
     open_chat: Otwórz czat
     close_chat: Zamknij czat
@@ -1042,7 +1041,8 @@ calls:
     title: "Dołącz za pomocą identyfikatora spotkania"
     meeting_id: Identyfikator spotkania
     passcode: Kod dostępu
-    passcode_placeholder: Kod dostępu (jeśli jest w zaproszeniu)
+    passcode_placeholder: "Wpisz kod dostępu do spotkania"
+    meeting_id_placeholder: "Wpisz identyfikator spotkania"
   meeting:
     new_title: Nowe spotkanie
     title_label: Tytuł
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "Brak pasujących skrótów"
   title: Skróty klawiaturowe
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "Strzałka w górę"
     down: "Strzałka w dół"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "Dodaj osoby"
   people_count: "Osoby (%{count})"
-  participants: "Uczestnicy"
   participants_count: "Uczestnicy (%{count})"
   agents_count: "Agenci (%{count})"
   agent: "Agent"

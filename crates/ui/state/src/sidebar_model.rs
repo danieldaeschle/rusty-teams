@@ -7,7 +7,7 @@ use store::{
     ChannelNotificationLevel, ChannelRecord, ChatRecord, MessageImportance, Sidebar, SidebarTeam,
     is_bot_id,
 };
-use teams_core::{ChatSection, FolderSort, chat_picture_key, is_event_preview};
+use teams_core::{ChatSection, FolderSort, chat_picture_key, is_event_preview, is_notes_chat};
 
 use crate::app_state::chat_title;
 use crate::data::{
@@ -217,10 +217,19 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
         return AvatarSpec::Single(picture);
     }
     let faces = face_members(chat, me);
+    if faces.is_empty()
+        && is_one_on_one(chat)
+        && let Some(app_id) = unlisted_app(chat)
+    {
+        return AvatarSpec::Bot(Face {
+            user_id: Some(app_id.to_owned()),
+            name: chat_title(chat),
+        });
+    }
     if is_one_on_one(chat) || faces.len() < 2 {
         return AvatarSpec::Single(match faces.into_iter().next() {
             Some(first) => face(first),
-            None => match me.filter(|_| is_one_on_one(chat)) {
+            None => match me.filter(|_| is_notes_chat(&chat.id)) {
                 Some(me) => Face {
                     user_id: Some(me.user_id.clone()),
                     name: me.display_name.clone(),
@@ -241,6 +250,14 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
             name: chat_title(chat),
         }),
     }
+}
+
+/// The app of a chat whose member list names only the user.
+fn unlisted_app(chat: &ChatRecord) -> Option<&str> {
+    let listed = chat.bots.iter().find_map(|bot| bot.user_id.as_deref());
+    listed.or_else(|| {
+        (chat.last_message_sender_id.as_deref()).filter(|sender| store::is_bot_id(sender))
+    })
 }
 
 /// A group chat with its own picture shows it, as Teams does; the chat's initials stand in until it loads.
@@ -2049,6 +2066,26 @@ mod tests {
         direct.picture_url = Some(picture.into());
         assert!(
             matches!(avatar_for(&direct, Some(&me())), AvatarSpec::Single(face) if face.name == "Ada Example")
+        );
+    }
+
+    #[test]
+    fn a_chat_without_a_known_other_side_does_not_show_my_face() {
+        let mut alone = chat("a", "oneOnOne", false);
+        alone.title = "Polly".into();
+        alone.members.truncate(1);
+        let named = |user_id: Option<&str>| Face {
+            user_id: user_id.map(str::to_owned),
+            name: "Polly".into(),
+        };
+        assert_eq!(
+            avatar_for(&alone, Some(&me())),
+            AvatarSpec::Single(named(None))
+        );
+        alone.last_message_sender_id = Some("28:polly".into());
+        assert_eq!(
+            avatar_for(&alone, Some(&me())),
+            AvatarSpec::Bot(named(Some("28:polly")))
         );
     }
 

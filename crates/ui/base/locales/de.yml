@@ -10,7 +10,7 @@ common:
   ok: OK
   add: Hinzufügen
   remove: Entfernen
-  join: Beitreten
+  join: Teilnehmen
   leave: Verlassen
   retry: Erneut versuchen
   invite: Einladen
@@ -491,7 +491,7 @@ settings:
     alert_feed_banner: "In Aktivität und Banner anzeigen"
     density_comfy: "Komfortabel"
     density_compact: "Kompakt"
-    enter_new_line: "Neue Zeile beginnen (zum Senden «Senden» wählen oder Ctrl+Enter verwenden)."
+    enter_new_line: "Neue Zeile beginnen (zum Senden «Senden» wählen oder Strg+Enter verwenden)."
     enter_send: "Nachricht senden"
     meeting_mute: "Stummschalten"
     meeting_mute_detail: "Keine Benachrichtigungen für Besprechungen senden."
@@ -954,7 +954,6 @@ calls:
     stop_sharing: Freigabe beenden
     raise_hand: Hand heben
     lower_hand: Hand senken
-    lower_all_hands: Alle Hände senken
     end_meeting_for_all: Besprechung für alle beenden
     open_chat: Chat öffnen
     close_chat: Chat schliessen
@@ -1042,7 +1041,8 @@ calls:
     title: "Mit einer Besprechungs-ID beitreten"
     meeting_id: Besprechungs-ID
     passcode: Kenncode
-    passcode_placeholder: Kenncode (falls in der Einladung angegeben)
+    passcode_placeholder: "Passcode eingeben"
+    meeting_id_placeholder: "Geben Sie eine Besprechungs-ID ein"
   meeting:
     new_title: Neue Besprechung
     title_label: Titel
@@ -1855,7 +1855,7 @@ sidebar:
   see_fewer_channels: Weniger Kanäle anzeigen
   loading_older: Ältere Chats werden geladen
   new_chat: Neuer Chat
-  new_chat_shortcut: Neuer Chat (Ctrl+N)
+  new_chat_shortcut: Neuer Chat (Strg+N)
   more_options: Weitere Optionen
   draft: Entwurf
   draft_prefix: "Entwurf:"
@@ -1898,7 +1898,7 @@ sidebar:
     clear_text: Filtertext löschen
     show_box: "Filtertextfeld anzeigen"
     close_box: "Filtertextfeld schliessen"
-    show_shortcut: "%{label} (Ctrl+Umschalt+F)"
+    show_shortcut: "%{label} (Strg+Umschalt+F)"
     unread: Ungelesen
   pill:
     unread: Ungelesen
@@ -1941,7 +1941,7 @@ shortcuts:
   press_keys: "Eigenes Tastenkürzel drücken"
   not_set: "Nicht festgelegt"
   reserved: "Dieses Tastenkürzel ist reserviert. Wählen Sie ein anderes."
-  needs_modifier: "Fügen Sie eine Taste wie Ctrl oder Alt hinzu."
+  needs_modifier: "Fügen Sie eine Taste wie Strg oder Alt hinzu."
   in_use: "Wird bereits verwendet für: %{name}. Beim Speichern wird es dort entfernt."
   reset: "Auf Standard zurücksetzen"
   reset_all: "Alle auf Standard zurücksetzen"
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "Keine passenden Tastenkombinationen"
   title: Tastenkürzel
   key:
+    ctrl: Strg
     shift: "Umschalt"
     up: "Nach oben"
     down: "Nach unten"
@@ -2448,28 +2449,28 @@ composer:
     size_small: "Klein"
     hide: "Formatierungsoptionen ausblenden (%{shortcut})"
     show: "Formatierungsoptionen einblenden (%{shortcut})"
-    bold: "Fett (Ctrl+B)"
-    italic: "Kursiv (Ctrl+I)"
-    underline: "Unterstrichen (Ctrl+U)"
-    strike: "Durchgestrichen (Ctrl+Alt+X)"
-    superscript: "Hochgestellt (Ctrl+Umschalt+=)"
-    subscript: "Tiefgestellt (Ctrl+=)"
+    bold: "Fett (Strg+B)"
+    italic: "Kursiv (Strg+I)"
+    underline: "Unterstrichen (Strg+U)"
+    strike: "Durchgestrichen (Strg+Alt+X)"
+    superscript: "Hochgestellt (Strg+Umschalt+=)"
+    subscript: "Tiefgestellt (Strg+=)"
     size_normal: "Normaler Text"
-    code: "Code (Ctrl+Umschalt+C)"
-    link: "Link (Ctrl+K)"
+    code: "Code (Strg+Umschalt+C)"
+    link: "Link (Strg+K)"
     bulleted: "Aufzählung"
     numbered: "Nummerierte Liste"
-    quote: "Zitat (Ctrl+Alt+4)"
+    quote: "Zitat (Strg+Alt+4)"
     table: "Tabelle einfügen"
-    table_insert: "Spalte oder Zeile einfügen (Ctrl+Alt+=)"
-    table_remove: "Spalte, Zeile oder Tabelle löschen (Ctrl+Alt+-)"
+    table_insert: "Spalte oder Zeile einfügen (Strg+Alt+=)"
+    table_remove: "Spalte, Zeile oder Tabelle löschen (Strg+Alt+-)"
     highlight: "Texthervorhebungsfarbe"
     font_color: "Schriftfarbe"
     paragraph_style: "Formatvorlage"
     clear: "Formatierung löschen"
     outdent: "Einzug verkleinern"
     indent: "Einzug vergrössern"
-    code_block: "Codeblock (Ctrl+Umschalt+B)"
+    code_block: "Codeblock (Strg+Umschalt+B)"
     rule: "Horizontale Linie einfügen"
     font_size: "Schriftgrad"
     more: "Weitere Optionen"
@@ -3234,7 +3235,7 @@ image_menu:
   download: "Herunterladen"
   share: "Teilen"
 image_viewer:
-  copy_image: "Bild kopieren (Ctrl C)"
+  copy_image: "Bild kopieren (Strg C)"
   forward: "Weiterleiten"
   forward_read_only: "Schreibgeschützter Modus: Nachricht nicht weitergeleitet"
   image_copied: "Bild kopiert"
@@ -3244,19 +3245,18 @@ image_viewer:
   rotate: "Drehen (R)"
   rotate_failed: "Das Bild konnte nicht gedreht werden"
   rotating: "Wird gedreht"
-  save_as: "Speichern unter (Ctrl S)"
+  save_as: "Speichern unter (Strg S)"
   save_failed: "Das Bild konnte nicht gespeichert werden"
   saved: "%{name} gespeichert"
   unavailable: "Bild nicht verfügbar"
-  zoom_in: "Vergrössern (Ctrl +)"
-  zoom_out: "Verkleinern (Ctrl -)"
+  zoom_in: "Vergrössern (Strg +)"
+  zoom_out: "Verkleinern (Strg -)"
 meeting_proposal:
   invites: "Lädt ein: %{names}"
   proposes: "%{agent} schlägt eine Besprechung vor - %{age}"
 members:
   add_people: "Personen hinzufügen"
   people_count: "Personen (%{count})"
-  participants: "Teilnehmer"
   participants_count: "Teilnehmer (%{count})"
   agents_count: "Agents (%{count})"
   agent: "Agent"

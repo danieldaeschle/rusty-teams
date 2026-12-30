@@ -954,7 +954,6 @@ calls:
     stop_sharing: إيقاف المشاركة
     raise_hand: رفع اليد
     lower_hand: خفض اليد
-    lower_all_hands: خفض جميع الأيدي
     end_meeting_for_all: إنهاء الاجتماع للجميع
     open_chat: فتح المحادثة
     close_chat: إغلاق المحادثة
@@ -1042,7 +1041,8 @@ calls:
     title: "الانضمام باستخدام معرف الاجتماع"
     meeting_id: معرّف الاجتماع
     passcode: رمز المرور
-    passcode_placeholder: رمز المرور (إذا كانت الدعوة تحتوي على واحد)
+    passcode_placeholder: "اكتب رمز مرور الاجتماع"
+    meeting_id_placeholder: "اكتب معرّف الاجتماع"
   meeting:
     new_title: اجتماع جديد
     title_label: العنوان
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "لا توجد اختصارات مطابقة"
   title: اختصارات لوحة المفاتيح
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "أعلى"
     down: "أسفل"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "إضافة أشخاص"
   people_count: "أشخاص (%{count})"
-  participants: "المشاركون"
   participants_count: "المشاركون (%{count})"
   agents_count: "الوكلاء (%{count})"
   agent: "الوكيل"

@@ -954,7 +954,6 @@ calls:
     stop_sharing: "Dừng chia sẻ"
     raise_hand: "Giơ tay"
     lower_hand: "Hạ tay xuống"
-    lower_all_hands: "Hạ tất cả tay xuống"
     end_meeting_for_all: "Kết thúc cuộc họp cho mọi người"
     open_chat: "Mở trò chuyện"
     close_chat: "Đóng trò chuyện"
@@ -1042,7 +1041,8 @@ calls:
     title: "Tham gia bằng ID cuộc họp"
     meeting_id: "ID cuộc họp"
     passcode: "Mật mã"
-    passcode_placeholder: "Mật mã (nếu lời mời có)"
+    passcode_placeholder: "Nhập mật mã cuộc họp"
+    meeting_id_placeholder: "Nhập ID cuộc họp"
   meeting:
     new_title: "Cuộc họp mới"
     title_label: "Tiêu đề"
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "Không có phím tắt nào khớp"
   title: "Phím tắt"
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "Lên"
     down: "Xuống"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "Thêm người"
   people_count: "Mọi người (%{count})"
-  participants: "Người tham gia"
   participants_count: "Người tham gia (%{count})"
   agents_count: "Trợ lý AI (%{count})"
   agent: "Trợ lý AI"

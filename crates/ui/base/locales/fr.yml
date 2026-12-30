@@ -954,7 +954,6 @@ calls:
     stop_sharing: Arrêter le partage
     raise_hand: Lever la main
     lower_hand: Baisser la main
-    lower_all_hands: Baisser toutes les mains
     end_meeting_for_all: Mettre fin à la réunion pour tout le monde
     open_chat: Ouvrir la conversation
     close_chat: Fermer la conversation
@@ -1042,7 +1041,8 @@ calls:
     title: Rejoindre avec un ID de réunion
     meeting_id: "ID de la réunion"
     passcode: Code secret
-    passcode_placeholder: "Code secret (si l'invitation en contient un)"
+    passcode_placeholder: "Tapez un code secret de réunion"
+    meeting_id_placeholder: "Entrez un ID de réunion"
   meeting:
     new_title: Nouvelle réunion
     title_label: Titre
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "Aucun raccourci correspondant"
   title: Raccourcis clavier
   key:
+    ctrl: Ctrl
     shift: "Maj"
     up: "Haut"
     down: "Bas"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "Ajouter des personnes"
   people_count: "Personnes (%{count})"
-  participants: "Participants"
   participants_count: "Participants (%{count})"
   agents_count: "Agents (%{count})"
   agent: "Agent"

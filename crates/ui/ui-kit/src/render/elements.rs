@@ -808,7 +808,10 @@ fn render_list(
         .w_full()
         .gap(px(LIST_GAP))
         .children(items.iter().enumerate().map(|(index, item)| {
-            let marker = if ordered {
+            let own_checkbox = !ordered && item.first().is_some_and(Block::starts_with_checkbox);
+            let marker = if own_checkbox {
+                String::new()
+            } else if ordered {
                 format!("{}.", item_number(start + index as u32, depth.ordered))
             } else {
                 BULLETS[depth.lists.min(BULLETS.len() - 1)].to_owned()
@@ -821,7 +824,7 @@ fn render_list(
                 .child(
                     div()
                         .flex_none()
-                        .w(px(marker_width))
+                        .w(px(if own_checkbox { 0. } else { marker_width }))
                         .when(rtl && !ordered, |marker| marker.text_right())
                         .when(rtl && ordered, |marker| marker.pl(px(4.)))
                         .when(!rtl && ordered, |marker| marker.pr(px(4.)).text_right())
@@ -1460,6 +1463,17 @@ pub fn emoji_text(text: impl Into<SharedString>) -> StyledText {
     }
     styled
         .with_highlights(splits)
+        .with_font_family_overrides(families)
+}
+
+/// [`emoji_text`] with marks of its own, such as the words found in a search result.
+pub fn emoji_text_with(
+    text: String,
+    highlights: Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>,
+) -> StyledText {
+    let (highlights, families) = code_emoji_fonts(&text, highlights);
+    StyledText::new(text)
+        .with_highlights(highlights)
         .with_font_family_overrides(families)
 }
 

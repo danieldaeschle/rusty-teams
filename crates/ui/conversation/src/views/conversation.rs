@@ -95,7 +95,7 @@ pub use unsent::any_unsent_message;
 use super::add_people_dialog::open_add_people;
 use super::app_hooks::{PopOutTarget, pop_out};
 use super::attachments::FileActions;
-use super::avatar::{bot_tile, member_stack, person_avatar};
+use super::avatar::{bot_tile, member_stack, person_avatar, spec_avatar};
 use super::channel_tabs::ChannelPane;
 use super::composer::{Composer, ComposerEvent, Outgoing};
 use super::find_panel::{FIND_PANEL_WIDTH, FindPanel};
@@ -2592,8 +2592,11 @@ impl Render for ConversationView {
                                 .gap(px(8.))
                                 .pt(px(32.))
                                 .pb(px(16.))
-                                .child(match start.user_id.as_deref() {
-                                    Some(user_id) if is_bot_id(user_id) => bot_tile(
+                                .child(match (&start.group_avatar, start.user_id.as_deref()) {
+                                    (Some(avatar), _) => {
+                                        spec_avatar(&state.directory, avatar, 56., theme::surface())
+                                    }
+                                    (None, Some(user_id)) if is_bot_id(user_id) => bot_tile(
                                         &state.directory,
                                         &Face {
                                             user_id: Some(user_id.to_owned()),
@@ -2601,7 +2604,7 @@ impl Render for ConversationView {
                                         },
                                         56.,
                                     ),
-                                    user_id => person_avatar(
+                                    (None, user_id) => person_avatar(
                                         &state.directory,
                                         user_id,
                                         &start.avatar_name,

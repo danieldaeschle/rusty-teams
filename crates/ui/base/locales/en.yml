@@ -954,7 +954,6 @@ calls:
     stop_sharing: Stop sharing
     raise_hand: Raise hand
     lower_hand: Lower hand
-    lower_all_hands: Lower all hands
     end_meeting_for_all: End meeting for everyone
     open_chat: Open the chat
     close_chat: Close the chat
@@ -1042,7 +1041,8 @@ calls:
     title: Join with a meeting ID
     meeting_id: Meeting ID
     passcode: Passcode
-    passcode_placeholder: Passcode (if the invitation has one)
+    passcode_placeholder: "Type a meeting passcode"
+    meeting_id_placeholder: "Type a meeting ID"
   meeting:
     new_title: New meeting
     title_label: Title
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "No matching shortcuts"
   title: Keyboard shortcuts
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "Up"
     down: "Down"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "Add people"
   people_count: "People (%{count})"
-  participants: "Participants"
   participants_count: "Participants (%{count})"
   agents_count: "Agents (%{count})"
   agent: "Agent"

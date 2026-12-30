@@ -955,7 +955,6 @@ calls:
     stop_sharing: 停止分享
     raise_hand: 舉手
     lower_hand: "把手放下"
-    lower_all_hands: "全部把手放下"
     end_meeting_for_all: 為所有人結束會議
     open_chat: 開啟聊天
     close_chat: 關閉聊天
@@ -1042,7 +1041,8 @@ calls:
     title: 使用會議識別碼加入
     meeting_id: 會議識別碼
     passcode: 密碼
-    passcode_placeholder: 密碼（如果邀請函中有提供）
+    passcode_placeholder: "輸入會議密碼"
+    meeting_id_placeholder: "輸入會議 ID"
   meeting:
     new_title: 新增會議
     title_label: 標題
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "沒有相符的快速鍵"
   title: 鍵盤快速鍵
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "上"
     down: "下"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "新增人員"
   people_count: "人員 (%{count})"
-  participants: "參與者"
   participants_count: "參與者 (%{count})"
   agents_count: "代理程式 (%{count})"
   agent: "代理程式"

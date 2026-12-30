@@ -843,7 +843,6 @@ calls:
     stop_sharing: 共有を停止
     raise_hand: 手を挙げる
     lower_hand: 手を下ろす
-    lower_all_hands: "すべての手を下げる"
     end_meeting_for_all: 全員の会議を終了
     open_chat: チャットを開く
     close_chat: チャットを閉じる
@@ -923,7 +922,8 @@ calls:
     title: "会議 ID で参加する"
     meeting_id: 会議 ID
     passcode: パスコード
-    passcode_placeholder: パスコード (招待状に記載がある場合)
+    passcode_placeholder: "会議のパスコードを入力"
+    meeting_id_placeholder: "会議 ID を入力"
   meeting:
     new_title: 新しい会議
     title_label: タイトル
@@ -2875,7 +2875,6 @@ meeting_proposal:
 members:
   add_people: "ユーザーを追加"
   people_count: "参加者 (%{count})"
-  participants: "参加者"
   participants_count: "参加者 (%{count})"
   agents_count: "エージェント (%{count})"
   agent: "エージェント"

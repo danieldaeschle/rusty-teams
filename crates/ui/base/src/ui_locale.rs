@@ -242,7 +242,7 @@ pub fn platform_keys(text: &str) -> String {
     if cfg!(target_os = "macos") {
         with_mac_keys(text)
     } else {
-        text.to_owned()
+        text.replace("Ctrl", &tr("shortcuts.key.ctrl"))
     }
 }
 

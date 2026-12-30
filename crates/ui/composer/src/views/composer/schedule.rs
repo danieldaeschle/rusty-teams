@@ -1,26 +1,25 @@
 use chrono::{DateTime, Local, Utc};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::time_field::{TimeField, TimeFieldState};
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{NOTES_CHAT_ID, TIME_PLACEHOLDER};
+use teams_core::NOTES_CHAT_ID;
 
 use super::drafts::stored_draft_key;
 use super::{Composer, ComposerEvent};
 use crate::i18n::tr;
 use crate::schedule_time::{
-    CustomDates, Preset, PresetKind, ScheduleError, custom_time, format_time, parse_time, presets,
-    step_time, validate,
+    CustomDates, Preset, PresetKind, ScheduleError, custom_time, presets, validate,
 };
 use crate::theme::{self, ElevatedSurface as _};
-use crate::views::widgets::symbol;
+use crate::views::widgets::{symbol, time_field};
 
 const MENU_WIDTH: f32 = 190.;
 const PICKER_WIDTH: f32 = 300.;
 const ROW_HEIGHT: f32 = 32.;
 const ICON_SIZE: f32 = 18.;
 const DISABLED_OPACITY: f32 = 0.4;
-const TIME_FIELD_WIDTH: f32 = 84.;
+const TIME_FIELD_WIDTH: f32 = 110.;
 const BAD_TIME: &str = "composer.schedule.bad_time";
 
 pub(super) enum Stage {
@@ -30,7 +29,7 @@ pub(super) enum Stage {
 
 pub(super) struct CustomForm {
     dates: CustomDates,
-    time_field: Entity<InputState>,
+    time_field: Entity<TimeFieldState>,
     _edits: Subscription,
 }
 
@@ -133,12 +132,7 @@ impl Composer {
         }
     }
 
-    pub(super) fn move_schedule_highlight(
-        &mut self,
-        delta: isize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn move_schedule_highlight(&mut self, delta: isize, cx: &mut Context<Self>) {
         let Some(popover) = self.schedule.as_mut() else {
             return;
         };
@@ -146,7 +140,6 @@ impl Composer {
             return;
         }
         if popover.custom.is_some() {
-            self.step_custom_time(delta, window, cx);
             return;
         }
         let count = popover.presets.len() + 1;
@@ -196,21 +189,9 @@ impl Composer {
 
     fn expand_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (dates, time) = CustomDates::new(Local::now());
-        let time = format_time(time);
-        let time_field = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(TIME_PLACEHOLDER)
-                .default_value(time)
-        });
-        time_field.update(cx, |field, cx| {
-            field.focus(window, cx);
-            field.select_all(window, cx);
-        });
-        let edits = cx.subscribe(&time_field, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
+        let time_field = time_field(time, window, cx);
+        time_field.update(cx, |field, cx| field.focus(window, cx));
+        let edits = cx.observe(&time_field, |_, _, cx| cx.notify());
         if let Some(popover) = self.schedule.as_mut() {
             popover.custom = Some(CustomForm {
                 dates,
@@ -221,20 +202,6 @@ impl Composer {
         cx.notify();
     }
 
-    fn step_custom_time(&mut self, steps: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(field) = self
-            .schedule
-            .as_ref()
-            .and_then(|popover| popover.custom.as_ref())
-            .map(|custom| custom.time_field.clone())
-        else {
-            return;
-        };
-        let current = parse_time(&field.read(cx).value()).unwrap_or_default();
-        let stepped = format_time(step_time(current, -(steps as i32)));
-        field.update(cx, |field, cx| field.set_value(&stepped, window, cx));
-    }
-
     fn custom_choice(&self, cx: &App) -> Result<DateTime<Local>, String> {
         let custom = self
             .schedule
@@ -242,7 +209,7 @@ impl Composer {
             .and_then(|popover| popover.custom.as_ref())
             .ok_or_else(|| tr(BAD_TIME))?;
         let now = Local::now();
-        let at = custom_time(custom.dates.selected, &custom.time_field.read(cx).value())
+        let at = custom_time(custom.dates.selected, custom.time_field.read(cx).time())
             .ok_or_else(|| tr(BAD_TIME))?;
         validate(at, now).map_err(ScheduleError::message)?;
         Ok(at)
@@ -483,16 +450,15 @@ impl Composer {
                     .child(
                         div()
                             .w(px(TIME_FIELD_WIDTH))
-                            .h(px(28.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(theme::accent())
-                            .bg(theme::popup_hover())
-                            .child(
-                                Input::new(&custom.time_field)
-                                    .appearance(false)
-                                    .bordered(false),
-                            ),
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                                match event.keystroke.key.as_str() {
+                                    "enter" => this.confirm_custom(window, cx),
+                                    "escape" => this.close_schedule(window, cx),
+                                    _ => return,
+                                }
+                                cx.stop_propagation();
+                            }))
+                            .child(TimeField::new(&custom.time_field)),
                     )
                     .child(div().flex_1())
                     .child(

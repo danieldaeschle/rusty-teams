@@ -954,7 +954,6 @@ calls:
     stop_sharing: Остановить демонстрацию
     raise_hand: Поднять руку
     lower_hand: Опустить руку
-    lower_all_hands: Опустить все руки
     end_meeting_for_all: Завершить собрание для всех
     open_chat: Открыть чат
     close_chat: Закрыть чат
@@ -1042,7 +1041,8 @@ calls:
     title: Присоединиться с использованием идентификатора собрания
     meeting_id: Идентификатор собрания
     passcode: Код доступа
-    passcode_placeholder: Код доступа (если он есть в приглашении)
+    passcode_placeholder: "Введите секретный код собрания"
+    meeting_id_placeholder: "Введите идентификатор собрания"
   meeting:
     new_title: Новое собрание
     title_label: Название
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "Нет подходящих сочетаний клавиш"
   title: Сочетания клавиш
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "вверх"
     down: "вниз"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "Добавить людей"
   people_count: "Люди (%{count})"
-  participants: "Участники"
   participants_count: "Участники (%{count})"
   agents_count: "Агенты (%{count})"
   agent: "Агент"

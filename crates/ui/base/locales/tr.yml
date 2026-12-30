@@ -954,7 +954,6 @@ calls:
     stop_sharing: Paylaşımı durdur
     raise_hand: El kaldır
     lower_hand: Eli indir
-    lower_all_hands: Tüm elleri indir
     end_meeting_for_all: Toplantıyı herkes için sonlandır
     open_chat: Sohbeti aç
     close_chat: Sohbeti kapat
@@ -1042,7 +1041,8 @@ calls:
     title: "Bir toplantı kimliği ile katılın"
     meeting_id: Toplantı kimliği
     passcode: Geçiş kodu
-    passcode_placeholder: Geçiş kodu (davette varsa)
+    passcode_placeholder: "Toplantı geçiş kodunu yazın"
+    meeting_id_placeholder: "Bir toplantı kimliği yazın"
   meeting:
     new_title: Yeni toplantı
     title_label: Başlık
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: Eşleşen kısayol yok
   title: Klavye kısayolları
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "Yukarı Ok"
     down: "Aşağı Ok"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: Kişi ekle
   people_count: Kişiler (%{count})
-  participants: "Katılımcılar"
   participants_count: "Katılımcılar (%{count})"
   agents_count: "Agent'lar (%{count})"
   agent: "Aracı"

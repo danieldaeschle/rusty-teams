@@ -535,7 +535,7 @@ fn format_keys(keys: &str, localized: bool) -> String {
         .chain([key])
         .map(|part| {
             let (catalog_key, english) = match part {
-                "ctrl" => return "Ctrl".to_owned(),
+                "ctrl" => ("shortcuts.key.ctrl", "Ctrl"),
                 "cmd" => return "Cmd".to_owned(),
                 "alt" => return "Alt".to_owned(),
                 "shift" => ("shortcuts.key.shift", "Shift"),

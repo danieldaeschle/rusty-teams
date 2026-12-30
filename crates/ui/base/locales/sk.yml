@@ -954,7 +954,6 @@ calls:
     stop_sharing: Zastaviť zdieľanie
     raise_hand: Zdvihnúť ruku
     lower_hand: "Prestať sa hlásiť"
-    lower_all_hands: "Zrušiť prihlásenie všetkých"
     end_meeting_for_all: Ukončiť schôdzku pre všetkých
     open_chat: Otvoriť chat
     close_chat: Zavrieť chat
@@ -1042,7 +1041,8 @@ calls:
     title: "Pripojiť sa pomocou ID schôdze"
     meeting_id: "ID schôdze"
     passcode: Prístupový kód
-    passcode_placeholder: Prístupový kód (ak ho pozvánka obsahuje)
+    passcode_placeholder: "Zadajte prístupový kód schôdze"
+    meeting_id_placeholder: "Zadajte ID schôdze"
   meeting:
     new_title: "Nová schôdza"
     title_label: Názov
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "Nenašli sa žiadne zodpovedajúce klávesové skratky"
   title: Klávesové skratky
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "Hore"
     down: "Dole"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "Pridať ľudí"
   people_count: "Ľudia (%{count})"
-  participants: "Účastníci"
   participants_count: "Účastníci (%{count})"
   agents_count: "Agenti (%{count})"
   agent: "Agent"

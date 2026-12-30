@@ -1260,20 +1260,16 @@ fn leave_group(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
         .flex_none()
         .gap(px(1.))
         .child(leave.rounded_r(px(0.)))
-        .child(leave_menu(app, model))
+        .child(leave_menu(app))
         .into_any_element()
 }
 
 fn has_leave_menu(model: &CallModel) -> bool {
-    model.kind == CallKind::Meeting
-        && (model.can_end_meeting || (model.can_lower_hands() && model.any_hand_raised()))
+    model.kind == CallKind::Meeting && model.can_end_meeting
 }
 
-fn leave_menu(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
-    let end_app = app.clone();
-    let can_end = model.can_end_meeting;
-    let lower_app = app.clone();
-    let can_lower_all = model.can_lower_hands() && model.any_hand_raised();
+fn leave_menu(app: &Entity<AppState>) -> impl IntoElement {
+    let app = app.clone();
     Button::new("call-leave-menu")
         .ghost()
         .p_0()
@@ -1294,36 +1290,14 @@ fn leave_menu(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
                 .child(icon(IconName::ChevronDown, 12., theme::white())),
         )
         .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            let end_app = end_app.clone();
-            let lower_app = lower_app.clone();
-            let popup = popup.min_w(px(MENU_WIDTH));
-            let popup = if can_lower_all {
-                popup.item(
-                    PopupMenuItem::new(tr("calls.chrome.lower_all_hands")).on_click(
-                        move |_, window, cx| {
-                            confirm_meeting_action(
-                                &lower_app,
-                                MeetingAction::LowerHands,
-                                window,
-                                cx,
-                            )
-                        },
-                    ),
-                )
-            } else {
-                popup
-            };
-            if can_end {
-                popup.item(
-                    PopupMenuItem::new(tr("calls.chrome.end_meeting_for_all"))
-                        .icon(IconName::PhoneOff)
-                        .on_click(move |_, window, cx| {
-                            confirm_meeting_action(&end_app, MeetingAction::End, window, cx)
-                        }),
-                )
-            } else {
-                popup
-            }
+            let app = app.clone();
+            popup.min_w(px(MENU_WIDTH)).item(
+                PopupMenuItem::new(tr("calls.chrome.end_meeting_for_all"))
+                    .icon(IconName::PhoneOff)
+                    .on_click(move |_, window, cx| {
+                        confirm_meeting_action(&app, MeetingAction::End, window, cx)
+                    }),
+            )
         })
 }
 
@@ -1774,7 +1748,7 @@ pub fn render_call_view(
         .when(!folded.folds(Foldable::View), |row| {
             row.child(view_button(app, fullscreen))
         })
-        .children(more_button(app, model, &folded));
+        .children(more_button(app, model, &folded, fullscreen));
     let devices = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()

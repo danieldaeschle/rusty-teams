@@ -955,7 +955,6 @@ calls:
     stop_sharing: "공유 중지"
     raise_hand: "손 들기"
     lower_hand: "손 내리기"
-    lower_all_hands: "모든 손 내리기"
     end_meeting_for_all: "모든 사용자에 대해 모임 종료"
     open_chat: "채팅 열기"
     close_chat: "채팅 닫기"
@@ -1042,7 +1041,8 @@ calls:
     title: "모임 ID로 참가"
     meeting_id: "모임 ID"
     passcode: "암호"
-    passcode_placeholder: "암호(초대장에 있는 경우)"
+    passcode_placeholder: "모임 암호 입력"
+    meeting_id_placeholder: "모임 ID 입력"
   meeting:
     new_title: "새 모임"
     title_label: "제목"
@@ -1949,6 +1949,7 @@ shortcuts:
   empty: "일치하는 바로 가기 키 없음"
   title: "바로 가기 키"
   key:
+    ctrl: Ctrl
     shift: "Shift"
     up: "위쪽 화살표"
     down: "아래쪽 화살표"
@@ -3256,7 +3257,6 @@ meeting_proposal:
 members:
   add_people: "구성원 추가"
   people_count: "사람(%{count})"
-  participants: "참가자"
   participants_count: "참가자 (%{count})"
   agents_count: "에이전트 (%{count})"
   agent: "에이전트"

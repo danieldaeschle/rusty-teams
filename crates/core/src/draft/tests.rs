@@ -142,6 +142,15 @@ fn mark(range: Range<usize>, kind: MarkKind) -> Mark {
 }
 
 #[test]
+fn one_tilde_on_each_side_strikes_the_text_through() {
+    let draft = typed_draft("old ~price~ and ~~gone~~, but ~/bin and ~/lib");
+    assert_eq!(draft.text(), "old price and gone, but ~/bin and ~/lib");
+    let strike = |range| mark(range, MarkKind::Strike);
+    assert_eq!(draft.marks(), [strike(4..9), strike(14..18)]);
+    assert_eq!(typed_draft("a~b~").text(), "a~b~");
+}
+
+#[test]
 fn typed_markdown_becomes_formatting() {
     let draft = typed_draft("a **bold** and *it* or _it_ ~~gone~~ `code`");
     assert_eq!(draft.text(), "a bold and it or it gone code");

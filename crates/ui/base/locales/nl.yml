@@ -522,7 +522,6 @@ calls:
     stop_sharing: Stoppen met delen
     raise_hand: Hand opsteken
     lower_hand: "Hand laten zakken"
-    lower_all_hands: "Alle handen laten zakken"
     end_meeting_for_all: Vergadering voor iedereen beëindigen
     open_chat: Chat openen
     close_chat: Chat sluiten
@@ -594,7 +593,8 @@ calls:
     title: Deelnemen met een vergadering-id
     meeting_id: Vergadering-id
     passcode: Toegangscode
-    passcode_placeholder: Toegangscode (als de uitnodiging er een heeft)
+    passcode_placeholder: "Voer een wachtwoordcode voor een vergadering in"
+    meeting_id_placeholder: "Een vergadering-id typen"
   meeting:
     new_title: Nieuwe vergadering
     title_label: Titel
@@ -974,6 +974,7 @@ shortcuts:
   empty: "Geen overeenkomende sneltoetsen"
   title: Sneltoetsen
   key:
+    ctrl: Ctrl
     space: Spatie
   group:
     general: Algemeen
@@ -1158,7 +1159,6 @@ chat_pop_out:
   new_window_thread: "Gesprek openen in een nieuw venster"
   not_sent: "Verstuur of verwijder eerst het bestand, spraakbericht, de bewerking of het antwoord in dit venster."
 members:
-  participants: "Deelnemers"
   participants_count: "Deelnemers (%{count})"
   agents_count: "Agents (%{count})"
   agent: "Agent"

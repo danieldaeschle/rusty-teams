@@ -21,7 +21,7 @@ use super::platform;
 use super::ring_view::toast_radius;
 use super::rules::ChatKind;
 use super::stack::{ReplyState, ToastModel, ToastReaction};
-use super::text::{DrawnPreview, PICTURE_ROOM, ToastText, describe, mention_ranges};
+use super::text::{DrawnPreview, PICTURE_ROOM, ToastText, describe};
 use crate::active_locale::follow_placeholder;
 use crate::app_state::AppState;
 use crate::data::Directory;
@@ -205,7 +205,11 @@ fn room_center(layout: &TextLayout, room: &Range<usize>) -> Option<Point<Pixels>
 }
 
 fn highlighted_preview(preview: DrawnPreview, mention: bool) -> AnyElement {
-    let DrawnPreview { text, images } = preview;
+    let DrawnPreview {
+        text,
+        images,
+        mentions,
+    } = preview;
     let mut styled = StyledText::new(text.clone());
     if mention {
         let style = HighlightStyle {
@@ -213,10 +217,7 @@ fn highlighted_preview(preview: DrawnPreview, mention: bool) -> AnyElement {
             font_weight: Some(FontWeight::SEMIBOLD),
             ..Default::default()
         };
-        let highlights: Vec<_> = mention_ranges(&text)
-            .into_iter()
-            .map(|range| (range, style))
-            .collect();
+        let highlights: Vec<_> = mentions.into_iter().map(|range| (range, style)).collect();
         styled = styled.with_highlights(highlights);
     }
     let layout = styled.layout().clone();

@@ -854,7 +854,7 @@ impl Render for Composer {
                     }
                 } else if this.link_editor.is_some() {
                 } else if this.schedule.is_some() {
-                    this.move_schedule_highlight(-1, window, cx);
+                    this.move_schedule_highlight(-1, cx);
                     cx.stop_propagation();
                 } else if this.popup_takes_up(cx) {
                     this.move_highlight(-1, cx);
@@ -894,7 +894,7 @@ impl Render for Composer {
                     }
                 } else if this.link_editor.is_some() {
                 } else if this.schedule.is_some() {
-                    this.move_schedule_highlight(1, window, cx);
+                    this.move_schedule_highlight(1, cx);
                     cx.stop_propagation();
                 } else if this.popup_is_open() {
                     this.move_highlight(1, cx);

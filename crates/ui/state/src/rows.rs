@@ -29,7 +29,7 @@ use crate::notify::incoming::mentions_me;
 use crate::reaction_model::{Reactor, UNKNOWN_REACTOR};
 use crate::render::blocks::{Inline, strip_image_placeholders};
 use crate::render::{Block, layout_blocks, layout_message_blocks, mark_mentions_of_me};
-use crate::sidebar_model::ChannelKind;
+use crate::sidebar_model::{AvatarSpec, ChannelKind};
 use crate::translation::{TranslationContext, TranslationLine};
 
 const POST_VISIBLE_REPLIES: usize = 3;
@@ -278,6 +278,8 @@ pub struct StartInfo {
     pub title: String,
     pub user_id: Option<String>,
     pub avatar_name: String,
+    /// What the chat list shows for a chat with several people.
+    pub group_avatar: Option<AvatarSpec>,
     pub notes: bool,
 }
 

@@ -108,7 +108,13 @@ pub fn step_index(current: usize, len: usize, delta: isize) -> usize {
 }
 
 pub fn counter_label(index: usize, len: usize) -> String {
-    format!("{} of {}", index + 1, len)
+    crate::ui_locale::tr_with(
+        "conversation.pin.position",
+        &[
+            ("position", &(index + 1).to_string()),
+            ("total", &len.to_string()),
+        ],
+    )
 }
 
 pub fn thumbnail_window(index: usize, len: usize, capacity: usize) -> Range<usize> {
@@ -265,6 +271,7 @@ mod tests {
 
     #[test]
     fn counter_is_one_based() {
+        let _locale = crate::ui_locale::locale_test_lock();
         assert_eq!(counter_label(2, 12), "3 of 12");
     }
 
