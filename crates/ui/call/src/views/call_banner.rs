@@ -1,6 +1,7 @@
 //! The colored lines above the stage of a call. Where the buttons don't fit beside the text, in a
 //! small window, beside a wide chat or in another language, they go on in the next line.
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
@@ -47,13 +48,16 @@ pub(super) fn call_banner(
 }
 
 /// The sentence of a banner, on two lines at most so that the stage keeps its place.
-pub(super) fn banner_text(text: impl Into<SharedString>) -> Div {
+pub(super) fn banner_text(text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
     div()
+        .id("text")
+        .text_reading(text.clone())
         .min_w_0()
         .text_center()
         .line_clamp(2)
         .text_ellipsis()
-        .child(text.into())
+        .child(text)
 }
 
 /// Buttons that go to the next line together.
@@ -70,6 +74,7 @@ pub(super) fn banner_buttons() -> Div {
 pub(super) fn close_button(id: &'static str) -> Stateful<Div> {
     div()
         .id(id)
+        .button_named(tr("common.close"))
         .size(px(24.))
         .flex()
         .flex_none()
@@ -86,7 +91,7 @@ pub(super) fn meeting_end_banner(app: &Entity<AppState>, model: &CallModel) -> O
     model.end_alert.is_shown().then(|| {
         call_banner("call-end-banner", theme::amber(), dark_text())
             .child(banner_text(tr("calls.chrome.five_minutes_left")))
-            .child(close_button("call-end-close").on_click(move |_, _, cx| {
+            .child(close_button("call-end-close").on_press(move |_, _, cx| {
                 app.update(cx, |state, cx| state.close_meeting_end_alert(cx))
             }))
             .into_any_element()
@@ -119,7 +124,7 @@ pub(super) fn language_banner(app: &Entity<AppState>, model: &CallModel) -> Opti
                             tr("calls.record.select_language"),
                             false,
                         )
-                        .on_click(move |_, window, cx| open_captions_settings(&choose, window, cx)),
+                        .on_press(move |_, window, cx| open_captions_settings(&choose, window, cx)),
                     )
                     .child(
                         pill(
@@ -127,14 +132,14 @@ pub(super) fn language_banner(app: &Entity<AppState>, model: &CallModel) -> Opti
                             tr("calls.record.confirm_language"),
                             true,
                         )
-                        .on_click(move |_, _, cx| {
+                        .on_press(move |_, _, cx| {
                             change.update(cx, |state, cx| {
                                 state.choose_call_caption_language(heard, cx)
                             })
                         }),
                     )
                     .child(
-                        close_button("call-language-close").on_click(move |_, _, cx| {
+                        close_button("call-language-close").on_press(move |_, _, cx| {
                             close.update(cx, |state, cx| state.close_call_language_alert(cx))
                         }),
                     ),

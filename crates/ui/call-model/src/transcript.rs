@@ -271,10 +271,17 @@ impl Transcript {
     }
 
     pub fn filtered(&self, query: &str) -> Vec<&TranscriptEntry> {
+        let rows = self.filtered_rows(query).into_iter();
+        rows.map(|(_, entry)| entry).collect()
+    }
+
+    /// The matching entries, each with its row. Ids can repeat, rows never do.
+    pub fn filtered_rows(&self, query: &str) -> Vec<(usize, &TranscriptEntry)> {
         let needle = query.trim().to_lowercase();
         self.entries
             .iter()
-            .filter(|entry| {
+            .enumerate()
+            .filter(|(_, entry)| {
                 needle.is_empty()
                     || entry.text.to_lowercase().contains(&needle)
                     || entry.speaker.to_lowercase().contains(&needle)

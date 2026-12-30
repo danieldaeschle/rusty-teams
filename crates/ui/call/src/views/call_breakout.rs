@@ -1,6 +1,7 @@
 //! The breakout rooms panel of the organizer: create, fill, open and close the rooms.
 
 use app_call_model::breakout_board::{assignable, random_groups};
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_heading, read_text};
 use calling::breakout_rooms::MOST_ROOMS;
 use calling::{BreakoutRoom, MeetingTarget, RoomPerson, RoomSettings, RoomsRequest};
 use gpui_kit::assets::IconName;
@@ -19,7 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
-use super::call_toolbar::{on_tool_click, tool_face};
+use super::call_toolbar::{more_for, on_tool_click, tool_face};
 use super::call_view::side_panel;
 use super::camera_menu::MENU_WIDTH;
 use super::scroll_edge::with_top_edge;
@@ -65,6 +66,7 @@ pub fn breakout_button(app: &Entity<AppState>, open: bool) -> Stateful<Div> {
         tr("calls.breakout.tool"),
         open,
     );
+    let button = button.aria_toggled(Toggled::from(open));
     on_tool_click(button, title.into(), move |_, window, cx| {
         toggle_breakout_panel(&app, window, cx)
     })
@@ -117,18 +119,16 @@ fn room_names(rooms: std::ops::RangeInclusive<usize>) -> Vec<String> {
         .collect()
 }
 
-fn muted(text: String) -> Div {
-    div()
+fn muted(text: String) -> Stateful<Div> {
+    read_text(text.clone(), text)
         .text_size(theme::text_label())
         .text_color(theme::text_muted())
-        .child(text)
 }
 
-fn heading(text: String) -> Div {
-    div()
+fn heading(text: String) -> Stateful<Div> {
+    read_heading(text.clone(), text)
         .text_size(theme::text_label())
         .font_weight(FontWeight::SEMIBOLD)
-        .child(text)
 }
 
 fn page_body() -> Div {
@@ -232,6 +232,7 @@ impl BreakoutPanel {
     fn create_page(&self, people: usize, cx: &Context<Self>) -> AnyElement {
         let step = |id: &'static str, icon, by: isize, enabled: bool, cx: &Context<Self>| {
             Button::new(id)
+                .accessibility_label(format!("{} {by:+}", tr("calls.breakout.tool")))
                 .icon(icon)
                 .ghost()
                 .small()
@@ -259,6 +260,8 @@ impl BreakoutPanel {
                             .child(step("rooms-fewer", IconName::Minus, -1, count > 1, cx))
                             .child(
                                 div()
+                                    .id("rooms-count")
+                                    .text_reading(counted(&tr("calls.breakout.tool"), count))
                                     .w(px(28.))
                                     .text_center()
                                     .text_size(theme::text_label())
@@ -303,8 +306,8 @@ impl BreakoutPanel {
     fn text_page(&self, title: String, action: String, cx: &Context<Self>) -> AnyElement {
         let empty = self.text.read(cx).value().trim().is_empty();
         page_body()
-            .child(heading(title))
-            .child(Input::new(&self.text))
+            .child(heading(title.clone()))
+            .child(Input::new(&self.text).aria_label(title))
             .child(
                 self.answers(
                     Button::new("rooms-text-save")
@@ -379,14 +382,17 @@ impl BreakoutPanel {
                         .text_size(theme::text_label())
                         .child(tr(label)),
                 )
-                .child(Switch::new(id).checked(on).on_click(cx.listener(
-                    move |this, checked: &bool, _, cx| {
-                        if let Page::Settings(settings) = &mut this.page {
-                            set(settings, *checked);
-                        }
-                        cx.notify();
-                    },
-                )))
+                .child(
+                    Switch::new(id)
+                        .checked(on)
+                        .accessibility_label(tr(label))
+                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                            if let Page::Settings(settings) = &mut this.page {
+                                set(settings, *checked);
+                            }
+                            cx.notify();
+                        })),
+                )
         };
         let panel = cx.entity();
         let minutes = settings.minutes;
@@ -510,6 +516,7 @@ impl BreakoutPanel {
                     })
                     .collect();
                 v_flex()
+                    .id(SharedString::from(room.target.thread_id.clone()))
                     .w_full()
                     .child(self.room_header(room, open, busy, cx))
                     .when(inside.is_empty(), |list| {
@@ -626,6 +633,7 @@ impl BreakoutPanel {
             .icon(IconName::Ellipsis)
             .ghost()
             .small()
+            .accessibility_label(more_for(&tr("calls.breakout.title")))
             .tooltip(tr("calls.organizer.more"))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
                 let item = |label: &str, icon, page: Page| {
@@ -660,10 +668,23 @@ impl BreakoutPanel {
             })
     }
 
-    fn room_header(&self, room: &BreakoutRoom, open: bool, busy: bool, cx: &Context<Self>) -> Div {
+    fn room_header(
+        &self,
+        room: &BreakoutRoom,
+        open: bool,
+        busy: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let panel = cx.entity();
         let menu_room = room.clone();
+        let status = if open {
+            tr("calls.breakout.is_open")
+        } else {
+            tr("calls.breakout.is_closed")
+        };
         h_flex()
+            .id("header")
+            .group_named(joined([room.name.clone(), status.clone()]))
             .w_full()
             .h(px(ROW_HEIGHT))
             .flex_none()
@@ -671,7 +692,15 @@ impl BreakoutPanel {
             .gap(px(8.))
             .items_center()
             .child(icon(IconName::DoorOpen, 15., theme::text_muted()))
-            .child(heading(room.name.clone()).flex_1().min_w_0().truncate())
+            .child(
+                div()
+                    .text_size(theme::text_label())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(room.name.clone()),
+            )
             .child(
                 div()
                     .flex_none()
@@ -681,11 +710,7 @@ impl BreakoutPanel {
                     } else {
                         theme::text_muted()
                     })
-                    .child(if open {
-                        tr("calls.breakout.is_open")
-                    } else {
-                        tr("calls.breakout.is_closed")
-                    }),
+                    .child(status),
             )
             .child(
                 Button::new(SharedString::from(format!(
@@ -696,6 +721,7 @@ impl BreakoutPanel {
                 .ghost()
                 .xsmall()
                 .disabled(busy)
+                .accessibility_label(more_for(&room.name))
                 .tooltip(tr("calls.organizer.more"))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
                     room_menu(popup, &panel, &menu_room, open)
@@ -715,6 +741,8 @@ impl BreakoutPanel {
         let panel = cx.entity();
         let (menu_person, inside) = (person.clone(), inside.map(str::to_owned));
         h_flex()
+            .id(SharedString::from(format!("person-{}", person.mri)))
+            .group_named(name.to_owned())
             .w_full()
             .h(px(ROW_HEIGHT))
             .flex_none()
@@ -735,6 +763,10 @@ impl BreakoutPanel {
                     .icon(IconName::ArrowRight)
                     .ghost()
                     .xsmall()
+                    .accessibility_label(joined([
+                        name.to_owned(),
+                        tr("calls.breakout.choose_room"),
+                    ]))
                     .tooltip(tr("calls.breakout.choose_room"))
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, cx| {
                         person_menu(popup, &panel, &menu_person, inside.as_deref(), cx)
@@ -877,16 +909,18 @@ impl Render for BreakoutPanel {
                 .gap(px(8.))
                 .items_center()
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(theme::text_small())
-                        .text_color(theme::red())
-                        .child(if loaded {
+                    read_text(
+                        "rooms-error",
+                        if loaded {
                             tr("calls.breakout.action_failed")
                         } else {
                             tr("calls.breakout.load_failed")
-                        }),
+                        },
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(theme::text_small())
+                    .text_color(theme::red()),
                 )
                 .child(
                     Button::new("rooms-retry")

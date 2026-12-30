@@ -738,14 +738,14 @@ pub(crate) mod frames {
             .collect()
     }
 
-    fn sharing_call() -> ActiveCall {
+    pub(crate) fn sharing_call() -> ActiveCall {
         let mut call = gallery_call();
         call.model
             .apply(CallUpdate::ScreenShare(Some("8:orgid:guard-1".to_owned())));
         call
     }
 
-    fn gallery_call() -> ActiveCall {
+    pub(crate) fn gallery_call() -> ActiveCall {
         let (handle, _control) = call_channel();
         let mut model = CallModel::meeting("Standup", false);
         model.apply(CallUpdate::State(CallState::Connected {
@@ -770,7 +770,7 @@ pub(crate) mod frames {
         ActiveCall::new(1, model, handle.commands, None, handle.video)
     }
 
-    fn consult_calls() -> (ActiveCall, ActiveCall) {
+    pub(crate) fn consult_calls() -> (ActiveCall, ActiveCall) {
         let connected = |id: u64, name: &str, mri: &str| {
             let (handle, _control) = call_channel();
             let mut model = CallModel::people(name, &[(mri.to_owned(), name.to_owned())]);
@@ -792,7 +792,7 @@ pub(crate) mod frames {
     }
 
     /// The meeting window the call controller opens once a call is set.
-    fn call_window_context(visual: &mut VisualTestContext) -> VisualTestContext {
+    pub(crate) fn call_window_context(visual: &mut VisualTestContext) -> VisualTestContext {
         for _ in 0..SETTLE_LIMIT {
             let main = visual.update(|window, _| window.window_handle());
             let candidates = visual.update(|_, cx| cx.windows());

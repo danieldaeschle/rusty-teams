@@ -1369,6 +1369,8 @@ calls:
     saving: "正在保存…"
     title: "会议选项"
   timer:
+    minutes: "分钟"
+    seconds: "秒"
     menu_item: "计时器"
     start: "开始"
     pause: "暂停"
@@ -1413,6 +1415,8 @@ calls:
     unpin: "取消固定"
     whiteboard: "白板"
   people:
+    camera_on: "摄像头已打开"
+    muted: "已静音"
     guest: "来宾"
     unverified: "未验证"
     admit_all: "全部允许"

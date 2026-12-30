@@ -1369,6 +1369,8 @@ calls:
     saving: "저장 중..."
     title: "모임 옵션"
   timer:
+    minutes: "분"
+    seconds: "초"
     menu_item: "타이머"
     start: "시작"
     pause: "일시 중지"
@@ -1413,6 +1415,8 @@ calls:
     unpin: "고정 해제"
     whiteboard: "화이트보드"
   people:
+    camera_on: "카메라 켜짐"
+    muted: "음소거됨"
     guest: "게스트"
     unverified: "확인되지 않음"
     admit_all: "모두 입장 허용"
