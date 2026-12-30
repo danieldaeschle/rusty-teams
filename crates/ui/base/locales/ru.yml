@@ -1859,6 +1859,7 @@ status_menu:
   view_account: Просмотреть учетную запись
   sign_out: "Выйти"
   switch_account: Сменить учетную запись
+  add_account: "Добавить еще одну учетную запись"
   set_status_message: "Задать подпись к статусу"
   resume_notifications: Возобновить уведомления
   chat_list: Список чатов

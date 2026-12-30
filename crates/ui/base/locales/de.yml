@@ -1859,6 +1859,7 @@ status_menu:
   view_account: Konto anzeigen
   sign_out: "Abmelden"
   switch_account: Konto wechseln
+  add_account: "Weiteres Konto hinzufügen"
   set_status_message: Statusmeldung festlegen
   resume_notifications: Benachrichtigungen fortsetzen
   chat_list: Chatliste

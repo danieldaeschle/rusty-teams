@@ -58,7 +58,7 @@ use state::webview_sign_in;
 use state::{
     app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,
     connection_banner, data, demo, directory_stills, external_browser, join_teams, manage_team,
-    notice, org_actions, saved_pictures, settings_section, sidebar_model,
+    notice, org_actions, settings_section, sidebar_model,
 };
 #[cfg(test)]
 use state::{channel_files, chat_settings_actions, demo_profiles};
@@ -70,11 +70,12 @@ use std::time::Duration;
 use gpui_kit::*;
 use store::Store;
 
-use crate::app_state::AppState;
 use crate::call::remote_command::{
     ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
 };
-use account_session::AccountSession;
+use account_session::{AccountSession, OnExit};
+use app_base::accounts::Accounts;
+use loaded_accounts::OpenedAccount;
 use views::shell::{OpenTarget, Startup, bind_keys};
 
 const LINUX_APP_ID: &str = "rusty-teams";
@@ -220,6 +221,25 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
 }
 
 impl Arguments {
+    /// The app keeps a list of accounts. A cache or browser of the user's own is one account, and
+    /// without a window nobody could switch.
+    fn keeps_accounts(&self) -> bool {
+        self.database.is_none() && !self.external_browser() && !self.no_window
+    }
+
+    /// The flags that count for every account beside the first one. The demo's other account is
+    /// the personal one.
+    fn for_another_account(&self) -> Arguments {
+        Arguments {
+            demo: self.demo,
+            demo_personal: self.demo,
+            read_only: self.read_only,
+            no_window: self.no_window,
+            demo_sync: self.demo_sync,
+            ..Arguments::default()
+        }
+    }
+
     /// The app signs in through a browser it does not manage: `--endpoint` or
     /// `--chrome-approval`. There is no profile of ours to create, migrate or drop.
     fn external_browser(&self) -> bool {
@@ -237,10 +257,12 @@ fn start_command(arguments: &Arguments) -> Option<RemoteCommand> {
 fn launch_for_running_app(arguments: &Arguments) -> Launch {
     let open = arguments.open_target.clone().map(RemoteCommand::Open);
     let command = start_command(arguments);
+    let account = arguments.account.clone().map(RemoteCommand::ShowAccount);
     Launch {
         hands_on_token: command.is_none(),
-        commands: open
+        commands: account
             .into_iter()
+            .chain(open)
             .chain(command)
             .map(|command| command.encode())
             .collect(),
@@ -315,6 +337,15 @@ fn main() {
     }
     if command_line::is_command(&words) {
         app_base::shell_console::attach();
+        // Local access belongs to the first account, which is not the default one any more once
+        // that one signed out.
+        if !words
+            .iter()
+            .any(|word| word.starts_with(store::account::ACCOUNT_FLAG))
+            && let Some(first) = Accounts::path().and_then(|file| Accounts::first(&file))
+        {
+            let _ = store::account::select(&first);
+        }
         std::process::exit(command_line::run(std::env::args_os()));
     }
     let arguments = match parse_arguments(words) {
@@ -324,7 +355,17 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Some(account) = &arguments.account
+    let accounts_file = (!arguments.demo && arguments.keeps_accounts())
+        .then(Accounts::path)
+        .flatten();
+    // The app that loads the list has this account already: it shows it instead of a second app.
+    let listed = arguments.account.clone().map(Some).filter(|slot| {
+        accounts_file.as_deref().is_some_and(|file| {
+            let accounts = Accounts::load(file, store::account::Account::data_local_dir);
+            accounts.slots().contains(slot)
+        })
+    });
+    if let Some(account) = arguments.account.as_ref().filter(|_| listed.is_none())
         && let Err(error) = store::account::select(account)
     {
         eprintln!("{error}");
@@ -382,7 +423,18 @@ fn main() {
     #[cfg(target_os = "linux")]
     app_base::linux_gpu::leave_sleeping_chips_alone();
     let account = store::account::process().clone();
-    let mut sign_out_notice = None;
+    // The data folder may just have got its new name.
+    let accounts_file = accounts_file.and_then(|_| Accounts::path());
+    let mut list = match &accounts_file {
+        Some(file) if store::account::process().name().is_none() => {
+            Accounts::load(file, store::account::Account::data_local_dir)
+        }
+        _ => Accounts::only(account.name().map(str::to_owned)),
+    };
+    if let Some(slot) = &listed {
+        list.show(slot.clone());
+    }
+    let mut sign_out_notices = std::collections::HashMap::new();
     if !arguments.demo && arguments.database.is_none() {
         let relaunch_value = std::env::var(updater::RELAUNCH_ENV).ok();
         if let Some(value) = &relaunch_value {
@@ -423,19 +475,45 @@ fn main() {
         } else {
             let _ = std::fs::remove_file(&marker);
         }
-        sign_out_notice = sign_out::finish_pending(&account);
-        // A browser of its own cannot sign in with the email the change is for.
-        if sign_out_notice.is_none() && arguments.endpoint.is_none() {
-            sign_out_notice = sign_out::finish_account_change(&account);
+        for slot in list.slots().to_vec() {
+            let Ok(account) = app_base::accounts::account(&slot) else {
+                continue;
+            };
+            let signing_out = sign_out::is_pending(&account);
+            let mut notice = sign_out::finish_pending(&account);
+            // A browser of its own cannot sign in with the email the change is for.
+            if notice.is_none() && arguments.endpoint.is_none() {
+                notice = sign_out::finish_account_change(&account);
+            }
+            match notice {
+                Some(key) => {
+                    sign_out_notices.insert(slot, key);
+                }
+                None if signing_out => list.remove(&slot),
+                None => {}
+            }
+        }
+        if let Some(file) = &accounts_file
+            && file.exists()
+            && store::account::process().name().is_none()
+            && let Err(error) = list.save(file)
+        {
+            diagnostics::record(format!("accounts: not saved: {error}"));
         }
     } else if let Some(link) = &arguments.open_link {
         // Demo and test databases skip the single-instance claim, which would queue the link.
         single_instance::queue_command(&RemoteCommand::OpenLink(link.clone()).encode());
     }
     if !arguments.demo {
-        views::image_viewer::remove_opened_pictures(&account, arguments.database.as_deref());
-        if let Some(folder) = agent_api::files::folder(&account, arguments.database.as_deref()) {
-            agent_api::files::keep_clean(folder);
+        for slot in list.slots() {
+            let Ok(account) = app_base::accounts::account(slot) else {
+                continue;
+            };
+            let database = arguments.database.as_deref();
+            views::image_viewer::remove_opened_pictures(&account, database);
+            if let Some(folder) = agent_api::files::folder(&account, database) {
+                agent_api::files::keep_clean(folder);
+            }
         }
     }
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -449,8 +527,35 @@ fn main() {
     if arguments.no_window {
         browser::open_no_windows();
     }
-    let mut session = AccountSession::open(account, &arguments);
-    let store = session.store.clone();
+    let on_exit = OnExit::default();
+    let another = arguments.for_another_account();
+    // The start flags count for the account they were given with.
+    let flagged = listed.unwrap_or_else(|| list.slots()[0].clone());
+    let flags_of = |account: &store::account::Account| match account.name() == flagged.as_deref() {
+        true => &arguments,
+        false => &another,
+    };
+    let mut sessions: Vec<AccountSession> = Vec::new();
+    let mut unopened = Vec::new();
+    for slot in list.slots() {
+        let Ok(account) = app_base::accounts::account(slot) else {
+            continue;
+        };
+        let flags = flags_of(&account);
+        match AccountSession::open(account, flags, on_exit.clone()) {
+            Ok(session) => sessions.push(session),
+            Err(error) if sessions.is_empty() => panic!("cache database: {error}"),
+            Err(error) => {
+                let error = error.without_path().to_string();
+                diagnostics::record(format!("accounts: a cache cannot be opened: {error}"));
+                unopened.push(error);
+            }
+        }
+    }
+    let store = sessions[0].store.clone();
+    for session in &sessions[1..] {
+        session.share_app_settings(&store);
+    }
     let stored_diag = store
         .meta(diagnostics::DIAGNOSTICS_SETTING_KEY)
         .ok()
@@ -466,25 +571,13 @@ fn main() {
         call_reports,
     );
     let user_input = user_activity::UserInput::new();
-    #[cfg(windows)]
-    session.start(
-        &arguments,
-        &user_input,
-        format!(
-            "{} - {}",
-            app_base::app_name(),
-            app_base::ui_locale::tr("auth.sign_in")
-        ),
-    );
-    #[cfg(not(windows))]
-    session.start(&arguments, &user_input);
-    let mode = session.mode;
-    let presence = session.presence();
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let browser = session.browser();
-
-    #[cfg(target_os = "linux")]
-    let browser_on_exit = browser.clone();
+    user_input.set_away_after(user_activity::load_away_after(&store));
+    for session in &mut sessions {
+        let flags = flags_of(&session.account);
+        session.start(flags, &user_input);
+    }
+    let mode = sessions[0].mode;
+    let loaded_on_exit = on_exit.clone();
     let startup_zoom = appearance::load(&store).zoom;
     let platform = zoom::wrap(
         gpui_kit::platform::current_platform(arguments.no_window),
@@ -536,7 +629,7 @@ fn main() {
                 app_base::rich_clipboard::write(copy.text, copy.html, cx)
             }));
             #[cfg(target_os = "macos")]
-            let browser_on_quit = browser.clone();
+            let on_quit = loaded_on_exit.clone();
             cx.on_app_quit(move |cx| {
                 if arguments.no_window {
                     let _ = std::fs::remove_file(data_path(NO_WINDOW_MARKER));
@@ -549,9 +642,7 @@ fn main() {
                 // On macOS `run` never returns (NSApp terminates the process), so the
                 // cleanup after it never runs. Stop the managed Chrome here instead.
                 #[cfg(target_os = "macos")]
-                if let Some(browser) = &browser_on_quit {
-                    browser.stop();
-                }
+                on_quit.stop_browsers();
                 updater::exit_after_grace();
                 async {}
             })
@@ -591,29 +682,33 @@ fn main() {
             views::custom_keys::load(&store);
             bind_keys(cx);
             keyboard_layout::follow_layout_changes(cx);
-            let mut events = None;
-            let guests = session.guests();
-            let state = cx.new(|_| {
-                let mut state = AppState::new(store, mode);
-                state.start_on_channels = arguments.channels_tab;
-                events = session.connect(&mut state);
-                // The demo reads no saved pictures: its account folder may be a real one.
-                if !mode.demo {
-                    state.saved_pictures = saved_pictures::SavedPictures::of(&state.account);
+            let mut opened: Vec<_> = sessions
+                .into_iter()
+                .map(|session| OpenedAccount::new(session, arguments.channels_tab, cx))
+                .collect();
+            for account in &opened {
+                let slot = account.home.read(cx).account.name().map(str::to_owned);
+                if let Some(key) = sign_out_notices.get(&slot) {
+                    account.home.update(cx, |state, cx| {
+                        state.raise_notice(app_base::ui_locale::tr(key), None, cx)
+                    });
                 }
-                state
-            });
+            }
+            let first = opened.remove(0);
+            let state = first.home.clone();
+            for error in &unopened {
+                let text = app_base::ui_locale::tr_with(
+                    "notice.generic_detail",
+                    &[("detail", error.as_str())],
+                );
+                state.update(cx, |state, cx| state.raise_notice(text, None, cx));
+            }
             // The home org's cache serves every org and window: the Teams stills are public.
             directory_stills::install_still_source(&state, cx);
-            if let Some(key) = sign_out_notice {
-                state.update(cx, |state, cx| {
-                    state.raise_notice(app_base::ui_locale::tr(key), None, cx)
-                });
-            }
             cx.set_global(views::app_hooks::UserActive(user_activity::track(
                 user_input.clone(),
             )));
-            views::shell::install_globals(&state, user_input, cx);
+            views::shell::install_globals(&state, user_input.clone(), cx);
             #[cfg(target_os = "macos")]
             mac_terminate::attach(&state, cx);
             #[cfg(target_os = "macos")]
@@ -624,13 +719,19 @@ fn main() {
                 agents::install(state.clone(), cx);
                 agent_direct::install(state.clone(), cx);
             }
-            if arguments.demo {
-                demo::start_session(&state, cx);
+            let (_, guests) = first.begin(cx);
+            let accounts = loaded_accounts::install(state.clone(), guests, cx);
+            // An app started for one account alone (`--account`) stays with it.
+            if arguments.keeps_accounts() && store::account::process().name().is_none() {
+                let opener = loaded_accounts::Opener {
+                    list,
+                    file: accounts_file,
+                    arguments: another,
+                    user_input,
+                    on_exit: loaded_on_exit,
+                };
+                accounts.update(cx, |accounts, cx| accounts.load_others(opener, opened, cx));
             }
-            if let Some(events) = events {
-                events.forward(state.clone(), cx);
-            }
-            loaded_accounts::install(state.clone(), guests, cx);
 
             // The main window decides when to quit (see `main_window`): closing it into
             // the tray leaves the app running without windows.
@@ -694,11 +795,9 @@ fn main() {
             })
             .detach();
         });
-    presence.on_exit(ENDPOINT_UNREGISTER_TIMEOUT);
+    on_exit.end_presence(ENDPOINT_UNREGISTER_TIMEOUT);
     #[cfg(target_os = "linux")]
-    if let Some(browser) = browser_on_exit {
-        browser.stop();
-    }
+    on_exit.stop_browsers();
     #[cfg(windows)]
     updater::exit_now();
 }

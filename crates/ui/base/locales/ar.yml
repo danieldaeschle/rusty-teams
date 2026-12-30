@@ -1859,6 +1859,7 @@ status_menu:
   view_account: عرض الحساب
   sign_out: "تسجيل الخروج"
   switch_account: تبديل الحساب
+  add_account: "إضافة حساب آخر"
   set_status_message: تعيين رسالة الحالة
   resume_notifications: استئناف الإشعارات
   chat_list: قائمة المحادثات

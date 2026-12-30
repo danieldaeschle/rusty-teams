@@ -1859,6 +1859,7 @@ status_menu:
   view_account: Προβολή λογαριασμού
   sign_out: "Αποσύνδεση"
   switch_account: Αλλαγή λογαριασμού
+  add_account: "Προσθήκη άλλου λογαριασμού"
   set_status_message: Ορισμός μηνύματος κατάστασης
   resume_notifications: Συνέχιση ειδοποιήσεων
   chat_list: Λίστα συνομιλιών

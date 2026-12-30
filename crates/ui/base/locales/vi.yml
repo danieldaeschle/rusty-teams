@@ -1859,6 +1859,7 @@ status_menu:
   view_account: "Xem tài khoản"
   sign_out: "Đăng xuất"
   switch_account: "Chuyển tài khoản"
+  add_account: "Thêm một tài khoản khác"
   set_status_message: "Đặt thông báo trạng thái"
   resume_notifications: "Tiếp tục nhận thông báo"
   chat_list: "Danh sách trò chuyện"
