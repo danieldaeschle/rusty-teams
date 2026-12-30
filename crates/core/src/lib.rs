@@ -231,8 +231,8 @@ pub use library_selected_archive::{
     LibrarySelectedArchiveContext, PreparedSelectedLibraryArchive, SelectedArchiveGuard,
 };
 pub use links::{
-    LinkPreview, first_draft_link, first_sharepoint_link, is_cloud_file_link, is_public_link,
-    link_preview, link_preview_with_attachments, public_links,
+    LinkPreview, first_draft_link, is_cloud_file_link, is_public_link, link_preview,
+    link_preview_with_attachments, public_links, sharepoint_links,
 };
 pub use loop_component::loop_component_spans;
 pub use mapping::{chat_record, message_record};

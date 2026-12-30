@@ -258,6 +258,7 @@ mod tests {
                     name: "plan.pdf".to_owned(),
                 },
                 uploaded: None,
+                access: Some(teams_core::ShareRole::Write),
             }],
             link_preview: Some(LinkPreview {
                 url: "https://a.example".to_owned(),

@@ -1002,6 +1002,7 @@ calls:
     speaker: Ηχείο
     mute_speaker: "Σίγαση ηχείου"
     unmute_speaker: "Κατάργηση σίγασης ηχείου"
+    speakers_muted: "Έχει πραγματοποιηθεί σίγαση στα ηχεία σας."
     return_main: Επιστροφή στην κύρια σύσκεψη
     breakout_room: Επιμέρους αίθουσα
     on_hold: Σε αναμονή
@@ -2002,6 +2003,7 @@ shortcuts:
     calls: Κλήσεις
   label:
     create_a_new_event: "Δημιουργία νέου συμβάντος"
+    save_send_meeting_request: "Αποθήκευση/Αποστολή πρόσκλησης σε σύσκεψη"
     go_to_next_time_period: "Μετάβαση στην επόμενη χρονική περίοδο"
     go_to_previous_time_period: "Μετάβαση στην προηγούμενη χρονική περίοδο"
     go_to_the_next_month: "Μετάβαση στον επόμενο μήνα"
@@ -2050,8 +2052,13 @@ shortcuts:
     open_conversation_in_new_window: "Άνοιγμα συνομιλίας σε νέο παράθυρο"
     go_back: "Επιστροφή"
     go_forward: "Μετάβαση εμπρός"
+    open_history_menu: "Άνοιγμα μενού ιστορικού"
     go_to_a_specific_chat_or_channel: "Μετάβαση σε μια συγκεκριμένη συνομιλία ή κανάλι"
     go_to_compose_box: "Μετάβαση στο πλαίσιο σύνταξης"
+    move_focus_to_message_pane: "Μετακίνηση εστίασης στο παράθυρο μηνυμάτων"
+    move_focus_to_chat_list: "Μετακίνηση εστίασης στη λίστα συνομιλιών"
+    go_to_next_section: "Μετάβαση στην επόμενη ενότητα"
+    go_to_previous_section: "Μετάβαση στην προηγούμενη ενότητα"
     go_to_next_unread_conversation: "Μετάβαση στην επόμενη μη αναγνωσμένη συνομιλία"
     go_to_previous_unread_conversation: "Μετάβαση στην προηγούμενη μη αναγνωσμένη συνομιλία"
     go_to_search: "Μετάβαση στην αναζήτηση"
@@ -2067,6 +2074,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Μετάβαση στο τελευταίο αναγνωσμένο ή νεότερο μήνυμα"
     keyboard_shortcuts: "Συντομεύσεις πληκτρολογίου"
     mute_or_unmute: "Εναλλαγή σίγασης"
+    toggle_speaker: "Εναλλαγή ηχείου"
     new_chat: "Νέα συνομιλία"
     next_chat_or_channel: "Επόμενη συνομιλία ή κανάλι"
     open_activity: "Άνοιγμα Δραστηριότητας"
@@ -2088,6 +2096,7 @@ shortcuts:
     raise_or_lower_hand: "Σήκωμα ή κατέβασμα χεριού"
     remove_all_filters_in_the_chat_list: "Κατάργηση όλων των φίλτρων στη λίστα συνομιλιών"
     reply_to_the_last_message: "Απάντηση στο τελευταίο μήνυμα"
+    react_to_the_last_message: "Αντίδραση στο τελευταίο μήνυμα"
     reply_to_the_message_under_the_pointer: "Απάντηση στο μήνυμα κάτω από τον δείκτη"
     reset_zoom_level: "Επαναφορά επιπέδου ζουμ"
     reset_zoom_on_shared_content: "Επαναφορά ζουμ στο κοινόχρηστο περιεχόμενο"

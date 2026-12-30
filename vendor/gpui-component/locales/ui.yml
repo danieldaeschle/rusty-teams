@@ -25,6 +25,46 @@ Attachment:
     zh-HK: 重試
     zh-TW: 重試
 Calendar:
+  previous:
+    en: "Previous page"
+    ar: "الصفحة السابقة"
+    de: "Vorherige Seite"
+    el: "Προηγούμενη σελίδα"
+    es: "Página anterior"
+    fr: "Page précédente"
+    ja: "前のページ"
+    ko: "이전 페이지"
+    nl: "Vorige pagina"
+    pl: "Poprzednia strona"
+    pt-BR: "Página anterior"
+    sk: "Predchádzajúca strana"
+    tr: "Önceki sayfa"
+    uk: "Попередня сторінка"
+    vi: "Trang trước"
+    zh-CN: "上一页"
+    zh-HK: "上一頁"
+    zh-TW: "上一頁"
+    it: "Pagina precedente"
+  next:
+    en: "Next page"
+    ar: "الصفحة التالية"
+    de: "Nächste Seite"
+    el: "Επόμενη σελίδα"
+    es: "Página siguiente"
+    fr: "Page suivante"
+    ja: "次のページ"
+    ko: "다음 페이지"
+    nl: "Volgende pagina"
+    pl: "Następna strona"
+    pt-BR: "Próxima página"
+    sk: "Ďalšia strana"
+    tr: "Sonraki sayfa"
+    uk: "Наступна сторінка"
+    vi: "Trang sau"
+    zh-CN: "下一页"
+    zh-HK: "下一頁"
+    zh-TW: "下一頁"
+    it: "Pagina successiva"
   week.0:
     en: Su
     ar: "ح"
@@ -711,6 +751,26 @@ List:
     zh-TW: 搜尋...
     it: Ricerca...
 Input:
+  Clear:
+    en: "Clear"
+    ar: "مسح"
+    de: "Löschen"
+    el: "Εκκαθάριση"
+    es: "Borrar"
+    fr: "Effacer"
+    ja: "クリア"
+    ko: "지우기"
+    nl: "Wissen"
+    pl: "Wyczyść"
+    pt-BR: "Limpar"
+    sk: "Vymazať"
+    tr: "Temizle"
+    uk: "Очистити"
+    vi: "Xóa"
+    zh-CN: "清除"
+    zh-HK: "清除"
+    zh-TW: "清除"
+    it: "Cancella"
   Decrement:
     en: Decrement
     ar: "إنقاص"

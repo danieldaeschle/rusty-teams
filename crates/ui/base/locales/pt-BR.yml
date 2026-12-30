@@ -1002,6 +1002,7 @@ calls:
     speaker: Alto-falante
     mute_speaker: "Silenciar alto-falante"
     unmute_speaker: "Reativar o som do alto-falante"
+    speakers_muted: "Os alto-falantes estão com mudo ativado."
     return_main: "Voltar à reunião principal"
     breakout_room: Sala para sessão de grupo
     on_hold: Em espera
@@ -2002,6 +2003,7 @@ shortcuts:
     calls: Chamadas
   label:
     create_a_new_event: "Criar um novo evento"
+    save_send_meeting_request: "Salvar/enviar solicitação de reunião"
     go_to_next_time_period: "Ir para o próximo período"
     go_to_previous_time_period: "Ir para o período anterior"
     go_to_the_next_month: "Ir para o próximo mês"
@@ -2050,8 +2052,13 @@ shortcuts:
     open_conversation_in_new_window: "Abrir conversa em uma nova janela"
     go_back: "Voltar"
     go_forward: "Avançar"
+    open_history_menu: "Abrir menu de histórico"
     go_to_a_specific_chat_or_channel: "Ir para um chat ou canal específico"
     go_to_compose_box: "Ir para caixa de texto"
+    move_focus_to_message_pane: "Mover o foco para o painel de mensagens"
+    move_focus_to_chat_list: "Mover o foco para a lista de chats"
+    go_to_next_section: "Ir para próxima seção"
+    go_to_previous_section: "Ir para seção anterior"
     go_to_next_unread_conversation: "Ir para a próxima conversa não lida"
     go_to_previous_unread_conversation: "Ir para a conversa não lida anterior"
     go_to_search: "Ir para a pesquisa"
@@ -2067,6 +2074,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Ir para a última mensagem lida ou mais recente"
     keyboard_shortcuts: "Atalhos de teclado"
     mute_or_unmute: "Ativar ou desativar mudo"
+    toggle_speaker: "Ativar/desativar alto-falante"
     new_chat: "Novo chat"
     next_chat_or_channel: "Próximo chat ou canal"
     open_activity: "Abrir Atividade"
@@ -2088,6 +2096,7 @@ shortcuts:
     raise_or_lower_hand: "Levantar ou abaixar a mão"
     remove_all_filters_in_the_chat_list: "Remover todos os filtros na lista de chats"
     reply_to_the_last_message: "Responder à última mensagem"
+    react_to_the_last_message: "Reagir à última mensagem"
     reply_to_the_message_under_the_pointer: "Responder à mensagem sob o ponteiro"
     reset_zoom_level: "Redefinir nível de zoom"
     reset_zoom_on_shared_content: "Redefinir zoom do conteúdo compartilhado"

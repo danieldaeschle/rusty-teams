@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Align, Placement as Side, Positioner};
 use gpui_kit::component::input::{Input, InputState};
@@ -270,9 +271,10 @@ impl FormatButton {
     pub fn menu_label(self) -> String {
         let tooltip = self.tooltip();
         tooltip
-            .split(" (")
+            .split('(')
             .next()
             .unwrap_or(tooltip.as_str())
+            .trim_end()
             .to_owned()
     }
 
@@ -423,6 +425,31 @@ pub enum Mode<'a> {
     },
 }
 
+fn toggled(format: FormatState) -> Toggled {
+    match format {
+        FormatState::Off => Toggled::False,
+        FormatState::Mixed => Toggled::Mixed,
+        FormatState::On => Toggled::True,
+    }
+}
+
+/// Names a button and tells whether its menu is open or its format is on.
+fn spoken(button: Stateful<Div>, format: FormatButton, state: &ButtonState) -> Stateful<Div> {
+    let value = state.label.clone().unwrap_or_default();
+    let button = button
+        .button_named(joined([format.menu_label(), value.to_string()]))
+        .aria_disabled(!state.enabled);
+    match format {
+        _ if format.opens_popup() => button.aria_expands_on_click(state.format == FormatState::On),
+        FormatButton::ClearFormatting
+        | FormatButton::Link
+        | FormatButton::Outdent
+        | FormatButton::Indent
+        | FormatButton::Rule => button,
+        _ => button.aria_toggled(toggled(state.format)),
+    }
+}
+
 pub(super) fn button(
     format: FormatButton,
     state: ButtonState,
@@ -435,8 +462,8 @@ pub(super) fn button(
     } else {
         theme::text_soft()
     };
-    div()
-        .id(ElementId::Name(format!("format-{format:?}").into()))
+    let button = div().id(ElementId::Name(format!("format-{format:?}").into()));
+    spoken(button, format, &state)
         .debug_selector(move || format!("composer/format-{format:?}"))
         .relative()
         .w(px(format.width()))
@@ -621,10 +648,10 @@ fn menu_row(
         FormatButton::ParagraphStyle => symbol("format_h1", 20., color).into_any_element(),
         _ => format.content(color, None),
     };
-    div()
-        .id(ElementId::Name(
-            format!("format-overflow-{format:?}").into(),
-        ))
+    let row = div().id(ElementId::Name(
+        format!("format-overflow-{format:?}").into(),
+    ));
+    spoken(row, format, &state)
         .debug_selector(move || format!("composer/format-{format:?}"))
         .relative()
         .mx(px(MENU_PADDING))
@@ -678,6 +705,7 @@ fn link_editor(field: &Entity<InputState>, refused: bool, on_apply: ApplyHandler
         .child(
             div()
                 .id("format-link-apply")
+                .button_named(tr("composer.format.link_apply"))
                 .w(px(APPLY_WIDTH))
                 .h(px(BUTTON))
                 .flex()

@@ -5,7 +5,7 @@ use gpui_kit::Image;
 use serde::{Deserialize, Serialize};
 use teams_core::{
     AnnouncementBanner, Draft, FileKind, FileReference, HostedImage, LinkPreview, MentionInput,
-    MessageExtras, OBJECT_MARK, UploadedFile,
+    MessageExtras, OBJECT_MARK, ShareRole, UploadedFile,
 };
 
 use store::MessageImportance;
@@ -35,6 +35,9 @@ pub struct OutgoingFile {
     pub kind: FileKind,
     pub reference: FileReference,
     pub uploaded: Option<UploadedFile>,
+    /// What the people of the chat may do with it. None when that is not up to this message.
+    #[serde(default)]
+    pub access: Option<ShareRole>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,6 +104,15 @@ fn code_block_id(html: &str, index: usize) -> uuid::Uuid {
 }
 
 impl Outgoing {
+    /// The files the people of the chat may edit once the message is out.
+    pub fn files_to_edit(&self) -> Vec<UploadedFile> {
+        self.files
+            .iter()
+            .filter(|file| file.access == Some(ShareRole::Write))
+            .filter_map(|file| file.uploaded.clone())
+            .collect()
+    }
+
     /// A message of text alone, formatted as the composer would.
     pub fn from_markdown(text: &str) -> Self {
         Self {

@@ -11,6 +11,7 @@ use teams_core::{LinkAccess, ShareRole};
 
 use super::Composer;
 use crate::i18n::tr;
+use crate::outbox::share_error_text;
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::attachment_tray::Destination;
@@ -23,12 +24,14 @@ const BANNER_TINT: f32 = 0.14;
 const ICON_SIZE: f32 = 16.;
 const BUTTON_HEIGHT: f32 = 26.;
 
-/// Whether the people of the chat can open the SharePoint link in the draft.
+/// Whether the people of the chat can open the SharePoint links in the draft.
 #[derive(Default)]
 pub struct DraftLinkAccess {
-    /// The chat and the link the answer is for.
-    checked: Option<(String, String)>,
+    /// The chat and the links the answers are for.
+    checked: Option<(String, Vec<String>)>,
     access: LinkAccess,
+    /// The links somebody cannot open yet.
+    lacking: Vec<String>,
     menu_open: bool,
     granting: bool,
     task: Option<Task<()>>,
@@ -45,12 +48,28 @@ impl DraftLinkAccess {
     }
 }
 
+/// What the notice says about all links together, and which of them somebody cannot open.
+fn combined(answers: Vec<(String, LinkAccess)>) -> (LinkAccess, Vec<String>) {
+    let lacking = || answers.iter().filter(|(_, access)| access.someone_lacks);
+    let access = LinkAccess {
+        someone_lacks: lacking().next().is_some(),
+        later_people_lack: answers.iter().any(|(_, access)| access.later_people_lack),
+        can_invite: lacking().all(|(_, access)| access.can_invite),
+    };
+    (access, lacking().map(|(link, _)| link.clone()).collect())
+}
+
 impl Composer {
+    pub(super) fn choose_file_access(&mut self, id: u64, role: ShareRole, cx: &mut Context<Self>) {
+        self.tray.set_access(id, Some(role));
+        cx.notify();
+    }
+
     pub(super) fn check_link_access(&mut self, cx: &mut Context<Self>) {
         let target = (self.editing.is_none() && self.destination(cx) == Destination::Chat)
-            .then(|| teams_core::first_sharepoint_link(&self.draft.to_html()))
-            .flatten()
-            .and_then(|link| Some((self.conversation_id.clone()?, link)));
+            .then(|| teams_core::sharepoint_links(&self.draft.to_html()))
+            .filter(|links| !links.is_empty())
+            .and_then(|links| Some((self.conversation_id.clone()?, links)));
         if self.link.access.checked == target {
             return;
         }
@@ -68,6 +87,7 @@ impl Composer {
                 later_people_lack: false,
                 can_invite: true,
             };
+            self.link.access.lacking = target.1;
             return;
         }
         let Some(engine) = state.engine.clone() else {
@@ -75,20 +95,34 @@ impl Composer {
         };
         self.link.access.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CHECK_DELAY).await;
-            let (chat, link) = target.clone();
-            let answer =
-                runtime::spawn(async move { engine.link_access(&chat, &link).await }).await;
-            this.update(cx, |this, cx| match answer {
-                Ok(Ok(Some(access))) if this.link.access.checked.as_ref() == Some(&target) => {
-                    this.link.access.access = access;
+            let (chat, links) = target.clone();
+            let answers = runtime::spawn(async move {
+                let mut answers = Vec::new();
+                for link in links {
+                    let access = engine.link_access(&chat, &link).await;
+                    answers.push((link, access));
+                }
+                answers
+            })
+            .await
+            .unwrap_or_default();
+            this.update(cx, |this, cx| {
+                let mut found = Vec::new();
+                for (link, answer) in answers {
+                    match answer {
+                        Ok(Some(access)) => found.push((link, access)),
+                        Ok(None) => {}
+                        Err(error) => this
+                            .app
+                            .read(cx)
+                            .diagnostics
+                            .record(format!("composer: link access not checked: {error}")),
+                    }
+                }
+                if this.link.access.checked.as_ref() == Some(&target) {
+                    (this.link.access.access, this.link.access.lacking) = combined(found);
                     cx.notify();
                 }
-                Ok(Err(error)) => this
-                    .app
-                    .read(cx)
-                    .diagnostics
-                    .record(format!("composer: link access not checked: {error}")),
-                _ => {}
             })
             .ok();
         }));
@@ -100,6 +134,7 @@ impl Composer {
         let Some(target) = self.link.access.checked.clone() else {
             return;
         };
+        let links = self.link.access.lacking.clone();
         if self.link.access.granting {
             return;
         }
@@ -114,10 +149,15 @@ impl Composer {
         self.link.access.granting = true;
         // Detached: writing on or sending does not take back what the user chose.
         cx.spawn(async move |this, cx| {
-            let (chat, link) = target.clone();
-            let answer =
-                runtime::spawn(async move { engine.grant_link_access(&chat, &link, role).await })
-                    .await;
+            let chat = target.0.clone();
+            let answer = runtime::spawn(async move {
+                let mut outcome = Ok(());
+                for link in &links {
+                    outcome = outcome.and(engine.grant_link_access(&chat, link, role).await);
+                }
+                outcome
+            })
+            .await;
             this.update(cx, |this, cx| {
                 let current = this.link.access.checked.as_ref() == Some(&target);
                 if current {
@@ -130,17 +170,9 @@ impl Composer {
                             .read(cx)
                             .diagnostics
                             .record(format!("composer: link access not given: {error}"));
-                        let denied = matches!(
-                            error,
-                            teams_core::Error::Graph(graph::Error::SharingDenied(_))
-                        );
-                        let text = if denied {
-                            "attachments.not_shared"
-                        } else {
-                            "attachments.share_failed"
-                        };
+                        let text = share_error_text(&error);
                         this.app
-                            .update(cx, |state, cx| state.raise_notice(tr(text), None, cx));
+                            .update(cx, |state, cx| state.raise_notice(text, None, cx));
                     }
                     _ => {}
                 }
@@ -245,5 +277,39 @@ impl Composer {
                 "composer.link_access.can_edit",
                 ShareRole::Write,
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use teams_core::LinkAccess;
+
+    use super::combined;
+
+    #[test]
+    fn one_notice_speaks_for_all_links() {
+        let open = LinkAccess::default();
+        let closed = LinkAccess {
+            someone_lacks: true,
+            later_people_lack: false,
+            can_invite: true,
+        };
+        let refused = LinkAccess {
+            can_invite: false,
+            ..closed
+        };
+        let all = |answers: &[(&str, LinkAccess)]| {
+            let answers = answers
+                .iter()
+                .map(|(link, access)| (link.to_string(), *access));
+            combined(answers.collect())
+        };
+        assert_eq!(
+            all(&[("a", open), ("b", closed)]),
+            (closed, vec!["b".into()])
+        );
+        assert!(!all(&[("a", refused), ("b", closed)]).0.can_invite);
+        assert!(!all(&[("a", open)]).0.someone_lacks);
+        assert_eq!(all(&[]).1, Vec::<String>::new());
     }
 }

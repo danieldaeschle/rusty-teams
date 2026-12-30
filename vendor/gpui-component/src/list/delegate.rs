@@ -1,4 +1,7 @@
-use gpui::{AnyElement, App, Context, IntoElement, ParentElement as _, Styled as _, Task, Window};
+use gpui::{
+    AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Task,
+    Window,
+};
 
 use crate::{
     ActiveTheme as _, Icon, IconName, IndexPath, Selectable, h_flex,
@@ -45,6 +48,11 @@ pub trait ListDelegate: Sized + 'static {
         window: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<Self::Item>;
+
+    /// The name that assistive technology announces for the item, default is None.
+    fn item_label(&self, ix: IndexPath, cx: &App) -> Option<SharedString> {
+        None
+    }
 
     /// Render the section header at the given index, default is None.
     ///

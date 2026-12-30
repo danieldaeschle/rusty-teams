@@ -182,6 +182,7 @@ pub(crate) mod frames {
     use crate::settings_section::SettingsSection;
     use crate::user_activity::UserInput;
     use crate::views::activity_panel::ACTIVITY_PROPOSALS_TAG;
+    use crate::views::call_banner::SPEAKER_BANNER_TAG;
     use crate::views::call_mic_meter::MIC_LEVEL_TAG;
     use crate::views::call_share_prompt::{PRESENT_CANCEL_TAG, PRESENT_INSTEAD_TAG};
     use crate::views::call_speaker::{SPEAKER_PERCENT_TAG, SPEAKER_VOLUME_TAG};
@@ -255,7 +256,8 @@ pub(crate) mod frames {
     use crate::views::sidebar::chat_filter_bar::{
         FILTER_EMPTY_TAG, FILTER_INPUT_TAG, FILTER_PILLS_TAG, FILTER_TAG,
     };
-    use crate::views::sidebar::{chat_row_selector, section_header_selector};
+    use crate::views::sidebar::list_cursor::LIST_CURSOR_TAG;
+    use crate::views::sidebar::{channel_row_selector, chat_row_selector, section_header_selector};
     use crate::views::status_menu::{OWN_AVATAR_DISC, TITLE_AVATAR_SIZE};
     use crate::views::text_viewer::{
         TEXT_VIEWER_BODY_TAG, TEXT_VIEWER_CLOSE_TAG, TEXT_VIEWER_DOWNLOAD_TAG,
@@ -306,7 +308,7 @@ pub(crate) mod frames {
     const CALENDAR: &str = "shell/islands/calendar";
     use crate::views::calendar_picker::{
         CALENDAR_PANE_TAG, MINI_MONTH_TAG, ORG_TEAM_GROUP_TAG, OTHER_PEOPLE_GROUP_TAG,
-        PEOPLE_FAILED_TAG, PEOPLE_GROUP_TAG, PERSON_LOADING_TAG,
+        OWN_GROUP_MENU_TAG, PEOPLE_FAILED_TAG, PEOPLE_GROUP_TAG, PERSON_LOADING_TAG,
     };
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG,
@@ -1077,6 +1079,209 @@ pub(crate) mod frames {
         assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
         visual.dispatch_action(GoBack);
         assert_eq!(shown(&mut visual), at_other);
+    }
+
+    #[gpui_kit::test]
+    fn the_history_menu_goes_back_over_several_places(cx: &mut TestAppContext) {
+        let (window, state) = mount(cx);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let chats = ["demo-chat-priya", "demo-chat-jonas", "demo-chat-mara"];
+        for chat in chats {
+            state.update(&mut visual, |state, cx| {
+                state.select(Selection::Chat(chat.to_owned()), cx)
+            });
+            visual.run_until_parked();
+        }
+        let shown = |visual: &mut VisualTestContext| {
+            visual.run_until_parked();
+            state.read_with(visual, |state, _| state.selection.clone())
+        };
+        let menu = |visual: &mut VisualTestContext| {
+            visual.run_until_parked();
+            visual.debug_bounds("shell/title-bar/history-menu")
+        };
+        visual.simulate_keystrokes("ctrl-h");
+        assert!(menu(&mut visual).is_some());
+        visual.simulate_keystrokes("ctrl-h");
+        assert!(menu(&mut visual).is_none(), "the same key closes it");
+        visual.simulate_keystrokes("ctrl-h");
+        assert!(menu(&mut visual).is_some());
+        visual.simulate_keystrokes("down down enter");
+        assert!(menu(&mut visual).is_none());
+        assert_eq!(
+            shown(&mut visual),
+            Some(Selection::Chat(chats[0].to_owned()))
+        );
+        visual.dispatch_action(GoForward);
+        assert_eq!(
+            shown(&mut visual),
+            Some(Selection::Chat(chats[1].to_owned()))
+        );
+        // Too narrow for the arrows: the list shows all the same.
+        let hidden = (10..32).rev().any(|step| {
+            visual.simulate_resize(size(px(step as f32 * 20.), px(700.)));
+            visual.run_until_parked();
+            visual.debug_bounds("shell/title-bar/back").is_none()
+        });
+        assert!(hidden);
+        visual.simulate_keystrokes("ctrl-h");
+        assert!(menu(&mut visual).is_some());
+    }
+
+    fn leaked(tag: String) -> &'static str {
+        Box::leak(tag.into_boxed_str())
+    }
+
+    /// Walks down the whole list and up again. The ring has to lie on a row at every step.
+    fn walk_the_list(visual: &mut VisualTestContext, state: &Entity<AppState>, steps: usize) {
+        use crate::views::sidebar::{CHANNEL_ROW_TAG, TEAM_ROW_TAG, TEAMS_SECTION_ID};
+
+        let mut tags: Vec<&'static str> = state.read_with(visual, |state, _| {
+            let folders = (state.directory.folders.iter()).map(|folder| folder.id.clone());
+            let teams = state.sidebar.teams.iter();
+            let channels = teams.flat_map(|team| &team.channels);
+            (state
+                .sidebar
+                .chats
+                .iter()
+                .map(|chat| chat_row_selector(&chat.id)))
+            .chain(channels.map(|channel| channel_row_selector(&channel.id)))
+            .chain(folders.map(|id| section_header_selector(&id)))
+            .map(leaked)
+            .collect()
+        });
+        tags.push(leaked(section_header_selector(TEAMS_SECTION_ID)));
+        tags.extend([TEAM_ROW_TAG, CHANNEL_ROW_TAG]);
+        let mut met = HashSet::new();
+        for key in ["down", "up"] {
+            for step in 0..steps {
+                visual.simulate_keystrokes(key);
+                visual.run_until_parked();
+                let sidebar = visual.debug_bounds("shell/islands/sidebar").expect("list");
+                let ring = visual.debug_bounds(LIST_CURSOR_TAG);
+                let ring = ring.unwrap_or_else(|| panic!("no ring, {key} {step}"));
+                assert!(contains(sidebar, ring), "{key} {step}: {ring:?}");
+                for tag in tags.iter().copied() {
+                    let Some(row) = visual.debug_bounds(tag) else {
+                        continue;
+                    };
+                    let apart =
+                        row.bottom() <= ring.top() + px(1.) || row.top() >= ring.bottom() - px(1.);
+                    if !apart {
+                        assert!(
+                            (row.top() - ring.top()).abs() < px(1.)
+                                && (row.bottom() - ring.bottom()).abs() < px(1.),
+                            "{key} {step} {tag}: {row:?} {ring:?}"
+                        );
+                        met.insert(tag);
+                    }
+                }
+            }
+        }
+        assert!(met.len() > 2, "{met:?}");
+    }
+
+    #[gpui_kit::test]
+    fn keys_walk_the_chat_list_and_open_a_chat(cx: &mut TestAppContext) {
+        let (window, state) = mount(cx);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        // The start screen fades by the real clock and keeps the keys until then.
+        collect(&mut visual, None);
+        let mara = "demo-chat-mara";
+        state.update(&mut visual, |state, cx| {
+            state.select(Selection::Chat(mara.to_owned()), cx)
+        });
+        visual.run_until_parked();
+        let ring = |visual: &mut VisualTestContext| {
+            visual.run_until_parked();
+            visual.debug_bounds(LIST_CURSOR_TAG)
+        };
+        assert!(ring(&mut visual).is_none());
+        visual.simulate_keystrokes("ctrl-l");
+        let first = ring(&mut visual).expect("the open chat has the ring");
+        let row = visual.debug_bounds(leaked(chat_row_selector(mara)));
+        assert_eq!(row.map(|row| row.top()), Some(first.top()));
+
+        visual.simulate_keystrokes("down");
+        assert_ne!(ring(&mut visual), Some(first));
+        let open = |visual: &VisualTestContext| {
+            state.read_with(visual, |state, _| state.selection.clone())
+        };
+        assert_eq!(open(&visual), Some(Selection::Chat(mara.to_owned())));
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        assert_ne!(open(&visual), Some(Selection::Chat(mara.to_owned())));
+
+        let closed =
+            |visual: &VisualTestContext| state.read_with(visual, |state, _| state.collapsed.len());
+        visual.simulate_keystrokes("alt-pagedown");
+        let header = ring(&mut visual).expect("the next section has the ring");
+        let before = closed(&visual);
+        visual.simulate_keystrokes("enter");
+        assert_eq!(ring(&mut visual), Some(header));
+        assert_ne!(closed(&visual), before);
+        visual.simulate_keystrokes("enter");
+        assert_eq!(closed(&visual), before);
+        visual.simulate_keystrokes("alt-pageup");
+        assert_ne!(ring(&mut visual), Some(header));
+
+        walk_the_list(&mut visual, &state, 60);
+        visual.simulate_keystrokes("escape");
+        assert!(ring(&mut visual).is_none());
+
+        // The calls page has no list: its keys still work, and the list's do nothing.
+        visual.simulate_keystrokes("ctrl-l ctrl-5");
+        assert!(ring(&mut visual).is_none());
+        let before = visual.update(|window, cx| window.focused(cx));
+        visual.simulate_keystrokes("ctrl-l");
+        visual.run_until_parked();
+        assert!(visual.update(|window, cx| window.focused(cx)) == before);
+        visual.simulate_keystrokes("ctrl-2 ctrl-l");
+        assert!(ring(&mut visual).is_some());
+        visual.simulate_keystrokes("enter");
+        assert!(ring(&mut visual).is_none(), "the open chat takes the focus");
+    }
+
+    #[gpui_kit::test]
+    fn keys_walk_the_teams(cx: &mut TestAppContext) {
+        walk_the_teams(cx, false);
+    }
+
+    #[gpui_kit::test]
+    fn keys_walk_chats_and_teams_in_one_list(cx: &mut TestAppContext) {
+        walk_the_teams(cx, true);
+    }
+
+    fn walk_the_teams(cx: &mut TestAppContext, combined: bool) {
+        let (window, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        state.update(&mut visual, |state, cx| {
+            state.set_chat_section(ChatSection::CombinedView, combined, cx)
+        });
+        collect(&mut visual, None);
+        visual.simulate_keystrokes(if combined { "ctrl-2" } else { "ctrl-3" });
+        visual.run_until_parked();
+        visual.simulate_keystrokes("ctrl-l");
+        visual.run_until_parked();
+        walk_the_list(&mut visual, &state, if combined { 45 } else { 18 });
+    }
+
+    #[gpui_kit::test]
+    fn message_keys_do_nothing_behind_the_calendar(cx: &mut TestAppContext) {
+        let (window, _) = mount(cx);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_keystrokes("ctrl-4");
+        visual.run_until_parked();
+        for keys in ["ctrl-alt-r", "ctrl-m"] {
+            let before = visual.update(|window, cx| window.focused(cx));
+            visual.simulate_keystrokes(keys);
+            visual.run_until_parked();
+            let after = visual.update(|window, cx| window.focused(cx));
+            assert!(before == after, "{keys}");
+        }
     }
 
     /// Back that only closes a view on top: the arrow is on with nothing behind, and the channel
@@ -6143,6 +6348,31 @@ pub(crate) mod frames {
         assert!(visual.debug_bounds(PEOPLE_NOTICE_TAG).is_some());
     }
 
+    /// Teams shows the classic calendar, without groups, for a mailbox on the organization's server.
+    #[gpui_kit::test]
+    fn an_on_premises_mailbox_is_offered_no_calendar_groups(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.dispatch_action(OpenCalendar);
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(OWN_GROUP_MENU_TAG).is_some());
+
+        visual.update(|_, cx| {
+            let app = cx.global::<AppHandle>().0.clone();
+            app_calendar_state::calendar(&app, cx).update(cx, |state, cx| {
+                state.people_calendars.list = Default::default();
+                state.people_calendars.list.on_premises = true;
+                cx.notify();
+            })
+        });
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(CALENDAR_PANE_TAG).is_some());
+        assert!(visual.debug_bounds(OWN_GROUP_MENU_TAG).is_none());
+    }
+
     /// Somebody Outlook lists under "Other calendars" has that heading, which goes with the last one.
     #[gpui_kit::test]
     fn people_in_other_calendars_have_their_own_heading(cx: &mut TestAppContext) {
@@ -9092,6 +9322,23 @@ pub(crate) mod frames {
         assert!(menu_item(&mut call_window, "Mute speaker").is_some());
     }
 
+    /// The key mutes with the menu closed, so the call has to say that it is silent.
+    #[gpui_kit::test]
+    fn a_muted_speaker_shows_a_line_in_the_call(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        collect(&mut call_window, None);
+        assert!(call_window.debug_bounds(SPEAKER_BANNER_TAG).is_none());
+        for shown in [true, false] {
+            call_window.update(|_, cx| app.update(cx, |state, cx| state.toggle_call_speaker(cx)));
+            collect(&mut call_window, None);
+            assert_eq!(
+                call_window.debug_bounds(SPEAKER_BANNER_TAG).is_some(),
+                shown
+            );
+        }
+    }
+
     /// The View menu sits in the More menu as a submenu.
     #[gpui_kit::test]
     fn view_menu_switch_rows_have_accessible_names(cx: &mut TestAppContext) {
@@ -9980,6 +10227,11 @@ const STATE_RING_COLORS: &[&str] = &[
     "if state.failed",
 ];
 const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
+    (
+        "views/sidebar/list_cursor.rs",
+        "theme::accent()",
+        "state signal (the row the keyboard is on), as in Teams",
+    ),
     (
         "notify/ring_view.rs",
         "theme::green()",

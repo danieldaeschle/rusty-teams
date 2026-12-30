@@ -1002,6 +1002,7 @@ calls:
     speaker: Haut-parleur
     mute_speaker: "Désactiver le haut-parleur"
     unmute_speaker: "Réactiver le haut-parleur"
+    speakers_muted: "Vos haut-parleurs sont désactivés."
     return_main: Revenir à la réunion principale
     breakout_room: Salle pour petit groupe
     on_hold: En attente
@@ -2002,6 +2003,7 @@ shortcuts:
     calls: Appels
   label:
     create_a_new_event: "Créer un nouvel événement"
+    save_send_meeting_request: "Enregistrer/envoyer la demande de réunion"
     go_to_next_time_period: "Aller à la période suivante"
     go_to_previous_time_period: "Aller à la période précédente"
     go_to_the_next_month: "Aller au mois suivant"
@@ -2050,8 +2052,13 @@ shortcuts:
     open_conversation_in_new_window: "Ouvrir la conversation dans une nouvelle fenêtre"
     go_back: "Revenir en arrière"
     go_forward: "Avancer"
+    open_history_menu: "Ouvrir Menu Historique"
     go_to_a_specific_chat_or_channel: "Accéder directement à une conversation ou à un canal"
     go_to_compose_box: "Accéder à la zone de rédaction"
+    move_focus_to_message_pane: "Déplacer le focus vers le volet des messages"
+    move_focus_to_chat_list: "Déplacer le focus vers la liste des conversations"
+    go_to_next_section: "Accéder à la section suivante"
+    go_to_previous_section: "Revenir à la section précédente"
     go_to_next_unread_conversation: "Accéder à la conversation non lue suivante"
     go_to_previous_unread_conversation: "Accéder à la conversation non lue précédente"
     go_to_search: "Aller à la recherche"
@@ -2067,6 +2074,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Aller au dernier message lu ou au message le plus récent"
     keyboard_shortcuts: "Raccourcis clavier"
     mute_or_unmute: "Désactiver ou activer le micro"
+    toggle_speaker: "Activer/désactiver le haut-parleur"
     new_chat: "Nouvelle conversation"
     next_chat_or_channel: "Conversation ou canal suivant"
     open_activity: "Ouvrir Activité"
@@ -2088,6 +2096,7 @@ shortcuts:
     raise_or_lower_hand: "Lever ou baisser la main"
     remove_all_filters_in_the_chat_list: "Supprimer tous les filtres de la liste des conversations"
     reply_to_the_last_message: "Répondre au dernier message"
+    react_to_the_last_message: "React au dernier message"
     reply_to_the_message_under_the_pointer: "Répondre au message sous le pointeur"
     reset_zoom_level: "Rétablir le niveau de zoom"
     reset_zoom_on_shared_content: "Réinitialiser le zoom du contenu partagé"

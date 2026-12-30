@@ -1002,6 +1002,7 @@ calls:
     speaker: Reproduktor
     mute_speaker: "Stlmiť reproduktor"
     unmute_speaker: "Zrušiť stlmenie reproduktora"
+    speakers_muted: "Vaše reproduktory sú stlmené."
     return_main: "Návrat na hlavnú schôdzu"
     breakout_room: Samostatná miestnosť
     on_hold: Podržané
@@ -2002,6 +2003,7 @@ shortcuts:
     calls: Hovory
   label:
     create_a_new_event: "Vytvoriť novú udalosť"
+    save_send_meeting_request: "Uložiť alebo odoslať žiadosť o schôdzu"
     go_to_next_time_period: "Prejsť na ďalšie obdobie"
     go_to_previous_time_period: "Prejsť na predchádzajúce obdobie"
     go_to_the_next_month: "Prejsť na ďalší mesiac"
@@ -2050,8 +2052,13 @@ shortcuts:
     open_conversation_in_new_window: "Otvoriť konverzáciu v novom okne"
     go_back: "Prejsť späť"
     go_forward: "Prejsť dopredu"
+    open_history_menu: "Otvoriť ponuku histórie"
     go_to_a_specific_chat_or_channel: "Prejsť na konkrétny chat alebo kanál"
     go_to_compose_box: "Prejsť do poľa na vytvorenie správy"
+    move_focus_to_message_pane: "Presunúť zameranie na tablu správ"
+    move_focus_to_chat_list: "Presunúť zameranie na zoznam chatov"
+    go_to_next_section: "Prejsť na ďalšiu sekciu"
+    go_to_previous_section: "Prejsť na predchádzajúcu sekciu"
     go_to_next_unread_conversation: "Prejsť na ďalšiu neprečítanú konverzáciu"
     go_to_previous_unread_conversation: "Prejsť na predchádzajúcu neprečítanú konverzáciu"
     go_to_search: "Prejsť na vyhľadávanie"
@@ -2067,6 +2074,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Prejsť na poslednú prečítanú alebo najnovšiu správu"
     keyboard_shortcuts: "Klávesové skratky"
     mute_or_unmute: "Stlmiť alebo zapnúť zvuk"
+    toggle_speaker: "Prepnúť reproduktor"
     new_chat: "Nový chat"
     next_chat_or_channel: "Nasledujúci chat alebo kanál"
     open_activity: "Otvoriť Aktivitu"
@@ -2088,6 +2096,7 @@ shortcuts:
     raise_or_lower_hand: "Zdvihnúť alebo spustiť ruku"
     remove_all_filters_in_the_chat_list: "Odstrániť všetky filtre v zozname chatov"
     reply_to_the_last_message: "Odpovedať na poslednú správu"
+    react_to_the_last_message: "Reagovať na poslednú správu"
     reply_to_the_message_under_the_pointer: "Odpovedať na správu pod kurzorom"
     reset_zoom_level: "Obnoviť pôvodnú úroveň priblíženia"
     reset_zoom_on_shared_content: "Obnoviť priblíženie zdieľaného obsahu"

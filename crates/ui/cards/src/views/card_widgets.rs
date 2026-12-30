@@ -293,11 +293,18 @@ pub(super) fn compound_button_view(
                 .text_color(theme::text_strong())
                 .child(badge)
         }));
+    let words = [
+        Some(&button.title),
+        button.description.as_ref(),
+        button.badge.as_ref(),
+    ];
     selectable(
-        face.into_any_element(),
+        || {
+            context.tell(|lines| lines.extend(words.into_iter().flatten().cloned()));
+            face.into_any_element()
+        },
         button.select_action.as_ref(),
         id,
-        false,
         context,
     )
 }

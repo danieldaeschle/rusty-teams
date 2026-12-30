@@ -1002,6 +1002,7 @@ calls:
     speaker: 喇叭
     mute_speaker: "將喇叭靜音"
     unmute_speaker: "取消喇叭靜音"
+    speakers_muted: "您的喇叭設為靜音。"
     return_main: "返回主要會議"
     breakout_room: 分組討論室
     on_hold: 保留中
@@ -2002,6 +2003,7 @@ shortcuts:
     calls: 通話
   label:
     create_a_new_event: "建立新活動"
+    save_send_meeting_request: "儲存/傳送會議邀請"
     go_to_next_time_period: "前往下一個時間段"
     go_to_previous_time_period: "前往上一個時間段"
     go_to_the_next_month: "前往下個月"
@@ -2050,8 +2052,13 @@ shortcuts:
     open_conversation_in_new_window: "在新視窗中開啟交談"
     go_back: "返回"
     go_forward: "下一頁"
+    open_history_menu: "開啟 [歷程記錄] 功能表"
     go_to_a_specific_chat_or_channel: "前往特定的聊天或頻道"
     go_to_compose_box: "移至撰寫方塊"
+    move_focus_to_message_pane: "将焦点移至讯息窗格"
+    move_focus_to_chat_list: "將焦點移至聊天清單"
+    go_to_next_section: "移至下一區段"
+    go_to_previous_section: "移至上一區段"
     go_to_next_unread_conversation: "移至下一個未讀取的交談"
     go_to_previous_unread_conversation: "移至上一個未讀取的交談"
     go_to_search: "移至搜尋"
@@ -2067,6 +2074,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "跳至上次讀取或最新訊息"
     keyboard_shortcuts: "鍵盤快速鍵"
     mute_or_unmute: "靜音或取消靜音"
+    toggle_speaker: "切換喇叭"
     new_chat: "新增聊天"
     next_chat_or_channel: "下一個聊天或頻道"
     open_activity: "開啟最新動態"
@@ -2088,6 +2096,7 @@ shortcuts:
     raise_or_lower_hand: "舉手或放下手"
     remove_all_filters_in_the_chat_list: "移除聊天清單中的所有篩選條件"
     reply_to_the_last_message: "回覆最後一則訊息"
+    react_to_the_last_message: "回應最後一則訊息"
     reply_to_the_message_under_the_pointer: "回覆游標下的訊息"
     reset_zoom_level: "重設縮放比例"
     reset_zoom_on_shared_content: "重設分享內容的縮放比例"

@@ -4,13 +4,16 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::Store;
-use teams_core::{FileKind, FileReference, UploadedFile};
+use teams_core::{FileKind, FileReference, ShareRole, UploadedFile};
 
 use super::file_badge::{file_badge, kind_description};
 use super::widgets::icon;
@@ -46,6 +49,8 @@ const CHIP_HEIGHT: f32 = 52.;
 const CHIP_BADGE_SIZE: f32 = 30.;
 const REMOVE_SIZE: f32 = 18.;
 const CHIP_REMOVE_SIZE: f32 = 28.;
+const ACCESS_BUTTON_HEIGHT: f32 = 20.;
+pub const ATTACHMENT_ACCESS_TAG: &str = "composer/attachment-access";
 const TRAY_GAP: f32 = 8.;
 const PROGRESS_HEIGHT: f32 = 2.;
 
@@ -221,6 +226,8 @@ pub struct TrayItem {
     alt: Option<String>,
     /// Was put away before, so it belongs to the chat and not to what is written now.
     waited: bool,
+    /// What the people of the chat may do with the file. None when they got no access.
+    access: Option<ShareRole>,
 }
 
 impl ItemKind {
@@ -231,6 +238,20 @@ impl ItemKind {
 }
 
 impl TrayItem {
+    /// None while the file is on its way, and for a file whose access cannot change here: one in
+    /// the home tenant goes out as a link that only lets people view it.
+    fn access(&self) -> Option<(ShareRole, &UploadedFile)> {
+        let ItemKind::File {
+            upload: UploadState::Done(done),
+            ..
+        } = &self.kind
+        else {
+            return None;
+        };
+        let uploaded = done.uploaded.as_ref().filter(|file| !file.home_drive)?;
+        Some((self.access?, uploaded))
+    }
+
     fn blocks_send(&self) -> bool {
         match &self.kind {
             ItemKind::Reading => true,
@@ -462,6 +483,7 @@ impl AttachmentTray {
             kind,
             alt: None,
             waited: false,
+            access: Some(ShareRole::Read),
         });
         self.next_id
     }
@@ -643,6 +665,7 @@ impl AttachmentTray {
             };
             if not_shared {
                 *self.notice_of_mut(id) = Some(tr("attachments.not_shared"));
+                self.set_access(id, None);
             }
         }
         None
@@ -784,7 +807,7 @@ impl AttachmentTray {
             })
             .collect();
         for file in files {
-            self.push(
+            let id = self.push(
                 file.name.clone(),
                 file.size,
                 ItemKind::File {
@@ -796,6 +819,7 @@ impl AttachmentTray {
                     sent_as_file: false,
                 },
             );
+            self.set_access(id, file.access);
         }
         image_ids
     }
@@ -825,6 +849,13 @@ impl AttachmentTray {
             .retain(|item| !item.kind.is_object() || kept.contains(&item.id));
     }
 
+    pub fn set_access(&mut self, id: u64, access: Option<ShareRole>) {
+        let kept = self.put_away.values_mut().flat_map(|kept| &mut kept.items);
+        if let Some(item) = self.items.iter_mut().chain(kept).find(|item| item.id == id) {
+            item.access = access;
+        }
+    }
+
     pub fn outgoing_files(&self) -> Vec<OutgoingFile> {
         self.items
             .iter()
@@ -838,6 +869,7 @@ impl AttachmentTray {
                     kind: FileKind::from_name(&item.name),
                     reference: done.reference.clone(),
                     uploaded: done.uploaded.clone(),
+                    access: item.access().map(|(role, _)| role),
                 }),
                 _ => None,
             })
@@ -1176,10 +1208,65 @@ pub fn chip_state(item: &TrayItem) -> ChipState {
 }
 
 type ItemAction<T> = fn(&mut T, u64, &mut Window, &mut Context<T>);
+pub type AccessAction<T> = fn(&mut T, u64, ShareRole, &mut Context<T>);
 
-fn remove_button<T: 'static>(id: u64, remove: ItemAction<T>, cx: &mut Context<T>) -> Stateful<Div> {
+const ACCESS_ROLES: [(ShareRole, &str, &str); 2] = [
+    (
+        ShareRole::Read,
+        "shared_tab.access_view",
+        "composer.link_access.can_view",
+    ),
+    (
+        ShareRole::Write,
+        "shared_tab.access_edit",
+        "composer.link_access.can_edit",
+    ),
+];
+
+fn access_button<T: 'static>(
+    id: u64,
+    current: ShareRole,
+    choose: AccessAction<T>,
+    cx: &mut Context<T>,
+) -> Option<impl IntoElement> {
+    let (_, short, full) = ACCESS_ROLES.iter().find(|(role, ..)| *role == current)?;
+    let owner = cx.entity().downgrade();
+    Some(
+        Button::new(ElementId::Name(format!("attachment-access-{id}").into()))
+            .debug_selector(|| ATTACHMENT_ACCESS_TAG.into())
+            .ghost()
+            .h(px(ACCESS_BUTTON_HEIGHT))
+            .px(px(4.))
+            .text_size(theme::text_caption())
+            .label(tr(short))
+            .dropdown_caret(true)
+            .tooltip(tr(full))
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                ACCESS_ROLES.iter().fold(menu, |menu, (role, _, full)| {
+                    let (role, owner) = (*role, owner.clone());
+                    menu.item(
+                        PopupMenuItem::new(tr(full))
+                            .checked(role == current)
+                            .on_click(move |_, _, cx| {
+                                owner
+                                    .update(cx, |owner, cx| choose(owner, id, role, cx))
+                                    .ok();
+                            }),
+                    )
+                })
+            }),
+    )
+}
+
+fn remove_button<T: 'static>(
+    id: u64,
+    name: &str,
+    remove: ItemAction<T>,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
     div()
         .id(ElementId::Name(format!("attachment-remove-{id}").into()))
+        .button_named(joined([tr("common.remove"), name.to_owned()]))
         .size(px(CHIP_REMOVE_SIZE))
         .flex_none()
         .flex()
@@ -1264,6 +1351,7 @@ pub fn inline_preview(
                 .child(
                     div()
                         .id(ElementId::Name(format!("image-remove-{id}").into()))
+                        .button_named(joined([tr("common.remove"), tr("composer.draft.image")]))
                         .absolute()
                         .top(px(6.))
                         .right(px(6.))
@@ -1282,7 +1370,7 @@ pub fn inline_preview(
                             window.prevent_default();
                             cx.stop_propagation();
                         })
-                        .on_click(move |_, window, cx| remove(window, cx)),
+                        .on_press(move |_, window, cx| remove(window, cx)),
                 ),
         )
         .into_any_element()
@@ -1297,6 +1385,7 @@ fn alt_button(id: u64, alt: AltButton, group: SharedString) -> Stateful<Div> {
     };
     div()
         .id(ElementId::Name(format!("image-alt-{id}").into()))
+        .button_named(tr(label))
         .debug_selector(|| "composer/image-alt".into())
         .absolute()
         .bottom(px(6.))
@@ -1322,17 +1411,21 @@ fn alt_button(id: u64, alt: AltButton, group: SharedString) -> Stateful<Div> {
             window.prevent_default();
             cx.stop_propagation();
         })
-        .on_click(move |_, window, cx| open(window, cx))
+        .on_press(move |_, window, cx| open(window, cx))
 }
 
 fn chip<T: 'static>(
     item: &TrayItem,
     remove: ItemAction<T>,
     retry: ItemAction<T>,
+    choose_access: Option<AccessAction<T>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
     let state = chip_state(item);
     let id = item.id;
+    let access = choose_access
+        .zip(item.access())
+        .and_then(|(choose, (role, _))| access_button(id, role, choose, cx));
     let subtitle_color = match state.tone {
         Tone::Muted => theme::text_muted(),
         Tone::Danger => theme::red(),
@@ -1368,17 +1461,24 @@ fn chip<T: 'static>(
                         .child(item.name.clone()),
                 )
                 .child(
-                    div()
-                        .truncate()
-                        .text_size(theme::text_caption())
-                        .text_color(subtitle_color)
-                        .child(state.subtitle),
+                    h_flex()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(theme::text_caption())
+                                .text_color(subtitle_color)
+                                .child(state.subtitle),
+                        )
+                        .children(access),
                 ),
         )
         .when(state.failed, |chip| {
             chip.child(
                 div()
                     .id(ElementId::Name(format!("attachment-retry-{id}").into()))
+                    .button_named(joined([tr("common.retry"), item.name.to_string()]))
                     .flex_none()
                     .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
@@ -1389,7 +1489,7 @@ fn chip<T: 'static>(
                     .on_click(cx.listener(move |this, _, window, cx| retry(this, id, window, cx))),
             )
         })
-        .child(remove_button(id, remove, cx))
+        .child(remove_button(id, &item.name, remove, cx))
         .when_some(state.progress, |chip, percent| {
             chip.child(
                 div()
@@ -1408,6 +1508,7 @@ pub fn render_tray<T: 'static>(
     tray: &AttachmentTray,
     remove: ItemAction<T>,
     retry: ItemAction<T>,
+    choose_access: Option<AccessAction<T>>,
     cx: &mut Context<T>,
 ) -> Option<Div> {
     if !tray.has_chips() {
@@ -1417,7 +1518,7 @@ pub fn render_tray<T: 'static>(
         .items()
         .iter()
         .filter(|item| !item.kind.is_object())
-        .map(|item| chip(item, remove, retry, cx))
+        .map(|item| chip(item, remove, retry, choose_access, cx))
         .collect();
     Some(
         h_flex()
@@ -1457,7 +1558,7 @@ mod tests {
 
     use super::JobKind;
     use gpui_kit::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat};
-    use teams_core::{FileKind, FileReference, UploadedFile};
+    use teams_core::{FileKind, FileReference, ShareRole, UploadedFile};
 
     use super::{
         AttachmentTray, CHANNEL_INLINE_IMAGE_MAX_BYTES, CHANNEL_INLINE_TOTAL_MAX_BYTES,
@@ -1529,6 +1630,41 @@ mod tests {
         let id = tray.add_pending(&["plan.pdf".to_owned()])[0];
         tray.finish_reading(id, LoadedFile::new(b"%PDF-1.7".to_vec()), Destination::Chat);
         (tray, id)
+    }
+
+    #[test]
+    fn only_a_file_shared_with_the_chat_can_be_given_to_edit() {
+        let shared = |file: UploadedFile, refused: bool| {
+            let (mut tray, id) = tray_with_file();
+            let done = DoneFile {
+                reference: reference("plan.pdf"),
+                uploaded: Some(file),
+            };
+            tray.finish_upload(
+                id,
+                match refused {
+                    true => UploadResult::NotShared(done),
+                    false => UploadResult::Done(done),
+                },
+            );
+            (tray, id)
+        };
+        let (mut tray, id) = shared(sample_upload(), false);
+        assert_eq!(tray.outgoing_files()[0].access, Some(ShareRole::Read));
+        tray.set_access(id, Some(ShareRole::Write));
+        let sent = tray.outgoing_files();
+        assert_eq!(sent[0].access, Some(ShareRole::Write));
+        let mut restored = AttachmentTray::default();
+        restored.restore(&[], &sent);
+        assert_eq!(restored.outgoing_files(), sent, "back after a failed send");
+
+        let (tray, _) = shared(sample_upload(), true);
+        assert!(tray.items()[0].access().is_none(), "nobody got access");
+        let guest = UploadedFile {
+            home_drive: true,
+            ..sample_upload()
+        };
+        assert!(shared(guest, false).0.items()[0].access().is_none());
     }
 
     #[test]

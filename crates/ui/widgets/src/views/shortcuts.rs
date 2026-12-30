@@ -24,9 +24,17 @@ const COMPOSER_TEXT_FIELD_CONTEXT: &str = "Composer > Input";
 const OUTSIDE_COMPOSER_CONTEXT: &str = "!Composer";
 const OUTSIDE_TEXT_FIELD_CONTEXT: &str = "!Input && !Composer";
 const CALENDAR_CONTEXT: &str = "Calendar && !Input";
+pub const MEETING_FORM_CONTEXT: &str = "MeetingForm";
 /// Keys a text field keeps for itself on macOS: Alt+Left and Alt+Right move by word,
 /// Cmd+[ and Cmd+] outdent and indent.
-pub const MAC_TEXT_FIELD_KEYS: &[&str] = &["alt-left", "alt-right", "cmd-[", "cmd-]"];
+pub const MAC_TEXT_FIELD_KEYS: &[&str] = &[
+    "alt-left",
+    "alt-right",
+    "cmd-[",
+    "cmd-]",
+    "ctrl-h",
+    "ctrl-m",
+];
 const ALTERNATE_KEYS: &[(&str, &str)] = &[
     ("Previous chat or channel", "ctrl-shift-tab"),
     ("Next chat or channel", "ctrl-tab"),
@@ -74,6 +82,7 @@ actions!(
         PreviousConversation,
         NextConversation,
         GoBack,
+        OpenHistoryMenu,
         GoForward,
         JumpToLastReadOrNewest,
         ScrollMessagesPageUp,
@@ -82,6 +91,12 @@ actions!(
         ScrollMessagesToBottom,
         GoToComposeBox,
         ReplyToLastMessage,
+        ReactToLastMessage,
+        FocusMessages,
+        FocusChatList,
+        NextListSection,
+        PreviousListSection,
+        SaveMeeting,
         PreviousUnreadConversation,
         NextUnreadConversation,
         SetPresenceAvailable,
@@ -99,6 +114,7 @@ actions!(
         ToggleCallCamera,
         ToggleCallShare,
         ToggleCallHand,
+        ToggleCallSpeaker,
         OpenLobbyList,
         StartAudioCall,
         StartVideoCall,
@@ -178,6 +194,7 @@ pub enum Scope {
     OutsideMacTextFields,
     Calendar,
     Composer,
+    MeetingForm,
 }
 
 pub struct Shortcut {
@@ -230,12 +247,17 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, GlobalOverTextFields, "Open Agents", "ctrl-6", Some("cmd-6"), OpenAgents),
     shortcut!(Navigation, GlobalOverTextFields, "Go back", "alt-left", Some("cmd-["), GoBack),
     shortcut!(Navigation, GlobalOverTextFields, "Go forward", "alt-right", Some("cmd-]"), GoForward),
+    shortcut!(Navigation, GlobalOverTextFields, "Open history menu", "ctrl-h", Some("cmd-y"), OpenHistoryMenu),
     shortcut!(Navigation, GlobalOverTextFields, "Previous chat or channel", "alt-up", None, PreviousConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Next chat or channel", "alt-down", None, NextConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Go to previous unread conversation", "ctrl-alt-up", None, PreviousUnreadConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Go to next unread conversation", "ctrl-alt-down", None, NextUnreadConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Go to a specific chat or channel", "ctrl-g", Some("cmd-g"), OpenSwitcher),
     shortcut!(Navigation, Global, "Go to compose box", "ctrl-r", Some("cmd-r"), GoToComposeBox),
+    shortcut!(Navigation, GlobalOverTextFields, "Move focus to message pane", "ctrl-m", Some("cmd-p"), FocusMessages),
+    shortcut!(Navigation, GlobalOverTextFields, "Move focus to chat list", "ctrl-l", Some("cmd-l"), FocusChatList),
+    shortcut!(Navigation, GlobalOverTextFields, "Go to previous section", "alt-pageup", None, PreviousListSection),
+    shortcut!(Navigation, GlobalOverTextFields, "Go to next section", "alt-pagedown", None, NextListSection),
     shortcut!(Navigation, OutsideMacTextFields, "Toggle details pane", "alt-p", None, ToggleDetails),
     shortcut!(Navigation, OutsideMacTextFields, "Open 1st tab on chat header", "alt-1", None, OpenHeaderTab(0)),
     shortcut!(Navigation, OutsideMacTextFields, "Open 2nd tab on chat header", "alt-2", None, OpenHeaderTab(1)),
@@ -271,9 +293,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Calendar, Calendar, "Open Week view", "alt-shift-3", None, CalendarWeekView),
     shortcut!(Calendar, Calendar, "Open Month view", "alt-shift-4", None, CalendarMonthView),
     shortcut!(Calendar, Calendar, "Create a new event", "alt-n", None, CalendarNewEvent),
+    shortcut!(Calendar, MeetingForm, "Save/send meeting request", "ctrl-s", Some("cmd-s"), SaveMeeting),
     shortcut!(Composer, GlobalOverTextFields, "Find in chat", "ctrl-f", Some("cmd-f"), FindInChat),
     shortcut!(Composer, Global, "Reply to the message under the pointer", "alt-r", None, ReplyToHovered),
     shortcut!(Composer, Global, "Reply to the last message", "alt-shift-r", None, ReplyToLastMessage),
+    shortcut!(Composer, GlobalOverTextFields, "React to the last message", "ctrl-alt-r", Some("cmd-alt-r"), ReactToLastMessage),
     shortcut!(Composer, Composer, "Edit last message", "ctrl-up", Some("cmd-up"), EditLastMessage),
     shortcut!(Composer, Global, "Jump to last read or newest message", "ctrl-j", Some("cmd-j"), JumpToLastReadOrNewest),
     shortcut!(Composer, Composer, "Bold", "ctrl-b", Some("cmd-b"), ToggleBold),
@@ -306,6 +330,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Calls, GlobalOverTextFields, "Join the meeting from its reminder", "ctrl-shift-j", Some("cmd-shift-j"), JoinMeetingFromToast),
     shortcut!(Calls, GlobalOverTextFields, "Hang up or leave", "ctrl-shift-h", Some("cmd-shift-h"), HangUpCall),
     shortcut!(Calls, GlobalOverTextFields, "Mute or unmute", "ctrl-shift-m", Some("cmd-shift-m"), ToggleCallMute),
+    shortcut!(Calls, GlobalOverTextFields, "Toggle speaker", "ctrl-shift-u", Some("cmd-shift-u"), ToggleCallSpeaker),
     shortcut!(Calls, GlobalOverTextFields, "Turn camera on or off", "ctrl-shift-o", Some("cmd-shift-o"), ToggleCallCamera),
     shortcut!(Calls, GlobalOverTextFields, "Open the share menu or stop sharing", "ctrl-shift-e", Some("cmd-shift-e"), ToggleCallShare),
     shortcut!(Calls, GlobalOverTextFields, "Raise or lower hand", "ctrl-shift-k", Some("cmd-shift-k"), ToggleCallHand),
@@ -450,6 +475,7 @@ impl Shortcut {
             Scope::OutsideMacTextFields => &[None],
             Scope::Calendar => &[Some(CALENDAR_CONTEXT)],
             Scope::Composer => &[Some(COMPOSER_CONTEXT)],
+            Scope::MeetingForm => &[Some(MEETING_FORM_CONTEXT)],
         };
         self.bound_keys()
             .into_iter()
@@ -621,6 +647,10 @@ mod tests {
         );
         assert_eq!(
             contexts_for("cmd-[", &global, true),
+            [Some(OUTSIDE_TEXT_FIELD_CONTEXT)]
+        );
+        assert_eq!(
+            contexts_for("ctrl-h", &global, true),
             [Some(OUTSIDE_TEXT_FIELD_CONTEXT)]
         );
         assert_eq!(contexts_for("alt-left", &global, false), global);

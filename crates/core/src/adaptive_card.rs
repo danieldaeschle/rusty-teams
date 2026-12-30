@@ -633,13 +633,8 @@ impl AdaptiveCard {
     }
 
     pub fn plain_text(&self) -> Option<String> {
-        self.text_where(&|_, initial| initial)
-    }
-
-    /// `visible` gets the id of an element and whether the card shows it at first.
-    pub fn text_where(&self, visible: &dyn Fn(Option<&str>, bool) -> bool) -> Option<String> {
         let mut lines = Vec::new();
-        collect_lines(&self.items, visible, &mut lines);
+        collect_lines(&self.items, &mut lines);
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
@@ -790,6 +785,33 @@ fn collect_item_actions<'card>(items: &'card [CardItem], actions: &mut Vec<&'car
 }
 
 impl CardElement {
+    /// The text of this element without that of the elements in it.
+    pub fn push_own_lines(&self, lines: &mut Vec<String>) {
+        match self {
+            CardElement::Text(text) => push_line(lines, &text.spans),
+            CardElement::Facts(facts) => {
+                for fact in facts {
+                    let mut line = format!("{}: ", fact.title);
+                    push_plain(&mut line, &fact.value);
+                    lines.push(line.trim().to_owned());
+                }
+            }
+            CardElement::CodeBlock(block) => lines.push(block.code.clone()),
+            CardElement::Badge(badge) if !badge.text.is_empty() => lines.push(badge.text.clone()),
+            CardElement::CompoundButton(button) => {
+                lines.push(button.title.clone());
+                lines.extend(button.description.clone());
+            }
+            CardElement::ProgressRing(ring) => lines.extend(ring.label.clone()),
+            CardElement::People(shown) => {
+                let people = shown.people.iter();
+                let names: Vec<&str> = people.map(|person| person.name.as_str()).collect();
+                lines.push(names.join(", "));
+            }
+            _ => {}
+        }
+    }
+
     fn nested_items(&self) -> Vec<&[CardItem]> {
         match self {
             CardElement::Columns { columns, .. } => columns
@@ -817,49 +839,18 @@ pub fn card_content_text(content: &str) -> Option<String> {
     AdaptiveCard::parse(content)?.plain_text()
 }
 
-fn collect_lines(
-    items: &[CardItem],
-    visible: &dyn Fn(Option<&str>, bool) -> bool,
-    lines: &mut Vec<String>,
-) {
-    let shown = |item: &&CardItem| visible(item.id.as_deref(), item.visible);
-    for item in items.iter().filter(shown) {
-        match &item.element {
-            CardElement::Text(text) => push_line(lines, &text.spans),
-            CardElement::Facts(facts) => {
-                for fact in facts {
-                    let mut line = format!("{}: ", fact.title);
-                    push_plain(&mut line, &fact.value);
-                    lines.push(line.trim().to_owned());
-                }
-            }
-            CardElement::CodeBlock(block) => lines.push(block.code.clone()),
-            CardElement::Badge(badge) if !badge.text.is_empty() => lines.push(badge.text.clone()),
-            CardElement::CompoundButton(button) => {
-                lines.push(button.title.clone());
-                lines.extend(button.description.clone());
-            }
-            CardElement::ProgressRing(ring) => lines.extend(ring.label.clone()),
-            CardElement::People(shown) => {
-                let names: Vec<&str> = shown
-                    .people
-                    .iter()
-                    .map(|person| person.name.as_str())
-                    .collect();
-                lines.push(names.join(", "));
-            }
-            _ => {}
-        }
+fn collect_lines(items: &[CardItem], lines: &mut Vec<String>) {
+    for item in items.iter().filter(|item| item.visible) {
+        item.element.push_own_lines(lines);
         match &item.element {
             CardElement::Columns { columns, .. } => {
-                let shown = |column: &&CardColumn| visible(column.id.as_deref(), column.visible);
-                for column in columns.iter().filter(shown) {
-                    collect_lines(&column.items, visible, lines);
+                for column in columns.iter().filter(|column| column.visible) {
+                    collect_lines(&column.items, lines);
                 }
             }
             element => {
                 for nested in element.nested_items() {
-                    collect_lines(nested, visible, lines);
+                    collect_lines(nested, lines);
                 }
             }
         }

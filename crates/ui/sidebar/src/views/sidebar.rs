@@ -68,10 +68,12 @@ use teams_core::TeamChange;
 pub(crate) mod channel_filter_bar;
 mod chat_drop;
 pub mod chat_filter_bar;
+pub mod list_cursor;
 pub(super) mod spoken;
 pub mod sync_line;
 
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
+use list_cursor::{PINNED_GROUP, Place, Row, cursor_ring, team_group};
 use spoken::{
     CHANNEL_LEVEL, Fold, ROW_LEVEL, SECTION_LEVEL, SpokenRow as _, channel_label, chat_label,
     group_label, live_words,
@@ -153,7 +155,7 @@ pub enum SidebarTab {
 }
 
 impl SidebarTab {
-    fn title(self) -> String {
+    pub fn title(self) -> String {
         match self {
             SidebarTab::Activity => tr("rail.activity"),
             SidebarTab::Chats => tr("rail.chat"),
@@ -572,6 +574,7 @@ fn section_menu(
                     .text_color(theme::red_soft())
                     .child(tr("sidebar.delete_section"))
             })
+            .aria_label(tr("sidebar.delete_section"))
             .icon(menu_icon(IconName::Trash).text_color(theme::red_soft()))
             .disabled(target.read_only)
             .on_click(move |_, window, cx| {
@@ -617,6 +620,7 @@ fn confirm_delete_section(
 
 pub enum SidebarEvent {
     RestoreFocus,
+    FocusConversation,
     TabChanged,
     NewChannelPost,
 }
@@ -639,6 +643,9 @@ pub struct SidebarView {
     collapsed_teams: HashSet<String>,
     revealed_channel_teams: HashSet<String>,
     hidden_teams_open: bool,
+    list_focus: FocusHandle,
+    cursor: Option<Place>,
+    cursor_unseen: Cell<bool>,
     chats_scroll: ScrollHandle,
     older_chats_trigger_top: Cell<Option<f32>>,
     older_chats_seen: Cell<(bool, bool)>,
@@ -808,6 +815,9 @@ impl SidebarView {
             collapsed_teams,
             revealed_channel_teams: HashSet::new(),
             hidden_teams_open: false,
+            list_focus: cx.focus_handle(),
+            cursor: None,
+            cursor_unseen: Cell::new(false),
             chats_scroll: ScrollHandle::new(),
             older_chats_trigger_top: Cell::new(None),
             older_chats_seen: Cell::new((false, false)),
@@ -1420,8 +1430,7 @@ impl SidebarView {
             .context_menu(move |popup, _, _| section_menu(popup, &menu_state, &menu))
     }
 
-    /// `None` while the user hides every quick view.
-    fn quick_views_section(&self, cx: &mut Context<Self>) -> Option<(Div, f32)> {
+    fn shown_quick_views(&self, cx: &App) -> Vec<(QuickView, &'static str)> {
         let activity = self.activity_panel.read(cx).activity();
         let unread_mention = activity
             .read(cx)
@@ -1429,9 +1438,8 @@ impl SidebarView {
             .unread_entries()
             .any(|entry| entry.kind == crate::activity::feed::Kind::Mention);
         let state = self.state.read(cx);
-        let collapsed = state.collapsed.contains(QUICK_VIEWS_SECTION_ID);
         let open_view = state.quick_view;
-        let views: Vec<_> = QUICK_VIEWS
+        QUICK_VIEWS
             .into_iter()
             // Teams lists Reminders only once there is one.
             .filter(|(view, _)| *view != QuickView::Reminders || !state.reminders.is_empty())
@@ -1440,7 +1448,15 @@ impl SidebarView {
                 let open = open_view == Some(*view);
                 state.quick_view_displays.shows(*view, unread, open)
             })
-            .collect();
+            .collect()
+    }
+
+    /// `None` while the user hides every quick view.
+    fn quick_views_section(&self, cx: &mut Context<Self>) -> Option<(Div, f32)> {
+        let state = self.state.read(cx);
+        let collapsed = state.collapsed.contains(QUICK_VIEWS_SECTION_ID);
+        let open_view = state.quick_view;
+        let views = self.shown_quick_views(cx);
         if views.is_empty() {
             return None;
         }
@@ -1874,7 +1890,12 @@ impl SidebarView {
         }
     }
 
-    fn chats_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn chats_body(
+        &self,
+        window_height: f32,
+        cursor: Option<&Place>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let proposal_agents = if crate::agent_api::owns_store(&self.state.read(cx).store, cx) {
             crate::agent_api::pending_agents(cx)
         } else {
@@ -1947,6 +1968,7 @@ impl SidebarView {
         let mut list = v_flex().w_full().pb(px(12.));
         let mut skipped_height = 0.;
         let mut others_end = None;
+        let mut cursor_spot = None;
         let compact = !self
             .state
             .read(cx)
@@ -1963,6 +1985,7 @@ impl SidebarView {
             && let Some((quick_views, quick_height)) = self.quick_views_section(cx)
         {
             list = list.child(quick_views);
+            cursor_spot = cursor.and_then(|cursor| self.quick_view_spot(cursor, y, cx));
             y += quick_height;
         }
         let org_icons: Vec<String> = sections
@@ -1981,6 +2004,10 @@ impl SidebarView {
         let presence_now = std::time::Instant::now();
         let header_height = SECTION_GAP + SECTION_HEIGHT;
         for (section, section_menu) in sections.iter().zip(section_menus) {
+            let cursor = (cursor.filter(|cursor| cursor.group == section.id)).map(|at| &at.row);
+            if cursor == Some(&Row::Section) {
+                cursor_spot = Some((y + SECTION_GAP, SECTION_HEIGHT));
+            }
             if y + header_height >= visible_from && y <= visible_to {
                 list = with_spacer(list, &mut skipped_height);
                 list = list.child(self.section_header(section, section_menu.clone(), cx));
@@ -1990,6 +2017,11 @@ impl SidebarView {
             y += header_height;
             if section.collapsed {
                 continue;
+            }
+            if let Some(Row::Conversation(selection)) = cursor {
+                let id = selection.conversation_id();
+                let at = section.items.iter().position(|item| item.id == id);
+                cursor_spot = at.map(|at| (y + at as f32 * row_height, row_height));
             }
             let items_height = section.items.len() as f32 * row_height;
             if y + items_height < visible_from || y > visible_to {
@@ -2071,6 +2103,9 @@ impl SidebarView {
                 others_end = Some(y);
             }
             if section.hidden_count > 0 || section.list_expanded {
+                if cursor == Some(&Row::More) {
+                    cursor_spot = Some((y, SEE_MORE_HEIGHT));
+                }
                 if y + SEE_MORE_HEIGHT >= visible_from && y <= visible_to {
                     list = with_spacer(list, &mut skipped_height);
                     list = list.child(self.see_more_row(section, cx));
@@ -2143,9 +2178,12 @@ impl SidebarView {
                 y,
                 skipped: 0.,
                 list,
+                cursor: cursor.cloned(),
+                cursor_spot,
             };
             has_channels = self.append_channels(&mut band, true, &filter, cx);
             list = with_spacer(band.list, &mut band.skipped);
+            cursor_spot = band.cursor_spot;
         }
         let selected_chat_id = self.selected_chat_id(cx);
         if self.chat_filter.is_active()
@@ -2155,8 +2193,10 @@ impl SidebarView {
             list = list.child(self.filter_empty_state(cx));
         }
         drop(cached_guard);
+        self.reveal_cursor(cursor_spot, &self.chats_scroll, cx);
+        let list = cursor_ring(cursor_spot, list);
         let scroll_area =
-            div()
+            self.takes_list_keys(cursor.is_some(), cx)
                 .id("chats-scroll")
                 .role(Role::Tree)
                 .aria_label(self.tab.title())
@@ -2384,11 +2424,16 @@ impl SidebarView {
         let expanded = fold.is_open();
         let revealed = self.revealed_channel_teams.contains(team_id);
         let total_height = team_block_height(entry, expanded, hoisted_only, revealed, selected);
-        if band.y >= band.to || band.y + total_height <= band.from {
+        let group = team_group(team_id, hoisted_only);
+        let holds_cursor = (band.cursor.as_ref()).is_some_and(|cursor| cursor.group == group);
+        if !holds_cursor && (band.y >= band.to || band.y + total_height <= band.from) {
             band.y += total_height;
             band.skipped += total_height;
             return;
         }
+        band.mark(TEAM_ROW_HEIGHT, |at| {
+            at.group == group && matches!(at.row, Row::Team(_))
+        });
         band.place_with(TEAM_ROW_HEIGHT, || {
             let avatar_key = team_avatar_key(team_id);
             let team_photo = directory.avatar(&avatar_key);
@@ -2470,13 +2515,7 @@ impl SidebarView {
                 .children(badge.map(mention_badge))
                 .when(live, |row| row.child(live_camera()))
                 .on_toggle(fold, is_open, move |_, _, cx| {
-                    toggle_view.update(cx, |this, cx| {
-                        if !this.collapsed_teams.remove(&toggle_id) {
-                            this.collapsed_teams.insert(toggle_id.clone());
-                        }
-                        save_collapsed_teams(&this.state.read(cx).store, &this.collapsed_teams);
-                        cx.notify();
-                    });
+                    toggle_view.update(cx, |this, cx| this.toggle_team(&toggle_id, cx));
                 })
                 .context_menu(move |popup, _, _| {
                     team_menu(
@@ -2503,6 +2542,7 @@ impl SidebarView {
         };
         let rows = team_channel_rows(entry, hoisted_only, revealed, is_selected);
         for channel in &rows.shown {
+            band.mark_channel(&group, &channel.id, CHANNEL_ROW_HEIGHT);
             band.place_with(CHANNEL_ROW_HEIGHT, || {
                 let selected_row = is_selected(channel);
                 self.team_channel_row(
@@ -2524,6 +2564,7 @@ impl SidebarView {
             return;
         }
         for channel in rows.revealed {
+            band.mark_channel(&group, &channel.id, CHANNEL_ROW_HEIGHT);
             band.place_with(CHANNEL_ROW_HEIGHT, || {
                 self.team_channel_row(
                     channel,
@@ -2536,6 +2577,9 @@ impl SidebarView {
                 )
             });
         }
+        band.mark(CHANNEL_ROW_HEIGHT, |at| {
+            at.group == group && matches!(at.row, Row::AllChannels(_))
+        });
         band.place_with(CHANNEL_ROW_HEIGHT, || {
             let toggle_id = team_id.clone();
             let toggle_view = view.clone();
@@ -2745,7 +2789,12 @@ impl SidebarView {
         cx.notify();
     }
 
-    fn channels_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn channels_body(
+        &self,
+        window_height: f32,
+        cursor: Option<&Place>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let top = -f32::from(scroll_offset(&self.channels_scroll).y);
         let measured: f32 = f32::from(self.channels_scroll.bounds().size.height);
         let height = if measured > 1. {
@@ -2759,10 +2808,14 @@ impl SidebarView {
             y: 0.,
             skipped: 0.,
             list: v_flex().w_full().pb(px(12.)),
+            cursor: cursor.cloned(),
+            cursor_spot: None,
         };
         self.append_channels(&mut band, false, &self.channel_filter, cx);
-        let list = with_spacer(band.list, &mut band.skipped);
-        let scroll_area = div()
+        self.reveal_cursor(band.cursor_spot, &self.channels_scroll, cx);
+        let list = cursor_ring(band.cursor_spot, with_spacer(band.list, &mut band.skipped));
+        let scroll_area = self
+            .takes_list_keys(cursor.is_some(), cx)
             .id("channels-scroll")
             .role(Role::Tree)
             .aria_label(self.tab.title())
@@ -2833,10 +2886,12 @@ impl SidebarView {
                         .filter_map(|id| by_channel.get(id.as_str()).copied())
                         .collect();
                     if !pinned.is_empty() {
+                        band.mark_section(PINNED_GROUP);
                         band.place_with(SECTION_GAP + SECTION_HEIGHT, || {
                             self.plain_header(tr("sidebar.pinned"), false)
                         });
                         for (entry, channel) in pinned {
+                            band.mark_channel(PINNED_GROUP, &channel.id, PINNED_CHANNEL_HEIGHT);
                             band.place_with(PINNED_CHANNEL_HEIGHT, || {
                                 let avatar_key = team_avatar_key(&entry.team.id);
                                 let team_photo = directory.avatar(&avatar_key);
@@ -2862,6 +2917,7 @@ impl SidebarView {
                     }
                 }
             }
+            band.mark_section(TEAMS_SECTION_ID);
             band.place_with(SECTION_GAP + SECTION_HEIGHT, || {
                 let live = teams
                     .iter()
@@ -2899,6 +2955,7 @@ impl SidebarView {
             if !hidden_teams.is_empty() {
                 let holds_selection = hidden_teams.iter().any(|entry| team_holds(entry, selected));
                 let fold = Fold::held_open(self.hidden_teams_open, holds_selection);
+                band.mark(REVEAL_ROW_HEIGHT, |at| at.row == Row::HiddenTeams);
                 band.place_with(REVEAL_ROW_HEIGHT, || {
                     let (open_view, toggle_view) = (view.clone(), view.clone());
                     self.reveal_row(
@@ -3217,9 +3274,35 @@ struct ChannelWindow {
     y: f32,
     skipped: f32,
     list: Div,
+    cursor: Option<Place>,
+    cursor_spot: Option<(f32, f32)>,
 }
 
 impl ChannelWindow {
+    /// Called before a row is placed: remembers where it is when the keyboard's cursor is on it.
+    fn mark(&mut self, height: f32, is_here: impl FnOnce(&Place) -> bool) {
+        if self.cursor.as_ref().is_some_and(is_here) {
+            self.cursor_spot = Some((self.y, height));
+        }
+    }
+
+    fn mark_section(&mut self, id: &str) {
+        let top = self.y;
+        self.mark(SECTION_HEIGHT, |at| {
+            at.group == id && at.row == Row::Section
+        });
+        if let Some(spot) = self.cursor_spot.as_mut().filter(|spot| spot.0 == top) {
+            spot.0 += SECTION_GAP;
+        }
+    }
+
+    fn mark_channel(&mut self, group: &str, channel_id: &str, height: f32) {
+        self.mark(height, |at| {
+            at.group == group
+                && matches!(&at.row, Row::Conversation(shown) if shown.conversation_id() == channel_id)
+        });
+    }
+
     fn place_with<E: IntoElement>(&mut self, height: f32, build: impl FnOnce() -> E) {
         let start = self.y;
         self.y += height;
@@ -3241,10 +3324,11 @@ impl Render for SidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.forget_ended_chat_drop(cx);
         let window_height = f32::from(window.viewport_size().height);
+        let cursor = self.shown_cursor(window).cloned();
         let body = match self.tab {
             SidebarTab::Activity => self.activity_panel.clone().into_any_element(),
-            SidebarTab::Chats => self.chats_body(window_height, cx),
-            SidebarTab::Channels => self.channels_body(window_height, cx),
+            SidebarTab::Chats => self.chats_body(window_height, cursor.as_ref(), cx),
+            SidebarTab::Channels => self.channels_body(window_height, cursor.as_ref(), cx),
             SidebarTab::Agents => match &self.agents_panel {
                 Some(panel) => panel.clone().into_any_element(),
                 None => div().into_any_element(),

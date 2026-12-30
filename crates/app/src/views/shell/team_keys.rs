@@ -5,12 +5,15 @@ use teams_core::{ForcedAvailability, ForcedKind};
 use super::AppShell;
 use crate::app_state::AppState;
 use crate::chat_filter::ChatFilterPill;
+use crate::nav_history::Direction;
 use crate::sidebar_model::Step;
 use crate::views::shortcuts::{
-    AcceptAudioCall, AcceptCall, FilterChannels, GoToComposeBox, NextUnreadConversation,
-    OpenHeaderTab, OpenHelp, PreviousUnreadConversation, ReplyToLastMessage, SetPresenceAvailable,
-    SetPresenceAway, SetPresenceBeRightBack, SetPresenceBusy, SetPresenceDoNotDisturb,
-    ShowCommands, ToggleBackgroundBlur, ToggleDetails, ToggleLiveCaptions,
+    AcceptAudioCall, AcceptCall, FilterChannels, FocusChatList, FocusMessages, GoToComposeBox,
+    NextListSection, NextUnreadConversation, OpenHeaderTab, OpenHelp, OpenHistoryMenu,
+    PreviousListSection, PreviousUnreadConversation, ReactToLastMessage, ReplyToLastMessage,
+    SetPresenceAvailable, SetPresenceAway, SetPresenceBeRightBack, SetPresenceBusy,
+    SetPresenceDoNotDisturb, ShowCommands, ToggleBackgroundBlur, ToggleCallSpeaker, ToggleDetails,
+    ToggleLiveCaptions,
 };
 
 fn force_presence(state: &Entity<AppState>, kind: ForcedKind, cx: &mut App) {
@@ -69,6 +72,48 @@ impl AppShell {
                 this.close_lightbox(window, cx);
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.reply_to_latest_from_others(window, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ReactToLastMessage, window, cx| {
+                if !this.conversation_shown(cx) {
+                    return;
+                }
+                this.close_lightbox(window, cx);
+                this.conversation.update(cx, |conversation, cx| {
+                    conversation.react_to_latest(window, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToggleCallSpeaker, _, cx| {
+                this.state
+                    .update(cx, |state, cx| state.toggle_call_speaker(cx));
+            }))
+            .on_action(cx.listener(|this, _: &FocusChatList, window, cx| {
+                this.act_on_list(|list, window, cx| list.focus_list(window, cx), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextListSection, window, cx| {
+                this.act_on_list(
+                    |list, window, cx| list.focus_section(Step::Next, window, cx),
+                    window,
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &PreviousListSection, window, cx| {
+                this.act_on_list(
+                    |list, window, cx| list.focus_section(Step::Previous, window, cx),
+                    window,
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &OpenHistoryMenu, window, cx| {
+                this.toggle_nav_menu(Direction::Back, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusMessages, window, cx| {
+                if !this.conversation_shown(cx) {
+                    return;
+                }
+                this.close_lightbox(window, cx);
+                this.conversation.update(cx, |conversation, cx| {
+                    conversation.focus_messages(window, cx)
                 });
             }))
             .on_action(

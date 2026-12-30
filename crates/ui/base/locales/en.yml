@@ -1002,6 +1002,7 @@ calls:
     speaker: Speaker
     mute_speaker: "Mute speaker"
     unmute_speaker: "Unmute speaker"
+    speakers_muted: "Your speakers are muted."
     return_main: Return to main meeting
     breakout_room: Breakout room
     on_hold: On hold
@@ -2002,6 +2003,7 @@ shortcuts:
     calls: Calls
   label:
     create_a_new_event: "Create a new event"
+    save_send_meeting_request: "Save/send meeting request"
     go_to_next_time_period: "Go to next time period"
     go_to_previous_time_period: "Go to previous time period"
     go_to_the_next_month: "Go to the next month"
@@ -2050,8 +2052,13 @@ shortcuts:
     open_conversation_in_new_window: "Open conversation in new window"
     go_back: "Go back"
     go_forward: "Go forward"
+    open_history_menu: "Open history menu"
     go_to_a_specific_chat_or_channel: "Go to a specific chat or channel"
     go_to_compose_box: "Go to compose box"
+    move_focus_to_message_pane: "Move focus to message pane"
+    move_focus_to_chat_list: "Move focus to chat list"
+    go_to_next_section: "Go to next section"
+    go_to_previous_section: "Go to previous section"
     go_to_next_unread_conversation: "Go to next unread conversation"
     go_to_previous_unread_conversation: "Go to previous unread conversation"
     go_to_search: "Go to search"
@@ -2067,6 +2074,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Jump to last read or newest message"
     keyboard_shortcuts: "Keyboard shortcuts"
     mute_or_unmute: "Mute or unmute"
+    toggle_speaker: "Toggle speaker"
     new_chat: "New chat"
     next_chat_or_channel: "Next chat or channel"
     open_activity: "Open Activity"
@@ -2088,6 +2096,7 @@ shortcuts:
     raise_or_lower_hand: "Raise or lower hand"
     remove_all_filters_in_the_chat_list: "Remove all filters in the chat list"
     reply_to_the_last_message: "Reply to the last message"
+    react_to_the_last_message: "React to the last message"
     reply_to_the_message_under_the_pointer: "Reply to the message under the pointer"
     reset_zoom_level: "Reset zoom level"
     reset_zoom_on_shared_content: "Reset zoom on shared content"

@@ -10,7 +10,6 @@ use super::attachments::file_subtitle;
 use super::call_notice::expiry_words;
 use super::message_row::{deleted_text, policy_texts};
 use super::translation_line::translation_words;
-use crate::card_state::{CardScope, CardState};
 use crate::data::Directory;
 use crate::i18n::{tr, tr_with};
 use crate::reaction_model::chip_tooltip;
@@ -29,12 +28,13 @@ pub(super) struct SpokenMarks {
     pub reminder: Option<String>,
 }
 
+/// `cards`: the text of each card, empty for one without words.
 pub(super) fn message_label(
     row: &MessageRow,
     author: &str,
     time: String,
     marks: SpokenMarks,
-    cards: &CardState,
+    cards: Vec<String>,
     directory: &Directory,
 ) -> String {
     let new_post = when(marks.new_post, "message_row.new");
@@ -83,7 +83,7 @@ fn separators(row: &MessageRow) -> String {
     ])
 }
 
-fn content(row: &MessageRow, cards: &CardState, directory: &Directory) -> String {
+fn content(row: &MessageRow, cards: Vec<String>, directory: &Directory) -> String {
     if let Some(call) = &row.call {
         return joined([call.title.clone(), call.detail.clone()]);
     }
@@ -191,12 +191,14 @@ fn lines(lines: impl Iterator<Item = String>, between: &str) -> String {
     lines.join(between)
 }
 
-fn attachments(row: &MessageRow, card_state: &CardState, directory: &Directory) -> String {
+fn attachments(row: &MessageRow, cards: Vec<String>, directory: &Directory) -> String {
     let local_images = row.local_images.iter().map(|_| tr("state.notify.image"));
-    let cards = row.adaptive_cards.iter().enumerate().map(|(index, card)| {
-        let scope = CardScope::message(&row.conversation_id, &row.key, index);
-        let words = card_state.shown_text(card, &scope);
-        words.unwrap_or_else(|| tr("sidebar.preview.card"))
+    let cards = cards.into_iter().map(|words| {
+        if words.is_empty() {
+            tr("sidebar.preview.card")
+        } else {
+            words
+        }
     });
     let link = (row.link_preview.as_ref())
         .map(|preview| preview.title.clone().unwrap_or_else(|| preview.domain()));
@@ -317,12 +319,13 @@ mod tests {
     use crate::views::message_row::empty_row;
 
     fn label(row: &MessageRow) -> String {
+        let cards = row.adaptive_cards.iter().map(AdaptiveCard::plain_text);
         message_label(
             row,
             "Mara",
             "9:00 AM".to_owned(),
             SpokenMarks::default(),
-            &CardState::default(),
+            cards.map(Option::unwrap_or_default).collect(),
             &Directory::default(),
         )
     }
@@ -495,7 +498,7 @@ mod tests {
                 "Mara",
                 "9:00 AM".to_owned(),
                 marks,
-                &CardState::default(),
+                Vec::new(),
                 &Directory::default()
             ),
             "Today, New, Mara, 9:00 AM, Urgent, Forwarded, Release, Ship it, Plan.pdf, PDF document, \

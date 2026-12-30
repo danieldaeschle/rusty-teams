@@ -1011,6 +1011,7 @@ fn demo_list() -> PeopleList {
             },
         ],
         people: demo_people(),
+        on_premises: false,
     }
 }
 

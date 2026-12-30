@@ -1002,6 +1002,7 @@ calls:
     speaker: مكبر صوت
     mute_speaker: "كتم مكبر الصوت"
     unmute_speaker: "إلغاء كتم مكبر الصوت"
+    speakers_muted: "تم كتم صوت مكبرات الصوت الخاصة بك."
     return_main: "رجوع إلى الاجتماع الرئيسي"
     breakout_room: غرفة فرعية
     on_hold: في وضع الانتظار
@@ -2002,6 +2003,7 @@ shortcuts:
     calls: المكالمات
   label:
     create_a_new_event: "إنشاء حدث جديد"
+    save_send_meeting_request: "حفظ/إرسال طلب اجتماع"
     go_to_next_time_period: "الانتقال إلى الفترة الزمنية التالية"
     go_to_previous_time_period: "الانتقال إلى الفترة الزمنية السابقة"
     go_to_the_next_month: "الانتقال إلى الشهر التالي"
@@ -2050,8 +2052,13 @@ shortcuts:
     open_conversation_in_new_window: "فتح المحادثة في نافذة جديدة"
     go_back: "الرجوع"
     go_forward: "التقدم"
+    open_history_menu: "فتح قائمة المحفوظات"
     go_to_a_specific_chat_or_channel: "الانتقال إلى دردشة أو قناة معينة"
     go_to_compose_box: "انتقال إلى مربع الإنشاء"
+    move_focus_to_message_pane: "نقل التركيز إلى جزء الرسالة"
+    move_focus_to_chat_list: "نقل التركيز إلى قائمة الدردشات"
+    go_to_next_section: "الانتقال إلى المقطع التالي"
+    go_to_previous_section: "الانتقال إلى المقطع السابق"
     go_to_next_unread_conversation: "الانتقال إلى المحادثة التالية غير المقروءة"
     go_to_previous_unread_conversation: "الانتقال إلى المحادثة السابقة غير المقروءة"
     go_to_search: "الانتقال إلى البحث"
@@ -2067,6 +2074,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "الانتقال السريع إلى آخر قراءة أو أحدث رسالة"
     keyboard_shortcuts: "اختصارات لوحة المفاتيح"
     mute_or_unmute: "كتم أو إلغاء الكتم"
+    toggle_speaker: "تبديل السماعة"
     new_chat: "دردشة جديدة"
     next_chat_or_channel: "الدردشة أو القناة التالية"
     open_activity: "فتح النشاط"
@@ -2088,6 +2096,7 @@ shortcuts:
     raise_or_lower_hand: "رفع أو خفض اليد"
     remove_all_filters_in_the_chat_list: "إزالة كل عوامل التصفية في قائمة الدردشة"
     reply_to_the_last_message: "الرد على الرسالة الأخيرة"
+    react_to_the_last_message: "التفاعل مع الرسالة الأخيرة"
     reply_to_the_message_under_the_pointer: "الرد على الرسالة تحت المؤشر"
     reset_zoom_level: "إعادة تعيين مستوى التكبير/التصغير"
     reset_zoom_on_shared_content: "إعادة تعيين التكبير على المحتوى المشارك"

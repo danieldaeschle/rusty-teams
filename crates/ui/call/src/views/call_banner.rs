@@ -14,6 +14,7 @@ use crate::call::CallModel;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 
+pub const SPEAKER_BANNER_TAG: &str = "call-speaker-banner";
 const HEIGHT: f32 = 40.;
 /// Only counts once the banner has several lines.
 const PADDING_Y: f32 = 4.;
@@ -138,6 +139,28 @@ pub(super) fn language_banner(app: &Entity<AppState>, model: &CallModel) -> Opti
             )
             .into_any_element(),
     )
+}
+
+/// The key mutes with the audio menu closed, so the call says why it is silent.
+pub(super) fn speaker_banner(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
+    let app = app.clone();
+    state.call_speaker().muted.then(|| {
+        call_banner(
+            "call-speaker-banner",
+            theme::surface_raised(),
+            theme::text(),
+        )
+        .debug_selector(|| SPEAKER_BANNER_TAG.into())
+        .child(banner_text(tr("calls.chrome.speakers_muted")))
+        .child(
+            Button::new("call-speaker-unmute")
+                .label(tr("calls.chrome.unmute_speaker"))
+                .on_click(move |_, _, cx| {
+                    app.update(cx, |state, cx| state.toggle_call_speaker(cx))
+                }),
+        )
+        .into_any_element()
+    })
 }
 
 pub(super) fn lower_hand_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {

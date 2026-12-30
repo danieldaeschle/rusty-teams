@@ -1,13 +1,15 @@
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use super::adaptive_card::card_view;
+use super::adaptive_card::{card_text, card_view};
 use super::avatar::square_avatar;
 use super::image_memory::bounded;
 use super::widgets::symbol;
 use crate::app_state::{AppHandle, AppState};
 use crate::card_state::TaskDialogState;
+use crate::i18n::tr;
 use crate::task_dialog::UrlDialogFrame;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::window_corners::WindowCorners as _;
@@ -59,7 +61,7 @@ pub fn render_task_dialog(state: &AppState, window: &Window, cx: &App) -> Option
     )
 }
 
-fn panel(dialog: &TaskDialogState, window: &Window, cx: &App) -> Div {
+fn panel(dialog: &TaskDialogState, window: &Window, cx: &App) -> Stateful<Div> {
     let body_height = f32::from(window.viewport_size().height)
         - 2. * (PANEL_MARGIN + PANEL_PADDING)
         - HEADER_GAP
@@ -69,7 +71,13 @@ fn panel(dialog: &TaskDialogState, window: &Window, cx: &App) -> Div {
         .width_in(f32::from(window.viewport_size().width))
         + CARD_CHROME)
         .max(MIN_WIDTH);
+    let text = window
+        .is_a11y_active()
+        .then(|| card_text(&dialog.card, &dialog.scope, cx));
     v_flex()
+        .id("task-dialog")
+        .role(Role::Dialog)
+        .aria_label(dialog.title.clone())
         .w(px(width))
         .max_w(relative(1.))
         .max_h(relative(1.))
@@ -96,6 +104,7 @@ fn panel(dialog: &TaskDialogState, window: &Window, cx: &App) -> Div {
                 .child(
                     div()
                         .id("task-dialog-close")
+                        .button_named(tr("common.close"))
                         .size(px(CLOSE_SIZE))
                         .flex_none()
                         .flex()
@@ -115,7 +124,13 @@ fn panel(dialog: &TaskDialogState, window: &Window, cx: &App) -> Div {
                 .w_full()
                 .max_h(px(body_height.max(0.)))
                 .overflow_y_scrollbar()
-                .child(card_view(&dialog.card, &dialog.scope, None, cx)),
+                .child(
+                    div()
+                        .id("task-dialog-card")
+                        .role(Role::Group)
+                        .aria_label(text.unwrap_or_default())
+                        .child(card_view(&dialog.card, &dialog.scope, None, cx)),
+                ),
         )
 }
 
@@ -181,13 +196,24 @@ pub fn render_url_dialog(state: &AppState, window: &Window, cx: &App) -> Option<
     )
 }
 
-fn url_panel(state: &AppState, frame: &UrlDialogFrame, width: f32, body_height: f32) -> Div {
+fn url_panel(
+    state: &AppState,
+    frame: &UrlDialogFrame,
+    width: f32,
+    body_height: f32,
+) -> Stateful<Div> {
     let id = frame.id;
     let (heading, subtitle) = match &frame.app_name {
         Some(app_name) if !app_name.is_empty() => (app_name.clone(), Some(frame.title.clone())),
         _ => (frame.title.clone(), None),
     };
     v_flex()
+        .id("url-dialog")
+        .role(Role::Dialog)
+        .aria_label(joined([
+            heading.clone(),
+            subtitle.clone().unwrap_or_default(),
+        ]))
         .w(px(width))
         .rounded(px(PANEL_RADIUS))
         .overflow_hidden()
@@ -224,6 +250,7 @@ fn url_panel(state: &AppState, frame: &UrlDialogFrame, width: f32, body_height: 
                 .child(
                     div()
                         .id("url-dialog-close")
+                        .button_named(tr("common.close"))
                         .size(px(CLOSE_SIZE))
                         .flex_none()
                         .flex()

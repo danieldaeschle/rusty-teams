@@ -26,6 +26,7 @@ use super::new_chat::{NewChatDraft, NewChatEvent, Pick, email_pick};
 use super::room_field::RoomField;
 use super::scheduler::{DAY_VIEW_WIDTH, FormTimeFields, Scheduler, TimeChanged};
 use super::series_field::SeriesField;
+use super::shortcuts::{MEETING_FORM_CONTEXT, SaveMeeting};
 use super::widgets::{date_field, time_field};
 use crate::app_state::AppState;
 use crate::call::scheduler::{LaneKind, LaneOwner};
@@ -1191,6 +1192,8 @@ impl Render for MeetingForm {
             })
             .children(self.error_line());
         h_flex()
+            .key_context(MEETING_FORM_CONTEXT)
+            .on_action(cx.listener(|form, _: &SaveMeeting, window, cx| form.submit(window, cx)))
             .items_start()
             .gap(px(DAY_GAP))
             .child(fields)
@@ -2128,6 +2131,22 @@ mod tests {
         });
         visual.run_until_parked();
         assert!(visual.debug_bounds(super::SENSITIVITY_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_s_saves_the_meeting_from_a_text_field(cx: &mut TestAppContext) {
+        use crate::views::shortcuts::{Scope, bind_scopes};
+
+        let (mut visual, form) = labelled(true, false, cx);
+        visual.update(|window, cx| {
+            bind_scopes(cx, &[Scope::MeetingForm]);
+            let title = form.read(cx).title.clone();
+            title.update(cx, |title, cx| title.focus(window, cx));
+        });
+        visual.run_until_parked();
+        visual.simulate_keystrokes("ctrl-s");
+        let required = crate::i18n::tr("calls.meeting.label_required");
+        visual.update(|_, cx| assert_eq!(form.read(cx).error, Some(required)));
     }
 
     #[gpui_kit::test]

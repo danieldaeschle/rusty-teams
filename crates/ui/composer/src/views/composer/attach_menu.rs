@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use chrono::{DateTime, Utc};
 use gpui_kit::component::fluent::{
     MENU_ICON_LABEL_GAP, MENU_ITEM_GAP, MENU_ITEM_HEIGHT, MENU_ITEM_PADDING_X, MENU_LIST_PADDING,
@@ -123,6 +124,8 @@ impl Composer {
         let open = self.attach_menu.open;
         div()
             .id("composer-attach")
+            .button_named(tr(BUTTON_LABEL))
+            .aria_expands_on_click(open)
             .debug_selector(|| ATTACH_BUTTON_TAG.into())
             .size(px(COMPOSER_BUTTON_SIZE))
             .flex_none()
@@ -465,6 +468,8 @@ impl Composer {
         };
         let browse = h_flex()
             .id("composer-attach-cloud")
+            .role(Role::MenuItem)
+            .aria_label(tr("composer.attach.cloud_files"))
             .debug_selector(|| "composer/attach/cloud".into())
             .w_full()
             .h(MENU_ITEM_HEIGHT)
@@ -484,6 +489,8 @@ impl Composer {
             .on_click(cx.listener(|this, _, window, cx| this.open_cloud_picker(window, cx)));
         let upload = h_flex()
             .id("composer-attach-upload")
+            .role(Role::MenuItem)
+            .aria_label(tr(UPLOAD_LABEL))
             .w_full()
             .h(MENU_ITEM_HEIGHT)
             .px(MENU_ITEM_PADDING_X)
@@ -563,8 +570,14 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let picked = file.clone();
+        let opened = file.last_opened.map(|opened| opened_label(opened, now));
         h_flex()
             .id(("composer-attach-file", index))
+            .role(Role::MenuItem)
+            .aria_label(joined([
+                file.name.clone(),
+                opened.clone().unwrap_or_default(),
+            ]))
             .w_full()
             .h(px(ROW_HEIGHT))
             .flex_none()
@@ -586,14 +599,14 @@ impl Composer {
                             .truncate()
                             .child(file.name.clone()),
                     )
-                    .children(file.last_opened.map(|opened| {
+                    .children(opened.map(|opened| {
                         div()
                             .text_size(theme::text_small())
                             .text_color(theme::text_soft())
-                            .child(opened_label(opened, now))
+                            .child(opened)
                     })),
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_press(cx.listener(move |this, _, window, cx| {
                 this.attach_cloud_file(picked.clone(), window, cx)
             }))
     }

@@ -1,7 +1,11 @@
 //! People in a card, as Teams shows them: one with name, a group as pictures.
 
-use gpui_kit::component::h_flex;
+use std::cell::Cell;
+use std::rc::Rc;
+
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ElementExt as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{CardPeople, CardPerson, PROFILE_LINK_PREFIX};
@@ -9,6 +13,7 @@ use teams_core::{CardPeople, CardPerson, PROFILE_LINK_PREFIX};
 use super::adaptive_card::CardContext;
 use super::avatar::person_avatar;
 use crate::app_state::AppHandle;
+use crate::render::hooks::open_profile_link;
 use crate::theme;
 
 const PICTURE_SIZE: f32 = 32.;
@@ -70,10 +75,18 @@ fn person_view(
             row.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
         })
         .when_some(person.user_id.as_ref(), |row, user_id| {
-            let link = format!("{PROFILE_LINK_PREFIX}{user_id}");
-            row.cursor_pointer().on_click(move |event, _, cx| {
-                cx.stop_propagation();
-                crate::render::hooks::open_profile_link(&link, event.position(), cx);
-            })
+            let link = Rc::new(format!("{PROFILE_LINK_PREFIX}{user_id}"));
+            let place = Rc::new(Cell::new(Point::default()));
+            let (requested, requested_at) = (link.clone(), place.clone());
+            row.cursor_pointer()
+                .button_named(person.name.clone())
+                .on_click(move |event, _, cx| {
+                    cx.stop_propagation();
+                    open_profile_link(&link, event.position(), cx);
+                })
+                .on_prepaint(move |bounds, _, _| place.set(bounds.bottom_left()))
+                .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                    open_profile_link(&requested, requested_at.get(), cx);
+                })
         })
 }

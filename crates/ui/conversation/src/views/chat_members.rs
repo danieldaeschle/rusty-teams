@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::counted;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -40,6 +41,7 @@ const REMOVE_BUTTON: f32 = 24.;
 pub fn members_popover(
     app: &Entity<AppState>,
     chat_id: &str,
+    count: usize,
     trigger: Div,
     open: &Rc<Cell<bool>>,
 ) -> AnyElement {
@@ -55,6 +57,7 @@ pub fn members_popover(
                 .ghost()
                 .compact()
                 .tooltip(tr("members.view_and_add"))
+                .accessibility_label(counted(&tr("members.view_and_add"), count))
                 .child(trigger),
         )
         .open(open.get())

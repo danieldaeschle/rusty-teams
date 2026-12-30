@@ -208,45 +208,50 @@ fn entry_preview(entry: &Value) -> Option<LinkPreview> {
 /// The link a message being written gets a preview for: a set link, else a typed address. Code is
 /// left out.
 pub fn first_draft_link(html: &str) -> Option<String> {
-    first_link_where(html, is_public_link)
+    links_where(html, is_public_link).into_iter().next()
 }
 
-pub fn first_sharepoint_link(html: &str) -> Option<String> {
-    first_link_where(html, |link| graph::sharepoint_origin(link).is_some())
+pub fn sharepoint_links(html: &str) -> Vec<String> {
+    links_where(html, |link| graph::sharepoint_origin(link).is_some())
 }
 
-fn first_link_where(html: &str, wanted: impl Fn(&str) -> bool) -> Option<String> {
+/// Set links come before typed addresses. The text of a set link is none.
+fn links_where(html: &str, wanted: impl Fn(&str) -> bool) -> Vec<String> {
     let document = Html::parse_fragment(html);
-    let outside_code = |node: scraper::ElementRef<'_>| {
+    let outside = |node: scraper::ElementRef<'_>, names: &[&str]| {
         !std::iter::once(node)
             .chain(node.ancestors().filter_map(scraper::ElementRef::wrap))
-            .any(|element| matches!(element.value().name(), "pre" | "code"))
+            .any(|element| names.contains(&element.value().name()))
     };
-    let selector = Selector::parse("a[href]").ok()?;
-    let set_link = document
+    let Ok(selector) = Selector::parse("a[href]") else {
+        return Vec::new();
+    };
+    let set_links = document
         .select(&selector)
-        .filter(|anchor| outside_code(*anchor))
-        .filter_map(|anchor| anchor.value().attr("href"))
-        .find(|href| wanted(href));
-    if let Some(link) = set_link {
-        return Some(link.to_owned());
-    }
-    document
+        .filter(|anchor| outside(*anchor, &["pre", "code"]))
+        .filter_map(|anchor| anchor.value().attr("href"));
+    let typed = document
         .tree
         .nodes()
         .filter(|node| {
             node.parent()
                 .and_then(scraper::ElementRef::wrap)
-                .is_none_or(outside_code)
+                .is_none_or(|parent| outside(parent, &["pre", "code", "a"]))
         })
         .filter_map(|node| node.value().as_text())
         .flat_map(|text| text.split_whitespace())
         .map(|word| word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']))
-        .find(|word| {
+        .filter(|word| {
             let lower = word.to_ascii_lowercase();
-            (lower.starts_with("http://") || lower.starts_with("https://")) && wanted(word)
-        })
-        .map(str::to_owned)
+            lower.starts_with("http://") || lower.starts_with("https://")
+        });
+    let mut links: Vec<String> = Vec::new();
+    for link in set_links.chain(typed).filter(|link| wanted(link)) {
+        if !links.iter().any(|known| known == link) {
+            links.push(link.to_owned());
+        }
+    }
+    links
 }
 
 pub fn public_links(record: &MessageRecord) -> Vec<String> {
@@ -340,11 +345,14 @@ mod tests {
             ("<p>https://example.com</p>".to_owned(), false),
         ] {
             assert_eq!(
-                super::first_sharepoint_link(&html).as_deref(),
-                found.then_some(LINK),
+                super::sharepoint_links(&html),
+                Vec::from_iter(found.then_some(LINK)),
                 "{html}"
             );
         }
+        let other = format!("{LINK}-2");
+        let html = format!("<p>{other} <a href=\"{LINK}\">{LINK}</a> {other}</p>");
+        assert_eq!(super::sharepoint_links(&html), [LINK, &other]);
     }
 
     #[test]

@@ -1002,6 +1002,7 @@ calls:
     speaker: Hoparlör
     mute_speaker: "Hoparlörü sessize al"
     unmute_speaker: "Hoparlörün sesini aç"
+    speakers_muted: "Hoparlörlerinizin sesi kapalı."
     return_main: "Ana toplantıya geri dön"
     breakout_room: Çalışma odası
     on_hold: Beklemede
@@ -2002,6 +2003,7 @@ shortcuts:
     calls: Aramalar
   label:
     create_a_new_event: "Yeni etkinlik oluştur"
+    save_send_meeting_request: "Toplantı isteğini kaydet/gönder"
     go_to_next_time_period: "Sonraki zaman dilimine git"
     go_to_previous_time_period: "Önceki zaman dilimine git"
     go_to_the_next_month: "Sonraki aya git"
@@ -2050,8 +2052,13 @@ shortcuts:
     open_conversation_in_new_window: "Konuşmayı yeni pencerede aç"
     go_back: "Geri dön"
     go_forward: "İleri git"
+    open_history_menu: "Geçmiş menüsünü aç"
     go_to_a_specific_chat_or_channel: Belirli bir sohbete veya kanala git
     go_to_compose_box: "Oluşturma kutusuna git"
+    move_focus_to_message_pane: "Odağı ileti bölmesine taşıma"
+    move_focus_to_chat_list: "Odağı sohbet listesine taşıma"
+    go_to_next_section: "Sonraki bölüme git"
+    go_to_previous_section: "Önceki bölüme git"
     go_to_next_unread_conversation: "Bir sonraki okunmamış konuşmaya git"
     go_to_previous_unread_conversation: Önceki okunmamış konuşmaya git
     go_to_search: "Aramaya git"
@@ -2067,6 +2074,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Son okunan veya en yeni iletiye atla"
     keyboard_shortcuts: Klavye kısayolları
     mute_or_unmute: Sesi kapat veya aç
+    toggle_speaker: "Hoparlörü aç/kapat"
     new_chat: Yeni sohbet
     next_chat_or_channel: Sonraki sohbet veya kanal
     open_activity: Etkinlik'i aç
@@ -2088,6 +2096,7 @@ shortcuts:
     raise_or_lower_hand: El kaldır veya indir
     remove_all_filters_in_the_chat_list: "Sohbet listesindeki tüm filtreleri kaldırma"
     reply_to_the_last_message: Son iletiyi yanıtla
+    react_to_the_last_message: "Son iletiye tepki ver"
     reply_to_the_message_under_the_pointer: İmlecin altındaki iletiyi yanıtla
     reset_zoom_level: Yakınlaştırma düzeyini sıfırla
     reset_zoom_on_shared_content: Paylaşılan içerikte yakınlaştırmayı sıfırla

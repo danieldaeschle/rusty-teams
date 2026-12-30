@@ -1002,6 +1002,7 @@ calls:
     speaker: Динамик
     mute_speaker: "Отключить звук динамика"
     unmute_speaker: "Включить звук динамика"
+    speakers_muted: "Динамики выключены."
     return_main: Вернуться в главное собрание
     breakout_room: Переговорная комната
     on_hold: На удержании
@@ -2002,6 +2003,7 @@ shortcuts:
     calls: Звонки
   label:
     create_a_new_event: "Создать событие"
+    save_send_meeting_request: "Сохранить и отправить приглашение на собрание"
     go_to_next_time_period: "Перейти к следующему периоду"
     go_to_previous_time_period: "Перейти к предыдущему периоду"
     go_to_the_next_month: "Перейти к следующему месяцу"
@@ -2050,8 +2052,13 @@ shortcuts:
     open_conversation_in_new_window: "Открыть беседу в новом окне"
     go_back: "Назад"
     go_forward: "Вперед"
+    open_history_menu: "Открыть меню \"История\""
     go_to_a_specific_chat_or_channel: "Перейти к определенному чату или каналу"
     go_to_compose_box: "Перейти в поле создания сообщения"
+    move_focus_to_message_pane: "Переместить фокус на область сообщений"
+    move_focus_to_chat_list: "Переместить фокус на список чатов"
+    go_to_next_section: "Перейти к следующему разделу"
+    go_to_previous_section: "Перейти к предыдущему разделу"
     go_to_next_unread_conversation: "Перейти к следующей непрочитанной беседе"
     go_to_previous_unread_conversation: "Перейти к предыдущей непрочитанной беседе"
     go_to_search: "Перейти к поиску"
@@ -2067,6 +2074,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Перейти к последнему прочитанному или новому сообщению"
     keyboard_shortcuts: "Сочетания клавиш"
     mute_or_unmute: "Выключить или включить микрофон"
+    toggle_speaker: "Переключить динамик"
     new_chat: "Новый чат"
     next_chat_or_channel: "Следующий чат или канал"
     open_activity: "Открыть «Действия»"
@@ -2088,6 +2096,7 @@ shortcuts:
     raise_or_lower_hand: "Поднять или опустить руку"
     remove_all_filters_in_the_chat_list: "Удалить все фильтры в списке чатов"
     reply_to_the_last_message: "Ответить на последнее сообщение"
+    react_to_the_last_message: "Реагировать на последнее сообщение"
     reply_to_the_message_under_the_pointer: "Ответить на сообщение под курсором"
     reset_zoom_level: "Восстановить масштаб"
     reset_zoom_on_shared_content: "Сбросить масштаб общего содержимого"

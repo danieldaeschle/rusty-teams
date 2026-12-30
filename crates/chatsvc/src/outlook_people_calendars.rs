@@ -139,6 +139,9 @@ pub struct PeopleGroup {
 pub struct PeopleList {
     pub groups: Vec<PeopleGroup>,
     pub people: Vec<PersonCalendar>,
+    /// The mailbox is on a server of the organization, where Outlook keeps no such list.
+    #[serde(default)]
+    pub on_premises: bool,
 }
 
 /// Places before and after a row that moves one step, `None` at the end of the list.
@@ -812,7 +815,10 @@ pub async fn read_people_calendars(session: &Session) -> Result<PeopleList> {
         Ok(list) => list,
         // For an on-premises mailbox, Outlook answers with a general 500.
         Err(_) if Calendar::new(session).mailbox_is_refused().await => {
-            return Ok(PeopleList::default());
+            return Ok(PeopleList {
+                on_premises: true,
+                ..PeopleList::default()
+            });
         }
         Err(error) => return Err(error),
     };

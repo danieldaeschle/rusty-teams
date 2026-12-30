@@ -1002,6 +1002,7 @@ calls:
     speaker: 扬声器
     mute_speaker: "将扬声器静音"
     unmute_speaker: "取消扬声器静音"
+    speakers_muted: "你的扬声器已静音。"
     return_main: "返回到主会议"
     breakout_room: 分组讨论室
     on_hold: 通话保持中
@@ -2002,6 +2003,7 @@ shortcuts:
     calls: 通话
   label:
     create_a_new_event: "新建事件"
+    save_send_meeting_request: "保存/发送会议请求"
     go_to_next_time_period: "转到下一个时间段"
     go_to_previous_time_period: "转到上一个时间段"
     go_to_the_next_month: "转到下个月"
@@ -2050,8 +2052,13 @@ shortcuts:
     open_conversation_in_new_window: "在新窗口中打开对话"
     go_back: "返回"
     go_forward: "前进"
+    open_history_menu: "打开历史记录菜单"
     go_to_a_specific_chat_or_channel: "转到特定聊天或频道"
     go_to_compose_box: "转到撰写框"
+    move_focus_to_message_pane: "将焦点移动到消息窗格"
+    move_focus_to_chat_list: "将焦点移动到聊天列表"
+    go_to_next_section: "转到下一节"
+    go_to_previous_section: "转到上一节"
     go_to_next_unread_conversation: "转到下一个未读对话"
     go_to_previous_unread_conversation: "转到上一个未读对话"
     go_to_search: "转到搜索"
@@ -2067,6 +2074,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "跳转到上次读取消息或最新消息"
     keyboard_shortcuts: "键盘快捷方式"
     mute_or_unmute: "静音或取消静音"
+    toggle_speaker: "切换扬声器"
     new_chat: "新建聊天"
     next_chat_or_channel: "下一个聊天或频道"
     open_activity: "打开“活动”"
@@ -2088,6 +2096,7 @@ shortcuts:
     raise_or_lower_hand: "举手或放下手"
     remove_all_filters_in_the_chat_list: "删除聊天列表中的所有筛选器"
     reply_to_the_last_message: "回复最后的消息"
+    react_to_the_last_message: "对最后的消息做出回应"
     reply_to_the_message_under_the_pointer: "回复指针所指的消息"
     reset_zoom_level: "重置缩放级别"
     reset_zoom_on_shared_content: "重置共享内容的缩放比例"
