@@ -361,6 +361,16 @@ impl ChatSettingsDocument {
         Value::Object(self.properties.clone()).to_string()
     }
 
+    /// Keeps a locally stored `messageDensity` when a server refresh omits it (e.g. personal Teams Free).
+    pub fn keep_message_density_from(&mut self, existing: &ChatSettingsDocument) {
+        if !self.properties.contains_key(MESSAGE_DENSITY_KEY)
+            && let Some(value) = existing.properties.get(MESSAGE_DENSITY_KEY)
+        {
+            self.properties
+                .insert(MESSAGE_DENSITY_KEY.to_owned(), value.clone());
+        }
+    }
+
     pub fn settings(&self) -> ChatAccountSettings {
         let defaults = ChatAccountSettings::default();
         let personal = self.json_property(PERSONAL_SETTINGS_KEY);
@@ -1081,6 +1091,31 @@ mod tests {
         assert_eq!(
             requests[1].body,
             Some(json!({"readReceiptsEnabled": "false"}))
+        );
+    }
+
+    #[test]
+    fn keep_message_density_from_preserves_local_compact_when_server_omits_it() {
+        let mut local = ChatSettingsDocument::default();
+        local.apply(ChatSettingChange::MessageDensity(MessageDensity::Compact));
+
+        let mut from_server = ChatSettingsDocument::from_properties(&json!({
+            "readReceiptsEnabled": "false",
+        }));
+        from_server.keep_message_density_from(&local);
+        assert_eq!(
+            from_server.settings().message_density,
+            MessageDensity::Compact
+        );
+        assert!(!from_server.settings().read_receipts);
+
+        let mut from_server_with_density = ChatSettingsDocument::from_properties(&json!({
+            "messageDensity": "COMFY",
+        }));
+        from_server_with_density.keep_message_density_from(&local);
+        assert_eq!(
+            from_server_with_density.settings().message_density,
+            MessageDensity::Comfy
         );
     }
 

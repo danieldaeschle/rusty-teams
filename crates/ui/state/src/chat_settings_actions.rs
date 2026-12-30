@@ -138,21 +138,29 @@ impl AppState {
     }
 
     pub fn refresh_chat_settings(&mut self, cx: &mut Context<Self>) {
-        let read = if let Some(engine) = self.engine.clone() {
-            runtime::spawn(async move { engine.refresh_chat_settings().await })
-        } else if let Some(session) = self.personal_session.clone() {
-            runtime::spawn(async move {
-                chatsvc::ChatSettingsClient::for_personal(&session)
-                    .read()
-                    .await
-                    .map_err(Into::into)
-            })
+        let (read, is_personal) = if let Some(engine) = self.engine.clone() {
+            (
+                runtime::spawn(async move { engine.refresh_chat_settings().await }),
+                false,
+            )
+        } else if !self.mode.demo
+            && let Some(session) = self.personal_session.clone()
+        {
+            (
+                runtime::spawn(async move {
+                    chatsvc::ChatSettingsClient::for_personal(&session)
+                        .read()
+                        .await
+                        .map_err(Into::into)
+                }),
+                true,
+            )
         } else {
             return;
         };
         let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
-            let document = match read.await {
+            let mut document = match read.await {
                 Ok(Ok(document)) => document,
                 Ok(Err(error)) => {
                     log.record_debug(format!("chat settings not read: {error}"));
@@ -162,8 +170,13 @@ impl AppState {
                 }
                 Err(_) => return,
             };
-            this.update(cx, |state, cx| state.apply_chat_settings(document, cx))
-                .ok();
+            this.update(cx, |state, cx| {
+                if is_personal {
+                    document.keep_message_density_from(&state.chat_settings);
+                }
+                state.apply_chat_settings(document, cx);
+            })
+            .ok();
         })
         .detach();
     }
