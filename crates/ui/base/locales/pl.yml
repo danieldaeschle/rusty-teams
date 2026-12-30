@@ -1333,6 +1333,7 @@ calls:
     admit_from_lobby: "Kto może wpuszczać z poczekalni"
     bypass_lobby: "Kto może pominąć poczekalnię"
     chat: "Czat spotkania"
+    co_organizers: "Współorganizatorzy"
     choice:
       default: "Domyślny"
       everyone: "Wszyscy"

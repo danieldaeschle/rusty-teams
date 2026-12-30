@@ -1,17 +1,20 @@
 //! The meeting options, in the call window and in the calendar.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
-use calling::MeetingOptions;
 use calling::meeting_options::{LabelChoice, LabelOption};
+use calling::{CoOrganizers, MeetingOptions};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
+    Disableable as _, Icon,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     switch::Switch,
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::call::OptionsDialog;
@@ -21,6 +24,8 @@ use crate::theme;
 const FIELD_HEIGHT: f32 = 36.;
 const DROPDOWN_WIDTH: f32 = 210.;
 const LABEL_MENU_HEIGHT: f32 = 320.;
+const CO_ORGANIZERS_WIDTH: f32 = 240.;
+pub const CO_ORGANIZERS_TAG: &str = "options-co-organizers";
 
 pub type EditOptions = Rc<dyn Fn(&dyn Fn(&mut MeetingOptions), &mut App)>;
 
@@ -139,6 +144,79 @@ fn label_dropdown(edit_options: &EditOptions, label: &LabelOption) -> AnyElement
     )
 }
 
+/// The menu stays open, so several people can be picked in a row.
+fn co_organizers_dropdown(edit_options: &EditOptions, current: &CoOrganizers) -> AnyElement {
+    let names: Vec<&str> = current.chosen.iter().map(|person| person.title()).collect();
+    let label = match names.as_slice() {
+        [] => tr("calls.options.no_label"),
+        names => names.join(", "),
+    };
+    let edit_options = edit_options.clone();
+    let current = current.clone();
+    Button::new("options-co-organizers")
+        .debug_selector(|| CO_ORGANIZERS_TAG.into())
+        .ghost()
+        .h(px(FIELD_HEIGHT))
+        .max_w(px(CO_ORGANIZERS_WIDTH))
+        .disabled(current.people.is_empty())
+        .child(
+            h_flex()
+                .min_w_0()
+                .gap(px(6.))
+                .child(Icon::new(IconName::ChevronDown).flex_none())
+                .child(div().min_w_0().truncate().child(label.clone())),
+        )
+        .accessibility_label(format!("{}, {label}", tr("calls.options.co_organizers")))
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
+            let shown = Rc::new(RefCell::new(current.clone()));
+            let popup = popup
+                .min_w(px(DROPDOWN_WIDTH))
+                .max_h(px(LABEL_MENU_HEIGHT))
+                .scrollable(true);
+            (current.people.iter()).fold(popup, |popup, person| {
+                let (mri, name) = (person.mri.clone(), person.title().to_owned());
+                let (drawn, toggled, full) = (shown.clone(), shown.clone(), shown.clone());
+                let (picked, edit_options) = (shown.clone(), edit_options.clone());
+                let (drawn_mri, toggled_mri, full_mri) = (mri.clone(), mri.clone(), mri.clone());
+                let row_name = name.clone();
+                popup.item(
+                    PopupMenuItem::element(move |_, _| {
+                        let chosen = drawn.borrow().is_chosen(&drawn_mri);
+                        h_flex()
+                            .debug_selector({
+                                let mri = drawn_mri.clone();
+                                move || format!("{CO_ORGANIZERS_TAG}/{mri}")
+                            })
+                            .w_full()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .size(px(16.))
+                                    .flex_none()
+                                    .when(chosen, |mark| mark.child(IconName::Check)),
+                            )
+                            .child(row_name.clone())
+                    })
+                    .aria_label(name)
+                    .toggled_when(move |_| toggled.borrow().is_chosen(&toggled_mri))
+                    .inactive_when(move |_| {
+                        let people = full.borrow();
+                        people.is_full() && !people.is_chosen(&full_mri)
+                    })
+                    .keep_open(true)
+                    .on_click(move |_, _, cx| {
+                        picked.borrow_mut().toggle(&mri);
+                        let people = picked.borrow().clone();
+                        edit_options(&|options| options.co_organizers = Some(people.clone()), cx);
+                    }),
+                )
+            })
+        })
+        .into_any_element()
+}
+
 fn switch_field(
     id: &'static str,
     edit_options: &EditOptions,
@@ -183,6 +261,12 @@ fn options_fields(edit_options: &EditOptions, options: &MeetingOptions) -> Div {
             option_row(
                 tr("calendar.peek.sensitivity"),
                 label_dropdown(edit_options, label),
+            )
+        }))
+        .children(options.co_organizers.as_ref().map(|people| {
+            option_row(
+                tr("calls.options.co_organizers"),
+                co_organizers_dropdown(edit_options, people),
             )
         }))
         .child(option_row(

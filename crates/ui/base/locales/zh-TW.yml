@@ -1333,6 +1333,7 @@ calls:
     admit_from_lobby: "可從大廳准許的人員"
     bypass_lobby: "誰可以略過大廳"
     chat: "會議聊天"
+    co_organizers: "共同召集人"
     choice:
       default: "預設"
       everyone: "所有人"

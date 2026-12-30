@@ -1333,6 +1333,7 @@ calls:
     admit_from_lobby: "Ai có thể nhận từ phòng đợi"
     bypass_lobby: "Ai có thể bỏ qua phòng chờ"
     chat: "Trò chuyện trong cuộc họp"
+    co_organizers: "Người đồng tổ chức"
     choice:
       default: "Mặc định"
       everyone: "Mọi người"

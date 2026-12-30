@@ -1167,6 +1167,7 @@ calls:
     admit_from_lobby: "ロビーからの参加を許可できるユーザー"
     bypass_lobby: "ロビーをバイパスできるユーザー"
     chat: "会議チャット"
+    co_organizers: "共同開催者"
     choice:
       default: "既定"
       everyone: "全員"

@@ -1333,6 +1333,7 @@ calls:
     admit_from_lobby: "Qui peut l’accepter à partir de la salle d’attente"
     bypass_lobby: "Qui peut contourner la salle d'attente"
     chat: "Conversation de la réunion"
+    co_organizers: "Co-organisateurs"
     choice:
       default: "Par défaut"
       everyone: "Tout le monde"

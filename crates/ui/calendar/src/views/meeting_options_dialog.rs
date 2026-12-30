@@ -32,7 +32,9 @@ impl MeetingOptionsForm {
                 .unwrap_or_else(|_| Err(tr("calendar.dialog.request_cancelled")));
             this.update_in(cx, |form, window, cx| {
                 if !saving {
-                    form.dialog.loaded(outcome);
+                    let state = form.state.read(cx);
+                    form.dialog
+                        .loaded(outcome.map(|options| state.with_option_names(options)));
                 } else if form.dialog.saved(outcome) {
                     window.close_dialog(cx);
                 }

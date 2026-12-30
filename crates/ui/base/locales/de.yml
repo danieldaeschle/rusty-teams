@@ -1333,6 +1333,7 @@ calls:
     admit_from_lobby: "Wer kann aus dem Wartebereich zulassen?"
     bypass_lobby: "Wer den Wartebereich umgehen kann"
     chat: "Besprechungschat"
+    co_organizers: "Mitorganisatoren"
     choice:
       default: "Standard"
       everyone: "Alle"

@@ -1333,6 +1333,7 @@ calls:
     admit_from_lobby: "Quem pode admitir do lobby"
     bypass_lobby: "Quem pode ignorar o lobby"
     chat: "Chat de reunião"
+    co_organizers: "Coorganizadores"
     choice:
       default: "Padrão"
       everyone: "Todos"

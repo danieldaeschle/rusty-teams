@@ -1109,7 +1109,9 @@ impl AppState {
                 return;
             }
             CallUpdate::MeetingOptions(result) => {
-                if let Some(dialog) = call.options_dialog.as_mut() {
+                let result = result.map(|options| self.with_option_names(options));
+                let dialog = (self.call.as_mut()).and_then(|call| call.options_dialog.as_mut());
+                if let Some(dialog) = dialog {
                     dialog.loaded(result);
                 }
                 cx.notify();

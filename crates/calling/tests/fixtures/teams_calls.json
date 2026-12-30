@@ -1,6 +1,28 @@
 {
   "about": "What the public Teams web script (teams.microsoft.com, 2026-12-24) sends to the call service. The addresses come from the service, `link` is their name in its answers. The words in <> are explained in crates/chatsvc/tests/fixtures/teams_requests.json. No data of a real account.",
   "requests": {
+    "choose co-organizers": {
+      "source": "data-resolvers-meeting-options: `optionPerson` of type PeopleSelection is written as name, type, selectedPeople and maxPeopleSelectionAllowed. Not captured from a real request.",
+      "method": "POST",
+      "link": "meeting options",
+      "body": {
+        "options": [
+          {
+            "name": "CoOrganizers",
+            "type": "PeopleSelection",
+            "isRecommended": null,
+            "maxPeopleSelectionAllowed?": "<number>",
+            "selectedPeople": [
+              {
+                "upn": "<string>",
+                "mri": "<string>",
+                "objectId": "<string>"
+              }
+            ]
+          }
+        ]
+      }
+    },
     "raise the hand": {
       "source": "calling-pluginless `requestName` PUBLISH_STATE",
       "method": "POST",

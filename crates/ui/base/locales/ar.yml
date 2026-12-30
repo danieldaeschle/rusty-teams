@@ -1333,6 +1333,7 @@ calls:
     admit_from_lobby: "من يمكنه أن يسمح من اللوبي"
     bypass_lobby: "من يمكنه تجاوز ساحة الانتظار"
     chat: "دردشة الاجتماع"
+    co_organizers: "المنظمون المشاركون"
     choice:
       default: "افتراضي"
       everyone: "الجميع"

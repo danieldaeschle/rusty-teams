@@ -1333,6 +1333,7 @@ calls:
     admit_from_lobby: "Chi può ammettere dalla sala di attesa"
     bypass_lobby: "Chi può evitare la sala d'attesa"
     chat: Chat della riunione
+    co_organizers: "Co-organizzatori"
     choice:
       default: "Predefinito"
       everyone: Tutti

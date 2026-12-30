@@ -1333,6 +1333,7 @@ calls:
     admit_from_lobby: "로비에서 입장할 수 있는 사람"
     bypass_lobby: "누가 대기실를 우회할 수 있나요?"
     chat: "모임 채팅"
+    co_organizers: "공동 이끌이"
     choice:
       default: "기본값"
       everyone: "모든 사용자"
