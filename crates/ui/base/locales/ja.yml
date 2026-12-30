@@ -324,6 +324,12 @@ settings:
     hide_in_calls_detail: 通話中はメッセージのトーストを表示しません
     position: 画面上の位置
     position_detail: メイン画面の隅
+    stay: "通知を閉じるまでの時間"
+    stay_detail: "自動: 6 秒、メンションは 10 秒"
+    stay_automatic: "自動"
+    stay_seconds: "%{count} 秒"
+    stay_minute: "1 分"
+    stay_minutes: "%{count} 分"
     test: テスト通知
     test_detail: 上の設定でトーストを表示します
     system_notifications: メッセージにシステム通知を使用する

@@ -388,6 +388,12 @@ settings:
     hide_in_calls_detail: Keine Nachrichten-Toasts während ein Anruf aktiv ist
     position: Position auf dem Bildschirm
     position_detail: Ecke des Hauptbildschirms
+    stay: "Benachrichtigungen nach dieser Zeit ausblenden"
+    stay_detail: "Automatisch: 6 Sekunden, Erwähnungen 10"
+    stay_automatic: "Automatisch"
+    stay_seconds: "%{count} Sekunden"
+    stay_minute: "1 Minute"
+    stay_minutes: "%{count} Minuten"
     test: Testbenachrichtigung
     test_detail: Zeigt einen Toast mit den obigen Einstellungen
     system_notifications: Systembenachrichtigungen für Nachrichten verwenden

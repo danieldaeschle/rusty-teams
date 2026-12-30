@@ -386,6 +386,12 @@ settings:
     hide_in_calls_detail: Bez powiadomień o wiadomościach w trakcie połączenia
     position: Położenie na ekranie
     position_detail: Róg ekranu głównego
+    stay: "Ukrywaj powiadomienia po tym czasie"
+    stay_detail: "Automatycznie: 6 sekund, wzmianki 10"
+    stay_automatic: "Automatycznie"
+    stay_seconds: "%{count} sekund"
+    stay_minute: "1 minuta"
+    stay_minutes: "%{count} minut"
     test: Powiadomienie testowe
     test_detail: Pokazuje powiadomienie z powyższymi ustawieniami
     system_notifications: Używaj powiadomień systemowych o wiadomościach

@@ -1,6 +1,6 @@
 use store::Store;
 
-use super::rules::{Corner, Settings};
+use super::rules::{Corner, Settings, Stay};
 use super::sounds::{AlertSound, Ringtone, RingtoneAssignments, RingtoneCallType};
 
 const META_KEY: &str = "notifications.settings";
@@ -73,6 +73,7 @@ pub fn items(settings: &Settings) -> Vec<(String, String)> {
             sounds.sound_when_busy.to_string(),
         ),
         ("corner".to_owned(), settings.corner.key().to_owned()),
+        ("display_time".to_owned(), settings.stay.key()),
         ("taskbar_flash".to_owned(), settings.flash.to_string()),
         (
             "system_notifications".to_owned(),
@@ -116,6 +117,7 @@ fn parse(text: &str) -> Settings {
             "all_off" => settings.all_off = flag,
             "in_app_only" => settings.in_app_only = flag,
             "corner" => settings.corner = Corner::from_key(value).unwrap_or_default(),
+            "display_time" => settings.stay = Stay::from_key(value).unwrap_or_default(),
             "taskbar_flash" => settings.flash = flag,
             "system_notifications" => settings.system_notifications = flag,
             "unread_badge" => settings.unread_badge = flag,
@@ -156,6 +158,7 @@ mod tests {
             in_app_only: true,
             account: Default::default(),
             corner: Corner::TopLeft,
+            stay: Stay::Seconds(300),
             flash: false,
             system_notifications: !Settings::default().system_notifications,
             unread_badge: false,
@@ -246,6 +249,7 @@ mod tests {
         for (key, value) in [
             ("all_off", "maybe"),
             ("corner", "nowhere"),
+            ("display_time", "8"),
             ("sound_type", "nothing"),
             ("ringtone.regular", "nothing"),
             ("unknown", "true"),

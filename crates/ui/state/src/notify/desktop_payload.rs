@@ -1,4 +1,4 @@
-use super::stack::{MENTION_DURATION, MESSAGE_DURATION, ToastModel};
+use super::stack::{ToastModel, base_duration};
 use super::text::describe;
 use crate::call::ReminderPhase;
 use crate::call::reminder::MeetingToast;
@@ -108,11 +108,7 @@ pub fn message_payload(
         summary_with_count(text.title, model.count)
     };
     let mention = model.mentions_me;
-    let timeout_ms = if mention {
-        MENTION_DURATION.as_millis() as i32
-    } else {
-        MESSAGE_DURATION.as_millis() as i32
-    };
+    let timeout_ms = base_duration(mention, model.timer.stay).as_millis() as i32;
     let urgency = if model.urgent {
         Urgency::Critical
     } else {
@@ -261,7 +257,9 @@ mod tests {
 
     use super::*;
     use crate::notify::rules::{ChatKind, Preview};
-    use crate::notify::stack::{Curve, Fade, ReplyState, ToastTimer};
+    use crate::notify::stack::{
+        Curve, Fade, MENTION_DURATION, MESSAGE_DURATION, ReplyState, ToastTimer,
+    };
 
     fn message_labels() -> MessageLabels {
         MessageLabels {

@@ -72,6 +72,55 @@ impl Corner {
     }
 }
 
+/// How long a notification stays, with the times Teams offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Stay {
+    /// Mentions stay longer than other messages.
+    #[default]
+    Automatic,
+    Seconds(u16),
+}
+
+impl Stay {
+    pub const ALL: [Stay; 7] = [
+        Stay::Automatic,
+        Stay::Seconds(5),
+        Stay::Seconds(7),
+        Stay::Seconds(15),
+        Stay::Seconds(30),
+        Stay::Seconds(60),
+        Stay::Seconds(300),
+    ];
+
+    pub fn label(self) -> String {
+        use app_base::ui_locale::{tr, tr_with};
+        let count = |count: u16| count.to_string();
+        match self {
+            Stay::Automatic => tr("settings.notifications.stay_automatic"),
+            Stay::Seconds(60) => tr("settings.notifications.stay_minute"),
+            Stay::Seconds(seconds) if seconds > 60 => tr_with(
+                "settings.notifications.stay_minutes",
+                &[("count", &count(seconds / 60))],
+            ),
+            Stay::Seconds(seconds) => tr_with(
+                "settings.notifications.stay_seconds",
+                &[("count", &count(seconds))],
+            ),
+        }
+    }
+
+    pub fn key(self) -> String {
+        match self {
+            Stay::Automatic => "automatic".to_owned(),
+            Stay::Seconds(seconds) => seconds.to_string(),
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Stay> {
+        Stay::ALL.into_iter().find(|stay| stay.key() == key)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// Master switch: no toast, desktop notification, sound, flash, ring or reminder at all.
@@ -81,6 +130,7 @@ pub struct Settings {
     pub in_app_only: bool,
     pub account: NotificationAccountSettings,
     pub corner: Corner,
+    pub stay: Stay,
     pub flash: bool,
     pub system_notifications: bool,
     pub unread_badge: bool,
@@ -113,6 +163,7 @@ impl Default for Settings {
             in_app_only: false,
             account: NotificationAccountSettings::default(),
             corner: Corner::BottomRight,
+            stay: Stay::Automatic,
             flash: true,
             system_notifications: cfg!(target_os = "linux"),
             unread_badge: true,

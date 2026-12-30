@@ -388,6 +388,12 @@ settings:
     hide_in_calls_detail: "Pas de notifications de message pendant qu'un appel est actif"
     position: "Position sur l’écran"
     position_detail: "Coin de l'écran principal"
+    stay: "Masquer les notifications après ce délai"
+    stay_detail: "Automatique : 6 secondes, 10 pour les mentions"
+    stay_automatic: "Automatique"
+    stay_seconds: "%{count} secondes"
+    stay_minute: "1 minute"
+    stay_minutes: "%{count} minutes"
     test: Notification de test
     test_detail: Affiche une notification avec les paramètres ci-dessus
     system_notifications: Utiliser les notifications système pour les messages

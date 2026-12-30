@@ -386,6 +386,12 @@ settings:
     hide_in_calls_detail: Nessun avviso di messaggio mentre è attiva una chiamata
     position: Posizione sullo schermo
     position_detail: Angolo dello schermo principale
+    stay: "Chiudi le notifiche dopo questo tempo"
+    stay_detail: "Automatico: 6 secondi, 10 per le menzioni"
+    stay_automatic: "Automatico"
+    stay_seconds: "%{count} secondi"
+    stay_minute: "1 minuto"
+    stay_minutes: "%{count} minuti"
     test: Notifica di prova
     test_detail: Mostra un avviso con le impostazioni qui sopra
     system_notifications: Usa le notifiche di sistema per i messaggi

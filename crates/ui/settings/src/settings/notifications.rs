@@ -14,7 +14,7 @@ use super::account::{
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::notify::NotificationCenter;
-use crate::notify::rules::{Corner, Settings};
+use crate::notify::rules::{Corner, Settings, Stay};
 use crate::notify::sounds::AlertSound;
 use crate::presence_follow::{
     manage_status_notifications, status_notifications_description, turn_off,
@@ -121,7 +121,7 @@ pub fn render(
 ) -> Div {
     let account = app.read(cx).account_chat_settings().notifications;
     let mut current = center.read(cx).settings().clone();
-    let corner = current.corner;
+    let (corner, stay) = (current.corner, current.stay);
     let sounds = current.sounds.clone();
     let offer_system = cfg!(any(windows, target_os = "macos")) && !current.in_app_only;
     let desktop_sound = center.read(cx).desktop_sound_available();
@@ -170,6 +170,16 @@ pub fn render(
                 corner.label(),
                 false,
                 corner_choices(center, corner),
+            ),
+        ))
+        .child(control_row(
+            tr("settings.notifications.stay"),
+            tr("settings.notifications.stay_detail"),
+            select(
+                "settings-notification-stay",
+                stay.label(),
+                false,
+                stay_choices(center, stay),
             ),
         ))
         .child(control_row(
@@ -532,6 +542,20 @@ fn corner_choices(center: &Entity<NotificationCenter>, current: Corner) -> Vec<C
             Choice::new(corner.label(), corner == current, move |cx| {
                 center.update(cx, |center, cx| {
                     center.update_settings(cx, |settings| settings.corner = corner)
+                })
+            })
+        })
+        .collect()
+}
+
+fn stay_choices(center: &Entity<NotificationCenter>, current: Stay) -> Vec<Choice> {
+    Stay::ALL
+        .into_iter()
+        .map(|stay| {
+            let center = center.clone();
+            Choice::new(stay.label(), stay == current, move |cx| {
+                center.update(cx, |center, cx| {
+                    center.update_settings(cx, |settings| settings.stay = stay)
                 })
             })
         })
