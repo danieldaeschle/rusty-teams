@@ -347,6 +347,12 @@ impl MessageCache {
         self.dirty = false;
     }
 
+    /// A failed extension must not freeze the window that is already visible.
+    fn failed_extension(&self) -> Option<usize> {
+        self.failed_limit
+            .filter(|&limit| self.failed && limit > self.limit)
+    }
+
     fn expandable(&self) -> bool {
         self.more && self.limit < MAX_SHARED_CACHE_LIMIT && self.pending.is_none() && !self.failed
     }
@@ -603,11 +609,15 @@ impl SharedState {
         let changed = self.message_cache.limit != window.scan_limit
             || self.message_cache.scanned != window.scanned_messages
             || self.message_cache.more != window.has_more_cached;
+        let failed_extension = self
+            .message_cache
+            .failed_extension()
+            .filter(|&limit| limit > window.scan_limit);
         self.message_cache.limit = window.scan_limit;
         self.message_cache.scanned = window.scanned_messages;
         self.message_cache.more = window.has_more_cached;
-        self.message_cache.failed = false;
-        self.message_cache.failed_limit = None;
+        self.message_cache.failed = failed_extension.is_some();
+        self.message_cache.failed_limit = failed_extension;
         if window.scan_limit == INITIAL_SHARED_CACHE_LIMIT {
             self.message_cache.expanded_items = None;
             self.set_items(window.items);
@@ -1156,7 +1166,10 @@ impl ConversationView {
         let limit = self.shared.message_cache.limit;
         let messages_visible = self.shared_active() && self.shared.scope == SharedScope::Messages;
         if limit == INITIAL_SHARED_CACHE_LIMIT {
-            if self.shared.message_cache.failed && messages_visible {
+            if self.shared.message_cache.failed
+                && self.shared.message_cache.failed_extension().is_none()
+                && messages_visible
+            {
                 return;
             }
             if self.shared.message_cache.pending.is_some() {
@@ -1168,7 +1181,13 @@ impl ConversationView {
                 Ok(window) => self.shared.set_cache_window(window),
                 Err(_) => {
                     self.shared.message_cache.failed = true;
-                    self.shared.message_cache.failed_limit = Some(limit);
+                    self.shared.message_cache.failed_limit = Some(
+                        self.shared
+                            .message_cache
+                            .failed_limit
+                            .unwrap_or(limit)
+                            .max(limit),
+                    );
                 }
             }
             cx.notify();
@@ -1184,7 +1203,10 @@ impl ConversationView {
             }
             cx.notify();
         }
-        if !messages_visible || self.shared.message_cache.failed {
+        if !messages_visible
+            || (self.shared.message_cache.failed
+                && self.shared.message_cache.failed_extension().is_none())
+        {
             return;
         }
         if self.shared.message_cache.pending.is_some() {
@@ -1221,8 +1243,17 @@ impl ConversationView {
         let store = self.app.read(cx).store.clone();
         let marker = Arc::new(());
         self.shared.message_cache.pending = Some(marker.clone());
-        self.shared.message_cache.failed = false;
-        self.shared.message_cache.failed_limit = None;
+        // Preserve the explicit retry target while refreshing the successful
+        // window. A retry of that target, or a new context, clears it instead.
+        if self
+            .shared
+            .message_cache
+            .failed_extension()
+            .is_none_or(|failed| limit >= failed)
+        {
+            self.shared.message_cache.failed = false;
+            self.shared.message_cache.failed_limit = None;
+        }
         cx.notify();
         let scanned_store = store.clone();
         let scanned_conversation = conversation.clone();
@@ -1263,7 +1294,16 @@ impl ConversationView {
                     }
                     Err(_) => {
                         this.shared.message_cache.failed = true;
-                        this.shared.message_cache.failed_limit = Some(limit);
+                        this.shared.message_cache.failed_limit = Some(
+                            this.shared
+                                .message_cache
+                                .failed_limit
+                                .unwrap_or(limit)
+                                .max(limit),
+                        );
+                        if dirty && limit > this.shared.message_cache.limit {
+                            this.refresh_shared_items(cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -1581,7 +1621,9 @@ impl ConversationView {
                         list: &self.shared.message_list,
                         cache_can_expand: current && self.shared.message_cache.expandable(),
                         cache_loading: current && self.shared.message_cache.pending.is_some(),
-                        cache_failed: current && self.shared.message_cache.failed,
+                        cache_failed: current
+                            && self.shared.message_cache.failed
+                            && self.shared.message_cache.pending.is_none(),
                     },
                     &run,
                 )
@@ -7768,6 +7810,101 @@ mod tests {
                 INITIAL_SHARED_CACHE_LIMIT + SHARED_CACHE_STEP
             );
         });
+    }
+
+    #[gpui_kit::test]
+    fn shared_cache_refresh_keeps_failed_extension_retry(cx: &mut gpui_kit::TestAppContext) {
+        use super::{
+            ChannelPane, ConversationView, INITIAL_SHARED_CACHE_LIMIT, SHARED_CACHE_STEP,
+            SharedScope,
+        };
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+        use std::sync::Arc;
+        use store::{MessageRecord, Store};
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store.clone(),
+                    Mode {
+                        demo: true,
+                        read_only: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for (index, limit) in [
+            INITIAL_SHARED_CACHE_LIMIT,
+            INITIAL_SHARED_CACHE_LIMIT + SHARED_CACHE_STEP,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let failed = limit + SHARED_CACHE_STEP;
+            let name = format!("fresh-during-failed-extension-{index}.docx");
+            visual.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    view.select_pane(ChannelPane::Shared, cx);
+                    view.run_shared(SharedCommand::Scope(SharedScope::Messages), window, cx);
+                    assert_eq!(view.shared.message_cache.limit, limit);
+                    view.shared.message_cache.failed = true;
+                    view.shared.message_cache.failed_limit = Some(failed);
+                    view.shared.message_cache.more = true;
+                    store.upsert_messages(&[MessageRecord {
+                        conversation_id: "demo-channel-1-1".into(),
+                        message_id: format!("refresh-after-expansion-failure-{index}"),
+                        reply_to_id: None, sender_id: None, sender_name: Some("Synthetic".into()),
+                        created_at: chrono::Utc::now() + chrono::Duration::days(1),
+                        edited_at: None, deleted: false, body_html: "<p>Message</p>".into(),
+                        attachments_json: format!(r#"[{{"content_type":"reference","name":"{name}","url":"https://x/{name}","text":null,"size":10}}]"#),
+                        reactions_json: "[]".into(), mentions_json: "[]".into(), sender_application_id: None,
+                        links_json: "[]".into(), subject: None, call_event_json: None,
+                        importance: Default::default(), shared_in_main: false,
+                    }]).unwrap();
+                    view.refresh_shared_items(cx);
+                });
+            });
+            visual.run_until_parked();
+            visual.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    assert_eq!(view.shared.message_cache.limit, limit);
+                    assert!(
+                        view.shared
+                            .message_items()
+                            .iter()
+                            .any(|item| item.name() == name)
+                    );
+                    assert_eq!(view.shared.message_cache.failed_limit, Some(failed));
+                    assert!(view.shared.message_cache.failed);
+                    assert!(!view.shared.message_cache.expandable());
+                    assert!(view.shared.message_cache.pending.is_none());
+                    view.run_shared(
+                        SharedCommand::RetryMessageCache(view.shared.message_generation),
+                        window,
+                        cx,
+                    );
+                });
+            });
+            visual.run_until_parked();
+            visual.update(|_, cx| {
+                let view = view.read(cx);
+                assert_eq!(view.shared.message_cache.limit, failed);
+                assert!(!view.shared.message_cache.failed);
+                assert!(view.shared.message_cache.failed_limit.is_none());
+            });
+        }
     }
 
     #[test]
