@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
@@ -19,7 +20,7 @@ pub fn render() -> Div {
         .child(control_row(
             tr("settings.about.build"),
             build_id.to_owned(),
-            text_button("settings-copy-build", tr("common.copy")).on_click(move |_, _, cx| {
+            text_button("settings-copy-build", tr("common.copy")).on_press(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
             }),
         ))

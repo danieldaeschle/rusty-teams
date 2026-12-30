@@ -1,3 +1,6 @@
+use app_ui_kit::spoken::{
+    SpokenControl as _, announcement, joined, open_words, read_news, read_text,
+};
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
@@ -152,7 +155,7 @@ fn install_detail(target: Target, state: Option<&InstallState>) -> AnyElement {
         div()
             .text_size(theme::text_small())
             .text_color(theme::text_muted())
-            .child(text)
+            .child(read_text("detail", text))
             .into_any_element()
     };
     let Some(state) = state else {
@@ -162,7 +165,7 @@ fn install_detail(target: Target, state: Option<&InstallState>) -> AnyElement {
         return div()
             .text_size(theme::text_small())
             .text_color(theme::amber())
-            .child(tr("settings.mcp.out_of_date"))
+            .child(read_text("detail", tr("settings.mcp.out_of_date")))
             .into_any_element();
     }
     if !state.installed_at.is_empty() {
@@ -172,7 +175,7 @@ fn install_detail(target: Target, state: Option<&InstallState>) -> AnyElement {
             .text_size(theme::text_small())
             .text_color(theme::green())
             .child(div().size(px(6.)).rounded_full().bg(theme::green()))
-            .child(locations_label(&state.installed_at))
+            .child(read_text("detail", locations_label(&state.installed_at)))
             .into_any_element();
     }
     if state.available {
@@ -197,24 +200,40 @@ fn wsl_warning() -> Div {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(tr("settings.mcp.wsl_warning")),
+                    .child(read_news("mcp-wsl", tr("settings.mcp.wsl_warning"))),
             ),
         4.,
     )
+}
+
+/// Whether an entry was refused. Each try has its number, so that the text is said again.
+#[derive(Default)]
+struct Refusal {
+    shown: bool,
+    tries: usize,
+}
+
+impl Refusal {
+    fn check(&mut self, refused: bool, new_try: bool) {
+        self.shown = refused;
+        self.tries += usize::from(refused && new_try);
+    }
 }
 
 pub struct McpView {
     app: Entity<AppState>,
     picker: Option<Scope>,
     port_input: Entity<InputState>,
-    port_invalid: bool,
-    folder_invalid: bool,
+    port_refusal: Refusal,
+    folder_refusal: Refusal,
     proxy_host_input: Entity<InputState>,
-    proxy_host_invalid: bool,
+    proxy_host_refusal: Refusal,
     search_input: Entity<InputState>,
     copied: Option<Copied>,
+    copies: usize,
     install_states: Option<Vec<InstallState>>,
     install_busy: Option<(Target, InstallAction)>,
+    install_done: Option<Target>,
     install_errors: HashMap<Target, String>,
     wsl_unreachable: bool,
     _subscriptions: Vec<Subscription>,
@@ -250,14 +269,16 @@ impl McpView {
             app,
             picker: None,
             port_input,
-            port_invalid: false,
-            folder_invalid: false,
+            port_refusal: Refusal::default(),
+            folder_refusal: Refusal::default(),
             proxy_host_input,
-            proxy_host_invalid: false,
+            proxy_host_refusal: Refusal::default(),
             search_input,
             copied: None,
+            copies: 0,
             install_states: None,
             install_busy: None,
+            install_done: None,
             install_errors: HashMap::new(),
             wsl_unreachable: false,
             _subscriptions: subscriptions,
@@ -274,18 +295,19 @@ impl McpView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+        let entered = matches!(event, InputEvent::PressEnter { .. });
+        if !entered && !matches!(event, InputEvent::Blur) {
             return;
         }
         let raw = input.read(cx).value();
         let trimmed = raw.trim();
         if trimmed.is_empty() {
-            self.proxy_host_invalid = false;
+            self.proxy_host_refusal.check(false, entered);
             if agent_api::policy(cx).allowed_host.is_some() {
                 agent_api::update_policy(cx, |policy| policy.allowed_host = None);
             }
         } else if let Some(normalized) = agent_api::normalize_allowed_host(trimmed) {
-            self.proxy_host_invalid = false;
+            self.proxy_host_refusal.check(false, entered);
             if trimmed != normalized {
                 let value = normalized.clone();
                 input.update(cx, |input, cx| input.set_value(value, window, cx));
@@ -294,7 +316,7 @@ impl McpView {
                 agent_api::update_policy(cx, |policy| policy.allowed_host = Some(normalized));
             }
         } else {
-            self.proxy_host_invalid = true;
+            self.proxy_host_refusal.check(true, entered);
         }
         cx.notify();
     }
@@ -306,7 +328,8 @@ impl McpView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+        let entered = matches!(event, InputEvent::PressEnter { .. });
+        if !entered && !matches!(event, InputEvent::Blur) {
             return;
         }
         let current = agent_api::policy(cx).port;
@@ -317,7 +340,7 @@ impl McpView {
             .parse::<u16>()
             .ok()
             .filter(|port| *port != 0);
-        self.port_invalid = typed.is_none();
+        self.port_refusal.check(typed.is_none(), entered);
         if let Some(port) = typed
             && port != current
         {
@@ -364,6 +387,28 @@ impl McpView {
         .detach();
     }
 
+    /// Said while the action runs and after it. An error is said by the row itself.
+    fn install_news(&self, target: Target) -> Option<String> {
+        if let Some((busy, action)) = self.install_busy {
+            return (busy == target).then(|| action.busy_label());
+        }
+        (self.install_done == Some(target)).then(|| tr("common.done"))
+    }
+
+    /// Only for a moment: a page that opens later must not say it.
+    fn say_done(&mut self, target: Target, cx: &mut Context<Self>) {
+        self.install_done = Some(target);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_SHOWN).await;
+            this.update(cx, |this, cx| {
+                this.install_done = None;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn run_install_action(
         &mut self,
         target: Target,
@@ -374,6 +419,7 @@ impl McpView {
             return;
         };
         self.install_busy = Some((target, action));
+        self.install_done = None;
         self.install_errors.remove(&target);
         let demo = agent_api::is_demo(cx);
         let task = cx.background_spawn(async move {
@@ -391,7 +437,7 @@ impl McpView {
                     Ok(Some(InstallReport::OpenUrl(url))) => {
                         app_base::open_link::open_url(cx, &url)
                     }
-                    Ok(_) => {}
+                    Ok(_) => this.say_done(target, cx),
                     Err(error) => {
                         this.install_errors
                             .insert(target, agent_api::describe_install_error(&error));
@@ -409,6 +455,7 @@ impl McpView {
     fn copy(&mut self, target: Copied, text: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.copied = Some(target);
+        self.copies += 1;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COPIED_SHOWN).await;
             this.update(cx, |this, cx| {
@@ -438,15 +485,21 @@ impl McpView {
 }
 
 fn small_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
-    inert_button(id, label)
+    plain_button(id, label)
         .cursor_pointer()
         .text_color(theme::text())
         .hover(|button| button.bg(theme::popup_hover()))
 }
 
 fn inert_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    plain_button(id, label).aria_disabled(true)
+}
+
+fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
+        .button_named(label.clone())
         .h(px(SMALL_BUTTON_HEIGHT))
         .px(px(12.))
         .flex_none()
@@ -457,7 +510,7 @@ fn inert_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Sta
         .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_faint())
-        .child(label.into())
+        .child(label)
 }
 
 fn note_box(content: impl IntoElement, margin_top: f32) -> Div {
@@ -478,16 +531,19 @@ fn note_box(content: impl IntoElement, margin_top: f32) -> Div {
 /// Keep the warning in sight even when the user removes a folder far down the list.
 pub(super) fn save_warning(cx: &App) -> Option<Div> {
     agent_api::policy_save_failed(cx).then(|| {
-        note_box(tr("settings.mcp.policy_not_saved"), 0.)
-            .flex_none()
-            .text_color(theme::red_soft())
-            .child(
-                small_button("mcp-retry-save", tr("common.retry")).on_click(|_, _, cx| {
-                    if let Some(api) = agent_api::handle(cx) {
-                        api.update(cx, |api, cx| api.save_policy(cx));
-                    }
-                }),
-            )
+        note_box(
+            read_news("mcp-policy-not-saved", tr("settings.mcp.policy_not_saved")),
+            0.,
+        )
+        .flex_none()
+        .text_color(theme::red_soft())
+        .child(
+            small_button("mcp-retry-save", tr("common.retry")).on_press(|_, _, cx| {
+                if let Some(api) = agent_api::handle(cx) {
+                    api.update(cx, |api, cx| api.save_policy(cx));
+                }
+            }),
+        )
     })
 }
 
@@ -528,12 +584,24 @@ impl Render for McpView {
             .child(self.access_tab(cx))
             .child(caption(tr("settings.caption.install")))
             .child(self.install_tab(cx))
+            .children(
+                self.copied
+                    .map(|_| announcement(("mcp-copied", self.copies), tr("common.copied"))),
+            )
     }
 }
 
 impl McpView {
-    fn field_row(&self, label: String, value: String, buttons: Vec<AnyElement>, cx: &App) -> Div {
+    fn field_row(
+        &self,
+        label: String,
+        value: String,
+        buttons: Vec<AnyElement>,
+        cx: &App,
+    ) -> Stateful<Div> {
         h_flex()
+            .id(SharedString::from(label.clone()))
+            .group_named(label.clone())
             .w_full()
             .px(px(ROW_INSET))
             .py(px(6.))
@@ -560,7 +628,7 @@ impl McpView {
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_size(theme::text_small())
                     .text_color(theme::text_soft())
-                    .child(div().truncate().child(value)),
+                    .child(div().truncate().child(read_text("value", value))),
             )
             .children(buttons)
     }
@@ -577,8 +645,13 @@ impl McpView {
         } else {
             tr("common.copy")
         };
-        small_button(id, label)
-            .on_click(cx.listener(move |this, _, _, cx| this.copy(target, text.clone(), cx)))
+        let field = match target {
+            Copied::Url => "URL".to_owned(),
+            Copied::Token => tr("settings.mcp.token"),
+        };
+        small_button(id, label.clone())
+            .aria_label(joined([label, field]))
+            .on_press(cx.listener(move |this, _, _, cx| this.copy(target, text.clone(), cx)))
             .into_any_element()
     }
 
@@ -612,7 +685,7 @@ impl McpView {
         .or(reinstall_note);
         let url = agent_api::endpoint_url(policy.port);
         let regenerate = small_button("mcp-token-new", tr("settings.mcp.new_token"))
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_press(cx.listener(|this, _, _, cx| {
                 if let Some(api) = agent_api::handle(cx) {
                     api.update(cx, |api, cx| api.regenerate_token(cx));
                     this.refresh_installs(cx);
@@ -629,7 +702,7 @@ impl McpView {
                     detail_color,
                     enabled,
                 )
-                .on_click(cx.listener(move |_, _, _, cx| {
+                .on_press(cx.listener(move |_, _, _, cx| {
                     agent_api::update_policy(cx, |policy| policy.enabled = !enabled)
                 })),
             )
@@ -644,7 +717,12 @@ impl McpView {
                                 .text_color(theme::red_soft())
                                 .child("!"),
                         )
-                        .child(div().flex_1().min_w_0().child(text)),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(read_news("mcp-warning", text)),
+                        ),
                     4.,
                 )
             }))
@@ -657,35 +735,41 @@ impl McpView {
                 }),
                 div()
                     .w(px(PORT_WIDTH))
+                    .debug_selector(|| "settings/mcp-port".into())
                     .flex_none()
-                    .child(Input::new(&self.port_input)),
+                    .child(Input::new(&self.port_input).aria_label(tr("settings.mcp.port"))),
             ))
-            .when(self.port_invalid, |tab| {
+            .when(self.port_refusal.shown, |tab| {
                 tab.child(
                     div()
                         .px(px(ROW_INSET))
                         .pb(px(4.))
                         .text_size(theme::text_small())
                         .text_color(theme::red_soft())
-                        .child(tr("settings.mcp.port_invalid")),
+                        .child(read_news(
+                            ("mcp-port-invalid", self.port_refusal.tries),
+                            tr("settings.mcp.port_invalid"),
+                        )),
                 )
             })
             .child(control_row(
                 tr("settings.mcp.proxy_host"),
                 tr("settings.mcp.proxy_host_detail"),
-                div()
-                    .w(px(220.))
-                    .flex_none()
-                    .child(Input::new(&self.proxy_host_input)),
+                div().w(px(220.)).flex_none().child(
+                    Input::new(&self.proxy_host_input).aria_label(tr("settings.mcp.proxy_host")),
+                ),
             ))
-            .when(self.proxy_host_invalid, |tab| {
+            .when(self.proxy_host_refusal.shown, |tab| {
                 tab.child(
                     div()
                         .px(px(ROW_INSET))
                         .pb(px(4.))
                         .text_size(theme::text_small())
                         .text_color(theme::red_soft())
-                        .child(tr("settings.mcp.proxy_host_invalid")),
+                        .child(read_news(
+                            ("mcp-proxy-host-invalid", self.proxy_host_refusal.tries),
+                            tr("settings.mcp.proxy_host_invalid"),
+                        )),
                 )
             })
             .when(running && self.wsl_unreachable, |tab| {
@@ -751,8 +835,10 @@ impl McpView {
                         theme::text_muted()
                     })
                     .when(active, |item| item.bg(theme::popup_hover()))
+                    .button_named(tr(label_key))
+                    .aria_toggled(active.into())
                     .child(tr(label_key))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         if !active {
                             this.picker = None;
                             agent_api::update_policy(cx, |policy| {
@@ -802,6 +888,8 @@ impl McpView {
                 .cloned()
                 .unwrap_or_else(|| tr("common.unknown"));
             let conversation_id = conversation_id.clone();
+            let chip_id = SharedString::from(format!("allowed-{conversation_id}"));
+            let remove_label = joined([tr("common.remove"), title.clone()]);
             h_flex()
                 .h(px(24.))
                 .pl(px(8.))
@@ -811,10 +899,16 @@ impl McpView {
                 .bg(theme::surface_raised())
                 .text_size(theme::text_small())
                 .text_color(theme::text_strong())
-                .child(div().max_w(px(CHIP_MAX_WIDTH)).truncate().child(title))
+                .child(
+                    div()
+                        .max_w(px(CHIP_MAX_WIDTH))
+                        .truncate()
+                        .child(read_text(chip_id, title)),
+                )
                 .child(
                     div()
                         .id(SharedString::from(format!("remove-{conversation_id}")))
+                        .button_named(remove_label)
                         .w(px(16.))
                         .h_full()
                         .flex()
@@ -822,7 +916,7 @@ impl McpView {
                         .justify_center()
                         .cursor_pointer()
                         .child(icon(IconName::X, 10., theme::text_faint()))
-                        .on_click(cx.listener(move |_, _, _, cx| {
+                        .on_press(cx.listener(move |_, _, _, cx| {
                             let conversation_id = conversation_id.clone();
                             agent_api::update_policy(cx, |policy| {
                                 if let Access::Selected(ids) = scope.access_mut(policy) {
@@ -832,6 +926,7 @@ impl McpView {
                         })),
                 )
         });
+        let (picks, view) = (self.picker == Some(scope), cx.entity());
         let add = div()
             .id(SharedString::from(format!("add-{}", scope.title())))
             .h(px(24.))
@@ -844,8 +939,16 @@ impl McpView {
             .cursor_pointer()
             .text_size(theme::text_small())
             .text_color(theme::accent_text())
+            .button_named(joined([
+                scope.add_label().trim_start_matches("+ ").to_owned(),
+                open_words(picks),
+            ]))
             .child(scope.add_label())
-            .on_click(cx.listener(move |this, _, window, cx| this.open_picker(scope, window, cx)));
+            .on_fold(
+                picks,
+                move |cx| view.read(cx).picker == Some(scope),
+                cx.listener(move |this, _, window, cx| this.open_picker(scope, window, cx)),
+            );
         v_flex()
             .w_full()
             .child(header)
@@ -889,8 +992,14 @@ impl McpView {
                         .unwrap_or_else(|| tr("common.chat")),
                     Scope::Channels => candidate.subtitle.clone(),
                 };
+                let note = if added {
+                    tr("settings.mcp.added")
+                } else {
+                    kind
+                };
                 h_flex()
                     .id(SharedString::from(format!("pick-{conversation_id}")))
+                    .button_named(joined([candidate.title.clone(), note.clone()]))
                     .h(px(PICKER_ROW_HEIGHT))
                     .flex_none()
                     .px(px(6.))
@@ -923,13 +1032,9 @@ impl McpView {
                             } else {
                                 theme::text_faint()
                             })
-                            .child(if added {
-                                tr("settings.mcp.added")
-                            } else {
-                                kind
-                            }),
+                            .child(note),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         let conversation_id = conversation_id.clone();
                         this.picker = None;
                         agent_api::update_policy(cx, |policy| {
@@ -996,7 +1101,7 @@ impl McpView {
                 if agent_api::handle(cx) != owner {
                     return;
                 }
-                this.folder_invalid = folder.is_none();
+                this.folder_refusal.check(folder.is_none(), true);
                 if let Some(folder) = folder {
                     agent_api::update_policy(cx, |policy| {
                         policy.attachment_folders.insert(folder);
@@ -1021,7 +1126,7 @@ impl McpView {
                     theme::amber(),
                     policy.send_local_attachments,
                 )
-                .on_click(cx.listener(|_, _, _, cx| {
+                .on_press(cx.listener(|_, _, _, cx| {
                     agent_api::update_policy(cx, |p| {
                         p.send_local_attachments = !p.send_local_attachments
                     });
@@ -1034,12 +1139,18 @@ impl McpView {
                         .child(control_row(
                             tr("settings.mcp.allowed_folders"),
                             tr("settings.mcp.folder_rules"),
-                            small_button("mcp-add-folder", tr("settings.mcp.add_folder")).on_click(
+                            small_button("mcp-add-folder", tr("settings.mcp.add_folder")).on_press(
                                 cx.listener(|this, _, _, cx| this.add_attachment_folder(cx)),
                             ),
                         ))
-                        .when(self.folder_invalid, |column| {
-                            column.child(note_box(tr("settings.mcp.invalid_folder"), 0.))
+                        .when(self.folder_refusal.shown, |column| {
+                            column.child(note_box(
+                                read_news(
+                                    ("mcp-invalid-folder", self.folder_refusal.tries),
+                                    tr("settings.mcp.invalid_folder"),
+                                ),
+                                0.,
+                            ))
                         })
                         .children(policy.attachment_folders.iter().enumerate().map(
                             |(index, path)| {
@@ -1048,7 +1159,7 @@ impl McpView {
                                     path.clone(),
                                     "",
                                     small_button(("mcp-remove-folder", index), tr("common.remove"))
-                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                        .on_press(cx.listener(move |_, _, _, cx| {
                                             agent_api::update_policy(cx, |p| {
                                                 p.attachment_folders.remove(&folder);
                                             });
@@ -1061,11 +1172,25 @@ impl McpView {
             .when(!recent.is_empty(), |column| {
                 column
                     .child(caption(tr("settings.mcp.recent_sends")))
-                    .children(recent.into_iter().map(|(writer, paths)| {
-                        // The number of a connection tells the user nothing.
-                        let session = (!writer.starts_with("connection:")).then_some(writer);
-                        note_box(v_flex().children(session).children(paths), 0.)
-                    }))
+                    .children(
+                        recent
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, (writer, paths))| {
+                                // The number of a connection tells the user nothing.
+                                let session =
+                                    (!writer.starts_with("connection:")).then_some(writer);
+                                let sent = joined(session.clone().into_iter().chain(paths.clone()));
+                                note_box(
+                                    v_flex()
+                                        .id(("mcp-recent-send", index))
+                                        .text_reading(sent)
+                                        .children(session)
+                                        .children(paths),
+                                    0.,
+                                )
+                            }),
+                    )
             })
     }
 
@@ -1228,7 +1353,7 @@ impl McpView {
                             .into_any_element()
                         } else {
                             toggle_row(id, title, detail, color, on)
-                                .on_click(cx.listener(move |_, _, _, cx| {
+                                .on_press(cx.listener(move |_, _, _, cx| {
                                     agent_api::update_policy(cx, flip)
                                 }))
                                 .into_any_element()
@@ -1246,16 +1371,19 @@ impl McpView {
                     }),
             )
             .child(note_box(
-                if policy.review {
-                    tr("settings.mcp.note_review")
-                } else {
-                    tr("settings.mcp.note_direct")
-                },
+                read_text(
+                    "mcp-note",
+                    tr(if policy.review {
+                        "settings.mcp.note_review"
+                    } else {
+                        "settings.mcp.note_direct"
+                    }),
+                ),
                 4.,
             ))
     }
 
-    fn install_row(&self, index: usize, target: Target, cx: &mut Context<Self>) -> Div {
+    fn install_row(&self, index: usize, target: Target, cx: &mut Context<Self>) -> Stateful<Div> {
         let state = self
             .install_states
             .as_ref()
@@ -1267,13 +1395,15 @@ impl McpView {
                 inert_button(target.label(), busy_action.busy_label()).into_any_element()
             }
             (None, Some(action)) => small_button(target.label(), action.label())
-                .on_click(
+                .on_press(
                     cx.listener(move |this, _, _, cx| this.run_install_action(target, action, cx)),
                 )
                 .into_any_element(),
             _ => inert_button(target.label(), InstallAction::Install.label()).into_any_element(),
         };
         v_flex()
+            .id(("mcp-install", index))
+            .group_named(target.label())
             .w_full()
             .child(
                 h_flex()
@@ -1311,6 +1441,10 @@ impl McpView {
                     )
                     .child(button),
             )
+            .children(
+                self.install_news(target)
+                    .map(|news| announcement("news", news)),
+            )
             .children(self.install_errors.get(&target).map(|message| {
                 div()
                     .px(px(ROW_INSET))
@@ -1318,12 +1452,12 @@ impl McpView {
                     .pl(px(60.))
                     .text_size(theme::text_small())
                     .text_color(theme::red_soft())
-                    .child(message.clone())
+                    .child(read_news("error", message.clone()))
             }))
     }
 
     fn install_tab(&self, cx: &mut Context<Self>) -> Div {
-        let rows: Vec<Div> = Target::ALL
+        let rows: Vec<Stateful<Div>> = Target::ALL
             .into_iter()
             .enumerate()
             .map(|(index, target)| self.install_row(index, target, cx))

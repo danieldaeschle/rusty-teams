@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -10,8 +11,8 @@ use crate::notify::NotificationCenter;
 use crate::notify::sounds::{Ringtone, RingtoneCallType};
 use crate::theme;
 use crate::views::settings_rows::{
-    Choice, caption, control_group, control_row, locked_toggle_row, row, select, text_button,
-    titled, toggle_row,
+    Choice, Detail, caption, control_group, control_row, locked_toggle_row, note_row, select,
+    text_button, toggle_row,
 };
 
 pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &App) -> Div {
@@ -75,7 +76,7 @@ fn caption_attribution_row(
                     theme::text_muted(),
                     identify_me,
                 )
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     app.update(cx, |state, cx| {
                         state.set_caption_attribution(!identify_me, cx)
                     })
@@ -83,28 +84,20 @@ fn caption_attribution_row(
                 .into_any_element()
             }
         }
-        CaptionAttribution::Loading => row()
-            .child(titled(
-                title,
-                tr("settings.calls.identify_me_loading"),
-                theme::text_muted(),
-            ))
-            .into_any_element(),
-        CaptionAttribution::Unknown if connected => row()
-            .child(titled(
-                title,
-                tr("settings.calls.identify_me_loading"),
-                theme::text_muted(),
-            ))
-            .into_any_element(),
+        CaptionAttribution::Loading => {
+            note_row(title, tr("settings.calls.identify_me_loading")).into_any_element()
+        }
+        CaptionAttribution::Unknown if connected => {
+            note_row(title, tr("settings.calls.identify_me_loading")).into_any_element()
+        }
         CaptionAttribution::Unknown
         | CaptionAttribution::Unavailable
         | CaptionAttribution::LockedByPolicy => {
             let retry_app = app.clone();
             control_row(
                 title,
-                tr("settings.calls.identify_me_unavailable"),
-                text_button("settings-caption-attribution-retry", tr("common.retry")).on_click(
+                Detail::news(tr("settings.calls.identify_me_unavailable")),
+                text_button("settings-caption-attribution-retry", tr("common.retry")).on_press(
                     move |_, _, cx| {
                         retry_app.update(cx, |state, cx| state.refresh_caption_attribution(cx))
                     },
@@ -120,7 +113,7 @@ fn ringtone_row(
     call_type: RingtoneCallType,
     current: Ringtone,
     cx: &App,
-) -> Div {
+) -> Stateful<Div> {
     let (id, preview_id) = ringtone_ids(call_type);
     let choices = Ringtone::ALL
         .iter()

@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::input::{Input, InputContentType, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
@@ -58,7 +59,7 @@ impl Render for CalDavForm {
                                 "settings-caldav-nextcloud",
                                 tr("settings.calendar.caldav_template_nextcloud"),
                             )
-                            .on_click(move |_, window, cx| {
+                            .on_press(move |_, window, cx| {
                                 set_nextcloud.update(cx, |input, cx| {
                                     input.set_value(
                                         "https://cloud.example/remote.php/dav/",
@@ -73,7 +74,7 @@ impl Render for CalDavForm {
                                 "settings-caldav-fastmail",
                                 tr("settings.calendar.caldav_template_fastmail"),
                             )
-                            .on_click(move |_, window, cx| {
+                            .on_press(move |_, window, cx| {
                                 set_fastmail.update(cx, |input, cx| {
                                     input.set_value("https://caldav.fastmail.com/dav/", window, cx);
                                 });
@@ -84,7 +85,7 @@ impl Render for CalDavForm {
                                 "settings-caldav-icloud",
                                 tr("settings.calendar.caldav_template_icloud"),
                             )
-                            .on_click(move |_, window, cx| {
+                            .on_press(move |_, window, cx| {
                                 set_icloud.update(cx, |input, cx| {
                                     input.set_value("https://caldav.icloud.com/", window, cx);
                                 });
@@ -94,17 +95,18 @@ impl Render for CalDavForm {
                 .child(stacked_field(
                     tr("settings.calendar.caldav_url"),
                     "",
-                    Input::new(&self.url),
+                    Input::new(&self.url).aria_label(tr("settings.calendar.caldav_url")),
                 ))
                 .child(stacked_field(
                     tr("settings.calendar.caldav_username"),
                     "",
-                    Input::new(&self.username),
+                    Input::new(&self.username).aria_label(tr("settings.calendar.caldav_username")),
                 ))
                 .child(stacked_field(
                     tr("settings.calendar.caldav_password"),
                     "",
                     Input::new(&self.password)
+                        .aria_label(tr("settings.calendar.caldav_password"))
                         .content_type(InputContentType::Password)
                         .mask_toggle(),
                 ))
@@ -117,7 +119,7 @@ impl Render for CalDavForm {
                                 "settings-caldav-connect",
                                 tr("settings.calendar.caldav_connect"),
                             )
-                            .on_click(move |_, _, cx| {
+                            .on_press(move |_, _, cx| {
                                 let url = url_input.read(cx).value().to_string();
                                 let username = user_input.read(cx).value().to_string();
                                 let password = pass_input.read(cx).value().to_string();
@@ -127,7 +129,7 @@ impl Render for CalDavForm {
                             }),
                         )
                         .child(
-                            text_button("settings-caldav-cancel", tr("common.cancel")).on_click(
+                            text_button("settings-caldav-cancel", tr("common.cancel")).on_press(
                                 move |_, _, cx| {
                                     hide.update(cx, |form, cx| {
                                         form.show_form = false;
@@ -137,6 +139,7 @@ impl Render for CalDavForm {
                             ),
                         ),
                 ))
+                .into_any_element()
         } else {
             let show = cx.entity().clone();
             control_row(
@@ -146,13 +149,14 @@ impl Render for CalDavForm {
                     "settings-caldav-show",
                     tr("settings.calendar.caldav_connect"),
                 )
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     show.update(cx, |form, cx| {
                         form.show_form = true;
                         cx.notify();
                     });
                 }),
             )
+            .into_any_element()
         }
     }
 }
@@ -199,12 +203,12 @@ impl Render for IcsForm {
                 .child(stacked_field(
                     tr("settings.calendar.ics_url"),
                     "",
-                    Input::new(&self.url),
+                    Input::new(&self.url).aria_label(tr("settings.calendar.ics_url")),
                 ))
                 .child(stacked_field(
                     tr("settings.calendar.ics_name"),
                     "",
-                    Input::new(&self.name),
+                    Input::new(&self.name).aria_label(tr("settings.calendar.ics_name")),
                 ))
                 .child(control_row(
                     tr("settings.calendar.ics_title"),
@@ -215,7 +219,7 @@ impl Render for IcsForm {
                                 "settings-ics-connect",
                                 tr("settings.calendar.ics_connect"),
                             )
-                            .on_click(move |_, _, cx| {
+                            .on_press(move |_, _, cx| {
                                 let url = url_input.read(cx).value().to_string();
                                 let name = name_input.read(cx).value().to_string();
                                 ics_connect.update(cx, |state, cx| {
@@ -224,7 +228,7 @@ impl Render for IcsForm {
                             }),
                         )
                         .child(
-                            text_button("settings-ics-cancel", tr("common.cancel")).on_click(
+                            text_button("settings-ics-cancel", tr("common.cancel")).on_press(
                                 move |_, _, cx| {
                                     hide.update(cx, |form, cx| {
                                         form.show_form = false;
@@ -234,12 +238,13 @@ impl Render for IcsForm {
                             ),
                         ),
                 ))
+                .into_any_element()
         } else {
             let show = cx.entity().clone();
             control_row(
                 tr("settings.calendar.ics_title"),
                 tr("settings.calendar.ics_hint"),
-                text_button("settings-ics-show", tr("settings.calendar.ics_connect")).on_click(
+                text_button("settings-ics-show", tr("settings.calendar.ics_connect")).on_press(
                     move |_, _, cx| {
                         show.update(cx, |form, cx| {
                             form.show_form = true;
@@ -248,6 +253,7 @@ impl Render for IcsForm {
                     },
                 ),
             )
+            .into_any_element()
         }
     }
 }

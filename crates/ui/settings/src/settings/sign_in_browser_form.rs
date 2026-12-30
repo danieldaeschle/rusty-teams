@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, read_news};
 use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,6 +74,9 @@ pub struct SignInBrowserForm {
     input: Entity<InputState>,
     custom_open: bool,
     error: Option<FormError>,
+    /// The same error is said again after another try.
+    tries: usize,
+    user_agent_tries: usize,
     user_agent_input: Entity<InputState>,
     saved_user_agent: Option<String>,
     user_agent_error: Option<UserAgentFormError>,
@@ -117,6 +121,8 @@ impl SignInBrowserForm {
             input,
             custom_open: saved_custom.is_some(),
             error: None,
+            tries: 0,
+            user_agent_tries: 0,
             user_agent_input,
             saved_user_agent,
             user_agent_error: restart_pending.then_some(UserAgentFormError::Restart),
@@ -203,6 +209,18 @@ impl SignInBrowserForm {
         }
     }
 
+    fn show_error(&mut self, error: Option<FormError>, cx: &mut Context<Self>) {
+        self.tries += 1;
+        self.error = error;
+        cx.notify();
+    }
+
+    fn show_user_agent_error(&mut self, error: UserAgentFormError, cx: &mut Context<Self>) {
+        self.user_agent_tries += 1;
+        self.user_agent_error = Some(error);
+        cx.notify();
+    }
+
     fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.input.read(cx).value().to_string();
         match browser::resolve_browser_path(&raw) {
@@ -211,19 +229,16 @@ impl SignInBrowserForm {
                     self.refresh_saved();
                     if let Err(error) = restart_app(cx) {
                         record_restart_failure("sign-in browser", &error);
-                        self.error = Some(FormError::Restart);
-                        cx.notify();
+                        self.show_error(Some(FormError::Restart), cx);
                     }
                 }
                 Err(error) => {
                     app_base::diagnostics::record(format!("sign-in browser not saved: {error}"));
-                    self.error = Some(FormError::Save);
-                    cx.notify();
+                    self.show_error(Some(FormError::Save), cx);
                 }
             },
             Err(error) => {
-                self.error = Some(FormError::Path(error));
-                cx.notify();
+                self.show_error(Some(FormError::Path(error)), cx);
             }
         }
     }
@@ -233,8 +248,7 @@ impl SignInBrowserForm {
         let validated = match browser::validate_user_agent(&raw) {
             Ok(value) => value,
             Err(error) => {
-                self.user_agent_error = Some(UserAgentFormError::Invalid(error));
-                cx.notify();
+                self.show_user_agent_error(UserAgentFormError::Invalid(error), cx);
                 return;
             }
         };
@@ -271,14 +285,12 @@ impl SignInBrowserForm {
                 USER_AGENT_RESTART_PENDING.store(true, Ordering::Relaxed);
                 if let Err(error) = restart_app(cx) {
                     record_restart_failure("sign-in user agent", &error);
-                    self.user_agent_error = Some(UserAgentFormError::Restart);
-                    cx.notify();
+                    self.show_user_agent_error(UserAgentFormError::Restart, cx);
                 }
             }
             Err(error) => {
                 app_base::diagnostics::record(format!("sign-in user agent not saved: {error}"));
-                self.user_agent_error = Some(UserAgentFormError::Save);
-                cx.notify();
+                self.show_user_agent_error(UserAgentFormError::Save, cx);
             }
         }
     }
@@ -323,8 +335,7 @@ impl Render for SignInBrowserForm {
                 let error = save_and_restart(SignInBrowser::Automatic, cx);
                 automatic_form.update(cx, |form, cx| {
                     form.refresh_saved();
-                    form.error = error;
-                    cx.notify();
+                    form.show_error(error, cx);
                 });
             },
         ));
@@ -344,8 +355,7 @@ impl Render for SignInBrowserForm {
                 let error = save_and_restart(SignInBrowser::Program(path.clone()), cx);
                 choice_form.update(cx, |form, cx| {
                     form.refresh_saved();
-                    form.error = error;
-                    cx.notify();
+                    form.show_error(error, cx);
                 });
             }));
         }
@@ -366,8 +376,7 @@ impl Render for SignInBrowserForm {
                 let error = save_and_restart(retry_choice.clone(), cx);
                 choice_form.update(cx, |form, cx| {
                     form.refresh_saved();
-                    form.error = error;
-                    cx.notify();
+                    form.show_error(error, cx);
                 });
             }));
         }
@@ -417,19 +426,26 @@ impl Render for SignInBrowserForm {
                         .w_full()
                         .gap(px(8.))
                         .items_center()
-                        .child(div().flex_1().min_w_0().child(Input::new(&self.input)))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new(&self.input)
+                                    .aria_label(tr("settings.general.sign_in_browser_path")),
+                            ),
+                        )
                         .child(
                             text_button(
                                 "settings-sign-in-browser-use",
                                 tr("settings.general.sign_in_browser_path_use"),
                             )
-                            .on_click(move |_, window, cx| {
+                            .on_press(move |_, window, cx| {
                                 use_browser.update(cx, |form, cx| form.submit(window, cx));
                             }),
                         ),
                 ))
             })
-            .when_some(error, |view, error| view.child(error_line(error)))
+            .when_some(error, |view, error| {
+                view.child(error_line(error, self.tries))
+            })
             .child(stacked_field(
                 tr("settings.general.sign_in_user_agent"),
                 tr("settings.general.sign_in_user_agent_detail"),
@@ -445,7 +461,10 @@ impl Render for SignInBrowserForm {
                             .min_w(px(160.))
                             .max_w_full()
                             .debug_selector(|| "settings/general/user-agent-input".into())
-                            .child(Input::new(&self.user_agent_input)),
+                            .child(
+                                Input::new(&self.user_agent_input)
+                                    .aria_label(tr("settings.general.sign_in_user_agent")),
+                            ),
                     )
                     .child(
                         h_flex()
@@ -461,7 +480,7 @@ impl Render for SignInBrowserForm {
                                     tr("settings.general.sign_in_user_agent_save"),
                                 )
                                 .debug_selector(|| "settings/general/user-agent-save".into())
-                                .on_click(move |_, window, cx| {
+                                .on_press(move |_, window, cx| {
                                     save_ua
                                         .update(cx, |form, cx| form.submit_user_agent(window, cx));
                                 }),
@@ -473,7 +492,7 @@ impl Render for SignInBrowserForm {
                                         tr("settings.general.sign_in_user_agent_reset"),
                                     )
                                     .debug_selector(|| "settings/general/user-agent-reset".into())
-                                    .on_click(
+                                    .on_press(
                                         move |_, window, cx| {
                                             reset_ua.update(cx, |form, cx| {
                                                 form.reset_user_agent(window, cx)
@@ -485,12 +504,12 @@ impl Render for SignInBrowserForm {
                     ),
             ))
             .when_some(self.user_agent_error, |view, error| {
-                view.child(user_agent_error_line(error))
+                view.child(user_agent_error_line(error, self.user_agent_tries))
             })
     }
 }
 
-fn error_line(error: FormError) -> Div {
+fn error_line(error: FormError, tries: usize) -> Div {
     let message = match error {
         FormError::Path(BrowserPathError::Empty) => {
             tr("settings.general.sign_in_browser_path_empty")
@@ -507,10 +526,10 @@ fn error_line(error: FormError) -> Div {
         FormError::Save => tr("settings.general.sign_in_browser_path_save_failed"),
         FormError::Restart => tr("settings.general.sign_in_browser_restart_failed"),
     };
-    error_text(message)
+    error_text(("settings-sign-in-browser-error", tries), message)
 }
 
-fn user_agent_error_line(error: UserAgentFormError) -> Div {
+fn user_agent_error_line(error: UserAgentFormError, tries: usize) -> Div {
     let message = match error {
         UserAgentFormError::Invalid(UserAgentError::InvalidChars) => {
             tr("settings.general.sign_in_user_agent_invalid")
@@ -521,16 +540,16 @@ fn user_agent_error_line(error: UserAgentFormError) -> Div {
         UserAgentFormError::Save => tr("settings.general.sign_in_user_agent_save_failed"),
         UserAgentFormError::Restart => tr("settings.general.sign_in_user_agent_restart_failed"),
     };
-    error_text(message)
+    error_text(("settings-sign-in-user-agent-error", tries), message)
 }
 
-fn error_text(message: String) -> Div {
+fn error_text(id: (&'static str, usize), message: String) -> Div {
     div()
         .px(px(ROW_INSET))
         .pb(px(4.))
         .text_size(theme::text_small())
         .text_color(theme::red_soft())
-        .child(message)
+        .child(read_news(id, message))
 }
 
 fn save_and_restart(choice: SignInBrowser, cx: &mut App) -> Option<FormError> {

@@ -42,6 +42,8 @@ mod people_speech_tests;
 mod popup_tooltip_tests;
 #[cfg(test)]
 mod profile_hint_tests;
+#[cfg(test)]
+mod settings_speech_tests;
 pub mod shell;
 pub mod shortcuts_dialog;
 #[cfg(test)]

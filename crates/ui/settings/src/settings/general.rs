@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_news, read_text};
 use std::time::Duration;
 
 use app_base::user_activity;
@@ -20,7 +21,9 @@ use crate::notify::NotificationCenter;
 use crate::notify::rules::Settings;
 use crate::theme;
 use crate::views::app_hooks::UserInputHandle;
-use crate::views::settings_rows::{Choice, caption, control_row, select, text_button, toggle_row};
+use crate::views::settings_rows::{
+    Choice, Detail, caption, control_row, select, text_button, toggle_row,
+};
 use crate::views::widgets::icon;
 
 const CHIP_HEIGHT: f32 = 24.;
@@ -38,7 +41,7 @@ fn startup_rows(center: &Entity<NotificationCenter>, cx: &App) -> [Stateful<Div>
             theme::text_muted(),
             startup.auto_start,
         )
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             auto_start_center.update(cx, |center, cx| {
                 center.set_auto_start(!startup.auto_start, cx)
             })
@@ -50,9 +53,11 @@ fn startup_rows(center: &Entity<NotificationCenter>, cx: &App) -> [Stateful<Div>
             theme::text_muted(),
             startup.open_in_background,
         )
-        .when(!startup.auto_start, |row| row.opacity(DISABLED_OPACITY))
+        .when(!startup.auto_start, |row| {
+            row.opacity(DISABLED_OPACITY).aria_disabled(true)
+        })
         .when(startup.auto_start, |row| {
-            row.on_click(move |_, _, cx| {
+            row.on_press(move |_, _, cx| {
                 background_center.update(cx, |center, cx| {
                     center.set_open_in_background(!startup.open_in_background, cx)
                 })
@@ -71,7 +76,7 @@ fn teams_links_row(center: &Entity<NotificationCenter>, cx: &App) -> Stateful<Di
         theme::text_muted(),
         on,
     )
-    .on_click(move |_, _, cx| center.update(cx, |center, cx| center.set_teams_links(!on, cx)))
+    .on_press(move |_, _, cx| center.update(cx, |center, cx| center.set_teams_links(!on, cx)))
 }
 
 pub fn render(
@@ -144,7 +149,7 @@ pub fn render(
                     detail,
                     text_button("settings-out-of-office", tr("settings.general.schedule"))
                         .debug_selector(|| "settings-out-of-office".into())
-                        .on_click(move |_, window, cx| {
+                        .on_press(move |_, window, cx| {
                             crate::views::out_of_office_dialog::open_out_of_office_dialog(
                                 out_of_office_app.clone(),
                                 window,
@@ -166,7 +171,7 @@ fn spellcheck_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
         theme::text_muted(),
         enabled,
     )
-    .on_click(move |_, _, cx| {
+    .on_press(move |_, _, cx| {
         toggle_app.update(cx, |state, cx| state.set_spellcheck_enabled(!enabled, cx))
     })
     .into_any_element();
@@ -179,12 +184,12 @@ fn spellcheck_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
         .map(|code| crate::spellcheck::native_name(code).to_owned())
         .collect();
     let detail = if failed.is_empty() {
-        tr("settings.general.spellcheck_languages_detail")
+        tr("settings.general.spellcheck_languages_detail").into()
     } else {
-        tr_with(
+        Detail::news(tr_with(
             "settings.general.spellcheck_download_failed",
             &[("languages", &failed.join(", "))],
-        )
+        ))
     };
     vec![
         toggle,
@@ -198,6 +203,8 @@ fn spellcheck_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
 }
 
 fn language_chip(label: String, remove: Option<(String, Entity<AppState>)>) -> Div {
+    let chip_id = SharedString::from(format!("settings-spellcheck-language-{label}"));
+    let remove_label = joined([tr("common.remove"), label.clone()]);
     h_flex()
         .h(px(CHIP_HEIGHT))
         .pl(px(8.))
@@ -208,7 +215,10 @@ fn language_chip(label: String, remove: Option<(String, Entity<AppState>)>) -> D
         .bg(theme::surface_raised())
         .text_size(theme::text_small())
         .text_color(theme::text_strong())
-        .child(label)
+        .child(match remove {
+            Some(_) => read_text(chip_id, label),
+            None => read_news(chip_id, label),
+        })
         .children(remove.map(|(code, app)| {
             div()
                 .id(SharedString::from(format!(
@@ -220,8 +230,9 @@ fn language_chip(label: String, remove: Option<(String, Entity<AppState>)>) -> D
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .button_named(remove_label)
                 .child(icon(IconName::X, 10., theme::text_faint()))
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     app.update(cx, |state, cx| state.remove_spellcheck_language(&code, cx))
                 })
         }))
@@ -282,7 +293,7 @@ fn settings_toggle(
     change: fn(&mut Settings),
 ) -> Stateful<Div> {
     let center = center.clone();
-    toggle_row(id, title, detail, theme::text_muted(), enabled).on_click(move |_, _, cx| {
+    toggle_row(id, title, detail, theme::text_muted(), enabled).on_press(move |_, _, cx| {
         center.update(cx, |center, cx| center.update_settings(cx, change))
     })
 }
@@ -304,7 +315,7 @@ fn confirm_quit_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
         theme::text_muted(),
         enabled,
     )
-    .on_click(move |_, window, _| {
+    .on_press(move |_, window, _| {
         crate::quit_confirm::save_confirm(&store, !enabled);
         window.refresh();
     })
@@ -321,7 +332,7 @@ fn reopen_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
         theme::text_muted(),
         enabled,
     )
-    .on_click(move |_, window, _| {
+    .on_press(move |_, window, _| {
         crate::reopen_view::save_reopen(&store, !enabled);
         window.refresh();
     })
@@ -329,7 +340,7 @@ fn reopen_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
 
 /// Local database, one value per account for every org (ADR 0066). Teams has no such setting;
 /// it always uses five minutes, the default here (#774). Applied at the next sample.
-fn away_after_row(app: &Entity<AppState>, cx: &App) -> Div {
+fn away_after_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     let store = app.read(cx).store.clone();
     let current = user_activity::load_away_after(&store);
     let choice = |away_after: Option<Duration>| {
@@ -417,14 +428,14 @@ fn install_rows(center: &Entity<NotificationCenter>, cx: &App) -> Vec<AnyElement
             };
             buttons = buttons.child(
                 text_button("settings-install", label)
-                    .on_click(|_, _, cx| linux_install::install_now(cx)),
+                    .on_press(|_, _, cx| linux_install::install_now(cx)),
             );
         }
         if installation != Installation::NotInstalled {
             let center = center.clone();
             buttons = buttons.child(
                 text_button("settings-install-remove", tr("install.remove"))
-                    .on_click(move |_, _, cx| linux_install::remove(&center, cx)),
+                    .on_press(move |_, _, cx| linux_install::remove(&center, cx)),
             );
         }
         let mut rows =
@@ -439,7 +450,7 @@ fn install_rows(center: &Entity<NotificationCenter>, cx: &App) -> Vec<AnyElement
                     theme::text_muted(),
                     asks,
                 )
-                .on_click(move |_, _, cx| linux_install::set_asks_on_start(!asks, cx))
+                .on_press(move |_, _, cx| linux_install::set_asks_on_start(!asks, cx))
                 .into_any_element(),
             );
         }
@@ -480,7 +491,7 @@ fn update_rows(cx: &App) -> Vec<AnyElement> {
             theme::text_muted(),
             automatic,
         )
-        .on_click(move |_, _, cx| crate::linux_update::set_enabled(!automatic, cx))
+        .on_press(move |_, _, cx| crate::linux_update::set_enabled(!automatic, cx))
         .into_any_element(),
         toggle_row(
             "settings-nightly-updates",
@@ -489,13 +500,13 @@ fn update_rows(cx: &App) -> Vec<AnyElement> {
             theme::text_muted(),
             nightly,
         )
-        .on_click(move |_, _, cx| crate::linux_update::set_nightly(!nightly, cx))
+        .on_press(move |_, _, cx| crate::linux_update::set_nightly(!nightly, cx))
         .into_any_element(),
         control_row(
             tr("install.updates_title"),
             tr_args(detail_key, &version_args),
             text_button("settings-check-updates", tr("install.check_now"))
-                .on_click(|_, _, cx| crate::linux_update::check(true, cx)),
+                .on_press(|_, _, cx| crate::linux_update::check(true, cx)),
         )
         .into_any_element(),
     ]
@@ -512,7 +523,7 @@ fn os_sso_row(app: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
         theme::text_muted(),
         on,
     )
-    .on_click(move |_, _, cx| {
+    .on_press(move |_, _, cx| {
         if let Err(error) = account_context::set_os_sso_wanted(&account, !on) {
             app_base::diagnostics::record(format!("os sso: choice not saved: {error}"));
         }
@@ -679,6 +690,7 @@ fn never_chips(app: &Entity<AppState>, target: &str, cx: &App) -> Div {
         .collect();
     let chips = never.iter().map(|code| {
         let (remove_app, remove_code) = (app.clone(), code.clone());
+        let name = translation.language_name(code);
         h_flex()
             .h(px(CHIP_HEIGHT))
             .pl(px(8.))
@@ -688,7 +700,10 @@ fn never_chips(app: &Entity<AppState>, target: &str, cx: &App) -> Div {
             .bg(theme::surface_raised())
             .text_size(theme::text_small())
             .text_color(theme::text_strong())
-            .child(translation.language_name(code))
+            .child(read_text(
+                SharedString::from(format!("settings-never-{code}")),
+                name.clone(),
+            ))
             .child(
                 div()
                     .id(SharedString::from(format!("settings-never-remove-{code}")))
@@ -698,8 +713,9 @@ fn never_chips(app: &Entity<AppState>, target: &str, cx: &App) -> Div {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
+                    .button_named(joined([tr("common.remove"), name]))
                     .child(icon(IconName::X, 10., theme::text_faint()))
-                    .on_click(move |_, _, cx| {
+                    .on_press(move |_, _, cx| {
                         remove_app.update(cx, |state, cx| {
                             state.allow_translating_language(&remove_code, cx)
                         })
@@ -734,6 +750,7 @@ fn add_language_button(id: &'static str, choices: Vec<Choice>) -> impl IntoEleme
         .text_size(theme::text_small())
         .text_color(theme::accent_text())
         .label(format!("+ {}", tr("common.add")))
+        .accessibility_label(tr("common.add"))
         .dropdown_menu(move |menu, _, _| {
             choices.iter().fold(
                 menu.max_h(px(LANGUAGE_MENU_HEIGHT)).scrollable(true),

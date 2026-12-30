@@ -1,3 +1,6 @@
+use app_ui_kit::spoken::{
+    SpokenControl as _, announcement, joined, open_words, read_heading, read_text,
+};
 use std::path::{Path, PathBuf};
 
 use app_base::support::{
@@ -7,7 +10,6 @@ use app_base::support::{
 use app_ui_kit::render::{layout_blocks, render_blocks, strip_image_placeholders};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -33,6 +35,8 @@ enum PreviewKind {
 struct FilePreview {
     name: String,
     text: String,
+    /// The text without Markdown signs, for a screen reader.
+    plain_text: SharedString,
     kind: PreviewKind,
     truncated: bool,
 }
@@ -123,14 +127,17 @@ impl HelpView {
                 truncated,
                 binary,
             }) => {
+                let text = if binary {
+                    tr("settings.help.preview_binary")
+                } else {
+                    text
+                };
+                let kind = if binary { PreviewKind::Text } else { kind };
                 self.preview = Some(FilePreview {
                     name,
-                    text: if binary {
-                        tr("settings.help.preview_binary")
-                    } else {
-                        text
-                    },
-                    kind: if binary { PreviewKind::Text } else { kind },
+                    plain_text: plain_text(&text, kind),
+                    text,
+                    kind,
                     truncated: truncated && !binary,
                 });
             }
@@ -139,9 +146,11 @@ impl HelpView {
                     .read(cx)
                     .diagnostics
                     .record(format!("support preview: {error}"));
+                let text = tr("settings.help.preview_error");
                 self.preview = Some(FilePreview {
                     name,
-                    text: tr("settings.help.preview_error"),
+                    plain_text: plain_text(&text, PreviewKind::Text),
+                    text,
                     kind: PreviewKind::Text,
                     truncated: false,
                 });
@@ -162,10 +171,8 @@ impl HelpView {
             .p(px(4.))
             .rounded(px(6.))
             .hover(|button| button.bg(theme::row_hover()))
-            .tooltip(|window, cx| {
-                Tooltip::new(tr("settings.help.copy_path_tooltip")).build(window, cx)
-            })
-            .on_click(move |_, _, cx| {
+            .icon_button_named(tr("settings.help.copy_path_tooltip"))
+            .on_press(move |_, _, cx| {
                 cx.stop_propagation();
                 cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
             })
@@ -179,11 +186,13 @@ impl HelpView {
         copy_id: &'static str,
         open_id: &'static str,
         cx: &App,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let title = title.into();
         let app = self.app.clone();
         let path = folder.as_ref().map(|folder| folder.display().to_string());
         v_flex()
+            .id(title.clone())
+            .group_named(title.clone())
             .w_full()
             .px(px(ROW_INSET))
             .py(px(12.))
@@ -209,7 +218,7 @@ impl HelpView {
                             .map(|path| Self::copy_path_button(copy_id, path)),
                     )
                     .child(
-                        text_button(open_id, tr("common.open")).on_click(move |_, _, cx| {
+                        text_button(open_id, tr("common.open")).on_press(move |_, _, cx| {
                             app.update(cx, |state, cx| {
                                 state.open_local_folder(folder.clone(), cx);
                             });
@@ -225,7 +234,10 @@ impl HelpView {
                     .line_height(px(18.))
                     .text_color(theme::text_muted())
                     .whitespace_normal()
-                    .child(path.unwrap_or_else(|| tr("common.unknown"))),
+                    .child(read_text(
+                        "path",
+                        path.unwrap_or_else(|| tr("common.unknown")),
+                    )),
             )
     }
 
@@ -234,6 +246,7 @@ impl HelpView {
         let toggle_dir = directory.clone();
         let delete_dir = directory.clone();
         let expanded = self.expanded.as_ref() == Some(&directory);
+        let is_open = cx.entity();
         v_flex()
             .w_full()
             .child(
@@ -257,9 +270,14 @@ impl HelpView {
                             .items_center()
                             .cursor_pointer()
                             .hover(|row| row.bg(theme::popup_hover()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.toggle_expand(toggle_dir.clone(), cx);
-                            }))
+                            .button_named(joined([entry.name.clone(), open_words(expanded)]))
+                            .on_fold(
+                                expanded,
+                                move |cx| is_open.read(cx).expanded.as_ref() == Some(&directory),
+                                cx.listener(move |this, _, _, cx| {
+                                    this.toggle_expand(toggle_dir.clone(), cx);
+                                }),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -275,7 +293,8 @@ impl HelpView {
                             SharedString::from(format!("settings-help-delete-{}", entry.name)),
                             tr("common.delete"),
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .aria_label(joined([tr("common.delete"), entry.name.clone()]))
+                        .on_press(cx.listener(move |this, _, _, cx| {
                             this.delete_bundle(delete_dir.clone(), cx);
                         })),
                     ),
@@ -303,7 +322,8 @@ impl HelpView {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|row| row.bg(theme::popup_hover()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .button_named(label.clone())
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         this.open_preview(path.clone(), cx);
                     }))
                     .child(
@@ -326,7 +346,10 @@ impl HelpView {
                         .py(px(8.))
                         .text_size(theme::text_label())
                         .text_color(theme::text_muted())
-                        .child(tr("settings.help.packages_empty")),
+                        .child(read_text(
+                            "settings-help-no-packages",
+                            tr("settings.help.packages_empty"),
+                        )),
                 )
             })
             .children(
@@ -345,6 +368,8 @@ impl HelpView {
                 let blocks =
                     strip_image_placeholders(layout_blocks(&teams_core::html_to_spans(&html)));
                 div()
+                    .id("settings-help-preview-text")
+                    .text_reading(preview.plain_text.clone())
                     .w_full()
                     .min_w(px(0.))
                     .text_size(theme::text_label())
@@ -361,7 +386,10 @@ impl HelpView {
                 .line_height(px(18.))
                 .text_color(theme::text_muted())
                 .whitespace_normal()
-                .child(preview.text.clone())
+                .child(read_text(
+                    "settings-help-preview-text",
+                    preview.plain_text.clone(),
+                ))
                 .into_any_element(),
         }
     }
@@ -383,7 +411,7 @@ impl HelpView {
                     .items_center()
                     .child(
                         text_button("settings-help-preview-back", tr("common.close"))
-                            .on_click(cx.listener(|this, _, _, cx| this.close_preview(cx))),
+                            .on_press(cx.listener(|this, _, _, cx| this.close_preview(cx))),
                     )
                     .child(
                         div()
@@ -392,16 +420,26 @@ impl HelpView {
                             .text_size(theme::text_body())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
-                            .child(preview.name.clone()),
+                            .child(read_heading(
+                                "settings-help-preview-name",
+                                preview.name.clone(),
+                            )),
                     ),
             )
+            .child(announcement(
+                "settings-help-preview-news",
+                preview.name.clone(),
+            ))
             .when(preview.truncated, |column| {
                 column.child(
                     div()
                         .flex_none()
                         .text_size(theme::text_small())
                         .text_color(theme::text_muted())
-                        .child(tr("settings.help.preview_truncated")),
+                        .child(read_text(
+                            "settings-help-preview-truncated",
+                            tr("settings.help.preview_truncated"),
+                        )),
                 )
             })
             .child(
@@ -468,7 +506,7 @@ impl HelpView {
                     theme::text_muted(),
                     debug_on,
                 )
-                .on_click(cx.listener(move |_, _, _, cx| {
+                .on_press(cx.listener(move |_, _, _, cx| {
                     toggle_app.update(cx, |state, cx| {
                         state.set_diagnostics_enabled(!debug_on, cx);
                     });
@@ -484,7 +522,7 @@ impl HelpView {
                         "settings-help-clear-logs",
                         tr("settings.help.clear_logs_button"),
                     )
-                    .on_click(cx.listener(move |_, _, _, cx| {
+                    .on_press(cx.listener(move |_, _, _, cx| {
                         clear_app.update(cx, |state, cx| state.clear_diagnostic_logs(cx));
                         cx.notify();
                     })),
@@ -513,7 +551,10 @@ impl HelpView {
                     .text_color(theme::text_muted())
                     .pb(px(8.))
                     .px(px(ROW_INSET))
-                    .child(tr("settings.help.detail")),
+                    .child(read_text(
+                        "settings-help-detail",
+                        tr("settings.help.detail"),
+                    )),
             )
             .child(control_row(
                 tr("settings.help.create_bundle"),
@@ -522,7 +563,7 @@ impl HelpView {
                     "settings-help-bundle",
                     tr("settings.help.create_bundle_button"),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     create_app.update(cx, |state, _| match state.create_support_bundle() {
                         Ok(bundle) => AppState::reveal_support_bundle(&bundle),
                         Err(error) => state.diagnostics.record(format!("support bundle: {error}")),
@@ -537,7 +578,7 @@ impl HelpView {
                     "settings.help.open_issue_detail",
                     &[("repository", app_base::repository::REPOSITORY)],
                 ),
-                text_button("settings-help-issue", tr("settings.help.open_issue_button")).on_click(
+                text_button("settings-help-issue", tr("settings.help.open_issue_button")).on_press(
                     cx.listener(move |this, _, _, cx| {
                         issue_app.update(cx, |state, cx| {
                             if let Err(error) = state.open_github_issue_with_bundle(cx) {
@@ -552,7 +593,7 @@ impl HelpView {
             .child(control_row(
                 tr("settings.help.copy_summary"),
                 tr("settings.help.copy_summary_detail"),
-                text_button("settings-help-copy", tr("settings.help.copy_button")).on_click(
+                text_button("settings-help-copy", tr("settings.help.copy_button")).on_press(
                     move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copy_summary.clone()));
                     },
@@ -561,14 +602,14 @@ impl HelpView {
             .child(control_row(
                 tr("settings.help.open_logs"),
                 tr("settings.help.open_logs_detail"),
-                text_button("settings-help-logs", tr("common.open")).on_click(move |_, _, cx| {
+                text_button("settings-help-logs", tr("common.open")).on_press(move |_, _, cx| {
                     logs_app.update(cx, |state, cx| state.open_logs_folder(cx));
                 }),
             ))
             .child(control_row(
                 tr("settings.help.third_party"),
                 tr("settings.help.third_party_detail"),
-                text_button("settings-help-third-party", tr("common.open")).on_click(
+                text_button("settings-help-third-party", tr("common.open")).on_press(
                     move |_, _, cx| {
                         let browser = external_browser::load(&notice_app.read(cx).store);
                         let url = app_base::version::third_party_notice_url();
@@ -583,6 +624,13 @@ struct ReadPreview {
     text: String,
     truncated: bool,
     binary: bool,
+}
+
+fn plain_text(text: &str, kind: PreviewKind) -> SharedString {
+    match kind {
+        PreviewKind::Markdown => teams_core::Draft::from_markdown(text).plain_text().into(),
+        PreviewKind::Text => text.to_owned().into(),
+    }
 }
 
 fn read_preview_text(path: &Path) -> std::io::Result<ReadPreview> {

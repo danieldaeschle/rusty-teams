@@ -1,5 +1,6 @@
 //! Teams' "Manage blocked contacts".
 
+use app_ui_kit::spoken::SpokenControl as _;
 use chatsvc::emotions::user_id_from_mri;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -8,9 +9,7 @@ use gpui_kit::*;
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::runtime;
-use crate::theme;
-use crate::views::settings_rows::{caption, control_row, titled};
-use crate::views::settings_rows::{row, text_button};
+use crate::views::settings_rows::{caption, control_row, listed_row, note_row, text_button};
 
 #[derive(Clone, Debug, PartialEq)]
 struct BlockedContact {
@@ -28,6 +27,7 @@ pub struct BlockedContactsView {
     app: Entity<AppState>,
     contacts: Contacts,
     unblock_failed: bool,
+    tries: usize,
 }
 
 impl BlockedContactsView {
@@ -36,6 +36,7 @@ impl BlockedContactsView {
             app,
             contacts: Contacts::Loading,
             unblock_failed: false,
+            tries: 0,
         };
         view.load(cx);
         view
@@ -84,12 +85,14 @@ impl BlockedContactsView {
         let Some(engine) = state.engine.clone().filter(|_| !state.mode.read_only) else {
             return;
         };
+
         let person = mri.clone();
         let sent = runtime::spawn(async move { engine.unblock_person(&person).await });
         cx.spawn(async move |this, cx| {
             let unblocked = matches!(sent.await, Ok(Ok(())));
             this.update(cx, |view, cx| {
                 view.unblock_failed = !unblocked;
+                view.tries += 1;
                 if let Contacts::Ready(contacts) = &mut view.contacts
                     && unblocked
                 {
@@ -110,23 +113,20 @@ impl BlockedContactsView {
     ) -> AnyElement {
         let mri = contact.mri.clone();
         let button = text_button(("settings-unblock", index), tr("settings.chats.unblock"))
-            .on_click(cx.listener(move |this, _, _, cx| this.unblock(mri.clone(), cx)));
-        control_row(contact.name.clone(), "", button).into_any_element()
+            .on_press(cx.listener(move |this, _, _, cx| this.unblock(mri.clone(), cx)));
+        let row = control_row(contact.name.clone(), "", button);
+        listed_row(("settings-blocked-contact", index), row).into_any_element()
     }
 }
 
 impl Render for BlockedContactsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let note = |key: &str| {
-            row()
-                .child(titled(tr(key), "", theme::text_muted()))
-                .into_any_element()
-        };
+        let note = |key: &str| note_row(tr(key), "").aria_live_polite();
         let rows = match &self.contacts {
-            Contacts::Loading => vec![note("settings.chats.blocked_loading")],
-            Contacts::Failed => vec![note("settings.chats.blocked_failed")],
+            Contacts::Loading => vec![note("settings.chats.blocked_loading").into_any_element()],
+            Contacts::Failed => vec![note("settings.chats.blocked_failed").into_any_element()],
             Contacts::Ready(contacts) if contacts.is_empty() => {
-                vec![note("settings.chats.no_blocked")]
+                vec![note("settings.chats.no_blocked").into_any_element()]
             }
             Contacts::Ready(contacts) => contacts
                 .iter()
@@ -139,7 +139,11 @@ impl Render for BlockedContactsView {
             .child(caption(tr("settings.caption.blocked_contacts")))
             .children(rows)
             .when(self.unblock_failed, |list| {
-                list.child(note("settings.chats.unblock_failed"))
+                // The same words are said again after another try.
+                list.child(listed_row(
+                    ("settings-unblock-failed", self.tries),
+                    note("settings.chats.unblock_failed"),
+                ))
             })
     }
 }
