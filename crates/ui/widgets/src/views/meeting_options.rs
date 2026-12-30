@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use calling::MeetingOptions;
-use calling::meeting_options::LabelOption;
+use calling::meeting_options::{LabelChoice, LabelOption};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -20,6 +20,7 @@ use crate::theme;
 
 const FIELD_HEIGHT: f32 = 36.;
 const DROPDOWN_WIDTH: f32 = 210.;
+const LABEL_MENU_HEIGHT: f32 = 320.;
 
 pub type EditOptions = Rc<dyn Fn(&dyn Fn(&mut MeetingOptions), &mut App)>;
 
@@ -78,40 +79,64 @@ fn choice_dropdown(
         .into_any_element()
 }
 
-fn label_dropdown(edit_options: &EditOptions, label: &LabelOption) -> AnyElement {
-    let edit_options = edit_options.clone();
-    let LabelOption { current, choices } = label.clone();
-    Button::new("options-sensitivity")
-        .label(match current.name.as_str() {
-            "" => tr("calls.options.no_label"),
-            _ => current.title(),
-        })
+/// The menu of sensitivity labels, with "None" for no label.
+pub fn label_menu(
+    button: Button,
+    current: &LabelChoice,
+    choices: Vec<LabelChoice>,
+    on_pick: impl Fn(LabelChoice, &mut App) + 'static,
+) -> AnyElement {
+    let current = current.clone();
+    let on_pick = Rc::new(on_pick);
+    button
+        .label(label_title(&current))
         .icon(IconName::ChevronDown)
-        .ghost()
-        .h(px(FIELD_HEIGHT))
         .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            choices
-                .iter()
-                .fold(popup.min_w(px(DROPDOWN_WIDTH)), |popup, choice| {
-                    let edit_options = edit_options.clone();
-                    let picked = choice.clone();
-                    popup.item(
-                        PopupMenuItem::new(choice.title())
-                            .checked(choice.id == current.id)
-                            .on_click(move |_, _, cx| {
-                                edit_options(
-                                    &|options| {
-                                        if let Some(label) = &mut options.sensitivity_label {
-                                            label.current = picked.clone();
-                                        }
-                                    },
-                                    cx,
-                                )
-                            }),
-                    )
-                })
+            let popup = popup
+                .min_w(px(DROPDOWN_WIDTH))
+                .max_h(px(LABEL_MENU_HEIGHT))
+                .scrollable(true);
+            choices.iter().cloned().fold(popup, |popup, choice| {
+                let on_pick = on_pick.clone();
+                popup.item(
+                    PopupMenuItem::new(label_title(&choice))
+                        .checked(choice.id == current.id)
+                        .on_click(move |_, _, cx| on_pick(choice.clone(), cx)),
+                )
+            })
         })
         .into_any_element()
+}
+
+fn label_title(label: &LabelChoice) -> String {
+    match label.name.as_str() {
+        "" => tr("calls.options.no_label"),
+        _ => label.title(),
+    }
+}
+
+fn label_dropdown(edit_options: &EditOptions, label: &LabelOption) -> AnyElement {
+    let edit_options = edit_options.clone();
+    let button = Button::new("options-sensitivity")
+        .debug_selector(|| "options-sensitivity".into())
+        .ghost()
+        .h(px(FIELD_HEIGHT));
+    label_menu(
+        button,
+        &label.current,
+        label.choices.clone(),
+        move |picked, cx| {
+            edit_options(
+                &|options| {
+                    if let Some(label) = &mut options.sensitivity_label {
+                        label.current = picked.clone();
+                        label.lowering_reason = None;
+                    }
+                },
+                cx,
+            )
+        },
+    )
 }
 
 fn switch_field(

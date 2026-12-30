@@ -953,6 +953,7 @@ calls:
     rooms_series_hint: "空き状況は最初の会議のものです。終了日のない定期的な会議は、会議室に辞退されることがあります。"
     rooms_not_booked: "会議を作成しましたが、Outlook の予定表には保存されていないため、会議室は予約されていない可能性があります。%{url}"
     options_not_set: "会議の一部のオプションを設定できませんでした。会議を開いて確認してください。"
+    label_required: "組織では、会議を保存する前に、秘密度ラベルを追加する必要があります。"
     show_as: 予定の公開方法
     show_as_free: 空き時間
     show_as_working_elsewhere: 他の場所で作業中
@@ -1181,6 +1182,12 @@ calls:
       specific_people: "特定のユーザー"
     loading: "会議のオプションを読み込んでいます..."
     no_label: "なし"
+    label_reason_title: "理由が必要です"
+    label_reason_text: "組織が会議の秘密度の変更理由を求めています"
+    label_reason_not_needed: "以前のラベルは適用しません"
+    label_reason_wrong: "以前のラベルが正しくありません"
+    label_reason_other: "その他 (説明が必要です)"
+    label_reason_confirm: "確認"
     presenters: "発表できるユーザー"
     phone_bypasses_lobby: "ダイヤルインしているユーザーはロビーをバイパスできる"
     reactions: "リアクションを許可"
@@ -1294,6 +1301,7 @@ calls:
   view:
     chat_bubbles: "チャットの吹き出し"
     hide_me: "自分を非表示"
+    label_changed: "会議が %{label} に変更されました"
     hide_no_video: "ビデオなしの参加者を非表示"
     hide_timer: "ミーティング タイマーを非表示にします"
     layout: "レイアウト"

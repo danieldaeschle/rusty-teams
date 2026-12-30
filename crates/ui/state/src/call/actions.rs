@@ -1169,7 +1169,10 @@ impl AppState {
             &update,
             CallUpdate::Capability(capability) if capability.sensitivity_label.is_some()
         );
+        let label_before = call.model.capability.sensitivity_label;
         call.model.apply(update);
+        let relabelled = (call.model.capability.sensitivity_label)
+            .filter(|label| label_before.is_some_and(|before| before != *label));
         let turned: Vec<(calling::Modality, bool)> = turned_off
             .into_iter()
             .map(|(modality, before)| (modality, before, call.model.turned_off_for_me(modality)))
@@ -1181,6 +1184,10 @@ impl AppState {
         }
         if labelled {
             self.load_sensitivity_labels(cx);
+        }
+        if let Some(label) = relabelled.and_then(|id| self.sensitivity_labels.get(id)) {
+            let text = tr_with("calls.view.label_changed", &[("label", &label.name)]);
+            self.raise_notice(text, None, cx);
         }
         let Some(call) = self.call.as_mut().filter(|call| call.id == call_id) else {
             return;

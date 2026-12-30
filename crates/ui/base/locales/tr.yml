@@ -1078,6 +1078,7 @@ calls:
     rooms_series_hint: "Uygunluk ilk toplantı içindir. Bir oda, bitiş tarihi olmayan bir seriyi reddedebilir."
     rooms_not_booked: "Toplantı oluşturuldu, ancak hiçbir Outlook takvimine kaydedilmedi; bu yüzden odalar ayrılmamış olabilir. %{url}"
     options_not_set: "Toplantı seçeneklerinin tümü ayarlanamadı. Kontrol etmek için toplantıyı açın."
+    label_required: "Kuruluşunuz, kaydedebilmeniz için önce toplantıya bir duyarlılık etiketi eklemenizi gerektiriyor."
     optional_people: "İsteğe bağlı katılımcılar"
     add_optional: "İsteğe bağlı katılımcı ekle"
     reminder: "Anımsatıcı"
@@ -1347,6 +1348,12 @@ calls:
       specific_people: "Belirli kişiler"
     loading: Toplantı seçenekleri yükleniyor...
     no_label: "Hiçbiri"
+    label_reason_title: "Gerekçe gerekiyor"
+    label_reason_text: "Kuruluşunuz, toplantı hassasiyetini değiştirmek için gerekçe gerektiriyor"
+    label_reason_not_needed: "Önceki etiket artık geçerli değil"
+    label_reason_wrong: "Önceki etiket yanlıştı"
+    label_reason_other: "Diğer (açıklama gerekli)"
+    label_reason_confirm: "Onayla"
     presenters: "Sunucu olabilecek kişiler"
     phone_bypasses_lobby: "Telefonla arayan kişiler lobide beklemez"
     reactions: Tepkilere izin ver
@@ -1471,6 +1478,7 @@ calls:
   view:
     chat_bubbles: Sohbet balonları
     hide_me: Beni gizle
+    label_changed: "Toplantı %{label} olarak değiştirildi"
     hide_no_video: Görüntüsü olmayan kişileri gizle
     hide_timer: "Toplantı zamanlayıcıyı gizle"
     layout: Düzen

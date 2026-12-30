@@ -90,6 +90,7 @@ impl AppState {
             return;
         };
         call.options_dialog = Some(OptionsDialog::loading());
+        self.load_sensitivity_labels(cx);
         self.send_call_command(CallCommand::LoadMeetingOptions);
         cx.notify();
     }
@@ -120,6 +121,21 @@ impl AppState {
         };
         edit(draft);
         cx.notify();
+    }
+
+    /// The organization wants to know why the running meeting gets a less sensitive label.
+    pub fn label_reason_missing(&self) -> bool {
+        self.sensitivity_labels.policy.lowering_needs_reason
+            && (self.call.as_ref())
+                .and_then(|call| call.options_dialog.as_ref())
+                .is_some_and(OptionsDialog::label_reason_missing)
+    }
+
+    pub fn save_with_label_reason(&mut self, reason: String, cx: &mut Context<Self>) {
+        if let Some(dialog) = (self.call.as_mut()).and_then(|call| call.options_dialog.as_mut()) {
+            dialog.set_label_reason(reason);
+        }
+        self.save_meeting_options(cx);
     }
 
     pub fn save_meeting_options(&mut self, cx: &mut Context<Self>) {

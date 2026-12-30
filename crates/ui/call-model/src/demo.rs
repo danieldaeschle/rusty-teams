@@ -1044,13 +1044,13 @@ pub fn demo_options() -> MeetingOptions {
         option("AttendanceReportEnabled", serde_json::json!(true)),
         serde_json::json!({
             "name": "SelectedSensitivityLabel",
-            "currentValue": {"id": "", "name": "None"},
+            "currentValue": {"id": DEMO_SENSITIVITY_LABEL, "name": "Staff only"},
             "values": [
                 {"id": "", "name": "None"},
-                {"id": "demo-public", "name": "Public"},
+                {"id": "demo-public", "name": "Public", "priority": 2},
                 {"id": "demo-internal", "name": "Internal", "subLabels": [
-                    {"id": DEMO_SENSITIVITY_LABEL, "name": "Staff only"},
-                    {"id": "demo-partners", "name": "With partners"},
+                    {"id": "demo-partners", "name": "With partners", "priority": 3},
+                    {"id": DEMO_SENSITIVITY_LABEL, "name": "Staff only", "priority": 4},
                 ]},
             ],
         }),

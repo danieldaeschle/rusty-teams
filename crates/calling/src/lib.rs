@@ -137,7 +137,7 @@ pub use health::{CallHealth, HealthSample, Limitation, NetworkLevel, TransportDe
 pub use hold::HoldState;
 pub use incoming_noise::set_incoming_noise_suppression;
 pub use level::SpeakingDetector;
-pub use meeting_options::{MeetingOptions, OptionPicks, OptionWrite};
+pub use meeting_options::{LabelChoice, LabelPick, MeetingOptions, OptionPicks, OptionWrite};
 pub use meeting_timer::{
     DEFAULT_TIMER_DURATION_MS, MAX_TIMER_DURATION_MS, MIN_TIMER_DURATION_MS, MeetingTimerAction,
     MeetingTimerState, TimerStatus, TimerTone, format_countdown, now_epoch_ms,
