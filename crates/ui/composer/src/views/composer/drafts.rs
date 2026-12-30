@@ -349,6 +349,7 @@ impl Composer {
         self.draft_save = None;
         self.saved_images = None;
         self.synced_draft = None;
+        self.loaded_draft = None;
         let Some(conversation_id) = self.draft_key() else {
             return;
         };

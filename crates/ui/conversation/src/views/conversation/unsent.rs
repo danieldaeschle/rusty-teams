@@ -248,6 +248,15 @@ mod tests {
 
                 view.set_composer_text("written first", window, cx);
                 assert_eq!(choose(view, &mara, window, cx), "written first");
+
+                assert_eq!(choose(view, &both, window, cx), "written first");
+                view.set_composer_text("", window, cx);
+                assert_eq!(choose(view, &mara, window, cx), "written first");
+                view.composer
+                    .update(cx, |composer, cx| composer.submit_current(window, cx));
+                // The same words again, but not the draft that was sent.
+                view.set_composer_text("written first", window, cx);
+                assert_eq!(choose(view, &both, window, cx), "written first");
             });
         })
         .unwrap();
