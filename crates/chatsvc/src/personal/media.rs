@@ -241,21 +241,32 @@ async fn download_avatar_mri(
     .await
 }
 
-/// Downloads an AMS or link-proxy image inside the personal tab using the page's consumer
-/// SkypeToken (never returned to Rust).
+/// Downloads an AMS, link-proxy, or personal OneDrive (`download.aspx`) image inside the
+/// personal tab using the page's token (never returned to Rust).
 pub async fn download_image(session: &Session, url: &str) -> Result<LinkImage> {
-    let Some(target) = personal_image_url(url) else {
+    let (target, args) = if let Some(target) = personal_image_url(url) {
+        let args = json!({
+            "url": target,
+            "method": "GET",
+            "headers": {},
+            "binary": true,
+            "authMode": "skype_token",
+        });
+        (target, args)
+    } else if let Some(target) = personal_content_download_url(url) {
+        let args = json!({
+            "url": target,
+            "method": "POST",
+            "headers": {},
+            "binary": true,
+            "authMode": "personal_content",
+        });
+        (target, args)
+    } else {
         return Err(Error::UnexpectedAnswer(format!(
-            "not a personal AMS or link image url: {url}"
+            "not a personal AMS, link, or OneDrive image url: {url}"
         )));
     };
-    let args = json!({
-        "url": target,
-        "method": "GET",
-        "headers": {},
-        "binary": true,
-        "authMode": "skype_token",
-    });
     fetch_image_view(&target, || async {
         let answer = session
             .run_page_script(App::Personal, &PERSONAL_COOKIE_FETCH, &args, false)
