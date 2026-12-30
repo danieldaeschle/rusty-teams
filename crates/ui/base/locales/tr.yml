@@ -1416,7 +1416,7 @@ calls:
     make_attendee: Katılımcı yap
     make_presenter: Sunucu yap
     more: Diğer
-    mute_notifications: "Bildirimleri sessize al"
+    mute_notifications: "Bildirimlerin sesini kapat"
     allow_notifications: "Bildirimlere izin ver"
     mute: Sesi kapat
     pin_for_me: Benim için sabitle

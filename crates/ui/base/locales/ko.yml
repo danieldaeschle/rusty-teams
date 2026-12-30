@@ -1416,7 +1416,7 @@ calls:
     make_attendee: "참석자로 지정"
     make_presenter: "발표자로 지정"
     more: "더 보기"
-    mute_notifications: "알림 음소거"
+    mute_notifications: "알림 끄기"
     allow_notifications: "알림 허용"
     mute: "음소거"
     pin_for_me: "나를 위해 고정"

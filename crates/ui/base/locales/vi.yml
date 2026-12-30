@@ -1416,7 +1416,7 @@ calls:
     make_attendee: "Đặt làm người tham dự"
     make_presenter: "Đặt làm diễn giả"
     more: "Xem thêm"
-    mute_notifications: "Tắt thông báo"
+    mute_notifications: "Tắt tiếng thông báo"
     allow_notifications: "Cho phép thông báo"
     mute: "Tắt micrô"
     pin_for_me: "Ghim cho tôi"

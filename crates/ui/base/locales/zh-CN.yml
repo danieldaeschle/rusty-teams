@@ -1416,7 +1416,7 @@ calls:
     make_attendee: "设为与会者"
     make_presenter: "设为演示者"
     more: "更多"
-    mute_notifications: "将通知静音"
+    mute_notifications: "静音通知"
     allow_notifications: "允许通知"
     mute: "静音"
     pin_for_me: "为我固定"
