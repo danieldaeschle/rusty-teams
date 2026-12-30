@@ -362,6 +362,27 @@ impl MessageCache {
     fn expandable(&self) -> bool {
         self.more && self.limit < MAX_SHARED_CACHE_LIMIT && self.pending.is_none() && !self.failed
     }
+
+    /// Messages past the limit would be loaded and never shown.
+    fn wants_server_history(&self) -> bool {
+        !self.expandable()
+            && !self.server_history_exhausted
+            && !self.server_history_loading
+            && self.limit < MAX_SHARED_CACHE_LIMIT
+    }
+
+    fn take_server_history(&mut self, loaded: Option<(usize, bool)>) {
+        self.server_history_loading = false;
+        let Some((count, more)) = loaded else {
+            self.server_history_failed = true;
+            return;
+        };
+        // An empty answer can still have moved on: only the server says that nothing is left.
+        self.server_history_exhausted = !more;
+        if count > 0 {
+            self.limit = (self.limit + count.max(SHARED_CACHE_STEP)).min(MAX_SHARED_CACHE_LIMIT);
+        }
+    }
 }
 
 pub(super) struct SharedState {
@@ -3469,10 +3490,7 @@ impl ConversationView {
     }
 
     fn can_load_older_shared_history(&self, cx: &App) -> bool {
-        if !self.current_message_cache(cx)
-            || self.shared.message_cache.expandable()
-            || self.shared.message_cache.server_history_exhausted
-        {
+        if !self.current_message_cache(cx) || !self.shared.message_cache.wants_server_history() {
             return false;
         }
         let Some(conversation_id) = self.conversation_id() else {
@@ -3491,10 +3509,7 @@ impl ConversationView {
     }
 
     fn load_older_shared_history(&mut self, generation: u64, cx: &mut Context<Self>) {
-        if !self.can_load_older_shared_history(cx)
-            || generation != self.shared.message_generation
-            || self.shared.message_cache.server_history_loading
-        {
+        if !self.can_load_older_shared_history(cx) || generation != self.shared.message_generation {
             return;
         }
         let Some(conversation_id) = self.conversation_id() else {
@@ -3529,42 +3544,23 @@ impl ConversationView {
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
             this.update(cx, |this, cx| {
-                let state = this.app.read(cx);
-                let current = state.shown
-                    && !this.covered
-                    && state.org_visibility_epoch() == epoch
-                    && Arc::ptr_eq(&state.store, &store)
-                    && this.conversation_id().as_deref() == Some(conversation_id.as_str())
-                    && this.shared.message_generation == generation;
-                if !current {
+                // Not the generation: the loaded messages, a new one and typing all change it.
+                let context = (conversation_id.clone(), epoch);
+                if this.shared.message_cache.context.as_ref() != Some(&context)
+                    || !this.shared.message_cache.matches_store(&store)
+                {
                     return;
                 }
-                this.shared.message_cache.server_history_loading = false;
-                match result {
-                    Ok(Ok(records)) => {
-                        let store_has_more = state
-                            .store
-                            .sync_state(&conversation_id)
-                            .ok()
-                            .flatten()
-                            .is_none_or(|sync| sync.has_more);
-                        if records.is_empty() || !store_has_more {
-                            this.shared.message_cache.server_history_exhausted = true;
-                        }
-                        if !records.is_empty()
-                            && this.shared.message_cache.limit < MAX_SHARED_CACHE_LIMIT
-                        {
-                            this.shared.message_cache.limit = (this.shared.message_cache.limit
-                                + records.len().max(SHARED_CACHE_STEP))
-                            .min(MAX_SHARED_CACHE_LIMIT);
-                        }
-                        this.refresh_shared_items(cx);
-                    }
-                    Ok(Err(_)) | Err(_) => {
-                        this.shared.message_cache.server_history_failed = true;
-                        cx.notify();
-                    }
+                let more = store.sync_state(&conversation_id).ok().flatten();
+                let more = more.is_none_or(|sync| sync.has_more);
+                let loaded = result.ok().and_then(Result::ok);
+                let loaded = loaded.map(|records| (records.len(), more));
+                let failed = loaded.is_none();
+                this.shared.message_cache.take_server_history(loaded);
+                if !failed {
+                    this.refresh_shared_items(cx);
                 }
+                cx.notify();
             })
             .ok();
         })
@@ -8030,6 +8026,30 @@ mod tests {
                 assert!(view.shared.message_cache.failed_limit.is_none());
             });
         }
+    }
+
+    #[test]
+    fn older_history_can_load_again_after_each_answer() {
+        let mut history = super::MessageCache::default();
+        history.server_history_loading = true;
+        assert!(!history.wants_server_history());
+        history.take_server_history(None);
+        assert!(history.server_history_failed && history.wants_server_history());
+        history.take_server_history(Some((3, true)));
+        assert_eq!(
+            history.limit,
+            super::INITIAL_SHARED_CACHE_LIMIT + super::SHARED_CACHE_STEP
+        );
+        assert!(history.wants_server_history());
+        history.take_server_history(Some((0, true)));
+        assert!(history.wants_server_history());
+        history.take_server_history(Some((0, false)));
+        assert!(!history.wants_server_history());
+        history = super::MessageCache {
+            limit: super::MAX_SHARED_CACHE_LIMIT,
+            ..Default::default()
+        };
+        assert!(!history.wants_server_history());
     }
 
     #[test]
