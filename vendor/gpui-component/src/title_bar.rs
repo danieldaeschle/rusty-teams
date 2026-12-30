@@ -663,7 +663,12 @@ impl RenderOnce for TitleBar {
                 .h(TITLE_BAR_HEIGHT)
                 // The macOS traffic lights are hidden in fullscreen, so their inset goes too.
                 .when(!(cfg!(target_os = "macos") && window.is_fullscreen()), |this| {
-                    this.pl(TITLE_BAR_LEFT_PADDING)
+                    // The traffic lights stay on the left in every language.
+                    if is_macos && gpui::mirrored() {
+                        this.pr(TITLE_BAR_LEFT_PADDING)
+                    } else {
+                        this.pl(TITLE_BAR_LEFT_PADDING)
+                    }
                 })
                 .border_b_1()
                 .border_color(cx.theme().title_bar_border)

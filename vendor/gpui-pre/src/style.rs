@@ -4,6 +4,7 @@ use std::{
     ops::Range,
 };
 
+use crate::mirror::{painted_corners, painted_edges};
 use crate::{
     AbsoluteLength, App, Background, BackgroundTag, BorderStyle, Bounds, ContentMask, Corners,
     CornersRefinement, CursorStyle, DefiniteLength, DevicePixels, Edges, EdgesRefinement, Font,
@@ -653,8 +654,9 @@ impl Style {
                     .border_color
                     .is_some_and(|color| !color.is_transparent())
                 {
-                    min.x += self.border_widths.left.to_pixels(rem_size);
-                    max.x -= self.border_widths.right.to_pixels(rem_size);
+                    let widths = painted_edges(self.border_widths.to_pixels(rem_size));
+                    min.x += widths.left;
+                    max.x -= widths.right;
                     min.y += self.border_widths.top.to_pixels(rem_size);
                     max.y -= self.border_widths.bottom.to_pixels(rem_size);
                 }
@@ -703,9 +705,7 @@ impl Style {
         }
 
         let rem_size = window.rem_size();
-        let corner_radii = self
-            .corner_radii
-            .to_pixels(rem_size)
+        let corner_radii = painted_corners(self.corner_radii.to_pixels(rem_size))
             .clamp_radii_for_quad_size(bounds.size);
 
         window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
@@ -742,7 +742,7 @@ impl Style {
         continuation(window, cx);
 
         if self.is_border_visible() {
-            let border_widths = self.border_widths.to_pixels(rem_size);
+            let border_widths = painted_edges(self.border_widths.to_pixels(rem_size));
             let mut background = self.border_color.unwrap_or_default();
             background.a = 0.;
             window.paint_quad(quad(

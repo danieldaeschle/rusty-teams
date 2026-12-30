@@ -396,7 +396,7 @@ fn aligned_body(
             VerticalAlignment::Center => body.justify_center(),
             VerticalAlignment::Bottom => body.justify_end(),
         })
-        .when(layout.rtl, |body| body.text_right())
+        .when(layout.rtl && !mirrored(), |body| body.text_right())
 }
 
 /// The items to draw, each with its place in the card.
@@ -787,7 +787,7 @@ fn columns_view(
     div()
         .flex()
         .map(|row| {
-            if layout.rtl {
+            if layout.rtl && !mirrored() {
                 row.flex_row_reverse()
             } else {
                 row.flex_row()

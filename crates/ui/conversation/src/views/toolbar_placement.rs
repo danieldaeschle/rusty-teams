@@ -109,6 +109,11 @@ fn toolbar_horizontal_offset(
     clamped_left - anchor.left()
 }
 
+/// The bounds as seen in a mirror at the left edge of the window.
+fn turned_around(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    Bounds::new(point(-bounds.right(), bounds.top()), bounds.size)
+}
+
 pub fn placed_toolbar(
     toolbar: impl IntoElement,
     timeline: TimelineBounds,
@@ -174,13 +179,15 @@ impl Element for PlacedToolbar {
     ) {
         let bar_width = window.layout_bounds(*bar_layout).size.width;
         let viewport = self.timeline.get();
-        let dx = toolbar_horizontal_offset(
-            bounds,
-            bar_width,
-            viewport,
-            px(self.right_inset),
-            self.overflow,
-        );
+        let shift = |anchor, viewport| {
+            let inset = px(self.right_inset);
+            toolbar_horizontal_offset(anchor, bar_width, viewport, inset, self.overflow)
+        };
+        let dx = if mirrored() {
+            -shift(turned_around(bounds), viewport.map(turned_around))
+        } else {
+            shift(bounds, viewport)
+        };
         let dy = toolbar_offset(bounds, viewport);
         window.with_element_offset(point(dx, dy), |window| self.bar.prepaint(window, cx));
     }
@@ -213,7 +220,53 @@ mod tests {
         SLOT_HEIGHT, TOOLBAR_GAP, ToolbarOverflow, ToolbarSide, toolbar_horizontal_offset,
         toolbar_offset, toolbar_side,
     };
-    use gpui_kit::{Bounds, point, px, size};
+    use gpui_kit::{
+        AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+        Render, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
+        set_mirrored_on_this_thread, size,
+    };
+
+    struct Message;
+
+    impl Render for Message {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let bar = div().debug_selector(|| "bar".into()).w(px(80.)).h(px(20.));
+            let overflow = ToolbarOverflow::Right;
+            div().size_full().pl(px(50.)).pt(px(100.)).child(
+                div()
+                    .debug_selector(|| "message".into())
+                    .relative()
+                    .w(px(200.))
+                    .h(px(40.))
+                    .child(super::placed_toolbar(
+                        bar,
+                        Default::default(),
+                        10.,
+                        overflow,
+                    )),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_bar_ends_with_its_message_in_both_directions(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        for from_right in [false, true] {
+            set_mirrored_on_this_thread(Some(from_right));
+            let window = cx.open_window(size(px(400.), px(300.)), |_, _| Message);
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            visual.run_until_parked();
+            let [bar, message] =
+                ["bar", "message"].map(|name| visual.debug_bounds(name).expect(name));
+            set_mirrored_on_this_thread(None);
+            let gap = if from_right {
+                bar.left() - message.left()
+            } else {
+                message.right() - bar.right()
+            };
+            assert_eq!(gap, px(10.), "from the right: {from_right}");
+        }
+    }
 
     fn span(top: f32, bottom: f32) -> Bounds<gpui_kit::Pixels> {
         Bounds::new(point(px(0.), px(top)), size(px(400.), px(bottom - top)))

@@ -42,7 +42,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             .rev()
             .chain(row + 1..self.text.lines_len())
             .find_map(|row| self.row_reads_from_right(row))
-            .unwrap_or(false)
+            .unwrap_or_else(gpui::mirrored)
     }
 
     /// The direction of a line by its own letters, `None` without any.

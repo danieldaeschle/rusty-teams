@@ -128,12 +128,11 @@ impl SelectableRichText {
     }
 
     fn direction_alignment(&self, window: &Window) -> Option<TextStyleRefinement> {
-        (self.right_to_left && window.text_style().text_align == TextAlign::Left).then(|| {
-            TextStyleRefinement {
+        (self.right_to_left != mirrored() && window.text_style().text_align == TextAlign::Left)
+            .then(|| TextStyleRefinement {
                 text_align: Some(TextAlign::Right),
                 ..Default::default()
-            }
-        })
+            })
     }
 
     pub fn links(mut self, links: Vec<(Range<usize>, String)>) -> Self {
