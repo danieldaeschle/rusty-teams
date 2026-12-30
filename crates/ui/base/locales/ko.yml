@@ -1491,6 +1491,7 @@ calls:
     surprised: "놀란"
   recap:
     content: "콘텐츠"
+    new_window: "새 창에서 요약 열기"
     expires_many: "%{count}일 후 만료"
     expires_one: "1일 후 만료"
     view: "요약 보기"

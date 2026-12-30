@@ -758,7 +758,7 @@ impl ConversationView {
     }
 }
 
-fn drag_area(area: Div) -> Div {
+pub(super) fn drag_area(area: Div) -> Div {
     area.h_full()
         .on_mouse_down(MouseButton::Left, |_, window, _| {
             // The group rename button inside the title claims its own mouse press.

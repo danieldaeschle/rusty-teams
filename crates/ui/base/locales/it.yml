@@ -1491,6 +1491,7 @@ calls:
     surprised: "Sorpreso"
   recap:
     content: Contenuto
+    new_window: "Apri il riepilogo in una nuova finestra"
     expires_many: "Scade tra %{count} giorni"
     expires_one: Scade tra 1 giorno
     view: Visualizza riepilogo

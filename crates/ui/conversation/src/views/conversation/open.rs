@@ -186,7 +186,7 @@ impl ConversationView {
     /// A chat opened in a window of its own, in Saved or beside a call is read as usual, also when
     /// it was marked as unread before. The main window does this when it selects the chat.
     fn end_unread_mark(&self, cx: &mut Context<Self>) {
-        if !self.pinned || self.pinned_thread.is_some() {
+        if !self.pinned || self.pinned_thread.is_some() || self.recap_only {
             return;
         }
         if let Some(chat_id) = self.conversation_id() {
@@ -1906,7 +1906,7 @@ impl ConversationView {
     }
     pub(super) fn mark_read(&mut self, trigger: ReadTrigger, cx: &mut Context<Self>) {
         // Viewing one meeting must not mark the whole channel read.
-        if self.draft_active || self.pinned_thread.is_some() {
+        if self.draft_active || self.pinned_thread.is_some() || self.recap_only {
             return;
         }
         // Somebody new learns nothing before the account accepts the chat.

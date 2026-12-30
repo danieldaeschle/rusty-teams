@@ -1491,6 +1491,7 @@ calls:
     surprised: "驚訝"
   recap:
     content: "內容"
+    new_window: "在新視窗中開啟回顧"
     expires_many: "將於 %{count} 天後到期"
     expires_one: "將於 1 天後到期"
     view: "檢視回顧"

@@ -1491,6 +1491,7 @@ calls:
     surprised: "Zaskoczenie"
   recap:
     content: "Zawartość"
+    new_window: "Otwórz podsumowanie w nowym oknie"
     expires_many: "Wygasa za %{count} dni"
     expires_one: "Wygasa za 1 dzień"
     view: "Wyświetl podsumowanie"

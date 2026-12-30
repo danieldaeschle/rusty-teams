@@ -1491,6 +1491,7 @@ calls:
     surprised: "Ngạc nhiên"
   recap:
     content: "Nội dung"
+    new_window: "Mở bản tóm lược trong cửa sổ mới"
     expires_many: "Hết hạn sau %{count} ngày"
     expires_one: "Hết hạn sau 1 ngày"
     view: "Xem bản tóm lược"

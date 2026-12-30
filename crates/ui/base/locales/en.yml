@@ -1491,6 +1491,7 @@ calls:
     surprised: "Surprised"
   recap:
     content: "Content"
+    new_window: "Open recap in new window"
     expires_many: "Expires in %{count} days"
     expires_one: "Expires in 1 day"
     view: "View recap"

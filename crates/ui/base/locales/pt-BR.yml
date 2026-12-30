@@ -1491,6 +1491,7 @@ calls:
     surprised: "Surpreso"
   recap:
     content: "Conteúdo"
+    new_window: "Abrir resumo em uma nova janela"
     expires_many: "Expira em %{count} dias"
     expires_one: "Expira em 1 dia"
     view: "Exibir resumo"

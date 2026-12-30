@@ -1491,6 +1491,7 @@ calls:
     surprised: "Überrascht"
   recap:
     content: "Inhalt"
+    new_window: "Zusammenfassung im neuen Fenster öffnen"
     expires_many: "Läuft in %{count} Tagen ab"
     expires_one: "Läuft in 1 Tag ab"
     view: "Zusammenfassung anzeigen"

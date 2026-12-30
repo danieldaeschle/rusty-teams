@@ -1491,6 +1491,7 @@ calls:
     surprised: "متفاجئ"
   recap:
     content: "محتوى"
+    new_window: "فتح ملخص في نافذة جديدة"
     expires_many: "ينتهي خلال %{count} أيام"
     expires_one: "ينتهي خلال يوم واحد"
     view: "عرض الملخص"

@@ -1491,6 +1491,7 @@ calls:
     surprised: "Έκπληξη"
   recap:
     content: "Περιεχόμενο"
+    new_window: "Άνοιγμα σύνοψης σε νέο παράθυρο"
     expires_many: "Λήγει σε %{count} ημέρες"
     expires_one: "Λήγει σε 1 ημέρα"
     view: "Προβολή σύνοψης"

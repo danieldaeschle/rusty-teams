@@ -1491,6 +1491,7 @@ calls:
     surprised: "Удивляюсь"
   recap:
     content: "Содержимое"
+    new_window: "Открыть сводку в новом окне"
     expires_many: "Истекает через %{count} дн."
     expires_one: "Истекает через 1 день"
     view: "Просмотреть сводку"

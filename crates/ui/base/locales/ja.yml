@@ -1311,6 +1311,7 @@ calls:
     surprised: "びっくり"
   recap:
     content: "コンテンツ"
+    new_window: "要約を新しいウィンドウで開く"
     expires_many: "%{count} 日後に期限切れ"
     expires_one: "1 日後に期限切れ"
     view: "要約を表示"

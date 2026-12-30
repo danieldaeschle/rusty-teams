@@ -1491,6 +1491,7 @@ calls:
     surprised: "惊讶"
   recap:
     content: "内容"
+    new_window: "在新窗口中打开概括"
     expires_many: "%{count} 天后过期"
     expires_one: "1 天后过期"
     view: "查看概括"

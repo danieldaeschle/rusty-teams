@@ -1491,6 +1491,7 @@ calls:
     surprised: "Prekvapený"
   recap:
     content: "Obsah"
+    new_window: "Otvoriť rekapituláciu v novom okne"
     expires_many: "Platnosť vyprší o %{count} dní"
     expires_one: "Platnosť vyprší o 1 deň"
     view: "Zobraziť rekapituláciu"

@@ -1491,6 +1491,7 @@ calls:
     surprised: Şaşırmış
   recap:
     content: İçerik
+    new_window: "Özeti yeni pencerede aç"
     expires_many: "%{count} gün içinde sona eriyor"
     expires_one: 1 gün içinde sona eriyor
     view: Özeti görüntüle
