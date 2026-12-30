@@ -998,6 +998,8 @@ calls:
     you_spoke: "لاحظنا أنك انتهيت من التحدث."
     keep_hand: "الاحتفاظ به مرفوع"
     five_minutes_left: "متبقي 5 دقائق في اجتماعك."
+    spotlighted: "يتم تسليط الضوء عليك. الفيديو الخاص بك مميز للجميع في الاجتماع."
+    no_longer_spotlighted: "لم يعد يتم تسليط الضوء عليك"
     hand_position: "اليد رقم %{position}"
     reconnecting: إعادة الاتصال...
     microphone: "الميكروفون"

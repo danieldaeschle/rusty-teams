@@ -998,6 +998,8 @@ calls:
     you_spoke: "Konuşmanızı tamamladığınızı fark ettik."
     keep_hand: "Kaldırılmış durumda tut"
     five_minutes_left: "Toplantınızın bitmesine 5 dakika kaldı."
+    spotlighted: "Öne çıkarılıyorsunuz. Videonuz toplantıdaki herkes için vurgulanır."
+    no_longer_spotlighted: "Artık öne çıkarılmıyorsunuz"
     hand_position: El %{position}
     reconnecting: Yeniden bağlanılıyor...
     microphone: Mikrofon

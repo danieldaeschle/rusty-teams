@@ -998,6 +998,8 @@ calls:
     you_spoke: "我们注意到你已发言。"
     keep_hand: "保持举起"
     five_minutes_left: "会议还剩 5 分钟。"
+    spotlighted: "你已被聚焦。将向会议中的每个人突出显示你的视频。"
+    no_longer_spotlighted: "你不再处于聚焦状态"
     hand_position: "举手顺序 %{position}"
     reconnecting: 正在重新连接…
     microphone: 麦克风

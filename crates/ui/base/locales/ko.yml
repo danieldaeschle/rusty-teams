@@ -998,6 +998,8 @@ calls:
     you_spoke: "말씀하신 것을 확인했습니다."
     keep_hand: "계속 올리고 있기"
     five_minutes_left: "모임에 5분 남았습니다."
+    spotlighted: "귀하는 스포트라이트되었습니다. 모임의 모든 사용자를 위해 사용자의 영상이 강조 표시됩니다."
+    no_longer_spotlighted: "귀하는 더 이상 스포트라이트되지 않습니다."
     hand_position: "손을 올린 위치 %{position}"
     reconnecting: "다시 연결 중..."
     microphone: "마이크"

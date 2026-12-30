@@ -998,6 +998,8 @@ calls:
     you_spoke: "Abbiamo notato che l’intervento è concluso."
     keep_hand: "Mantienila alzata"
     five_minutes_left: "5 minuti rimanenti nella riunione."
+    spotlighted: "Sei in evidenza. Il video è evidenziato per tutti gli utenti della riunione."
+    no_longer_spotlighted: "Non sei più in evidenza"
     hand_position: "Mano %{position}"
     reconnecting: Riconnessione in corso...
     microphone: Microfono

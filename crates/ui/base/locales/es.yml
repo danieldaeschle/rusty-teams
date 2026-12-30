@@ -566,6 +566,8 @@ calls:
     you_spoke: "Hemos notado que ha hablado."
     keep_hand: "Mantenerla levantada"
     five_minutes_left: "Quedan 5 minutos en la reunión."
+    spotlighted: "Está puesto en primer plano. El vídeo está resaltado para todos los miembros de la reunión."
+    no_longer_spotlighted: "Ya no está puesto en primer plano"
     hand_position: "Mano %{position}"
     reconnecting: Reconectando...
     microphone: Micrófono
