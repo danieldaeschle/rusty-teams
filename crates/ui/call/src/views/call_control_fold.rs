@@ -333,6 +333,19 @@ mod tests {
     }
 
     #[test]
+    fn multi_word_labels_fold_the_others_earlier() {
+        let _lock = crate::i18n::locale_test_lock();
+        let english = fixed_controls_width(false, false, false, false);
+        app_base::ui_locale::apply_locale("pt-BR");
+        assert_eq!(
+            folded_for_width(width_for(3.), FIXED, &ALL),
+            [Foldable::Reactions]
+        );
+        app_base::ui_locale::apply_locale("el");
+        assert!(fixed_controls_width(false, false, false, false) > english);
+    }
+
+    #[test]
     fn view_always_sits_in_more_and_the_hand_follows_the_reactions() {
         assert_eq!(in_more_menu(Vec::new()), [Foldable::View]);
         assert_eq!(

@@ -29,21 +29,14 @@ const TOOL_WIDE_CHAR_WIDTH: f32 = 12.;
 /// Hangul, kana and CJK start here.
 const FIRST_WIDE_CHAR: char = '\u{1100}';
 
-/// A single word has no good place to break, so its tool grows instead.
-fn stays_on_one_line(label: &str) -> bool {
-    !label.contains(char::is_whitespace)
-}
-
-/// About how wide a tool with this label gets: room for its longest word.
+/// About how wide a tool with this label gets on one line.
 pub(super) fn tool_width(label: &str) -> f32 {
-    label
-        .split_whitespace()
-        .map(word_width)
-        .fold(TOOL_WIDTH, f32::max)
+    label_width(label).max(TOOL_WIDTH)
 }
 
-fn word_width(word: &str) -> f32 {
-    word.chars()
+fn label_width(label: &str) -> f32 {
+    label
+        .chars()
         .map(|letter| {
             if letter >= FIRST_WIDE_CHAR {
                 TOOL_WIDE_CHAR_WIDTH
@@ -78,17 +71,10 @@ pub(super) fn counted_tool_face(
         theme::text()
     };
     let label: SharedString = label.into();
-    let width = tool_width(&label);
-    let one_line = stays_on_one_line(&label);
     v_flex()
         .id(id)
-        .map(|face| {
-            if one_line {
-                face.min_w(px(TOOL_WIDTH)).px(px(TOOL_LABEL_PADDING))
-            } else {
-                face.w(px(width))
-            }
-        })
+        .min_w(px(TOOL_WIDTH))
+        .px(px(TOOL_LABEL_PADDING))
         .h(px(TOOL_HEIGHT))
         .flex_none()
         .items_center()
@@ -99,6 +85,7 @@ pub(super) fn counted_tool_face(
         .hover(|face| face.bg(theme::row_hover()))
         .child(
             h_flex()
+                .when(cfg!(test), |row| row.debug_selector(|| "tool-icon".into()))
                 .items_center()
                 .gap(px(3.))
                 .child(icon(glyph, TOOL_ICON, color))
@@ -115,10 +102,13 @@ pub(super) fn counted_tool_face(
         )
         .child(
             div()
+                .when(cfg!(test), |text| {
+                    text.debug_selector(|| "tool-label".into())
+                })
                 .text_size(px(TOOL_LABEL))
                 .line_height(px(TOOL_LABEL + 3.))
                 .text_color(color)
-                .when(one_line, |text| text.whitespace_nowrap())
+                .whitespace_nowrap()
                 .child(label),
         )
 }
@@ -229,38 +219,50 @@ mod tests {
         }
     }
 
-    fn face_width(label: &'static str, cx: &mut TestAppContext) -> f32 {
+    fn face_metrics(label: &'static str, cx: &mut TestAppContext) -> (f32, f32, f32) {
         let (_, window_cx) = cx.add_window_view(|_, _| OneTool(label));
         window_cx.update(|window, cx| window.draw(cx).clear(cx));
         let bounds = window_cx.debug_bounds("tool").expect("tool drawn");
+        let icon = window_cx.debug_bounds("tool-icon").expect("icon drawn");
+        let text = window_cx.debug_bounds("tool-label").expect("label drawn");
         assert_eq!(f32::from(bounds.size.height), TOOL_HEIGHT);
-        f32::from(bounds.size.width)
+        (
+            f32::from(bounds.size.width),
+            f32::from(icon.top() - bounds.top()),
+            f32::from(text.size.height),
+        )
     }
 
     #[gpui_kit::test]
-    fn a_long_single_word_widens_its_tool(cx: &mut TestAppContext) {
+    fn a_long_label_widens_its_tool_and_keeps_its_icon_aligned(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
-        assert_eq!(face_width("Chat", cx), TOOL_WIDTH);
-        assert!(face_width("Conversation", cx) > TOOL_WIDTH);
-        assert_eq!(face_width("In eigenem Fenster", cx), TOOL_WIDTH);
+        let (chat_width, chat_icon_top, chat_label_height) = face_metrics("Chat", cx);
+        assert_eq!(chat_width, TOOL_WIDTH);
+        let (pop_out_width, pop_out_icon_top, pop_out_label_height) = face_metrics("Pop out", cx);
+        assert_eq!(pop_out_width, TOOL_WIDTH);
+        assert_eq!(pop_out_icon_top, chat_icon_top);
+        assert_eq!(pop_out_label_height, chat_label_height);
+        for label in ["Conversation", "Bater papo", "Trò chuyện", "Κοινή χρήση"] {
+            let (width, icon_top, label_height) = face_metrics(label, cx);
+            assert!(width > TOOL_WIDTH, "{label}");
+            assert_eq!(icon_top, chat_icon_top, "{label}");
+            assert_eq!(label_height, chat_label_height, "{label}");
+        }
     }
 
     #[test]
-    fn the_estimate_grows_for_long_words_only() {
-        for label in [
-            "Chat",
-            "People",
-            "Reactions",
-            "Pop out",
-            "In eigenem Fenster",
-        ] {
+    fn the_estimate_grows_for_long_labels() {
+        for label in ["Chat", "People", "Reactions", "Pop out"] {
             assert_eq!(tool_width(label), TOOL_WIDTH, "{label}");
         }
         for label in [
             "Conversation",
+            "Bater papo",
+            "Trò chuyện",
+            "Κοινή χρήση",
+            "Отдельное окно",
             "Користувачі",
             "リアクション",
-            "Otvoriť v samostatnom okne",
         ] {
             assert!(tool_width(label) > TOOL_WIDTH, "{label}");
         }
