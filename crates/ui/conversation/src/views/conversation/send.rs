@@ -1279,7 +1279,11 @@ impl ConversationView {
         });
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            let failed = !matches!(receiver.await, Ok(Ok(())));
+            let saved = receiver.await;
+            if let Ok(Err(error)) = &saved {
+                log::warn!("chat: edit not saved: {error}");
+            }
+            let failed = !matches!(saved, Ok(Ok(())));
             if failed
                 && !agent_edit
                 && let Some(record) = &original

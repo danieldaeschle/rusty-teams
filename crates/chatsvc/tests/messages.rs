@@ -225,6 +225,44 @@ async fn an_edit_sends_again_what_the_message_has() {
 }
 
 #[tokio::test]
+async fn an_edit_of_a_forward_sends_the_forwarded_messages_again() {
+    let quote = |text: &str| {
+        format!("<blockquote itemtype=\"http://schema.skype.com/Forward\">{text}</blockquote>")
+    };
+    let first = quote("<blockquote itemtype=\"http://schema.skype.com/Reply\">a</blockquote>b");
+    let second = quote("<p>c</p>");
+    let mut mock = Mock::new(&[200, 200]);
+    mock.message = serde_json::json!({
+        "content": format!("<p>old</p>{first}{second}"),
+        "properties": {
+            "forwardTemplateId": "basic_forward_message_template",
+            "originalMessageContext": {"messageId": 42, "originalThreadId": "19:b", "threadType": "chat"},
+            "originalMessageContext1": "{\"messageId\":\"43\"}",
+            "additionalMessageContext": {},
+        },
+    });
+    messages(&mock)
+        .edit_message(
+            &ConversationRef::chat("19:a"),
+            "m1",
+            "<attachment id=\"42\"></attachment><attachment id=\"43\"></attachment><p>new</p>",
+        )
+        .await
+        .unwrap();
+    let body = mock.requests()[1].body.clone().unwrap();
+    assert_eq!(body["content"], format!("<p>new</p>{first}{second}"));
+    let mut properties = body["properties"].clone();
+    properties.as_object_mut().unwrap().remove("edittime");
+    let expected = serde_json::json!({
+        "forwardTemplateId": "basic_forward_message_template",
+        "originalMessageContext": {"messageId": 42, "originalThreadId": "19:b"},
+        "originalMessageContext1": {"messageId": "43"},
+        "additionalMessageContext": {},
+    });
+    assert_eq!(properties, expected);
+}
+
+#[tokio::test]
 async fn an_edit_keeps_the_mentions_that_are_still_in_the_text() {
     let mut mock = Mock::new(&[200, 200, 200, 200]);
     mock.message = serde_json::json!({"properties": {"mentions": "[{\"itemid\":0}]"}});
