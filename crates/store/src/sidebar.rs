@@ -49,7 +49,8 @@ impl Store {
                         COALESCE(team_layout.owner, 0), COALESCE(team_layout.add_channel, 0),
                         COALESCE(team_layout.add_private_channel, 0),
                         COALESCE(team_layout.edit_channel, 0), COALESCE(team_layout.delete_channel, 0),
-                        COALESCE(team_layout.leave, 0), COALESCE(team_layout.add_workflow, 0)
+                        COALESCE(team_layout.leave, 0), COALESCE(team_layout.add_workflow, 0),
+                        COALESCE(team_layout.add_shared_channel, 0)
                  FROM teams LEFT JOIN team_layout ON team_layout.team_id = teams.id",
             )?
             .query_map([], |row| {
@@ -68,6 +69,7 @@ impl Store {
                         delete_channel: row.get(8)?,
                         leave: row.get(9)?,
                         add_workflow: row.get(10)?,
+                        add_shared_channel: row.get(11)?,
                     },
                 })
             })?
@@ -197,8 +199,8 @@ impl Store {
         {
             let mut team_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO team_layout
-                    (team_id, position, hidden, owner, add_channel, add_private_channel, edit_channel, delete_channel, leave, add_workflow)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    (team_id, position, hidden, owner, add_channel, add_private_channel, edit_channel, delete_channel, leave, add_workflow, add_shared_channel)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )?;
             let mut thread_insert = transaction.prepare_cached(
                 // Reject ambiguous layouts. A second General designation invalidates the mapping.
@@ -225,7 +227,8 @@ impl Store {
                     team.rights.edit_channel,
                     team.rights.delete_channel,
                     team.rights.leave,
-                    team.rights.add_workflow
+                    team.rights.add_workflow,
+                    team.rights.add_shared_channel
                 ])?;
                 for channel in &team.channels {
                     if channel.general {

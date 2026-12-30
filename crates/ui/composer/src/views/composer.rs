@@ -372,7 +372,8 @@ pub struct Composer {
     previous_subject: String,
     announcement: Option<post::AnnouncementDraft>,
     audience: Option<(String, usize)>,
-    /// The channel whose size was asked for, so typing does not ask again.
+    /// The channel whose size was asked for, until the answer, so typing does not ask again. It
+    /// stays after a failure.
     audience_asked: Option<String>,
     active_cell: Option<(String, teams_core::Cell)>,
     table_selection: Option<(String, table::TableLine)>,

@@ -577,25 +577,29 @@ pub struct PeopleSearch {
 
 fn search_field(search: &Entity<InputState>) -> Div {
     div().w_full().flex_none().px(px(12.)).pb(px(8.)).child(
-        h_flex()
+        search_box(search, SEARCH_HEIGHT)
             .debug_selector(|| "call-people-search".into())
-            .w_full()
-            .h(px(SEARCH_HEIGHT))
-            .px(px(8.))
-            .gap(px(6.))
-            .items_center()
-            .rounded(px(6.))
-            .bg(theme::surface_raised())
-            .child(icon(IconName::Search, 14., theme::text_muted()))
-            .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(search)
-                        .appearance(false)
-                        .bordered(false)
-                        .cleanable(true),
-                ),
-            ),
+            .w_full(),
     )
+}
+
+pub(super) fn search_box(search: &Entity<InputState>, height: f32) -> Div {
+    h_flex()
+        .h(px(height))
+        .px(px(8.))
+        .gap(px(6.))
+        .items_center()
+        .rounded(px(6.))
+        .bg(theme::surface_raised())
+        .child(icon(IconName::Search, 14., theme::text_muted()))
+        .child(
+            div().flex_1().min_w_0().child(
+                Input::new(search)
+                    .appearance(false)
+                    .bordered(false)
+                    .cleanable(true),
+            ),
+        )
 }
 
 fn other_row(

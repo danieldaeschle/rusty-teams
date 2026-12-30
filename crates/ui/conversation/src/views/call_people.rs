@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::read_text;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::{Popover, PopoverState};
@@ -119,13 +120,14 @@ fn people_panel(
         )
         .when(unnamed > 0, |list| {
             list.child(
-                h_flex()
+                read_text("call-people-unnamed", format!("+{unnamed}"))
+                    .flex()
+                    .items_center()
                     .h(px(ROW_HEIGHT))
                     .flex_none()
                     .px(px(EDGE_PADDING))
                     .text_size(theme::text_body())
-                    .text_color(theme::text_muted())
-                    .child(format!("+{unnamed}")),
+                    .text_color(theme::text_muted()),
             )
         })
         .debug_selector(|| CALL_PEOPLE_LIST.into());
@@ -170,13 +172,12 @@ fn person_row(
             .child(avatar),
         )
         .child(
-            div()
+            read_text(("call-person-name", index), person.name.clone())
                 .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_size(theme::text_body())
-                .text_color(theme::text())
-                .child(person.name.clone()),
+                .text_color(theme::text()),
         )
         .into_any_element()
 }

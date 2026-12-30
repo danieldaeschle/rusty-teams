@@ -17,6 +17,7 @@ use crate::views::actions::OpenSwitcher;
 use crate::views::app_hooks::pop_out_conversation;
 use crate::views::channel_admin_dialogs::confirm_leave_channel;
 use crate::views::chat_menu::{confirm_leave, confirm_remove_history};
+use crate::views::notifications_dialog::open_notifications;
 use crate::views::shortcuts::{OpenSettings, ShowShortcuts};
 use crate::views::suggestions::{SuggestionList, Suggestions as _};
 
@@ -43,6 +44,8 @@ pub enum SlashCommand {
     LeaveMeeting,
     MeetNow,
     Mute,
+    ChatNotifications,
+    ChannelNotifications,
     Unmute,
     Participants,
     Record,
@@ -66,10 +69,12 @@ pub struct SlashContext {
     pub can_attach: bool,
     pub can_record: bool,
     pub open_conversation: bool,
+    /// A channel of which the user can choose the notifications.
+    pub channel_notifications: bool,
 }
 
 impl SlashCommand {
-    pub const ALL: [SlashCommand; 24] = [
+    pub const ALL: [SlashCommand; 26] = [
         SlashCommand::Presence(ForcedKind::Available),
         SlashCommand::Presence(ForcedKind::Away),
         SlashCommand::Presence(ForcedKind::BeRightBack),
@@ -84,6 +89,8 @@ impl SlashCommand {
         SlashCommand::LeaveMeeting,
         SlashCommand::MeetNow,
         SlashCommand::Mute,
+        SlashCommand::ChatNotifications,
+        SlashCommand::ChannelNotifications,
         SlashCommand::Presence(ForcedKind::Offline),
         SlashCommand::Participants,
         SlashCommand::Record,
@@ -118,6 +125,7 @@ impl SlashCommand {
             SlashCommand::LeaveChannel => "leavechannel",
             SlashCommand::LeaveMeeting => "leavemeeting",
             SlashCommand::MeetNow => "meetnow",
+            SlashCommand::ChatNotifications | SlashCommand::ChannelNotifications => "notifications",
             SlashCommand::Participants => "participants",
             SlashCommand::Record => "record",
             SlashCommand::RemoveHistory => "removehistory",
@@ -147,6 +155,8 @@ impl SlashCommand {
             SlashCommand::LeaveChannel => "composer.slash.desc_leavechannel",
             SlashCommand::LeaveMeeting => "composer.slash.desc_leavemeeting",
             SlashCommand::MeetNow => "composer.slash.desc_meetnow",
+            SlashCommand::ChatNotifications => "composer.slash.desc_notifications_chat",
+            SlashCommand::ChannelNotifications => "composer.slash.desc_notifications_channel",
             SlashCommand::Participants => "composer.slash.desc_participants",
             SlashCommand::Record => "composer.slash.desc_record",
             SlashCommand::RemoveHistory => "composer.slash.desc_removehistory",
@@ -178,6 +188,8 @@ impl SlashCommand {
             }
             SlashCommand::Participants => context.group || context.meeting,
             SlashCommand::MeetNow => context.group && context.can_call,
+            SlashCommand::ChatNotifications => context.group,
+            SlashCommand::ChannelNotifications => context.channel_notifications,
             SlashCommand::Gif => context.can_attach,
             SlashCommand::Record => context.can_record,
             SlashCommand::Window => context.open_conversation,
@@ -386,6 +398,7 @@ impl Composer {
         else {
             return SlashContext {
                 can_leave: state.channel_access(conversation_id).can_leave,
+                channel_notifications: state.channel_notifications(conversation_id).is_some(),
                 ..context
             };
         };
@@ -486,6 +499,9 @@ impl Composer {
                 let app = self.app.clone();
                 cx.defer(move |cx| pop_out_conversation(&app, &chat_id, cx));
             }
+            SlashCommand::ChatNotifications | SlashCommand::ChannelNotifications => {
+                open_notifications(&self.app, &chat_id, window, cx)
+            }
             SlashCommand::RemoveHistory => confirm_remove_history(&self.app, &chat_id, window, cx),
             SlashCommand::LeaveChannel => {
                 confirm_leave_channel(self.app.clone(), &chat_id, window, cx)
@@ -540,13 +556,29 @@ impl Composer {
 
 #[cfg(test)]
 mod tests {
-    use super::{SlashContext, active_query, matching};
+    use super::{SlashCommand, SlashContext, active_query, matching};
 
     fn chat() -> SlashContext {
         SlashContext {
             chat: true,
             ..SlashContext::default()
         }
+    }
+
+    #[test]
+    fn notifications_are_offered_in_group_chats_and_channels_as_in_teams() {
+        let offered = |context| matching("notifications", context);
+        assert!(offered(chat()).is_empty());
+        let group = SlashContext {
+            group: true,
+            ..chat()
+        };
+        assert_eq!(offered(group), [SlashCommand::ChatNotifications]);
+        let channel = SlashContext {
+            channel_notifications: true,
+            ..SlashContext::default()
+        };
+        assert_eq!(offered(channel), [SlashCommand::ChannelNotifications]);
     }
 
     #[test]

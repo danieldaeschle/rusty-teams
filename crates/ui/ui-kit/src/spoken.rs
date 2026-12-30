@@ -105,10 +105,15 @@ pub fn read_text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Sta
         .child(text)
 }
 
-/// A drawn text that a screen reader lists as a heading.
+/// A drawn text that a screen reader lists as a heading, unless it is empty.
 pub fn read_heading(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
     let text = text.into();
-    div().id(id).heading_reading(text.clone()).child(text)
+    div()
+        .id(id)
+        .when(!text.is_empty(), |drawn| {
+            drawn.heading_reading(text.clone())
+        })
+        .child(text)
 }
 
 /// The parts that say something, with a short pause between them.

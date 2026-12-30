@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
-use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTags};
+use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTagSettings, TeamTags};
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::sound_settings::{SoundSettings, SoundSettingsClient};
 use chatsvc::substrate_search::{
@@ -283,6 +283,14 @@ pub trait Remote {
     }
 
     async fn tags_to_manage(&self, _thread: &str) -> Result<TeamTags> {
+        Err(Error::Unsupported("managing tags"))
+    }
+
+    async fn change_tag_settings(
+        &self,
+        _thread: &str,
+        _settings: &TeamTagSettings,
+    ) -> Result<TeamTagSettings> {
         Err(Error::Unsupported("managing tags"))
     }
 
@@ -1671,6 +1679,16 @@ impl Remote for Graph {
 
     async fn tags_to_manage(&self, thread: &str) -> Result<TeamTags> {
         Ok(Pins::new(self.session()).team_tags(thread).await?)
+    }
+
+    async fn change_tag_settings(
+        &self,
+        thread: &str,
+        settings: &TeamTagSettings,
+    ) -> Result<TeamTagSettings> {
+        Ok(Pins::new(self.session())
+            .change_tag_settings(thread, settings)
+            .await?)
     }
 
     async fn tag_members(&self, thread: &str, tag_id: &str) -> Result<Vec<TagMember>> {

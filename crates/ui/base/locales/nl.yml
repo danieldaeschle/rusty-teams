@@ -528,6 +528,7 @@ calls:
   page:
     title: Gesprekken
     history: Geschiedenis
+    filter_history: "Filteren op naam of nummer"
     speed_dial: Snelkiezen
     speed_dial_empty: "Voeg personen toe aan snelkeuze voor snelle toegang."
     speed_dial_add: "Toevoegen aan snelkeuze"
@@ -961,6 +962,7 @@ sidebar:
   notify_banner_activity: Banner en activiteit
   notify_activity_only: Alleen activiteit
   notify_off: Uit
+  notify_title: "Instellingen voor kanaalmeldingen"
   include_thread_replies: "Antwoorden op threads opnemen"
   filter:
     placeholder: Filteren op persoon of chatnaam
@@ -1286,6 +1288,7 @@ team_page:
   change_connectors: "Connectors maken, bijwerken en verwijderen"
   delete_messages: "Hun berichten verwijderen"
   edit_messages: "Hun berichten bewerken"
+  manage_tags: "Tags maken, bewerken en verwijderen"
   guest_permissions: "Gastmachtigingen"
   guests_about: "Kanaal maken inschakelen"
   guests_create_channels: "Gasten toestaan om kanalen te maken en bij te werken"
@@ -1296,6 +1299,7 @@ team_page:
   mentions_about: "Selecteren wie @team- en @kanaal-vermeldingen kan gebruiken"
   mention_team: "Leden de mogelijkheid geven om @team of @[teamnaam] te gebruiken (hiermee wordt een melding verzonden naar iedereen in het team)"
   mention_channel: "Geef leden de optie om kanalen te vermelden met @channel of @[kanaalnaam]. Alle leden van het kanaal worden op de hoogte gesteld."
+  automatic_tags: "Automatisch tags toepassen vanuit andere apps"
   team_code: "Teamcode"
   team_code_about: "Deel deze code zodat mensen rechtstreeks lid kunnen worden van het team. U ontvangt geen lidmaatschapsaanvragen"
   team_code_guests: "Opmerking: gasten kunnen niet deelnemen met een teamcode"

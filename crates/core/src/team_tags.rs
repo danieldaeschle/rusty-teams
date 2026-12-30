@@ -1,4 +1,4 @@
-use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTags};
+use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTagSettings, TeamTags};
 
 use crate::engine::SyncEngine;
 use crate::error::{Error, Result};
@@ -20,6 +20,17 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn tag_policy(&self) -> Result<TagPolicy> {
         self.remote.tag_policy().await
+    }
+
+    pub async fn change_tag_settings(
+        &self,
+        team_id: &str,
+        settings: &TeamTagSettings,
+    ) -> Result<TeamTagSettings> {
+        let thread = self.team_thread(team_id)?;
+        let changed = self.remote.change_tag_settings(&thread, settings).await;
+        self.forget_team_tags(team_id);
+        changed
     }
 
     pub async fn tag_members(&self, team_id: &str, tag_id: &str) -> Result<Vec<TagMember>> {

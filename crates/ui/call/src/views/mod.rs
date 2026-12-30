@@ -32,7 +32,7 @@ pub mod spoken_language;
 pub mod transfer_picker;
 
 pub(crate) use app_conversation::views::conversation;
-pub(crate) use app_people::views::{new_chat, switcher};
+pub(crate) use app_people::views::{new_chat, profile_card, switcher};
 pub(crate) use app_ui_kit::{scroll_edge, settings_rows, widgets};
 pub(crate) use app_viewers::views::image_viewer_host;
 pub(crate) use app_widgets::views::{
