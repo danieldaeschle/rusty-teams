@@ -2425,6 +2425,7 @@ composer:
   placeholder: Nachricht eingeben
   message_to: "Nachricht an %{name}"
   reply_in_thread: Im Thread antworten
+  enter_hint: "%{key} beginnt eine neue Zeile."
   spelling:
     finding_suggestions: Vorschläge werden gesucht...
     no_suggestions: Keine Vorschläge

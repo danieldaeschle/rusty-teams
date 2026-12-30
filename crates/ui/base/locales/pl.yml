@@ -2425,6 +2425,7 @@ composer:
   placeholder: Wpisz wiadomość
   message_to: "Wiadomość do: %{name}"
   reply_in_thread: Odpowiedz w wątku
+  enter_hint: "%{key} rozpoczyna nowy wiersz."
   spelling:
     finding_suggestions: Szukanie sugestii...
     no_suggestions: Brak sugestii

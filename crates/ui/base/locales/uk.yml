@@ -2425,6 +2425,7 @@ composer:
   placeholder: Введіть повідомлення
   message_to: "Повідомлення для %{name}"
   reply_in_thread: "Відповісти у розмові"
+  enter_hint: "%{key} починає новий рядок."
   spelling:
     finding_suggestions: "Пошук пропозицій..."
     no_suggestions: "Немає пропозицій"

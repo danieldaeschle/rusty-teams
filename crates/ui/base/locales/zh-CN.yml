@@ -2425,6 +2425,7 @@ composer:
   placeholder: 键入消息
   message_to: "向 %{name} 发送消息"
   reply_in_thread: 在会话中回复
+  enter_hint: "按 %{key} 另起一行。"
   spelling:
     finding_suggestions: 正在查找建议…
     no_suggestions: 无建议

@@ -5789,6 +5789,69 @@ two https://c.d"
         });
     }
 
+    /// The keys the line below the box names, `None` while the line is not drawn.
+    fn hinted_keys(typist: &mut Typist<'_>) -> Option<&'static str> {
+        let mut tree = String::new();
+        typist.act(|window, cx| {
+            window.activate_a11y_for_test();
+            window.render_frame(cx);
+            tree = window
+                .debug_a11y_tree_json()
+                .expect("an accessibility tree");
+        });
+        ["shift-enter", "enter"].into_iter().find(|keys| {
+            let key = crate::views::shortcuts::display_keys(keys);
+            let sentence = crate::i18n::tr_with("composer.enter_hint", &[("key", &key)]);
+            tree.contains(&format!("\"{sentence}\""))
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_hint_names_the_key_that_starts_a_new_line(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        assert_eq!(hinted_keys(&mut typist), None, "an empty box has no hint");
+        typist.type_text("one");
+        assert_eq!(hinted_keys(&mut typist), Some("shift-enter"));
+        typist.press("shift-enter");
+        typist.type_text("two");
+        assert_eq!(typist.value(), "one\ntwo");
+
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.toggle_format_bar(window, cx));
+        });
+        assert_eq!(hinted_keys(&mut typist), Some("enter"));
+        typist.press("enter");
+        typist.type_text("three");
+        assert_eq!(typist.value(), "one\ntwo\nthree");
+    }
+
+    #[gpui_kit::test]
+    fn a_click_on_the_key_of_the_hint_opens_the_chat_settings(cx: &mut TestAppContext) {
+        use super::super::enter_hint::ENTER_HINT_KEY_TAG;
+        use crate::app_state::AppEvent;
+        use state::settings_section::SettingsSection;
+
+        let mut typist = typist(cx);
+        typist.type_text("hello");
+        assert!(hinted_keys(&mut typist).is_some());
+        let app = typist.cx.update(|cx| typist.composer.read(cx).app.clone());
+        let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = opened.clone();
+        let _subscription = typist.cx.update(|cx| {
+            cx.subscribe(&app, move |_, event, _| {
+                if matches!(event, AppEvent::Settings(SettingsSection::Chats)) {
+                    seen.set(true);
+                }
+            })
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(typist.handle, typist.cx);
+        let key = visual.debug_bounds(ENTER_HINT_KEY_TAG).expect("the key");
+        visual.simulate_click(key.center(), Default::default());
+        visual.run_until_parked();
+        assert!(opened.get());
+    }
+
     #[gpui_kit::test]
     fn enter_in_a_channel_post_starts_a_new_line(cx: &mut TestAppContext) {
         use gpui_kit::component::input::InputState;

@@ -2099,6 +2099,7 @@ composer:
   placeholder: メッセージを入力
   message_to: "%{name} にメッセージを送信"
   reply_in_thread: スレッドで返信
+  enter_hint: "%{key} で改行します。"
   attach:
     attach_failed: "%{name} を添付できませんでした。"
     button: "ファイルを添付"

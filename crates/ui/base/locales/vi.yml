@@ -2425,6 +2425,7 @@ composer:
   placeholder: "Nhập tin nhắn"
   message_to: "Nhắn tin cho %{name}"
   reply_in_thread: "Trả lời trong chuỗi hội thoại"
+  enter_hint: "%{key} để xuống dòng mới."
   spelling:
     finding_suggestions: "Đang tìm gợi ý..."
     no_suggestions: "Không có gợi ý"

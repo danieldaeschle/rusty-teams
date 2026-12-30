@@ -2425,6 +2425,7 @@ composer:
   placeholder: اكتب رسالة
   message_to: "رسالة إلى %{name}"
   reply_in_thread: "رد في سلسلة رسائل"
+  enter_hint: "%{key} يبدأ سطرًا جديدًا."
   spelling:
     finding_suggestions: جارٍ البحث عن اقتراحات...
     no_suggestions: لا توجد اقتراحات
