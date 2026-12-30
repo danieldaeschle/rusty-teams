@@ -4,6 +4,8 @@ mod button_speech_tests;
 #[cfg(test)]
 mod call_speech_tests;
 #[cfg(test)]
+mod calls_page_speech_tests;
+#[cfg(test)]
 mod chat_list_menu_tests;
 #[cfg(test)]
 mod chat_list_speech_tests;

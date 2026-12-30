@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use app_ui_kit::spoken::counted;
+use app_ui_kit::spoken::{counted, read_heading};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -77,7 +77,12 @@ pub(super) fn list_heading(text: String) -> Div {
         .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
-        .child(div().min_w_0().flex_1().truncate().child(text))
+        .child(
+            read_heading("list-heading", text)
+                .min_w_0()
+                .flex_1()
+                .truncate(),
+        )
 }
 
 fn members_panel(
