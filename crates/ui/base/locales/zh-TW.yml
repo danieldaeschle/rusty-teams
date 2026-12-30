@@ -1412,7 +1412,7 @@ calls:
     hold: "保留"
     lobby_view: "檢視"
     lobby_mute: "將通知設為靜音"
-    lobby_muted: "在會議剩餘時間內，大廳通知已設為靜音。"
+    lobby_muted: "已將其餘會議的大廳通知設為靜音。"
     lobby_many: "有 %{count} 人正在大廳等候"
     lobby_one: "有 1 人正在大廳等候"
     make_attendee: "設為出席者"

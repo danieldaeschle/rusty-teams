@@ -1233,7 +1233,7 @@ calls:
     hold: "保留"
     lobby_view: "表示"
     lobby_mute: "通知をミュート"
-    lobby_muted: "ロビーの通知は、この会議が終わるまでミュートされます。"
+    lobby_muted: "会議の残りの部分では、ロビー通知がミュートになっています。"
     lobby_many: "%{count} 人がロビーで待機しています"
     lobby_one: "1 人がロビーで待機しています"
     make_attendee: "出席者にする"

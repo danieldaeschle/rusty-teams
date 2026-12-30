@@ -1412,7 +1412,7 @@ calls:
     hold: "Colocar em espera"
     lobby_view: "Exibir"
     lobby_mute: "Silenciar notificações"
-    lobby_muted: "As notificações do lobby estão silenciadas pelo restante da reunião."
+    lobby_muted: "As notificações de lobby estão com o mudo ativado para o restante da reunião."
     lobby_many: "%{count} pessoas estão aguardando no lobby"
     lobby_one: "1 pessoa está aguardando no lobby"
     make_attendee: "Tornar participante"
