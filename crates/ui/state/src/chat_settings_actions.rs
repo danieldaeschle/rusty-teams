@@ -138,29 +138,33 @@ impl AppState {
     }
 
     pub fn refresh_chat_settings(&mut self, cx: &mut Context<Self>) {
-        let (read, is_personal, read_generations) = if let Some(engine) = self.engine.clone() {
-            (
-                runtime::spawn(async move { engine.refresh_chat_settings().await }),
-                false,
-                std::collections::HashMap::new(),
-            )
-        } else if !self.mode.demo
-            && let Some(session) = self.personal_session.clone()
-        {
-            let read_generations = self.personal_chat_setting_generations.clone();
-            (
-                runtime::spawn(async move {
-                    chatsvc::ChatSettingsClient::for_personal(&session)
-                        .read()
-                        .await
-                        .map_err(Into::into)
-                }),
-                true,
-                read_generations,
-            )
-        } else {
-            return;
-        };
+        let (read, is_personal, read_generations, read_completions) =
+            if let Some(engine) = self.engine.clone() {
+                (
+                    runtime::spawn(async move { engine.refresh_chat_settings().await }),
+                    false,
+                    std::collections::HashMap::new(),
+                    std::collections::HashMap::new(),
+                )
+            } else if !self.mode.demo
+                && let Some(session) = self.personal_session.clone()
+            {
+                let read_generations = self.personal_chat_setting_generations.clone();
+                let read_completions = self.personal_chat_setting_completions.clone();
+                (
+                    runtime::spawn(async move {
+                        chatsvc::ChatSettingsClient::for_personal(&session)
+                            .read()
+                            .await
+                            .map_err(Into::into)
+                    }),
+                    true,
+                    read_generations,
+                    read_completions,
+                )
+            } else {
+                return;
+            };
         let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let mut document = match read.await {
@@ -176,22 +180,42 @@ impl AppState {
             this.update(cx, |state, cx| {
                 if is_personal {
                     document.keep_message_density_from(&state.chat_settings);
-                    // Do not overwrite keys that have a pending save or a newer save generation.
-                    for (&key, &current_generation) in &state.personal_chat_setting_generations {
+                    // Do not overwrite keys that have a pending save, newer generation,
+                    // or a save that completed after this read started.
+                    let tracked_keys: std::collections::HashSet<&'static str> = state
+                        .personal_chat_setting_generations
+                        .keys()
+                        .chain(state.personal_chat_setting_completions.keys())
+                        .copied()
+                        .collect();
+                    for key in tracked_keys {
+                        let current_generation = state
+                            .personal_chat_setting_generations
+                            .get(key)
+                            .copied()
+                            .unwrap_or(0);
                         let started_generation = read_generations.get(key).copied().unwrap_or(0);
+                        let current_completion = state
+                            .personal_chat_setting_completions
+                            .get(key)
+                            .copied()
+                            .unwrap_or(0);
+                        let started_completion = read_completions.get(key).copied().unwrap_or(0);
                         let in_flight = state
                             .personal_chat_setting_in_flight
                             .get(key)
                             .copied()
                             .unwrap_or(0);
-                        if in_flight > 0 || current_generation != started_generation {
+                        if in_flight > 0
+                            || current_generation != started_generation
+                            || current_completion != started_completion
+                        {
                             let local_value = state.chat_settings.property_value(key).cloned();
                             document.restore_property(key, local_value);
                         } else {
-                            state.confirmed_personal_chat_settings.insert(
-                                key,
-                                document.property_value(key).cloned(),
-                            );
+                            state
+                                .confirmed_personal_chat_settings
+                                .insert(key, document.property_value(key).cloned());
                         }
                     }
                 }
@@ -229,6 +253,10 @@ impl AppState {
             if matches!(change, ChatSettingChange::MessageDensity(_)) {
                 self.confirmed_personal_chat_settings
                     .insert(property_key, written_value);
+                self.personal_chat_setting_completions
+                    .entry(property_key)
+                    .and_modify(|counter| *counter = counter.wrapping_add(1))
+                    .or_insert(1);
                 return;
             }
             *self
@@ -236,14 +264,13 @@ impl AppState {
                 .entry(property_key)
                 .or_insert(0) += 1;
             let settings_lock = self.personal_chat_settings_lock.clone();
-            self.run_chat_action(
+            self.run_chat_action_value(
                 app_base::ui_locale::tr("state.label.setting"),
                 async move {
                     let _guard = settings_lock.lock().await;
                     chatsvc::ChatSettingsClient::for_personal(&session)
                         .write(change)
                         .await
-                        .map(|_| ())
                         .map_err(Into::into)
                 },
                 move |state, cx| {
@@ -269,7 +296,7 @@ impl AppState {
                         state.apply_chat_settings(restored, cx);
                     }
                 },
-                move |state, _| {
+                move |state, server_document, cx| {
                     if let Some(count) = state
                         .personal_chat_setting_in_flight
                         .get_mut(property_key)
@@ -277,8 +304,24 @@ impl AppState {
                         *count = count.saturating_sub(1);
                     }
                     state
+                        .personal_chat_setting_completions
+                        .entry(property_key)
+                        .and_modify(|counter| *counter = counter.wrapping_add(1))
+                        .or_insert(1);
+                    let confirmed_value = server_document.property_value(property_key).cloned();
+                    state
                         .confirmed_personal_chat_settings
-                        .insert(property_key, written_value);
+                        .insert(property_key, confirmed_value.clone());
+                    if state
+                        .personal_chat_setting_generations
+                        .get(property_key)
+                        .copied()
+                        == Some(generation)
+                    {
+                        let mut visible = state.chat_settings.clone();
+                        visible.restore_property(property_key, confirmed_value);
+                        state.apply_chat_settings(visible, cx);
+                    }
                 },
                 cx,
             );

@@ -21,7 +21,7 @@ const UNIFIED_APP_FIELD: &str = "hasUserEnabledUnifiedAppForDesktop";
 const MUTED_DEFAULT: bool = false;
 const MEETING_DEFAULT: bool = false;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChatSection {
     Muted,
     Meeting,

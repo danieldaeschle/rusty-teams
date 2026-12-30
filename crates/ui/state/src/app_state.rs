@@ -308,9 +308,12 @@ pub struct AppState {
     skin_tone_saves_in_flight: usize,
     confirmed_skin_tone: Option<u8>,
     pub(crate) personal_chat_setting_generations: std::collections::HashMap<&'static str, u64>,
+    pub(crate) personal_chat_setting_completions: std::collections::HashMap<&'static str, u64>,
     pub(crate) personal_chat_setting_in_flight: std::collections::HashMap<&'static str, usize>,
     pub(crate) confirmed_personal_chat_settings:
         std::collections::HashMap<&'static str, Option<serde_json::Value>>,
+    chat_section_generation: u64,
+    pending_chat_sections: std::collections::HashMap<ChatSection, (u64, bool)>,
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
     /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
@@ -901,8 +904,11 @@ impl AppState {
             skin_tone_saves_in_flight: 0,
             confirmed_skin_tone: None,
             personal_chat_setting_generations: std::collections::HashMap::new(),
+            personal_chat_setting_completions: std::collections::HashMap::new(),
             personal_chat_setting_in_flight: std::collections::HashMap::new(),
             confirmed_personal_chat_settings: std::collections::HashMap::new(),
+            chat_section_generation: 0,
+            pending_chat_sections: std::collections::HashMap::new(),
             personal_realtime_started: false,
             personal_realtime_generation: 0,
             personal_activity: None,
@@ -1339,8 +1345,11 @@ impl AppState {
             && !self.mode.demo
             && let Some(session) = self.personal_session.clone()
         {
-            let previous = self.directory.section_settings;
-            let mut updated = previous;
+            self.chat_section_generation = self.chat_section_generation.wrapping_add(1);
+            let generation = self.chat_section_generation;
+            self.pending_chat_sections
+                .insert(section, (generation, enabled));
+            let mut updated = self.directory.section_settings;
             updated.set(section, enabled);
             self.apply_section_settings(updated, cx);
             let settings_lock = self.personal_chat_settings_lock.clone();
@@ -1355,19 +1364,36 @@ impl AppState {
                         .map_err(Into::into)
                 },
                 move |state, cx| {
-                    if let Ok(stored) = teams_core::stored_section_settings(&state.store) {
-                        state.apply_section_settings(stored, cx);
-                    } else if state.directory.section_settings == updated {
-                        state.apply_section_settings(previous, cx);
+                    if state
+                        .pending_chat_sections
+                        .get(&section)
+                        .is_some_and(|(pending_gen, _)| *pending_gen == generation)
+                    {
+                        state.pending_chat_sections.remove(&section);
                     }
+                    let mut visible = teams_core::stored_section_settings(&state.store)
+                        .unwrap_or(state.directory.section_settings);
+                    for (&pending_section, &(_, pending_enabled)) in &state.pending_chat_sections {
+                        visible.set(pending_section, pending_enabled);
+                    }
+                    state.apply_section_settings(visible, cx);
                 },
                 move |state, cx| {
                     let mut committed =
                         teams_core::stored_section_settings(&state.store).unwrap_or_default();
                     committed.set(section, enabled);
                     let _ = teams_core::store_section_settings(&state.store, &committed);
-                    let mut visible = state.directory.section_settings;
-                    visible.set(section, enabled);
+                    if state
+                        .pending_chat_sections
+                        .get(&section)
+                        .is_some_and(|(pending_gen, _)| *pending_gen == generation)
+                    {
+                        state.pending_chat_sections.remove(&section);
+                    }
+                    let mut visible = committed;
+                    for (&pending_section, &(_, pending_enabled)) in &state.pending_chat_sections {
+                        visible.set(pending_section, pending_enabled);
+                    }
                     state.apply_section_settings(visible, cx);
                 },
                 cx,
