@@ -256,7 +256,8 @@ pub(crate) mod frames {
     use crate::views::sidebar::chat_filter_bar::{
         FILTER_EMPTY_TAG, FILTER_INPUT_TAG, FILTER_PILLS_TAG, FILTER_TAG,
     };
-    use crate::views::sidebar::{chat_row_selector, section_header_selector};
+    use crate::views::sidebar::list_cursor::LIST_CURSOR_TAG;
+    use crate::views::sidebar::{channel_row_selector, chat_row_selector, section_header_selector};
     use crate::views::status_menu::{OWN_AVATAR_DISC, TITLE_AVATAR_SIZE};
     use crate::views::text_viewer::{
         TEXT_VIEWER_BODY_TAG, TEXT_VIEWER_CLOSE_TAG, TEXT_VIEWER_DOWNLOAD_TAG,
@@ -1126,6 +1127,143 @@ pub(crate) mod frames {
         assert!(hidden);
         visual.simulate_keystrokes("ctrl-h");
         assert!(menu(&mut visual).is_some());
+    }
+
+    fn leaked(tag: String) -> &'static str {
+        Box::leak(tag.into_boxed_str())
+    }
+
+    /// Walks down the whole list and up again. The ring has to lie on a row at every step.
+    fn walk_the_list(visual: &mut VisualTestContext, state: &Entity<AppState>, steps: usize) {
+        use crate::views::sidebar::{CHANNEL_ROW_TAG, TEAM_ROW_TAG, TEAMS_SECTION_ID};
+
+        let mut tags: Vec<&'static str> = state.read_with(visual, |state, _| {
+            let folders = (state.directory.folders.iter()).map(|folder| folder.id.clone());
+            let teams = state.sidebar.teams.iter();
+            let channels = teams.flat_map(|team| &team.channels);
+            (state
+                .sidebar
+                .chats
+                .iter()
+                .map(|chat| chat_row_selector(&chat.id)))
+            .chain(channels.map(|channel| channel_row_selector(&channel.id)))
+            .chain(folders.map(|id| section_header_selector(&id)))
+            .map(leaked)
+            .collect()
+        });
+        tags.push(leaked(section_header_selector(TEAMS_SECTION_ID)));
+        tags.extend([TEAM_ROW_TAG, CHANNEL_ROW_TAG]);
+        let mut met = HashSet::new();
+        for key in ["down", "up"] {
+            for step in 0..steps {
+                visual.simulate_keystrokes(key);
+                visual.run_until_parked();
+                let sidebar = visual.debug_bounds("shell/islands/sidebar").expect("list");
+                let ring = visual.debug_bounds(LIST_CURSOR_TAG);
+                let ring = ring.unwrap_or_else(|| panic!("no ring, {key} {step}"));
+                assert!(contains(sidebar, ring), "{key} {step}: {ring:?}");
+                for tag in tags.iter().copied() {
+                    let Some(row) = visual.debug_bounds(tag) else {
+                        continue;
+                    };
+                    let apart =
+                        row.bottom() <= ring.top() + px(1.) || row.top() >= ring.bottom() - px(1.);
+                    if !apart {
+                        assert!(
+                            (row.top() - ring.top()).abs() < px(1.)
+                                && (row.bottom() - ring.bottom()).abs() < px(1.),
+                            "{key} {step} {tag}: {row:?} {ring:?}"
+                        );
+                        met.insert(tag);
+                    }
+                }
+            }
+        }
+        assert!(met.len() > 2, "{met:?}");
+    }
+
+    #[gpui_kit::test]
+    fn keys_walk_the_chat_list_and_open_a_chat(cx: &mut TestAppContext) {
+        let (window, state) = mount(cx);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let mara = "demo-chat-mara";
+        state.update(&mut visual, |state, cx| {
+            state.select(Selection::Chat(mara.to_owned()), cx)
+        });
+        visual.run_until_parked();
+        let ring = |visual: &mut VisualTestContext| {
+            visual.run_until_parked();
+            visual.debug_bounds(LIST_CURSOR_TAG)
+        };
+        assert!(ring(&mut visual).is_none());
+        visual.simulate_keystrokes("ctrl-l");
+        let first = ring(&mut visual).expect("the open chat has the ring");
+        let row = visual.debug_bounds(leaked(chat_row_selector(mara)));
+        assert_eq!(row.map(|row| row.top()), Some(first.top()));
+
+        visual.simulate_keystrokes("down");
+        assert_ne!(ring(&mut visual), Some(first));
+        let open = |visual: &VisualTestContext| {
+            state.read_with(visual, |state, _| state.selection.clone())
+        };
+        assert_eq!(open(&visual), Some(Selection::Chat(mara.to_owned())));
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        assert_ne!(open(&visual), Some(Selection::Chat(mara.to_owned())));
+
+        let closed =
+            |visual: &VisualTestContext| state.read_with(visual, |state, _| state.collapsed.len());
+        visual.simulate_keystrokes("alt-pagedown");
+        let header = ring(&mut visual).expect("the next section has the ring");
+        let before = closed(&visual);
+        visual.simulate_keystrokes("enter");
+        assert_eq!(ring(&mut visual), Some(header));
+        assert_ne!(closed(&visual), before);
+        visual.simulate_keystrokes("enter");
+        assert_eq!(closed(&visual), before);
+        visual.simulate_keystrokes("alt-pageup");
+        assert_ne!(ring(&mut visual), Some(header));
+
+        walk_the_list(&mut visual, &state, 60);
+        visual.simulate_keystrokes("escape");
+        assert!(ring(&mut visual).is_none());
+
+        // The calls page has no list: its keys still work, and the list's do nothing.
+        visual.simulate_keystrokes("ctrl-l ctrl-5");
+        assert!(ring(&mut visual).is_none());
+        let before = visual.update(|window, cx| window.focused(cx));
+        visual.simulate_keystrokes("ctrl-l");
+        visual.run_until_parked();
+        assert!(visual.update(|window, cx| window.focused(cx)) == before);
+        visual.simulate_keystrokes("ctrl-2 ctrl-l");
+        assert!(ring(&mut visual).is_some());
+        visual.simulate_keystrokes("enter");
+        assert!(ring(&mut visual).is_none(), "the open chat takes the focus");
+    }
+
+    #[gpui_kit::test]
+    fn keys_walk_the_teams(cx: &mut TestAppContext) {
+        walk_the_teams(cx, false);
+    }
+
+    #[gpui_kit::test]
+    fn keys_walk_chats_and_teams_in_one_list(cx: &mut TestAppContext) {
+        walk_the_teams(cx, true);
+    }
+
+    fn walk_the_teams(cx: &mut TestAppContext, combined: bool) {
+        let (window, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        state.update(&mut visual, |state, cx| {
+            state.set_chat_section(ChatSection::CombinedView, combined, cx)
+        });
+        visual.run_until_parked();
+        visual.simulate_keystrokes(if combined { "ctrl-2" } else { "ctrl-3" });
+        visual.run_until_parked();
+        visual.simulate_keystrokes("ctrl-l");
+        visual.run_until_parked();
+        walk_the_list(&mut visual, &state, if combined { 45 } else { 18 });
     }
 
     #[gpui_kit::test]
@@ -10087,6 +10225,11 @@ const STATE_RING_COLORS: &[&str] = &[
     "if state.failed",
 ];
 const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
+    (
+        "views/sidebar/list_cursor.rs",
+        "theme::accent()",
+        "state signal (the row the keyboard is on), as in Teams",
+    ),
     (
         "notify/ring_view.rs",
         "theme::green()",

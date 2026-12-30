@@ -1760,6 +1760,15 @@ impl ConversationView {
             .update(cx, |composer, cx| composer.focus(window, cx));
     }
 
+    /// Where the focus goes when the conversation opens.
+    pub fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_feed() {
+            self.focus_messages(window, cx);
+        } else {
+            self.focus_composer(window, cx);
+        }
+    }
+
     pub fn show_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer
             .update(cx, |composer, cx| composer.show_commands(window, cx));

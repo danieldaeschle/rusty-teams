@@ -2056,6 +2056,9 @@ shortcuts:
     go_to_a_specific_chat_or_channel: Belirli bir sohbete veya kanala git
     go_to_compose_box: "Oluşturma kutusuna git"
     move_focus_to_message_pane: "Odağı ileti bölmesine taşıma"
+    move_focus_to_chat_list: "Odağı sohbet listesine taşıma"
+    go_to_next_section: "Sonraki bölüme git"
+    go_to_previous_section: "Önceki bölüme git"
     go_to_next_unread_conversation: "Bir sonraki okunmamış konuşmaya git"
     go_to_previous_unread_conversation: Önceki okunmamış konuşmaya git
     go_to_search: "Aramaya git"
