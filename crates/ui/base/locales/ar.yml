@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: "الشريط والنشاط"
   notify_activity_only: "النشاط فقط"
   notify_off: "إيقاف"
+  notify_title: "إعدادات إعلامات القناة"
   include_thread_replies: "تضمين ردود سلاسل الرسائل"
   filter:
     placeholder: "تصفية حسب الشخص أو اسم الدردشة"
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "مغادرة الاجتماع"
     desc_meetnow: "بدء اجتماع سريع"
     desc_mute: "كتم صوت الدردشة"
+    desc_notifications_chat: "إدارة إعلامات الدردشة"
+    desc_notifications_channel: "إدارة إعلامات القناة"
     desc_offline: "تعيين حالتك إلى \"غير متصل\""
     desc_participants: "معرفة الأشخاص الموجودين في الدردشة"
     desc_record: "تسجيل مقطع صوتي"

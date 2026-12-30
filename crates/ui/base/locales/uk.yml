@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: Банер і «Дії»
   notify_activity_only: Лише «Дії»
   notify_off: "Вимкнено"
+  notify_title: "Параметри сповіщень для каналу"
   include_thread_replies: "Включити відповіді в розмові"
   filter:
     placeholder: "Фільтрувати за іменем користувача або чату"
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "Вийти з наради"
     desc_meetnow: "Почати швидку нараду"
     desc_mute: "Вимкнути звук чату"
+    desc_notifications_chat: "Керування сповіщеннями в чаті"
+    desc_notifications_channel: "Керування сповіщеннями каналу"
     desc_offline: "Установити стан \"Офлайн\""
     desc_participants: "Перегляньте учасників чату"
     desc_record: "Записування аудіо"

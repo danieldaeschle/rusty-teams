@@ -363,6 +363,16 @@ pub struct ChannelNotifications {
     pub include_replies: bool,
 }
 
+impl ChannelNotifications {
+    /// A channel that is off does not tell about replies either.
+    pub fn with_level(self, level: ChannelNotificationLevel) -> Self {
+        ChannelNotifications {
+            level,
+            include_replies: self.include_replies && level != ChannelNotificationLevel::Off,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelTabRecord {
     pub tab_id: String,

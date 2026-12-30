@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: Banner and activity
   notify_activity_only: Activity only
   notify_off: "Off"
+  notify_title: "Channel notification settings"
   include_thread_replies: Include thread replies
   filter:
     placeholder: Filter by person or chat name
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "Leave the meeting"
     desc_meetnow: "Start a quick meeting"
     desc_mute: "Mute the chat"
+    desc_notifications_chat: "Manage chat notifications"
+    desc_notifications_channel: "Manage channel notifications"
     desc_offline: "Set your status to offline"
     desc_participants: "See who's in the chat"
     desc_record: "Record an audio clip"

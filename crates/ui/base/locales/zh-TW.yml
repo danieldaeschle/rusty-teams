@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: 橫幅與活動
   notify_activity_only: 僅顯示於活動
   notify_off: "關閉"
+  notify_title: "頻道通知設定"
   include_thread_replies: "包含對話回覆"
   filter:
     placeholder: "依人員或聊天室名稱篩選"
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "離開會議"
     desc_meetnow: "開始快速會議"
     desc_mute: "將聊天設為靜音"
+    desc_notifications_chat: "管理聊天通知"
+    desc_notifications_channel: "管理頻道通知"
     desc_offline: "將您的狀態設定為離線"
     desc_participants: "查看聊天中的人員"
     desc_record: "錄製音訊剪輯"

@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: Bannière et activité
   notify_activity_only: Activité uniquement
   notify_off: Désactivé
+  notify_title: "Paramètres de notification du canal"
   include_thread_replies: "Inclure les réponses aux fils de discussion"
   filter:
     placeholder: Filtrer par personne ou nom de conversation
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "Quitter la réunion"
     desc_meetnow: "Démarrer une réunion rapide"
     desc_mute: "Désactiver le son de la conversation"
+    desc_notifications_chat: "Gérer les notifications de tchat"
+    desc_notifications_channel: "Définir les notifications de canal"
     desc_offline: "Définir votre statut sur Hors connexion"
     desc_participants: "Voir qui est dans le clavardage"
     desc_record: "Enregistrer un clip audio"

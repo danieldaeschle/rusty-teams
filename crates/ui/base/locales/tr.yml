@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: Başlık ve etkinlik
   notify_activity_only: Yalnızca etkinlik
   notify_off: Kapalı
+  notify_title: "Kanal bildirim ayarları"
   include_thread_replies: "Yazışma yanıtlarını dahil et"
   filter:
     placeholder: Kişi veya sohbet adına göre filtrele
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "Toplantıdan ayrıl"
     desc_meetnow: "Hızlı toplantı başlat"
     desc_mute: "Sohbetin sesini kapat"
+    desc_notifications_chat: "Sohbet bildirimlerini yönet"
+    desc_notifications_channel: "Kanal bildirimlerini yönet"
     desc_offline: Durumunuzu çevrimdışı olarak ayarlayın
     desc_participants: "Kimlerin sohbette olduğunu gör"
     desc_record: "Bir ses klibi kaydedin"

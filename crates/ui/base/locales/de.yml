@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: Banner und Aktivität
   notify_activity_only: Nur Aktivität
   notify_off: Aus
+  notify_title: "Einstellungen für Kanalbenachrichtigungen"
   include_thread_replies: "Antworten im Thread einschliessen"
   filter:
     placeholder: Nach Person oder Chatname filtern
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "Die Besprechung verlassen"
     desc_meetnow: "Schnellbesprechung starten"
     desc_mute: "Stummschalten des Chats"
+    desc_notifications_chat: "Chatbenachrichtigungen verwalten"
+    desc_notifications_channel: "Kanalbenachrichtigungen verwalten"
     desc_offline: "Status auf «Offline» festlegen"
     desc_participants: "Anzeigen, wer im Chat ist"
     desc_record: "Aufzeichnen eines Audioclips"

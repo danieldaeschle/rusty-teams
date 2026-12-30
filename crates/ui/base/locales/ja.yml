@@ -1710,6 +1710,7 @@ sidebar:
   notify_banner_activity: バナーとアクティビティ
   notify_activity_only: アクティビティのみ
   notify_off: "オフ"
+  notify_title: "チャネル通知の設定"
   include_thread_replies: "スレッドの返信を含めます"
   filter:
     placeholder: "ユーザーまたはチャット名でフィルター処理してください"
@@ -2298,6 +2299,8 @@ composer:
     desc_leavemeeting: "会議から退出する"
     desc_meetnow: "簡単な会議を開始します"
     desc_mute: "チャットをミュートにします"
+    desc_notifications_chat: "チャット通知の管理"
+    desc_notifications_channel: "チャネルの通知を管理します"
     desc_offline: "状態をオフラインに設定します"
     desc_participants: "チャットの参加者を表示"
     desc_record: "オーディオ クリップを録音する"

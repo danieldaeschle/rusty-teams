@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: "Biểu ngữ và hoạt động"
   notify_activity_only: "Chỉ hoạt động"
   notify_off: "Tắt"
+  notify_title: "Cài đặt thông báo về kênh"
   include_thread_replies: "Bao gồm các phản hồi trong chuỗi"
   filter:
     placeholder: "Lọc theo tên người dùng hoặc tên cuộc trò chuyện"
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "Rời khỏi cuộc họp"
     desc_meetnow: "Bắt đầu cuộc họp nhanh"
     desc_mute: "Tắt tiếng cuộc trò chuyện"
+    desc_notifications_chat: "Quản lý thông báo trò chuyện"
+    desc_notifications_channel: "Quản lý thông báo kênh"
     desc_offline: "Đặt trạng thái của bạn thành ngoại tuyến"
     desc_participants: "Xem ai đang trong trò chuyện"
     desc_record: "Ghi một clip âm thanh"

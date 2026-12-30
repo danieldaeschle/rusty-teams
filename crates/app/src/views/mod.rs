@@ -25,6 +25,8 @@ mod message_context_menu_tests;
 mod message_speech_tests;
 pub mod notice_toast;
 #[cfg(test)]
+mod notifications_dialog_tests;
+#[cfg(test)]
 mod popup_tooltip_tests;
 pub mod shell;
 pub mod shortcuts_dialog;

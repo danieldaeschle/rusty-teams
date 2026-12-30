@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: Banner a aktivita
   notify_activity_only: Iba aktivita
   notify_off: "Vypnuté"
+  notify_title: "Nastavenia oznámení o kanáli"
   include_thread_replies: Zahrnúť odpovede vo vlákne
   filter:
     placeholder: "Filtrovať podľa mena osoby alebo chatu"
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "Opustiť schôdzu"
     desc_meetnow: "Začať rýchlu schôdzu"
     desc_mute: "Stlmiť chat"
+    desc_notifications_chat: "Spravovať oznámenia chatu"
+    desc_notifications_channel: "Spravovať oznámenia kanála"
     desc_offline: "Nastavte svoj stav na Offline"
     desc_participants: "Zobraziť, kto je v chate"
     desc_record: "Nahratie zvukového klipu"

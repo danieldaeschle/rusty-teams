@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: "활동 및 배너에 표시"
   notify_activity_only: "활동에만 표시"
   notify_off: "끔"
+  notify_title: "채널 알림 설정"
   include_thread_replies: "스레드 회신 포함하기"
   filter:
     placeholder: "사용자 또는 채팅 이름으로 필터링"
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "모임 나가기"
     desc_meetnow: "빠른 모임 시작"
     desc_mute: "채팅 음소거"
+    desc_notifications_chat: "채팅 알림 관리"
+    desc_notifications_channel: "채널 알림 관리"
     desc_offline: "상태를 오프라인으로 설정"
     desc_participants: "채팅 중인 사용자 보기"
     desc_record: "오디오 클립 녹음"

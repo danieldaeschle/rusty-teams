@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: Баннер и действия
   notify_activity_only: Только действия
   notify_off: "Выкл."
+  notify_title: "Параметры уведомлений канала"
   include_thread_replies: "Включить ответы цепочки"
   filter:
     placeholder: "Фильтровать по имени пользователя или чата"
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "Покинуть собрание"
     desc_meetnow: "Начать быстрое собрание"
     desc_mute: "Отключить звук чата"
+    desc_notifications_chat: "Управление уведомлениями о чате"
+    desc_notifications_channel: "Управление уведомлениями канала"
     desc_offline: "Установить статус \"Не в сети\""
     desc_participants: "Показать участников чата"
     desc_record: "Записать аудиоклип"

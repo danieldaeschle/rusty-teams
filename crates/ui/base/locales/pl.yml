@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: Baner i aktywność
   notify_activity_only: Tylko aktywność
   notify_off: "Wyłączone"
+  notify_title: "Ustawienia powiadomień kanału"
   include_thread_replies: "Uwzględnij odpowiedzi na wątki"
   filter:
     placeholder: Filtruj według osoby lub nazwy czatu
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "Opuść spotkanie"
     desc_meetnow: "Rozpocznij szybkie spotkanie"
     desc_mute: "Wycisz czat"
+    desc_notifications_chat: "Zarządzaj powiadomieniami czatu"
+    desc_notifications_channel: "Zarządzaj powiadomieniami kanału"
     desc_offline: "Ustaw status na Niedostępny"
     desc_participants: "Zobacz, kto jest na czacie"
     desc_record: "Nagrywanie klipu audio"

@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: 横幅和活动
   notify_activity_only: 仅活动
   notify_off: "关闭"
+  notify_title: "频道通知设置"
   include_thread_replies: 包括会话回复
   filter:
     placeholder: "按人员或聊天名称进行筛选"
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "离开会议"
     desc_meetnow: "启动快速会议"
     desc_mute: "将聊天静音"
+    desc_notifications_chat: "管理聊天通知"
+    desc_notifications_channel: "管理频道通知"
     desc_offline: "将你的状态设置为“离线”"
     desc_participants: "查看聊天中的人员"
     desc_record: "录制音频剪辑"

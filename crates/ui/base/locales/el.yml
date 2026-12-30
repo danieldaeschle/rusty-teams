@@ -1948,6 +1948,7 @@ sidebar:
   notify_banner_activity: Αναδυόμενη ειδοποίηση και δραστηριότητα
   notify_activity_only: Μόνο δραστηριότητα
   notify_off: "Ανενεργό"
+  notify_title: "Ρυθμίσεις ειδοποιήσεων καναλιού"
   include_thread_replies: Συμπερίληψη απαντήσεων νήματος
   filter:
     placeholder: "Φιλτράρισμα κατά άτομο ή όνομα συνομιλίας"
@@ -2636,6 +2637,8 @@ composer:
     desc_leavemeeting: "Αποχώρηση από τη σύσκεψη"
     desc_meetnow: "Έναρξη γρήγορης σύσκεψης"
     desc_mute: "Σίγαση της συνομιλίας"
+    desc_notifications_chat: "Διαχείριση ειδοποιήσεων συνομιλίας"
+    desc_notifications_channel: "Διαχείριση ειδοποιήσεων καναλιού"
     desc_offline: "Ορισμός της κατάστασής σας σε εκτός σύνδεσης"
     desc_participants: "Δείτε ποιος βρίσκεται στη συνομιλία"
     desc_record: "Εγγραφή αποσπάσματος ήχου"

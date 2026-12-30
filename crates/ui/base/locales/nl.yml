@@ -961,6 +961,7 @@ sidebar:
   notify_banner_activity: Banner en activiteit
   notify_activity_only: Alleen activiteit
   notify_off: Uit
+  notify_title: "Instellingen voor kanaalmeldingen"
   include_thread_replies: "Antwoorden op threads opnemen"
   filter:
     placeholder: Filteren op persoon of chatnaam
