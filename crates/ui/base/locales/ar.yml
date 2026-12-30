@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "الأشخاص في منظمتي، دون الضيوف"
       specific_people: "أشخاص معينون"
     loading: "جارٍ تحميل خيارات الاجتماع..."
+    no_label: "بدون"
     presenters: "الأشخاص المسموح لهم بالتقديم"
     phone_bypasses_lobby: "مسموح للأشخاص المنضمين للمكالمة بتجاوز ساحة الانتظار"
     reactions: "السماح بالتفاعلات"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: التتبع
     rsvp: تأكيد الحضور
     accepted_of: "قبِل %{accepted} من %{total}"
+    sensitivity: "الحساسية"
     you_responded: لقد أجبت بـ "%{reply}"
     more_people: "و%{count} آخرين"
     attendees: الحضور
@@ -2443,6 +2445,12 @@ composer:
     shared_with_you: "مشترك معك"
   delivery:
     send_as_standard: "إرسال كرسالة قياسية"
+  link_access:
+    now: "سيحتاج شخص واحد أو أكثر إلى إذنك لعرض هذا الملف."
+    now_and_later: "سيحتاج شخص واحد أو أكثر في هذه الدردشة والأشخاص الذين سينضمون إلى الدردشة لاحقاً إلى إذنك للوصول إلى هذا الملف."
+    later: "سيحتاج الأشخاص الذين سينضمون إلى الدردشة لاحقاً إلى أذنك للوصول إلى هذا الملف."
+    can_view: "يمكن للأشخاص في هذه الدردشة عرض هذا العنصر"
+    can_edit: "يمكن للأشخاص في هذه الدردشة تحرير هذا العنصر"
   draft:
     image: "صورة"
   format:
@@ -2553,6 +2561,7 @@ composer:
   schedule:
     bad_time: "أدخل وقتًا مثل 14:30."
     blocked_blank: "لا يوجد شيء لجدولته بعد"
+    blocked_chat_thread: "غير متاح في خيوط المحادثات بعد"
     blocked_editing: "لا يمكن الجدولة أثناء التعديل"
     blocked_upload: "لم يتم تحميل أحد الملفات بعد"
     blocked_new_chat: "غير متاح في محادثة جديدة بعد"
@@ -3326,6 +3335,15 @@ message_row:
     phishing_help: "تعرّف على الحماية من التصيد الاحتيالي"
     what_is_this: "ما هذا؟"
   reminder_due: "تذكير: %{time}"
+  feedback_title: "إرسال الملاحظات إلى %{app}"
+  feedback_like: "إعجاب"
+  feedback_dislike: "عدم الإعجاب"
+  feedback_liked: "ما الذي أعجبك؟"
+  feedback_disliked: "ما المشكلة؟"
+  feedback_placeholder: "وفر أكبر قدر ممكن من التفاصيل، ولكن لا تضم أي معلومات خاصة أو حساسة."
+  feedback_shared: "سنشارك أيضاً المحتوى الذي تقدم ملاحظات عليه للمساعدة على تحسين الاستجابات المستقبلية."
+  feedback_submit: "إرسال"
+  feedback_sent: "تم إرسال الملاحظات."
   edited: "تم التحرير"
   citation_open: "فتح الارتباط"
   only_you: "يمكنك أنت فقط رؤية هذه الرسالة"

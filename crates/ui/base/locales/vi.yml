@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "Người trong tổ chức của tôi, không gồm khách"
       specific_people: "Những người cụ thể"
     loading: "Đang tải tùy chọn cuộc họp..."
+    no_label: "Không có"
     presenters: "Ai có thể trình bày"
     phone_bypasses_lobby: "Mọi người quay số có thể bỏ qua sảnh"
     reactions: "Cho phép biểu tượng cảm xúc"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: "Theo dõi"
     rsvp: "Trả lời lời mời"
     accepted_of: "%{accepted} trên %{total} người đã chấp nhận"
+    sensitivity: "Mức nhạy cảm"
     you_responded: "Bạn đã phản hồi \"%{reply}\""
     more_people: "và %{count} người khác"
     attendees: "Người tham dự"
@@ -2443,6 +2445,12 @@ composer:
     shared_with_you: "Được chia sẻ với bạn"
   delivery:
     send_as_standard: "Gửi dưới dạng tiêu chuẩn"
+  link_access:
+    now: "Một hoặc nhiều người sẽ cần bạn cho phép để xem tệp này."
+    now_and_later: "Một hoặc nhiều người trong cuộc trò chuyện này và những người tham gia cuộc trò chuyện sau đó sẽ cần bạn cho phép truy nhập tệp này."
+    later: "Những người tham gia cuộc trò chuyện sau này sẽ cần bạn cho phép truy nhập tệp này."
+    can_view: "Những người trong cuộc trò chuyện này có thể xem mục này"
+    can_edit: "Những người trong cuộc trò chuyện này có thể chỉnh sửa mục này"
   draft:
     image: "Hình ảnh"
   format:
@@ -2553,6 +2561,7 @@ composer:
   schedule:
     bad_time: "Nhập giờ theo dạng 14:30."
     blocked_blank: "Chưa có gì để lên lịch"
+    blocked_chat_thread: "Chưa dùng được trong chuỗi của cuộc trò chuyện"
     blocked_editing: "Không lên lịch được khi đang chỉnh sửa"
     blocked_upload: "Một tệp chưa được tải lên"
     blocked_new_chat: "Chưa dùng được trong cuộc trò chuyện mới"
@@ -3326,6 +3335,15 @@ message_row:
     phishing_help: "Tìm hiểu về bảo vệ chống lừa đảo trực tuyến"
     what_is_this: "Đây là gì?"
   reminder_due: "Lời nhắc: %{time}"
+  feedback_title: "Gửi ý kiến phản hồi đến %{app}"
+  feedback_like: "Thích"
+  feedback_dislike: "Không thích"
+  feedback_liked: "Bạn thích điều gì?"
+  feedback_disliked: "Đã xảy ra sự cố gì?"
+  feedback_placeholder: "Cung cấp càng nhiều chi tiết càng tốt nhưng không bao gồm bất kỳ thông tin riêng tư hoặc nhạy cảm nào."
+  feedback_shared: "Chúng tôi cũng sẽ chia sẻ nội dung bạn đang cung cấp phản hồi để giúp cải thiện các phản hồi trong tương lai."
+  feedback_submit: "Gửi"
+  feedback_sent: "Đã gửi ý kiến phản hồi."
   edited: "Đã chỉnh sửa"
   citation_open: "Mở liên kết"
   only_you: "Chỉ bạn mới có thể thấy tin nhắn này"

@@ -2,7 +2,9 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use chatsvc::{Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs};
+use chatsvc::{
+    Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs, same_meeting,
+};
 use chrono::{DateTime, Duration, Local, NaiveDate, Utc, Weekday};
 use gpui_kit::Context;
 
@@ -335,6 +337,51 @@ impl CalendarState {
         if let Some(span) = self.calendar_week.span_before_peek.take() {
             self.calendar_week.span = span;
         }
+    }
+
+    /// A closed calendar does not reload, so what a poll found deleted goes from its copies here,
+    /// also from those saved for the next time it opens.
+    pub(crate) fn drop_deleted_events(&mut self, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let app = app.read(cx);
+        let deleted = &app.grid_events.deleted;
+        if deleted.is_empty() {
+            return;
+        }
+        let listed = |copy: &CalendarEvent| {
+            app.calendar_events
+                .iter()
+                .any(|event| same_meeting(event, copy))
+        };
+        // The copy in the other calendar is gone too, if the poll could read that calendar.
+        let gone = |copy: &CalendarEvent| {
+            deleted.iter().any(|event| {
+                let other_copy =
+                    app.grid_events.polled.contains(&copy.source) && same_meeting(event, copy);
+                same_source_event(event, copy) || (other_copy && !listed(copy))
+            })
+        };
+        let week = &mut self.calendar_week;
+        week.source_events.retain(|event| !gone(event));
+        week.restored_events.retain(|event| !gone(event));
+        self.merge_copies_again();
+        self.save_calendar_cache();
+        self.report_grid(cx);
+    }
+
+    /// A meeting that lost the copy shown for it shows another one that is left.
+    fn merge_copies_again(&mut self) {
+        let home = store::load_calendar_accounts(&self.store).home;
+        let week = &mut self.calendar_week;
+        let mut events = merge_fresh_and_restored(
+            &week.source_events,
+            &week.restored_events,
+            home_calendar(&home),
+        );
+        retain_peek_details(&week.events, &mut events);
+        week.events = events;
     }
 
     /// Reload the visible range after an agenda poll while the calendar is on screen.
@@ -887,7 +934,7 @@ fn cached_source_events(
 }
 
 #[cfg(test)]
-fn cached_events(
+pub(crate) fn cached_events(
     store: &store::Store,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
@@ -955,7 +1002,7 @@ impl CacheWriter {
         self.waiting.lock().unwrap().push_back(save);
     }
 
-    fn write_next(&self, store: &store::Store) {
+    pub(crate) fn write_next(&self, store: &store::Store) {
         let _writing = self.writing.lock().unwrap();
         let next = self.waiting.lock().unwrap().pop_front();
         if let Some(save) = next {
@@ -1195,6 +1242,9 @@ fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent])
         if event.allow_time_proposals.is_none() {
             event.allow_time_proposals = old.allow_time_proposals;
         }
+        if event.sensitivity_label.is_none() {
+            event.sensitivity_label = old.sensitivity_label;
+        }
         if event.appointment.is_none() {
             event.appointment = old.appointment;
         }
@@ -1428,6 +1478,7 @@ fn demo_all_day(monday: NaiveDate) -> Vec<CalendarEvent> {
 
 /// One demo meeting with the roster and description a real invite has, for the details view.
 fn with_demo_details(event: &mut CalendarEvent) {
+    event.sensitivity_label = Some(crate::call::demo::DEMO_SENSITIVITY_LABEL);
     let attendee = |name: &str, response: ResponseType, required: bool| EventAttendee {
         name: name.to_owned(),
         address: None,

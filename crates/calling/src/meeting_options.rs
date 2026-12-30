@@ -23,6 +23,8 @@ const ANNOUNCE_PHONE: &str = "EntryExitAnnouncementsEnabled";
 const RECORDING_ACCESS: &str = "WhoCanAccessTranscriptAndRecording";
 const QUESTIONS: &str = "YammerQNAEnabled";
 const ATTENDANCE_REPORT: &str = "AttendanceReportEnabled";
+const SENSITIVITY_LABEL: &str = "SelectedSensitivityLabel";
+const SENSITIVITY_LABELS: &str = "SensitivityLabelList";
 const LIST: &str = "List";
 const BOOLEAN: &str = "Boolean";
 const BIT_MASK: &str = "BitMask";
@@ -67,6 +69,63 @@ pub const RECORDING_ACCESS_CHOICES: [(&str, &str); 2] = [
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelChoice {
+    pub id: String,
+    pub name: String,
+    pub parent: Option<String>,
+}
+
+impl LabelChoice {
+    /// Teams writes the group in front of a label in it.
+    pub fn title(&self) -> String {
+        match &self.parent {
+            Some(parent) => format!("{parent} \\ {}", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelOption {
+    pub current: LabelChoice,
+    pub choices: Vec<LabelChoice>,
+}
+
+impl LabelOption {
+    fn from_option(option: &Value) -> Option<LabelOption> {
+        let choice = |label: &Value, parent: Option<&str>| {
+            Some(LabelChoice {
+                id: label["id"].as_str().unwrap_or_default().to_owned(),
+                name: label["name"].as_str()?.to_owned(),
+                parent: parent.map(str::to_owned),
+            })
+        };
+        let mut choices = Vec::new();
+        for label in option["values"].as_array()? {
+            match label["subLabels"].as_array().filter(|sub| !sub.is_empty()) {
+                Some(sub) => choices.extend(
+                    sub.iter()
+                        .filter_map(|child| choice(child, label["name"].as_str())),
+                ),
+                None => choices.extend(choice(label, None)),
+            }
+        }
+        let current = &option["currentValue"];
+        let id = current["id"].as_str().unwrap_or_default();
+        let current = choices
+            .iter()
+            .find(|choice| choice.id == id)
+            .cloned()
+            .unwrap_or_else(|| LabelChoice {
+                id: id.to_owned(),
+                name: current["name"].as_str().unwrap_or_default().to_owned(),
+                parent: None,
+            });
+        Some(LabelOption { current, choices })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetingOptions {
     pub bypass_lobby: String,
     pub presenters: String,
@@ -82,6 +141,7 @@ pub struct MeetingOptions {
     pub recording_access: Option<String>,
     pub questions: Option<bool>,
     pub attendance_report: Option<bool>,
+    pub sensitivity_label: Option<LabelOption>,
     record_mode: String,
 }
 
@@ -185,12 +245,27 @@ impl MeetingOptions {
             recording_access: offered_text(RECORDING_ACCESS),
             questions: offered_flag(QUESTIONS),
             attendance_report: offered_flag(ATTENDANCE_REPORT),
+            sensitivity_label: options
+                .iter()
+                .find(|option| option["name"] == SENSITIVITY_LABEL)
+                .filter(|option| option["isDisabled"] != true && option["isLocked"] != true)
+                .and_then(LabelOption::from_option),
             record_mode,
         })
     }
 
     pub fn changes(&self, edited: &MeetingOptions) -> Vec<OptionWrite> {
         let mut writes = Vec::new();
+        // The label first: it can lock or set the other options.
+        if let (Some(before), Some(after)) = (&self.sensitivity_label, &edited.sensitivity_label)
+            && before.current.id != after.current.id
+        {
+            writes.push(OptionWrite {
+                name: SENSITIVITY_LABEL,
+                kind: SENSITIVITY_LABELS,
+                value: json!({"name": after.current.name, "id": after.current.id}),
+            });
+        }
         let mut list = |name: &'static str, before: &str, after: &str| {
             if before != after {
                 writes.push(OptionWrite {
@@ -539,6 +614,45 @@ mod tests {
                 ("YammerQNAEnabled", "Boolean", json!(true)),
             ]
         );
+    }
+
+    #[test]
+    fn a_sensitivity_label_is_picked_from_the_labels_of_the_organization() {
+        let label = |id: &str, name: &str| json!({"id": id, "name": name});
+        let mut group = label("g", "Internal");
+        group["subLabels"] = json!([label("s", "Staff only")]);
+        let mut offered = option(
+            "SelectedSensitivityLabel",
+            "SensitivityLabelList",
+            label("p", "Public"),
+        );
+        offered["values"] = json!([label("p", "Public"), group]);
+        let read = |offered: &Value| {
+            let mut body = response();
+            body["options"]
+                .as_array_mut()
+                .unwrap()
+                .push(offered.clone());
+            MeetingOptions::from_response(&body).unwrap()
+        };
+        let options = read(&offered);
+        let mut edited = options.clone();
+        let picked = edited.sensitivity_label.as_mut().unwrap();
+        let titles: Vec<_> = picked.choices.iter().map(LabelChoice::title).collect();
+        assert_eq!(titles, ["Public", "Internal \\ Staff only"]);
+        picked.current = picked.choices[1].clone();
+        assert_eq!(
+            options.changes(&edited),
+            [OptionWrite {
+                name: "SelectedSensitivityLabel",
+                kind: "SensitivityLabelList",
+                value: json!({"name": "Staff only", "id": "s"}),
+            }]
+        );
+        offered["currentValue"] = Value::Null;
+        assert_eq!(read(&offered).sensitivity_label.unwrap().current.id, "");
+        offered["isLocked"] = json!(true);
+        assert_eq!(read(&offered).sensitivity_label, None);
     }
 
     #[test]

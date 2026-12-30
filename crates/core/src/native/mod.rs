@@ -9,6 +9,7 @@ pub use chat::{
 };
 pub(crate) use markup::inline_quotes;
 pub use message::graph_message;
+pub(crate) use message::with_personal_item_fragment;
 pub use source::{NativeCache, NativeChats, is_email_address, user_has_address};
 
 #[cfg(test)]

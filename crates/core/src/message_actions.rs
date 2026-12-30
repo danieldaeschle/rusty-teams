@@ -99,7 +99,9 @@ impl<R: Remote> SyncEngine<R> {
                     .cloned()
                     .map(graph::Recipient::ObjectId)
                     .collect();
-                self.remote.share_file(&file, &recipients).await?;
+                self.remote
+                    .share_file(&file, &recipients, graph::ShareRole::Read)
+                    .await?;
             }
         }
         let html = recording_html(comment_markdown, title, url);

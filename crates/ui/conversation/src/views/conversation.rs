@@ -3311,7 +3311,7 @@ mod tests {
     };
 
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, Modifiers, Point, TestAppContext, WindowOptions};
+    use gpui_kit::{AppContext as _, Modifiers, Point, TestAppContext, WindowOptions, px};
     use store::Store;
     use teams_core::{FileCard, FileKind};
 
@@ -4156,6 +4156,16 @@ mod tests {
             visual
                 .debug_bounds(crate::views::message_row::BOT_NOTES_TAG)
                 .is_some()
+        );
+        let thumbs = visual
+            .debug_bounds(crate::views::bot_feedback::FEEDBACK_TAG)
+            .unwrap();
+        let notes = visual
+            .debug_bounds(crate::views::message_row::BOT_NOTES_TAG)
+            .unwrap();
+        assert!(
+            (thumbs.left() - notes.left() + px(5.)).abs() < px(1.),
+            "the thumbs start where the text starts: {thumbs:?} {notes:?}"
         );
         let first = visual.debug_bounds("suggested-replies/0").unwrap().center();
         visual.simulate_click(first, Modifiers::default());

@@ -121,8 +121,8 @@ pub use avatars::{
     prepare_group_picture, team_avatar_key,
 };
 pub use bot_notes::{
-    BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, Citation, SuggestedReply,
-    citation_of_link,
+    BOT_NOTES_TYPE, BotNotes, BotReaction, BotSensitivity, CITATION_LINK_PREFIX, Citation,
+    FeedbackForm, SuggestedReply, citation_of_link,
 };
 pub use call_event::{
     CallEvent, CallPhase, CallType, Recording, call_event, format_duration, parse_duration_seconds,
@@ -220,8 +220,8 @@ pub use graph::{
     CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FileReference, FolderDownloadError,
     FolderDownloadOperation, FolderPublicationGuard, HostedImage, KeptAttachment,
     LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
-    MentionTarget, MessageExtras, QuickSite, Recipient, ShareLinkScope, ShareLinkType, SharedFile,
-    UploadedFile,
+    LinkAccess, MentionTarget, MessageExtras, QuickSite, Recipient, ShareLinkScope, ShareLinkType,
+    ShareRole, SharedFile, UploadedFile,
 };
 pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_image_url};
 pub use join_requests::JoinCandidate;
@@ -231,8 +231,8 @@ pub use library_selected_archive::{
     LibrarySelectedArchiveContext, PreparedSelectedLibraryArchive, SelectedArchiveGuard,
 };
 pub use links::{
-    LinkPreview, first_draft_link, is_cloud_file_link, is_public_link, link_preview,
-    link_preview_with_attachments, public_links,
+    LinkPreview, first_draft_link, first_sharepoint_link, is_cloud_file_link, is_public_link,
+    link_preview, link_preview_with_attachments, public_links,
 };
 pub use loop_component::loop_component_spans;
 pub use mapping::{chat_record, message_record};

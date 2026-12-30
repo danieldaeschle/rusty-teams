@@ -107,6 +107,7 @@ fn merge_events_in_zone(
             if existing.sensitivity.is_none() {
                 existing.sensitivity = event.sensitivity.clone();
             }
+            existing.sensitivity_label = existing.sensitivity_label.or(event.sensitivity_label);
             if prefers_incoming(existing, &event, home) {
                 take_identity(existing, &event);
             }

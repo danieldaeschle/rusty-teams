@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "Pessoas na minha organização, sem convidados"
       specific_people: "Pessoas específicas"
     loading: "Carregando as opções da reunião..."
+    no_label: "Nenhum"
     presenters: "Quem pode apresentar"
     phone_bypasses_lobby: "As pessoas discando podem ignorar o lobby"
     reactions: "Permitir reações"
@@ -1495,6 +1496,7 @@ calendar:
     tracking: Acompanhamento
     rsvp: RSVP
     accepted_of: "%{accepted} de %{total} aceitaram"
+    sensitivity: "Confidencialidade"
     you_responded: Você respondeu "%{reply}"
     more_people: "e %{count} mais"
     attendees: Participantes
@@ -2443,6 +2445,12 @@ composer:
     shared_with_you: "Compartilhado com você"
   delivery:
     send_as_standard: "Enviar com prioridade padrão"
+  link_access:
+    now: "Uma ou mais pessoas precisarão da sua permissão para exibir esse arquivo."
+    now_and_later: "Uma ou mais pessoas deste chat e as pessoas que ingressarem no chat mais tarde precisarão da sua permissão para acessar este arquivo."
+    later: "As pessoas que ingressarem no chat mais tarde precisarão da sua permissão para acessar este arquivo."
+    can_view: "Pessoas neste chat podem exibir este item"
+    can_edit: "Pessoas neste chat podem editar este item"
   draft:
     image: "Imagem"
   format:
@@ -2553,6 +2561,7 @@ composer:
   schedule:
     bad_time: "Insira um horário como 14:30."
     blocked_blank: "Nada para agendar ainda"
+    blocked_chat_thread: "Ainda não disponível em threads de um chat"
     blocked_editing: "Não é possível agendar durante a edição"
     blocked_upload: "Um arquivo ainda não foi carregado"
     blocked_new_chat: "Ainda não disponível em um novo chat"
@@ -3326,6 +3335,15 @@ message_row:
     phishing_help: "Saiba mais sobre a proteção contra phishing"
     what_is_this: "O que é isso?"
   reminder_due: "Lembrete: %{time}"
+  feedback_title: "Enviar comentários para %{app}"
+  feedback_like: "Curtir"
+  feedback_dislike: "Não curtir"
+  feedback_liked: "O que você curtiu?"
+  feedback_disliked: "O que deu errado?"
+  feedback_placeholder: "Forneça o máximo de detalhes que puder, mas não inclua nenhuma informação privada ou confidencial."
+  feedback_shared: "Também compartilharemos o conteúdo sobre o qual você está fornecendo feedback para ajudar a melhorar as respostas futuras."
+  feedback_submit: "Enviar"
+  feedback_sent: "Comentários enviados."
   edited: "Editada"
   citation_open: "Abrir link"
   only_you: "Somente você pode ver essa mensagem"

@@ -30,6 +30,7 @@ pub mod delivery;
 mod drafts;
 mod emoji_pictures;
 mod format_menus;
+pub mod link_access;
 mod menu_press;
 pub mod plus_menu;
 mod post;
@@ -1947,6 +1948,7 @@ impl Composer {
         self.editing = outgoing.edit.clone();
         self.edited_text = outgoing.edit.is_some().then(|| text.to_owned());
         self.link.restore(outgoing.link_preview.clone());
+        self.check_link_access(cx);
         self.importance = outgoing.importance;
         if outgoing.edit.is_none() {
             self.share_in_main = outgoing.share_in_main;

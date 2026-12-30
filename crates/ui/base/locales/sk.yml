@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "Ľudia v mojej organizácii okrem hostí"
       specific_people: "Konkrétni ľudia"
     loading: "Načítavajú sa možnosti schôdze..."
+    no_label: "Žiadne"
     presenters: "Kto môže prezentovať"
     phone_bypasses_lobby: "Ľudia s telefonickým pripojením môžu obísť čakáreň"
     reactions: "Povoliť reakcie"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: Sledovanie
     rsvp: "Potvrdiť účasť"
     accepted_of: "Prijaté: %{accepted} z %{total}"
+    sensitivity: "Citlivosť"
     you_responded: Odpovedali ste "%{reply}"
     more_people: "a ešte %{count}"
     attendees: Účastníci
@@ -2443,6 +2445,12 @@ composer:
     shared_with_you: "Zdieľané s vami"
   delivery:
     send_as_standard: "Odoslať ako štandardnú správu"
+  link_access:
+    now: "Minimálne jedna osoba bude potrebovať vaše povolenie na zobrazenie tohto súboru."
+    now_and_later: "Minimálne jedna osoba v tomto chate a ľudia, ktorí sa k chatu pripoja neskôr, budú potrebovať vaše povolenie na prístup k tomuto súboru."
+    later: "Ľudia, ktorí sa pripoja k chatu neskôr, budú potrebovať vaše povolenie na prístup k tomuto súboru."
+    can_view: "Ľudia v tomto chate môžu zobraziť túto položku"
+    can_edit: "Ľudia v tomto chate môžu upravovať túto položku"
   draft:
     image: "Obrázok"
   format:
@@ -2553,6 +2561,7 @@ composer:
   schedule:
     bad_time: "Zadajte čas v tvare 14:30."
     blocked_blank: "Zatiaľ nie je čo naplánovať"
+    blocked_chat_thread: "Zatiaľ nie je dostupné vo vláknach chatu"
     blocked_editing: "Počas úprav nemožno naplánovať odoslanie"
     blocked_upload: "Jeden zo súborov ešte nie je nahratý"
     blocked_new_chat: "Zatiaľ nie je dostupné v novom chate"
@@ -3326,6 +3335,15 @@ message_row:
     phishing_help: "Ďalšie informácie o ochrane pred neoprávneným získavaním údajov"
     what_is_this: "Čo je toto?"
   reminder_due: "Pripomienka: %{time}"
+  feedback_title: "Odoslať pripomienky pre %{app}"
+  feedback_like: "Páči sa mi to"
+  feedback_dislike: "Nepáči sa mi to"
+  feedback_liked: "Čo sa vám páčilo?"
+  feedback_disliked: "Čo nebolo dobré?"
+  feedback_placeholder: "Uveďte čo najviac podrobností, neuvádzajte však žiadne súkromné ani citlivé informácie."
+  feedback_shared: "Budeme tiež zdieľať obsah, ku ktorému nám poskytnete pripomienky, aby sme mohli zlepšiť budúce odpovede."
+  feedback_submit: "Odoslať"
+  feedback_sent: "Pripomienky sa odoslali."
   edited: "Upravené"
   citation_open: "Otvoriť prepojenie"
   only_you: "Túto správu vidíte iba vy"

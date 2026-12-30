@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "我組織中的人員（不含來賓）"
       specific_people: "特定人員"
     loading: "正在載入會議選項..."
+    no_label: "無"
     presenters: "誰可以進行簡報"
     phone_bypasses_lobby: "撥入的人員可以略過大廳"
     reactions: "允許心情回應"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: 追蹤
     rsvp: 出席回覆
     accepted_of: "%{total} 人中有 %{accepted} 人已接受"
+    sensitivity: "敏感度"
     you_responded: 您已回覆「%{reply}」
     more_people: "還有另外 %{count} 人"
     attendees: 出席者
@@ -2443,6 +2445,12 @@ composer:
     shared_with_you: "已與您共用"
   delivery:
     send_as_standard: "以標準訊息傳送"
+  link_access:
+    now: "一或多個人員需要檢視此檔案的權限。"
+    now_and_later: "此聊天中的一或多個人員及稍後加入此聊天的人員需要存取此檔案的權限。"
+    later: "稍後加入此聊天的人員需要存取此檔案的權限。"
+    can_view: "此聊天中的人員可以檢視此項目"
+    can_edit: "此聊天中的人員可以編輯此項目"
   draft:
     image: "影像"
   format:
@@ -2553,6 +2561,7 @@ composer:
   schedule:
     bad_time: "請輸入例如 14:30 的時間格式。"
     blocked_blank: "尚無可排程的內容"
+    blocked_chat_thread: "尚未支援在聊天的討論串中排程"
     blocked_editing: "編輯訊息時無法排程"
     blocked_upload: "有檔案尚未上傳"
     blocked_new_chat: "尚未支援在新建聊天中排程"
@@ -3326,6 +3335,15 @@ message_row:
     phishing_help: "瞭解網路釣魚防護"
     what_is_this: "這是什麼?"
   reminder_due: "提醒: %{time}"
+  feedback_title: "提交意見反應給 %{app}"
+  feedback_like: "讚"
+  feedback_dislike: "取消按讚"
+  feedback_liked: "您喜歡哪些方面?"
+  feedback_disliked: "發生什麼問題?"
+  feedback_placeholder: "請盡可能提供詳細資料，但勿包括任何私人或敏感性資訊。"
+  feedback_shared: "我們也會分享您對內容所提供的意見反應，協助改善日後的回應。"
+  feedback_submit: "提交"
+  feedback_sent: "已提交意見反應。"
   edited: "已編輯"
   citation_open: "開啟連結"
   only_you: "只有您可以查看此訊息"

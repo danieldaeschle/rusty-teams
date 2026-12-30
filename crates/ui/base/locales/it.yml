@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "Persone della mia organizzazione, esclusi gli ospiti"
       specific_people: "Persone specifiche"
     loading: Caricamento delle opzioni della riunione...
+    no_label: "Nessuno"
     presenters: Chi può presentare
     phone_bypasses_lobby: "Le persone che si connettono tramite telefono possono ignorare la sala di attesa"
     reactions: Consenti reazioni
@@ -1496,6 +1497,7 @@ calendar:
     tracking: Rilevamento
     rsvp: "Conferma di partecipazione"
     accepted_of: "%{accepted} su %{total} hanno accettato"
+    sensitivity: "Riservatezza"
     you_responded: "Hai risposto \"%{reply}\""
     more_people: "e altri %{count}"
     attendees: Partecipanti
@@ -2443,6 +2445,12 @@ composer:
     shared_with_you: Condivisi con te
   delivery:
     send_as_standard: Invia con priorità standard
+  link_access:
+    now: "Una o più persone dovranno ricevere l'autorizzazione per visualizzare questo file."
+    now_and_later: "Una o più persone in questa chat e le persone che parteciperanno in seguito dovranno ricevere l'autorizzazione per accedere a questo file."
+    later: "Le persone che parteciperanno in seguito dovranno ricevere l'autorizzazione per accedere a questo file."
+    can_view: "Le persone in questa chat possono visualizzare questo elemento"
+    can_edit: "Le persone in questa chat possono modificare questo elemento"
   draft:
     image: Immagine
   format:
@@ -2553,6 +2561,7 @@ composer:
   schedule:
     bad_time: "Inserisci un orario come 14:30."
     blocked_blank: Ancora nulla da pianificare
+    blocked_chat_thread: "Non ancora disponibile nei thread di una chat"
     blocked_editing: Impossibile pianificare durante la modifica
     blocked_upload: "Un file non è ancora stato caricato"
     blocked_new_chat: Non ancora disponibile in una nuova chat
@@ -3326,6 +3335,15 @@ message_row:
     phishing_help: "Informazioni sulla protezione dal phishing"
     what_is_this: "Che cos'è?"
   reminder_due: "Promemoria: %{time}"
+  feedback_title: "Invia feedback a %{app}"
+  feedback_like: "Mi piace"
+  feedback_dislike: "Non mi piace"
+  feedback_liked: "Cosa ti è piaciuto?"
+  feedback_disliked: "Cosa è andato storto?"
+  feedback_placeholder: "Fornisci tutti i dettagli possibili, ma non includere informazioni private o sensibili."
+  feedback_shared: "Condivideremo anche il contenuto su cui stai fornendo feedback per contribuire a migliorare le risposte future."
+  feedback_submit: "Invia"
+  feedback_sent: "Feedback inviato."
   edited: Modificato
   citation_open: "Apri collegamento"
   only_you: "Solo tu puoi vedere questo messaggio"

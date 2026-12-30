@@ -13,6 +13,7 @@ use super::attachments::{
     FileActions, ImageActions, attachments_view, message_body_with_table_layouts, table_image_width,
 };
 use super::avatar::{bot_avatar, person_avatar, with_presence};
+use super::bot_feedback::{feedback_buttons, feedback_form};
 use super::call_card::{CallActions, call_card_row};
 use super::jumbo_emoji::jumbo_row;
 use super::jump_highlight::{JumpHighlight, jump_tint};
@@ -576,6 +577,7 @@ fn bubble(
         || !extras.voice.is_empty()
         || row.meeting_link.is_some()
         || row.link_preview.is_some()
+        || feedback_form(row).is_some()
         || !cards.is_empty();
     let trailing_room = (!has_reactions
         && !trailing_content
@@ -620,7 +622,9 @@ fn bubble(
         )
     }));
     content = content.children(cards);
+    let feedback = feedback_buttons(row, cx);
     if has_reactions {
+        content = content.children(feedback);
         let pills = reaction_pills(
             &row.reactions,
             own,
@@ -655,14 +659,24 @@ fn bubble(
         );
     } else if !meta_inline {
         content = content.child(shifted_right(
-            h_flex().justify_end().child(bubble_meta(
-                row,
-                index,
-                own,
-                saved,
-                reminder,
-                extras.status_icons,
-            )),
+            h_flex()
+                .gap(px(8.))
+                .justify_end()
+                .children(feedback.map(|feedback| {
+                    div()
+                        .flex_1()
+                        .relative()
+                        .left(px(meta_right_shift(jumbo.is_some()).min(0.)))
+                        .child(feedback)
+                }))
+                .child(bubble_meta(
+                    row,
+                    index,
+                    own,
+                    saved,
+                    reminder,
+                    extras.status_icons,
+                )),
             jumbo.is_some(),
         ));
     }

@@ -6058,6 +6058,74 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_thread_can_be_scheduled_in_a_channel_but_not_in_a_chat(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        let (handle, composer) = demo_composer(cx);
+        let (chat, channel, notes) = (
+            "demo-chat-release",
+            "demo-channel-1-1",
+            teams_core::NOTES_CHAT_ID,
+        );
+        let cases = [
+            (chat, None, None),
+            (chat, Some("root"), Some("blocked_chat_thread")),
+            (channel, None, None),
+            (channel, Some("root"), None),
+            (notes, None, Some("blocked_notes")),
+            (notes, Some("root"), Some("blocked_notes")),
+            ("", None, Some("blocked_new_chat")),
+        ];
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                crate::demo::seed(&composer.app.read(cx).store);
+                for (conversation, thread, blocker) in cases {
+                    composer.set_conversation_thread(conversation, thread, window, cx);
+                    composer.set_text("later", window, cx);
+                    let blocker =
+                        blocker.map(|key| crate::i18n::tr(&format!("composer.schedule.{key}")));
+                    assert_eq!(
+                        composer.schedule_blocker(cx),
+                        blocker,
+                        "{conversation:?} {thread:?}"
+                    );
+                }
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_sharepoint_link_says_who_cannot_open_it_until_they_may(cx: &mut TestAppContext) {
+        const LINK: &str = "https://contoso.sharepoint.com/:w:/s/team/plan";
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                crate::demo::seed(&composer.app.read(cx).store);
+                let text = |composer: &Composer| composer.link.access.text();
+                for (conversation, written, shown) in [
+                    ("demo-chat-release", LINK, true),
+                    ("demo-chat-release", "https://example.com/plan", false),
+                    ("demo-channel-1-1", LINK, false),
+                ] {
+                    composer.set_conversation_thread(conversation, None, window, cx);
+                    composer.set_text(written, window, cx);
+                    assert_eq!(text(composer).is_some(), shown, "{conversation} {written}");
+                }
+                composer.set_conversation_thread("demo-chat-release", None, window, cx);
+                composer.set_text(LINK, window, cx);
+                composer.grant_link_access(teams_core::ShareRole::Read, cx);
+                assert_eq!(text(composer), None);
+                composer.set_text(&format!("https://example.com and {LINK}"), window, cx);
+                assert_eq!(text(composer), None);
+                composer.set_text("", window, cx);
+                composer.set_text(LINK, window, cx);
+                assert!(text(composer).is_some());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn a_reply_scheduled_in_one_thread_leaves_the_drafts_of_the_others(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {

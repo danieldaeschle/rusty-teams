@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "我所在组织的人员（来宾除外）"
       specific_people: "特定人员"
     loading: "正在加载会议选项…"
+    no_label: "无"
     presenters: "谁可进行演示"
     phone_bypasses_lobby: "拨入的人可以绕过大厅"
     reactions: "允许表情回应"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: 跟踪
     rsvp: 答复
     accepted_of: "已接受 %{accepted}/%{total}"
+    sensitivity: "敏感度"
     you_responded: 你已答复“%{reply}”
     more_people: "另有 %{count} 人"
     attendees: 与会者
@@ -2443,6 +2445,12 @@ composer:
     shared_with_you: "与你共享"
   delivery:
     send_as_standard: "作为标准消息发送"
+  link_access:
+    now: "一名或多名用户将需要访问权限才能查看此文件。"
+    now_and_later: "此聊天中的一名或多名用户以及稍后加入聊天的用户将需要访问权限才能访问此文件。"
+    later: "稍后加入此聊天的用户需要访问权限才能访问此文件。"
+    can_view: "此聊天中的人员可以查看此项目"
+    can_edit: "此聊天中的人员可以编辑此项目"
   draft:
     image: "图像"
   format:
@@ -2553,6 +2561,7 @@ composer:
   schedule:
     bad_time: "请输入时间，例如 14:30。"
     blocked_blank: "尚无可定时发送的内容"
+    blocked_chat_thread: "聊天的会话中暂不支持定时发送"
     blocked_editing: "编辑时无法设置定时发送"
     blocked_upload: "有文件尚未上传"
     blocked_new_chat: "新聊天中暂不支持定时发送"
@@ -3326,6 +3335,15 @@ message_row:
     phishing_help: "了解网络钓鱼防护"
     what_is_this: "这是什么?"
   reminder_due: "提醒: %{time}"
+  feedback_title: "将反馈提交到 %{app}"
+  feedback_like: "赞"
+  feedback_dislike: "踩"
+  feedback_liked: "哪些方面是你喜欢的?"
+  feedback_disliked: "出现了什么问题?"
+  feedback_placeholder: "尽可能提供详细信息，但不要包含任何私人或敏感信息。"
+  feedback_shared: "我们还将分享你提供反馈的内容，以帮助改进将来的答复。"
+  feedback_submit: "提交"
+  feedback_sent: "反馈已提交。"
   edited: "已编辑"
   citation_open: "打开链接"
   only_you: "只有你可以看到此消息"

@@ -864,6 +864,9 @@ fn details_have_agenda(entry: &Value) -> bool {
 }
 
 fn merge_detail_bodies(mut graph: Value, teams: Value) -> Value {
+    if let (Some(label), Some(map)) = (teams.get("sensitivityLabelId"), graph.as_object_mut()) {
+        map.insert("sensitivityLabelId".into(), label.clone());
+    }
     if let Some(content) = teams.get("bodyContent").cloned() {
         match graph.as_object_mut() {
             Some(map) => {
@@ -1274,6 +1277,16 @@ mod tests {
             options,
             ..event(Repeat::Never)
         }
+    }
+
+    #[test]
+    fn details_from_both_services_keep_the_label_only_teams_knows() {
+        let merged = merge_detail_bodies(
+            json!({"subject": "Plan"}),
+            json!({"bodyContent": "Agenda", "sensitivityLabelId": "label"}),
+        );
+        assert_eq!(merged["subject"], "Plan");
+        assert_eq!(merged["sensitivityLabelId"], "label");
     }
 
     #[test]

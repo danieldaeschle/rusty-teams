@@ -7,7 +7,7 @@ use crate::account_context::TeamsContext;
 use app_base::diagnostics::SessionDiagnostics;
 use calling::EngineEvent;
 use chatsvc::{
-    Calendar, CalendarEvent, Confirmed, EventKind, MessageEvent, Realtime, RealtimeConfig,
+    Calendar, CalendarSource, Confirmed, EventKind, MessageEvent, Realtime, RealtimeConfig,
     RealtimeEvent, StatusKind, TypingEvent,
 };
 use chrono::{DateTime, Local, Offset, Utc};
@@ -20,6 +20,7 @@ use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::Instant;
 
 use crate::browser_sign_in::BrowserSignInState;
+use crate::call::calendar::AgendaLoad;
 use crate::call::{CallLauncher, fetch_window};
 use crate::folder_login::{FolderAnswer, FolderLogin};
 use crate::presence_link::{self, LinkSignal};
@@ -134,7 +135,7 @@ pub enum BackendEvent {
     // Registration stays at home; conversation metadata belongs to this org.
     Calls(Arc<CallLauncher>, Arc<Session>),
     CallPresence(crate::call::actions::CallPresenceHandle),
-    Calendar(Vec<CalendarEvent>),
+    Calendar(AgendaLoad),
     CalendarNudge(mpsc::UnboundedSender<()>),
     Ring(EngineEvent),
     ThreadChanged(String),
@@ -2052,12 +2053,12 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
         };
         let mut fetched_accounts = accounts.clone();
         let mut combined = Vec::new();
-        let mut outlook_failed = false;
+        let mut failed_sources = Vec::new();
         if accounts.outlook_selected {
             match calendar.calendar_view(start, end).await {
                 Ok(fetched) => combined.extend(fetched),
                 Err(error) => {
-                    outlook_failed = true;
+                    failed_sources.push(CalendarSource::Outlook);
                     events.record(format!(
                         "calls: outlook calendar not loaded: {}",
                         shorten(&error.to_string())
@@ -2080,6 +2081,9 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
                 // Only refreshed tokens: a calendar toggle made during the fetch stays.
                 let _ = store::merge_google_tokens(&store, &fetched_accounts);
                 combined.extend(google_events);
+                if !account_errors.is_empty() {
+                    failed_sources.push(CalendarSource::Google);
+                }
                 for message in account_errors {
                     events.record(format!(
                         "calls: google account not loaded: {}",
@@ -2087,11 +2091,15 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
                     ));
                 }
             }
-            Err(error) => events.record(format!(
-                "calls: google calendar not loaded: {}",
-                shorten(&error)
-            )),
+            Err(error) => {
+                failed_sources.push(CalendarSource::Google);
+                events.record(format!(
+                    "calls: google calendar not loaded: {}",
+                    shorten(&error)
+                ));
+            }
         }
+        let outlook_failed = failed_sources.contains(&CalendarSource::Outlook);
         if combined.is_empty() && outlook_failed && !accounts.has_google() {
             continue;
         }
@@ -2108,8 +2116,12 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
                 calendar_id: accounts.home.calendar_id.as_str(),
             })
         };
-        let merged = chatsvc::merge_calendar_events(combined, home);
-        if events.send(BackendEvent::Calendar(merged)).is_err() {
+        let load = AgendaLoad {
+            events: chatsvc::merge_calendar_events(combined, home),
+            window: start..end,
+            failed_sources,
+        };
+        if events.send(BackendEvent::Calendar(load)).is_err() {
             return;
         }
     }
