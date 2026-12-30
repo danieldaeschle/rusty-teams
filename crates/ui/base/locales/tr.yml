@@ -1545,6 +1545,26 @@ calls:
     no_match: Aramayla eşleşen kayıt yok.
     search: Dökümde ara
     title: Döküm
+  together:
+    needs_people: "4 kişiden itibaren"
+    title: "Birlikte modu"
+    apply: "Uygula"
+    for_all: "Herkes için birlikte modunu seçin"
+    applied_by: "%{name} birlikte modunu herkese uyguladı"
+    applied_for_all: "Birlikte modu herkese uygulanıyor"
+    change_scene: "Görünümü değiştir"
+    choose_scene: "Görünüm seçin"
+    confirm_title: "Birlikte Modu paylaşılan görünümü açılsın mı?"
+    confirm_detail: "Katılımcıların görüşleri de birlikte moduna değiştirilir."
+    scene_detail: "Yeni bir sahne uygulandığında, sahne herkes için değişir."
+    scene_changed: "Herkes için görünümü değiştirdiniz."
+    scene_changed_by: "%{name} görünümü değiştirdi."
+    scene_failed: "Görünüm uygulanamadı. Daha sonra yeniden deneyin."
+    unavailable: "Birlikte modu şu anda kullanılamıyor."
+    for_all_failed: "Herkes için birlikte modu seçilemedi. Yeniden deneyin."
+    stop_for_all_failed: "Herkes için birlikte modunun seçimi kaldırılamadı. Yeniden deneyin."
+    stopped: "Birlikte modu durduruldu"
+    turn_on: "Aç"
   view:
     chat_bubbles: Sohbet balonları
     hide_me: Beni gizle

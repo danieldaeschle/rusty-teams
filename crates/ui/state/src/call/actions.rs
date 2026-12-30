@@ -1112,6 +1112,18 @@ impl AppState {
                 self.tell_capture_started(&start, own, name, cx);
                 return;
             }
+            CallUpdate::TogetherScene(news) => {
+                self.tell_together_scene(news, cx);
+                return;
+            }
+            CallUpdate::InviteFailed(mris)
+                if mris
+                    .iter()
+                    .any(|mri| mri == calling::together::TOGETHER_BOT_MRI) =>
+            {
+                self.together_mode_failed(cx);
+                return;
+            }
             CallUpdate::WhiteboardUrl(url) => {
                 app_base::open_link::open_url(cx, &url);
                 return;
@@ -1184,6 +1196,8 @@ impl AppState {
             CallUpdate::Capability(capability) if capability.sensitivity_label.is_some()
         );
         let label_before = call.model.capability.sensitivity_label;
+        let together_before =
+            matches!(update, CallUpdate::Roster(_)).then(|| call.model.together.clone());
         call.model.apply(update);
         let relabelled = (call.model.capability.sensitivity_label)
             .filter(|label| label_before.is_some_and(|before| before != *label));
@@ -1198,6 +1212,9 @@ impl AppState {
         }
         if labelled {
             self.load_sensitivity_labels(cx);
+        }
+        if let Some(before) = together_before {
+            self.tell_together_changes(&before, cx);
         }
         if let Some(label) = relabelled.and_then(|id| self.sensitivity_labels.get(id)) {
             let text = tr_with("calls.view.label_changed", &[("label", &label.name)]);
@@ -4157,6 +4174,111 @@ mod tests {
             organizer_control.try_recv_command(),
             Some(CallCommand::LowerAllHands)
         );
+    }
+
+    #[gpui_kit::test]
+    fn together_mode_calls_its_bot_and_goes_back_when_it_cannot_come(cx: &mut TestAppContext) {
+        use calling::together::{TOGETHER_BOT_MRI, TogetherNews};
+
+        use crate::call::CallLayout;
+        use crate::call::together::SCENES;
+
+        let (app, mut control) = app_with_commands(cx, live_meeting(true), None);
+        let update =
+            |cx: &mut TestAppContext,
+             change: &dyn Fn(&mut AppState, &mut gpui_kit::Context<AppState>)| {
+                cx.update(|cx| {
+                    app.update(cx, |state, cx| {
+                        change(state, cx);
+                        state.call.as_ref().unwrap().model.effective_layout()
+                    })
+                })
+            };
+        let bot = |for_all: Option<&str>| {
+            CallUpdate::Roster(vec![calling::RosterEntry {
+                mri: TOGETHER_BOT_MRI.into(),
+                together_for_all: for_all.map(str::to_owned),
+                ..Default::default()
+            }])
+        };
+        let shown = update(cx, &|state, cx| {
+            state.set_call_layout(CallLayout::Together, cx)
+        });
+        assert_eq!(shown, CallLayout::Together);
+        assert!(matches!(
+            control.try_recv_command(),
+            Some(CallCommand::Invite { callees, .. }) if callees[0].mri == TOGETHER_BOT_MRI
+        ));
+        let failed = CallUpdate::InviteFailed(vec![TOGETHER_BOT_MRI.into()]);
+        let shown = update(cx, &|state, cx| {
+            state.apply_call_update(7, failed.clone(), cx)
+        });
+        assert_eq!(shown, CallLayout::Gallery);
+
+        update(cx, &|state, cx| {
+            state.set_call_layout(CallLayout::Together, cx);
+            state.choose_together_scene(&SCENES[1]);
+            state.set_together_for_all(true);
+        });
+        assert!(matches!(
+            control.try_recv_command(),
+            Some(CallCommand::Invite { .. })
+        ));
+        assert_eq!(control.try_recv_command(), None, "the bot is not here yet");
+        update(cx, &|state, cx| {
+            state.apply_call_update(7, bot(None), cx);
+            state.choose_together_scene(&SCENES[1]);
+            state.set_together_for_all(true);
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::ChooseTogetherScene(SCENES[1].url()))
+        );
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::TogetherForAll(true))
+        );
+        update(cx, &|state, cx| {
+            let scene = TogetherNews::Scene {
+                id: SCENES[1].id.into(),
+                by: None,
+            };
+            state.apply_call_update(7, CallUpdate::TogetherScene(scene), cx);
+            let together = &state.call.as_ref().unwrap().model.together;
+            assert_eq!(together.scene.as_deref(), Some(SCENES[1].id));
+        });
+        let shown = update(cx, &|state, cx| {
+            state.set_call_layout(CallLayout::Speaker, cx)
+        });
+        assert_eq!(shown, CallLayout::Speaker);
+        let shown = update(cx, &|state, cx| {
+            state.apply_call_update(7, bot(Some("8:orgid:a")), cx)
+        });
+        assert_eq!(shown, CallLayout::Together);
+    }
+
+    #[gpui_kit::test]
+    fn each_try_of_together_mode_waits_its_own_time_for_the_bot(cx: &mut TestAppContext) {
+        use crate::call::CallLayout;
+
+        let (app, _control) = app_with_commands(cx, live_meeting(true), None);
+        let choose = |cx: &mut TestAppContext, layout| {
+            cx.update(|cx| app.update(cx, |state, cx| state.set_call_layout(layout, cx)))
+        };
+        let after = |cx: &mut TestAppContext, seconds| {
+            cx.executor().advance_clock(Duration::from_secs(seconds));
+            cx.run_until_parked();
+            cx.update(|cx| {
+                let call = app.read(cx).call.as_ref().unwrap();
+                call.model.effective_layout()
+            })
+        };
+        choose(cx, CallLayout::Together);
+        after(cx, 30);
+        choose(cx, CallLayout::Gallery);
+        choose(cx, CallLayout::Together);
+        assert_eq!(after(cx, 30), CallLayout::Together);
+        assert_eq!(after(cx, 20), CallLayout::Gallery);
     }
 
     fn guest(mri: &str, name: &str, in_lobby: bool, spotlit: bool) -> calling::RosterEntry {

@@ -50,6 +50,11 @@ impl AppState {
     }
 
     pub fn set_call_layout(&mut self, layout: CallLayout, cx: &mut Context<Self>) {
+        if layout == CallLayout::Together {
+            self.start_together_mode(cx);
+            return;
+        }
+        self.leave_together_mode(cx);
         self.change_call_view(|view| view.choose(layout), cx);
     }
 

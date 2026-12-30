@@ -399,13 +399,14 @@ pub struct CallModel {
     pub share_apps: Vec<(u64, ListedApp)>,
     /// A click on a person while content is shared: the people fill the stage and the content is
     /// small above them, until a click on it.
-    content_aside: bool,
+    pub(super) content_aside: bool,
     pub last_sample: Option<StatsSample>,
     pub share_sound: bool,
     pub own_hand: Option<u64>,
     pub own_spotlight: Option<u64>,
     pub organizer: bool,
     pub own_role: Option<MeetingRole>,
+    pub together: super::together::Together,
     pub own_limits: AttendeeLimits,
     pub capability: MeetingCapability,
     pub pinned: Option<String>,
@@ -504,6 +505,7 @@ impl CallModel {
             own_spotlight: None,
             organizer: false,
             own_role: None,
+            together: super::together::Together::default(),
             own_limits: AttendeeLimits::default(),
             capability: MeetingCapability::default(),
             pinned: None,
@@ -783,6 +785,7 @@ impl CallModel {
             | CallUpdate::MeetingOptions(_)
             | CallUpdate::MeetingOptionsSaved(_)
             | CallUpdate::WhiteboardUrl(_)
+            | CallUpdate::TogetherScene(_)
             | CallUpdate::BreakoutMove(_)
             | CallUpdate::ReplacementLink(_)
             | CallUpdate::TransferResult { .. }
@@ -1158,6 +1161,7 @@ impl CallModel {
             self.own_role = entry.role;
             self.own_limits = entry.limits.clone();
         }
+        self.follow_together_bot(entries);
         let own_mri = self.own_mri.clone();
         for entry in entries
             .iter()
@@ -1280,6 +1284,9 @@ impl CallModel {
     }
 
     pub fn effective_layout(&self) -> CallLayout {
+        if self.shows_together() {
+            return CallLayout::Together;
+        }
         let people = match self.view.layout {
             CallLayout::Content if self.has_content() => return CallLayout::Content,
             CallLayout::Content => self.view.layout_before_content,
@@ -1355,6 +1362,7 @@ impl CallModel {
         let cells = match self.effective_layout() {
             _ if self.has_content() && !self.content_is_aside() => return others,
             CallLayout::Speaker => FILMSTRIP_MAX,
+            CallLayout::Together => return others,
             CallLayout::Gallery | CallLayout::Content => {
                 return first_page_size(others, self.own_cells(), self.gallery_cells);
             }
@@ -1862,6 +1870,7 @@ mod tests {
             organizer: false,
             role: None,
             limits: AttendeeLimits::default(),
+            together_for_all: None,
         }
     }
 

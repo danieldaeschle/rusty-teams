@@ -1545,6 +1545,26 @@ calls:
     no_match: Nessuna voce corrisponde alla ricerca.
     search: Cerca nella trascrizione
     title: Trascrizione
+  together:
+    needs_people: "Da 4 persone"
+    title: "Modalità Insieme"
+    apply: "Applica"
+    for_all: "Seleziona la modalità Insieme per tutti"
+    applied_by: "%{name} ha applicato la Modalità Insieme per tutti"
+    applied_for_all: "La modalità Insieme viene applicata a tutti"
+    change_scene: "Cambia scena"
+    choose_scene: "Scegli una scena"
+    confirm_title: "Attivare la visualizzazione condivisa modalità insieme?"
+    confirm_detail: "Anche le visualizzazioni dei partecipanti verranno modificate in modalità insieme."
+    scene_detail: "Quando si applica una nuova scena, la scena cambia per tutti."
+    scene_changed: "Hai cambiato la scena per tutti."
+    scene_changed_by: "%{name} ha modificato la scena."
+    scene_failed: "Impossibile applicare la scena. Riprova più tardi."
+    unavailable: "La modalità Insieme non è disponibile al momento."
+    for_all_failed: "Non è stato possibile selezionare la modalità Insieme per tutti. Riprova."
+    stop_for_all_failed: "Non è stato possibile deselezionare la modalità Insieme per tutti. Riprova."
+    stopped: "La modalità Insieme è stata interrotta"
+    turn_on: "Abilita"
   view:
     chat_bubbles: Fumetti di chat
     hide_me: Nascondimi

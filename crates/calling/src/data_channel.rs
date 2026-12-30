@@ -1,6 +1,10 @@
 use std::collections::HashMap;
 
 const FIXED_HEADER: usize = 11;
+const RECIPIENT_LENGTH: usize = 4;
+const VERSION: u8 = 0x10;
+/// The mixer puts our real source in its place.
+const OWN_SOURCE: u32 = 0xffff_fffe;
 const START_FLAG: u8 = 0x80;
 const DATA_ID_MASK: u8 = 0x3f;
 const LENGTH_HIGH_MASK: u8 = 0x0f;
@@ -69,6 +73,19 @@ impl Depacketizer {
     }
 }
 
+/// One whole message for one receiver. Teams does not split what it sends.
+pub fn packetize(data_id: u8, sequence: u16, recipient: u32, payload: &[u8]) -> Vec<u8> {
+    let header_length = FIXED_HEADER + RECIPIENT_LENGTH;
+    let mut bytes = vec![VERSION, header_length as u8, data_id | START_FLAG];
+    bytes.extend_from_slice(&sequence.to_be_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(&OWN_SOURCE.to_be_bytes());
+    bytes.push(1);
+    bytes.extend_from_slice(&recipient.to_be_bytes());
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
 #[cfg(test)]
 pub fn frame(
     data_id: u8,
@@ -79,7 +96,7 @@ pub fn frame(
     payload: &[u8],
 ) -> Vec<u8> {
     let mut bytes = vec![
-        0x10,
+        VERSION,
         FIXED_HEADER as u8,
         data_id | if start { START_FLAG } else { 0 },
     ];
@@ -109,6 +126,35 @@ mod tests {
                 payload: b"{\"a\":1}".to_vec()
             }
         );
+    }
+
+    #[test]
+    fn a_message_we_send_names_its_receiver() {
+        let bytes = packetize(13, 2, 426, b"{}");
+        assert_eq!(
+            bytes,
+            [
+                0x10,
+                15,
+                0x80 | 13,
+                0,
+                2,
+                0,
+                0xff,
+                0xff,
+                0xff,
+                0xfe,
+                1,
+                0,
+                0,
+                1,
+                170,
+                b'{',
+                b'}'
+            ]
+        );
+        let message = Depacketizer::default().push(&bytes).unwrap();
+        assert_eq!((message.data_id, message.payload), (13, b"{}".to_vec()));
     }
 
     #[test]

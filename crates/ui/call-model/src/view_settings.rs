@@ -20,6 +20,8 @@ pub enum CallLayout {
     Gallery,
     Speaker,
     Content,
+    /// Never saved: it belongs to one meeting.
+    Together,
 }
 
 impl CallLayout {
@@ -28,12 +30,13 @@ impl CallLayout {
             CallLayout::Gallery => crate::i18n::tr_static("calls.model.layout_gallery"),
             CallLayout::Speaker => crate::i18n::tr_static("calls.model.layout_speaker"),
             CallLayout::Content => crate::i18n::tr_static("calls.model.layout_content"),
+            CallLayout::Together => crate::i18n::tr_static("calls.together.title"),
         }
     }
 
     fn meta(self) -> &'static str {
         match self {
-            CallLayout::Gallery => "gallery",
+            CallLayout::Gallery | CallLayout::Together => "gallery",
             CallLayout::Speaker => "speaker",
             CallLayout::Content => "content",
         }

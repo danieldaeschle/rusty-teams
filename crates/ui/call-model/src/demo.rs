@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use calling::CameraDevice;
 use calling::call::VideoReport;
 use calling::timeline::TimelineEntry;
+use calling::together::{TOGETHER_BOT_MRI, TogetherNews};
 use calling::video_frame::surface_from_i420;
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
@@ -415,6 +416,7 @@ fn roster_of(people: &[Person], cameras: usize) -> Vec<RosterEntry> {
             role: Some(demo_role(index)),
             limits: demo_limits(index),
             organizer: false,
+            together_for_all: None,
         })
         .collect()
 }
@@ -528,6 +530,14 @@ async fn ring_until_answered(control: &mut CallControl, script: &DemoCall) -> bo
         }
     }
     true
+}
+
+fn publish_together_picture(control: &CallControl, tick: u32) {
+    let key = VideoKey::Person(TOGETHER_BOT_MRI.to_owned());
+    let frame = pattern_frame(PatternKind::Camera, tick);
+    if let Some(surface) = surface_from_i420(frame, key.max_width(), false) {
+        control.video.publish_surface(key, surface);
+    }
 }
 
 fn publish_demo_video(
@@ -746,6 +756,9 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::ScreenShare(sharer.clone().filter(|_| sharing)));
                 }
                 publish_demo_video(&control, if incoming_video { people.as_slice() } else { &[] }, video_ticks, sharing, sharer.as_deref(), camera_on.then_some(blur), scene.cameras());
+                if roster.iter().any(|entry| entry.mri == TOGETHER_BOT_MRI) {
+                    publish_together_picture(&control, video_ticks);
+                }
                 video_ticks += 1;
             }
             _ = tick.tick(), if !held => {
@@ -894,6 +907,21 @@ async fn speak_until_hangup(
                 }
                 Some(CallCommand::LoadMeetingOptions) => control.send(CallUpdate::MeetingOptions(Ok(demo_options()))),
                 Some(CallCommand::SaveMeetingOptions(_)) => control.send(CallUpdate::MeetingOptionsSaved(Ok(demo_options()))),
+                Some(CallCommand::ChooseTogetherScene(url)) => {
+                    let scene = super::together::SCENES.iter().find(|scene| scene.url() == url);
+                    if let Some(scene) = scene {
+                        control.send(CallUpdate::TogetherScene(TogetherNews::Scene {
+                            id: scene.id.to_owned(),
+                            by: Some(DEMO_OWN_MRI.to_owned()),
+                        }));
+                    }
+                }
+                Some(CallCommand::TogetherForAll(on)) => {
+                    if let Some(bot) = roster.iter_mut().find(|entry| entry.mri == TOGETHER_BOT_MRI) {
+                        bot.together_for_all = on.then(|| DEMO_OWN_MRI.to_owned());
+                    }
+                    control.send(CallUpdate::Roster(roster.clone()));
+                }
                 Some(CallCommand::Spotlight { mri }) => {
                     let rank = roster.iter().filter_map(|entry| entry.spotlight.as_ref().map(|state| state.rank)).max().unwrap_or(0) + 1;
                     if let Some(entry) = roster.iter_mut().find(|entry| entry.mri == mri) {

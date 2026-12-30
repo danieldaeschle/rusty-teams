@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::together::{TOGETHER_BOT_MRI, TOGETHER_STATE};
 use serde_json::{Value, json};
 
 use crate::recording::CONSENT_STATE;
@@ -212,6 +213,9 @@ pub struct Member {
     pub role: Option<MeetingRole>,
     pub limits: AttendeeLimits,
     pub captions: Option<CaptionBot>,
+    /// Where the together mode bot takes its commands on the data channel.
+    pub data_source: Option<u32>,
+    pub together_for_all: Option<String>,
     pub replacement: Option<Replacement>,
     version: u64,
 }
@@ -230,6 +234,8 @@ pub struct RosterEntry {
     pub organizer: bool,
     pub role: Option<MeetingRole>,
     pub limits: AttendeeLimits,
+    /// On the together mode bot: who applied together mode for everyone.
+    pub together_for_all: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -286,6 +292,7 @@ impl Roster {
                 organizer: member.organizer,
                 role: member.role,
                 limits: member.limits.clone(),
+                together_for_all: member.together_for_all.clone(),
             })
             .collect()
     }
@@ -711,6 +718,12 @@ impl Roster {
             .find(|member| member.mri == mri)?
             .spotlight
             .as_ref()
+    }
+
+    pub fn together_bot(&self) -> Option<&Member> {
+        self.members
+            .iter()
+            .find(|member| member.mri == TOGETHER_BOT_MRI)
     }
 
     pub fn caption_bot(&self) -> Option<&CaptionBot> {
@@ -1250,6 +1263,21 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             .starts_with(BOT_PREFIX)
             .then(|| caption_bot(mri, &endpoints))
             .flatten(),
+        data_source: if has_endpoints {
+            in_call
+                .iter()
+                .flat_map(|endpoint| endpoint["call"]["mediaStreams"].as_array())
+                .flatten()
+                .find(|stream| stream["type"] == "data")
+                .and_then(|stream| source_id(&stream["sourceId"]))
+        } else {
+            previous.and_then(|member| member.data_source)
+        },
+        together_for_all: if omits_states {
+            previous.and_then(|member| member.together_for_all.clone())
+        } else {
+            together_for_all(participant, &endpoints)
+        },
         replacement: in_call
             .iter()
             .copied()
@@ -1335,6 +1363,19 @@ fn caption_bot(mri: &str, endpoints: &[&Value]) -> Option<CaptionBot> {
         recording_by: started_by("recording"),
         transcript_by: started_by("realTimeTranscript"),
     })
+}
+
+/// Who applied together mode for everyone. With several, the first one counts.
+fn together_for_all(participant: &Value, endpoints: &[&Value]) -> Option<String> {
+    std::iter::once(participant)
+        .chain(endpoints.iter().copied())
+        .flat_map(|holder| holder["publishedStates"].as_array().into_iter().flatten())
+        .filter(|state| state["stateType"] == TOGETHER_STATE)
+        .min_by_key(|state| state["typeRank"].as_u64().unwrap_or(u64::MAX))
+        .map(|state| {
+            let by = &state["content"]["pinningUserMri"];
+            by.as_str().unwrap_or_default().to_owned()
+        })
 }
 
 fn published_state(
@@ -2384,6 +2425,38 @@ mod tests {
             json!({"8:orgid:a": participant("Ana", 2, "active", false, 201)}),
         ));
         assert_eq!(roster.spotlight_of("8:orgid:a"), None);
+    }
+
+    #[test]
+    fn the_together_bot_brings_its_data_source_and_who_applied_it_for_everyone() {
+        let mut roster = Roster::default();
+        let mut bot = participant("", 1, "active", false, 426);
+        let endpoint = bot["endpoints"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap();
+        (endpoint["call"]["mediaStreams"].as_array_mut().unwrap())
+            .push(json!({"type": "data", "label": "data", "sourceId": 427}));
+        bot["publishedStates"] = json!([{
+            "stateType": "togetherMode", "stateId": "t-1", "typeRank": 1,
+            "content": {"pinningUserMri": "8:orgid:ana"},
+        }]);
+        roster.apply(&delta(json!({TOGETHER_BOT_MRI: bot})));
+        let bot = roster.together_bot().unwrap();
+        assert_eq!(bot.data_source, Some(427));
+        assert_eq!(bot.together_for_all.as_deref(), Some("8:orgid:ana"));
+
+        let reduced = json!({"version": 2, "state": "active", "details": {"displayName": ""}});
+        roster.apply(&delta(json!({TOGETHER_BOT_MRI: reduced})));
+        let bot = roster.together_bot().unwrap();
+        assert_eq!(bot.data_source, Some(427));
+        assert!(bot.together_for_all.is_some());
+
+        let without = participant("", 3, "active", false, 426);
+        roster.apply(&delta(json!({TOGETHER_BOT_MRI: without})));
+        assert_eq!(roster.together_bot().unwrap().together_for_all, None);
     }
 
     #[test]
