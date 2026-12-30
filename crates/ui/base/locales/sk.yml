@@ -998,6 +998,8 @@ calls:
     you_spoke: "Všimli sme si, že ste hovorili."
     keep_hand: "Hlásiť sa naďalej"
     five_minutes_left: "Zostáva 5 minút schôdze."
+    spotlighted: "Ste v popredí. Vaše video je zvýraznené pre všetkých účastníkov schôdze."
+    no_longer_spotlighted: "Už nie ste v popredí"
     hand_position: "Ruka %{position}"
     reconnecting: Znova sa pripája...
     microphone: Mikrofón

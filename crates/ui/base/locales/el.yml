@@ -998,6 +998,8 @@ calls:
     you_spoke: "Παρατηρήσαμε ότι ολοκληρώσατε την ομιλία σας."
     keep_hand: "Κρατήστε το ανυψωμένο"
     five_minutes_left: "Απομένουν 5 λεπτά στη σύσκεψή σας."
+    spotlighted: "Είστε σε ανάδειξη. Το βίντεο επισημαίνεται για όλα τα άτομα στη σύσκεψη."
+    no_longer_spotlighted: "Δεν βρίσκεστε πια σε ανάδειξη"
     hand_position: "Χέρι %{position}"
     reconnecting: Επανασύνδεση…
     microphone: Μικρόφωνο

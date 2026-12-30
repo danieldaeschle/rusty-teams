@@ -406,7 +406,13 @@ impl AppState {
             return;
         };
         let model = &mut call.model;
-        let shown = |model: &CallModel| (model.end_alert.is_shown(), model.hand_alert.is_shown());
+        let shown = |model: &CallModel| {
+            (
+                model.end_alert.is_shown(),
+                model.hand_alert.is_shown(),
+                model.spotlight_alert.shown(),
+            )
+        };
         let before = shown(model);
         let end = call
             .meeting_info
@@ -415,6 +421,8 @@ impl AppState {
         model.end_alert.step(end, chrono::Utc::now());
         let raised = model.own_hand.is_some();
         let lower = model.hand_alert.step(raised, model.local_speaking, now);
+        let spotlit = model.own_spotlight.is_some();
+        model.spotlight_alert.step(spotlit, now);
         if shown(model) != before {
             cx.notify();
         }

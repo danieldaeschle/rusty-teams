@@ -998,6 +998,8 @@ calls:
     you_spoke: "Zauważyliśmy zakończenie wypowiedzi."
     keep_hand: "Trzymaj ją uniesioną"
     five_minutes_left: "Pozostało 5 minut spotkania."
+    spotlighted: "Jesteś uczestnikiem wyróżnionym. Twoje wideo jest wyróżnione dla wszystkich osób na spotkaniu."
+    no_longer_spotlighted: "Nie jesteś już uczestnikiem wyróżnionym"
     hand_position: "Ręka %{position}"
     reconnecting: Ponowne łączenie...
     microphone: Mikrofon

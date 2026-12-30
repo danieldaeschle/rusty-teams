@@ -998,6 +998,8 @@ calls:
     you_spoke: "Ми помітили, що ви говорили."
     keep_hand: "Залишити піднятою"
     five_minutes_left: "На нараді залишилося 5 хвилин."
+    spotlighted: "Ваше відео закріплено. Ваше відео в центрі уваги для всіх учасників наради."
+    no_longer_spotlighted: "Ваше відео більше не закріплено"
     hand_position: "Рука №%{position}"
     reconnecting: Повторне з’єднання...
     microphone: Мікрофон

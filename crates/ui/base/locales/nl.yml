@@ -555,6 +555,8 @@ calls:
     you_spoke: "We hebben vastgesteld dat u klaar bent met spreken."
     keep_hand: "Omhoog houden"
     five_minutes_left: "Nog 5 minuten resterend in uw vergadering."
+    spotlighted: "U bent gespotlight. Uw video is gemarkeerd voor iedereen in de vergadering."
+    no_longer_spotlighted: "U bent niet meer gespotlight"
     hand_position: "Hand %{position}"
     reconnecting: Opnieuw verbinden...
     microphone: Microfoon
