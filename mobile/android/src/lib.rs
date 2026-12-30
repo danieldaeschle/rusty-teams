@@ -2,25 +2,83 @@
 //!
 //! Renders a native GPUI Mobile (Vulkan / wgpu) app with:
 //! - Shared core crate linkage (`session`, `chatsvc`, `store`, `teams-core`)
-//! - Demo **Chats list** + tap-to-open **Conversation view** with bubbles
+//! - Embedded desktop Material Symbols SVGs + Rusty Teams logo
+//! - **Chats list** with circular avatars & clean preview truncation
+//! - Full-screen **Conversation view** (hides bottom nav bar when a chat is open)
 //! - Interactive **Message composer** backed by `GpuiInputActivity` soft keyboard
 //! - **Activity** feed and **Settings** tabs
 
 #[cfg(target_os = "android")]
 extern crate gpui_mobile;
 
-use gpui::{App, Context, Window, div, prelude::*, px, rgb};
+use std::borrow::Cow;
+
+use gpui::{
+    App, AssetSource, Context, Result, SharedString, Window, div, img, prelude::*, px, rgb, svg,
+};
 
 #[cfg(target_os = "android")]
 use gpui::{Application, KeyDownEvent, WindowOptions};
 #[cfg(target_os = "android")]
 use gpui_mobile::android::jni;
 
+struct EmbeddedAssets;
+
+impl AssetSource for EmbeddedAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        let bytes: Option<&'static [u8]> = match path {
+            "icons/chats.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/chat_bubble.svg"
+            )),
+            "icons/chats_fill.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/chat_bubble_fill.svg"
+            )),
+            "icons/activity.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/notifications.svg"
+            )),
+            "icons/activity_fill.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/notifications_fill.svg"
+            )),
+            "icons/settings.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/settings.svg"
+            )),
+            "icons/logo.png" => Some(include_bytes!(
+                "../../../crates/app/assets/icon/teams-fast-256.png"
+            )),
+            _ => None,
+        };
+        Ok(bytes.map(Cow::Borrowed))
+    }
+
+    fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
+        Ok(vec![
+            "icons/chats.svg".into(),
+            "icons/chats_fill.svg".into(),
+            "icons/activity.svg".into(),
+            "icons/activity_fill.svg".into(),
+            "icons/settings.svg".into(),
+            "icons/logo.png".into(),
+        ])
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MobileTab {
     Chats,
     Activity,
     Settings,
+}
+
+impl MobileTab {
+    fn icon(self, selected: bool) -> &'static str {
+        match (self, selected) {
+            (Self::Chats, true) => "icons/chats_fill.svg",
+            (Self::Chats, false) => "icons/chats.svg",
+            (Self::Activity, true) => "icons/activity_fill.svg",
+            (Self::Activity, false) => "icons/activity.svg",
+            (Self::Settings, _) => "icons/settings.svg",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -242,18 +300,24 @@ fn tab_button(
     div()
         .id(label)
         .flex_1()
-        .py(px(12.))
+        .py(px(8.))
         .flex()
+        .flex_col()
         .items_center()
         .justify_center()
-        .rounded(px(10.))
+        .gap(px(4.))
+        .rounded(px(12.))
         .bg(rgb(bg))
-        .text_color(rgb(fg))
-        .text_size(px(15.))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_tab(tab, cx);
         }))
-        .child(label)
+        .child(
+            svg()
+                .path(tab.icon(selected))
+                .size(px(22.))
+                .text_color(rgb(fg)),
+        )
+        .child(div().text_size(px(12.)).text_color(rgb(fg)).child(label))
 }
 
 impl Render for MobileShell {
@@ -272,18 +336,21 @@ impl Render for MobileShell {
             .w_full()
             .pt(px(50.))
             .pb(px(14.))
-            .px(px(18.))
+            .px(px(16.))
             .bg(rgb(0x1F1F22))
             .flex()
             .flex_row()
             .items_center()
             .gap(px(12.))
             .when(self.open_chat.is_some(), |row| {
+                let chat_index = self.open_chat.unwrap();
+                let chat = &self.chats[chat_index];
                 row.child(
                     div()
                         .id("back-button")
-                        .px(px(12.))
+                        .px(px(10.))
                         .py(px(6.))
+                        .flex_none()
                         .rounded(px(8.))
                         .bg(rgb(0x2D2D32))
                         .text_color(rgb(0xF58A4B))
@@ -291,29 +358,39 @@ impl Render for MobileShell {
                         .on_click(cx.listener(|this, _, _, cx| this.close_chat(cx)))
                         .child("‹ Back"),
                 )
-            })
-            .when(self.open_chat.is_none(), |row| {
-                row.child(
+                .child(
                     div()
-                        .size(px(34.))
-                        .rounded(px(9.))
-                        .bg(rgb(0xD96B2B))
+                        .size(px(36.))
+                        .flex_none()
+                        .rounded(px(18.))
+                        .bg(rgb(chat.color))
                         .flex()
                         .items_center()
                         .justify_center()
                         .text_color(rgb(0xFFFFFF))
-                        .text_size(px(15.))
-                        .child("RT"),
+                        .text_size(px(13.))
+                        .child(chat.initials),
+                )
+            })
+            .when(self.open_chat.is_none(), |row| {
+                row.child(
+                    img("icons/logo.png")
+                        .size(px(36.))
+                        .flex_none()
+                        .rounded(px(9.)),
                 )
             })
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .child(
                         div()
-                            .text_size(px(20.))
+                            .text_size(px(19.))
                             .text_color(rgb(0xF2F2F5))
+                            .truncate()
                             .child(header_title),
                     )
                     .child(
@@ -392,12 +469,13 @@ impl Render for MobileShell {
                                 )
                         })),
                 )
-                // Message composer bar
+                // Full-width bottom composer bar (bottom nav bar is hidden inside a chat)
                 .child(
                     div()
                         .w_full()
                         .px(px(14.))
-                        .py(px(10.))
+                        .pt(px(10.))
+                        .pb(px(34.))
                         .bg(rgb(0x1F1F22))
                         .flex()
                         .flex_row()
@@ -407,6 +485,7 @@ impl Render for MobileShell {
                             div()
                                 .id("composer-input")
                                 .flex_1()
+                                .min_w_0()
                                 .px(px(14.))
                                 .py(px(11.))
                                 .rounded(px(22.))
@@ -421,6 +500,7 @@ impl Render for MobileShell {
                         .child(
                             div()
                                 .id("send-button")
+                                .flex_none()
                                 .px(px(16.))
                                 .py(px(11.))
                                 .rounded(px(22.))
@@ -449,7 +529,8 @@ impl Render for MobileShell {
                         div()
                             .id(chat.id)
                             .w_full()
-                            .p(px(14.))
+                            .px(px(14.))
+                            .py(px(12.))
                             .rounded(px(14.))
                             .bg(rgb(0x232327))
                             .flex()
@@ -457,10 +538,12 @@ impl Render for MobileShell {
                             .items_center()
                             .gap(px(14.))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_chat(index, cx)))
+                            // Crisp circular avatar (never squished!)
                             .child(
                                 div()
-                                    .size(px(44.))
-                                    .rounded(px(22.))
+                                    .size(px(46.))
+                                    .flex_none()
+                                    .rounded(px(23.))
                                     .bg(rgb(chat.color))
                                     .flex()
                                     .items_center()
@@ -472,6 +555,7 @@ impl Render for MobileShell {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .flex_col()
                                     .gap(px(4.))
@@ -481,14 +565,19 @@ impl Render for MobileShell {
                                             .flex_row()
                                             .items_center()
                                             .justify_between()
+                                            .gap(px(8.))
                                             .child(
                                                 div()
+                                                    .flex_1()
+                                                    .min_w_0()
                                                     .text_size(px(16.))
                                                     .text_color(rgb(0xF2F2F5))
+                                                    .truncate()
                                                     .child(chat.title),
                                             )
                                             .child(
                                                 div()
+                                                    .flex_none()
                                                     .text_size(px(12.))
                                                     .text_color(rgb(0x9A9AA6))
                                                     .child(time),
@@ -500,16 +589,21 @@ impl Render for MobileShell {
                                             .flex_row()
                                             .items_center()
                                             .justify_between()
+                                            .gap(px(10.))
                                             .child(
                                                 div()
+                                                    .flex_1()
+                                                    .min_w_0()
                                                     .text_size(px(13.))
                                                     .text_color(rgb(0xB8B8C2))
+                                                    .truncate()
                                                     .child(preview),
                                             )
                                             .when(chat.unread, |row| {
                                                 row.child(
                                                     div()
                                                         .size(px(9.))
+                                                        .flex_none()
                                                         .rounded(px(5.))
                                                         .bg(rgb(0xF58A4B)),
                                                 )
@@ -538,14 +632,19 @@ impl Render for MobileShell {
                                     .flex()
                                     .flex_row()
                                     .justify_between()
+                                    .gap(px(8.))
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w_0()
                                             .text_size(px(15.))
                                             .text_color(rgb(0xF2F2F5))
+                                            .truncate()
                                             .child(entry.title),
                                     )
                                     .child(
                                         div()
+                                            .flex_none()
                                             .text_size(px(12.))
                                             .text_color(rgb(0x9A9AA6))
                                             .child(entry.time),
@@ -555,6 +654,7 @@ impl Render for MobileShell {
                                 div()
                                     .text_size(px(13.))
                                     .text_color(rgb(0xB8B8C2))
+                                    .truncate()
                                     .child(entry.detail),
                             )
                     })),
@@ -635,41 +735,47 @@ impl Render for MobileShell {
             this.handle_key_down(event, cx);
         }));
 
-        root.child(header).child(body).child(
-            div()
-                .w_full()
-                .px(px(14.))
-                .pt(px(10.))
-                .pb(px(34.))
-                .bg(rgb(0x1F1F22))
-                .flex()
-                .flex_row()
-                .gap(px(10.))
-                .child(tab_button(
-                    "Chats",
-                    self.active_tab == MobileTab::Chats,
-                    cx,
-                    MobileTab::Chats,
-                ))
-                .child(tab_button(
-                    "Activity",
-                    self.active_tab == MobileTab::Activity,
-                    cx,
-                    MobileTab::Activity,
-                ))
-                .child(tab_button(
-                    "Settings",
-                    self.active_tab == MobileTab::Settings,
-                    cx,
-                    MobileTab::Settings,
-                )),
-        )
+        // Hide the bottom tab bar while inside an open chat so the conversation
+        // and composer have full screen height (matches mobile Teams).
+        root.child(header)
+            .child(body)
+            .when(self.open_chat.is_none(), |page| {
+                page.child(
+                    div()
+                        .w_full()
+                        .px(px(14.))
+                        .pt(px(8.))
+                        .pb(px(30.))
+                        .bg(rgb(0x1F1F22))
+                        .flex()
+                        .flex_row()
+                        .gap(px(10.))
+                        .child(tab_button(
+                            "Chats",
+                            self.active_tab == MobileTab::Chats,
+                            cx,
+                            MobileTab::Chats,
+                        ))
+                        .child(tab_button(
+                            "Activity",
+                            self.active_tab == MobileTab::Activity,
+                            cx,
+                            MobileTab::Activity,
+                        ))
+                        .child(tab_button(
+                            "Settings",
+                            self.active_tab == MobileTab::Settings,
+                            cx,
+                            MobileTab::Settings,
+                        )),
+                )
+            })
     }
 }
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v2"
+    "android-gpui-v3"
 }
 
 #[cfg(target_os = "android")]
@@ -689,13 +795,15 @@ fn android_main(app: android_activity::AndroidApp) {
         return;
     };
 
-    Application::with_platform(shared.into_rc()).run(|cx: &mut App| {
-        log::info!("android_main: opening Rusty Teams Mobile window");
-        cx.open_window(WindowOptions::default(), |_, cx| {
-            cx.new(|_| MobileShell::new())
-        })
-        .expect("failed to open mobile window");
-    });
+    Application::with_platform(shared.into_rc())
+        .with_assets(EmbeddedAssets)
+        .run(|cx: &mut App| {
+            log::info!("android_main: opening Rusty Teams Mobile window");
+            cx.open_window(WindowOptions::default(), |_, cx| {
+                cx.new(|_| MobileShell::new())
+            })
+            .expect("failed to open mobile window");
+        });
 }
 
 #[cfg(test)]
@@ -704,6 +812,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v2");
+        assert_eq!(experimental_milestone(), "android-gpui-v3");
     }
 }
