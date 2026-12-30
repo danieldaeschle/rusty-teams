@@ -234,13 +234,14 @@ mod tests {
             draft,
             subject: None,
             mentions: Vec::new(),
-            reply: None,
+            replies: Vec::new(),
             edit: None,
             images: Vec::new(),
             files: Vec::new(),
             link_preview: None,
             importance: MessageImportance::Normal,
             banner: None,
+            share_in_main: false,
         }
     }
 
