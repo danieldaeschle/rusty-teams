@@ -2935,7 +2935,10 @@ state:
   find:
     find_in_chat: "In Chat suchen"
     find_in_channel: "Im Kanal suchen"
-    empty_hint: "Suchen Sie nach Nachrichten und Links, die in diesem Chat geteilt wurden."
+    empty_hint: "Suchen Sie in diesem Chat geteilte Nachrichten, Dateien und URLs."
+    empty_hint_channel: "Suchen Sie nach in diesem Kanal geteilten Nachrichten, Dateien und URLs."
+    empty_hint_post: "Suchen Sie in diesem Beitrag geteilte Nachrichten, Dateien und URLs."
+    empty_hint_thread: "Suchen Sie in diesem Thread freigegebene Nachrichten, Dateien und URLs."
     no_results_chat: "Wir konnten in diesem Chat keine Ergebnisse finden"
     no_results_channel: "Keine Ergebnisse in diesem Kanal gefunden"
     find_in_post: "In diesem Beitrag suchen"

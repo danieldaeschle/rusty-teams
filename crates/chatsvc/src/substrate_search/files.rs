@@ -1,3 +1,4 @@
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 
 /// The file types of the filter in Teams.
@@ -49,10 +50,21 @@ impl FileKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileFilter {
-    Author { name: String },
+    Author {
+        name: String,
+    },
     Kind(FileKind),
-    InChat { thread_id: String },
-    InChannel { thread_id: String, team_id: String },
+    Modified {
+        from: DateTime<Utc>,
+        before: DateTime<Utc>,
+    },
+    InChat {
+        thread_id: String,
+    },
+    InChannel {
+        thread_id: String,
+        team_id: String,
+    },
 }
 
 /// The query as Teams writes it: conditions in the text, the place as an annotation.
@@ -73,6 +85,14 @@ pub(super) fn file_query(text: &str, filters: &[FileFilter]) -> Value {
                 let mut terms: Vec<String> = either("filetype");
                 terms.extend(either("fileExtension"));
                 clauses.push(format!("({})", terms.join(" OR ")));
+            }
+            FileFilter::Modified { from, before } => {
+                let time = |time: &DateTime<Utc>| time.to_rfc3339_opts(SecondsFormat::Millis, true);
+                clauses.push(format!(
+                    "(LastModifiedTime >= {} AND LastModifiedTime < {})",
+                    time(from),
+                    time(before)
+                ))
             }
             FileFilter::InChat { thread_id } => {
                 places.push(json!({"type": "Chat", "id": thread_id, "text": ANNOTATION_TEXT}))
@@ -124,6 +144,19 @@ mod tests {
         assert_eq!(
             file_query("budget", &[]),
             json!({"queryString": "budget", "displayQueryString": "budget"})
+        );
+    }
+
+    #[test]
+    fn a_date_asks_for_the_last_change() {
+        let time = |text: &str| text.parse::<DateTime<Utc>>().unwrap();
+        let filter = FileFilter::Modified {
+            from: time("2026-12-23T23:00:00Z"),
+            before: time("2026-12-24T23:00:00Z"),
+        };
+        assert_eq!(
+            file_query("", &[filter])["queryString"],
+            "(LastModifiedTime >= 2026-12-23T23:00:00.000Z AND LastModifiedTime < 2026-12-24T23:00:00.000Z)"
         );
     }
 

@@ -2935,7 +2935,10 @@ state:
   find:
     find_in_chat: "在聊天中查找"
     find_in_channel: "在频道中查找"
-    empty_hint: "查找在此聊天中共享的消息和链接。"
+    empty_hint: "查找在此聊天中共享的消息、文件和 URL。"
+    empty_hint_channel: "查找在此频道中共享的消息、文件和 URL。"
+    empty_hint_post: "查找在此帖子中共享的消息、文件和 URL。"
+    empty_hint_thread: "查找此会话中共享的消息、文件和 URL。"
     no_results_chat: "在此聊天中找不到任何结果"
     no_results_channel: "在此频道中找不到任何结果"
     find_in_post: "在此帖子中查找"

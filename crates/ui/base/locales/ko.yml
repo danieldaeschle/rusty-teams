@@ -2935,7 +2935,10 @@ state:
   find:
     find_in_chat: "채팅에서 찾기"
     find_in_channel: "채널에서 찾기"
-    empty_hint: "이 채팅에서 공유되는 메시지 및 링크를 찾습니다."
+    empty_hint: "이 채팅에서 공유되는 메시지, 파일, URL을 찾아보세요."
+    empty_hint_channel: "이 채널에서 공유되는 메시지, 파일, URL을 찾아보세요."
+    empty_hint_post: "이 게시물에서 공유되는 메시지, 파일, URL을 찾아보세요."
+    empty_hint_thread: "이 스레드에서 공유되는 메시지, 파일 및 URL을 찾아보세요."
     no_results_chat: "이 채팅에서 결과를 찾을 수 없습니다."
     no_results_channel: "이 채널에서 결과를 찾을 수 없습니다."
     find_in_post: "이 게시물에서 찾기"

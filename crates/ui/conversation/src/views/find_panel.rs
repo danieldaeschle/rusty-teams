@@ -19,15 +19,19 @@ use teams_core::substrate_search::{QueryRequest, QueryResults, QueryScope, Searc
 use super::widgets::icon;
 use crate::app_state::{AppState, MessageJump, Selection};
 use crate::find_in_chat::{
-    DateRange, FindFilters, FindHit, Sender, date_label, empty_hint, find_in_channel, find_in_chat,
-    from_label, from_local, from_record, from_server, group_by_month, has_attachment_label,
-    load_error, loading, mentions_label, merge, no_results_channel, no_results_chat,
-    no_results_with_filters, same_user, sender_of, step_index,
+    DateRange, FindFilters, FindHit, Sender, date_label, find_in_channel, find_in_chat, from_label,
+    from_local, from_record, from_server, group_by_month, has_attachment_label, load_error,
+    loading, mentions_label, merge, no_results_channel, no_results_chat, no_results_with_filters,
+    same_user, sender_of, step_index,
 };
 use crate::format;
 use crate::runtime;
 use crate::theme;
 use app_ui_kit::date_filter::DateFilter;
+
+mod files;
+
+use files::{FileSearch, FindTab};
 
 pub const FIND_PANEL_TAG: &str = "shell/islands/main/find";
 pub const FIND_DIVIDER_TAG: &str = "shell/islands/main/find/divider-side";
@@ -85,6 +89,8 @@ pub struct FindPanel {
     post: Option<FindPost>,
     input: Entity<InputState>,
     query: String,
+    tab: FindTab,
+    files: FileSearch,
     filters: FindFilters,
     senders: Vec<Sender>,
     local_hits: Vec<FindHit>,
@@ -124,6 +130,8 @@ impl FindPanel {
             post,
             input,
             query: String::new(),
+            tab: FindTab::default(),
+            files: FileSearch::default(),
             filters: FindFilters::default(),
             senders,
             local_hits: Vec::new(),
@@ -163,7 +171,9 @@ impl FindPanel {
                 self.query = input.read(cx).value().trim().to_owned();
                 self.schedule_search(cx);
             }
-            InputEvent::PressEnter { shift, .. } => self.step(*shift, cx),
+            InputEvent::PressEnter { shift, .. } if self.tab == FindTab::Messages => {
+                self.step(*shift, cx)
+            }
             _ => {}
         }
     }
@@ -217,9 +227,14 @@ impl FindPanel {
         self.hits.clear();
         self.local_hits.clear();
         self.server_hits = ServerHits::Found(Vec::new());
-        if self.query.is_empty() && !self.filters.is_active() {
+        self.files.clear();
+        if self.query.is_empty() && !self.is_filtered() {
             self.status = Status::Idle;
             cx.notify();
+            return;
+        }
+        if self.tab == FindTab::Files {
+            self.search_files(cx);
             return;
         }
         let (store, engine, my_id) = {
@@ -342,6 +357,18 @@ impl FindPanel {
         cx.notify();
     }
 
+    /// Whether a filter of the tab is on.
+    fn is_filtered(&self) -> bool {
+        match self.tab {
+            FindTab::Messages => self.filters.is_active(),
+            FindTab::Files => {
+                self.filters.from.is_some()
+                    || self.filters.date.is_some()
+                    || self.files.kind.is_some()
+            }
+        }
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
             .h(px(HEADER_HEIGHT))
@@ -394,35 +421,43 @@ impl FindPanel {
 
     fn chips(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = cx.weak_entity();
-        h_flex()
+        let bar = h_flex()
             .px(px(SIDE_INSET))
             .pt(px(8.))
             .flex_none()
             .flex_wrap()
             .gap(px(6.))
+            .child(self.tab_chip(cx))
             .child(self.from_chip(panel.clone()))
-            .child(self.date_chip(panel))
-            .child(self.toggle_chip(
-                "find-has-attachment",
-                has_attachment_label(),
-                self.filters.has_attachment,
-                |filters| filters.has_attachment = !filters.has_attachment,
-                cx,
-            ))
-            .child(self.toggle_chip(
-                "find-mentions",
-                mentions_label(),
-                self.filters.mentions_me,
-                |filters| filters.mentions_me = !filters.mentions_me,
-                cx,
-            ))
+            .child(self.date_chip(panel));
+        if self.tab == FindTab::Files {
+            return bar.child(self.kind_chip(cx));
+        }
+        bar.child(self.toggle_chip(
+            "find-has-attachment",
+            has_attachment_label(),
+            self.filters.has_attachment,
+            |filters| filters.has_attachment = !filters.has_attachment,
+            cx,
+        ))
+        .child(self.toggle_chip(
+            "find-mentions",
+            mentions_label(),
+            self.filters.mentions_me,
+            |filters| filters.mentions_me = !filters.mentions_me,
+            cx,
+        ))
     }
 
     fn from_chip(&self, panel: WeakEntity<FindPanel>) -> impl IntoElement {
         let selected = self.filters.from.clone();
-        let label = selected
-            .as_ref()
-            .map_or_else(from_label, |sender| sender.name.clone());
+        let label = selected.as_ref().map_or_else(
+            || match self.tab {
+                FindTab::Messages => from_label(),
+                FindTab::Files => tr("search_page.modified_by"),
+            },
+            |sender| sender.name.clone(),
+        );
         let senders = self.senders.clone();
         chip_button("find-from", label, selected.is_some()).dropdown_menu(move |menu, _, _| {
             senders.iter().fold(menu, |menu, sender| {
@@ -491,7 +526,7 @@ impl FindPanel {
 
     fn message_line(&self) -> Option<String> {
         let no_results = || {
-            if self.filters.is_active() && !self.query.is_empty() {
+            if self.is_filtered() && !self.query.is_empty() {
                 no_results_with_filters(&self.query)
             } else {
                 match self.selection {
@@ -504,12 +539,12 @@ impl FindPanel {
                 }
             }
         };
+        let is_empty = self.hits.is_empty() && self.files.shown.is_empty();
         match self.status {
-            // The hint names the whole chat.
-            Status::Idle => self.post.is_none().then(empty_hint),
+            Status::Idle => Some(empty_hint(&self.selection, self.post.as_ref())),
             Status::Failed => Some(load_error()),
-            Status::Loading if self.hits.is_empty() => Some(loading()),
-            Status::Ready if self.hits.is_empty() => Some(no_results()),
+            Status::Loading if is_empty => Some(loading()),
+            Status::Ready if is_empty => Some(no_results()),
             _ => None,
         }
     }
@@ -529,21 +564,13 @@ impl FindPanel {
         }
         let mut index = 0;
         for group in group_by_month(&self.hits, today, offset) {
-            list = list.child(
-                div()
-                    .px(px(SIDE_INSET))
-                    .pt(px(12.))
-                    .pb(px(4.))
-                    .text_size(theme::text_small())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_muted())
-                    .child(group.label),
-            );
+            list = list.child(month_heading(group.label));
             for hit in group.hits {
                 list = list.child(self.hit_row(&hit, index, today, offset, cx));
                 index += 1;
             }
         }
+        list = list.children(self.file_rows());
         div()
             .debug_selector(|| FIND_RESULTS_TAG.into())
             .id("find-results")
@@ -673,6 +700,27 @@ fn chip_button(id: &'static str, label: String, selected: bool) -> Button {
             chip.bg(theme::surface_raised())
                 .text_color(theme::text_soft())
         })
+}
+
+fn month_heading(label: String) -> AnyElement {
+    div()
+        .px(px(SIDE_INSET))
+        .pt(px(12.))
+        .pb(px(4.))
+        .text_size(theme::text_small())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::text_muted())
+        .child(label)
+        .into_any_element()
+}
+
+fn empty_hint(selection: &Selection, post: Option<&FindPost>) -> String {
+    tr(match (selection, post) {
+        (_, Some(post)) if post.is_thread => "state.find.empty_hint_thread",
+        (_, Some(_)) => "state.find.empty_hint_post",
+        (Selection::Chat(_), None) => "state.find.empty_hint",
+        (Selection::Channel(_), None) => "state.find.empty_hint_channel",
+    })
 }
 
 pub fn panel_title(selection: &Selection, post: Option<&FindPost>) -> String {

@@ -2935,7 +2935,10 @@ state:
   find:
     find_in_chat: "Hľadať v chate"
     find_in_channel: "Nájsť v kanáli"
-    empty_hint: "Vyhľadajte správy a prepojenia zdieľané v tomto chate."
+    empty_hint: "Nájdite správy, súbory a URL adresy zdieľané v tomto chate."
+    empty_hint_channel: "Nájdite správy, súbory a adresy URL zdieľané v tomto kanáli."
+    empty_hint_post: "Nájdite správy, súbory a URL adresy zdieľané v tomto príspevku."
+    empty_hint_thread: "Vyhľadajte správy, súbory a URL adresy zdieľané v tomto vlákne."
     no_results_chat: "V tejto chate sme nenašli žiadne výsledky"
     no_results_channel: "V tomto kanáli sme nenašli žiadne výsledky"
     find_in_post: "Nájsť v tomto príspevku"
