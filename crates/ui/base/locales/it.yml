@@ -1002,6 +1002,7 @@ calls:
     speaker: Altoparlante
     mute_speaker: "Disattiva l'altoparlante"
     unmute_speaker: "Riattiva altoparlante"
+    speakers_muted: "Gli altoparlanti sono disattivati."
     return_main: Torna alla riunione principale
     breakout_room: Sala per sottogruppi
     on_hold: In attesa
@@ -2070,6 +2071,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Passa all'ultimo messaggio letto o più recente"
     keyboard_shortcuts: Tasti di scelta rapida
     mute_or_unmute: Disattiva o attiva audio
+    toggle_speaker: "Attiva/Disattiva altoparlante"
     new_chat: Nuova chat
     next_chat_or_channel: Chat o canale successivo
     open_activity: Apri Attività

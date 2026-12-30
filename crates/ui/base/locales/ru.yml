@@ -1002,6 +1002,7 @@ calls:
     speaker: Динамик
     mute_speaker: "Отключить звук динамика"
     unmute_speaker: "Включить звук динамика"
+    speakers_muted: "Динамики выключены."
     return_main: Вернуться в главное собрание
     breakout_room: Переговорная комната
     on_hold: На удержании
@@ -2070,6 +2071,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Перейти к последнему прочитанному или новому сообщению"
     keyboard_shortcuts: "Сочетания клавиш"
     mute_or_unmute: "Выключить или включить микрофон"
+    toggle_speaker: "Переключить динамик"
     new_chat: "Новый чат"
     next_chat_or_channel: "Следующий чат или канал"
     open_activity: "Открыть «Действия»"

@@ -1002,6 +1002,7 @@ calls:
     speaker: Динамік
     mute_speaker: "Вимкнути звук динаміка"
     unmute_speaker: "Увімкнути звук динаміка"
+    speakers_muted: "Ваші динаміки вимкнуто."
     return_main: Повернутися до основної наради
     breakout_room: Окрема кімната
     on_hold: На утриманні
@@ -2070,6 +2071,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Перейти до останнього прочитаного або найновішого повідомлення"
     keyboard_shortcuts: "Комбінації клавіш"
     mute_or_unmute: "Вимкнути або увімкнути мікрофон"
+    toggle_speaker: "Увімкнути/вимкнути динамік під час поточного виклику"
     new_chat: "Новий чат"
     next_chat_or_channel: "Наступний чат або канал"
     open_activity: "Відкрити «Дії»"

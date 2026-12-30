@@ -1002,6 +1002,7 @@ calls:
     speaker: Reproduktor
     mute_speaker: "Stlmiť reproduktor"
     unmute_speaker: "Zrušiť stlmenie reproduktora"
+    speakers_muted: "Vaše reproduktory sú stlmené."
     return_main: "Návrat na hlavnú schôdzu"
     breakout_room: Samostatná miestnosť
     on_hold: Podržané
@@ -2070,6 +2071,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Prejsť na poslednú prečítanú alebo najnovšiu správu"
     keyboard_shortcuts: "Klávesové skratky"
     mute_or_unmute: "Stlmiť alebo zapnúť zvuk"
+    toggle_speaker: "Prepnúť reproduktor"
     new_chat: "Nový chat"
     next_chat_or_channel: "Nasledujúci chat alebo kanál"
     open_activity: "Otvoriť Aktivitu"

@@ -1002,6 +1002,7 @@ calls:
     speaker: Alto-falante
     mute_speaker: "Silenciar alto-falante"
     unmute_speaker: "Reativar o som do alto-falante"
+    speakers_muted: "Os alto-falantes estão com mudo ativado."
     return_main: "Voltar à reunião principal"
     breakout_room: Sala para sessão de grupo
     on_hold: Em espera
@@ -2070,6 +2071,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Ir para a última mensagem lida ou mais recente"
     keyboard_shortcuts: "Atalhos de teclado"
     mute_or_unmute: "Ativar ou desativar mudo"
+    toggle_speaker: "Ativar/desativar alto-falante"
     new_chat: "Novo chat"
     next_chat_or_channel: "Próximo chat ou canal"
     open_activity: "Abrir Atividade"

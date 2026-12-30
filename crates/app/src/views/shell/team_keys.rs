@@ -12,7 +12,7 @@ use crate::views::shortcuts::{
     NextUnreadConversation, OpenHeaderTab, OpenHelp, OpenHistoryMenu, PreviousUnreadConversation,
     ReactToLastMessage, ReplyToLastMessage, SetPresenceAvailable, SetPresenceAway,
     SetPresenceBeRightBack, SetPresenceBusy, SetPresenceDoNotDisturb, ShowCommands,
-    ToggleBackgroundBlur, ToggleDetails, ToggleLiveCaptions,
+    ToggleBackgroundBlur, ToggleCallSpeaker, ToggleDetails, ToggleLiveCaptions,
 };
 
 fn force_presence(state: &Entity<AppState>, kind: ForcedKind, cx: &mut App) {
@@ -81,6 +81,10 @@ impl AppShell {
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.react_to_latest(window, cx)
                 });
+            }))
+            .on_action(cx.listener(|this, _: &ToggleCallSpeaker, _, cx| {
+                this.state
+                    .update(cx, |state, cx| state.toggle_call_speaker(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenHistoryMenu, window, cx| {
                 this.toggle_nav_menu(Direction::Back, window, cx)

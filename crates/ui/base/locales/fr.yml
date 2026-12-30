@@ -1002,6 +1002,7 @@ calls:
     speaker: Haut-parleur
     mute_speaker: "Désactiver le haut-parleur"
     unmute_speaker: "Réactiver le haut-parleur"
+    speakers_muted: "Vos haut-parleurs sont désactivés."
     return_main: Revenir à la réunion principale
     breakout_room: Salle pour petit groupe
     on_hold: En attente
@@ -2070,6 +2071,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Aller au dernier message lu ou au message le plus récent"
     keyboard_shortcuts: "Raccourcis clavier"
     mute_or_unmute: "Désactiver ou activer le micro"
+    toggle_speaker: "Activer/désactiver le haut-parleur"
     new_chat: "Nouvelle conversation"
     next_chat_or_channel: "Conversation ou canal suivant"
     open_activity: "Ouvrir Activité"

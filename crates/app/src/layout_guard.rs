@@ -182,6 +182,7 @@ pub(crate) mod frames {
     use crate::settings_section::SettingsSection;
     use crate::user_activity::UserInput;
     use crate::views::activity_panel::ACTIVITY_PROPOSALS_TAG;
+    use crate::views::call_banner::SPEAKER_BANNER_TAG;
     use crate::views::call_mic_meter::MIC_LEVEL_TAG;
     use crate::views::call_share_prompt::{PRESENT_CANCEL_TAG, PRESENT_INSTEAD_TAG};
     use crate::views::call_speaker::{SPEAKER_PERCENT_TAG, SPEAKER_VOLUME_TAG};
@@ -9179,6 +9180,23 @@ pub(crate) mod frames {
         assert!(percent.bottom() <= row.center().y, "{percent:?} {row:?}");
         assert!(call_window.debug_bounds(SPEAKER_VOLUME_TAG).is_some());
         assert!(menu_item(&mut call_window, "Mute speaker").is_some());
+    }
+
+    /// The key mutes with the menu closed, so the call has to say that it is silent.
+    #[gpui_kit::test]
+    fn a_muted_speaker_shows_a_line_in_the_call(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        collect(&mut call_window, None);
+        assert!(call_window.debug_bounds(SPEAKER_BANNER_TAG).is_none());
+        for shown in [true, false] {
+            call_window.update(|_, cx| app.update(cx, |state, cx| state.toggle_call_speaker(cx)));
+            collect(&mut call_window, None);
+            assert_eq!(
+                call_window.debug_bounds(SPEAKER_BANNER_TAG).is_some(),
+                shown
+            );
+        }
     }
 
     /// The View menu sits in the More menu as a submenu.

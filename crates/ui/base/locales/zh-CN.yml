@@ -1002,6 +1002,7 @@ calls:
     speaker: 扬声器
     mute_speaker: "将扬声器静音"
     unmute_speaker: "取消扬声器静音"
+    speakers_muted: "你的扬声器已静音。"
     return_main: "返回到主会议"
     breakout_room: 分组讨论室
     on_hold: 通话保持中
@@ -2070,6 +2071,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "跳转到上次读取消息或最新消息"
     keyboard_shortcuts: "键盘快捷方式"
     mute_or_unmute: "静音或取消静音"
+    toggle_speaker: "切换扬声器"
     new_chat: "新建聊天"
     next_chat_or_channel: "下一个聊天或频道"
     open_activity: "打开“活动”"

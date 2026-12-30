@@ -1002,6 +1002,7 @@ calls:
     speaker: Ηχείο
     mute_speaker: "Σίγαση ηχείου"
     unmute_speaker: "Κατάργηση σίγασης ηχείου"
+    speakers_muted: "Έχει πραγματοποιηθεί σίγαση στα ηχεία σας."
     return_main: Επιστροφή στην κύρια σύσκεψη
     breakout_room: Επιμέρους αίθουσα
     on_hold: Σε αναμονή
@@ -2070,6 +2071,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Μετάβαση στο τελευταίο αναγνωσμένο ή νεότερο μήνυμα"
     keyboard_shortcuts: "Συντομεύσεις πληκτρολογίου"
     mute_or_unmute: "Εναλλαγή σίγασης"
+    toggle_speaker: "Εναλλαγή ηχείου"
     new_chat: "Νέα συνομιλία"
     next_chat_or_channel: "Επόμενη συνομιλία ή κανάλι"
     open_activity: "Άνοιγμα Δραστηριότητας"

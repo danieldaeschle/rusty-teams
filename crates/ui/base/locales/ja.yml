@@ -886,6 +886,7 @@ calls:
     speaker: スピーカー
     mute_speaker: "スピーカーをミュート"
     unmute_speaker: "スピーカーのミュートを解除"
+    speakers_muted: "スピーカーがミュートになっています。"
     return_main: メインの会議に戻る
     breakout_room: ブレークアウト ルーム
     on_hold: 保留中
@@ -1800,6 +1801,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "最後に読んだか最新のメッセージにジャンプします"
     keyboard_shortcuts: "キーボード ショートカット"
     mute_or_unmute: "ミュートまたはミュート解除"
+    toggle_speaker: "スピーカーを切り替える"
     new_chat: "新しいチャット"
     next_chat_or_channel: "次のチャットまたはチャネル"
     open_activity: "アクティビティを開く"

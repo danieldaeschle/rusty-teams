@@ -1002,6 +1002,7 @@ calls:
     speaker: Speaker
     mute_speaker: "Mute speaker"
     unmute_speaker: "Unmute speaker"
+    speakers_muted: "Your speakers are muted."
     return_main: Return to main meeting
     breakout_room: Breakout room
     on_hold: On hold
@@ -2070,6 +2071,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Jump to last read or newest message"
     keyboard_shortcuts: "Keyboard shortcuts"
     mute_or_unmute: "Mute or unmute"
+    toggle_speaker: "Toggle speaker"
     new_chat: "New chat"
     next_chat_or_channel: "Next chat or channel"
     open_activity: "Open Activity"

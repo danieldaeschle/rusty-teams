@@ -1002,6 +1002,7 @@ calls:
     speaker: مكبر صوت
     mute_speaker: "كتم مكبر الصوت"
     unmute_speaker: "إلغاء كتم مكبر الصوت"
+    speakers_muted: "تم كتم صوت مكبرات الصوت الخاصة بك."
     return_main: "رجوع إلى الاجتماع الرئيسي"
     breakout_room: غرفة فرعية
     on_hold: في وضع الانتظار
@@ -2070,6 +2071,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "الانتقال السريع إلى آخر قراءة أو أحدث رسالة"
     keyboard_shortcuts: "اختصارات لوحة المفاتيح"
     mute_or_unmute: "كتم أو إلغاء الكتم"
+    toggle_speaker: "تبديل السماعة"
     new_chat: "دردشة جديدة"
     next_chat_or_channel: "الدردشة أو القناة التالية"
     open_activity: "فتح النشاط"

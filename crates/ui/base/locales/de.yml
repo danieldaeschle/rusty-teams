@@ -1002,6 +1002,7 @@ calls:
     speaker: Lautsprecher
     mute_speaker: "Lautsprecher stummschalten"
     unmute_speaker: "Stummschaltung des Lautsprechers aufheben"
+    speakers_muted: "Ihre Lautsprecher sind stummgeschaltet."
     return_main: "Zur Hauptbesprechung zurückkehren"
     breakout_room: "Gruppenraum"
     on_hold: Gehalten
@@ -2070,6 +2071,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Zur letzten gelesenen oder neuesten Nachricht springen"
     keyboard_shortcuts: "Tastenkombinationen"
     mute_or_unmute: "Stummschalten oder Stummschaltung aufheben"
+    toggle_speaker: "Lautsprecher umschalten"
     new_chat: "Neuer Chat"
     next_chat_or_channel: "Nächster Chat oder Kanal"
     open_activity: "Aktivität öffnen"

@@ -1719,6 +1719,10 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn toggle_call_speaker(&mut self, cx: &mut Context<Self>) {
+        self.set_call_speaker(self.call_speaker().toggled(), cx);
+    }
+
     pub(super) fn play_at(&mut self, level: SpeakerLevel) {
         let heard = level.heard();
         if std::mem::replace(&mut self.call_heard, heard) != heard {
@@ -3616,7 +3620,7 @@ mod tests {
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.set_call_speaker(SpeakerLevel::at(40), cx);
-                state.set_call_speaker(state.call_speaker().toggled(), cx);
+                state.toggle_call_speaker(cx);
             })
         });
         for heard in [40, 0] {
