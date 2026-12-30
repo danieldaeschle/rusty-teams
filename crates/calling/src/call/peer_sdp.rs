@@ -90,11 +90,18 @@ impl PeerSession {
     }
 }
 
+#[derive(Default)]
+struct GatheredState {
+    candidates: Vec<String>,
+    seen: std::collections::HashSet<CandidateKey>,
+    retired_ufrags: std::collections::HashSet<String>,
+    relay_seen_at: Option<Instant>,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Gathered {
-    pub(super) candidates: Arc<std::sync::Mutex<Vec<String>>>,
+    state: Arc<std::sync::Mutex<GatheredState>>,
     pub(super) complete: Arc<AtomicBool>,
-    pub(super) relay_seen_at: Arc<std::sync::Mutex<Option<Instant>>>,
     pub(super) waited_ms: Arc<AtomicU64>,
 }
 
@@ -104,18 +111,50 @@ pub(super) fn gathering_settled(complete: bool, since_udp_relay: Option<Duration
 }
 
 impl Gathered {
-    pub(super) fn restart(&self, peer: &PeerConnection) {
-        self.candidates.lock().expect("candidates lock").clear();
-        *self.relay_seen_at.lock().expect("relay time lock") = None;
+    pub(super) fn push(&self, text: String) {
+        let mut state = self.state.lock().expect("gathered candidates lock");
+        if let Some(key) = candidate_dedup_key(&text) {
+            if key
+                .ufrag
+                .as_deref()
+                .is_some_and(|ufrag| state.retired_ufrags.contains(ufrag))
+            {
+                return;
+            }
+            if !state.seen.insert(key) {
+                return;
+            }
+        }
+        if is_udp_relay(&text) {
+            state.relay_seen_at.get_or_insert_with(Instant::now);
+        }
+        state.candidates.push(text);
+    }
+
+    pub(super) fn reset(&self) {
+        let mut guard = self.state.lock().expect("gathered candidates lock");
+        let state = &mut *guard;
+        for key in state.seen.drain() {
+            if let Some(ufrag) = key.ufrag {
+                state.retired_ufrags.insert(ufrag);
+            }
+        }
+        state.candidates.clear();
+        state.relay_seen_at = None;
         self.complete.store(false, Ordering::SeqCst);
+    }
+
+    pub(super) fn restart(&self, peer: &PeerConnection) {
+        self.reset();
         peer.restart_ice();
     }
 
     pub(super) fn settled(&self) -> bool {
         let since_udp_relay = self
-            .relay_seen_at
+            .state
             .lock()
-            .expect("relay time lock")
+            .expect("gathered candidates lock")
+            .relay_seen_at
             .map(|at| at.elapsed());
         gathering_settled(self.complete.load(Ordering::SeqCst), since_udp_relay)
     }
@@ -128,11 +167,20 @@ impl Gathered {
         self.complete.store(true, Ordering::SeqCst);
         self.waited_ms
             .store(waited.elapsed().as_millis() as u64, Ordering::SeqCst);
-        self.candidates.lock().expect("candidates lock").clone()
+        self.state
+            .lock()
+            .expect("gathered candidates lock")
+            .candidates
+            .clone()
     }
 
     pub(super) fn summary(&self) -> String {
-        let count = self.candidates.lock().expect("candidates lock").len();
+        let count = self
+            .state
+            .lock()
+            .expect("gathered candidates lock")
+            .candidates
+            .len();
         format!(
             "{count} candidate(s) after {} ms",
             self.waited_ms.load(Ordering::SeqCst)
@@ -285,18 +333,10 @@ pub(super) fn open_peer(
         .then(|| open_data_channel(&peer, sender.clone()))
         .transpose()?;
     let gathered = Gathered::default();
-    let candidate_sink = gathered.candidates.clone();
-    let relay_seen_at = gathered.relay_seen_at.clone();
+    let gathered_sink = gathered.clone();
     peer.on_ice_candidate(Some(Box::new(move |candidate| {
         if candidate.sdp_mline_index() == 0 {
-            let text = candidate.candidate();
-            if is_udp_relay(&text) {
-                relay_seen_at
-                    .lock()
-                    .expect("relay time lock")
-                    .get_or_insert_with(Instant::now);
-            }
-            candidate_sink.lock().expect("candidates lock").push(text);
+            gathered_sink.push(candidate.candidate());
         }
     })));
     let gathering_done = gathered.complete.clone();
@@ -4154,6 +4194,76 @@ mod re_offer_tests {
         call.peer.close();
     }
 
+    #[test]
+    fn gathered_deduplicates_continual_waves_and_only_arms_settle_for_udp_relay() {
+        let gathered = Gathered::default();
+        // TCP relay (type_pref 1) and TLS relay (type_pref 0) must not arm relay_seen_at.
+        gathered.push(
+            "candidate:14 1 udp 25043199 198.51.100.9 52981 typ relay raddr 203.0.113.7 rport 50001 generation 0 ufrag u1 network-id 1".into(),
+        );
+        gathered.push(
+            "candidate:15 1 udp 8200191 198.51.100.9 52154 typ relay raddr 203.0.113.7 rport 50002 generation 0 ufrag u1 network-id 1".into(),
+        );
+        assert!(gathered.state.lock().unwrap().relay_seen_at.is_none());
+
+        // Real UDP relay (type_pref 3) arms relay_seen_at and stays at its original port across waves.
+        gathered.push(
+            "candidate:13 1 udp 58532351 198.51.100.9 55084 typ relay raddr 203.0.113.7 rport 50000 generation 0 ufrag u1 network-id 1".into(),
+        );
+        assert!(gathered.state.lock().unwrap().relay_seen_at.is_some());
+
+        // Second continual-gathering wave (300s later, same ufrag, network-id & foundation, new port) is dropped.
+        gathered.push(
+            "candidate:13 1 udp 58532351 198.51.100.9 59999 typ relay raddr 203.0.113.7 rport 50999 generation 0 ufrag u1 network-id 1".into(),
+        );
+        gathered.push(
+            "candidate:14 1 udp 25043199 198.51.100.9 59998 typ relay raddr 203.0.113.7 rport 50998 generation 0 ufrag u1 network-id 1".into(),
+        );
+        // Same TURN foundation on a distinct network interface IS preserved.
+        gathered.push(
+            "candidate:13 1 udp 58532351 198.51.100.9 55085 typ relay raddr 203.0.113.8 rport 50000 generation 0 ufrag u1 network-id 2".into(),
+        );
+        {
+            let state = gathered.state.lock().unwrap();
+            assert_eq!(state.candidates.len(), 4);
+            assert!(
+                state
+                    .candidates
+                    .iter()
+                    .any(|c| c.contains(" 55084 typ relay"))
+            );
+            assert!(
+                state
+                    .candidates
+                    .iter()
+                    .any(|c| c.contains(" 55085 typ relay"))
+            );
+            assert!(
+                !state
+                    .candidates
+                    .iter()
+                    .any(|c| c.contains(" 59999 typ relay"))
+            );
+        }
+
+        // After ICE restart reset(), delayed callbacks carrying the retired ufrag are ignored
+        // and cannot re-arm relay_seen_at; fresh ufrag candidates are accepted.
+        gathered.reset();
+        gathered.push(
+            "candidate:13 1 udp 58532351 198.51.100.9 60000 typ relay raddr 203.0.113.7 rport 51000 generation 0 ufrag u1 network-id 1".into(),
+        );
+        assert!(gathered.state.lock().unwrap().relay_seen_at.is_none());
+        assert!(gathered.state.lock().unwrap().candidates.is_empty());
+
+        gathered.push(
+            "candidate:13 1 udp 58532351 198.51.100.9 60123 typ relay raddr 203.0.113.7 rport 51000 generation 0 ufrag u2 network-id 1".into(),
+        );
+        let state = gathered.state.lock().unwrap();
+        assert!(state.relay_seen_at.is_some());
+        assert_eq!(state.candidates.len(), 1);
+        assert!(state.candidates[0].contains(" 60123 typ relay"));
+    }
+
     #[tokio::test]
     async fn libwebrtc_accepts_unlabeled_rejected_share_reoffer_reusing_previous_mid() {
         // Negotiate audio "0", video "1", share "2", data "data_3" (mirroring
@@ -4398,7 +4508,6 @@ mod re_offer_tests {
         let make_gathered = |ufrag: &str| {
             let gathered = Gathered::default();
             gathered.complete.store(true, Ordering::SeqCst);
-            let mut candidates = gathered.candidates.lock().unwrap();
             for c in [
                 format!(
                     "candidate:10 1 udp 2122260223 192.0.2.10 50000 typ host generation 0 ufrag {ufrag} network-id 1"
@@ -4413,9 +4522,8 @@ mod re_offer_tests {
                     "candidate:13 1 udp 41885439 198.51.100.9 55084 typ relay raddr 203.0.113.7 rport 50001 generation 0 ufrag {ufrag} network-id 1"
                 ),
             ] {
-                candidates.push(c);
+                gathered.push(c);
             }
-            drop(candidates);
             gathered
         };
 
