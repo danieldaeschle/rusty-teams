@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use session::{ApiResponse, Method, Request, Scope};
 
 const CHAT: &str = "19:chat@thread.v2";
+const CHANNEL: &str = "19:channel@thread.tacv2";
 const PERSON: &str = "00000000-0000-0000-0000-0000000000aa";
 const SERVICE: &str = "https://teams.cloud.microsoft/api/chatsvc/emea/";
 const PRESENCE_SERVICE: &str = "https://presence.teams.microsoft.com/";
@@ -106,7 +107,7 @@ fn check(name: &str, request: &Request) {
         .as_str()
         .unwrap()
         .replace("{conversation}", CHAT)
-        .replace("{thread}", &format!("{CHAT};messageid=99"))
+        .replace("{thread}", &format!("{CHANNEL};messageid=99"))
         .replace("{message}", "42")
         .replace("{draft}", "42")
         .replace("{app}", "app")
@@ -180,7 +181,7 @@ async fn messages_are_written_as_teams_does() {
     ));
     check("send a message", &request);
     let request = sent!(posted(), |messages| messages.post_message(
-        &ConversationRef::channel_reply(CHAT, "99"),
+        &ConversationRef::channel_reply(CHANNEL, "99"),
         "<p>hi</p>",
         "Ada",
         &properties

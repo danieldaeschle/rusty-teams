@@ -94,7 +94,7 @@
       }
     },
     "send a reply in a thread": {
-      "source": "capture of Teams web in a Threads channel, 2026-12-22 (docs/research/threaded/research.md, part 3): the body of a new message plus `replyChainId`, the root of the thread; `isSharedInMain` set when the reply goes to the channel as well",
+      "source": "capture of Teams web in a Threads channel, 2026-12-30: the body of a new message plus `replyChainId`; `isSharedInMain` when the reply also goes to the channel",
       "method": "POST",
       "path": "v1/users/ME/conversations/{thread}/messages",
       "body": {

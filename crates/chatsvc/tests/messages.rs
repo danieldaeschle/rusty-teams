@@ -687,7 +687,7 @@ async fn post_message_sends_rich_text_to_the_reply_thread_and_returns_the_arriva
 }
 
 #[tokio::test]
-async fn only_a_reply_names_the_root_of_its_thread_in_the_body() {
+async fn only_a_channel_reply_names_the_root_of_its_thread_in_the_body() {
     let mock = ArrivalMock {
         requests: Mutex::new(Vec::new()),
     };
@@ -695,6 +695,8 @@ async fn only_a_reply_names_the_root_of_its_thread_in_the_body() {
     for conversation in [
         ConversationRef::channel_root("19:c@thread.tacv2"),
         ConversationRef::chat("19:chat@thread.v2"),
+        // A reply in a chat thread was not captured with it: it is sent as before.
+        ConversationRef::channel_reply("19:chat@thread.v2", "99"),
     ] {
         Messages::with_transport(&mock, "emea")
             .post_message(&conversation, "<p>hi</p>", "Daniel", &properties)
