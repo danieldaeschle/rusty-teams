@@ -1,4 +1,5 @@
 use super::*;
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 
 use app_ui_kit::render::elements::emoji_text;
 
@@ -282,6 +283,7 @@ impl Composer {
                 .child(
                     div()
                         .id("edit-close")
+                        .button_named(tr("common.cancel"))
                         .size(px(28.))
                         .flex_none()
                         .flex()
@@ -338,6 +340,7 @@ impl Composer {
                 .child(
                     div()
                         .id(("reply-close", index))
+                        .button_named(joined([tr("common.remove"), reply.author.clone()]))
                         .size(px(28.))
                         .flex_none()
                         .flex()
@@ -347,7 +350,7 @@ impl Composer {
                         .cursor_pointer()
                         .hover(|button| button.bg(theme::row_hover()))
                         .child(icon(IconName::Close, 14., theme::text_muted()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_press(cx.listener(move |this, _, _, cx| {
                             this.retain_replies(|id| id != message_id, cx)
                         })),
                 )
@@ -372,6 +375,8 @@ impl Render for Composer {
         let can_attach = self.can_add_attachments(cx);
         let send = div()
             .id("composer-send")
+            .button_named(tr("common.send"))
+            .aria_disabled(!can_send)
             .debug_selector(|| COMPOSER_SEND_TAG.into())
             .size(px(COMPOSER_BUTTON_SIZE))
             .ml(px(COMPOSER_BUTTON_INSET))
@@ -443,6 +448,7 @@ impl Render for Composer {
         let format_toggle = (!markdown_mode && !post_layout).then(|| {
             div()
                 .id("composer-format")
+                .button_named(format_toolbar::toggle_tooltip(format_open))
                 .debug_selector(|| COMPOSER_FORMAT_TAG.into())
                 .size(px(COMPOSER_BUTTON_SIZE))
                 .flex_none()

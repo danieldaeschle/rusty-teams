@@ -27,5 +27,5 @@ pub mod switcher_server;
 
 pub(crate) use app_ui_kit::widgets;
 pub(crate) use app_widgets::views::{
-    app_hooks, avatar, meeting_options, proposal_parts, shortcuts,
+    app_hooks, avatar, label_reason_dialog, meeting_options, proposal_parts, shortcuts,
 };

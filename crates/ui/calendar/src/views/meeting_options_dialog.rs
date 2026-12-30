@@ -7,6 +7,7 @@ use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::label_reason_dialog::ask_label_reason;
 use super::meeting_options::{EditOptions, meeting_options_body};
 use crate::app_state::AppState;
 use crate::call::OptionsDialog;
@@ -44,6 +45,17 @@ impl MeetingOptionsForm {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let policy = self.state.read(cx).sensitivity_labels.policy;
+        if policy.lowering_needs_reason && self.dialog.label_reason_missing() {
+            let form = cx.entity();
+            ask_label_reason(window, cx, move |reason, window, cx| {
+                form.update(cx, |form, cx| {
+                    form.dialog.set_label_reason(reason);
+                    form.save(window, cx);
+                })
+            });
+            return;
+        }
         if let Some(changes) = self.dialog.begin_save() {
             self.request(changes, window, cx);
         }
@@ -73,6 +85,7 @@ pub fn open_meeting_options(
     window: &mut Window,
     cx: &mut App,
 ) {
+    state.update(cx, |state, cx| state.load_sensitivity_labels(cx));
     let form = cx.new(|_| MeetingOptionsForm {
         state,
         target,

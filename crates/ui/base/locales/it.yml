@@ -1078,6 +1078,7 @@ calls:
     rooms_series_hint: "La disponibilità vale per la prima riunione. Una sala può rifiutare una serie senza data di fine."
     rooms_not_booked: "Riunione creata, ma nessun calendario di Outlook l'ha salvata: le sale potrebbero non essere prenotate. %{url}"
     options_not_set: "Non è stato possibile impostare tutte le opzioni della riunione. Apri la riunione per controllarle."
+    label_required: "L'organizzazione richiede l'aggiunta di un'etichetta di riservatezza alla riunione prima di poterla salvare."
     optional_people: "Partecipanti facoltativi"
     add_optional: "Aggiungi partecipante facoltativo"
     reminder: "Promemoria"
@@ -1347,6 +1348,12 @@ calls:
       specific_people: "Persone specifiche"
     loading: Caricamento delle opzioni della riunione...
     no_label: "Nessuno"
+    label_reason_title: "Giustificazione necessaria"
+    label_reason_text: "L'organizzazione richiede una giustificazione per la modifica della riservatezza delle riunioni"
+    label_reason_not_needed: "L'etichetta precedente non si applica più"
+    label_reason_wrong: "Etichetta precedente non corretta"
+    label_reason_other: "Altro (spiegazione obbligatoria)"
+    label_reason_confirm: "Conferma"
     presenters: Chi può presentare
     phone_bypasses_lobby: "Le persone che si connettono tramite telefono possono ignorare la sala di attesa"
     reactions: Consenti reazioni
@@ -1471,6 +1478,7 @@ calls:
   view:
     chat_bubbles: Fumetti di chat
     hide_me: Nascondimi
+    label_changed: "Riunione modificata in %{label}"
     hide_no_video: Nascondi persone senza video
     hide_timer: Nascondi timer riunione
     layout: Layout

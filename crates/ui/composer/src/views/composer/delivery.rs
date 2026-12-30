@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::component::fluent::{
     MENU_ICON_LABEL_GAP, MENU_ICON_SLOT, MENU_ITEM_GAP, MENU_ITEM_HEIGHT, MENU_ITEM_PADDING_X,
     MENU_LIST_PADDING, OPTION_CHECK_SIZE,
@@ -145,6 +146,10 @@ impl Composer {
         };
         let row = h_flex()
             .id(option.tag)
+            .role(Role::MenuItemRadio)
+            .aria_label(joined([option.header_text(), option.content_text()]))
+            .aria_toggled(selected.into())
+            .aria_disabled(!enabled)
             .debug_selector(|| option.tag.into())
             .w_full()
             .min_h(MENU_ITEM_HEIGHT)
@@ -259,6 +264,7 @@ impl Composer {
                 .child(
                     div()
                         .id("composer-urgent-banner-close")
+                        .button_named(tr("composer.delivery.send_as_standard"))
                         .size(px(24.))
                         .flex_none()
                         .flex()

@@ -780,9 +780,14 @@ impl FileCard {
         }
         let url = crate::call_event::sharepoint_thumbnail_url(&self.open_url).or_else(|| {
             (self.kind == FileKind::Image)
-                .then(|| chatsvc::personal::personal_file_url(&self.open_url))
+                .then(|| {
+                    chatsvc::personal::personal_file_url(&self.open_url)
+                        .and_then(|url| chatsvc::personal::personal_image_url(&url))
+                        .or_else(|| {
+                            chatsvc::personal::personal_content_download_url(&self.open_url)
+                        })
+                })
                 .flatten()
-                .and_then(|url| chatsvc::personal::personal_image_url(&url))
         })?;
         Some(ImageRef {
             id: format!("file-preview-{}", self.open_url),
@@ -2009,6 +2014,13 @@ mod tests {
             "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example/views/original"
         );
         assert_eq!(card("report.pdf", ams).preview(), None);
+        let onedrive = "https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/Documents/Microsoft%20Teams%20Chat%20Files/shot.png#itemid=11111111-2222-3333-4444-555555555555";
+        let onedrive_preview = card("shot.png", onedrive).preview().unwrap();
+        assert_eq!(
+            onedrive_preview.url,
+            "https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/_layouts/15/download.aspx?UniqueId=11111111-2222-3333-4444-555555555555&Translate=false&ApiVersion=2.0"
+        );
+        assert_eq!(card("report.pdf", onedrive).preview(), None);
     }
 
     #[test]

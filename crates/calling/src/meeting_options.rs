@@ -68,11 +68,14 @@ pub const RECORDING_ACCESS_CHOICES: [(&str, &str); 2] = [
     ("OrganizersAndCoOrganizers", "Organizers and co-organizers"),
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LabelChoice {
+    /// Empty for no label.
     pub id: String,
     pub name: String,
     pub parent: Option<String>,
+    /// The higher, the more sensitive.
+    pub priority: i64,
 }
 
 impl LabelChoice {
@@ -89,6 +92,22 @@ impl LabelChoice {
 pub struct LabelOption {
     pub current: LabelChoice,
     pub choices: Vec<LabelChoice>,
+    /// Why the user picked a less sensitive label, when the organization asks for it.
+    pub lowering_reason: Option<String>,
+}
+
+/// The label picked before the meeting exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelPick {
+    pub label: LabelChoice,
+    pub lowering_reason: Option<String>,
+    /// The organization's default, which the user left as it was.
+    pub preset: bool,
+}
+
+/// Teams stands for "no label" with an empty id or with zeros.
+fn no_label(id: &str) -> bool {
+    id.chars().all(|letter| matches!(letter, '0' | '-'))
 }
 
 impl LabelOption {
@@ -98,6 +117,7 @@ impl LabelOption {
                 id: label["id"].as_str().unwrap_or_default().to_owned(),
                 name: label["name"].as_str()?.to_owned(),
                 parent: parent.map(str::to_owned),
+                priority: label["priority"].as_i64().unwrap_or_default(),
             })
         };
         let mut choices = Vec::new();
@@ -120,8 +140,30 @@ impl LabelOption {
                 id: id.to_owned(),
                 name: current["name"].as_str().unwrap_or_default().to_owned(),
                 parent: None,
+                priority: current["priority"].as_i64().unwrap_or_default(),
             });
-        Some(LabelOption { current, choices })
+        Some(LabelOption {
+            current,
+            choices,
+            lowering_reason: None,
+        })
+    }
+
+    fn pick(&mut self, pick: &LabelPick) {
+        let same = |choice: &&LabelChoice| {
+            choice.id.eq_ignore_ascii_case(&pick.label.id)
+                || (no_label(&choice.id) && no_label(&pick.label.id))
+        };
+        if same(&&self.current) {
+            return;
+        }
+        self.current = self
+            .choices
+            .iter()
+            .find(same)
+            .unwrap_or(&pick.label)
+            .clone();
+        self.lowering_reason = pick.lowering_reason.clone();
     }
 }
 
@@ -149,6 +191,7 @@ pub struct MeetingOptions {
 /// meeting, which depends on the policies of the organization and cannot be read in advance.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OptionPicks {
+    pub sensitivity_label: Option<LabelPick>,
     pub bypass_lobby: Option<&'static str>,
     pub presenters: Option<&'static str>,
     pub attendee_mic: Option<bool>,
@@ -166,6 +209,10 @@ impl OptionPicks {
     /// The requests that turn the options of the new meeting into the picked ones.
     pub fn writes(&self, current: &MeetingOptions) -> Vec<OptionWrite> {
         let mut edited = current.clone();
+        if let (Some(option), Some(pick)) = (&mut edited.sensitivity_label, &self.sensitivity_label)
+        {
+            option.pick(pick);
+        }
         let set = |field: &mut String, pick: Option<&str>| {
             if let Some(pick) = pick {
                 *field = pick.to_owned();
@@ -180,6 +227,13 @@ impl OptionPicks {
         switch(&mut edited.reactions, self.reactions);
         switch(&mut edited.record_automatically, self.record_automatically);
         current.changes(&edited)
+    }
+
+    /// The user picked a label, and Teams does not offer labels for this meeting.
+    fn label_is_lost(&self, current: &MeetingOptions) -> bool {
+        current.sensitivity_label.is_none()
+            && (self.sensitivity_label.as_ref())
+                .is_some_and(|pick| !pick.preset && !no_label(&pick.label.id))
     }
 }
 
@@ -260,10 +314,14 @@ impl MeetingOptions {
         if let (Some(before), Some(after)) = (&self.sensitivity_label, &edited.sensitivity_label)
             && before.current.id != after.current.id
         {
+            let mut value = json!({"name": after.current.name, "id": after.current.id});
+            if let Some(reason) = &after.lowering_reason {
+                value["downgradeLabelJustification"] = json!(reason);
+            }
             writes.push(OptionWrite {
                 name: SENSITIVITY_LABEL,
                 kind: SENSITIVITY_LABELS,
-                value: json!({"name": after.current.name, "id": after.current.id}),
+                value,
             });
         }
         let mut list = |name: &'static str, before: &str, after: &str| {
@@ -340,6 +398,16 @@ impl MeetingOptions {
             ));
         }
         writes
+    }
+
+    /// The label is less sensitive than in `before`, and the user gave no reason yet.
+    pub fn lowers_label_without_reason(&self, before: &MeetingOptions) -> bool {
+        match (&before.sensitivity_label, &self.sensitivity_label) {
+            (Some(before), Some(after)) => {
+                after.current.priority < before.current.priority && after.lowering_reason.is_none()
+            }
+            _ => false,
+        }
     }
 
     pub fn attendees_off(&self) -> (bool, bool) {
@@ -420,7 +488,12 @@ pub async fn save_picks(
     current: &MeetingOptions,
     picks: &OptionPicks,
 ) -> Result<()> {
-    let mut outcome = Ok(());
+    let mut outcome = match picks.label_is_lost(current) {
+        true => Err(Error::Signaling(
+            "this meeting takes no sensitivity label".into(),
+        )),
+        false => Ok(()),
+    };
     for change in picks.writes(current) {
         let written = write(session, target, &change).await;
         outcome = outcome.and(written);
@@ -649,6 +722,27 @@ mod tests {
                 value: json!({"name": "Staff only", "id": "s"}),
             }]
         );
+        let pick = |id: &str, preset| OptionPicks {
+            sensitivity_label: Some(LabelPick {
+                label: LabelChoice {
+                    id: id.into(),
+                    ..Default::default()
+                },
+                lowering_reason: Some("Not needed".into()),
+                preset,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(pick("P", false).writes(&options), [], "it has the label");
+        assert_eq!(
+            pick("s", false).writes(&options)[0].value,
+            json!({"name": "Staff only", "id": "s", "downgradeLabelJustification": "Not needed"})
+        );
+        let unlabelled = MeetingOptions::from_response(&response()).unwrap();
+        assert!(pick("s", false).label_is_lost(&unlabelled));
+        assert!(!pick("s", true).label_is_lost(&unlabelled), "not picked");
+        assert!(!pick("", false).label_is_lost(&unlabelled));
+        assert!(!pick("s", false).label_is_lost(&options));
         offered["currentValue"] = Value::Null;
         assert_eq!(read(&offered).sensitivity_label.unwrap().current.id, "");
         offered["isLocked"] = json!(true);

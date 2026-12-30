@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::fluent::{
     MENU_ITEM_GAP, MENU_ITEM_HEIGHT, MENU_ITEM_PADDING_X, MENU_LIST_PADDING,
 };
@@ -122,6 +123,8 @@ impl Composer {
         Some(
             div()
                 .id("composer-copilot")
+                .button_named(tooltip.clone())
+                .aria_expands_on_click(open)
                 .debug_selector(|| REWRITE_BUTTON_TAG.into())
                 .size(px(COMPOSER_BUTTON_SIZE))
                 .flex_none()
@@ -434,6 +437,8 @@ impl Composer {
         div()
             .id(id)
             .debug_selector(move || id.into())
+            .button_named(label.clone())
+            .aria_disabled(disabled)
             .size(px(TOOL_SIZE))
             .flex_none()
             .flex()
@@ -474,13 +479,15 @@ impl Composer {
 
     fn adjust_tool(&self, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let open = self.rewrite.adjust_menu;
-        Self::menu_tool(ADJUST_CHIP_TAG, "tune", tr(ADJUST_LABEL), busy, open).when(!busy, |tool| {
-            tool.on_click(cx.listener(|this, _, _, cx| {
-                this.rewrite.adjust_menu =
-                    !(this.rewrite.adjust_menu || this.menus_at_press.adjust);
-                cx.notify();
-            }))
-        })
+        Self::menu_tool(ADJUST_CHIP_TAG, "tune", tr(ADJUST_LABEL), busy, open)
+            .aria_expands_on_click(open)
+            .when(!busy, |tool| {
+                tool.on_click(cx.listener(|this, _, _, cx| {
+                    this.rewrite.adjust_menu =
+                        !(this.rewrite.adjust_menu || this.menus_at_press.adjust);
+                    cx.notify();
+                }))
+            })
     }
 
     fn render_adjust_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -490,6 +497,8 @@ impl Composer {
         let item = |id: &'static str, label: String| {
             div()
                 .id(id)
+                .role(Role::MenuItem)
+                .aria_label(label.clone())
                 .w_full()
                 .h(MENU_ITEM_HEIGHT)
                 .px(MENU_ITEM_PADDING_X)

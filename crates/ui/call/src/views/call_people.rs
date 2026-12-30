@@ -21,6 +21,7 @@ use super::call_organizer::{pill, tile_menu};
 use super::call_toolbar::{counted_tool_face, on_tool_click};
 use super::camera_menu::MENU_WIDTH;
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
+use super::label_reason_dialog::ask_label_reason;
 use super::meeting_options::{EditOptions, meeting_options_body};
 use super::scroll_edge::with_top_edge;
 use super::widgets::{Corner, corner_badge_at, count_badge, icon};
@@ -732,10 +733,18 @@ pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEl
             tr("common.save")
         })
         .when(!can_save, |button| button.opacity(0.4))
-        .on_click(move |_, _, cx| {
-            if can_save {
-                save_app.update(cx, |state, cx| state.save_meeting_options(cx))
+        .on_click(move |_, window, cx| {
+            if !can_save {
+                return;
             }
+            if !save_app.read(cx).label_reason_missing() {
+                save_app.update(cx, |state, cx| state.save_meeting_options(cx));
+                return;
+            }
+            let app = save_app.clone();
+            ask_label_reason(window, cx, move |reason, _, cx| {
+                app.update(cx, |state, cx| state.save_with_label_reason(reason, cx))
+            });
         });
     Some(
         div()

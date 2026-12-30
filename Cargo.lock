@@ -680,6 +680,7 @@ dependencies = [
  "store",
  "teams-core",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

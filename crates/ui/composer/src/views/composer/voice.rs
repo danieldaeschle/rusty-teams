@@ -273,6 +273,7 @@ impl Composer {
         };
         let main = button(id, VOICE_TAG, label)
             .child(symbol(glyph, COMPOSER_ICON_SIZE, color))
+            .aria_disabled(sending)
             .when(sending, |button| button.opacity(0.5))
             .when(!sending, |button| {
                 button
