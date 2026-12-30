@@ -28,6 +28,7 @@ pub const POST_ANNOUNCEMENT_TAG: &str = "composer/post/announcement";
 pub const POST_ANNOUNCEMENT_TOGGLE_TAG: &str = "composer/post/announcement-toggle";
 pub const POST_AUDIENCE_TAG: &str = "composer/post/audience";
 const DEMO_AUDIENCE: usize = 24;
+/// Teams web: `showAtMentionWarningBannerMinimumThreshold`.
 const MENTION_AUDIENCE_THRESHOLD: usize = 20;
 const AUDIENCE_HEIGHT: f32 = 32.;
 const ANNOUNCEMENT_TOOLTIP: &str = "composer.post.announcement";
@@ -407,6 +408,7 @@ impl Composer {
             _changes: changes,
         });
         self.set_subject_placeholder(tr(SUBHEADING_PLACEHOLDER), window, cx);
+        self.audience_asked = None;
         self.load_audience(cx);
         self.schedule_draft_save(cx);
         cx.notify();
@@ -472,6 +474,10 @@ impl Composer {
         let Some(engine) = state.engine.clone() else {
             return;
         };
+        if self.audience_asked.as_ref() == Some(&channel_id) {
+            return;
+        }
+        self.audience_asked = Some(channel_id.clone());
         let lookup = channel_id.clone();
         let receiver = runtime::spawn(async move { engine.channel_member_count(&lookup).await });
         cx.spawn(async move |this, cx| {
