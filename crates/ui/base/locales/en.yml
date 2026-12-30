@@ -1045,7 +1045,8 @@ calls:
     soft_focus: Soft focus
     background: Background
     background_none: None
-    background_blur: Blur
+    background_standard_blur: "Standard blur"
+    background_portrait_blur: "Portrait blur"
     add_image: Add image...
     mic: Mic
     camera: Camera

@@ -1045,7 +1045,8 @@ calls:
     soft_focus: Foco suave
     background: Plano de fundo
     background_none: Nenhum
-    background_blur: Desfoque
+    background_standard_blur: "Desfoque padrão"
+    background_portrait_blur: "Desfoque retrato"
     add_image: Adicionar imagem...
     mic: "Microfone"
     camera: "Câmera"

@@ -1045,7 +1045,8 @@ calls:
     soft_focus: Απαλή εστίαση
     background: Φόντο
     background_none: "Καμία"
-    background_blur: Θόλωση
+    background_standard_blur: "Τυπικό θάμπωμα"
+    background_portrait_blur: "Θάμπωμα πορτρέτου"
     add_image: Προσθήκη εικόνας…
     mic: Μικρόφωνο
     camera: Κάμερα

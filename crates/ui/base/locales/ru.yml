@@ -1045,7 +1045,8 @@ calls:
     soft_focus: Мягкий фокус
     background: Фон
     background_none: Нет
-    background_blur: Размытие
+    background_standard_blur: "Стандартное размытие"
+    background_portrait_blur: "Размытие портрета"
     add_image: Добавить изображение...
     mic: Микрофон
     camera: Камера

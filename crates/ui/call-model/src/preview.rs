@@ -219,9 +219,11 @@ impl CameraPreview {
             _ => None,
         };
         latest.status = match choice {
-            BackgroundChoice::None | BackgroundChoice::Blur => {
+            BackgroundChoice::None | BackgroundChoice::Blur | BackgroundChoice::PortraitBlur => {
+                self.blur
+                    .set_light_blur(choice == BackgroundChoice::PortraitBlur);
                 self.blur.set_picture(None);
-                self.blur.set_enabled(choice == BackgroundChoice::Blur);
+                self.blur.set_enabled(choice != BackgroundChoice::None);
                 BackgroundStatus::Applied
             }
             BackgroundChoice::Pending => {

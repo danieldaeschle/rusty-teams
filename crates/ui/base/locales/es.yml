@@ -609,7 +609,8 @@ calls:
     soft_focus: Enfoque suave
     background: Fondo
     background_none: Ninguno
-    background_blur: Desenfoque
+    background_standard_blur: "Desenfoque estándar"
+    background_portrait_blur: "Desenfoque de retrato"
     add_image: Añadir imagen...
   prejoin:
     camera_off: La cámara está apagada

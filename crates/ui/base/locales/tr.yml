@@ -1045,7 +1045,8 @@ calls:
     soft_focus: Yumuşak odak
     background: Arka plan
     background_none: Yok
-    background_blur: "Bulanık"
+    background_standard_blur: "Standart bulanıklaştırma"
+    background_portrait_blur: "Portre bulanıklaştırma"
     add_image: Resim ekle...
     mic: Mikrofon
     camera: Kamera

@@ -1045,7 +1045,8 @@ calls:
     soft_focus: 柔焦效果
     background: 背景
     background_none: 無
-    background_blur: 模糊
+    background_standard_blur: "標準背景模糊"
+    background_portrait_blur: "人像背景模糊"
     add_image: 新增圖片...
     mic: 麥克風
     camera: 攝影機

@@ -1045,7 +1045,8 @@ calls:
     soft_focus: "Weicher Fokus"
     background: Hintergrund
     background_none: "Keine"
-    background_blur: "Unscharf machen"
+    background_standard_blur: "Standardunschärfe"
+    background_portrait_blur: "Porträtunschärfe"
     add_image: Bild hinzufügen...
     mic: Mikro
     camera: Kamera

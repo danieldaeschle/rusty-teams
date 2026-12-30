@@ -598,7 +598,8 @@ calls:
     soft_focus: Zachte focus
     background: Achtergrond
     background_none: Geen
-    background_blur: Vervagen
+    background_standard_blur: "Standaardvervaging"
+    background_portrait_blur: "Portretvervaging"
     add_image: Afbeelding toevoegen...
   prejoin:
     camera_off: Je camera staat uit

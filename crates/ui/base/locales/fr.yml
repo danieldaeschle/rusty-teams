@@ -1045,7 +1045,8 @@ calls:
     soft_focus: Mise au point douce
     background: Arrière-plan
     background_none: Aucun
-    background_blur: Flou
+    background_standard_blur: "Flou standard"
+    background_portrait_blur: "Flou portrait"
     add_image: Ajouter une image…
     mic: Micro
     camera: Caméra

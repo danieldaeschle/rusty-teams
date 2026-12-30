@@ -928,7 +928,8 @@ calls:
     soft_focus: ソフト フォーカス
     background: 背景
     background_none: なし
-    background_blur: ぼかし
+    background_standard_blur: "標準ぼかし"
+    background_portrait_blur: "人物背景用ぼかし"
     add_image: 画像を追加...
     mic: マイク
     camera: カメラ

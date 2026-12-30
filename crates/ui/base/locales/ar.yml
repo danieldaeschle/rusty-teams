@@ -1045,7 +1045,8 @@ calls:
     soft_focus: تركيز ناعم
     background: خلفية
     background_none: لا شيء
-    background_blur: ضبابية
+    background_standard_blur: "تمويه قياسي"
+    background_portrait_blur: "تمويه الصورة الشخصية"
     add_image: إضافة صورة...
     mic: ميكروفون
     camera: كاميرا

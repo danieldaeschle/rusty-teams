@@ -420,8 +420,8 @@ impl EffectsStage {
     /// `false` leaves `buffer` untouched for the CPU path.
     fn compose_on_gpu(&mut self, buffer: &mut I420Buffer) -> bool {
         let (width, height) = (buffer.width() as usize, buffer.height() as usize);
-        let picture = self.blur.picture_planes(width, height);
-        let composed = self.gpu.compose(buffer, &self.shown, picture);
+        let backdrop = self.blur.backdrop(width, height);
+        let composed = self.gpu.compose(buffer, &self.shown, backdrop);
         for event in self.gpu.drain_events() {
             let line = event.stderr_line();
             if event.is_warning() {
@@ -1058,7 +1058,7 @@ mod tests {
             &mut self,
             buffer: &mut I420Buffer,
             _mask: &Mask,
-            _picture: Option<&crate::composite::PicturePlanes>,
+            _backdrop: crate::composite::Backdrop,
         ) -> Result<(), crate::gpu_compositor::GpuComposeError> {
             let mut state = self.state.lock().unwrap();
             state.compose_calls += 1;

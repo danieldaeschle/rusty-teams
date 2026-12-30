@@ -1045,7 +1045,8 @@ calls:
     soft_focus: 柔焦
     background: 背景
     background_none: 无
-    background_blur: 模糊
+    background_standard_blur: "标准模糊"
+    background_portrait_blur: "纵向模糊"
     add_image: 添加图片…
     mic: 麦克风
     camera: 摄像头

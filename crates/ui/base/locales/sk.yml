@@ -1045,7 +1045,8 @@ calls:
     soft_focus: Jemné zaostrenie
     background: Pozadie
     background_none: Žiadne
-    background_blur: Rozostriť
+    background_standard_blur: "Štandardné rozmazanie"
+    background_portrait_blur: "Portrétové rozmazanie"
     add_image: Pridať obrázok...
     mic: Mikrofón
     camera: Kamera

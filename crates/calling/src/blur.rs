@@ -190,6 +190,7 @@ const MAX_COMPOSITOR_EVENTS: usize = 64;
 pub struct BlurSettings {
     background: Mutex<Background>,
     background_activation: AtomicU64,
+    light_blur: AtomicBool,
     standout: AtomicBool,
     average_micros: AtomicU32,
     steps: Mutex<EffectSteps>,
@@ -275,6 +276,11 @@ impl BlurSettings {
 
     pub fn cutout(&self) -> Option<Arc<Cutout>> {
         self.cutout.lock().expect("cutout lock").clone()
+    }
+
+    /// Teams: "Portrait blur" in place of "Standard blur".
+    pub fn set_light_blur(&self, light: bool) {
+        self.light_blur.store(light, Ordering::Relaxed);
     }
 
     pub fn set_picture(&self, picture: Option<Arc<BackgroundPicture>>) {
@@ -418,9 +424,18 @@ impl BlurStage {
     }
 
     /// The chosen picture covered to `width` x `height`; `None` blurs the background.
-    pub(crate) fn picture_planes(&mut self, width: usize, height: usize) -> Option<&PicturePlanes> {
+    fn picture_planes(&mut self, width: usize, height: usize) -> Option<&PicturePlanes> {
         self.refresh_covered(width, height);
         self.covered.as_ref().map(|covered| &covered.planes)
+    }
+
+    pub(crate) fn backdrop(&mut self, width: usize, height: usize) -> Backdrop<'_> {
+        let light = self.settings.light_blur.load(Ordering::Relaxed);
+        match self.picture_planes(width, height) {
+            Some(picture) => Backdrop::Picture(picture),
+            None if light => Backdrop::LightBlur,
+            None => Backdrop::Blur,
+        }
     }
 
     /// Use the same crop as the compositor, without sampling any camera pixels.
@@ -440,9 +455,7 @@ impl BlurStage {
     }
 
     pub fn compose(&mut self, buffer: &mut I420Buffer, matte: &Matte) {
-        let backdrop = self
-            .picture_planes(buffer.width() as usize, buffer.height() as usize)
-            .map_or(Backdrop::Blur, Backdrop::Picture);
+        let backdrop = self.backdrop(buffer.width() as usize, buffer.height() as usize);
         composite(buffer, matte, backdrop);
     }
 }

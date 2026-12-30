@@ -1045,7 +1045,8 @@ calls:
     soft_focus: М’який фокус
     background: Фон
     background_none: Немає
-    background_blur: Розмиття
+    background_standard_blur: "Стандартне розмиття"
+    background_portrait_blur: "Портретне розмиття"
     add_image: Додати зображення...
     mic: Мікрофон
     camera: Камера

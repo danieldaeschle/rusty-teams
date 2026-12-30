@@ -10,6 +10,7 @@ use crate::matte::{BoxScratch, Matte, box_filter_into};
 pub(crate) const BACKGROUND_SCALE: usize = 4;
 const BLUR_RADIUS: usize = 3;
 const BLUR_PASSES: usize = 2;
+const LIGHT_BLUR_RADIUS: usize = 1;
 pub(crate) const ESTIMATE_REGULARISER: f32 = 0.005;
 const DEBLEED_RADIUS: usize = 2;
 pub(crate) const MIN_FOREGROUND_ALPHA: f32 = 0.05;
@@ -142,11 +143,11 @@ fn dilated(values: &[f32], width: usize, height: usize) -> Vec<f32> {
 }
 
 /// How far the background estimate reaches into the person, by backdrop.
-pub(crate) fn reach(picture: bool) -> (usize, usize) {
-    if picture {
-        (DEBLEED_RADIUS, 1)
-    } else {
-        (BLUR_RADIUS, BLUR_PASSES)
+pub(crate) fn reach(backdrop: Backdrop) -> (usize, usize) {
+    match backdrop {
+        Backdrop::Blur => (BLUR_RADIUS, BLUR_PASSES),
+        Backdrop::LightBlur => (LIGHT_BLUR_RADIUS, BLUR_PASSES),
+        Backdrop::Picture(_) => (DEBLEED_RADIUS, 1),
     }
 }
 
@@ -338,9 +339,35 @@ impl PicturePlanes {
     }
 }
 
+#[derive(Clone, Copy)]
 pub enum Backdrop<'a> {
     Blur,
+    /// Teams: "Portrait blur".
+    LightBlur,
     Picture(&'a PicturePlanes),
+}
+
+impl<'a> Backdrop<'a> {
+    pub(crate) fn picture(self) -> Option<&'a PicturePlanes> {
+        match self {
+            Backdrop::Picture(picture) => Some(picture),
+            _ => None,
+        }
+    }
+
+    /// A picture of another size gives way to the blur.
+    pub(crate) fn fitting(self, width: usize, height: usize) -> Backdrop<'a> {
+        match self {
+            Backdrop::Picture(picture) if !picture.fits(width, height) => Backdrop::Blur,
+            backdrop => backdrop,
+        }
+    }
+}
+
+impl<'a> From<Option<&'a PicturePlanes>> for Backdrop<'a> {
+    fn from(picture: Option<&'a PicturePlanes>) -> Self {
+        picture.map_or(Backdrop::Blur, Backdrop::Picture)
+    }
 }
 
 struct PlaneJob<'a> {
@@ -443,11 +470,8 @@ pub fn composite(buffer: &mut I420Buffer, matte: &Matte, backdrop: Backdrop) {
     let chroma_height = height.div_ceil(2);
     let (stride_y, stride_u, stride_v) = buffer.strides();
     let (stride_y, stride_u, stride_v) = (stride_y as usize, stride_u as usize, stride_v as usize);
-    let picture = match backdrop {
-        Backdrop::Picture(picture) if picture.fits(width, height) => Some(picture),
-        _ => None,
-    };
-    let reach = reach(picture.is_some());
+    let backdrop = backdrop.fitting(width, height);
+    let (picture, reach) = (backdrop.picture(), reach(backdrop));
     let mut halved = None;
     let person = crate::blur_pool::scope(|scope| {
         scope.spawn(|| halved = Some(matte.halved()));
@@ -585,7 +609,6 @@ mod tests {
 
     #[test]
     fn the_blurred_background_takes_no_colour_from_the_person() {
-        let mut buffer = frame(250, 60);
         let exact = matte(|column| {
             if (LEFT..RIGHT).contains(&column) {
                 255
@@ -593,15 +616,40 @@ mod tests {
                 0
             }
         });
-        composite(&mut buffer, &exact, Backdrop::Blur);
-        for column in [LEFT - 2, LEFT - 6, RIGHT + 1, RIGHT + 5] {
-            assert!(
-                luma(&buffer, column).abs_diff(60) <= 3,
-                "column {column}: {}",
-                luma(&buffer, column)
-            );
+        for backdrop in [Backdrop::Blur, Backdrop::LightBlur] {
+            let mut buffer = frame(250, 60);
+            composite(&mut buffer, &exact, backdrop);
+            for column in [LEFT - 2, LEFT - 6, RIGHT + 1, RIGHT + 5] {
+                assert!(
+                    luma(&buffer, column).abs_diff(60) <= 3,
+                    "column {column}: {}",
+                    luma(&buffer, column)
+                );
+            }
+            assert_eq!(luma(&buffer, WIDTH / 2), 250);
         }
-        assert_eq!(luma(&buffer, WIDTH / 2), 250);
+    }
+
+    #[test]
+    fn the_light_blur_keeps_more_of_the_room() {
+        let nobody = matte(|_| 0);
+        let contrast = |backdrop| {
+            let mut buffer = frame(60, 60);
+            let stride = buffer.strides().0 as usize;
+            for line in buffer.data_mut().0.chunks_mut(stride) {
+                for (column, value) in line.iter_mut().enumerate() {
+                    *value = if column / 16 % 2 == 0 { 40 } else { 200 };
+                }
+            }
+            composite(&mut buffer, &nobody, backdrop);
+            let row = (64..160).map(|column| luma(&buffer, column));
+            row.clone().max().unwrap() - row.min().unwrap()
+        };
+        let (light, standard) = (contrast(Backdrop::LightBlur), contrast(Backdrop::Blur));
+        assert!(
+            light < 150 && light > standard + 40,
+            "{light} against {standard}"
+        );
     }
 
     #[test]

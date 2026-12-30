@@ -1045,7 +1045,8 @@ calls:
     soft_focus: Łagodna ostrość
     background: Tło
     background_none: Brak
-    background_blur: Rozmycie
+    background_standard_blur: "Rozmycie standardowe"
+    background_portrait_blur: "Rozmycie portretowe"
     add_image: Dodaj obraz...
     mic: Mikrofon
     camera: Kamera

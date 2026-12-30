@@ -18,9 +18,10 @@ use crate::theme;
 
 pub const MENU_WIDTH: f32 = 280.;
 
-const THUMBNAIL_WIDTH: f32 = 64.;
+/// Four in a row.
+const THUMBNAIL_WIDTH: f32 = 59.;
 
-const THUMBNAIL_HEIGHT: f32 = 36.;
+const THUMBNAIL_HEIGHT: f32 = 33.;
 
 const THUMBNAIL_GAP: f32 = 6.;
 
@@ -40,7 +41,8 @@ impl CameraMenu {
     pub fn label(&self) -> String {
         match &self.pick {
             BackgroundPick::None => tr("calls.chrome.background_none"),
-            BackgroundPick::Blur => tr("calls.chrome.background_blur"),
+            BackgroundPick::Blur => tr("calls.chrome.background_standard_blur"),
+            BackgroundPick::PortraitBlur => tr("calls.chrome.background_portrait_blur"),
             BackgroundPick::Default(id) => self
                 .images
                 .iter()
@@ -129,8 +131,8 @@ fn thumbnail(
 
 pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraMenu) -> PopupMenu {
     let preview_id = menu.preview_id;
-    let (none_app, blur_app, add_app, grid_app) =
-        (app.clone(), app.clone(), app.clone(), app.clone());
+    let (none_app, blur_app, portrait_app) = (app.clone(), app.clone(), app.clone());
+    let (add_app, grid_app) = (app.clone(), app.clone());
     let grid_menu = menu.clone();
     let mut popup = popup
         .separator()
@@ -145,11 +147,20 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
                 }),
         )
         .item(
-            PopupMenuItem::new(tr("calls.chrome.background_blur"))
-                .checked(menu.pick.is_blur())
+            PopupMenuItem::new(tr("calls.chrome.background_standard_blur"))
+                .checked(menu.pick == BackgroundPick::Blur)
                 .on_click(move |_, _, cx| {
                     blur_app.update(cx, |state, cx| {
                         state.pick_camera_background(preview_id, BackgroundPick::Blur, cx)
+                    })
+                }),
+        )
+        .item(
+            PopupMenuItem::new(tr("calls.chrome.background_portrait_blur"))
+                .checked(menu.pick == BackgroundPick::PortraitBlur)
+                .on_click(move |_, _, cx| {
+                    portrait_app.update(cx, |state, cx| {
+                        state.pick_camera_background(preview_id, BackgroundPick::PortraitBlur, cx)
                     })
                 }),
         );

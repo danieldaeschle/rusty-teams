@@ -1045,7 +1045,8 @@ calls:
     soft_focus: Messa a fuoco morbida
     background: Sfondo
     background_none: Nessuno
-    background_blur: Sfocatura
+    background_standard_blur: "Sfocatura standard"
+    background_portrait_blur: "Sfocatura verticale"
     add_image: Aggiungi immagine...
     mic: Mic
     camera: Video
