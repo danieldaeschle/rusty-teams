@@ -2,13 +2,15 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use chatsvc::{Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs};
+use chatsvc::{
+    Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs, same_meeting,
+};
 use chrono::{DateTime, Duration, Local, NaiveDate, Utc, Weekday};
 use gpui_kit::Context;
 
 use crate::CalendarState;
 use crate::call::agenda::demo_events;
-use crate::call::calendar::{demo_anchor, same_source_event};
+use crate::call::calendar::{demo_anchor, is_polled, same_source_event};
 use crate::call::week_grid::{
     CalendarSpan, WeekLayout, dates_range, local_midnight, visible_dates, week_start,
 };
@@ -298,20 +300,38 @@ impl CalendarState {
         }
     }
 
-    /// A closed calendar does not reload, so what a poll found deleted goes from its copies here.
+    /// A closed calendar does not reload, so what a poll found deleted goes from its copies here,
+    /// also from those saved for the next time it opens.
     pub(crate) fn drop_deleted_events(&mut self, cx: &gpui_kit::App) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let deleted = &app.read(cx).grid_events.deleted;
+        let app = app.read(cx);
+        let deleted = &app.grid_events.deleted;
+        if deleted.is_empty() {
+            return;
+        }
+        let listed = |copy: &CalendarEvent| {
+            app.calendar_events
+                .iter()
+                .any(|event| same_meeting(event, copy))
+        };
+        // The poll reads the copies of a meeting in Outlook and in Google, so all of them are gone.
+        let gone = |copy: &CalendarEvent| {
+            deleted.iter().any(|event| {
+                let other_copy = is_polled(copy.source) && same_meeting(event, copy);
+                same_source_event(event, copy) || (other_copy && !listed(copy))
+            })
+        };
         let week = &mut self.calendar_week;
         for events in [
             &mut week.events,
             &mut week.source_events,
             &mut week.restored_events,
         ] {
-            events.retain(|event| !deleted.iter().any(|gone| same_source_event(gone, event)));
+            events.retain(|event| !gone(event));
         }
+        self.save_calendar_cache();
     }
 
     /// Reload the visible range after an agenda poll while the calendar is on screen.
@@ -844,7 +864,7 @@ fn cached_source_events(
 }
 
 #[cfg(test)]
-fn cached_events(
+pub(crate) fn cached_events(
     store: &store::Store,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
@@ -912,7 +932,7 @@ impl CacheWriter {
         self.waiting.lock().unwrap().push_back(save);
     }
 
-    fn write_next(&self, store: &store::Store) {
+    pub(crate) fn write_next(&self, store: &store::Store) {
         let _writing = self.writing.lock().unwrap();
         let next = self.waiting.lock().unwrap().pop_front();
         if let Some(save) = next {

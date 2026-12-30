@@ -2113,22 +2113,87 @@ mod tests {
         assert!(grid(cx).is_empty());
     }
 
-    #[gpui_kit::test]
-    fn an_event_that_a_poll_found_deleted_does_not_come_back_with_the_closed_calendar(
-        cx: &mut TestAppContext,
-    ) {
-        let deleted = event("deleted", "account-a");
-        let (app, calendar) = in_agenda_and_grid(&[], std::slice::from_ref(&deleted), cx);
+    fn poll(app: &Entity<AppState>, events: Vec<CalendarEvent>, cx: &mut TestAppContext) {
+        let start = event("", "").start;
         let load = crate::call::calendar::AgendaLoad {
-            events: Vec::new(),
-            window: deleted.start - chrono::Duration::hours(1)..deleted.end,
+            events,
+            window: start - chrono::Duration::hours(1)..start + chrono::Duration::hours(1),
             failed_sources: Vec::new(),
         };
         app.update(cx, |state, cx| {
             state.apply(crate::backend::BackendEvent::Calendar(load), cx)
         });
         cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn an_event_that_a_poll_found_deleted_does_not_come_back_with_the_closed_calendar(
+        cx: &mut TestAppContext,
+    ) {
+        let deleted = event("deleted", "account-a");
+        let (app, calendar) = in_agenda_and_grid(&[], std::slice::from_ref(&deleted), cx);
+        let range = (
+            deleted.start - chrono::Duration::days(1),
+            deleted.start + chrono::Duration::days(1),
+        );
+        let saved = |cx: &mut TestAppContext| {
+            calendar.update(cx, |state, _| {
+                state.cache_writer.write_next(&state.store);
+                crate::week::cached_events(&state.store, range.0, range.1)
+            })
+        };
+        calendar.update(cx, |state, _| {
+            state.mode.demo = false;
+            state.calendar_week.range = Some(range);
+            state.save_calendar_cache();
+        });
+        assert_eq!(saved(cx), [deleted]);
+        poll(&app, Vec::new(), cx);
+        assert_eq!(saved(cx), []);
         calendar.update(cx, |state, cx| state.report_grid(cx));
         assert!(app.read_with(cx, |state, _| state.grid_events.events.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn the_copies_of_a_deleted_meeting_go_unless_the_poll_still_lists_them(
+        cx: &mut TestAppContext,
+    ) {
+        let copy = |source: CalendarSource| CalendarEvent {
+            source,
+            ical_uid: Some("standup".into()),
+            ..event(source.label(), "account-a")
+        };
+        let [outlook, google, shared] = [
+            CalendarSource::Outlook,
+            CalendarSource::Google,
+            CalendarSource::OutlookOther,
+        ]
+        .map(copy);
+        let other = event("other", "account-a");
+        let copies = [
+            outlook.clone(),
+            google.clone(),
+            shared.clone(),
+            other.clone(),
+        ];
+        let merged = CalendarEvent {
+            sources: copies[..3].iter().map(|copy| copy.source).collect(),
+            ..outlook
+        };
+        for (listed, kept) in [
+            (vec![other.clone()], vec![shared.clone(), other.clone()]),
+            (
+                vec![google.clone(), other.clone()],
+                vec![google, shared, other],
+            ),
+        ] {
+            let (app, calendar) = in_agenda_and_grid(&[], std::slice::from_ref(&merged), cx);
+            calendar.update(cx, |state, _| {
+                state.calendar_week.source_events = copies.to_vec()
+            });
+            poll(&app, listed, cx);
+            let left = calendar.read_with(cx, |state, _| state.calendar_week.source_events.clone());
+            assert_eq!(left, kept);
+        }
     }
 }

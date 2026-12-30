@@ -26,6 +26,11 @@ pub struct GridEvents {
     pub deleted: Vec<CalendarEvent>,
 }
 
+/// Whether the poll behind the reminders reads this kind of calendar.
+pub fn is_polled(source: CalendarSource) -> bool {
+    matches!(source, CalendarSource::Outlook | CalendarSource::Google)
+}
+
 /// What a poll of the Outlook and Google calendars read.
 pub struct AgendaLoad {
     pub events: Vec<CalendarEvent>,
@@ -36,10 +41,8 @@ pub struct AgendaLoad {
 impl AgendaLoad {
     /// Whether the poll would have read `event` if it still existed.
     fn covers(&self, event: &CalendarEvent) -> bool {
-        let polled = |source: &CalendarSource| {
-            matches!(source, CalendarSource::Outlook | CalendarSource::Google)
-                && !self.failed_sources.contains(source)
-        };
+        let polled =
+            |source: &CalendarSource| is_polled(*source) && !self.failed_sources.contains(source);
         // A copy in a shared calendar never reminds.
         let without_reminder = |source: &CalendarSource| *source == CalendarSource::OutlookOther;
         // An all-day event never reminds, and its start in UTC says little about the local window.
