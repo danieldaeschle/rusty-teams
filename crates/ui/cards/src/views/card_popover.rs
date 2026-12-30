@@ -1,5 +1,10 @@
 //! `Action.Popover`: a button of a card that opens a panel over it.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
+use app_ui_kit::spoken::{joined, open_words};
+use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Selectable, v_flex};
 use gpui_kit::*;
@@ -12,9 +17,15 @@ const PANEL_WIDTH: f32 = 320.;
 const PANEL_MAX_HEIGHT: f32 = 480.;
 const PANEL_PADDING: f32 = 12.;
 
+/// A button of the card with its name for a screen reader.
+pub(super) struct CardButton {
+    pub(super) button: Stateful<Div>,
+    pub(super) name: String,
+}
+
 pub(super) fn popover_button(
     button_id: &str,
-    button: Stateful<Div>,
+    button: CardButton,
     card: &AdaptiveCard,
     max_width: Option<f32>,
     context: &CardContext,
@@ -28,12 +39,19 @@ pub(super) fn popover_button(
     let (share, root_key) = (nested.share, nested.root_key);
     let (visibility, inputs) = (nested.initial_visibility, nested.inputs);
     let (width_class, source_name) = (nested.width_class, nested.source_name);
+    let is_open = Rc::new(Cell::new(false));
     Popover::new(ElementId::Name(panel_id.into()))
+        .on_open_change({
+            let is_open = is_open.clone();
+            move |open, _, _| is_open.set(*open)
+        })
         .anchor(Anchor::TopLeft)
         .p(px(PANEL_PADDING))
         .trigger(PopoverTrigger {
+            id: ElementId::Name(format!("{button_id}-focus").into()),
             button,
             selected: false,
+            is_open,
         })
         .content(move |_, _, cx| {
             let cx: &App = cx;
@@ -48,21 +66,29 @@ pub(super) fn popover_button(
                 width_class,
                 content_width: width,
                 source_name: source_name.clone(),
+                lines: Rc::default(),
+                controls: Rc::default(),
             };
+            let (items, told) = context.told_by(|| items_view(&card.items, &id, &context, false));
             v_flex()
                 .id("card-popover")
                 .w(px(width))
                 .max_h(px(PANEL_MAX_HEIGHT))
                 .overflow_y_scroll()
-                .child(items_view(&card.items, &id, &context, false))
+                .role(Role::Group)
+                .aria_label(told.words)
+                .child(items)
         })
         .into_any_element()
 }
 
 #[derive(IntoElement)]
 struct PopoverTrigger {
-    button: Stateful<Div>,
+    id: ElementId,
+    button: CardButton,
     selected: bool,
+    /// Whether the panel is open now, also when no frame has shown it yet.
+    is_open: Rc<Cell<bool>>,
 }
 
 impl Selectable for PopoverTrigger {
@@ -77,7 +103,49 @@ impl Selectable for PopoverTrigger {
 }
 
 impl RenderOnce for PopoverTrigger {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.button
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let CardButton { button, name } = self.button;
+        if !window.is_a11y_active() {
+            return button;
+        }
+        let focus = window.use_keyed_state(self.id, cx, |_, cx| cx.focus_handle());
+        let focus = focus.read(cx).clone();
+        let button = button
+            .track_focus(&focus)
+            .aria_label(joined([name, open_words(self.selected)]))
+            .aria_expanded(self.selected);
+        self.is_open.set(self.selected);
+        opened_on_request(button, self.selected, self.is_open, focus)
     }
+}
+
+/// The popover opens and closes on mouse down, which a screen reader can't send. Its request goes
+/// the way of the Enter key on this button, unless the panel already is as asked.
+fn opened_on_request(
+    button: Stateful<Div>,
+    open: bool,
+    is_open: Rc<Cell<bool>>,
+    focus: FocusHandle,
+) -> Stateful<Div> {
+    let press = Rc::new(move |window: &mut Window, cx: &mut App| {
+        let asked = !open;
+        if is_open.get() == asked {
+            return;
+        }
+        if open {
+            // The popover ignores Enter while the focus is in its panel.
+            window.focus(&focus, cx);
+        }
+        focus.dispatch_action(&Confirm { secondary: false }, window, cx);
+    });
+    let request = match open {
+        true => AccessibleAction::Collapse,
+        false => AccessibleAction::Expand,
+    };
+    [AccessibleAction::Click, request]
+        .into_iter()
+        .fold(button, |button, action| {
+            let press = press.clone();
+            button.on_a11y_action(action, move |_, window, cx| press(window, cx))
+        })
 }

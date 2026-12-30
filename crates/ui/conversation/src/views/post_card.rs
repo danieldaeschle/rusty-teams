@@ -4,7 +4,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::adaptive_card::cards_view;
+use super::adaptive_card::{cards_text, cards_view};
 use super::announcement_banner::announcement_banner;
 use super::attachments::{attachments_view, message_body};
 use super::avatar::{bot_avatar, person_avatar, with_presence};
@@ -29,7 +29,6 @@ use super::toolbar_placement::{
 use super::translation_line::translation_line;
 use super::widgets::{icon, symbol};
 use crate::agents::run_chip;
-use crate::app_state::AppHandle;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::rows::{Delivery, MessageRow, PostRow};
@@ -315,7 +314,7 @@ fn message_block(
         reminder: reminder.as_ref().map(ToString::to_string),
     };
     let spoken = (actions.read_aloud).then(|| {
-        let cards = &cx.global::<AppHandle>().0.read(cx).cards;
+        let cards = cards_text(&row.adaptive_cards, &row.conversation_id, &row.key, cx);
         message_label(row, &author, row.time.clone(), marks, cards, directory)
     });
     let RowActions {

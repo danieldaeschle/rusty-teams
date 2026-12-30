@@ -1,8 +1,6 @@
 //! What a screen reader hears about the rows of the chat list and the app bar.
 
-use std::rc::Rc;
-
-use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined, open_words};
 use gpui_kit::*;
 use store::{ChannelNotificationLevel, ChannelRecord, MessageImportance};
 
@@ -20,8 +18,6 @@ pub(super) const SECTION_LEVEL: usize = 0;
 pub(super) const ROW_LEVEL: usize = 1;
 pub(super) const CHANNEL_LEVEL: usize = 2;
 const LAST_LINE_LIMIT: usize = 120;
-/// Only the Windows accessibility adapter passes on whether an element is expanded.
-const EXPANDED_IS_REPORTED: bool = cfg!(target_os = "windows");
 
 /// Whether the rows below a row are shown, and whether the row can change that.
 #[derive(Clone, Copy)]
@@ -50,15 +46,6 @@ impl Fold {
     pub fn is_open(self) -> bool {
         self.open
     }
-
-    fn change(self) -> Option<AccessibleAction> {
-        let change = if self.open {
-            AccessibleAction::Collapse
-        } else {
-            AccessibleAction::Expand
-        };
-        (!self.fixed).then_some(change)
-    }
 }
 
 pub(super) trait SpokenRow: StatefulInteractiveElement + Sized {
@@ -68,27 +55,18 @@ pub(super) trait SpokenRow: StatefulInteractiveElement + Sized {
             .aria_label(label)
     }
 
-    /// Like `on_press`, for a row that opens and closes the rows below it.
-    /// `is_open`: several requests can arrive before the next frame, and only some change the row.
+    /// For a row that opens and closes the rows below it.
     fn on_toggle(
         self,
         fold: Fold,
         is_open: impl Fn(&App) -> bool + 'static,
         act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let toggle = Rc::new(act);
-        let press = toggle.clone();
-        let row = self
-            .aria_expanded(fold.is_open())
-            .on_press(move |event, window, cx| press(event, window, cx));
-        let Some(change) = fold.change() else {
-            return row;
-        };
-        row.on_a11y_action(change, move |_, window, cx| {
-            if is_open(cx) == fold.is_open() {
-                toggle(&ClickEvent::default(), window, cx)
-            }
-        })
+        if fold.fixed {
+            self.aria_expanded(fold.is_open()).on_press(act)
+        } else {
+            self.on_fold(fold.is_open(), is_open, act)
+        }
     }
 }
 
@@ -225,23 +203,15 @@ pub(super) fn group_label(
         live_words(live),
         unread_words(unread),
         badge.map(mention_words).unwrap_or_default(),
-        open_words(open, EXPANDED_IS_REPORTED),
+        open_words(open),
     ])
-}
-
-fn open_words(open: bool, reported: bool) -> String {
-    match (reported, open) {
-        (true, _) => String::new(),
-        (false, true) => tr("sidebar.expanded"),
-        (false, false) => tr("sidebar.collapsed"),
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use store::{ChannelNotificationLevel, ChannelRecord, MessageImportance};
 
-    use super::{channel_label, chat_label, open_words};
+    use super::{channel_label, chat_label};
     use crate::data::PresenceKind;
     use crate::i18n::locale_test_lock;
     use crate::local_previews::LocalPreview;
@@ -452,15 +422,5 @@ mod tests {
             ),
             "Incidents, Private, Unread, Channel @mentions"
         );
-    }
-
-    /// Saying it twice would be noise where the platform already reports the state.
-    #[test]
-    fn open_and_closed_are_words_only_where_the_platform_does_not_tell() {
-        let _english = locale_test_lock();
-        assert_eq!(open_words(true, false), "Expanded");
-        assert_eq!(open_words(false, false), "Collapsed");
-        assert_eq!(open_words(true, true), "");
-        assert_eq!(open_words(false, true), "");
     }
 }

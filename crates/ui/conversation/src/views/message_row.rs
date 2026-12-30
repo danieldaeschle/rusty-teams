@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use super::adaptive_card::cards_view;
+use super::adaptive_card::{cards_text, cards_view};
 use super::announcement_banner::announcement_banner;
 use super::attachments::{
     FileActions, ImageActions, attachments_view, message_body_with_table_layouts, table_image_width,
@@ -31,7 +31,7 @@ use super::translation_line::{TranslationActions, translation_line};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, run_chip};
 use crate::app_state::AppState;
-use crate::card_state::{BotIdentity, CardState};
+use crate::card_state::BotIdentity;
 use crate::chat_settings_actions::StatusIcons;
 use crate::data::Directory;
 use crate::i18n::tr;
@@ -1257,8 +1257,8 @@ pub(super) fn row_id(key: &str) -> ElementId {
 fn spoken_label(
     row: &MessageRow,
     actions: &RowActions,
-    cards: &CardState,
     directory: &Directory,
+    cx: &App,
 ) -> Option<String> {
     if !actions.read_aloud {
         return None;
@@ -1275,7 +1275,7 @@ fn spoken_label(
         &author,
         time_with_day(row),
         marks,
-        cards,
+        cards_text(&row.adaptive_cards, &row.conversation_id, &row.key, cx),
         directory,
     ))
 }
@@ -1431,7 +1431,7 @@ pub fn render_message_row(
             card
         };
     }
-    let spoken = spoken_label(row, &actions, &app.read(cx).cards, directory);
+    let spoken = spoken_label(row, &actions, directory, cx);
     let RowActions {
         select,
         bot,

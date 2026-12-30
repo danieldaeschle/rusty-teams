@@ -174,6 +174,9 @@ fn requests_before_the_next_frame_end_in_the_state_the_last_one_asks_for(cx: &mu
         (&[Expand, Click, Expand], false),
         (&[Click, Collapse], true),
         (&[Click, Expand], false),
+        (&[Collapse, Expand], false),
+        (&[Expand, Collapse], true),
+        (&[Collapse, Expand, Collapse], true),
     ] {
         visual.update(|window, cx| {
             for action in actions {
@@ -194,7 +197,7 @@ fn a_row_that_is_held_open_does_not_offer_to_close(cx: &mut TestAppContext) {
     let closes = |visual: &mut VisualTestContext, label: &str| {
         let row = node(visual, "TreeItem", label);
         assert_eq!(row["expanded"], true, "{row}");
-        assert!(!offers(&row, "Expand"), "{row}");
+        assert_eq!(offers(&row, "Expand"), offers(&row, "Collapse"), "{row}");
         offers(&row, "Collapse")
     };
     assert!(closes(&mut visual, "Platform"));

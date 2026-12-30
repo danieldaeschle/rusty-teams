@@ -1,6 +1,7 @@
 //! What the accessibility tree of the whole shell says about the messages of a chat or channel.
 
 use gpui_kit::{AccessibleAction, Entity, TestAppContext, VisualTestContext, px, size};
+use serde_json::{Value, json};
 use state::card_state::CardScope;
 use teams_core::CoreEvent;
 
@@ -181,22 +182,31 @@ fn a_message_keeps_its_id_when_others_arrive_above_it(cx: &mut TestAppContext) {
     assert_eq!(ids(&mut visual), before);
 }
 
-#[gpui_kit::test]
-fn a_card_is_read_with_what_its_buttons_have_shown(cx: &mut TestAppContext) {
-    let _english = locale_test_lock();
+/// A chat with a message that has only this card, and where its state is kept.
+fn opened_with_card(
+    cx: &mut TestAppContext,
+    card: Value,
+) -> (VisualTestContext, Entity<AppState>, CardScope) {
     let (mut visual, app) = opened(cx, Selection::Chat(THREAD_CHAT.into()), 1280.);
-    let card = serde_json::json!({"type": "AdaptiveCard", "body": [
-        {"type": "TextBlock", "text": "Build failed"},
-        {"type": "TextBlock", "id": "details", "isVisible": false, "text": "A file is missing"}
-    ]});
     let mut record = sent(0, "");
-    record.attachments_json = serde_json::json!([{
+    record.attachments_json = json!([{
         "content_type": "application/vnd.microsoft.card.adaptive",
         "content": card.to_string()
     }])
     .to_string();
     let scope = CardScope::message(THREAD_CHAT, &record.message_id, 0);
     receive(&mut visual, &app, record);
+    (visual, app, scope)
+}
+
+#[gpui_kit::test]
+fn a_card_is_read_with_what_its_buttons_have_shown(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let card = json!({"type": "AdaptiveCard", "body": [
+        {"type": "TextBlock", "text": "Build failed"},
+        {"type": "TextBlock", "id": "details", "isVisible": false, "text": "A file is missing"}
+    ]});
+    let (mut visual, app, scope) = opened_with_card(cx, card);
     let hidden = message(&mut visual, "Build failed");
     assert!(!hidden.contains("A file is missing"), "{hidden}");
 
@@ -206,6 +216,161 @@ fn a_card_is_read_with_what_its_buttons_have_shown(cx: &mut TestAppContext) {
     });
     let shown = message(&mut visual, "Build failed");
     assert!(shown.contains("A file is missing"), "{shown}");
+}
+
+#[gpui_kit::test]
+fn the_buttons_of_a_card_are_named_and_can_be_pressed(cx: &mut TestAppContext) {
+    use AccessibleAction::{Click, Expand};
+    let _english = locale_test_lock();
+    let text = |words: &str| json!({"type": "TextBlock", "text": words});
+    let page = |words: &str| json!({"type": "CarouselPage", "items": [text(words)]});
+    let toggle = json!({"type": "Action.ToggleVisibility", "targetElements": ["owner"]});
+    let log: Vec<String> = (1..=12).map(|line| format!("step {line}")).collect();
+    let card = json!({
+        "type": "AdaptiveCard",
+        "body": [
+            text("Build failed"),
+            {"type": "Container", "items": [text("Who broke it"), text("Click")], "selectAction": toggle},
+            {"type": "TextBlock", "id": "owner", "isVisible": false, "text": "Mara did"},
+            {"type": "Carousel", "pages": [page("On Linux"), page("On Windows")]},
+            {"type": "CodeBlock", "codeSnippet": log.join("\n")}
+        ],
+        "actions": [
+            {"type": "Action.ShowCard", "title": "Log", "card": {"body": [text("A file is missing")]}},
+            {"type": "Action.Submit", "title": "Retry", "isEnabled": false, "tooltip": "Only once a day"},
+            {"type": "Action.ShowCard", "title": "Audit", "isEnabled": false, "tooltip": "Only for admins", "card": {"body": []}},
+            {"type": "Action.OpenUrl", "title": "Ask Jonas", "mode": "secondary", "url": "https://example.com"}
+        ]
+    });
+    let (mut visual, ..) = opened_with_card(cx, card);
+    // Windows asks a button that opens something to expand and never clicks it.
+    for (button, action, told) in [
+        ("Who broke it, Click", Click, "Mara did"),
+        ("Log", Expand, "A file is missing"),
+        ("Next page", Click, "On Windows"),
+        ("Expand (2 more lines)", Click, "step 12"),
+    ] {
+        let before = message(&mut visual, "Build failed");
+        assert!(!before.contains(told), "{before}");
+        assert!(offers(&node(&mut visual, "Button", button), "Click"));
+        press(&mut visual, button, action);
+        let after = message(&mut visual, "Build failed");
+        assert!(after.contains(told), "{button}: {after}");
+    }
+    assert_eq!(node(&mut visual, "Button", "Log")["expanded"], true);
+    assert_eq!(node(&mut visual, "Tab", "2/2")["selected"], true);
+    for refused in [
+        "Next page",
+        "Retry, Only once a day",
+        "Audit, Only for admins",
+    ] {
+        let button = node(&mut visual, "Button", refused);
+        assert_eq!(button["disabled"], true, "{button}");
+    }
+
+    press(&mut visual, "More actions", Expand);
+    node(&mut visual, "Button", "Ask Jonas");
+    press(&mut visual, "More actions", AccessibleAction::Collapse);
+    assert!(nodes(&mut visual, "Button", "Ask Jonas").is_empty());
+}
+
+#[gpui_kit::test]
+fn what_can_be_clicked_in_a_card_has_a_name_without_a_title_too(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let toggle = |title: &str| json!({"type": "Action.ToggleVisibility", "title": title, "targetElements": ["other"]});
+    let link = json!({"type": "Action.OpenUrl", "url": "https://example.com"});
+    let icon = json!({"type": "Icon", "name": "ChevronDown"});
+    let picture =
+        json!({"type": "Image", "url": "https://example.com/a.png", "altText": "The logo"});
+    let linked_picture = json!({"type": "Image", "url": "https://example.com/b.png", "selectAction": {"type": "Action.Submit"}});
+    let area = |items: Value, action: Value| json!({"type": "Container", "items": items, "selectAction": action});
+    let text = |words: &str| json!({"type": "TextBlock", "text": words});
+    let card = json!({"type": "AdaptiveCard", "body": [
+        area(json!([icon]), toggle("")),
+        area(json!([icon]), link),
+        area(json!([picture]), toggle("")),
+        area(json!([text("Build 42")]), toggle("View")),
+        area(json!([text("Opened by Mara")]), toggle("Open")),
+        linked_picture,
+        area(json!([text("Vote"), {"type": "ActionSet", "actions": [toggle("Approve")]}]), toggle("Details")),
+    ]});
+    let (mut visual, ..) = opened_with_card(cx, card);
+    for name in [
+        "Open",
+        "Open link",
+        "The logo, Image unavailable",
+        "View, Build 42",
+        "Open, Opened by Mara",
+        "Send",
+        "Approve",
+    ] {
+        let found = nodes(&mut visual, "Button", name);
+        let named = found
+            .iter()
+            .filter(|button| button["label"] == name && offers(button, "Click"));
+        assert_eq!(named.count(), 1, "{name}: {found:?}");
+    }
+    // macOS leaves out what is inside a button.
+    let area = node(&mut visual, "Group", "Details, Vote");
+    assert!(offers(&area, "Click"), "{area}");
+}
+
+#[gpui_kit::test]
+fn the_panel_and_the_people_of_a_card_open_at_a_request(cx: &mut TestAppContext) {
+    use AccessibleAction::{Click, Collapse, Expand};
+    let _english = locale_test_lock();
+    let people = json!({"users": [
+        {"id": "8:orgid:mara", "displayName": "Zoe Example"},
+        {"displayName": "Someone Else"}
+    ]});
+    let panel = |title: &str, words: &str| json!({"type": "Action.Popover", "title": title, "content": {"type": "TextBlock", "text": words}});
+    let card = json!({"type": "AdaptiveCard", "body": [
+        {"type": "TextBlock", "text": "Budget"},
+        {"type": "Component", "name": "graph.microsoft.com/users", "properties": people}
+    ], "actions": [panel("Cost center", "4,711 left"), panel("Owner", "Dana")]});
+    let (mut visual, app, _) = opened_with_card(cx, card);
+    let told = message(&mut visual, "Budget");
+    assert!(told.contains("Zoe Example, Someone Else"), "{told}");
+
+    for (open, close) in [(Expand, Collapse), (Click, Click)] {
+        for (button, words) in [("Cost center", "4,711 left"), ("Owner", "Dana")] {
+            assert_eq!(node(&mut visual, "Button", button)["expanded"], false);
+            press(&mut visual, button, open);
+            assert_eq!(node(&mut visual, "Button", button)["expanded"], true);
+            assert_eq!(nodes(&mut visual, "Group", words).len(), 1);
+            press(&mut visual, button, close);
+            assert!(nodes(&mut visual, "Group", words).is_empty());
+        }
+    }
+
+    // A request sends no mouse down, so the first panel stays open beside the second.
+    press(&mut visual, "Cost center", Expand);
+    press(&mut visual, "Owner", Expand);
+    press(&mut visual, "Cost center", Collapse);
+    assert!(nodes(&mut visual, "Group", "4,711 left").is_empty());
+    assert_eq!(nodes(&mut visual, "Group", "Dana").len(), 1);
+    visual.update(|window, cx| {
+        for _ in 0..2 {
+            window.request_a11y_action_for_test("Owner", Collapse, cx);
+        }
+    });
+    assert!(nodes(&mut visual, "Group", "Dana").is_empty());
+    press(&mut visual, "Owner", Expand);
+    visual.update(|window, cx| {
+        window.dispatch_keystroke(gpui_kit::Keystroke::parse("escape").unwrap(), cx);
+        window.request_a11y_action_for_test("Owner", Collapse, cx);
+    });
+    assert!(nodes(&mut visual, "Group", "Dana").is_empty());
+
+    assert!(nodes(&mut visual, "Button", "Someone Else").is_empty());
+    // The profile would come from another thread, which a test does not wait for.
+    app.update(&mut visual, |state, _| {
+        let profile = state.profiles.entry("8:orgid:mara".to_owned()).or_default();
+        profile.fetching = true;
+    });
+    press(&mut visual, "Zoe Example", Click);
+    let card = visual.debug_bounds("profile-card").expect("a profile card");
+    assert!(card.left() > px(300.), "{card:?}");
 }
 
 /// Two nodes with one id panic here, and a release build loses the second.

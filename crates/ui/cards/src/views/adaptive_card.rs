@@ -1,17 +1,19 @@
 use crate::i18n::{tr, tr_with};
 use crate::views::image_memory::{bounded, cached_image};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::{SpokenControl, joined, open_words};
 use gpui_kit::component::tooltip::{PopupTriggerTooltip as _, Tooltip};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{
-    AdaptiveCard, CardAction, CardActionKind, CardArrangement, CardColumn, CardElement, CardFact,
-    CardImage, CardInput, CardItem, CardSpacing, CardText, ColumnWidth, ContainerLayout,
-    ContainerStyle, HorizontalAlignment, ImageSize, TextColor, TextSize, VerticalAlignment,
-    WidthClass, split_overflow,
+    AdaptiveCard, CardAction, CardActionKind, CardArrangement, CardChart, CardColumn, CardElement,
+    CardFact, CardImage, CardInput, CardItem, CardSpacing, CardText, ColumnWidth, ContainerLayout,
+    ContainerStyle, HorizontalAlignment, ImageSize, RatingDisplay, TextColor, TextSize,
+    VerticalAlignment, WidthClass, split_overflow,
 };
 
 use super::card_arrangement::arranged_items;
@@ -22,7 +24,7 @@ use super::card_icon::{action_icon_view, icon_view};
 use super::card_input::{input_view, rating_display_view};
 use super::card_media::media_view;
 use super::card_people::people_view;
-use super::card_popover::popover_button;
+use super::card_popover::{CardButton, popover_button};
 use super::card_table::table_view;
 use super::card_widgets::{
     badge_view, compound_button_view, leading, progress_bar_view, progress_ring_view,
@@ -31,6 +33,7 @@ use super::image_menu::{ImageShare, with_card_image_menu};
 use super::widgets::symbol;
 use crate::app_state::{AppHandle, AppState};
 use crate::card_state::{ActionPhase, CardScope, CardState, Surface};
+use crate::notice::truncated;
 use crate::render::{layout_card_blocks, render_blocks};
 use crate::theme;
 
@@ -68,6 +71,7 @@ const EXTERNAL_IMAGE_SCHEMES: [&str; 1] = ["https://"];
 const ACTION_OVERFLOW_LABEL: &str = "...";
 const OVERFLOW_PANEL_PADDING: f32 = 4.;
 const SELECT_TINT: f32 = 0.07;
+const AREA_NAME_LIMIT: usize = 120;
 
 pub(super) type ClickHandler = Rc<dyn Fn(&mut App)>;
 
@@ -83,6 +87,16 @@ pub(super) struct CardContext<'a> {
     /// Width inside the card's padding: what a stretched picture fills.
     pub(super) content_width: f32,
     pub(super) source_name: Option<String>,
+    /// The text of the elements built so far, for a screen reader.
+    pub(super) lines: Rc<RefCell<Vec<String>>>,
+    /// The elements built so far that have something to press or to fill in.
+    pub(super) controls: Rc<Cell<usize>>,
+}
+
+/// What was drawn, for a screen reader.
+pub(super) struct Told {
+    pub(super) words: String,
+    has_controls: bool,
 }
 
 impl<'a> CardContext<'a> {
@@ -108,6 +122,8 @@ impl<'a> CardContext<'a> {
                 .0
                 .read(cx)
                 .card_source_name(&scope.conversation_id, card),
+            lines: Rc::default(),
+            controls: Rc::default(),
         }
     }
 
@@ -125,13 +141,69 @@ impl<'a> CardContext<'a> {
             width_class: self.width_class,
             content_width: self.content_width,
             source_name: self.source_name.clone(),
+            lines: Rc::clone(&self.lines),
+            controls: Rc::clone(&self.controls),
         }
     }
 
     pub(super) fn visible(&self, id: Option<&String>, initial: bool) -> bool {
-        let id = id.map(String::as_str);
-        self.state.shows_element(&self.root_key, id, initial)
+        match id {
+            Some(id) => self
+                .state
+                .is_visible(&format!("{}/{id}", self.root_key), initial),
+            None => initial,
+        }
     }
+
+    /// Adds what is drawn to the text of the card.
+    pub(super) fn tell(&self, add: impl FnOnce(&mut Vec<String>)) {
+        add(&mut self.lines.borrow_mut());
+    }
+
+    fn count_control(&self) {
+        self.controls.set(self.controls.get() + 1);
+    }
+
+    /// What `build` draws, with what a screen reader hears about it.
+    pub(super) fn told_by<T>(&self, build: impl FnOnce() -> T) -> (T, Told) {
+        let (lines, controls) = (self.lines.borrow().len(), self.controls.get());
+        let built = build();
+        let told = Told {
+            words: self.lines.borrow()[lines..].join(", "),
+            has_controls: self.controls.get() > controls,
+        };
+        (built, told)
+    }
+}
+
+/// What a screen reader hears about the cards of a message.
+pub fn cards_text(
+    cards: &[AdaptiveCard],
+    conversation_id: &str,
+    message_id: &str,
+    cx: &App,
+) -> Vec<String> {
+    let scopes = (0..).map(|index| CardScope::message(conversation_id, message_id, index));
+    let texts = cards.iter().zip(scopes);
+    texts
+        .map(|(card, scope)| card_text(card, &scope, cx))
+        .collect()
+}
+
+/// The text a card shows now. The card is built for it, so the text follows what its buttons have
+/// shown, hidden and opened, and the page and the width that are drawn.
+fn card_text(card: &AdaptiveCard, scope: &CardScope, cx: &App) -> String {
+    let context = CardContext::new(card, scope, None, cx);
+    let id = scope.card_key();
+    context.tell(|lines| lines.extend(context.source_name.as_deref().map(via_app)));
+    aligned_body(&card.items, &id, &context, &card.layout, true);
+    card_actions(card, &id, &context);
+    context.tell(|lines| lines.extend(context.state.note(&id).map(str::to_owned)));
+    context.lines.borrow().join("\n")
+}
+
+fn via_app(source: &str) -> String {
+    tr_with("card.via_app", &[("app", source)])
 }
 
 pub fn cards_view(
@@ -200,11 +272,14 @@ pub fn card_view(
         .select_action
         .as_ref()
         .filter(|action| action.is_clickable())
-        .and_then(|action| click_handler(action, &format!("{id}-select"), None, &context));
-    let visible_actions = card
-        .actions
-        .iter()
-        .any(|action| context.visible(action.id.as_ref(), action.visible));
+        .and_then(|action| {
+            let handler = click_handler(action, &format!("{id}-select"), None, &context)?;
+            Some((action, handler))
+        });
+    let ((body, actions), told) = context.told_by(|| {
+        let body = aligned_body(&card.items, &id, &context, &card.layout, true);
+        (body, card_actions(card, &id, &context))
+    });
     v_flex()
         .id(ElementId::Name(format!("{id}-root").into()))
         .relative()
@@ -219,10 +294,11 @@ pub fn card_view(
         .border(px(CARD_BORDER_WIDTH))
         .border_color(theme::border())
         .text_color(theme::text_strong())
-        .when_some(select_handler, |root, handler| {
+        .when_some(select_handler, |root, (action, handler)| {
             root.cursor_pointer()
                 .hover(|root| root.bg(theme::row_hover()))
-                .on_click(move |_, _, cx| {
+                .area_named(action, &told)
+                .on_press(move |_, _, cx| {
                     cx.stop_propagation();
                     handler(cx)
                 })
@@ -235,15 +311,11 @@ pub fn card_view(
                 div()
                     .text_size(px(NOTE_TEXT_SIZE))
                     .text_color(theme::text_muted())
-                    .child(tr_with("card.via_app", &[("app", source.as_str())])),
+                    .child(via_app(&source)),
             )
         })
-        .child(aligned_body(&card.items, &id, &context, &card.layout, true))
-        .when(visible_actions, |card_element| {
-            card_element.child(div().mt(px(spacing_pixels(CardSpacing::Default))).child(
-                actions_view(&card.actions, &format!("{id}-actions"), &context),
-            ))
-        })
+        .child(body)
+        .children(actions)
         .when_some(note, |card_element, note| {
             card_element.child(
                 div()
@@ -254,6 +326,21 @@ pub fn card_view(
             )
         })
         .into_any_element()
+}
+
+fn card_actions(card: &AdaptiveCard, id: &str, context: &CardContext) -> Option<Div> {
+    let mut actions = card.actions.iter();
+    let any_shown = actions.any(|action| context.visible(action.id.as_ref(), action.visible));
+    any_shown.then(|| {
+        context.count_control();
+        div()
+            .mt(px(spacing_pixels(CardSpacing::Default)))
+            .child(actions_view(
+                &card.actions,
+                &format!("{id}-actions"),
+                context,
+            ))
+    })
 }
 
 fn card_width(card: &AdaptiveCard) -> f32 {
@@ -396,12 +483,34 @@ pub(super) fn spacing_pixels(spacing: CardSpacing) -> f32 {
     }
 }
 
+fn has_controls(element: &CardElement) -> bool {
+    match element {
+        CardElement::Actions(_)
+        | CardElement::Carousel(_)
+        | CardElement::CodeBlock(_)
+        | CardElement::Input(_)
+        | CardElement::Media(_) => true,
+        CardElement::People(shown) => shown.people.iter().any(|person| person.user_id.is_some()),
+        _ => false,
+    }
+}
+
 pub(super) fn element_view(
     element: &CardElement,
     id: &str,
     context: &CardContext,
     bleed: Option<BleedEdges>,
 ) -> AnyElement {
+    let tells_itself = matches!(
+        element,
+        CardElement::CodeBlock(_) | CardElement::CompoundButton(_)
+    );
+    if !tells_itself {
+        context.tell(|lines| element.push_own_lines(lines));
+    }
+    if has_controls(element) {
+        context.count_control();
+    }
     match element {
         CardElement::Text(text) => text_view(text, id, context.cx),
         CardElement::Image(image) => aligned_image(image, id, context),
@@ -420,19 +529,18 @@ pub(super) fn element_view(
             items,
             select_action,
         } => selectable(
-            container_view(items, id, context, layout, bleed).into_any_element(),
+            || container_view(items, id, context, layout, bleed).into_any_element(),
             select_action.as_ref(),
             id,
-            false,
             context,
         ),
         CardElement::Facts(facts) => facts_view(facts, id, context.cx),
         CardElement::Media(media) => media_view(media, id, context.cx),
-        CardElement::Icon(icon) => selectable(
-            icon_view(icon),
+        CardElement::Icon(icon) => select_fitted(
+            || icon_view(icon),
             icon.select_action.as_ref(),
             id,
-            true,
+            SelectFit::Content,
             context,
         ),
         CardElement::Table(table) => table_view(table, id, context),
@@ -451,10 +559,33 @@ pub(super) fn element_view(
             context.cx,
             context.source_name.as_deref(),
         ),
-        CardElement::Rating(display) => rating_display_view(display),
-        CardElement::Chart(chart) => chart_view(chart),
+        CardElement::Rating(display) => {
+            context.tell(|lines| lines.push(rating_text(display)));
+            rating_display_view(display)
+        }
+        CardElement::Chart(chart) => {
+            context.tell(|lines| lines.extend(chart_text(chart)));
+            chart_view(chart)
+        }
         CardElement::People(shown) => people_view(shown, id, context),
     }
+}
+
+/// "4.5/5 (12)": the stars are drawn, so the most there can be is said too.
+fn rating_text(display: &RatingDisplay) -> String {
+    let count = display.count.map(|count| format!(" ({count})"));
+    let count = count.unwrap_or_default();
+    format!("{:.1}/{}{count}", display.value, display.max)
+}
+
+/// The title and the legend. The values are only painted.
+fn chart_text(chart: &CardChart) -> Vec<String> {
+    let mut lines: Vec<String> = chart.title.clone().into_iter().collect();
+    if chart.show_legend {
+        lines.extend(chart.legend_entries().into_iter().map(|(label, _)| label));
+    }
+    lines.retain(|line| !line.is_empty());
+    lines
 }
 
 pub(super) fn container_view(
@@ -678,18 +809,15 @@ fn columns_view(
                 .enumerate()
                 .filter(|(_, column)| column_shown(column, context))
                 .map(|(index, column)| {
-                    let content = container_view(
-                        &column.items,
-                        &format!("{id}-{index}"),
-                        context,
-                        &column.layout,
-                        None,
-                    );
+                    let column_id = format!("{id}-{index}");
+                    let (items, layout) = (&column.items, &column.layout);
                     let content = selectable(
-                        content.into_any_element(),
+                        || {
+                            container_view(items, &column_id, context, layout, None)
+                                .into_any_element()
+                        },
                         column.select_action.as_ref(),
-                        &format!("{id}-{index}"),
-                        false,
+                        &column_id,
                         context,
                     );
                     let aligned =
@@ -731,8 +859,8 @@ fn aligned_image(image: &CardImage, id: &str, context: &CardContext) -> AnyEleme
 }
 
 fn selectable_image(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
-    select_wrapper(
-        image_view(image, id, context),
+    select_fitted(
+        || image_view(image, id, context),
         image.select_action.as_ref(),
         id,
         SelectFit::Picture,
@@ -760,36 +888,72 @@ fn select_fit<E: Styled>(wrapper: E, fit: SelectFit) -> E {
     }
 }
 
-/// `fit` sizes the wrapper to its content, otherwise it takes its parent's width.
+/// An area as wide as its parent. What `build` draws in it names it for a screen reader.
 pub(super) fn selectable(
-    content: AnyElement,
+    build: impl FnOnce() -> AnyElement,
     select_action: Option<&CardAction>,
     id: &str,
-    fit: bool,
     context: &CardContext,
 ) -> AnyElement {
-    let fit = if fit {
-        SelectFit::Content
-    } else {
-        SelectFit::Fill
-    };
-    select_wrapper(content, select_action, id, fit, context)
+    select_fitted(build, select_action, id, SelectFit::Fill, context)
 }
 
-fn select_wrapper(
-    content: AnyElement,
+trait ClickableArea: SpokenControl {
+    /// Named after what stands in it. macOS leaves out what is inside a button, so an area with
+    /// controls of its own is a group that can be pressed.
+    fn area_named(self, action: &CardAction, told: &Told) -> Self {
+        let name = truncated(&action_name(action, &told.words), AREA_NAME_LIMIT);
+        match told.has_controls {
+            true => self.role(Role::Group).aria_label(name),
+            false => self.button_named(name),
+        }
+    }
+}
+
+impl<E: SpokenControl> ClickableArea for E {}
+
+/// Never empty: a card can leave out the title and show only a picture.
+fn action_name(action: &CardAction, words: &str) -> String {
+    let tooltip = action.tooltip.as_deref().unwrap_or_default();
+    let title = Some(action.title.trim()).filter(|title| !title.is_empty());
+    let title = title.unwrap_or(tooltip);
+    if !stands_in(words, title) {
+        return joined([title.to_owned(), words.to_owned()]);
+    }
+    match &action.kind {
+        _ if !words.is_empty() => words.to_owned(),
+        CardActionKind::OpenUrl(_) => tr("common.open_link"),
+        CardActionKind::Submit(_) | CardActionKind::Execute(_) => tr("common.send"),
+        _ => tr("common.open"),
+    }
+}
+
+/// Whether `words` hold the whole title, not only as a part of a longer word.
+fn stands_in(words: &str, title: &str) -> bool {
+    let goes_on = |next: Option<char>| next.is_some_and(char::is_alphanumeric);
+    title.is_empty()
+        || words.match_indices(title).any(|(start, found)| {
+            let after = &words[start + found.len()..];
+            !goes_on(words[..start].chars().next_back()) && !goes_on(after.chars().next())
+        })
+}
+
+fn select_fitted(
+    build: impl FnOnce() -> AnyElement,
     select_action: Option<&CardAction>,
     id: &str,
     fit: SelectFit,
     context: &CardContext,
 ) -> AnyElement {
     let select_key = format!("{id}-select");
-    let Some(handler) = select_action
-        .filter(|action| action.is_clickable())
-        .and_then(|action| click_handler(action, &select_key, None, context))
+    let clickable = select_action.filter(|action| action.is_clickable());
+    let Some((action, handler)) = clickable
+        .and_then(|action| Some((action, click_handler(action, &select_key, None, context)?)))
     else {
-        return content;
+        return build();
     };
+    let (content, told) = context.told_by(build);
+    context.count_control();
     let group = SharedString::from(select_key.clone());
     div()
         .id(ElementId::Name(select_key.into()))
@@ -797,7 +961,8 @@ fn select_wrapper(
         .relative()
         .cursor_pointer()
         .map(|wrapper| select_fit(wrapper, fit))
-        .on_click(move |_, _, cx| {
+        .area_named(action, &told)
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             handler(cx)
         })
@@ -813,6 +978,7 @@ fn select_wrapper(
 }
 
 fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
+    context.tell(|lines| lines.extend(image.alt_text.clone()));
     let named = named_image_width(image.size, context.content_width);
     let width = match (image.width, image.height, named) {
         (Some(width), _, _) => width,
@@ -854,6 +1020,10 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
         Some(entry) => (ImageSource::from(entry.path), entry.size, height),
         None => {
             if state.directory.image_failed(&image.url) || !state.loads_public_images() {
+                // A picture that can be clicked is better named after what a click does.
+                if image.select_action.is_none() {
+                    context.tell(|lines| lines.push(tr("card.image_unavailable")));
+                }
                 return image_frame(
                     width,
                     Some(height.unwrap_or(IMAGE_PENDING_HEIGHT)),
@@ -1072,7 +1242,10 @@ fn actions_view(actions: &[CardAction], id: &str, context: &CardContext) -> Div 
 }
 
 fn overflow_button(overflow_key: &str, open: bool, context: &CardContext) -> Stateful<Div> {
-    let handler = slot_handler(context, overflow_key, usize::from(!open));
+    let [close, reveal] = [0, 1].map(|value| slot_handler(context, overflow_key, value));
+    let key = overflow_key.to_owned();
+    let is_open = Rc::new(move |cx: &App| card_state(cx).slot(&key, 0) == 1);
+    let was_open = is_open.clone();
     action_frame(overflow_key, theme::border_strong())
         .text_color(theme::accent_text())
         .cursor_pointer()
@@ -1080,10 +1253,20 @@ fn overflow_button(overflow_key: &str, open: bool, context: &CardContext) -> Sta
         .when(open, |button| button.bg(theme::row_hover()))
         .popup_trigger_tooltip_text(open, tr("card.more_actions"))
         .child(ACTION_OVERFLOW_LABEL)
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            handler(cx)
-        })
+        .button_named(joined([tr("card.more_actions"), open_words(open)]))
+        .on_fold(
+            open,
+            move |cx| is_open(cx),
+            move |_, _, cx| {
+                cx.stop_propagation();
+                if was_open(cx) { close(cx) } else { reveal(cx) }
+            },
+        )
+}
+
+/// As it is when a press arrives, which can be later than the last frame.
+fn card_state(cx: &App) -> &CardState {
+    &cx.global::<AppHandle>().0.read(cx).cards
 }
 
 fn action_frame(button_id: &str, border: Hsla) -> Stateful<Div> {
@@ -1119,7 +1302,10 @@ fn action_or_popover(
     match &action.kind {
         CardActionKind::Popover { card, max_width } if action.enabled => popover_button(
             &format!("{actions_id}-{index}"),
-            button,
+            CardButton {
+                button,
+                name: spoken_name(action, context),
+            },
             card,
             *max_width,
             context,
@@ -1136,13 +1322,12 @@ fn action_button(
 ) -> Stateful<Div> {
     let button_id = format!("{actions_id}-{index}");
     let phase = context.state.phase(&button_id).cloned();
-    let label = action_label(
-        action,
-        &phase,
-        context.state.open_card(actions_id) == Some(index),
-        context.cx,
-    );
+    let open = context.state.open_card(actions_id) == Some(index);
+    let label = action_label(action, &phase, open, context.cx);
     let source = context.source_name.clone();
+    let name = action_name(action, "");
+    let state = Some(action_state(action, &phase, open)).filter(|state| *state != name);
+    let spoken = joined([spoken_name(action, context), state.unwrap_or_default()]);
     let label = h_flex()
         .gap(px(ACTION_ICON_GAP))
         .child(label)
@@ -1151,28 +1336,22 @@ fn action_button(
         Some(ActionPhase::Failed(_)) => theme::red(),
         _ => theme::border_strong(),
     };
-    let button = action_frame(&button_id, border).child(label);
+    let button = action_frame(&button_id, border)
+        .child(label)
+        .button_named(spoken);
     if !action.is_clickable() {
-        let hint = match action.kind {
-            CardActionKind::Unavailable(reason) if action.enabled => {
-                Some(unavailable_reason(reason))
-            }
-            _ if action.enabled => Some(tr("card.not_supported")),
-            _ => action.tooltip.clone(),
-        };
+        let hint = refusal(action);
         return button
             .text_color(theme::text_muted())
             .opacity(ACTION_DISABLED_OPACITY)
             .when_some(hint, |button, hint| {
                 button.tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
             })
-            .on_click(|_, _, cx| cx.stop_propagation());
+            .on_press_nothing();
     }
     let enabled = button.text_color(theme::accent_text());
     if phase == Some(ActionPhase::Busy) {
-        return enabled
-            .opacity(ACTION_BUSY_OPACITY)
-            .on_click(|_, _, cx| cx.stop_propagation());
+        return enabled.opacity(ACTION_BUSY_OPACITY).on_press_nothing();
     }
     let hint = failure_reason(&phase).or_else(|| action.tooltip.clone());
     let enabled = enabled
@@ -1181,13 +1360,25 @@ fn action_button(
         .when_some(hint, |button, hint| {
             button.tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
         });
-    match click_handler(action, &button_id, Some((actions_id, index)), context) {
-        Some(handler) => enabled.on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            handler(cx)
-        }),
-        None => enabled,
+    let Some(handler) = click_handler(action, &button_id, Some((actions_id, index)), context)
+    else {
+        return enabled;
+    };
+    let press = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+        cx.stop_propagation();
+        handler(cx)
+    };
+    if !matches!(action.kind, CardActionKind::ShowCard(_)) {
+        return enabled.on_press(press);
     }
+    let actions_id = actions_id.to_owned();
+    let is_open = move |cx: &App| card_state(cx).open_card(&actions_id) == Some(index);
+    enabled.on_fold(open, is_open, press)
+}
+
+fn spoken_name(action: &CardAction, context: &CardContext) -> String {
+    let source = context.source_name.clone();
+    joined([action_name(action, ""), source.unwrap_or_default()])
 }
 
 fn click_handler(
@@ -1261,6 +1452,28 @@ fn click_handler(
         CardActionKind::Popover { .. }
         | CardActionKind::Unavailable(_)
         | CardActionKind::Unsupported => None,
+    }
+}
+
+/// Why an action that can't be clicked does nothing here.
+fn refusal(action: &CardAction) -> Option<String> {
+    match action.kind {
+        _ if action.is_clickable() => None,
+        _ if !action.enabled => action.tooltip.clone(),
+        CardActionKind::Unavailable(reason) => Some(unavailable_reason(reason)),
+        _ => Some(tr("card.not_supported")),
+    }
+}
+
+/// What the look of the button tells about it.
+fn action_state(action: &CardAction, phase: &Option<ActionPhase>, open: bool) -> String {
+    match phase {
+        Some(ActionPhase::Busy) => tr("common.sending"),
+        Some(ActionPhase::Done) => tr("common.done"),
+        Some(ActionPhase::Failed(reason)) => reason.clone(),
+        None if !action.is_clickable() => refusal(action).unwrap_or_default(),
+        None if matches!(action.kind, CardActionKind::ShowCard(_)) => open_words(open),
+        None => String::new(),
     }
 }
 
