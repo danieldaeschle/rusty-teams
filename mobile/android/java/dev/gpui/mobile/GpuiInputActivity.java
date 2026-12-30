@@ -218,19 +218,38 @@ public class GpuiInputActivity extends NativeActivity {
                             || host.endsWith(".teams.cloud.microsoft")
                             || host.equals("teams.microsoft.com");
                     if (!isTeamsHost) return;
-                    // Probe only token/session presence (boolean); never read or log token values.
+                    // Only accept a real signed-in MSAL account record (with username/homeAccountId).
+                    // Never match bare "msal" key names (Teams writes msal.version before login),
+                    // and never read or log access/refresh token values.
                     view.evaluateJavascript(
-                            "(function(){try{var k=Object.keys(localStorage);"
-                            + "for(var i=0;i<k.length;i++){var n=k[i].toLowerCase();"
-                            + "if(n.indexOf('msal')>=0||n.indexOf('accesstoken')>=0||n.indexOf('skypetoken')>=0)return true;}"
-                            + "return document.cookie.indexOf('skypetoken')>=0||document.cookie.indexOf('ESTSAUTH')>=0;"
-                            + "}catch(e){return false;}})()",
+                            "(function(){try{"
+                            + "for(var i=0;i<localStorage.length;i++){"
+                            + "var k=localStorage.key(i);"
+                            + "if(!k)continue;"
+                            + "var v=localStorage.getItem(k);"
+                            + "if(!v||v[0]!=='{')continue;"
+                            + "try{var o=JSON.parse(v);"
+                            + "if(o&&o.homeAccountId&&o.username){"
+                            + "var name=(o.name&&o.name.trim())?o.name.trim():'';"
+                            + "var user=String(o.username).trim();"
+                            + "if(user)return name&&name!==user?(name+' ('+user+')'):user;"
+                            + "}}catch(e){}}"
+                            + "return '';"
+                            + "}catch(e){return '';}})()",
                             result -> {
-                                if ("true".equals(result) && !signInReported) {
+                                String label = "";
+                                if (result != null && result.length() >= 2
+                                        && result.startsWith("\"") && result.endsWith("\"")) {
+                                    label = result.substring(1, result.length() - 1)
+                                            .replace("\\\"", "\"")
+                                            .replace("\\\\", "\\")
+                                            .trim();
+                                }
+                                if (!label.isEmpty() && !signInReported) {
                                     signInReported = true;
                                     CookieManager.getInstance().flush();
-                                    nativeOnSignInResult(signInMode, true, host);
-                                    title.setText("Connected · " + host);
+                                    nativeOnSignInResult(signInMode, true, host, label);
+                                    title.setText("Connected · " + label);
                                     actionHandler.postDelayed(
                                             GpuiInputActivity.this::closeSignInWebView, 900);
                                 }
@@ -502,5 +521,5 @@ public class GpuiInputActivity extends NativeActivity {
     private static native void nativeSetSafeInsets(float topDp, float bottomDp);
     private static native void nativeSetDataDir(String path);
     private static native int nativeTakeAction();
-    private static native void nativeOnSignInResult(String mode, boolean ok, String host);
+    private static native void nativeOnSignInResult(String mode, boolean ok, String host, String label);
 }

@@ -38,12 +38,13 @@ static INSET_BOTTOM_BITS: AtomicU32 = AtomicU32::new(0x4180_0000); // 16.0f32 de
 #[cfg(target_os = "android")]
 static DATA_DIR: OnceLock<String> = OnceLock::new();
 #[cfg(target_os = "android")]
-static SIGN_IN_EVENT: Mutex<Option<(String, String)>> = Mutex::new(None);
+static SIGN_IN_EVENT: Mutex<Option<(String, String, String)>> = Mutex::new(None);
 #[cfg(target_os = "android")]
 static SIGN_IN_DIRTY: AtomicBool = AtomicBool::new(false);
 
 const META_ACCOUNT_MODE: &str = "mobile_account_mode";
 const META_ACCOUNT_HOST: &str = "mobile_account_host";
+const META_ACCOUNT_LABEL: &str = "mobile_account_label";
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
@@ -111,6 +112,7 @@ pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSignInResult(
     mode: ::jni::objects::JString,
     ok: u8,
     host: ::jni::objects::JString,
+    label: ::jni::objects::JString,
 ) {
     if ok == 0 {
         return;
@@ -121,11 +123,18 @@ pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSignInResult(
     let Ok(host_val) = env.get_string(&host) else {
         return;
     };
+    let Ok(label_val) = env.get_string(&label) else {
+        return;
+    };
     let mode_str = mode_val.to_string_lossy().into_owned();
     let host_str = host_val.to_string_lossy().into_owned();
-    log::info!("sign-in ready: mode={mode_str} host={host_str}");
+    let label_str = label_val.to_string_lossy().into_owned();
+    if label_str.is_empty() {
+        return;
+    }
+    log::info!("sign-in confirmed: mode={mode_str} host={host_str}");
     if let Ok(mut slot) = SIGN_IN_EVENT.lock() {
-        *slot = Some((mode_str, host_str));
+        *slot = Some((mode_str, host_str, label_str));
         SIGN_IN_DIRTY.store(true, Ordering::SeqCst);
     }
 }
@@ -256,6 +265,7 @@ struct MobileShell {
     db_status: String,
     account_mode: Option<String>,
     account_host: Option<String>,
+    account_label: Option<String>,
 }
 
 impl MobileShell {
@@ -264,42 +274,61 @@ impl MobileShell {
         let _ = std::any::type_name::<session::Session>();
         let _ = std::any::type_name::<chatsvc::Error>();
 
-        let (opened_store, db_status, account_mode, account_host) = {
+        let (opened_store, db_status, account_mode, account_host, account_label) = {
             #[cfg(target_os = "android")]
             {
                 if let Some(dir) = DATA_DIR.get() {
                     let db_path = PathBuf::from(dir).join("rusty-teams.db");
                     match store::Store::open(&db_path) {
                         Ok(s) => {
-                            let mode = s
-                                .meta(META_ACCOUNT_MODE)
+                            let label = s
+                                .meta(META_ACCOUNT_LABEL)
                                 .ok()
                                 .flatten()
                                 .filter(|v| !v.is_empty());
-                            let host = s
-                                .meta(META_ACCOUNT_HOST)
-                                .ok()
-                                .flatten()
-                                .filter(|v| !v.is_empty());
+                            // Require a verified account label; clears earlier false-positive entries.
+                            let (mode, host) = if label.is_some() {
+                                (
+                                    s.meta(META_ACCOUNT_MODE)
+                                        .ok()
+                                        .flatten()
+                                        .filter(|v| !v.is_empty()),
+                                    s.meta(META_ACCOUNT_HOST)
+                                        .ok()
+                                        .flatten()
+                                        .filter(|v| !v.is_empty()),
+                                )
+                            } else {
+                                let _ = s.set_meta(META_ACCOUNT_MODE, "");
+                                let _ = s.set_meta(META_ACCOUNT_HOST, "");
+                                (None, None)
+                            };
                             (
                                 Some(s),
                                 "SQLite cache open · rusty-teams.db".to_owned(),
                                 mode,
                                 host,
+                                label,
                             )
                         }
                         Err(err) => {
                             log::warn!("store::Store::open failed: {err}");
-                            (None, format!("SQLite unavailable: {err}"), None, None)
+                            (None, format!("SQLite unavailable: {err}"), None, None, None)
                         }
                     }
                 } else {
-                    (None, "SQLite pending data dir".to_owned(), None, None)
+                    (None, "SQLite pending data dir".to_owned(), None, None, None)
                 }
             }
             #[cfg(not(target_os = "android"))]
             {
-                (None, "SQLite disabled on host tests".to_owned(), None, None)
+                (
+                    None,
+                    "SQLite disabled on host tests".to_owned(),
+                    None,
+                    None,
+                    None,
+                )
             }
         };
 
@@ -314,6 +343,7 @@ impl MobileShell {
             db_status,
             account_mode,
             account_host,
+            account_label,
             chats: vec![
                 DemoChat {
                     id: "release-planning",
@@ -437,29 +467,36 @@ impl MobileShell {
     fn sign_out(&mut self, cx: &mut Context<Self>) {
         self.account_mode = None;
         self.account_host = None;
+        self.account_label = None;
         if let Some(store) = &self.store {
             let _ = store.set_meta(META_ACCOUNT_MODE, "");
             let _ = store.set_meta(META_ACCOUNT_HOST, "");
+            let _ = store.set_meta(META_ACCOUNT_LABEL, "");
         }
         #[cfg(target_os = "android")]
         PENDING_JAVA_ACTION.store(3, Ordering::SeqCst);
         cx.notify();
     }
 
-    fn apply_sign_in(&mut self, mode: String, host: String, cx: &mut Context<Self>) {
+    fn apply_sign_in(&mut self, mode: String, host: String, label: String, cx: &mut Context<Self>) {
         if let Some(store) = &self.store {
             let _ = store.set_meta(META_ACCOUNT_MODE, &mode);
             let _ = store.set_meta(META_ACCOUNT_HOST, &host);
+            let _ = store.set_meta(META_ACCOUNT_LABEL, &label);
         }
         self.account_mode = Some(mode);
         self.account_host = Some(host);
+        self.account_label = Some(label);
         cx.notify();
     }
 
     fn subtitle(&self) -> String {
-        match (self.account_mode.as_deref(), self.account_host.as_deref()) {
-            (Some("personal"), Some(host)) => format!("Personal · {host}"),
-            (Some("work"), Some(host)) => format!("Work · {host}"),
+        match (
+            self.account_mode.as_deref(),
+            self.account_label.as_deref(),
+        ) {
+            (Some("personal"), Some(label)) => format!("Personal · {label}"),
+            (Some("work"), Some(label)) => format!("Work · {label}"),
             _ => "Rusty Teams Mobile · Demo".to_owned(),
         }
     }
@@ -993,15 +1030,18 @@ impl Render for MobileShell {
                             )
                     })),
                 MobileTab::Settings => {
-                    let signed_in = self.account_mode.is_some();
+                    let signed_in = self.account_label.is_some();
                     let account_label = match (
                         self.account_mode.as_deref(),
+                        self.account_label.as_deref(),
                         self.account_host.as_deref(),
                     ) {
-                        (Some("personal"), Some(host)) => {
-                            format!("● Connected (Personal · {host})")
+                        (Some("personal"), Some(label), Some(host)) => {
+                            format!("● Personal · {label} ({host})")
                         }
-                        (Some("work"), Some(host)) => format!("● Connected (Work · {host})"),
+                        (Some("work"), Some(label), Some(host)) => {
+                            format!("● Work · {label} ({host})")
+                        }
                         _ => "○ Not signed in (Demo chats)".to_owned(),
                     };
                     let account_color = if signed_in { 0x78C890 } else { 0xB8B8C2 };
@@ -1226,10 +1266,10 @@ fn android_main(app: android_activity::AndroidApp) {
                     }
                     if SIGN_IN_DIRTY.swap(false, Ordering::SeqCst)
                         && let Ok(mut slot) = SIGN_IN_EVENT.lock()
-                        && let Some((mode, host)) = slot.take()
+                        && let Some((mode, host, label)) = slot.take()
                     {
                         let _ = back_entity.update(cx, |shell, cx| {
-                            shell.apply_sign_in(mode, host, cx);
+                            shell.apply_sign_in(mode, host, label, cx);
                         });
                     }
                 }
