@@ -44,6 +44,7 @@ settings:
   nav:
     files: "Bestanden en koppelingen"
     general: Algemeen
+    privacy: "Privacy"
     notifications: "Meldingen en activiteiten"
     appearance: "Vormgeving en toegankelijkheid"
     chats: Chats en kanalen

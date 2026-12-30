@@ -15,6 +15,7 @@ mod help;
 mod mcp;
 mod nav;
 mod notifications;
+mod privacy;
 mod regional;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sign_in_browser_form;

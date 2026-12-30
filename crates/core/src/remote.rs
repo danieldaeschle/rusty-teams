@@ -883,6 +883,10 @@ pub trait Remote {
         Err(Error::Unsupported("recording policy"))
     }
 
+    async fn set_priority_contact(&self, _user_id: &str, _priority: bool) -> Result<()> {
+        Err(Error::Unsupported("priority contacts"))
+    }
+
     async fn priority_contacts(&self) -> Result<Vec<String>> {
         Err(Error::Unsupported("priority contacts"))
     }
@@ -2372,6 +2376,12 @@ impl Remote for Graph {
         } else {
             Ok(requests.unblock(user_id).await?)
         }
+    }
+
+    async fn set_priority_contact(&self, user_id: &str, priority: bool) -> Result<()> {
+        Ok(ChatRequests::new(self.session())
+            .set_priority_contact(user_id, priority)
+            .await?)
     }
 
     async fn blocked_people(&self) -> Result<Vec<String>> {

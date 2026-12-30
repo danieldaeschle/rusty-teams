@@ -7,6 +7,7 @@ use crate::messages::{MessageTransport, SessionMessageTransport};
 use crate::settings::UserSettings;
 
 const READ_RECEIPTS_KEY: &str = "readReceiptsEnabled";
+const MEETING_REPORT_KEY: &str = "showInMeetingReport";
 const MESSAGE_DENSITY_KEY: &str = "messageDensity";
 const COMPOSE_SETTINGS_KEY: &str = "composeUserSettings";
 const PERSONAL_SETTINGS_KEY: &str = "userPersonalSettings";
@@ -56,8 +57,9 @@ const EVENT_FORWARD_FIELDS: [&str; 4] = [
     "privateMeetingForwardedNotificationWithTwoAttendee",
     "privateMeetingForwardedNotificationWithAttendeeAndTotal",
 ];
-const ACCOUNT_KEYS: [&str; 5] = [
+const ACCOUNT_KEYS: [&str; 6] = [
     READ_RECEIPTS_KEY,
+    MEETING_REPORT_KEY,
     MESSAGE_DENSITY_KEY,
     COMPOSE_SETTINGS_KEY,
     PERSONAL_SETTINGS_KEY,
@@ -269,6 +271,8 @@ impl Default for NotificationAccountSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChatAccountSettings {
     pub read_receipts: bool,
+    /// "Identify me in attendance reports"; `None` until the user chooses, then the policy decides.
+    pub in_attendance_reports: Option<bool>,
     pub message_density: MessageDensity,
     pub enter_key: EnterKeyBehavior,
     pub up_arrow: UpArrowBehavior,
@@ -280,6 +284,7 @@ impl Default for ChatAccountSettings {
     fn default() -> Self {
         ChatAccountSettings {
             read_receipts: true,
+            in_attendance_reports: None,
             message_density: MessageDensity::default(),
             enter_key: EnterKeyBehavior::default(),
             up_arrow: UpArrowBehavior::default(),
@@ -292,6 +297,7 @@ impl Default for ChatAccountSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatSettingChange {
     ReadReceipts(bool),
+    InAttendanceReports(bool),
     MessageDensity(MessageDensity),
     EnterKey(EnterKeyBehavior),
     UpArrow(UpArrowBehavior),
@@ -348,6 +354,7 @@ impl ChatSettingsDocument {
                 .get(READ_RECEIPTS_KEY)
                 .and_then(flag)
                 .unwrap_or(defaults.read_receipts),
+            in_attendance_reports: self.properties.get(MEETING_REPORT_KEY).and_then(flag),
             message_density: self
                 .properties
                 .get(MESSAGE_DENSITY_KEY)
@@ -379,6 +386,9 @@ impl ChatSettingsDocument {
         let (name, value) = match change {
             ChatSettingChange::ReadReceipts(enabled) => {
                 (READ_RECEIPTS_KEY, Value::String(enabled.to_string()))
+            }
+            ChatSettingChange::InAttendanceReports(identified) => {
+                (MEETING_REPORT_KEY, Value::String(identified.to_string()))
             }
             ChatSettingChange::MessageDensity(density) => (
                 MESSAGE_DENSITY_KEY,
@@ -606,6 +616,7 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
             json!(choice.property_value()),
         ),
         ChatSettingChange::ReadReceipts(_)
+        | ChatSettingChange::InAttendanceReports(_)
         | ChatSettingChange::MessageDensity(_)
         | ChatSettingChange::EnterKey(_)
         | ChatSettingChange::EventInvites(_)
@@ -726,6 +737,17 @@ mod tests {
             MeetingChatNotifications::Unmute
         );
         assert!(!document.to_text().contains("unrelated"));
+    }
+
+    #[test]
+    fn the_name_in_attendance_reports_is_unknown_until_it_is_chosen() {
+        let mut document = ChatSettingsDocument::default();
+        assert_eq!(document.settings().in_attendance_reports, None);
+        assert_eq!(
+            document.apply(ChatSettingChange::InAttendanceReports(false)),
+            ("showInMeetingReport", json!("false"))
+        );
+        assert_eq!(document.settings().in_attendance_reports, Some(false));
     }
 
     #[test]

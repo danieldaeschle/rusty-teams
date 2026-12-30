@@ -88,6 +88,7 @@ settings:
   nav:
     files: "文件和链接"
     general: 常规
+    privacy: "隐私"
     notifications: 通知和活动
     appearance: 外观和辅助功能
     chats: 聊天和频道
@@ -441,6 +442,11 @@ settings:
       title: 一周的第一天
       detail: "日历的周视图、月视图和日期选取器均以这一天为每周的第一天"
       auto: "自动（%{day}）"
+  privacy:
+    manage_vips: "管理 VIPs"
+    manage_vips_detail: "即使在请勿打扰状态下，你仍然可以接收来自 VIP (非常重要的人) 的通知。"
+    in_reports: "在出勤报告中识别我的身份"
+    in_reports_detail: "让会议或活动组织者知道你的出席信息。"
   chats:
     unblock: "取消阻止"
     no_blocked: "没有已阻止的联系人"

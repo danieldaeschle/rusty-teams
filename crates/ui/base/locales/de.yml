@@ -88,6 +88,7 @@ settings:
   nav:
     files: "Dateien und Links"
     general: Allgemein
+    privacy: "Datenschutz"
     notifications: "Benachrichtigungen und Aktivitäten"
     appearance: Darstellung und Barrierefreiheit
     chats: Chats und Kanäle
@@ -441,6 +442,11 @@ settings:
       title: Erster Wochentag
       detail: "Wochen, Monate und Datumsauswahl im Kalender beginnen an diesem Tag"
       auto: "Automatisch (%{day})"
+  privacy:
+    manage_vips: "VIPs verwalten"
+    manage_vips_detail: "Sie können Benachrichtigungen von VIPs (sehr wichtigen Personen) auch erhalten, wenn Ihr Status «Nicht stören» ist."
+    in_reports: "Mich in Anwesenheitsberichten identifizieren"
+    in_reports_detail: "Teilen Sie dem Besprechungs- oder Ereignisorganisator Ihre Anwesenheitsinformationen mit."
   chats:
     unblock: "Entsperren"
     no_blocked: "Keine blockierten Kontakte"

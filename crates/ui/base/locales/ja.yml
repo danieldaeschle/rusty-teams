@@ -80,6 +80,7 @@ settings:
   nav:
     files: "ファイルとリンク"
     general: 全般
+    privacy: "プライバシー"
     notifications: 通知とアクティビティ
     appearance: "表示とアクセシビリティ"
     chats: チャットとチャネル
@@ -369,6 +370,11 @@ settings:
       title: 週の最初の曜日
       detail: "予定表の週・月と日付の選択はこの曜日から始まります"
       auto: "自動 (%{day})"
+  privacy:
+    manage_vips: "VIPs の管理"
+    manage_vips_detail: "状態が応答不可の場合でも、VIP(非常に重要なユーザー) からの通知を受け取ることができます。"
+    in_reports: "出席レポートで自分を識別する"
+    in_reports_detail: "会議またはイベントの開催者に出席情報を知らせます。"
   chats:
     unblock: "ブロック解除"
     no_blocked: "ブロックされた連絡先はありません"

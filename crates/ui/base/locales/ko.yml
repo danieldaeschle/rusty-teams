@@ -88,6 +88,7 @@ settings:
   nav:
     files: "파일 및 링크"
     general: "일반"
+    privacy: "개인정보처리방침"
     notifications: "알림 및 활동"
     appearance: "모양 및 접근성"
     chats: "채팅 및 채널"
@@ -441,6 +442,11 @@ settings:
       title: "한 주의 첫 요일"
       detail: "일정의 주·월 보기와 날짜 선택기가 이 요일부터 시작합니다"
       auto: "자동(%{day})"
+  privacy:
+    manage_vips: "VIPs 관리"
+    manage_vips_detail: "상태가 방해 금지인 경우에도 VIP(매우 중요한 사람)로부터 알림을 받을 수 있습니다."
+    in_reports: "참석 보고서에서 나를 식별합니다"
+    in_reports_detail: "모임 또는 이벤트 이끌이가 사용자의 참석 정보를 알 수 있도록 합니다."
   chats:
     unblock: "차단 해제"
     no_blocked: "차단된 대화 상대 없음"

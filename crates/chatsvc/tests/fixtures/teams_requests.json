@@ -408,6 +408,20 @@
       "path": "beta/userSettings/blocklist/manage",
       "body": { "remove": ["<string>"] }
     },
+    "add a VIP": {
+      "source": "web worker inner~4 `beta/userSettings/breakthroughlist/manage` (`managePriorityContact`)",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/userSettings/breakthroughlist/manage",
+      "body": { "add": ["<string>"] }
+    },
+    "remove a VIP": {
+      "source": "web worker inner~4 `beta/userSettings/breakthroughlist/manage` (`managePriorityContact`)",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/userSettings/breakthroughlist/manage",
+      "body": { "remove": ["<string>"] }
+    },
     "follow the status of a contact": {
       "source": "web worker inner~4 `updateContact` (`beta/contactsv3/`), tried live 2026-12-27",
       "service": "middle tier",

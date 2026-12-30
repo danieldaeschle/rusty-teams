@@ -88,6 +88,7 @@ settings:
   nav:
     files: "Súbory a odkazy"
     general: Všeobecné
+    privacy: "Ochrana osobných údajov"
     notifications: "Oznámenia a aktivita"
     appearance: Vzhľad a prístupnosť
     chats: "Konverzácie a kanály"
@@ -441,6 +442,11 @@ settings:
       title: Prvý deň týždňa
       detail: "Týmto dňom sa začínajú týždne a mesiace v kalendári aj výbery dátumu"
       auto: "Automaticky (%{day})"
+  privacy:
+    manage_vips: "Spravovať VIPs"
+    manage_vips_detail: "Môžete dostávať oznámenia od VIPveľmi dôležitých ľudí aj v prípade, že máte nastavený stav Nerušiť."
+    in_reports: "Identifikovať ma v zostavách o účasti"
+    in_reports_detail: "Poskytnite organizátorovi schôdze alebo udalosti informácie o svojej dochádzke."
   chats:
     unblock: "Odblokovať"
     no_blocked: "Žiadne zablokované kontakty"

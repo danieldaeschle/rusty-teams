@@ -88,6 +88,7 @@ settings:
   nav:
     files: "Dosyalar ve bağlantılar"
     general: Genel
+    privacy: "Gizlilik"
     notifications: Bildirimler ve etkinlik
     appearance: Görünüm ve erişilebilirlik
     chats: Sohbetler ve kanallar
@@ -441,6 +442,11 @@ settings:
       title: Haftanın ilk günü
       detail: Takvim haftaları, aylar ve tarih seçiciler bu günle başlar
       auto: Otomatik (%{day})
+  privacy:
+    manage_vips: "VIPs kişileri yönetin"
+    manage_vips_detail: "Durumunuz Rahatsız Etmeyin olsa bile VIPs'den (çok önemli kişiler) bildirim alabilirsiniz."
+    in_reports: "Katılım raporlarında beni tanımla"
+    in_reports_detail: "Toplantı veya etkinlik düzenleyicinin katılım bilgilerinizi öğrenmesine izin verin."
   chats:
     unblock: "Engellemeyi kaldır"
     no_blocked: "Engellenen kişi yok"

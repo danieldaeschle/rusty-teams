@@ -88,6 +88,7 @@ settings:
   nav:
     files: "Files and links"
     general: General
+    privacy: "Privacy"
     notifications: Notifications and activity
     appearance: Appearance and accessibility
     chats: Chats and channels
@@ -441,6 +442,11 @@ settings:
       title: First day of week
       detail: "Calendar weeks, months and date pickers start on this day"
       auto: "Automatic (%{day})"
+  privacy:
+    manage_vips: "Manage VIPs"
+    manage_vips_detail: "You can get notifications from VIPs (very important people) even when your status is Do not disturb."
+    in_reports: "Identify me in attendance reports"
+    in_reports_detail: "Let meeting or event organizer know your attendance information."
   chats:
     unblock: "Unblock"
     no_blocked: "No blocked contacts"

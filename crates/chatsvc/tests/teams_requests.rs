@@ -444,6 +444,10 @@ async fn a_chat_request_is_answered_as_teams_does() {
         .accept_group(CHAT, PERSON));
     sent!("block a person", |requests| requests.block(PERSON));
     sent!("unblock a person", |requests| requests.unblock(PERSON));
+    sent!("add a VIP", |requests| requests
+        .set_priority_contact(PERSON, true));
+    sent!("remove a VIP", |requests| requests
+        .set_priority_contact(PERSON, false));
 }
 
 #[tokio::test]

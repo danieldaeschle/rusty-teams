@@ -55,6 +55,7 @@ settings:
   nav:
     files: "Archivos y vínculos"
     general: General
+    privacy: "Privacidad"
     notifications: Notificaciones y actividad
     appearance: Apariencia y accesibilidad
     chats: Chats y canales

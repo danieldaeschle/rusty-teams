@@ -13,6 +13,10 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.priority_contacts().await
     }
 
+    pub async fn set_priority_contact(&self, user_id: &str, priority: bool) -> Result<()> {
+        self.remote.set_priority_contact(user_id, priority).await
+    }
+
     pub async fn safe_links_policy(&self) -> Result<SafeLinksPolicy> {
         self.remote.safe_links_policy().await
     }

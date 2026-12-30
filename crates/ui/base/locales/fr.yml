@@ -88,6 +88,7 @@ settings:
   nav:
     files: "Fichiers et liens"
     general: Général
+    privacy: "Confidentialité"
     notifications: Notifications et activité
     appearance: Apparence et accessibilité
     chats: Conversations et canaux
@@ -441,6 +442,11 @@ settings:
       title: Premier jour de la semaine
       detail: Les semaines, les mois et les sélecteurs de date du calendrier commencent ce jour-là
       auto: "Automatique (%{day})"
+  privacy:
+    manage_vips: "Gérer les contacts VIPs"
+    manage_vips_detail: "Vous pouvez recevoir des notifications de vos contacts VIP (personnes très importantes) même lorsque votre statut est défini sur « Ne pas déranger »."
+    in_reports: "M’identifier dans les rapports de présence"
+    in_reports_detail: "Informez l’organisateur de la réunion ou de l’événement de vos informations de participation."
   chats:
     unblock: "Débloquer"
     no_blocked: "Aucun contact bloqué"

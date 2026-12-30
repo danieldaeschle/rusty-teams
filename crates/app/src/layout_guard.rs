@@ -421,8 +421,9 @@ pub(crate) mod frames {
         SettingsSection::Agents,
         "Agents pages carry their own PAGE_PADDING side inset, the body narrows its side padding to keep the text edge",
     )];
-    const SETTINGS_SECTIONS: [SettingsSection; 13] = [
+    const SETTINGS_SECTIONS: [SettingsSection; 14] = [
         SettingsSection::General,
+        SettingsSection::Privacy,
         SettingsSection::Notifications,
         SettingsSection::Appearance,
         SettingsSection::Files,

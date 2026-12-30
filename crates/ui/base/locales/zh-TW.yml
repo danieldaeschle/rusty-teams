@@ -88,6 +88,7 @@ settings:
   nav:
     files: "檔案與連結"
     general: 一般
+    privacy: "隱私權"
     notifications: "通知與活動"
     appearance: 外觀和協助工具
     chats: "聊天和頻道"
@@ -441,6 +442,11 @@ settings:
       title: 每週的第一天
       detail: "行事曆的週、月檢視與日期選擇器的起始星期"
       auto: "自動 (%{day})"
+  privacy:
+    manage_vips: "管理 VIPs"
+    manage_vips_detail: "即使您的狀態為 [請勿打擾]，您也可以從 VIP(非常重要的人) 收到通知。"
+    in_reports: "在出席報告中識別我"
+    in_reports_detail: "讓會議或事件召集人知道您的出席資訊。"
   chats:
     unblock: "解除封鎖"
     no_blocked: "沒有已封鎖的連絡人"
