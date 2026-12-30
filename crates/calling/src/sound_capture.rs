@@ -191,7 +191,7 @@ pub fn start_loopback(queue: SampleQueue) -> Result<LoopbackStart> {
     })
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
 pub fn start_loopback(queue: SampleQueue) -> Result<LoopbackStart> {
     Ok(LoopbackStart {
         capture: start_monitor(queue)?,
@@ -200,58 +200,180 @@ pub fn start_loopback(queue: SampleQueue) -> Result<LoopbackStart> {
     })
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
-fn start_monitor(queue: SampleQueue) -> Result<Capture> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
-    use std::sync::{Arc, Mutex};
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+pub fn start_loopback(_queue: SampleQueue) -> Result<LoopbackStart> {
+    Err(Error::Audio(
+        "loopback capture is not supported on this platform".into(),
+    ))
+}
 
-    const READ_BYTES: usize = 960;
-    let mut child = Command::new("parec")
-        .args([
-            "--device=@DEFAULT_MONITOR@",
-            "--format=s16le",
-            "--rate=48000",
-            "--channels=1",
-            "--latency-msec=10",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| audio_error("parec", error))?;
-    let mut output = child
-        .stdout
-        .take()
-        .ok_or_else(|| Error::Audio("parec without output".into()))?;
-    let child = Arc::new(Mutex::new(child));
-    let watched = child.clone();
-    Capture::spawn_thread("sound-monitor", move |stop| {
-        let watcher = std::thread::spawn({
-            let stop = stop.clone();
-            move || {
-                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-                let mut child = watched
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        });
-        let mut bytes = [0u8; READ_BYTES];
-        while output.read_exact(&mut bytes).is_ok() {
-            let samples: Vec<i16> = bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| i16::from_le_bytes(*pair))
-                .collect();
-            queue.push(&samples);
+#[cfg(target_os = "linux")]
+fn start_monitor(queue: SampleQueue) -> Result<Capture> {
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    use libpulse_binding::context::{Context, FlagSet as ContextFlags, State as ContextState};
+    use libpulse_binding::def::BufferAttr;
+    use libpulse_binding::mainloop::standard::Mainloop;
+    use libpulse_binding::sample::{Format, Spec};
+    use libpulse_binding::stream::{
+        FlagSet as StreamFlags, PeekResult, State as StreamState, Stream,
+    };
+    use libpulse_binding::time::MicroSeconds;
+
+    const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+    const POLL_TIMEOUT: MicroSeconds = MicroSeconds(20_000);
+    const FRAGMENT_BYTES: u32 = 960;
+    const SPEC: Spec = Spec {
+        format: Format::S16NE,
+        channels: 1,
+        rate: 48_000,
+    };
+    const ATTR: BufferAttr = BufferAttr {
+        maxlength: u32::MAX,
+        tlength: u32::MAX,
+        prebuf: u32::MAX,
+        minreq: u32::MAX,
+        fragsize: FRAGMENT_BYTES,
+    };
+
+    let (ready_sender, ready) = mpsc::channel::<Result<()>>();
+    let capture = Capture::spawn_thread("sound-monitor", move |stop| {
+        let Some(mut mainloop) = Mainloop::new() else {
+            let _ = ready_sender.send(Err(Error::Audio("pulse mainloop unavailable".into())));
+            return;
+        };
+        let Some(mut context) = Context::new(&mainloop, "rusty-teams") else {
+            let _ = ready_sender.send(Err(Error::Audio("pulse context unavailable".into())));
+            return;
+        };
+        if let Err(error) = context.connect(None, ContextFlags::NOAUTOSPAWN, None) {
+            let _ = ready_sender.send(Err(audio_error("pulse connect", error)));
+            return;
         }
-        let _ = watcher.join();
+        let deadline = Instant::now() + CONNECT_TIMEOUT;
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                let _ = ready_sender.send(Err(Error::Audio("pulse monitor stopped".into())));
+                return;
+            }
+            if Instant::now() >= deadline {
+                let _ = ready_sender.send(Err(Error::Audio("pulse connect timed out".into())));
+                return;
+            }
+            if mainloop.prepare(Some(POLL_TIMEOUT)).is_ok() && mainloop.poll().is_ok() {
+                let _ = mainloop.dispatch();
+            }
+            match context.get_state() {
+                ContextState::Ready => break,
+                ContextState::Failed | ContextState::Terminated => {
+                    let _ = ready_sender.send(Err(Error::Audio("pulse server unavailable".into())));
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let Some(mut stream) = Stream::new(&mut context, "call audio monitor", &SPEC, None) else {
+            let _ = ready_sender.send(Err(Error::Audio("pulse stream unavailable".into())));
+            context.disconnect();
+            return;
+        };
+        if let Err(error) = stream.connect_record(
+            Some("@DEFAULT_MONITOR@"),
+            Some(&ATTR),
+            StreamFlags::ADJUST_LATENCY,
+        ) {
+            let _ = ready_sender.send(Err(audio_error("pulse monitor", error)));
+            context.disconnect();
+            return;
+        }
+        let deadline = Instant::now() + CONNECT_TIMEOUT;
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                let _ = ready_sender.send(Err(Error::Audio("pulse monitor stopped".into())));
+                let _ = stream.disconnect();
+                context.disconnect();
+                return;
+            }
+            if Instant::now() >= deadline {
+                let _ = ready_sender.send(Err(Error::Audio("pulse monitor timed out".into())));
+                let _ = stream.disconnect();
+                context.disconnect();
+                return;
+            }
+            if mainloop.prepare(Some(POLL_TIMEOUT)).is_ok() && mainloop.poll().is_ok() {
+                let _ = mainloop.dispatch();
+            }
+            match stream.get_state() {
+                StreamState::Ready => break,
+                StreamState::Failed | StreamState::Terminated => {
+                    let _ =
+                        ready_sender.send(Err(Error::Audio("pulse monitor stream failed".into())));
+                    context.disconnect();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let _ = ready_sender.send(Ok(()));
+
+        let mut samples = Vec::with_capacity(FRAGMENT_BYTES as usize / 2);
+        let mut carry: Option<u8> = None;
+        while !stop.load(Ordering::SeqCst) {
+            if mainloop.prepare(Some(POLL_TIMEOUT)).is_err()
+                || mainloop.poll().is_err()
+                || mainloop.dispatch().is_err()
+            {
+                log::warn!("pulse monitor mainloop ended");
+                break;
+            }
+            if matches!(
+                context.get_state(),
+                ContextState::Failed | ContextState::Terminated
+            ) || matches!(
+                stream.get_state(),
+                StreamState::Failed | StreamState::Terminated
+            ) {
+                log::warn!("pulse monitor stream disconnected");
+                break;
+            }
+            loop {
+                match stream.peek() {
+                    Ok(PeekResult::Empty) => break,
+                    Ok(PeekResult::Hole(_)) => {
+                        let _ = stream.discard();
+                    }
+                    Ok(PeekResult::Data(mut data)) => {
+                        samples.clear();
+                        if let Some(prev) = carry.take()
+                            && let Some((&first, rest)) = data.split_first()
+                        {
+                            samples.push(i16::from_ne_bytes([prev, first]));
+                            data = rest;
+                        }
+                        let (pairs, remainder) = data.as_chunks::<2>();
+                        samples.extend(pairs.iter().map(|pair| i16::from_ne_bytes(*pair)));
+                        carry = remainder.first().copied();
+                        let _ = stream.discard();
+                        if !samples.is_empty() {
+                            queue.push(&samples);
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!("pulse monitor read failed: {error}");
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = stream.disconnect();
+        context.disconnect();
     })
-    .map_err(|error| audio_error("monitor thread", error))
+    .map_err(|error| audio_error("monitor thread", error))?;
+    ready
+        .recv_timeout(CONNECT_TIMEOUT * 2 + Duration::from_secs(1))
+        .unwrap_or_else(|_| Err(Error::Audio("pulse monitor did not start".into())))?;
+    Ok(capture)
 }
 
 fn start_cpal_input(
