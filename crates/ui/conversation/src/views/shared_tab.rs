@@ -153,7 +153,7 @@ pub struct LibraryView<'a> {
 
 /// The virtual list retains only a row map and the shared source snapshot.
 /// Group and item rows keep exactly the same order as the original Shared UI.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MessageRow {
     Group(SharedGroup),
     Item(usize),
@@ -169,6 +169,43 @@ struct MessageRows {
     day: NaiveDate,
     offset: FixedOffset,
     end: Option<MessageRow>,
+}
+
+impl MessageRows {
+    fn anchor_in(&self, next: &Self, index: usize) -> Option<usize> {
+        match *self.rows.get(index)? {
+            MessageRow::Group(group) => next
+                .rows
+                .iter()
+                .position(|row| *row == MessageRow::Group(group)),
+            MessageRow::Item(source_index) => {
+                let item = &self.source[source_index];
+                // Author and parent-post labels can change while the same
+                // attachment remains in the list (e.g. when an older root
+                // enters the scan). They must not be part of the scroll anchor.
+                let matches = |source: &[SharedItem], row: MessageRow| match row {
+                    MessageRow::Item(i) => {
+                        let candidate = &source[i];
+                        candidate.message_id == item.message_id && candidate.content == item.content
+                    }
+                    _ => false,
+                };
+                // Preserve the occurrence of an identical attachment within
+                // the same message rather than jumping to its first duplicate.
+                let occurrence = self.rows[..index]
+                    .iter()
+                    .filter(|&&row| matches(&self.source, row))
+                    .count();
+                next.rows
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &row)| matches(&next.source, row))
+                    .nth(occurrence)
+                    .map(|(index, _)| index)
+            }
+            _ => None,
+        }
+    }
 }
 
 pub struct MessageList {
@@ -242,10 +279,10 @@ impl MessageList {
     }
 
     fn update_scroll(&self, old: &MessageRows, next: &MessageRows) {
-        // Keep row height estimates across append and incoming messages. Comparing by
-        // attachment identity, not source index, keeps scroll stable if new
-        // items are inserted above the viewport. The action generation still
-        // changes, so no old row callback can target the new snapshot.
+        // Keep row height estimates across append and incoming messages. Only
+        // fully equal rows can keep their existing measurements; metadata
+        // changes still remeasure, and action generations still invalidate old
+        // callbacks. Scroll anchors use the narrower identity in anchor_in.
         let same = |a: MessageRow, b: MessageRow| match (a, b) {
             (MessageRow::Item(a), MessageRow::Item(b)) => old.source[a] == next.source[b],
             _ => a == b,
@@ -275,14 +312,10 @@ impl MessageList {
         self.scroll.clone().with_uniform_item_height(px(ROW_HEIGHT));
         if top.item_ix == 0 && top.offset_in_item == px(0.) {
             self.scroll.scroll_to(ListOffset::default());
-        } else if (prefix..old.rows.len() - suffix).contains(&top.item_ix)
-            && let Some(&row) = old.rows.get(top.item_ix)
-        {
+        } else if (prefix..old.rows.len() - suffix).contains(&top.item_ix) {
             // If a middle block changes on refresh, relocate the same anchor.
             // If it disappeared, ListState has already clamped to the splice.
-            if let Some(index) = next.rows.iter().position(|&candidate| same(row, candidate))
-                && matches!(row, MessageRow::Item(_) | MessageRow::Group(_))
-            {
+            if let Some(index) = old.anchor_in(next, top.item_ix) {
                 self.scroll.scroll_to(ListOffset {
                     item_ix: index,
                     ..top
@@ -291,7 +324,6 @@ impl MessageList {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn scroll(&self) -> ListState {
         self.scroll.clone()
     }
@@ -2361,6 +2393,143 @@ mod tests {
         sharepoint_folder_color,
     };
     use crate::theme::Shade;
+
+    fn message_rows(items: Vec<crate::channel_files::SharedItem>) -> super::MessageRows {
+        use super::{MessageRow, MessageRows};
+        use crate::channel_files::{MessageFilter, grouped_items};
+        let now = chrono::Utc::now();
+        let day = now.date_naive();
+        let offset = chrono::FixedOffset::east_opt(0).unwrap();
+        let mut rows = Vec::new();
+        for (group, indices) in grouped_items(&items, MessageFilter::All, "", day, offset) {
+            rows.push(MessageRow::Group(group));
+            rows.extend(indices.into_iter().map(MessageRow::Item));
+        }
+        MessageRows {
+            source: Rc::new(items),
+            rows,
+            generation: 1,
+            day,
+            offset,
+            end: None,
+        }
+    }
+
+    #[test]
+    fn shared_message_list_keeps_anchor_when_older_root_enriches_metadata() {
+        use super::{MessageList, MessageRow};
+        use crate::channel_files::shared_items;
+        use gpui_kit::ListOffset;
+        use store::MessageRecord;
+        let now = chrono::Utc::now();
+        let record = |id: &str, minute: i64, root: Option<&str>| MessageRecord {
+            conversation_id: "synthetic-channel".into(),
+            message_id: id.into(),
+            reply_to_id: root.map(str::to_owned),
+            sender_id: None,
+            sender_name: Some("Synthetic author".into()),
+            created_at: now - chrono::Duration::minutes(minute),
+            edited_at: None,
+            deleted: false,
+            body_html: "<p>Message</p>".into(),
+            attachments_json: format!(
+                r#"[{{"content_type":"reference","name":"{id}.docx","url":"https://x/{id}.docx","text":null,"size":10}}]"#
+            ),
+            reactions_json: "[]".into(),
+            mentions_json: "[]".into(),
+            sender_application_id: None,
+            links_json: "[]".into(),
+            subject: None,
+            call_event_json: None,
+            importance: Default::default(),
+            shared_in_main: false,
+        };
+        let mut records: Vec<_> = (0..60)
+            .map(|index| {
+                record(
+                    &format!("reply-{index}"),
+                    index,
+                    matches!(index, 8 | 30 | 53).then_some("older-root"),
+                )
+            })
+            .collect();
+        let old = message_rows(shared_items(&records));
+        assert_eq!(old.source[30].message_id, "reply-30");
+        assert!(old.source[30].post_label.is_empty());
+        // Multiple reply rows acquire their parent label when an older root
+        // enters the scan, and one existing author name is also enriched.
+        records[8].sender_name = Some("Enriched synthetic author".into());
+        let mut root = record("older-root", 14 * 24 * 60, None);
+        root.subject = Some("Older channel post".into());
+        records.push(root);
+        let next = message_rows(shared_items(&records));
+        for index in [8, 30, 53] {
+            assert_ne!(old.source[index], next.source[index]);
+            assert_eq!(next.source[index].post_label, "Older channel post");
+        }
+        assert_eq!(next.source.len(), old.source.len() + 1);
+        let list = MessageList::default();
+        list.scroll
+            .reset_with_uniform_height(old.rows.len(), px(ROW_HEIGHT));
+        let anchor = old
+            .rows
+            .iter()
+            .position(|row| *row == MessageRow::Item(30))
+            .unwrap();
+        list.scroll.scroll_to(ListOffset {
+            item_ix: anchor,
+            offset_in_item: px(7.),
+        });
+        list.update_scroll(&old, &next);
+        let top = list.scroll.logical_scroll_top();
+        assert_eq!(next.rows[top.item_ix], MessageRow::Item(30));
+        assert_eq!(top.item_ix, anchor);
+        assert_eq!(top.offset_in_item, px(7.));
+    }
+
+    #[test]
+    fn shared_message_list_anchor_preserves_exact_duplicate_occurrence() {
+        use super::{MessageList, MessageRow};
+        use crate::channel_files::{SharedContent, SharedItem};
+        use gpui_kit::ListOffset;
+        let now = chrono::Utc::now();
+        let item = |id: &str, url: &str| SharedItem {
+            message_id: id.into(),
+            content: SharedContent::Link(url.into()),
+            author: "Synthetic author".into(),
+            post_label: String::new(),
+            created_at: now,
+        };
+        let first = item("same-message", "https://example.test/same");
+        let old = message_rows(vec![
+            first.clone(),
+            item("different-message", "https://example.test/same"),
+            first.clone(),
+            item("same-message", "https://example.test/different"),
+        ]);
+        let mut updated = old.source.as_ref().clone();
+        updated[0].author = "Updated author".into();
+        updated[2].post_label = "New parent label".into();
+        updated.insert(0, item("new-message", "https://example.test/new"));
+        let next = message_rows(updated);
+        let list = MessageList::default();
+        list.scroll
+            .reset_with_uniform_height(old.rows.len(), px(ROW_HEIGHT));
+        let anchor = old
+            .rows
+            .iter()
+            .position(|row| *row == MessageRow::Item(2))
+            .unwrap();
+        list.scroll.scroll_to(ListOffset {
+            item_ix: anchor,
+            offset_in_item: px(3.),
+        });
+        list.update_scroll(&old, &next);
+        let top = list.scroll.logical_scroll_top();
+        assert_eq!(next.rows[top.item_ix], MessageRow::Item(3));
+        assert_eq!(top.item_ix, anchor + 1);
+        assert_eq!(top.offset_in_item, px(3.));
+    }
 
     fn entry(name: &str, child_count: Option<u64>, size: u64) -> DriveEntry {
         DriveEntry {

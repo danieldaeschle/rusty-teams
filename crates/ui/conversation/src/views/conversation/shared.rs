@@ -29,8 +29,8 @@ use teams_core::{
     PermissionMutationRefusal, PermissionMutationResult, ShareLinkScope, ShareLinkType,
 };
 
-use super::ConversationView;
 use super::transfer_picker::{TransferKind, open_transfer_picker};
+use super::{ConversationView, MessageScroll};
 use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::backend::Engine;
@@ -1305,6 +1305,31 @@ impl ConversationView {
         self.shared_active()
             && self.shared.scope == SharedScope::Messages
             && self.initial_message_cache_current(cx)
+    }
+
+    // Existing message navigation keys also scroll the focused Shared
+    // attachments list. Never route them to a hidden conversation or library.
+    pub(super) fn scroll_shared_messages(
+        &mut self,
+        scroll: MessageScroll,
+        page_overlap: Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.current_message_cache(cx) {
+            return;
+        }
+        let list = self.shared.message_list.scroll();
+        if list.item_count() == 0 {
+            return;
+        }
+        let step = (list.viewport_bounds().size.height - page_overlap).max(px(0.));
+        match scroll {
+            MessageScroll::PageUp => list.scroll_by(-step),
+            MessageScroll::PageDown => list.scroll_by(step),
+            MessageScroll::Top => list.scroll_to(ListOffset::default()),
+            MessageScroll::Bottom => list.scroll_to_end(),
+        }
+        cx.notify();
     }
 
     fn download_library_entry(
@@ -7506,10 +7531,41 @@ mod tests {
             );
             assert_eq!(view.shared.message_cache.limit, INITIAL_SHARED_CACHE_LIMIT);
         });
+        // The existing Page Down, Home and End conversation shortcuts reach
+        // this virtual list too; inputs and library scope remain unchanged.
         visual.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.shared.message_list.scroll().scroll_to_end();
-                cx.notify();
+                view.scroll_messages(super::MessageScroll::PageDown, cx);
+            });
+        });
+        draw(&mut visual);
+        visual.update(|_, cx| {
+            assert!(
+                view.read(cx)
+                    .shared
+                    .message_list
+                    .scroll()
+                    .logical_scroll_top()
+                    .item_ix
+                    > 0
+            );
+            view.update(cx, |view, cx| {
+                view.scroll_messages(super::MessageScroll::Top, cx);
+            });
+        });
+        draw(&mut visual);
+        visual.update(|_, cx| {
+            assert_eq!(
+                view.read(cx)
+                    .shared
+                    .message_list
+                    .scroll()
+                    .logical_scroll_top()
+                    .item_ix,
+                0
+            );
+            view.update(cx, |view, cx| {
+                view.scroll_messages(super::MessageScroll::Bottom, cx);
             });
         });
         draw(&mut visual);

@@ -31,6 +31,10 @@ impl ConversationView {
     /// Top is the top of the loaded rows, so one Home in a long chat shows the
     /// loading row and older history comes in from there.
     pub fn scroll_messages(&mut self, scroll: MessageScroll, cx: &mut Context<Self>) {
+        if self.shared_active() {
+            self.scroll_shared_messages(scroll, PAGE_OVERLAP, cx);
+            return;
+        }
         if !self.shows_messages() {
             return;
         }
