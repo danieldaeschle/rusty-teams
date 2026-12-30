@@ -67,7 +67,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/threads/{id}/consumptionhorizons` | GET | `crates/chatsvc/src/receipts.rs` | member read receipts | R | no - no per-member read horizons in Graph |
 | `/threads/{id}/members?view=msnp24Equivalent&selectMemberRoles=User%7CAdmin%7CGuest&pageSize=100` | GET | `crates/chatsvc/src/chat_listing.rs` | paged channel mention roster | R | yes, channel members when permitted |
 | `/threads/{id}/properties?name=picture` | PUT | `crates/chatsvc/src/members.rs` (`set_picture`) | group chat picture (`URL@` + AMS `avatar_fullsize` view) | W | no - Graph has no chat picture |
-| `/agents/{botMri}/invoke` (fallback region `de`) | POST | `crates/chatsvc/src/cards.rs` | adaptive card action invoke | W | no - Bot Framework invoke |
+| `/agents/{botMri}/invoke` (fallback region `de`) | POST | `crates/chatsvc/src/cards.rs` | adaptive card action invoke; feedback on an AI answer: `message/submitAction` with `{actionName: "feedback", actionValue: {reaction, feedback: "<form as JSON text>"}}`, `message/fetchTask` for the bot's own form (Teams web chunk 6095) | W | no - Bot Framework invoke |
 
 ## Middle tier MT (`teams.cloud.microsoft/api/mt/{region}`, `teams.microsoft.com/api/mt/...`)
 

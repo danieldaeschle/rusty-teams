@@ -34,6 +34,8 @@ pub struct TaskDialogState {
     pub height: chatsvc::DialogLength,
     /// The app and bot that opened the dialog; its actions go to them.
     pub recipient: Option<(teams_core::ChatApp, String)>,
+    /// The dialog rates the answer of a bot.
+    pub feedback: Option<teams_core::BotReaction>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +97,7 @@ pub struct CardState {
     input_fields: HashMap<String, FieldHandle>,
     refreshed: HashSet<(String, String)>,
     refreshes_in_flight: usize,
+    ratings: HashMap<(String, String), teams_core::BotReaction>,
 }
 
 impl CardState {
@@ -108,6 +111,21 @@ impl CardState {
 
     pub fn set_phase(&mut self, action_key: &str, phase: ActionPhase) {
         self.phases.insert(action_key.to_owned(), phase);
+    }
+
+    /// How the user rated the answer of a bot. Teams does not keep it either.
+    pub fn rating(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Option<teams_core::BotReaction> {
+        let key = (conversation_id.to_owned(), message_id.to_owned());
+        self.ratings.get(&key).copied()
+    }
+
+    pub fn set_rating(&mut self, scope: &CardScope, reaction: teams_core::BotReaction) {
+        let key = (scope.conversation_id.clone(), scope.message_id.clone());
+        self.ratings.insert(key, reaction);
     }
 
     pub fn clear_done(&mut self, action_key: &str) {

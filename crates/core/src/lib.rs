@@ -121,8 +121,8 @@ pub use avatars::{
     prepare_group_picture, team_avatar_key,
 };
 pub use bot_notes::{
-    BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, Citation, SuggestedReply,
-    citation_of_link,
+    BOT_NOTES_TYPE, BotNotes, BotReaction, BotSensitivity, CITATION_LINK_PREFIX, Citation,
+    FeedbackForm, SuggestedReply, citation_of_link,
 };
 pub use call_event::{
     CallEvent, CallPhase, CallType, Recording, call_event, format_duration, parse_duration_seconds,

@@ -4,6 +4,7 @@ pub mod activity;
 pub mod app_state;
 pub mod backend;
 pub mod banner_image;
+pub mod bot_feedback;
 pub mod browser_control;
 pub mod browser_sign_in;
 pub mod caldav_credentials;

@@ -16,10 +16,11 @@ use teams_core::substrate_search::{
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
     BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, CallEvent, CallPhase, CallType,
-    CardActionOutcome, ChatApp, Citation, FolderSort, Gif, Language, LanguageSettings, LinkPreview,
-    MentionCandidate, NOTES_CHAT_ID, POLICY_MARK_TYPE, PersonCandidate, PersonSource,
-    PinnedMessage, PolicyMark, PolicyRule, SavedMessage, SuggestedReply, TaskDialog,
-    TaskDialogKind, Translation, TranslationBehavior, TranslationStatus,
+    CardActionOutcome, ChatApp, Citation, FeedbackForm, FolderSort, Gif, Language,
+    LanguageSettings, LinkPreview, MentionCandidate, NOTES_CHAT_ID, POLICY_MARK_TYPE,
+    PersonCandidate, PersonSource, PinnedMessage, PolicyMark, PolicyRule, SavedMessage,
+    SuggestedReply, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
+    TranslationStatus,
 };
 
 use crate::app_state::{AppState, Selection};
@@ -2245,6 +2246,7 @@ fn bot_answer() -> MessageRecord {
             })
             .into(),
         replies_for: None,
+        feedback: Some(FeedbackForm::Teams),
     };
     let attachments = serde_json::json!([{
         "content_type": BOT_NOTES_TYPE,
@@ -2355,6 +2357,8 @@ fn bot_app() -> ChatApp {
 pub async fn card_answer(task: CardTask) -> CardAnswer {
     tokio::time::sleep(CARD_ANSWER_DELAY).await;
     let data = match task {
+        CardTask::Feedback(..) => return Ok((CardActionOutcome::Sent, None)),
+        CardTask::FeedbackForm(_) => return Err("Not supported".to_owned()),
         CardTask::Submit(_) => {
             return Ok((
                 CardActionOutcome::Message("Settings saved".into()),

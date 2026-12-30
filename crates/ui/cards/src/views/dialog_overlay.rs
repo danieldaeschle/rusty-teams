@@ -22,6 +22,7 @@ const CLOSE_SIZE: f32 = 28.;
 const CLOSE_ICON_SIZE: f32 = 16.;
 const MIN_WIDTH: f32 = 360.;
 const CARD_CHROME: f32 = 2. * 12. + 2.;
+pub const TASK_DIALOG_BODY_TAG: &str = "task-dialog-body";
 const URL_HEADER_HEIGHT: f32 = 60.;
 const URL_HEADER_PADDING: f32 = 16.;
 const APP_ICON_SIZE: f32 = 32.;
@@ -59,6 +60,10 @@ pub fn render_task_dialog(state: &AppState, window: &Window, cx: &App) -> Option
 }
 
 fn panel(dialog: &TaskDialogState, window: &Window, cx: &App) -> Div {
+    let body_height = f32::from(window.viewport_size().height)
+        - 2. * (PANEL_MARGIN + PANEL_PADDING)
+        - HEADER_GAP
+        - CLOSE_SIZE;
     let width = (dialog
         .width
         .width_in(f32::from(window.viewport_size().width))
@@ -106,9 +111,9 @@ fn panel(dialog: &TaskDialogState, window: &Window, cx: &App) -> Div {
         .child(
             div()
                 .id("task-dialog-body")
+                .debug_selector(|| TASK_DIALOG_BODY_TAG.into())
                 .w_full()
-                .flex_1()
-                .min_h(px(0.))
+                .max_h(px(body_height.max(0.)))
                 .overflow_y_scrollbar()
                 .child(card_view(&dialog.card, &dialog.scope, None, cx)),
         )
@@ -310,7 +315,21 @@ fn close_url(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{MIN_WIDTH, PANEL_MARGIN, URL_HEADER_HEIGHT, url_dialog_size};
+    use std::sync::Arc;
+
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, Window, div, px,
+    };
+    use store::Store;
+    use teams_core::{BotReaction, FeedbackForm};
+
+    use super::{
+        MIN_WIDTH, PANEL_MARGIN, TASK_DIALOG_BODY_TAG, URL_HEADER_HEIGHT, render_task_dialog,
+        url_dialog_size,
+    };
+    use crate::app_state::{AppHandle, AppState, Mode};
     use crate::task_dialog::{DialogLength, UrlDialogFrame};
 
     fn frame(width: DialogLength, height: DialogLength) -> UrlDialogFrame {
@@ -322,6 +341,46 @@ mod tests {
             width,
             height,
         }
+    }
+
+    struct Shell(Entity<AppState>);
+
+    impl Render for Shell {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.0.update(cx, |state, cx| {
+                if let Some(dialog) = state.task_dialog.clone() {
+                    state.ensure_card_inputs(&dialog.scope, &dialog.card, window, cx)
+                }
+            });
+            div()
+                .size_full()
+                .children(render_task_dialog(self.0.read(cx), window, cx))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_card_of_a_dialog_has_its_height(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            cx.set_global(AppHandle(app.clone()));
+            app.update(cx, |state, cx| {
+                state.rate_bot_answer(
+                    "chat",
+                    "m1",
+                    None,
+                    "Helper",
+                    FeedbackForm::Teams,
+                    BotReaction::Like,
+                    cx,
+                )
+            });
+        });
+        let (_, visual) = cx.add_window_view(|_, _| Shell(app));
+        visual.update(|window, cx| window.render_frame(cx));
+        let body = visual.debug_bounds(TASK_DIALOG_BODY_TAG).unwrap();
+        assert!(body.size.height > px(100.), "{body:?}");
     }
 
     #[test]

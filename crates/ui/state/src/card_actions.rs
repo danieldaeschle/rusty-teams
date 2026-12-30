@@ -1,12 +1,13 @@
 use gpui_kit::*;
 use serde_json::Value;
 use teams_core::{
-    AdaptiveCard, CardAction, CardActionOutcome, CardInput, ChatApp, TaskDialog, TaskDialogKind,
-    adaptive_cards,
+    AdaptiveCard, BotReaction, CardAction, CardActionOutcome, CardInput, ChatApp, TaskDialog,
+    TaskDialogKind, adaptive_cards,
 };
 use tokio::sync::oneshot;
 
 use crate::app_state::{AppEvent, AppState};
+use crate::bot_feedback::{FEEDBACK_TEXT, feedback_arrived};
 use crate::card_state::{
     ActionPhase, BotIdentity, CardOverride, CardScope, DONE_HOLD, Surface, TaskDialogState,
     short_reason,
@@ -15,13 +16,13 @@ use crate::data::{is_one_on_one, others};
 use crate::runtime;
 use crate::task_dialog::{UrlDialog, UrlDialogNext, open_url_dialog};
 
-fn not_connected() -> String {
+pub(crate) fn not_connected() -> String {
     app_base::ui_locale::tr("state.card.not_connected")
 }
 fn read_only() -> String {
     app_base::ui_locale::tr("state.card.read_only")
 }
-fn cancelled() -> String {
+pub(crate) fn cancelled() -> String {
     app_base::ui_locale::tr("state.card.cancelled")
 }
 const DIALOG_MESSAGE_HOLD: std::time::Duration = std::time::Duration::from_millis(2200);
@@ -29,6 +30,23 @@ const DIALOG_MESSAGE_HOLD: std::time::Duration = std::time::Duration::from_milli
 pub enum CardTask {
     Action(CardAction),
     Submit(Value),
+    FeedbackForm(BotReaction),
+    Feedback(BotReaction, Value),
+}
+
+impl CardTask {
+    /// What a dialog sends that was filled in.
+    pub fn of_dialog(feedback: Option<BotReaction>, mut data: Value) -> CardTask {
+        if feedback.is_some()
+            && let Some(form) = data.as_object_mut()
+        {
+            form.retain(|id, value| id != FEEDBACK_TEXT || value.as_str() != Some(""));
+        }
+        match feedback {
+            Some(reaction) => CardTask::Feedback(reaction, data),
+            None => CardTask::Submit(data),
+        }
+    }
 }
 
 pub type CardAnswer = Result<(CardActionOutcome, Option<(ChatApp, String)>), String>;
@@ -63,12 +81,17 @@ impl AppState {
         self.cards.clear_note(&scope.card_key());
         self.announce_cards(&scope, cx);
         // An action in a card dialog goes to the app that opened the dialog.
-        let recipient = match scope.surface {
-            Surface::Dialog => self
-                .task_dialog
-                .as_ref()
-                .and_then(|dialog| dialog.recipient.clone()),
-            Surface::Message => None,
+        let (recipient, feedback) = match (&scope.surface, &self.task_dialog) {
+            (Surface::Dialog, Some(dialog)) => (dialog.recipient.clone(), dialog.feedback),
+            _ => (None, None),
+        };
+        let task = match task {
+            CardTask::Submit(data) => CardTask::of_dialog(feedback, data),
+            task => task,
+        };
+        let rating = match &task {
+            CardTask::Feedback(reaction, _) => Some(*reaction),
+            _ => None,
         };
         let answer = self.card_answer(&scope, task, recipient);
         cx.spawn(async move |this, cx| {
@@ -76,8 +99,11 @@ impl AppState {
                 Some(receiver) => receiver.await.unwrap_or_else(|_| Err(cancelled())),
                 None => Err(not_connected()),
             };
-            this.update(cx, |state, cx| {
-                state.finish_card_task(scope, action_key, answer, cx)
+            this.update(cx, |state, cx| match rating {
+                Some(reaction) if feedback_arrived(&answer) => {
+                    state.finish_feedback(&scope, reaction, cx)
+                }
+                _ => state.finish_card_task(scope, action_key, answer, cx),
             })
             .ok();
         })
@@ -86,7 +112,7 @@ impl AppState {
 
     /// Without a `recipient` the card's app is read once, and the same app gets the request
     /// and decides which urls its answer may open.
-    fn card_answer(
+    pub(crate) fn card_answer(
         &self,
         scope: &CardScope,
         task: CardTask,
@@ -119,6 +145,16 @@ impl AppState {
                 CardTask::Submit(data) => {
                     engine
                         .task_submit_to(&recipient, &conversation_id, &message_id, data)
+                        .await
+                }
+                CardTask::FeedbackForm(reaction) => {
+                    engine
+                        .feedback_form(&recipient, &conversation_id, &message_id, reaction)
+                        .await
+                }
+                CardTask::Feedback(reaction, form) => {
+                    engine
+                        .submit_feedback(&recipient, &conversation_id, &message_id, reaction, &form)
                         .await
                 }
             }
@@ -170,7 +206,7 @@ impl AppState {
             }
             CardActionOutcome::Dialog(dialog) => {
                 self.mark_done(&scope, &action_key, cx);
-                self.open_task_dialog(&scope, dialog, app, cx);
+                self.open_task_dialog(&scope, dialog, app, None, cx);
             }
             CardActionOutcome::Failed(reason) => {
                 self.fail_card_action(&scope, &action_key, reason, cx)
@@ -183,17 +219,25 @@ impl AppState {
         &mut self,
         scope: CardScope,
         recipient: Option<(ChatApp, String)>,
-        result: Value,
+        task: CardTask,
         cx: &mut Context<Self>,
     ) -> Task<UrlDialogNext> {
-        let answer = self.card_answer(&scope, CardTask::Submit(result), recipient);
+        let rating = match &task {
+            CardTask::Feedback(reaction, _) => Some(*reaction),
+            _ => None,
+        };
+        let answer = self.card_answer(&scope, task, recipient);
         cx.spawn(async move |this, cx| {
             let answer = match answer {
                 Some(receiver) => receiver.await.unwrap_or_else(|_| Err(cancelled())),
                 None => Err(not_connected()),
             };
-            this.update(cx, |state, cx| {
-                state.finish_url_dialog_submit(&scope, answer, cx)
+            this.update(cx, |state, cx| match rating {
+                Some(reaction) => {
+                    state.finish_feedback_page(&scope, reaction, answer, cx);
+                    UrlDialogNext::Close
+                }
+                None => state.finish_url_dialog_submit(&scope, answer, cx),
             })
             .unwrap_or(UrlDialogNext::Close)
         })
@@ -234,7 +278,7 @@ impl AppState {
                         height: dialog.height,
                     };
                 }
-                self.open_task_dialog(scope, dialog, app, cx);
+                self.open_task_dialog(scope, dialog, app, None, cx);
             }
         }
         UrlDialogNext::Close
@@ -324,11 +368,12 @@ impl AppState {
         true
     }
 
-    fn open_task_dialog(
+    pub(crate) fn open_task_dialog(
         &mut self,
         scope: &CardScope,
         dialog: TaskDialog,
         app: Option<(ChatApp, String)>,
+        feedback: Option<BotReaction>,
         cx: &mut Context<Self>,
     ) {
         let app_name = app.as_ref().map(|(app, _)| app.name.clone());
@@ -357,6 +402,7 @@ impl AppState {
                     width: dialog.width,
                     height: dialog.height,
                     recipient: app,
+                    feedback,
                 });
                 cx.emit(AppEvent::TaskDialog);
                 cx.notify();
@@ -391,6 +437,7 @@ impl AppState {
                     recipient,
                     app_name,
                     app_icon,
+                    feedback,
                 };
                 #[cfg(windows)]
                 open_url_dialog(
@@ -648,7 +695,7 @@ mod tests {
                 }) else {
                     unreachable!()
                 };
-                state.open_task_dialog(&scope, dialog, Some((bot, "28:bot-page".into())), cx);
+                state.open_task_dialog(&scope, dialog, Some((bot, "28:bot-page".into())), None, cx);
             })
         });
         cx.run_until_parked();
