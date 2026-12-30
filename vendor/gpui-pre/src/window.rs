@@ -70,8 +70,11 @@ mod prompts;
 pub use a11y::A11ySubtreeBuilder;
 
 use self::a11y::A11y;
+pub(crate) use self::a11y::A11yScrollPosition;
 #[cfg(not(target_family = "wasm"))]
 use self::a11y::ROOT_NODE_ID;
+use self::a11y::{A11yScrollArea, NodePlace};
+
 use crate::util::{
     atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
     round_half_toward_zero_f64, round_stroke_to_device_pixel, round_to_device_pixel,
@@ -7031,12 +7034,122 @@ impl Window {
         }
     }
 
-    /// Clicks the middle of the node.
+    pub(crate) fn a11y_node_drawn(&mut self, node_id: accesskit::NodeId, bounds: Bounds<Pixels>) {
+        let place = NodePlace {
+            bounds,
+            visible: bounds.intersect(&self.content_mask().bounds),
+            scroll_area: self.a11y.scroll_area.clone(),
+            last_hitbox: None,
+        };
+        self.a11y.node_places.insert(node_id, place);
+    }
+
+    pub(crate) fn a11y_node_done(&mut self, node_id: accesskit::NodeId) {
+        let last_hitbox = self.last_drawn_hitbox();
+        if let Some(place) = self.a11y.node_places.get_mut(&node_id) {
+            place.last_hitbox = last_hitbox;
+        }
+    }
+
+    fn last_drawn_hitbox(&self) -> Option<HitboxId> {
+        self.next_frame.hitboxes.last().map(|hitbox| hitbox.id)
+    }
+
+    /// Prepaints elements inside an area that scrolls, so a request can bring them into view.
+    pub(crate) fn with_a11y_scroll_area<R>(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        position: impl FnOnce() -> Option<A11yScrollPosition>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let Some(position) = self.a11y.is_active().then(position).flatten() else {
+            return f(self);
+        };
+        let around = self.a11y.scroll_area.take();
+        let area = Rc::new(A11yScrollArea {
+            bounds,
+            position,
+            last_hitbox: Cell::new(None),
+            around: around.clone(),
+        });
+        self.a11y.scroll_area = Some(area.clone());
+        let result = f(self);
+        self.a11y.scroll_area = around;
+        area.last_hitbox.set(self.last_drawn_hitbox());
+        result
+    }
+
+    /// Where a click reaches the node. One that is out of view or covered is scrolled to the
+    /// middle first, by one area around it after the other.
+    fn a11y_click_position(
+        &mut self,
+        node_id: accesskit::NodeId,
+        cx: &mut App,
+    ) -> Option<Point<Pixels>> {
+        for depth in 0.. {
+            let place = self.a11y.node_places.get(&node_id)?;
+            let position = place
+                .click_position()
+                .filter(|position| !self.is_covered(place.last_hitbox, *position));
+            if position.is_some() && place.shows_its_middle() {
+                return position;
+            }
+            let Some(area) = place.scroll_areas().nth(depth).cloned() else {
+                return position;
+            };
+            if self.is_behind_something(place) {
+                return None;
+            }
+            if !self.hides_middle(&area, place) {
+                continue;
+            }
+            area.center(place.bounds, self, cx);
+            self.refresh();
+            self.draw(cx).clear(cx);
+        }
+        None
+    }
+
+    /// Whether the node's middle is outside the area, or under something that takes the mouse.
+    fn hides_middle(&self, area: &A11yScrollArea, place: &NodePlace) -> bool {
+        let middle = place.bounds.center();
+        !area.bounds.contains(&middle) || self.is_covered(place.last_hitbox, middle)
+    }
+
+    /// Whether something lies over all that scrolls, such as a dialog. No scrolling helps then.
+    fn is_behind_something(&self, place: &NodePlace) -> bool {
+        place.scroll_areas().last().is_some_and(|area| {
+            self.mouse_blockers_after(area.last_hitbox.get())
+                .any(|blocked| blocked.intersect(&area.bounds) == area.bounds)
+        })
+    }
+
+    /// Whether something drawn after `last_hitbox` takes the mouse there.
+    fn is_covered(&self, last_hitbox: Option<HitboxId>, position: Point<Pixels>) -> bool {
+        self.mouse_blockers_after(last_hitbox)
+            .any(|blocked| blocked.contains(&position))
+    }
+
+    fn mouse_blockers_after(
+        &self,
+        last_hitbox: Option<HitboxId>,
+    ) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
+        let hitboxes = &self.rendered_frame.hitboxes;
+        let last = hitboxes
+            .iter()
+            .rposition(|hitbox| Some(hitbox.id) == last_hitbox);
+        hitboxes[last.map_or(hitboxes.len(), |last| last + 1)..]
+            .iter()
+            .filter(|hitbox| hitbox.behavior != HitboxBehavior::Normal)
+            .map(|hitbox| hitbox.bounds.intersect(&hitbox.content_mask.bounds))
+    }
+
+    /// Clicks the node, and never what is drawn in its place.
     fn click_a11y_node(&mut self, node_id: accesskit::NodeId, cx: &mut App) {
-        let Some(bounds) = self.a11y.node_bounds.get(&node_id).copied() else {
+        let Some(center) = self.a11y_click_position(node_id, cx) else {
+            log::debug!("a11y: nothing of {node_id:?} can be seen, so it is not clicked");
             return;
         };
-        let center = bounds.center();
         let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
             button: MouseButton::Left,
             position: center,
@@ -7067,9 +7180,11 @@ impl Window {
                     matched = true;
                 }
             }
+            // A listener can draw a frame, which brings newer ones.
             self.a11y
                 .action_listeners
-                .insert(request.target_node, listeners);
+                .entry(request.target_node)
+                .or_insert(listeners);
             if matched {
                 return;
             }

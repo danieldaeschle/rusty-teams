@@ -634,7 +634,22 @@ impl ListState {
         Rc::as_ptr(&self.0) as usize
     }
 
-    fn glide_by(
+    /// How far the list can scroll up before it reaches an item that was never measured.
+    pub(crate) fn measured_above(&self, height: Pixels) -> Pixels {
+        let state = &*self.0.borrow();
+        let top = state.shown_scroll_top(height);
+        let mut items = state.items.cursor::<Count>(());
+        items.seek(&Count(top.item_ix), Bias::Right);
+        items.prev();
+        let mut above = top.offset_in_item;
+        while let Some(ListItem::Measured { size, .. }) = items.item() {
+            above += size.height;
+            items.prev();
+        }
+        above
+    }
+
+    pub(crate) fn glide_by(
         &self,
         delta: Point<Pixels>,
         height: Pixels,
@@ -1647,7 +1662,12 @@ impl Element for List {
         let padding = style
             .padding
             .to_pixels(bounds.size.into(), window.rem_size());
-        let layout =
+        let scrolls = crate::window::A11yScrollPosition::List {
+            state: self.state.clone(),
+            view: window.current_view(),
+        };
+        let position = || Some(scrolls);
+        let layout = window.with_a11y_scroll_area(bounds, position, |window| {
             match state.prepaint_items(bounds, padding, true, &mut self.render_item, window, cx) {
                 Ok(layout) => layout,
                 Err(autoscroll_request) => {
@@ -1656,7 +1676,8 @@ impl Element for List {
                         .prepaint_items(bounds, padding, false, &mut self.render_item, window, cx)
                         .unwrap()
                 }
-            };
+            }
+        });
 
         state.last_layout_bounds = Some(bounds);
         state.last_padding = Some(padding);

@@ -112,9 +112,11 @@ use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
 use accesskit::{Action, NodeId, TreeUpdate};
 use collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
+use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
 use std::mem;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -126,6 +128,92 @@ pub(crate) const ROOT_NODE_ID: NodeId = NodeId(0);
 /// A listener for an accessibility action on a specific node.
 pub(crate) type A11yActionListener =
     Box<dyn FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static>;
+
+/// Where a node is drawn, for a request to click it.
+#[derive(Clone)]
+pub(crate) struct NodePlace {
+    pub(crate) bounds: Bounds<Pixels>,
+    /// The part of `bounds` that nothing around it cuts off.
+    pub(crate) visible: Bounds<Pixels>,
+    pub(crate) scroll_area: Option<Rc<A11yScrollArea>>,
+    /// The last hitbox up to the end of the node. Later ones lie over it.
+    pub(crate) last_hitbox: Option<HitboxId>,
+}
+
+impl NodePlace {
+    pub(crate) fn shows_its_middle(&self) -> bool {
+        self.visible.contains(&self.bounds.center())
+    }
+
+    /// `None` when all of the node is cut off.
+    pub(crate) fn click_position(&self) -> Option<Point<Pixels>> {
+        if self.shows_its_middle() {
+            return Some(self.bounds.center());
+        }
+        (!self.visible.is_empty()).then(|| self.visible.center())
+    }
+
+    /// The areas that scroll around the node, from the inner to the outer ones.
+    pub(crate) fn scroll_areas(&self) -> impl Iterator<Item = &Rc<A11yScrollArea>> {
+        std::iter::successors(self.scroll_area.as_ref(), |area| area.around.as_ref())
+    }
+}
+
+/// An area that scrolls, while the elements in it are prepainted.
+pub(crate) struct A11yScrollArea {
+    pub(crate) bounds: Bounds<Pixels>,
+    pub(crate) position: A11yScrollPosition,
+    /// The last hitbox up to the end of the area. Later ones lie over it.
+    pub(crate) last_hitbox: Cell<Option<HitboxId>>,
+    pub(crate) around: Option<Rc<A11yScrollArea>>,
+}
+
+pub(crate) enum A11yScrollPosition {
+    Offset {
+        offset: Rc<RefCell<Point<Pixels>>>,
+        overflow: Point<Overflow>,
+    },
+    List {
+        state: ListState,
+        view: EntityId,
+    },
+}
+
+impl A11yScrollArea {
+    /// Scrolls until `target` is in the middle, away from what lies over the edges, such as a
+    /// fixed header. The next frame shows it and keeps the content inside its limits.
+    pub(crate) fn center(&self, target: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let area = &self.bounds;
+        let distance = point(
+            distance_to_middle(target.left()..target.right(), area.left()..area.right()),
+            distance_to_middle(target.top()..target.bottom(), area.top()..area.bottom()),
+        );
+        match &self.position {
+            A11yScrollPosition::List { state, view } => {
+                // The heights further up are not known yet, and would count as nothing.
+                let up = -distance.y;
+                let delta = point(px(0.), up.min(state.measured_above(area.size.height)));
+                state.glide_by(delta, area.size.height, *view, window, cx);
+            }
+            A11yScrollPosition::Offset { offset, overflow } => {
+                let mut offset = offset.borrow_mut();
+                if overflow.x == Overflow::Scroll {
+                    // An offset counts from the start of the content, at the right when mirrored.
+                    offset.x -= if mirrored() { -distance.x } else { distance.x };
+                }
+                if overflow.y == Overflow::Scroll {
+                    offset.y -= distance.y;
+                }
+            }
+        }
+    }
+}
+
+/// How far the content has to move back. What is too long for the area shows from its start.
+fn distance_to_middle(target: Range<Pixels>, area: Range<Pixels>) -> Pixels {
+    let free = (area.end - area.start) - (target.end - target.start);
+    target.start - area.start - free.max(px(0.)) / 2.
+}
 
 /// Per-window accessibility state.
 ///
@@ -155,8 +243,10 @@ pub(crate) struct A11y {
     active_this_frame: bool,
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
-    pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    pub(crate) node_places: FxHashMap<NodeId, NodePlace>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+    /// The innermost area that scrolls around the element prepainted now.
+    pub(crate) scroll_area: Option<Rc<A11yScrollArea>>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
     window_title: Option<SharedString>,
@@ -187,8 +277,9 @@ impl A11y {
             active_this_frame: false,
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
-            node_bounds: FxHashMap::default(),
+            node_places: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
+            scroll_area: None,
             window_title,
             last_focus_without_node: None,
             previous: PreviousFrame::default(),
@@ -318,12 +409,12 @@ impl A11y {
     fn keep_last_frame_mappings(&mut self) {
         let previous = &mut self.previous;
         mem::swap(&mut previous.focus_ids, &mut self.focus_ids);
-        mem::swap(&mut previous.node_bounds, &mut self.node_bounds);
+        mem::swap(&mut previous.node_places, &mut self.node_places);
         mem::swap(&mut previous.action_listeners, &mut self.action_listeners);
         #[cfg(debug_assertions)]
         mem::swap(&mut previous.node_info, &mut self.nodes.node_info);
         self.focus_ids.clear();
-        self.node_bounds.clear();
+        self.node_places.clear();
         self.action_listeners.clear();
     }
 
@@ -354,7 +445,7 @@ impl A11y {
             let top_level = !nested.contains(id);
             if self.nodes.push_reused(*id, node.clone(), top_level) {
                 move_entry(&mut previous.focus_ids, &mut self.focus_ids, *id);
-                move_entry(&mut previous.node_bounds, &mut self.node_bounds, *id);
+                move_entry(&mut previous.node_places, &mut self.node_places, *id);
                 move_entry(
                     &mut previous.action_listeners,
                     &mut self.action_listeners,
@@ -404,7 +495,7 @@ impl A11y {
         for id in &dropped {
             // A reused view's mappings go back, so the next pass can copy them again.
             move_entry(&mut self.focus_ids, &mut previous.focus_ids, *id);
-            move_entry(&mut self.node_bounds, &mut previous.node_bounds, *id);
+            move_entry(&mut self.node_places, &mut previous.node_places, *id);
             move_entry(
                 &mut self.action_listeners,
                 &mut previous.action_listeners,
@@ -446,7 +537,7 @@ struct PreviousFrame {
     focus: Option<NodeId>,
     active_descendant: Option<NodeId>,
     focus_ids: FxHashMap<NodeId, FocusId>,
-    node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    node_places: FxHashMap<NodeId, NodePlace>,
     action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     #[cfg(debug_assertions)]
     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,

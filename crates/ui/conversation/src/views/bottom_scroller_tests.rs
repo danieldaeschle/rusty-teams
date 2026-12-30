@@ -1,9 +1,13 @@
 //! The message scroller of a Threads feed and of the thread pane rests against the bottom when its
-//! rows are shorter than the view. These tests live here because `vendor/` is outside the workspace.
+//! rows are shorter than the view, and its jump button keeps clicks from the rows. These tests live here because `vendor/` is outside the workspace.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Styled as _, TestAppContext,
+    AccessibleAction, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, TestAppContext,
     VisualTestContext, Window, WindowOptions, div, px, size,
 };
 
@@ -80,4 +84,50 @@ fn a_short_top_aligned_list_keeps_its_rows_at_the_top(cx: &mut TestAppContext) {
         let first = state.read(cx).item_bounds(0).expect("first row");
         assert!(first.top() < px(20.), "first row {first:?}");
     });
+}
+
+struct JumpHost {
+    state: Entity<MessageScrollerState>,
+    jumps: Rc<Cell<usize>>,
+    row_clicks: Rc<Cell<usize>>,
+}
+
+impl gpui_kit::Render for JumpHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (jumps, row_clicks) = (self.jumps.clone(), self.row_clicks.clone());
+        let rows = MessageScroller::new("hosted", self.state.clone(), move |row, _, _| {
+            let clicks = row_clicks.clone();
+            div()
+                .id(row)
+                .h(px(50.))
+                .w_full()
+                .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
+        });
+        div().size_full().child(
+            rows.force_jump_button(true)
+                .with_jump_button_label("Jump")
+                .on_jump(move |_, _| jumps.set(jumps.get() + 1)),
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn a_click_on_the_jump_button_does_not_reach_the_row_under_it(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let state = cx.new(|cx| MessageScrollerState::new(40, cx));
+    let (jumps, row_clicks) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let host = JumpHost {
+        state,
+        jumps: jumps.clone(),
+        row_clicks: row_clicks.clone(),
+    };
+    let (_, visual) = cx.add_window_view(move |window, _| {
+        window.activate_a11y_for_test();
+        host
+    });
+    settle(visual);
+    visual.update(|window, cx| {
+        window.request_a11y_action_for_test("Jump", AccessibleAction::Click, cx);
+    });
+    assert_eq!((jumps.get(), row_clicks.get()), (1, 0));
 }

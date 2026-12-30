@@ -607,6 +607,7 @@ impl RenderOnce for MessageScroller {
                             // renderer that adds a label or another semantic
                             // size must be able to change the layout.
                             Button::new((root_id, "jump-to-latest"))
+                                .occlude()
                                 .secondary()
                                 .icon(IconName::ArrowDown)
                                 .tooltip(self.jump_button_label)
