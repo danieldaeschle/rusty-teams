@@ -577,6 +577,24 @@ fn initials_for(title: &str) -> String {
     if two.is_empty() { "CH".to_owned() } else { two }
 }
 
+fn split_account_label(label: &str) -> (String, Option<String>) {
+    let trimmed = label.trim();
+    if let Some(open) = trimmed.rfind('(')
+        && trimmed.ends_with(')')
+        && open > 0
+    {
+        let name = trimmed[..open].trim();
+        let email = trimmed[open + 1..trimmed.len() - 1].trim();
+        if !name.is_empty() && email.contains('@') {
+            return (name.to_owned(), Some(email.to_owned()));
+        }
+    }
+    if trimmed.contains('@') {
+        return (trimmed.to_owned(), None);
+    }
+    (trimmed.to_owned(), None)
+}
+
 fn color_for(key: &str) -> u32 {
     const PALETTE: &[u32] = &[
         0xC45C2E, 0x3B6EA5, 0x4A7C59, 0x8A5A9E, 0xB5654D, 0x2F7E82, 0x6D6E8C,
@@ -1117,6 +1135,18 @@ impl MobileShell {
         cx.notify();
     }
 
+    fn open_external_url(&mut self, url: &str, cx: &mut Context<Self>) {
+        #[cfg(target_os = "android")]
+        {
+            if let Ok(mut arg) = PENDING_SYNC_ARG.lock() {
+                *arg = Some(url.to_owned());
+            }
+            PENDING_JAVA_ACTION.store(12, Ordering::SeqCst);
+        }
+        let _ = url;
+        cx.notify();
+    }
+
     fn subtitle(&self) -> String {
         if self.syncing {
             return "Syncing chats...".to_owned();
@@ -1128,8 +1158,14 @@ impl MobileShell {
             self.account_mode.as_deref(),
             self.account_label.as_deref(),
         ) {
-            (Some("personal"), Some(label)) => format!("Personal · {label}"),
-            (Some("work"), Some(label)) => format!("Work · {label}"),
+            (Some("personal"), Some(label)) => {
+                let (name, _) = split_account_label(label);
+                format!("Personal · {name}")
+            }
+            (Some("work"), Some(label)) => {
+                let (name, _) = split_account_label(label);
+                format!("Work · {name}")
+            }
             _ => "Sign in to connect".to_owned(),
         }
     }
@@ -1267,30 +1303,53 @@ impl MobileShell {
 fn tab_button(
     label: &'static str,
     selected: bool,
+    show_badge: bool,
     cx: &mut Context<MobileShell>,
     tab: MobileTab,
 ) -> impl IntoElement {
-    let bg = if selected { 0x3A261A } else { 0x1F1F22 };
-    let fg = if selected { 0xF58A4B } else { 0xB4B4BC };
+    let pill_bg = if selected { 0x3A261A } else { 0x1A1A1E };
+    let fg = if selected { 0xF58A4B } else { 0x9E9EAA };
     div()
         .id(label)
         .flex_1()
-        .py(px(5.))
+        .py(px(4.))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(2.))
-        .rounded(px(10.))
-        .bg(rgb(bg))
+        .gap(px(3.))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_tab(tab, cx);
         }))
         .child(
-            svg()
-                .path(tab.icon(selected))
-                .size(px(20.))
-                .text_color(rgb(fg)),
+            div()
+                .relative()
+                .w(px(56.))
+                .h(px(30.))
+                .rounded(px(15.))
+                .bg(rgb(pill_bg))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    svg()
+                        .path(tab.icon(selected))
+                        .size(px(21.))
+                        .text_color(rgb(fg)),
+                )
+                .when(show_badge, |wrap| {
+                    wrap.child(
+                        div()
+                            .absolute()
+                            .top(px(3.))
+                            .right(px(12.))
+                            .size(px(8.))
+                            .rounded(px(4.))
+                            .bg(rgb(0xF58A4B))
+                            .border_1()
+                            .border_color(rgb(0x1A1A1E)),
+                    )
+                }),
         )
         .child(div().text_size(px(11.)).text_color(rgb(fg)).child(label))
 }
@@ -1356,9 +1415,11 @@ impl Render for MobileShell {
         let header = div()
             .w_full()
             .pt(px(safe_top + 10.0))
-            .pb(px(12.))
+            .pb(px(11.))
             .px(px(horizontal_pad))
-            .bg(rgb(0x1F1F22))
+            .bg(rgb(0x1A1A1E))
+            .border_b_1()
+            .border_color(rgb(0x26262C))
             .flex()
             .flex_row()
             .items_center()
@@ -1366,6 +1427,26 @@ impl Render for MobileShell {
             .when(self.open_chat.is_some(), |row| {
                 let chat_index = self.open_chat.unwrap();
                 let chat = &self.chats[chat_index];
+                let header_avatar = if let Some(path) = &chat.avatar_path {
+                    img(std::path::PathBuf::from(path))
+                        .size(px(36.))
+                        .flex_none()
+                        .rounded(px(18.))
+                        .into_any_element()
+                } else {
+                    div()
+                        .size(px(36.))
+                        .flex_none()
+                        .rounded(px(18.))
+                        .bg(rgb(chat.color))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(rgb(0xFFFFFF))
+                        .text_size(px(13.))
+                        .child(chat.initials.clone())
+                        .into_any_element()
+                };
                 row.child(
                     div()
                         .id("back-button")
@@ -1383,19 +1464,7 @@ impl Render for MobileShell {
                                 .text_color(rgb(0xF2F2F5)),
                         ),
                 )
-                .child(
-                    div()
-                        .size(px(34.))
-                        .flex_none()
-                        .rounded(px(17.))
-                        .bg(rgb(chat.color))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(rgb(0xFFFFFF))
-                        .text_size(px(13.))
-                        .child(chat.initials.clone()),
-                )
+                .child(header_avatar)
             })
             .when(
                 self.open_chat.is_none()
@@ -1663,7 +1732,8 @@ impl Render for MobileShell {
                         .flex_col()
                         .gap(px(if self.compact_density { 6. } else { 12. }))
                         .children(messages.into_iter().map(|message| {
-                            let bubble_bg = if message.own { 0x5B3520 } else { 0x26262B };
+                            let bubble_bg = if message.own { 0x4E2E1B } else { 0x232329 };
+                            let bubble_border = if message.own { 0x6A3D23 } else { 0x2F2F36 };
                             let meta_line = if self.show_timestamps && !message.time.is_empty() {
                                 format!("{} · {}", message.sender, message.time)
                             } else {
@@ -1680,8 +1750,10 @@ impl Render for MobileShell {
                                         .max_w(px(300.))
                                         .px(px(if self.compact_density { 11. } else { 14. }))
                                         .py(px(if self.compact_density { 7. } else { 10. }))
-                                        .rounded(px(14.))
+                                        .rounded(px(16.))
                                         .bg(rgb(bubble_bg))
+                                        .border_1()
+                                        .border_color(rgb(bubble_border))
                                         .flex()
                                         .flex_col()
                                         .gap(px(if self.compact_density { 2. } else { 4. }))
@@ -1792,20 +1864,22 @@ impl Render for MobileShell {
                             .px(px(horizontal_pad))
                             .pt(px(8.))
                             .pb(px(composer_bottom))
-                            .bg(rgb(0x1F1F22))
+                            .bg(rgb(0x1A1A1E))
+                            .border_t_1()
+                            .border_color(rgb(0x26262C))
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(10.))
+                            .gap(px(8.))
                             .child(
                                 div()
                                     .id("composer-input")
                                     .flex_1()
                                     .min_w_0()
-                                    .px(px(14.))
-                                    .py(px(11.))
+                                    .px(px(16.))
+                                    .py(px(10.))
                                     .rounded(px(22.))
-                                    .bg(rgb(0x28282D))
+                                    .bg(rgb(0x26262C))
                                     .border_1()
                                     .border_color(rgb(input_border))
                                     .text_size(px(15.))
@@ -1816,15 +1890,20 @@ impl Render for MobileShell {
                             .child(
                                 div()
                                     .id("send-button")
+                                    .size(px(42.))
                                     .flex_none()
-                                    .px(px(16.))
-                                    .py(px(11.))
-                                    .rounded(px(22.))
+                                    .rounded(px(21.))
                                     .bg(rgb(0xD96B2B))
-                                    .text_size(px(14.))
-                                    .text_color(rgb(0xFFFFFF))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .on_click(cx.listener(|this, _, _, cx| this.send_message(cx)))
-                                    .child("Send"),
+                                    .child(
+                                        svg()
+                                            .path("icons/send.svg")
+                                            .size(px(19.))
+                                            .text_color(rgb(0xFFFFFF)),
+                                    ),
                             ),
                     )
                 })
@@ -1930,12 +2009,11 @@ impl Render for MobileShell {
                         div()
                             .id(SharedString::from(chat.id.clone()))
                             .w_full()
-                            .px(px(12.))
+                            .px(px(10.))
                             .py(px(row_py))
-                            .rounded(px(12.))
                             .bg(rgb(0x161618))
                             .border_b_1()
-                            .border_color(rgb(0x232328))
+                            .border_color(rgb(0x222228))
                             .flex()
                             .flex_row()
                             .items_center()
@@ -2405,18 +2483,6 @@ impl Render for MobileShell {
                         .iter()
                         .find(|c| c.favorite && c.title.contains("(You)"))
                         .and_then(|c| c.avatar_path.clone());
-                    let display_name = self
-                        .account_label
-                        .clone()
-                        .unwrap_or_else(|| "Not signed in".to_owned());
-                    let account_meta = match (
-                        self.account_mode.as_deref(),
-                        self.account_host.as_deref(),
-                    ) {
-                        (Some("personal"), Some(host)) => format!("Personal · {host}"),
-                        (Some("work"), Some(host)) => format!("Work · {host}"),
-                        _ => "Sign in to sync your Teams account".to_owned(),
-                    };
                     let request_count = self.chats.iter().filter(|c| c.request).count();
 
                     let section_caption = |label: &'static str| {
@@ -2565,25 +2631,39 @@ impl Render for MobileShell {
 
                     match self.settings_page {
                         SettingsPage::Root => {
+                            let (profile_name, profile_email) = match self.account_label.as_deref()
+                            {
+                                Some(raw) => split_account_label(raw),
+                                None => ("Not signed in".to_owned(), None),
+                            };
+                            let mode_badge = match self.account_mode.as_deref() {
+                                Some("personal") => Some("PERSONAL"),
+                                Some("work") => Some("WORK"),
+                                _ => None,
+                            };
+                            let host_text = self
+                                .account_host
+                                .clone()
+                                .unwrap_or_else(|| "Sign in to sync your Teams account".to_owned());
                             let avatar_el = if let Some(path) = self_avatar_path {
                                 img(std::path::PathBuf::from(path))
-                                    .size(px(58.))
+                                    .size(px(60.))
                                     .flex_none()
-                                    .rounded(px(29.))
+                                    .rounded(px(30.))
                                     .into_any_element()
                             } else {
                                 div()
-                                    .size(px(58.))
+                                    .size(px(60.))
                                     .flex_none()
-                                    .rounded(px(29.))
+                                    .rounded(px(30.))
                                     .bg(rgb(if signed_in { 0xC45C2E } else { 0x303036 }))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(20.))
+                                    .text_size(px(21.))
                                     .text_color(rgb(0xFFFFFF))
                                     .child(if signed_in {
-                                        initials_for(&display_name)
+                                        initials_for(&profile_name)
                                     } else {
                                         "?".to_owned()
                                     })
@@ -2601,13 +2681,15 @@ impl Render for MobileShell {
                                 .flex()
                                 .flex_col()
                                 .gap(px(10.))
-                                // Profile card (inspired by Teams mobile Profile view)
+                                // Profile card (clean non-clipping Name / Email / Mode layout)
                                 .child(
                                     div()
                                         .w_full()
                                         .p(px(16.))
                                         .rounded(px(16.))
-                                        .bg(rgb(0x232327))
+                                        .bg(rgb(0x1F1F24))
+                                        .border_1()
+                                        .border_color(rgb(0x2A2A32))
                                         .flex()
                                         .flex_col()
                                         .gap(px(12.))
@@ -2629,19 +2711,48 @@ impl Render for MobileShell {
                                                             div()
                                                                 .text_size(px(17.))
                                                                 .text_color(rgb(0xFFFFFF))
-                                                                .truncate()
-                                                                .child(display_name),
+                                                                .child(profile_name),
                                                         )
+                                                        .when_some(profile_email, |col, email| {
+                                                            col.child(
+                                                                div()
+                                                                    .w_full()
+                                                                    .text_size(px(13.))
+                                                                    .text_color(rgb(0xB8B8C6))
+                                                                    .child(email),
+                                                            )
+                                                        })
                                                         .child(
                                                             div()
-                                                                .text_size(px(12.))
-                                                                .text_color(rgb(if signed_in {
-                                                                    0x78C890
-                                                                } else {
-                                                                    0x9A9AA6
-                                                                }))
-                                                                .truncate()
-                                                                .child(account_meta),
+                                                                .flex()
+                                                                .flex_row()
+                                                                .items_center()
+                                                                .gap(px(6.))
+                                                                .mt(px(2.))
+                                                                .when_some(
+                                                                    mode_badge,
+                                                                    |row, badge| {
+                                                                        row.child(
+                                                                            div()
+                                                                                .px(px(6.))
+                                                                                .py(px(2.))
+                                                                                .rounded(px(5.))
+                                                                                .bg(rgb(0x233829))
+                                                                                .text_size(px(10.))
+                                                                                .text_color(rgb(
+                                                                                    0x78C890,
+                                                                                ))
+                                                                                .child(badge),
+                                                                        )
+                                                                    },
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .text_size(px(12.))
+                                                                        .text_color(rgb(0x9A9AA6))
+                                                                        .truncate()
+                                                                        .child(host_text),
+                                                                ),
                                                         ),
                                                 ),
                                         )
@@ -2959,68 +3070,229 @@ impl Render for MobileShell {
                                             .text_color(rgb(0x7A7A86)),
                                     ),
                             ),
-                        SettingsPage::About => div()
-                            .id("settings-about-scroll")
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .overflow_y_scroll()
-                            .px(px(16.))
-                            .py(px(24.))
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(14.))
-                            .child(
-                                img("icons/logo.png")
-                                    .size(px(72.))
-                                    .rounded(px(16.)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(20.))
-                                    .text_color(rgb(0xF58A4B))
-                                    .child("Rusty Teams Mobile"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(rgb(0xB8B8C2))
-                                    .child(format!("Milestone: {}", experimental_milestone())),
-                            )
-                            .child(
+                        SettingsPage::About => {
+                            let info_row = |label: &'static str, value: String, color: u32, last: bool| {
                                 div()
                                     .w_full()
-                                    .mt(px(8.))
-                                    .p(px(16.))
-                                    .rounded(px(14.))
-                                    .bg(rgb(0x1D1D21))
+                                    .px(px(14.))
+                                    .py(px(11.))
+                                    .when(!last, |r| {
+                                        r.border_b_1().border_color(rgb(0x26262C))
+                                    })
                                     .flex()
-                                    .flex_col()
-                                    .gap(px(8.))
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(12.))
                                     .child(
                                         div()
+                                            .flex_none()
                                             .text_size(px(13.))
-                                            .text_color(rgb(0x78C890))
-                                            .child(format!("● {}", self.core_status)),
+                                            .text_color(rgb(0x9A9AA6))
+                                            .child(label),
                                     )
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w_0()
                                             .text_size(px(13.))
-                                            .text_color(rgb(if self.store.is_some() {
+                                            .text_color(rgb(color))
+                                            .child(value),
+                                    )
+                            };
+                            let link_row = |id: &'static str,
+                                            title: &'static str,
+                                            subtitle: &'static str,
+                                            url: &'static str,
+                                            last: bool,
+                                            cx: &mut Context<Self>| {
+                                div()
+                                    .id(id)
+                                    .w_full()
+                                    .px(px(14.))
+                                    .py(px(12.))
+                                    .when(!last, |r| {
+                                        r.border_b_1().border_color(rgb(0x26262C))
+                                    })
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(10.))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_external_url(url, cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(14.))
+                                                    .text_color(rgb(0xF58A4B))
+                                                    .child(title),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .text_color(rgb(0x9A9AA6))
+                                                    .truncate()
+                                                    .child(subtitle),
+                                            ),
+                                    )
+                                    .child(
+                                        svg()
+                                            .path("icons/chevron_right.svg")
+                                            .size(px(18.))
+                                            .text_color(rgb(0x7A7A86)),
+                                    )
+                            };
+
+                            div()
+                                .id("settings-about-scroll")
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .overflow_y_scroll()
+                                .px(px(14.))
+                                .py(px(18.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(10.))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .py(px(12.))
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(
+                                            img("icons/logo.png")
+                                                .size(px(72.))
+                                                .rounded(px(18.)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(21.))
+                                                .text_color(rgb(0xFFFFFF))
+                                                .child("Rusty Teams Mobile"),
+                                        )
+                                        .child(
+                                            div()
+                                                .px(px(10.))
+                                                .py(px(3.))
+                                                .rounded(px(10.))
+                                                .bg(rgb(0x3A261A))
+                                                .border_1()
+                                                .border_color(rgb(0xD96B2B))
+                                                .text_size(px(11.))
+                                                .text_color(rgb(0xF58A4B))
+                                                .child("EXPERIMENTAL BUILD"),
+                                        ),
+                                )
+                                .child(section_caption("BUILD DETAILS"))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .rounded(px(14.))
+                                        .bg(rgb(0x1D1D21))
+                                        .border_1()
+                                        .border_color(rgb(0x28282E))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_col()
+                                        .child(info_row(
+                                            "Milestone",
+                                            experimental_milestone().to_owned(),
+                                            0xF2F2F5,
+                                            false,
+                                        ))
+                                        .child(info_row(
+                                            "Platform",
+                                            "Android · arm64-v8a · GPUI / Vulkan".to_owned(),
+                                            0xB8B8C2,
+                                            false,
+                                        ))
+                                        .child(info_row(
+                                            "Toolchain",
+                                            "SDK 37.2 · BT 37.0.0 · NDK 30".to_owned(),
+                                            0xB8B8C2,
+                                            false,
+                                        ))
+                                        .child(info_row(
+                                            "Crates",
+                                            self.core_status.to_owned(),
+                                            0x78C890,
+                                            false,
+                                        ))
+                                        .child(info_row(
+                                            "Cache",
+                                            self.db_status.clone(),
+                                            if self.store.is_some() {
                                                 0x78C890
                                             } else {
                                                 0xE0B060
-                                            }))
-                                            .child(format!("● {}", self.db_status)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .text_color(rgb(0x9A9AA6))
-                                            .child("SDK 37.2 · Build-Tools 37.0.0 · NDK 30"),
-                                    ),
-                            ),
+                                            },
+                                            true,
+                                        )),
+                                )
+                                .child(section_caption("PROJECT & LINKS"))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .rounded(px(14.))
+                                        .bg(rgb(0x1D1D21))
+                                        .border_1()
+                                        .border_color(rgb(0x28282E))
+                                        .overflow_hidden()
+                                        .flex()
+                                        .flex_col()
+                                        .child(link_row(
+                                            "about-link-repo",
+                                            "GitHub Repository",
+                                            "github.com/danieldaeschle/rusty-teams",
+                                            "https://github.com/danieldaeschle/rusty-teams",
+                                            false,
+                                            cx,
+                                        ))
+                                        .child(link_row(
+                                            "about-link-pr",
+                                            "Experimental Draft PR #2222",
+                                            "Android build progress & milestones",
+                                            "https://github.com/danieldaeschle/rusty-teams/pull/2222",
+                                            false,
+                                            cx,
+                                        ))
+                                        .child(link_row(
+                                            "about-link-issue",
+                                            "Mobile Tracking Issue #791",
+                                            "Roadmap, feedback & discussion",
+                                            "https://github.com/danieldaeschle/rusty-teams/issues/791",
+                                            false,
+                                            cx,
+                                        ))
+                                        .child(link_row(
+                                            "about-link-bugs",
+                                            "Report a Bug",
+                                            "Open an issue on GitHub",
+                                            "https://github.com/danieldaeschle/rusty-teams/issues",
+                                            true,
+                                            cx,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .pt(px(8.))
+                                        .pb(px(12.))
+                                        .text_size(px(11.))
+                                        .text_color(rgb(0x7A7A86))
+                                        .child("Unofficial experimental client · Built with Rust & GPUI Mobile"),
+                                )
+                        }
                     }
                 }
             }
@@ -3040,34 +3312,41 @@ impl Render for MobileShell {
 
         // Hide the bottom tab bar while inside an open chat so the conversation
         // and composer have full screen height (matches mobile Teams).
+        let chats_badge = self.chats.iter().any(|c| c.unread || c.request);
+        let activity_badge = self.activities.iter().any(|a| a.unread);
         root.child(header)
             .child(body)
             .when(self.open_chat.is_none(), |page| {
                 page.child(
                     div()
                         .w_full()
-                        .px(px(10.))
-                        .pt(px(6.))
+                        .px(px(8.))
+                        .pt(px(8.))
                         .pb(px(nav_bottom))
-                        .bg(rgb(0x1F1F22))
+                        .bg(rgb(0x1A1A1E))
+                        .border_t_1()
+                        .border_color(rgb(0x26262C))
                         .flex()
                         .flex_row()
-                        .gap(px(6.))
+                        .gap(px(4.))
                         .child(tab_button(
                             "Chats",
                             self.active_tab == MobileTab::Chats,
+                            chats_badge,
                             cx,
                             MobileTab::Chats,
                         ))
                         .child(tab_button(
                             "Activity",
                             self.active_tab == MobileTab::Activity,
+                            activity_badge,
                             cx,
                             MobileTab::Activity,
                         ))
                         .child(tab_button(
                             "Settings",
                             self.active_tab == MobileTab::Settings,
+                            false,
                             cx,
                             MobileTab::Settings,
                         )),
@@ -3078,7 +3357,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v14-settings-ux"
+    "android-gpui-v15-ux-polish"
 }
 
 #[cfg(target_os = "android")]
@@ -3190,6 +3469,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v14-settings-ux");
+        assert_eq!(experimental_milestone(), "android-gpui-v15-ux-polish");
     }
 }

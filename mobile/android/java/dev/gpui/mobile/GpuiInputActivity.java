@@ -98,6 +98,18 @@ public class GpuiInputActivity extends NativeActivity {
                 if (arg != null && !arg.isEmpty()) {
                     runSyncJs(buildSetReadReceiptsJs("true".equals(arg)));
                 }
+            } else if (action == 12) {
+                String url = nativeGetSyncArg();
+                if (url != null && (url.startsWith("https://") || url.startsWith("http://"))) {
+                    try {
+                        android.content.Intent intent = new android.content.Intent(
+                                android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url));
+                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                    } catch (Exception e) {
+                        android.util.Log.w("rusty-teams-android", "openUrl failed: " + e);
+                    }
+                }
             }
             actionHandler.postDelayed(this, 100);
         }
