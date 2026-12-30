@@ -5,7 +5,7 @@ use super::super::call_controls::header_call_controls;
 use super::super::channel_tabs::{HEADER_TITLE_MAX_WIDTH, TITLE_TEXT_SIZE};
 use super::super::chat_members::members_popover;
 use super::super::chat_pop_out;
-use super::super::find_panel::{FindPanel, FindPanelEvent};
+use super::super::find_panel::{FindPanel, FindPanelEvent, FindPost, panel_title};
 use super::super::group_name::group_name_button;
 use super::super::group_picture::{
     BUTTON_TOOLTIP as PICTURE_TOOLTIP, GROUP_PICTURE_BUTTON, open_group_picture_dialog,
@@ -15,7 +15,8 @@ use super::super::widgets::icon;
 use super::header_fit::{HeaderFit, TITLE_EXTRAS_GAP, TITLE_MIN_WIDTH};
 use crate::app_state::Selection;
 use crate::data::{is_one_on_one, one_on_one_bot, others};
-use crate::sidebar_model::{AvatarSpec, Face, group_picture};
+use crate::find_in_chat::find_in_chat;
+use crate::sidebar_model::{AvatarSpec, ChannelKind, Face, group_picture};
 use crate::theme;
 use app_ui_kit::layout::{ISLAND_GAP, rail_space};
 use gpui_kit::assets::IconName;
@@ -52,7 +53,32 @@ fn channel_name<'a>(state: &'a AppState, selection: &Selection) -> Option<&'a st
 }
 
 impl ConversationView {
+    /// Finds in the open post, else in the whole chat or channel.
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_find_in(self.find_post(cx), window, cx);
+    }
+    fn find_post(&self, cx: &App) -> Option<FindPost> {
+        let Some(root_id) = self.open_thread_root() else {
+            // Opening the search closed the pane of the thread it looks at.
+            return self.find_panel.as_ref()?.read(cx).post().cloned();
+        };
+        Some(FindPost {
+            root_id,
+            is_thread: self.in_chat() || self.channel_kind(cx) == ChannelKind::Threads,
+        })
+    }
+    pub(super) fn find_label(&self, cx: &App) -> String {
+        let Some(current) = &self.current else {
+            return find_in_chat();
+        };
+        panel_title(&current.selection, self.find_post(cx).as_ref())
+    }
+    pub(super) fn open_find_in(
+        &mut self,
+        post: Option<FindPost>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.pinned || self.draft_active {
             return;
         }
@@ -66,12 +92,14 @@ impl ConversationView {
         self.channel_details_open = false;
         self.close_thread_pane(None, cx);
         self.close_copilot();
-        if let Some(panel) = &self.find_panel {
+        if let Some(panel) = &self.find_panel
+            && panel.read(cx).post() == post.as_ref()
+        {
             panel.update(cx, |panel, cx| panel.focus(window, cx));
             return;
         }
         let app = self.app.clone();
-        let panel = cx.new(|cx| FindPanel::new(app, selection, window, cx));
+        let panel = cx.new(|cx| FindPanel::new(app, selection, post, window, cx));
         let subscription = cx.subscribe_in(
             &panel,
             window,
@@ -87,6 +115,18 @@ impl ConversationView {
         self.find_panel = Some(panel);
         self.find_subscription = Some(subscription);
         cx.notify();
+    }
+    /// The search of a post ends with the post.
+    pub(super) fn drop_find_of_other_post(&mut self, cx: &App) {
+        let open = self.mode_thread_root();
+        let is_other = self.find_panel.as_ref().is_some_and(|panel| {
+            let post = panel.read(cx).post();
+            post.is_some_and(|post| open.as_ref() != Some(&post.root_id))
+        });
+        if is_other {
+            self.find_panel = None;
+            self.find_subscription = None;
+        }
     }
     pub(super) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find_panel = None;

@@ -2860,6 +2860,10 @@ state:
     empty_hint: "Bu sohbette paylaşılan iletileri ve bağlantıları bul."
     no_results_chat: "Bu sohbette sonuç bulamadık"
     no_results_channel: "Bu kanalda sonuç bulamadık"
+    find_in_post: "Bu gönderide bulun"
+    find_in_thread: "Bu yazışmada ara"
+    no_results_post: "Bu gönderide sonuç bulunamadı"
+    no_results_thread: "Bu yazışmada sonuç bulunamadı"
     load_error: Sonuçlar yüklenirken bir sorun oluştu.
     loading: Veriler getiriliyor...
     from: Gönderen

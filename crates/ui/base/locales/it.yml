@@ -2860,6 +2860,10 @@ state:
     empty_hint: "Trova messaggi e collegamenti condivisi in questa chat."
     no_results_chat: "Non sono stati trovati risultati in questa chat"
     no_results_channel: "Non sono stati trovati risultati in questo canale"
+    find_in_post: "Individua in questo post"
+    find_in_thread: "Trova in questo thread"
+    no_results_post: "Non sono stati trovati risultati in questo post"
+    no_results_thread: "Non sono stati trovati risultati in questo thread"
     load_error: "Si è verificato un errore durante il caricamento dei risultati."
     loading: Recupero dei dati...
     from: Da

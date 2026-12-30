@@ -155,7 +155,7 @@ impl ConversationView {
         .items_start()
         .child(
             option_button("channel-details-find", IconName::Search, find_in_channel())
-                .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.open_find_in(None, window, cx))),
         )
         .child(
             option_button(

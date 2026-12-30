@@ -1375,6 +1375,36 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_search_of_an_open_post_ends_with_the_post(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                let searched = |view: &ConversationView, cx: &App| {
+                    let panel = view.find_panel.as_ref()?.read(cx);
+                    Some(panel.post().map(|post| post.root_id.clone()))
+                };
+                view.open_find(window, cx);
+                assert_eq!(searched(view, cx), Some(None), "the whole channel");
+                view.enter_thread_mode(s.answered.clone(), cx);
+                assert_eq!(searched(view, cx), Some(None), "a hit opens its post");
+                view.open_find(window, cx);
+                assert_eq!(searched(view, cx), Some(Some(s.answered.clone())));
+                view.enter_thread_mode(s.answered.clone(), cx);
+                assert!(view.find_panel.is_some(), "a jump inside the post");
+                view.back_to_threads(cx);
+                assert!(view.find_panel.is_none());
+
+                view.open_thread_pane(s.answered.clone(), false, window, cx);
+                view.open_find(window, cx);
+                assert!(view.thread_pane.is_none(), "the search takes its place");
+                view.open_find(window, cx);
+                assert_eq!(searched(view, cx), Some(Some(s.answered.clone())));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn reopening_a_channel_leaves_an_open_find_panel_and_the_focus_alone(cx: &mut TestAppContext) {
         let s = setup(cx);
         s.store

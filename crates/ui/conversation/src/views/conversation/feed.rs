@@ -621,6 +621,7 @@ impl ConversationView {
         }
         current.mode = ViewMode::Thread(root_id);
         current.pending_reply_jump = None;
+        self.drop_find_of_other_post(cx);
         self.move_composer_soon(cx);
     }
 
@@ -811,6 +812,7 @@ impl ConversationView {
     pub(super) fn back_to_threads(&mut self, cx: &mut Context<Self>) {
         self.stop_typing(cx);
         let restored = self.enter_feed_mode();
+        self.drop_find_of_other_post(cx);
         self.move_composer_soon(cx);
         self.reload_pending(cx);
         self.rebuild(!restored, cx);
