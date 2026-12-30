@@ -6,7 +6,6 @@ mod contract;
 
 use calling::MeetingOptions;
 use calling::breakout_rooms::{self, BreakoutRoom, RoomPerson, RoomSettings};
-use calling::meeting_options::MeetingOptions;
 use calling::meeting_timer::{MeetingTimerState, update_meeting_states_body};
 use calling::organizer::{self, Invitee, Target};
 use calling::signaling::{self, Callee, LeaveReason, MeetingTarget, Participant};
