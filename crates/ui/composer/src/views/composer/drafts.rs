@@ -520,6 +520,10 @@ impl Composer {
                 self.set_post_subject(outgoing.subject.as_deref().unwrap_or_default(), window, cx);
                 self.synced_draft = Some(content_without_card(Some(outgoing)));
                 self.loaded_draft = content_without_card(self.storable_draft(cx));
+                // A restored text is no change of the input.
+                if self.mentions_team_or_channel(cx) {
+                    self.load_audience(cx);
+                }
             }
             None => {
                 self.mention_inputs.clear();

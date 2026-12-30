@@ -484,15 +484,25 @@ impl Composer {
             let Ok(Ok(count)) = receiver.await else {
                 return;
             };
-            this.update(cx, |this, cx| {
-                if this.conversation_id.as_deref() == Some(channel_id.as_str()) {
-                    this.audience = Some((channel_id, count));
-                    cx.notify();
-                }
-            })
-            .ok();
+            this.update(cx, |this, cx| this.audience_arrived(channel_id, count, cx))
+                .ok();
         })
         .detach();
+    }
+
+    pub(super) fn audience_arrived(
+        &mut self,
+        channel_id: String,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if self.audience_asked.as_ref() == Some(&channel_id) {
+            self.audience_asked = None;
+        }
+        if self.conversation_id.as_ref() == Some(&channel_id) {
+            self.audience = Some((channel_id, count));
+            cx.notify();
+        }
     }
 
     pub(super) fn mentions_team_or_channel(&self, cx: &App) -> bool {
