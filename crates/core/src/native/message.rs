@@ -125,6 +125,18 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
             html.push_str(&tag);
         }
     }
+    // Teams does not always send the mark of a deleted message, only what is left of it: nothing.
+    // A bot can start with an empty message and fill it later.
+    let nothing_left = matches!(message_type, "Text" | "RichText" | "RichText/Html")
+        && message["from"]["application"].is_null()
+        && content.trim().is_empty()
+        && attachments.is_empty()
+        && json_list(&properties["files"]).is_empty()
+        && json_list(&properties["cards"]).is_empty()
+        && text(properties, &["subject"]).is_none_or(|subject| subject.trim().is_empty());
+    if nothing_left {
+        message["isDeleted"] = json!(true);
+    }
     message["body"] = json!({
         "contentType": if message_type == "Text" { "text" } else { "html" },
         "content": html,
@@ -616,6 +628,28 @@ mod tests {
         )
         .unwrap();
         assert!(graph.is_deleted());
+    }
+
+    #[test]
+    fn a_message_with_nothing_left_is_deleted_without_the_mark() {
+        let deleted = |content: &str, properties: Value| {
+            graph_message(CHAT, &native("RichText/Html", content, properties))
+                .unwrap()
+                .is_deleted()
+        };
+        assert!(deleted("", json!({})));
+        assert!(deleted("", json!({"files": "[]", "subject": ""})));
+        assert!(!deleted("<p>hi</p>", json!({})));
+        assert!(!deleted("", json!({"subject": "Release"})));
+        let files =
+            r#"[{"itemid": "f1", "fileName": "a.txt", "objectUrl": "https://example.com/a.txt"}]"#;
+        assert!(!deleted("", json!({"files": files})));
+        let without_address = r#"[{"itemid": "f1", "fileName": "a.txt"}]"#;
+        assert!(!deleted("", json!({"files": without_address})));
+        let card = graph_message(CHAT, &native("RichText/Media_Card", "", json!({})));
+        assert!(card.is_none_or(|card| !card.is_deleted()));
+        let call = graph_message(CHAT, &native("Event/Call", "", json!({})));
+        assert!(call.is_none_or(|call| !call.is_deleted()));
     }
 
     #[test]

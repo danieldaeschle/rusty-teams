@@ -105,6 +105,38 @@ const EVENT_TYPES: &[EventType] = &[
         payload_schema: reaction_changed_payload,
     },
     EventType {
+        name: "teams.message_edited",
+        title: "Message edited",
+        description: "A recent message in an allowed conversation was edited.",
+        kind: "message_edited",
+        conversation_filter: true,
+        payload_schema: message_edited_payload,
+    },
+    EventType {
+        name: "teams.message_deleted",
+        title: "Message deleted",
+        description: "A recent message in an allowed conversation was deleted.",
+        kind: "message_deleted",
+        conversation_filter: true,
+        payload_schema: message_deleted_payload,
+    },
+    EventType {
+        name: "teams.own_message",
+        title: "Own message",
+        description: "The user wrote a message in an allowed conversation, here or in another Teams client.",
+        kind: "own_message",
+        conversation_filter: true,
+        payload_schema: message_payload,
+    },
+    EventType {
+        name: "teams.late_message",
+        title: "Late message",
+        description: "A message that was stored only after a newer one of the same allowed conversation, for example after a lost connection.",
+        kind: "late_message",
+        conversation_filter: true,
+        payload_schema: late_message_payload,
+    },
+    EventType {
         name: "teams.free_writing_changed",
         title: "Free writing changed",
         description: "The user granted or ended a review-free writing window.",
@@ -250,6 +282,49 @@ fn reaction_changed_payload() -> Value {
     })
 }
 
+fn message_edited_payload() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "conversation_id": {"type": "string"},
+            "message_id": {"type": "string"},
+            "sender": {"type": ["string", "null"]},
+            "own": {"type": "boolean"},
+            "edited_at": {"type": "string", "format": "date-time"},
+            "preview": {"type": "string"}
+        },
+        "required": ["conversation_id", "message_id", "own", "edited_at", "preview"]
+    })
+}
+
+fn message_deleted_payload() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "conversation_id": {"type": "string"},
+            "message_id": {"type": "string"},
+            "sender": {"type": ["string", "null"]},
+            "own": {"type": "boolean"}
+        },
+        "required": ["conversation_id", "message_id", "own"]
+    })
+}
+
+fn late_message_payload() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "conversation_id": {"type": "string"},
+            "message_id": {"type": "string"},
+            "sender": {"type": ["string", "null"]},
+            "own": {"type": "boolean"},
+            "sent_at": {"type": "string", "format": "date-time"},
+            "preview": {"type": "string"}
+        },
+        "required": ["conversation_id", "message_id", "own", "sent_at", "preview"]
+    })
+}
+
 fn message_batch_payload() -> Value {
     json!({
         "type": "object",
@@ -298,6 +373,10 @@ fn kind_name(kind: &EventKind) -> &'static str {
         EventKind::ReactionResolved { .. } => "reaction_resolved",
         EventKind::MessageChangeResolved { .. } => "message_change_resolved",
         EventKind::ReactionChanged { .. } => "reaction_changed",
+        EventKind::MessageEdited { .. } => "message_edited",
+        EventKind::MessageDeleted { .. } => "message_deleted",
+        EventKind::OwnMessage { .. } => "own_message",
+        EventKind::LateMessage { .. } => "late_message",
         EventKind::FreeWritingChanged { .. } => "free_writing_changed",
         EventKind::MeetingResolved { .. } => "meeting_resolved",
         EventKind::ChangeResolved { .. } => "change_resolved",
