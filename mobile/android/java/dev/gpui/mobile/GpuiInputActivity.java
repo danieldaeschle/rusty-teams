@@ -98,13 +98,14 @@ public class GpuiInputActivity extends NativeActivity {
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets bars = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets ime = insets.getInsets(WindowInsets.Type.ime());
                 safeTopPx = bars.top;
                 safeBottomPx = bars.bottom;
-                nativeSetSafeInsets(bars.top / density, bars.bottom / density);
+                nativeSetSafeInsets(bars.top / density, bars.bottom / density, ime.bottom / density);
             } else {
                 safeTopPx = insets.getSystemWindowInsetTop();
                 safeBottomPx = insets.getSystemWindowInsetBottom();
-                nativeSetSafeInsets(safeTopPx / density, safeBottomPx / density);
+                nativeSetSafeInsets(safeTopPx / density, safeBottomPx / density, 0f);
             }
             return view.onApplyWindowInsets(insets);
         });
@@ -480,22 +481,26 @@ public class GpuiInputActivity extends NativeActivity {
                 + "});"
                 + "const list=raw.map(({id,c,ch})=>{"
                 + "const tp=c.threadProperties||{};const pr=c.properties||{};const lm=c.lastMessage||{};"
-                + "const favorite=favIds.has(id)||id==='48:notes';"
+                + "const ptt=String(tp.productThreadType||'');"
+                + "const tt=String(tp.threadType||'').toLowerCase();"
+                + "const meeting=(tt==='meeting');"
+                + "const isSelfNote=(id==='48:notes');"
+                + "let favorite=favIds.has(id)||isSelfNote;"
                 + "let title=String(tp.topic||ch.title||'').trim();"
-                + "if(id==='48:notes')title=myName?(myName+' (You)'):'Notes (You)';"
+                + "if(isSelfNote)title=myName?(myName+' (You)'):'Notes (You)';"
                 + "const lmSender=String(lm.imdisplayname||'').trim();"
                 + "const lmFrom=String(lm.from||'');"
                 + "const lmIsSelf=!!(myId&&lmFrom.indexOf(myId)>=0);"
                 + "if(!title&&lmSender&&!lmIsSelf)title=lmSender;"
                 + "let preview=__stripHtml(lm.content||'');"
-                + "if(preview&&lmSender&&id!=='48:notes'){const first=lmSender.split(' ')[0];preview=lmIsSelf?('You: '+preview):(first+': '+preview);}"
+                + "if(preview&&lmSender&&!isSelfNote){const first=lmSender.split(' ')[0];preview=lmIsSelf?('You: '+preview):(first+': '+preview);}"
                 + "if(!preview){const mt=String(lm.messagetype||'');if(mt.indexOf('RichText')>=0)preview='Attachment';else if(mt.indexOf('Call')>=0)preview='Call';else preview='';}"
                 + "const tsStr=lm.originalarrivaltime||c.version||'';"
                 + "const tsMs=Date.parse(tsStr)||0;"
                 + "const time=__fmtTime(tsStr);"
                 + "const horizonStr=String(pr.consumptionhorizon||'').split(';')[0];"
                 + "let unread=false;try{if(lm.id&&horizonStr&&/^\\d+$/.test(String(lm.id))&&/^\\d+$/.test(horizonStr)){unread=BigInt(String(lm.id))>BigInt(horizonStr);}}catch(e){}"
-                + "return {id,title,preview,time,unread,favorite,tsMs,mris:[],memberCount:-1};"
+                + "return {id,title,preview,time,unread,favorite,meeting,ptt,hasCh:!!pr.consumptionhorizon,tsMs,mris:[],memberCount:-1};"
                 + "});"
                 + "const unnamed=list.filter(x=>!x.title).slice(0,15);"
                 + "const allMris=new Set();"
@@ -503,7 +508,7 @@ public class GpuiInputActivity extends NativeActivity {
                 + "try{const mr=await fetch('https://teams.live.com/api/chatsvc/consumer/v1/threads/'+encodeURIComponent(x.id)+'/members',{credentials:'include',headers});"
                 + "if(!mr.ok)return;const md=await mr.json();const mems=md.members||[];x.memberCount=mems.length;"
                 + "const others=mems.filter(m=>{const mid=String(m.id||'');return mid&&!(myId&&mid.indexOf(myId)>=0);});"
-                + "if(others.length===0&&mems.length===1){x.title='Just me';return;}"
+                + "if(others.length===0&&mems.length<=1){if(x.ptt==='Chat')x.title='Just me';else{x.favorite=true;x.title=myName?(myName+' (You)'):'You';}return;}"
                 + "for(const m of others){const nm=String(m.friendlyName||'').trim();if(nm)x.title=x.title?(x.title+', '+nm):nm;else{x.mris.push(String(m.id));allMris.add(String(m.id));}}"
                 + "}catch(e){}}));"
                 + "const mtBearer=__findBearer(/mtsvc\\.fl\\.teams/i);"
@@ -513,9 +518,13 @@ public class GpuiInputActivity extends NativeActivity {
                 + "const nameMap={};for(const p of profiles){const mri=p.mri||p.id||'';const dn=String(p.displayName||p.name||'').trim();if(mri&&dn)nameMap[mri]=dn;}"
                 + "for(const x of unnamed){if(!x.title&&x.mris.length>0){const names=x.mris.map(m=>nameMap[m]).filter(Boolean);if(names.length>0)x.title=names.slice(0,3).join(', ');}}"
                 + "}}catch(e){}}"
-                + "for(const x of list){if(!x.title)x.title=myName||'Chat';}"
+                // Label the solo Favorites self-chat with "(You)" and solo group chats as "Just me".
+                + "for(const x of list){"
+                + "if(!x.title){if(x.ptt==='Chat')x.title='Just me';else if(x.ptt==='OneToOneChat'&&!x.hasCh){x.favorite=true;x.title=myName?(myName+' (You)'):'You';}else x.title=myName||'Chat';}"
+                + "if(x.favorite&&myName&&x.title===myName)x.title=myName+' (You)';"
+                + "}"
                 + "list.sort((a,b)=>{if(a.favorite!==b.favorite)return a.favorite?-1:1;return b.tsMs-a.tsMs;});"
-                + "const clean=list.map(x=>({id:x.id,title:x.title,preview:x.preview,time:x.time,unread:x.unread,favorite:x.favorite}));"
+                + "const clean=list.map(x=>({id:x.id,title:x.title,preview:x.preview,time:x.time,unread:x.unread,favorite:x.favorite,meeting:x.meeting}));"
                 + "RustyBridge.onSyncChats(JSON.stringify(clean));"
                 + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
     }
@@ -634,6 +643,7 @@ public class GpuiInputActivity extends NativeActivity {
 
         @Override public boolean onKeyDown(int code, KeyEvent event) {
             if (code == KeyEvent.KEYCODE_DEL && getText().length() == 0 && !marked) {
+                nativeOnImeText(2, "");
                 nativeIme(session, 3, "", 1, 0);
                 return true;
             }
@@ -653,7 +663,11 @@ public class GpuiInputActivity extends NativeActivity {
             Editable text = getText();
             boolean composing = BaseInputConnection.getComposingSpanStart(text) >= 0;
             if (composing || marked || text.length() > 0) {
-                nativeIme(session, composing ? 0 : 1, text.toString(),
+                String str = text.toString();
+                if (!composing && !str.isEmpty()) {
+                    nativeOnImeText(1, str);
+                }
+                nativeIme(session, composing ? 0 : 1, str,
                         Math.max(0, Selection.getSelectionStart(text)),
                         Math.max(0, Selection.getSelectionEnd(text)));
                 marked = composing;
@@ -721,6 +735,7 @@ public class GpuiInputActivity extends NativeActivity {
                 @Override public boolean deleteSurroundingText(int before, int after) {
                     if (connectionSession != session) return false;
                     if (getText().length() == 0 && !marked) {
+                        nativeOnImeText(2, "");
                         nativeIme(session, 2, "", before, after);
                         return true;
                     }
@@ -731,6 +746,7 @@ public class GpuiInputActivity extends NativeActivity {
                 @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
                     if (connectionSession != session) return false;
                     if (getText().length() == 0 && !marked) {
+                        nativeOnImeText(2, "");
                         nativeIme(session, 3, "", before, after);
                         return true;
                     }
@@ -745,15 +761,16 @@ public class GpuiInputActivity extends NativeActivity {
                         return true;
                     }
                     if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
-                        if (event.getAction() == KeyEvent.ACTION_DOWN) commitText("\n", 1);
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) nativeOnImeText(3, "");
                         return true;
                     }
                     return super.sendKeyEvent(event);
                 }
                 @Override public boolean performEditorAction(int action) {
                     if (connectionSession != session) return false;
-                    if (action == EditorInfo.IME_ACTION_DONE) {
+                    if (action == EditorInfo.IME_ACTION_DONE || action == EditorInfo.IME_ACTION_SEND) {
                         finishComposingText();
+                        nativeOnImeText(3, "");
                         nativeIme(session, 4, "", 0, 0);
                         return true;
                     }
@@ -764,8 +781,9 @@ public class GpuiInputActivity extends NativeActivity {
     }
 
     private static native void nativeIme(long session, int kind, String text, int start, int end);
+    private static native void nativeOnImeText(int kind, String text);
     private static native boolean nativeOnBackPressed();
-    private static native void nativeSetSafeInsets(float topDp, float bottomDp);
+    private static native void nativeSetSafeInsets(float topDp, float bottomDp, float imeDp);
     private static native void nativeSetDataDir(String path);
     private static native int nativeTakeAction();
     private static native void nativeOnSignInResult(String mode, boolean ok, String host, String label);

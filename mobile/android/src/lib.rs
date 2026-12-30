@@ -36,6 +36,21 @@ static INSET_TOP_BITS: AtomicU32 = AtomicU32::new(0x4210_0000); // 36.0f32 defau
 #[cfg(target_os = "android")]
 static INSET_BOTTOM_BITS: AtomicU32 = AtomicU32::new(0x4180_0000); // 16.0f32 default
 #[cfg(target_os = "android")]
+static INSET_IME_BITS: AtomicU32 = AtomicU32::new(0);
+#[cfg(target_os = "android")]
+static INSET_DIRTY: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "android")]
+static IME_EVENTS: Mutex<Vec<ImeAction>> = Mutex::new(Vec::new());
+#[cfg(target_os = "android")]
+static IME_DIRTY: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "android")]
+enum ImeAction {
+    Commit(String),
+    Backspace,
+    Enter,
+}
+#[cfg(target_os = "android")]
 static DATA_DIR: OnceLock<String> = OnceLock::new();
 #[cfg(target_os = "android")]
 static SIGN_IN_EVENT: Mutex<Option<(String, String, String)>> = Mutex::new(None);
@@ -65,6 +80,8 @@ struct WireChat {
     unread: bool,
     #[serde(default)]
     favorite: bool,
+    #[serde(default)]
+    meeting: bool,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -107,12 +124,48 @@ pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeSetSafeInsets(
     _class: *mut std::ffi::c_void,
     top_dp: f32,
     bottom_dp: f32,
+    ime_dp: f32,
 ) {
     if top_dp.is_finite() && top_dp >= 0.0 {
         INSET_TOP_BITS.store(top_dp.to_bits(), Ordering::SeqCst);
     }
     if bottom_dp.is_finite() && bottom_dp >= 0.0 {
         INSET_BOTTOM_BITS.store(bottom_dp.to_bits(), Ordering::SeqCst);
+    }
+    if ime_dp.is_finite() && ime_dp >= 0.0 {
+        let prev = f32::from_bits(INSET_IME_BITS.swap(ime_dp.to_bits(), Ordering::SeqCst));
+        if (prev - ime_dp).abs() > 1.0 {
+            INSET_DIRTY.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnImeText(
+    mut env: ::jni::JNIEnv,
+    _class: ::jni::objects::JClass,
+    kind: i32,
+    text: ::jni::objects::JString,
+) {
+    let action = match kind {
+        1 => match env.get_string(&text) {
+            Ok(val) => {
+                let s = val.to_string_lossy().into_owned();
+                if s.is_empty() {
+                    return;
+                }
+                ImeAction::Commit(s)
+            }
+            Err(_) => return,
+        },
+        2 => ImeAction::Backspace,
+        3 => ImeAction::Enter,
+        _ => return,
+    };
+    if let Ok(mut q) = IME_EVENTS.lock() {
+        q.push(action);
+        IME_DIRTY.store(true, Ordering::SeqCst);
     }
 }
 
@@ -249,16 +302,17 @@ pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSyncError(
     }
 }
 
-fn safe_insets_dp() -> (f32, f32) {
+fn safe_insets_dp() -> (f32, f32, f32) {
     #[cfg(target_os = "android")]
     {
         let top = f32::from_bits(INSET_TOP_BITS.load(Ordering::SeqCst)).clamp(24.0, 64.0);
         let bottom = f32::from_bits(INSET_BOTTOM_BITS.load(Ordering::SeqCst)).clamp(0.0, 48.0);
-        (top, bottom)
+        let ime = f32::from_bits(INSET_IME_BITS.load(Ordering::SeqCst)).clamp(0.0, 520.0);
+        (top, bottom, ime)
     }
     #[cfg(not(target_os = "android"))]
     {
-        (36.0, 16.0)
+        (36.0, 16.0, 0.0)
     }
 }
 
@@ -302,6 +356,12 @@ impl AssetSource for EmbeddedAssets {
             "icons/send.svg" => Some(include_bytes!(
                 "../../../crates/app/assets/symbols/send.svg"
             )),
+            "icons/search.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/search.svg"
+            )),
+            "icons/close.svg" => Some(include_bytes!(
+                "../../../crates/app/assets/symbols/close.svg"
+            )),
             "icons/logo.png" => Some(include_bytes!(
                 "../../../crates/app/assets/icon/teams-fast-256.png"
             )),
@@ -322,9 +382,18 @@ impl AssetSource for EmbeddedAssets {
             "icons/videocam.svg".into(),
             "icons/refresh.svg".into(),
             "icons/send.svg".into(),
+            "icons/search.svg".into(),
+            "icons/close.svg".into(),
             "icons/logo.png".into(),
         ])
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChatFilter {
+    All,
+    Unread,
+    Meetings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -364,6 +433,7 @@ struct DemoChat {
     color: u32,
     unread: bool,
     favorite: bool,
+    meeting: bool,
     is_live: bool,
     messages: Vec<DemoMessage>,
 }
@@ -425,6 +495,9 @@ struct MobileShell {
     sync_error: Option<String>,
     pull_start_y: Option<f32>,
     pull_distance: f32,
+    chat_filter: ChatFilter,
+    search_open: bool,
+    search_query: String,
 }
 
 fn chats_from_wire(wire: Vec<WireChat>) -> Vec<DemoChat> {
@@ -441,6 +514,7 @@ fn chats_from_wire(wire: Vec<WireChat>) -> Vec<DemoChat> {
                 color,
                 unread: c.unread,
                 favorite: c.favorite,
+                meeting: c.meeting,
                 is_live: true,
                 messages: Vec::new(),
             }
@@ -542,6 +616,9 @@ impl MobileShell {
             sync_error: None,
             pull_start_y: None,
             pull_distance: 0.0,
+            chat_filter: ChatFilter::All,
+            search_open: false,
+            search_query: String::new(),
             chats: cached_chats.unwrap_or_default(),
             activities: Vec::new(),
         }
@@ -785,6 +862,34 @@ impl MobileShell {
     }
 
     #[cfg(target_os = "android")]
+    fn apply_ime_action(&mut self, action: ImeAction, cx: &mut Context<Self>) {
+        if self.open_chat.is_some() {
+            match action {
+                ImeAction::Commit(s) => self.draft.push_str(&s),
+                ImeAction::Backspace => {
+                    self.draft.pop();
+                }
+                ImeAction::Enter => {
+                    self.send_message(cx);
+                    return;
+                }
+            }
+            cx.notify();
+        } else if self.search_open && self.active_tab == MobileTab::Chats {
+            match action {
+                ImeAction::Commit(s) => self.search_query.push_str(&s),
+                ImeAction::Backspace => {
+                    self.search_query.pop();
+                }
+                ImeAction::Enter => {
+                    self.close_keyboard();
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    #[cfg(target_os = "android")]
     fn handle_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         if self.open_chat.is_none() {
             return;
@@ -865,12 +970,12 @@ impl Render for MobileShell {
             }
         }
 
-        let (safe_top, safe_bottom) = safe_insets_dp();
+        let (safe_top, safe_bottom, ime_bottom) = safe_insets_dp();
         let viewport_width = f32::from(window.viewport_size().width);
         let compact = viewport_width > 0.0 && viewport_width < 390.0;
         let horizontal_pad = if compact { 12.0 } else { 16.0 };
         let avatar_size = if compact { 42.0 } else { 44.0 };
-        let composer_bottom = (safe_bottom + 8.0).max(16.0);
+        let composer_bottom = (safe_bottom.max(ime_bottom) + 8.0).max(16.0);
         let nav_bottom = (safe_bottom + 4.0).max(10.0);
 
         let header_title: String = if let Some(index) = self.open_chat {
@@ -955,6 +1060,41 @@ impl Render for MobileShell {
                             .truncate()
                             .child(self.subtitle()),
                     ),
+            )
+            .when(
+                self.open_chat.is_none() && self.active_tab == MobileTab::Chats,
+                |row| {
+                    row.child(
+                        div()
+                            .id("search-toggle-button")
+                            .size(px(36.))
+                            .flex_none()
+                            .rounded(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.search_open = !this.search_open;
+                                if this.search_open {
+                                    this.open_keyboard(cx);
+                                } else {
+                                    this.search_query.clear();
+                                    this.close_keyboard();
+                                    cx.notify();
+                                }
+                            }))
+                            .child(
+                                svg()
+                                    .path(if self.search_open {
+                                        "icons/close.svg"
+                                    } else {
+                                        "icons/search.svg"
+                                    })
+                                    .size(px(20.))
+                                    .text_color(rgb(0xF2F2F5)),
+                            ),
+                    )
+                },
             )
             .when(self.open_chat.is_some(), |row| {
                 row.child(
@@ -1144,18 +1284,64 @@ impl Render for MobileShell {
                     let signed_in = self.account_label.is_some();
                     let pull_ready = self.pull_distance >= 52.0;
                     let show_pull = signed_in && (self.syncing || self.pull_distance > 12.0);
+                    let query = self.search_query.trim().to_lowercase();
+                    let active_filter = self.chat_filter;
+                    let matches = |c: &DemoChat| -> bool {
+                        let filter_ok = match active_filter {
+                            ChatFilter::All => true,
+                            ChatFilter::Unread => c.unread,
+                            ChatFilter::Meetings => c.meeting,
+                        };
+                        if !filter_ok {
+                            return false;
+                        }
+                        if query.is_empty() {
+                            return true;
+                        }
+                        c.title.to_lowercase().contains(&query)
+                            || c.preview.to_lowercase().contains(&query)
+                    };
                     let favorites: Vec<(usize, &DemoChat)> = self
                         .chats
                         .iter()
                         .enumerate()
-                        .filter(|(_, c)| c.favorite)
+                        .filter(|(_, c)| c.favorite && matches(c))
                         .collect();
                     let regular: Vec<(usize, &DemoChat)> = self
                         .chats
                         .iter()
                         .enumerate()
-                        .filter(|(_, c)| !c.favorite)
+                        .filter(|(_, c)| !c.favorite && matches(c))
                         .collect();
+                    let search_display = if self.search_query.is_empty() {
+                        "Search chats...".to_owned()
+                    } else {
+                        self.search_query.clone()
+                    };
+                    let search_color = if self.search_query.is_empty() {
+                        0x888894
+                    } else {
+                        0xF2F2F5
+                    };
+                    let filter_pill =
+                        |label: &'static str, filter: ChatFilter, cx: &mut Context<Self>| {
+                            let selected = active_filter == filter;
+                            div()
+                                .id(label)
+                                .px(px(12.))
+                                .py(px(5.))
+                                .rounded(px(14.))
+                                .bg(rgb(if selected { 0x3A261A } else { 0x232327 }))
+                                .border_1()
+                                .border_color(rgb(if selected { 0xF58A4B } else { 0x35353C }))
+                                .text_size(px(12.))
+                                .text_color(rgb(if selected { 0xF58A4B } else { 0xB8B8C2 }))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.chat_filter = filter;
+                                    cx.notify();
+                                }))
+                                .child(label)
+                        };
 
                     let render_row = |index: usize, chat: &DemoChat, cx: &mut Context<Self>| {
                         let preview = if !chat.preview.is_empty() {
@@ -1302,6 +1488,36 @@ impl Render for MobileShell {
                                 }
                             }),
                         )
+                        .when(self.search_open, |col| {
+                            col.child(
+                                div()
+                                    .id("search-input-box")
+                                    .w_full()
+                                    .px(px(12.))
+                                    .py(px(9.))
+                                    .rounded(px(12.))
+                                    .bg(rgb(0x28282D))
+                                    .border_1()
+                                    .border_color(rgb(0xF58A4B))
+                                    .text_size(px(14.))
+                                    .text_color(rgb(search_color))
+                                    .on_click(cx.listener(|this, _, _, cx| this.open_keyboard(cx)))
+                                    .child(search_display),
+                            )
+                        })
+                        .when(signed_in, |col| {
+                            col.child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(filter_pill("All", ChatFilter::All, cx))
+                                    .child(filter_pill("Unread", ChatFilter::Unread, cx))
+                                    .child(filter_pill("Meetings", ChatFilter::Meetings, cx)),
+                            )
+                        })
                         .when(show_pull, |col| {
                             let label = if self.syncing {
                                 "Refreshing chats..."
@@ -1666,7 +1882,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v7-m7-parity"
+    "android-gpui-v8-m7-ime"
 }
 
 #[cfg(target_os = "android")]
@@ -1697,8 +1913,24 @@ fn android_main(app: android_activity::AndroidApp) {
                     cx.background_executor()
                         .timer(Duration::from_millis(60))
                         .await;
-                    if BACK_REQUESTED.load(Ordering::SeqCst) {
+                    if BACK_REQUESTED.load(Ordering::SeqCst)
+                        || INSET_DIRTY.swap(false, Ordering::SeqCst)
+                    {
                         let _ = back_entity.update(cx, |_, cx| cx.notify());
+                    }
+                    if IME_DIRTY.swap(false, Ordering::SeqCst) {
+                        let actions: Vec<ImeAction> = IME_EVENTS
+                            .lock()
+                            .ok()
+                            .map(|mut q| std::mem::take(&mut *q))
+                            .unwrap_or_default();
+                        if !actions.is_empty() {
+                            let _ = back_entity.update(cx, |shell, cx| {
+                                for action in actions {
+                                    shell.apply_ime_action(action, cx);
+                                }
+                            });
+                        }
                     }
                     if SIGN_IN_DIRTY.swap(false, Ordering::SeqCst)
                         && let Ok(mut slot) = SIGN_IN_EVENT.lock()
@@ -1736,6 +1968,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v7-m7-parity");
+        assert_eq!(experimental_milestone(), "android-gpui-v8-m7-ime");
     }
 }
