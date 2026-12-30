@@ -390,6 +390,7 @@ fn to_calendar_event(
         last_modified: None,
         time_zone: None,
         sensitivity: parsed.private.then(|| "private".to_owned()),
+        sensitivity_label: None,
         response,
         show_as: if parsed.transparent {
             ShowAs::Free

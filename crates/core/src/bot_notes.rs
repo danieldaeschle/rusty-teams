@@ -27,6 +27,46 @@ pub struct BotNotes {
     /// The people who see them, by MRI. `None`: everybody.
     #[serde(default)]
     pub replies_for: Option<Vec<String>>,
+    /// The bot asks whether its answer was good.
+    #[serde(default)]
+    pub feedback: Option<FeedbackForm>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FeedbackForm {
+    Teams,
+    /// The bot sends a form of its own.
+    Bot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BotReaction {
+    Like,
+    Dislike,
+}
+
+impl BotReaction {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            BotReaction::Like => "like",
+            BotReaction::Dislike => "dislike",
+        }
+    }
+}
+
+fn feedback_form(properties: &Value) -> Option<FeedbackForm> {
+    let metadata = &properties["botMetadata"];
+    let metadata = match metadata.as_str() {
+        Some(text) => serde_json::from_str(text).unwrap_or_default(),
+        None => metadata.clone(),
+    };
+    let kind = metadata["feedbackLoop"]["type"].as_str();
+    match kind.map(str::to_ascii_lowercase).as_deref() {
+        Some("custom") => Some(FeedbackForm::Bot),
+        Some("default") => Some(FeedbackForm::Teams),
+        _ => (properties["botFeedbackLoopEnabled"].as_bool() == Some(true))
+            .then_some(FeedbackForm::Teams),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,11 +111,11 @@ impl BotNotes {
         let only_me = filled(&native["recipientId"])
             .or_else(|| filled(&native["recipientid"]))
             .is_some();
-        let from_bot = native["from"]
+        let bot_account = native["from"]
             .as_str()
             .and_then(|from| from.rsplit('/').next())
-            .is_some_and(|sender| sender.starts_with(BOT_CONTACT))
-            || filled(&native["fromAgentIdentityBlueprintId"]).is_some();
+            .is_some_and(|sender| sender.starts_with(BOT_CONTACT));
+        let from_bot = bot_account || filled(&native["fromAgentIdentityBlueprintId"]).is_some();
         let mut notes = BotNotes {
             only_me,
             ..Default::default()
@@ -125,6 +165,7 @@ impl BotNotes {
             notes.replies_for = (suggested["to"].as_array())
                 .filter(|_| !notes.replies.is_empty())
                 .map(|people| people.iter().filter_map(filled).collect());
+            notes.feedback = feedback_form(properties).filter(|_| bot_account);
         }
         (notes != BotNotes::default()).then_some(notes)
     }
@@ -170,7 +211,7 @@ pub fn citation_of_link(url: &str) -> Option<(&str, &str, u32)> {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{BotNotes, citation_of_link};
+    use super::{BotNotes, FeedbackForm, citation_of_link};
     use crate::stored::attachments;
 
     fn answer(from: &str) -> Value {
@@ -217,6 +258,28 @@ mod tests {
     #[test]
     fn a_person_cannot_label_a_message_as_ai() {
         assert_eq!(BotNotes::of_native(&answer("8:orgid:ann")), None);
+    }
+
+    #[test]
+    fn a_bot_asks_for_feedback_with_its_own_form_or_the_one_of_teams() {
+        let form = |from: &str, properties: Value| {
+            let mut native = answer(from);
+            native["properties"] = properties;
+            BotNotes::of_native(&native).and_then(|notes| notes.feedback)
+        };
+        let own = json!({"botMetadata": "{\"feedbackLoop\":{\"type\":\"custom\"}}"});
+        assert_eq!(form("28:helper", own.clone()), Some(FeedbackForm::Bot));
+        assert_eq!(form("8:orgid:ann", own), None);
+        let teams = json!({"botMetadata": "{\"feedbackLoop\":{\"type\":\"default\"}}"});
+        assert_eq!(form("28:helper", teams), Some(FeedbackForm::Teams));
+        let older = json!({"botFeedbackLoopEnabled": true});
+        assert_eq!(form("28:helper", older), Some(FeedbackForm::Teams));
+        assert_eq!(form("28:helper", json!({"botMetadata": "{"})), None);
+        let mut agent = answer("8:orgid:agent");
+        agent["fromAgentIdentityBlueprintId"] = json!("blueprint");
+        agent["properties"]["botFeedbackLoopEnabled"] = json!(true);
+        let notes = BotNotes::of_native(&agent).unwrap();
+        assert!(notes.ai && notes.feedback.is_none());
     }
 
     #[test]

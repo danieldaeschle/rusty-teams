@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: Kuruluşumdaki kişiler, konuklar hariç
       specific_people: "Belirli kişiler"
     loading: Toplantı seçenekleri yükleniyor...
+    no_label: "Hiçbiri"
     presenters: "Sunucu olabilecek kişiler"
     phone_bypasses_lobby: "Telefonla arayan kişiler lobide beklemez"
     reactions: Tepkilere izin ver
@@ -1496,6 +1497,7 @@ calendar:
     tracking: İzleme
     rsvp: "LCV"
     accepted_of: "%{total} kişiden %{accepted} kişi kabul etti"
+    sensitivity: "Duyarlılık düzeyi"
     you_responded: "\"%{reply}\" yanıtını verdiniz"
     more_people: "ve %{count} tane daha"
     attendees: Katılımcılar
@@ -2443,6 +2445,12 @@ composer:
     shared_with_you: Sizinle paylaşılanlar
   delivery:
     send_as_standard: Standart olarak gönder
+  link_access:
+    now: "Bir veya daha fazla kişinin bu dosyayı görüntülemek için izninize ihtiyacı var."
+    now_and_later: "Bu sohbetteki bir veya daha fazla kişinin ve sohbete daha sonra katılacak kişilerin bu dosyaya erişmek için izninize ihtiyacı var."
+    later: "Sohbete daha sonra katılacak kişilerin bu dosyaya erişmek için izninize ihtiyacı var."
+    can_view: "Bu sohbetteki kişiler bu öğeyi görüntüleyebilir"
+    can_edit: "Bu sohbetteki kişiler bu öğeyi düzenleyebilir"
   draft:
     image: Resim
   format:
@@ -3327,6 +3335,15 @@ message_row:
     phishing_help: "Kimlik avı koruması hakkında bilgi edinin"
     what_is_this: "Bu nedir?"
   reminder_due: "Anımsatıcı: %{time}"
+  feedback_title: "%{app} için geri bildirim gönderin"
+  feedback_like: "Beğen"
+  feedback_dislike: "Beğenmedim"
+  feedback_liked: "Hangi özellikleri beğendiniz?"
+  feedback_disliked: "Ne yanlış gitti?"
+  feedback_placeholder: "Mümkün olduğunca fazla ayrıntı sağlayın, ancak özel veya hassas bilgilerinizi eklemeyin."
+  feedback_shared: "Ayrıca, gelecekteki yanıtların geliştirilmesine yardımcı olmak için hakkında geri bildirim sağladığınız içeriği de paylaşıyoruz."
+  feedback_submit: "Gönder"
+  feedback_sent: "Geri bildirim gönderildi."
   edited: Düzenlendi
   citation_open: "Bağlantıyı aç"
   only_you: "Bu iletiyi yalnızca siz görebilirsiniz"

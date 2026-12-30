@@ -9,6 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{LinkPreview, first_draft_link};
 
+use super::composer::link_access::DraftLinkAccess;
 use super::widgets::icon;
 use crate::app_state::AppHandle;
 use crate::data::Directory;
@@ -206,6 +207,7 @@ pub struct ComposeLink {
     dismissed: Option<String>,
     pub meeting: Option<String>,
     pub lookup: Option<Task<()>>,
+    pub access: DraftLinkAccess,
 }
 
 impl ComposeLink {

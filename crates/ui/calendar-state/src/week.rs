@@ -1242,6 +1242,9 @@ fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent])
         if event.allow_time_proposals.is_none() {
             event.allow_time_proposals = old.allow_time_proposals;
         }
+        if event.sensitivity_label.is_none() {
+            event.sensitivity_label = old.sensitivity_label;
+        }
         if event.appointment.is_none() {
             event.appointment = old.appointment;
         }
@@ -1475,6 +1478,7 @@ fn demo_all_day(monday: NaiveDate) -> Vec<CalendarEvent> {
 
 /// One demo meeting with the roster and description a real invite has, for the details view.
 fn with_demo_details(event: &mut CalendarEvent) {
+    event.sensitivity_label = Some(crate::call::demo::DEMO_SENSITIVITY_LABEL);
     let attendee = |name: &str, response: ResponseType, required: bool| EventAttendee {
         name: name.to_owned(),
         address: None,

@@ -30,9 +30,7 @@ const APP_ICON_SIZE: f32 = 18.;
 
 pub fn call_window_title(state: &AppState) -> String {
     state
-        .call
-        .as_ref()
-        .map(|call| call.model.title.clone())
+        .call_title()
         .or_else(|| {
             state
                 .prejoin

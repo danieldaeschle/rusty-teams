@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "Personnes de mon organisation, sans les invités"
       specific_people: "Personnes spécifiques"
     loading: "Chargement des options de la réunion..."
+    no_label: "Aucun"
     presenters: "Qui peut présenter ?"
     phone_bypasses_lobby: "Les personnes qui se connectent peuvent contourner la salle d'attente"
     reactions: "Autoriser les réactions"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: Suivi
     rsvp: Réponse
     accepted_of: "%{accepted} sur %{total} ont accepté"
+    sensitivity: "Niveau de confidentialité"
     you_responded: "Vous avez répondu « %{reply} »"
     more_people: "et %{count} plus"
     attendees: Participants
@@ -2443,6 +2445,12 @@ composer:
     shared_with_you: "Partagé avec vous"
   delivery:
     send_as_standard: "Envoyer en priorité standard"
+  link_access:
+    now: "Une ou plusieurs personnes ont besoin de votre autorisation pour afficher ce fichier."
+    now_and_later: "Un ou plusieurs participants à cette conversation et les personnes qui rejoignent la conversation plus tard auront besoin de votre autorisation pour accéder à ce fichier."
+    later: "Les personnes qui rejoignent la conversation plus tard auront besoin de votre autorisation pour accéder à ce fichier."
+    can_view: "Les personnes de cette conversation peuvent afficher cet élément"
+    can_edit: "Les personnes de cette conversation peuvent modifier cet élément"
   draft:
     image: "Image"
   format:
@@ -3327,6 +3335,15 @@ message_row:
     phishing_help: "En savoir plus sur la protection contre l’hameçonnage"
     what_is_this: "De quoi s'agit-il ?"
   reminder_due: "Rappel : %{time}"
+  feedback_title: "Envoyer des commentaires à %{app}"
+  feedback_like: "J’aime"
+  feedback_dislike: "Je n’aime pas"
+  feedback_liked: "Qu’est-ce que vous avez aimé ?"
+  feedback_disliked: "Que s’est-il passé ?"
+  feedback_placeholder: "Donnez autant de détails que possible, mais n’incluez aucune information privée ou sensible."
+  feedback_shared: "Nous partagerons également le contenu sur lequel vous nous faites part de vos commentaires afin de contribuer à améliorer les réponses futures."
+  feedback_submit: "Envoyer"
+  feedback_sent: "Commentaires envoyés."
   edited: "Modifié"
   citation_open: "Ouvrir le lien"
   only_you: "Vous seul pouvez voir ce message"

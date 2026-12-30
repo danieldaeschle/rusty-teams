@@ -32,7 +32,7 @@ use super::card_widgets::{
 use super::image_menu::{ImageShare, with_card_image_menu};
 use super::widgets::symbol;
 use crate::app_state::{AppHandle, AppState};
-use crate::card_state::{ActionPhase, CardScope, CardState};
+use crate::card_state::{ActionPhase, CardScope, CardState, Surface};
 use crate::notice::truncated;
 use crate::render::{layout_card_blocks, render_blocks};
 use crate::theme;
@@ -283,7 +283,10 @@ pub fn card_view(
     v_flex()
         .id(ElementId::Name(format!("{id}-root").into()))
         .relative()
-        .w(px(card_width(card)))
+        .map(|root| match scope.surface {
+            Surface::Dialog => root.w_full(),
+            Surface::Message => root.w(px(card_width(card))),
+        })
         .max_w(relative(1.))
         .p(px(CARD_PADDING))
         .rounded(px(CARD_RADIUS))

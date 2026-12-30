@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "People in my org, no guests"
       specific_people: "Specific people"
     loading: "Loading the meeting options..."
+    no_label: "None"
     presenters: "Who can present"
     phone_bypasses_lobby: "People dialing in can bypass the lobby"
     reactions: "Allow reactions"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: Tracking
     rsvp: RSVP
     accepted_of: "%{accepted} of %{total} accepted"
+    sensitivity: "Sensitivity"
     you_responded: You responded "%{reply}"
     more_people: "and %{count} more"
     attendees: Attendees
@@ -2443,6 +2445,12 @@ composer:
     shared_with_you: "Shared with you"
   delivery:
     send_as_standard: "Send as standard"
+  link_access:
+    now: "One or more people will need your permission to view this file."
+    now_and_later: "One or more people in this chat and people who join the chat later will need your permission to access this file."
+    later: "People who join the chat later will need your permission to access this file."
+    can_view: "People in this chat can view this item"
+    can_edit: "People in this chat can edit this item"
   draft:
     image: "Image"
   format:
@@ -3327,6 +3335,15 @@ message_row:
     phishing_help: "Learn about phishing protection"
     what_is_this: "What's this?"
   reminder_due: "Reminder: %{time}"
+  feedback_title: "Submit feedback to %{app}"
+  feedback_like: "Like"
+  feedback_dislike: "Dislike"
+  feedback_liked: "What did you like?"
+  feedback_disliked: "What went wrong?"
+  feedback_placeholder: "Give as much detail as you can, but don't include any private or sensitive information."
+  feedback_shared: "We'll also share the content you're providing feedback on to help improve future responses."
+  feedback_submit: "Submit"
+  feedback_sent: "Feedback submitted."
   edited: "Edited"
   citation_open: "Open link"
   only_you: "Only you can see this message"

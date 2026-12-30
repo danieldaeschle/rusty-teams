@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use calling::MeetingOptions;
+use calling::meeting_options::LabelOption;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -77,6 +78,42 @@ fn choice_dropdown(
         .into_any_element()
 }
 
+fn label_dropdown(edit_options: &EditOptions, label: &LabelOption) -> AnyElement {
+    let edit_options = edit_options.clone();
+    let LabelOption { current, choices } = label.clone();
+    Button::new("options-sensitivity")
+        .label(match current.name.as_str() {
+            "" => tr("calls.options.no_label"),
+            _ => current.title(),
+        })
+        .icon(IconName::ChevronDown)
+        .ghost()
+        .h(px(FIELD_HEIGHT))
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
+            choices
+                .iter()
+                .fold(popup.min_w(px(DROPDOWN_WIDTH)), |popup, choice| {
+                    let edit_options = edit_options.clone();
+                    let picked = choice.clone();
+                    popup.item(
+                        PopupMenuItem::new(choice.title())
+                            .checked(choice.id == current.id)
+                            .on_click(move |_, _, cx| {
+                                edit_options(
+                                    &|options| {
+                                        if let Some(label) = &mut options.sensitivity_label {
+                                            label.current = picked.clone();
+                                        }
+                                    },
+                                    cx,
+                                )
+                            }),
+                    )
+                })
+        })
+        .into_any_element()
+}
+
 fn switch_field(
     id: &'static str,
     edit_options: &EditOptions,
@@ -117,6 +154,12 @@ fn options_fields(edit_options: &EditOptions, options: &MeetingOptions) -> Div {
     v_flex()
         .w_full()
         .gap(px(6.))
+        .children(options.sensitivity_label.as_ref().map(|label| {
+            option_row(
+                tr("calendar.peek.sensitivity"),
+                label_dropdown(edit_options, label),
+            )
+        }))
         .child(option_row(
             tr("calls.options.bypass_lobby"),
             choice_dropdown(

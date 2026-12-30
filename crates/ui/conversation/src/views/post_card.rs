@@ -175,7 +175,8 @@ fn message_content(
     if actions.highlight.is_some() {
         fold.folds.open(&row.key);
     }
-    let mut content = folded(content, &row.key, limit, fold);
+    let mut content = folded(content, &row.key, limit, fold)
+        .children(super::bot_feedback::feedback_buttons(row, cx));
     if !row.reactions.is_empty() {
         content = content.child(
             h_flex()

@@ -1180,6 +1180,7 @@ calls:
       people_in_my_org_no_guests: "組織内のユーザー (ゲストを除く)"
       specific_people: "特定のユーザー"
     loading: "会議のオプションを読み込んでいます..."
+    no_label: "なし"
     presenters: "発表できるユーザー"
     phone_bypasses_lobby: "ダイヤルインしているユーザーはロビーをバイパスできる"
     reactions: "リアクションを許可"
@@ -1318,6 +1319,7 @@ calendar:
     tracking: 追跡
     rsvp: 出欠確認
     accepted_of: "%{total} 人中 %{accepted} 人が承諾"
+    sensitivity: "秘密度"
     you_responded: 「%{reply}」と返信しました
     more_people: "ほか %{count} 人"
     attendees: 出席者
@@ -2110,6 +2112,12 @@ composer:
     shared_with_you: "あなたと共有"
   delivery:
     send_as_standard: "標準として送信"
+  link_access:
+    now: "このファイルを表示するためのアクセス許可が、1 人以上のユーザーに必要になります。"
+    now_and_later: "このファイルにアクセスするための許可が、このチャットに参加している 1 人以上のユーザーと、後でチャットに参加するユーザーに必要になります。"
+    later: "このファイルにアクセスするための許可が、後でチャットに参加するユーザーに必要になります。"
+    can_view: "このチャット内のユーザーがこのアイテムを表示できます"
+    can_edit: "このチャット内のユーザーがこのアイテムを編集できます"
   draft:
     image: "画像"
   format:

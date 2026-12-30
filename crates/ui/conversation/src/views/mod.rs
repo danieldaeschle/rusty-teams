@@ -1,4 +1,5 @@
 pub mod attachments;
+pub(crate) mod bot_feedback;
 #[cfg(test)]
 mod bottom_scroller_tests;
 pub mod call_card;

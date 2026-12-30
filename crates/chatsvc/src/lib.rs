@@ -58,6 +58,7 @@ pub mod receipts;
 pub mod recording_policy;
 pub mod safe_links;
 pub mod saved;
+pub mod sensitivity_labels;
 pub mod settings;
 pub mod sound_settings;
 pub mod sounds;

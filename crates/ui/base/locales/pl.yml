@@ -1346,6 +1346,7 @@ calls:
       people_in_my_org_no_guests: "Osoby z mojej organizacji, bez gości"
       specific_people: "Określone osoby"
     loading: "Wczytywanie opcji spotkania..."
+    no_label: "Brak"
     presenters: "Kto może prezentować"
     phone_bypasses_lobby: "Osoby dzwoniące mogą ominąć poczekalnię"
     reactions: "Zezwalaj na reakcje"
@@ -1496,6 +1497,7 @@ calendar:
     tracking: Śledzenie
     rsvp: Odpowiedź
     accepted_of: "Zaakceptowano: %{accepted} z %{total}"
+    sensitivity: "Poufność"
     you_responded: "Wybrano odpowiedź „%{reply}”"
     more_people: "i jeszcze %{count}"
     attendees: Uczestnicy
@@ -2443,6 +2445,12 @@ composer:
     shared_with_you: "Udostępnione Tobie"
   delivery:
     send_as_standard: "Wyślij jako standardową"
+  link_access:
+    now: "Co najmniej jedna osoba będzie potrzebować Twojej zgody na wyświetlenie tego pliku."
+    now_and_later: "Co najmniej jedna osoba w tym czacie i osoby, które dołączą do czatu później, będą potrzebować Twojej zgody na dostęp do tego pliku."
+    later: "Osoby, które dołączą do czatu później, będą potrzebować Twojej zgody na dostęp do tego pliku."
+    can_view: "Osoby w tym czacie mogą wyświetlać ten element"
+    can_edit: "Osoby w tym czacie mogą edytować ten element"
   draft:
     image: "Obraz"
   format:
@@ -3327,6 +3335,15 @@ message_row:
     phishing_help: "Dowiedz się więcej o ochronie przed wyłudzaniem informacji"
     what_is_this: "Co to jest?"
   reminder_due: "Przypomnienie: %{time}"
+  feedback_title: "Prześlij opinię do %{app}"
+  feedback_like: "Lubię to"
+  feedback_dislike: "Nie lubię"
+  feedback_liked: "Co Ci się podobało?"
+  feedback_disliked: "Co poszło nie tak?"
+  feedback_placeholder: "Podaj jak najwięcej szczegółów, ale nie uwzględniaj żadnych informacji prywatnych lub poufnych."
+  feedback_shared: "Udostępnimy również zawartość, w związku z którą chcesz przekazać opinię, aby pomóc w ulepszaniu przyszłych odpowiedzi."
+  feedback_submit: "Prześlij"
+  feedback_sent: "Przesłano opinię."
   edited: "Edytowano"
   citation_open: "Otwórz link"
   only_you: "Tylko Ty możesz zobaczyć tę wiadomość"
