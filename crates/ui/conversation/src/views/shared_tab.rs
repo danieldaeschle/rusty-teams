@@ -72,6 +72,7 @@ pub enum SharedCommand {
     Filter(MessageFilter),
     ExpandMessageCache(u64),
     RetryMessageCache(u64),
+    LoadOlderHistory(u64),
     ToggleSearch,
     UploadToChat,
     Sort(LibrarySortField),
@@ -160,6 +161,7 @@ enum MessageRow {
     More,
     Loading,
     Failed,
+    LoadOlderServer,
 }
 
 struct MessageRows {
@@ -235,12 +237,14 @@ impl MessageList {
         let now = Local::now();
         let day = now.date_naive();
         let offset = now.offset().fix();
-        let end = if view.cache_failed {
+        let end = if view.cache_failed || view.server_failed {
             Some(MessageRow::Failed)
-        } else if view.cache_loading {
+        } else if view.cache_loading || view.server_loading {
             Some(MessageRow::Loading)
         } else if view.cache_can_expand {
             Some(MessageRow::More)
+        } else if view.server_can_load_older {
+            Some(MessageRow::LoadOlderServer)
         } else {
             None
         };
@@ -344,6 +348,9 @@ pub struct MessagesView<'a> {
     pub cache_can_expand: bool,
     pub cache_loading: bool,
     pub cache_failed: bool,
+    pub server_can_load_older: bool,
+    pub server_loading: bool,
+    pub server_failed: bool,
 }
 
 pub fn download_label(state: Option<&DownloadState>) -> Option<String> {
@@ -1557,8 +1564,8 @@ fn empty_messages_copy(has_library: bool, query: &str, filter: MessageFilter) ->
     }
 }
 
-fn empty_messages_note(view: &MessagesView<'_>) -> Div {
-    match empty_messages_copy(view.has_library, view.query, view.filter) {
+fn empty_messages_note(view: &MessagesView<'_>, run: &SharedRun) -> Div {
+    let base = match empty_messages_copy(view.has_library, view.query, view.filter) {
         EmptyMessagesCopy::Note(key) => centered_note(tr(key)),
         EmptyMessagesCopy::TitleHint { title, hint } => centered()
             .flex_col()
@@ -1571,7 +1578,63 @@ fn empty_messages_note(view: &MessagesView<'_>) -> Div {
                     .text_color(theme::text_muted())
                     .child(tr(hint)),
             ),
+    };
+    if view.cache_can_expand {
+        return base;
     }
+    let generation = view.generation;
+    if view.server_loading {
+        return base.child(
+            h_flex()
+                .mt(px(8.))
+                .justify_center()
+                .items_center()
+                .gap(px(8.))
+                .child(app_ui_kit::spinner::spinner(16.))
+                .child(tr("shared_tab.messages_loading")),
+        );
+    }
+    if view.server_failed {
+        let retry = run.clone();
+        return base.child(
+            h_flex()
+                .mt(px(8.))
+                .justify_center()
+                .items_center()
+                .gap(px(8.))
+                .child(tr("shared_tab.messages_error"))
+                .child(
+                    Button::new("shared-server-history-retry")
+                        .ghost()
+                        .compact()
+                        .label(tr("common.retry"))
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            retry(SharedCommand::LoadOlderHistory(generation), window, cx);
+                        }),
+                ),
+        );
+    }
+    if view.server_can_load_older {
+        let load = run.clone();
+        let label = if view.query.trim().is_empty() {
+            tr("shared_tab.load_older_messages")
+        } else {
+            tr("shared_tab.search_older_messages")
+        };
+        return base.child(
+            Button::new("shared-search-older-server")
+                .mt(px(8.))
+                .ghost()
+                .compact()
+                .label(label)
+                .tab_stop(true)
+                .on_click(move |_, window, cx| {
+                    load(SharedCommand::LoadOlderHistory(generation), window, cx);
+                }),
+        );
+    }
+    base
 }
 
 fn new_folder_row(input: &Entity<InputState>, renaming: bool) -> Div {
@@ -1623,7 +1686,7 @@ fn search_control(
 ) -> AnyElement {
     let label = tr(match scope {
         SharedScope::Library => "shared_tab.filter_folder",
-        SharedScope::Messages => "shared_tab.filter_loaded",
+        SharedScope::Messages => "shared_tab.search_shared",
     });
     let toggle = run.clone();
     if let Some(input) = input {
@@ -2276,8 +2339,14 @@ pub fn item_row(
 pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
     let generation = view.generation;
     let snapshot = view.list.rows(&view);
+    let server_failed_only = view.server_failed && !view.cache_failed;
+    let load_older_label = if view.query.trim().is_empty() {
+        tr("shared_tab.load_older_messages")
+    } else {
+        tr("shared_tab.search_older_messages")
+    };
     let body = if snapshot.rows.is_empty() {
-        empty_messages_note(&view).into_any_element()
+        empty_messages_note(&view, run).into_any_element()
     } else {
         let scroll = view.list.scroll.clone();
         let tail = snapshot.rows.len() - 1;
@@ -2337,8 +2406,32 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
                                         .label(tr("common.retry"))
                                         .tab_stop(true)
                                         .on_click(move |_, window, cx| {
+                                            let command = if server_failed_only {
+                                                SharedCommand::LoadOlderHistory(generation)
+                                            } else {
+                                                SharedCommand::RetryMessageCache(generation)
+                                            };
+                                            run(command, window, cx);
+                                        }),
+                                )
+                                .into_any_element()
+                        }
+                        MessageRow::LoadOlderServer => {
+                            let run = row_run.clone();
+                            h_flex()
+                                .w_full()
+                                .justify_center()
+                                .items_center()
+                                .py(px(8.))
+                                .child(
+                                    Button::new("shared-load-older-server")
+                                        .ghost()
+                                        .compact()
+                                        .label(load_older_label.clone())
+                                        .tab_stop(true)
+                                        .on_click(move |_, window, cx| {
                                             run(
-                                                SharedCommand::RetryMessageCache(generation),
+                                                SharedCommand::LoadOlderHistory(generation),
                                                 window,
                                                 cx,
                                             );
