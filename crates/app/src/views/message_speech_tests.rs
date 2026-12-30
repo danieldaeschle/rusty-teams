@@ -246,7 +246,7 @@ fn the_buttons_of_a_card_are_named_and_can_be_pressed(cx: &mut TestAppContext) {
     // Windows asks a button that opens something to expand and never clicks it.
     for (button, action, told) in [
         ("Who broke it, Click", Click, "Mara did"),
-        ("Log, Collapsed", Expand, "A file is missing"),
+        ("Log", Expand, "A file is missing"),
         ("Next page", Click, "On Windows"),
         ("Expand (2 more lines)", Click, "step 12"),
     ] {
@@ -268,7 +268,7 @@ fn the_buttons_of_a_card_are_named_and_can_be_pressed(cx: &mut TestAppContext) {
         assert_eq!(button["disabled"], true, "{button}");
     }
 
-    press(&mut visual, "More actions, Collapsed", Expand);
+    press(&mut visual, "More actions", Expand);
     node(&mut visual, "Button", "Ask Jonas");
     press(&mut visual, "More actions", AccessibleAction::Collapse);
     assert!(nodes(&mut visual, "Button", "Ask Jonas").is_empty());
