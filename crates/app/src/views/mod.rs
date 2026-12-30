@@ -6,8 +6,10 @@ mod chat_list_speech_tests;
 pub mod cold_start_email;
 pub mod connection_banner;
 pub mod join_team_page;
+mod manage_team_channels;
 pub mod manage_team_page;
 mod manage_team_requests;
+mod manage_team_settings;
 mod manage_team_tags;
 #[cfg(test)]
 mod manage_team_tags_tests;

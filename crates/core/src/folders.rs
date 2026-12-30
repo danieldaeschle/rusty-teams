@@ -9,10 +9,11 @@ use chatsvc::settings::{
 };
 use chatsvc::{
     ChannelEdit, ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelTarget,
-    ChannelVisibility, ChatSection, ChatSectionSettings, CreateTeamOutcome, ExistingChannel,
-    JoinRefusal, JoinRequest, JoinableTeam, JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox,
-    NewChannel, NewTeam, Pins, TeamAdmin, TeamChange, TeamCreation, TeamMemberChange,
-    TeamMemberOutcome, UserSettings, pins::SessionTransport,
+    ChannelVisibility, ChatListing, ChatSection, ChatSectionSettings, CreateTeamOutcome,
+    DeletedChannel, ExistingChannel, JoinCodeRequest, JoinRefusal, JoinRequest, JoinableTeam,
+    JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, Pins, TeamAdmin,
+    TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamSettingChange, TeamSettings,
+    UserSettings, pins::SessionTransport,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -295,11 +296,45 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<usize>> {
         Box::pin(async { Err(Error::Unsupported("team members without chatsvc")) })
     }
+    fn deleted_channels<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<DeletedChannel>>> {
+        Box::pin(async { Err(Error::Unsupported("deleted channels without chatsvc")) })
+    }
+    fn restore_channel<'a>(
+        &'a self,
+        _channel: ExistingChannel<'a>,
+        _mailbox: Mailbox<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("deleted channels without chatsvc")) })
+    }
+    fn team_settings<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<TeamSettings>> {
+        Box::pin(async { Err(Error::Unsupported("team settings without chatsvc")) })
+    }
+    fn change_team_setting<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _change: TeamSettingChange,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("team settings without chatsvc")) })
+    }
+    fn team_join_code<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _request: JoinCodeRequest,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        Box::pin(async { Err(Error::Unsupported("team codes without chatsvc")) })
+    }
 }
 
 pub struct ChatsvcFolderSource {
     pins: Pins<SessionTransport>,
     team_admin: TeamAdmin,
+    threads: ChatListing,
     visibility: ChannelVisibility,
     settings: UserSettings,
     channel_settings: ChannelSettings,
@@ -314,6 +349,7 @@ impl ChatsvcFolderSource {
         ChatsvcFolderSource {
             pins: Pins::new(session),
             team_admin: TeamAdmin::new(session),
+            threads: ChatListing::new(session),
             visibility: ChannelVisibility::new(session),
             settings: UserSettings::new(session),
             channel_settings: ChannelSettings::new(session),
@@ -546,6 +582,54 @@ impl FolderSource for ChatsvcFolderSource {
             Ok(self
                 .team_admin
                 .answer_join_requests(group_id, user_mris, accept)
+                .await?)
+        })
+    }
+
+    fn deleted_channels<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<DeletedChannel>>> {
+        Box::pin(async move { Ok(self.team_admin.deleted_channels(team_thread_id).await?) })
+    }
+
+    fn restore_channel<'a>(
+        &'a self,
+        channel: ExistingChannel<'a>,
+        mailbox: Mailbox<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { Ok(self.team_admin.restore_channel(channel, mailbox).await?) })
+    }
+
+    fn team_settings<'a>(&'a self, team_thread_id: &'a str) -> BoxFuture<'a, Result<TeamSettings>> {
+        Box::pin(async move {
+            let thread = self.threads.thread(team_thread_id).await?;
+            TeamSettings::of_thread(&thread).ok_or(Error::Unsupported("a team without settings"))
+        })
+    }
+
+    fn change_team_setting<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        change: TeamSettingChange,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .change_team_setting(team_thread_id, change)
+                .await?)
+        })
+    }
+
+    fn team_join_code<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        request: JoinCodeRequest,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .team_join_code(team_thread_id, request)
                 .await?)
         })
     }

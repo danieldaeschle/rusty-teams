@@ -100,6 +100,10 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/beta/teams/joinRequestAdminAction?silentAction=false`, `/beta/teams/bulkJoinRequestAdminAction?silentAction=false` | POST | `crates/chatsvc/src/join_requests.rs` | accept or deny one or all of them | W | no - Graph can only add the person as a member, the request stays open |
 | `/beta/teams/create` | POST | `crates/chatsvc/src/team_admin.rs` | create a team | W | yes - `POST /teams`, but the Teams web token has no `Team.Create` |
 | `/beta/teams/{teamThreadId}`, `/beta/teams/{teamThreadId}/delete` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename a team or change its description, delete it | W | yes - `PATCH /teams/{id}`, `DELETE /groups/{id}`, but the Teams web token has no `TeamSettings.ReadWrite.All` / `Group.ReadWrite.All` |
+| `/beta/teams/{teamThreadId}/teamSettings` | PATCH | `crates/chatsvc/src/team_settings.rs` | what members and guests may do, one setting for each request (`spaceAdminSettings` as a text with `userSettings` or `guestSettings`). Read from `spaceAdminSettings` of the team's thread | W | yes - `PATCH /teams/{id}`, but the Teams web token has no `TeamSettings.ReadWrite.All` |
+| `/beta/teams/{teamThreadId}/joinCode` | GET, PUT, DELETE | `crates/chatsvc/src/team_settings.rs` | the code for joining a team: read, make a new one, remove it | R, W | no |
+| `/beta/teams/{teamThreadId}/allchannels` | PUT | `crates/chatsvc/src/deleted_channels.rs` | the deleted channels of a team (`Channels` with `Type` and `State`) | R | no |
+| `/beta/teams/{teamThreadId}/channels/{channelId}/restore` | PATCH | `crates/chatsvc/src/deleted_channels.rs` | bring back a deleted standard channel | W | no |
 | `/beta/teams/{teamThreadId}/channels` | POST | `crates/chatsvc/src/team_admin.rs` | create standard channel | W | yes - `POST /teams/{id}/channels`, but the Teams web token has no `Channel.Create` |
 | `/beta/teams/{teamThreadId}/channels/{channelId}` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename / delete standard channel | W | yes - `PATCH`/`DELETE /teams/{id}/channels/{id}`, no `Channel.ReadWrite.All` / `Channel.Delete.All` in the Teams web token |
 | `/beta/teams/{teamThreadId}/channels/{channelId}` | PATCH | `crates/chatsvc/src/team_admin.rs` | switch a standard channel between Posts and Threads with `chatModalityType` | W | no documented Graph equivalent for writing this modality |
@@ -143,6 +147,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/groups/{groupId}/archive?setSpoSiteReadOnlyForMembers=true`, `/groups/{groupId}/unarchive` | POST | `crates/chatsvc/src/team_admin.rs` | archive or restore a team | W | yes - `POST /teams/{id}/archive`, but the Teams web token has no `TeamSettings.ReadWrite.All` |
 | `/teams/{groupId}/channels?forceSync=false` | POST | `crates/chatsvc/src/team_admin.rs` | create private channel | W | yes - `POST /teams/{id}/channels` with `membershipType: private`, no `Channel.Create` in the Teams web token |
 | `/teams/{groupId}/channels/{OID:substrateGroupId@tenant}?forceSync=false` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename / delete private channel | W | yes - as for standard channels, same missing scopes |
+| `/teams/{groupId}/channels/{OID:substrateGroupId@tenant}/restore` | PATCH | `crates/chatsvc/src/deleted_channels.rs` | bring back a deleted private or shared channel | W | no |
 
 ## Presence (`presence.teams.microsoft.com/v1`)
 

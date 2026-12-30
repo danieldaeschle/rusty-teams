@@ -530,6 +530,71 @@ async fn a_team_is_changed_as_teams_does() {
 }
 
 #[tokio::test]
+async fn a_deleted_channel_is_restored_as_teams_does() {
+    use chatsvc::{ExistingChannel, Mailbox};
+
+    let recorder = Recorder::answering(json!([]));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    for (fixture, substrate_group_id) in [
+        ("restore a channel", None),
+        ("restore a shared channel", Some("private")),
+    ] {
+        let channel = ExistingChannel {
+            team_thread_id: "19:team@thread.tacv2",
+            group_id: "group",
+            channel_id: "19:channel@thread.tacv2",
+            substrate_group_id,
+        };
+        let mailbox = Mailbox {
+            object_id: "me",
+            tenant_id: "tenant",
+        };
+        admin.restore_channel(channel, mailbox).await.unwrap();
+        check(fixture, &recorder.only());
+    }
+}
+
+#[tokio::test]
+async fn the_settings_of_a_team_are_written_as_teams_does() {
+    use chatsvc::{GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange};
+
+    let recorder = Recorder::default();
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    for (fixture, change) in [
+        (
+            "let members create channels",
+            TeamSettingChange::Members(TeamPermission::CreateChannels, true),
+        ),
+        (
+            "keep guests from deleting channels",
+            TeamSettingChange::Guests(TeamPermission::DeleteChannels, false),
+        ),
+        (
+            "choose the GIFs of a team",
+            TeamSettingChange::GiphyRating(GiphyRating::Strict),
+        ),
+    ] {
+        admin
+            .change_team_setting("19:team@thread.tacv2", change)
+            .await
+            .unwrap();
+        check(fixture, &recorder.only());
+    }
+    for (fixture, request) in [
+        ("make a team code", JoinCodeRequest::New),
+        ("remove the team code", JoinCodeRequest::Remove),
+    ] {
+        let recorder = Recorder::answering(json!("ab12cd3"));
+        let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+        admin
+            .team_join_code("19:team@thread.tacv2", request)
+            .await
+            .unwrap();
+        check(fixture, &recorder.only());
+    }
+}
+
+#[tokio::test]
 async fn tag_changes_are_written_as_teams_does() {
     use chatsvc::pins::{Pins, TagChange};
 

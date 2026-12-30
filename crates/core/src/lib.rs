@@ -156,6 +156,7 @@ pub use card_widgets::{
 pub use card_width::{TargetWidth, WidthClass};
 pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
+pub use chatsvc::DeletedChannel;
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
 pub use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTags};
 pub use chatsvc::substrate_search;
@@ -176,6 +177,7 @@ pub use chatsvc::{
     JoinedByCode, LeaveTeamOutcome, RecordingPolicy, SafeLinksPolicy, TeamChange, TeamCreation,
     TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
 };
+pub use chatsvc::{GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange, TeamSettings};
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,
     TranslationStatus, TranslationTrigger, authoring_patch, behavior_patch, language_code,

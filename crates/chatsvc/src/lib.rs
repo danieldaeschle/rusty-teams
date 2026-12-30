@@ -34,6 +34,7 @@ mod json_id;
 pub use authz::forget_skype_tokens;
 pub use join_requests::{JoinRefusal, JoinRequest};
 pub use json_id::id_text;
+pub mod deleted_channels;
 pub mod language_settings;
 pub mod links;
 mod mask;
@@ -62,6 +63,7 @@ pub mod sound_settings;
 pub mod sounds;
 pub mod substrate_search;
 pub mod team_admin;
+pub mod team_settings;
 pub mod teams_cdn;
 pub mod tenants;
 pub mod thread_activity;
@@ -112,6 +114,7 @@ pub use chat_settings::{
 };
 pub use conversations::{ConversationState, Conversations};
 pub use copy_restriction::copy_blocked;
+pub use deleted_channels::DeletedChannel;
 pub use drafts::{ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts};
 pub use emotions::{EmotionReaction, MessageEmotions, parse_message_emotions, user_id_from_mri};
 pub use error::{Error, Result};
@@ -188,6 +191,9 @@ pub use team_admin::{
     ChannelEdit, ChannelPrivacy, CreateTeamOutcome, ExistingChannel, JoinableTeam, JoinedByCode,
     LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, TeamAdmin, TeamChange,
     TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy,
+};
+pub use team_settings::{
+    GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange, TeamSettings,
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};

@@ -4,7 +4,9 @@ use gpui_kit::*;
 use teams_core::{TeamMemberChange, TeamMemberOutcome};
 
 use crate::app_state::{AppEvent, AppState};
+use crate::manage_team_channels::TeamChannelsPage;
 use crate::manage_team_requests::TeamRequests;
+use crate::manage_team_settings::TeamSettingsPage;
 use crate::manage_team_tags::{TagPeople, TagsLoad, TeamPageTab};
 use crate::runtime;
 
@@ -35,6 +37,9 @@ pub struct ManageTeam {
     pub tag_people: HashMap<String, TagPeople>,
     pub open_tags: HashSet<String>,
     pub requests: TeamRequests,
+    pub settings: TeamSettingsPage,
+    pub channels: TeamChannelsPage,
+    pub archived: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -165,15 +170,12 @@ impl AppState {
     }
 
     pub fn open_manage_team(&mut self, team_id: &str, cx: &mut Context<Self>) {
-        let Some(team_name) = self
-            .sidebar
-            .teams
-            .iter()
-            .find(|team| team.team.id == team_id)
-            .map(|team| team.team.name.clone())
-        else {
+        let mut teams = self.sidebar.teams.iter();
+        let Some(team) = teams.find(|team| team.team.id == team_id) else {
             return;
         };
+        let team_name = team.team.name.clone();
+        let archived = crate::team_admin::is_archived(team);
         self.quick_view = None;
         self.search_page = None;
         self.document = None;
@@ -187,6 +189,9 @@ impl AppState {
             tag_people: HashMap::new(),
             open_tags: HashSet::new(),
             requests: TeamRequests::default(),
+            settings: TeamSettingsPage::default(),
+            channels: TeamChannelsPage::default(),
+            archived,
         });
         cx.emit(AppEvent::Sidebar);
         cx.notify();

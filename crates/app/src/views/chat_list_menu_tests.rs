@@ -309,6 +309,50 @@ fn a_file_picker_hidden_by_a_team_page_does_not_block_the_shortcuts(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn an_owner_changes_what_the_members_of_a_team_may_do(cx: &mut TestAppContext) {
+    use state::manage_team_settings::SettingsLoad;
+    use teams_core::{TeamPermission, TeamSettings};
+
+    let (mut visual, app) = shell(cx);
+    let team_id = all_teams(&visual, &app).pop_first().expect("a demo team");
+    app.update(&mut visual, |state, cx| {
+        state.open_manage_team(&team_id, cx)
+    });
+    collect(&mut visual, None);
+    click(&mut visual, "manage-team/tab/settings");
+    let settings = |visual: &VisualTestContext| -> TeamSettings {
+        app.read_with(visual, |state, _| {
+            match &state.manage_team.as_ref().unwrap().settings.load {
+                SettingsLoad::Loaded(settings) => settings.clone(),
+                other => panic!("no settings: {other:?}"),
+            }
+        })
+    };
+    assert!(settings(&visual).members_may(TeamPermission::CreatePrivateChannels));
+    click(&mut visual, "manage-team/team_page.create_channels");
+    let changed = settings(&visual);
+    assert!(!changed.members_may(TeamPermission::CreateChannels));
+    assert!(!changed.members_may(TeamPermission::CreatePrivateChannels));
+    // Nothing happens while the setting it needs is off.
+    click(&mut visual, "manage-team/team_page.create_private_channels");
+    assert_eq!(settings(&visual), changed);
+}
+
+#[gpui_kit::test]
+fn a_deleted_channel_of_a_team_is_restored(cx: &mut TestAppContext) {
+    let (mut visual, app) = shell(cx);
+    let team_id = all_teams(&visual, &app).pop_first().expect("a demo team");
+    app.update(&mut visual, |state, cx| {
+        state.open_manage_team(&team_id, cx)
+    });
+    collect(&mut visual, None);
+    click(&mut visual, "manage-team/tab/channels");
+    click(&mut visual, "manage-team/restore");
+    click(&mut visual, "manage-team/restore-channel");
+    assert!(visual.debug_bounds("manage-team/restore").is_none());
+}
+
+#[gpui_kit::test]
 fn a_document_takes_the_place_of_the_chats_until_it_is_closed(cx: &mut TestAppContext) {
     const PAGE: &str = "shell/islands/main/document";
     let (mut visual, app) = shell(cx);

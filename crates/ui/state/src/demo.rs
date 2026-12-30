@@ -3096,6 +3096,7 @@ fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
             rights: store::TeamRights {
                 owner: *team_id == "demo-team-1",
                 edit_channel: *team_id == "demo-team-1",
+                delete_channel: *team_id == "demo-team-1",
                 add_channel: true,
                 add_private_channel: true,
                 leave: true,

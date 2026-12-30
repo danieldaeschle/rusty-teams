@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
 use chatsvc::{
-    ChannelEdit, ChannelPrivacy, CreateTeamOutcome, ExistingChannel, JoinableTeam,
-    LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, TeamChange, TeamCreation, TeamMemberChange,
-    TeamMemberOutcome, TeamPrivacy,
+    ChannelEdit, ChannelPrivacy, CreateTeamOutcome, DeletedChannel, ExistingChannel,
+    JoinCodeRequest, JoinableTeam, LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, TeamChange,
+    TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy, TeamSettingChange,
+    TeamSettings,
 };
 use chrono::{Duration, Utc};
 
@@ -357,6 +358,72 @@ impl<R: Remote> SyncEngine<R> {
             log::warn!("join team: the list did not refresh: {error}");
         }
         Ok(())
+    }
+
+    pub async fn deleted_channels(&self, team_id: &str) -> Result<Vec<DeletedChannel>> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .deleted_channels(&team_thread_id)
+            .await
+    }
+
+    pub async fn restore_channel(&self, team_id: &str, channel: &DeletedChannel) -> Result<()> {
+        let team_thread_id = self.team_thread(team_id)?;
+        let (object_id, tenant_id) = self.mailbox_ids().await?;
+        let standard = channel.channel_type == "Standard";
+        let source = self.folder_source()?;
+        source
+            .restore_channel(
+                ExistingChannel {
+                    team_thread_id: &team_thread_id,
+                    group_id: team_id,
+                    channel_id: &channel.id,
+                    substrate_group_id: channel.substrate_group_id.as_deref().filter(|_| !standard),
+                },
+                Mailbox {
+                    object_id: &object_id,
+                    tenant_id: &tenant_id,
+                },
+            )
+            .await?;
+        let mut deleted = self.deleted_channel_ids();
+        if deleted.remove(&channel.id).is_some() {
+            let text = serde_json::to_string(&deleted).unwrap_or_default();
+            self.store.set_meta(META_DELETED_CHANNELS, &text)?;
+        }
+        self.refresh_teams(true).await;
+        if let Err(error) = self.refresh_team_layout(source, true).await {
+            self.report(format!("cannot refresh the team layout: {error}"));
+        }
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
+    pub async fn team_settings(&self, team_id: &str) -> Result<TeamSettings> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?.team_settings(&team_thread_id).await
+    }
+
+    pub async fn change_team_setting(
+        &self,
+        team_id: &str,
+        change: TeamSettingChange,
+    ) -> Result<()> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .change_team_setting(&team_thread_id, change)
+            .await
+    }
+
+    pub async fn team_join_code(
+        &self,
+        team_id: &str,
+        request: JoinCodeRequest,
+    ) -> Result<Option<String>> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .team_join_code(&team_thread_id, request)
+            .await
     }
 
     pub(crate) fn team_thread(&self, team_id: &str) -> Result<String> {

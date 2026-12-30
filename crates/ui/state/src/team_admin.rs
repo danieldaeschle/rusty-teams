@@ -51,6 +51,12 @@ pub fn channel_deleted_notice(channel_name: &str) -> String {
     app_base::ui_locale::tr_with("state.team_admin.deleted", &[("name", channel_name)])
 }
 
+pub(crate) fn is_archived(team: &store::SidebarTeam) -> bool {
+    team.channels.iter().any(|channel| {
+        team.channel_access(&channel.id).post_lock == Some(store::ChannelLock::TeamArchived)
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelKind {
     General,
@@ -433,9 +439,7 @@ impl AppState {
         let Some(team) = team else {
             return OwnerMenu::None;
         };
-        let archived = team.channels.iter().any(|channel| {
-            team.channel_access(&channel.id).post_lock == Some(store::ChannelLock::TeamArchived)
-        });
+        let archived = is_archived(team);
         // Of an archived team only an owner can leave.
         match (team.rights.owner, archived && team.rights.leave) {
             (true, _) => OwnerMenu::Active,

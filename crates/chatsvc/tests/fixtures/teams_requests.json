@@ -302,6 +302,61 @@
       "path": "beta/teams/19:team@thread.tacv2/delete",
       "body": null
     },
+    "let members create channels": {
+      "source": "web worker inner~4 `updateTeamSettings`, body in inner~2 module 494434, one setting for each request",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/teams/19:team@thread.tacv2/teamSettings",
+      "body": {
+        "spaceAdminSettings": "{\"userSettings\":{\"createTopic\":true,\"updateTopic\":true}}"
+      }
+    },
+    "keep guests from deleting channels": {
+      "source": "web worker inner~4 `updateTeamSettings`, body in inner~2 module 494434, one setting for each request",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/teams/19:team@thread.tacv2/teamSettings",
+      "body": {
+        "spaceAdminSettings": "{\"guestSettings\":{\"deleteTopic\":false}}"
+      }
+    },
+    "choose the GIFs of a team": {
+      "source": "web worker inner~4 `updateTeamSettings`, body in inner~2 module 494434, one setting for each request; `Strict` is 0",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/teams/19:team@thread.tacv2/teamSettings",
+      "body": {
+        "spaceAdminSettings": "{\"userSettings\":{\"giphyRating\":0}}"
+      }
+    },
+    "make a team code": {
+      "source": "web worker inner~4 `resetTeamJoinCode`",
+      "service": "middle tier",
+      "method": "PUT",
+      "path": "beta/teams/19:team@thread.tacv2/joinCode",
+      "body": null
+    },
+    "remove the team code": {
+      "source": "web worker inner~4 `removeTeamJoinCode`",
+      "service": "middle tier",
+      "method": "DELETE",
+      "path": "beta/teams/19:team@thread.tacv2/joinCode",
+      "body": null
+    },
+    "restore a channel": {
+      "source": "web worker inner~2 `RestoreChannelJob`, inner~4 `restoreChannel`",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/teams/19:team@thread.tacv2/channels/19:channel@thread.tacv2/restore",
+      "body": null
+    },
+    "restore a shared channel": {
+      "source": "web worker inner~2 `RestoreSharedChannelJob`, inner~4 `teams/${group}/channels/OID:${substrate}@${tenant}/restore`",
+      "service": "provisioning",
+      "method": "PATCH",
+      "path": "teams/group/channels/OID:private@tenant/restore",
+      "body": null
+    },
     "remove an agent from a chat": {
       "source": "captured in Teams web with a work account and a test chat, see pull request 1830",
       "service": "middle tier",

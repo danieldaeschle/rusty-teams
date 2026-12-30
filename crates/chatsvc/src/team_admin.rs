@@ -299,7 +299,7 @@ pub fn private_channel_body(channel: &NewChannel<'_>) -> Value {
 
 pub struct TeamAdmin<T: CsaTransport = SessionTransport> {
     pub(crate) middle_tier: T,
-    provisioning: T,
+    pub(crate) provisioning: T,
     pub(crate) region: String,
 }
 
@@ -656,7 +656,7 @@ impl<T: CsaTransport> TeamAdmin<T> {
             }))
     }
 
-    fn teams_url(&self, path: &str) -> String {
+    pub(crate) fn teams_url(&self, path: &str) -> String {
         format!(
             "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{path}",
             self.region
@@ -728,7 +728,7 @@ impl<T: CsaTransport> TeamAdmin<T> {
         }
     }
 
-    fn middle_tier_channel_url(&self, channel: ExistingChannel<'_>) -> String {
+    pub(crate) fn middle_tier_channel_url(&self, channel: ExistingChannel<'_>) -> String {
         format!(
             "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{}/channels/{}",
             self.region,
@@ -743,8 +743,18 @@ impl<T: CsaTransport> TeamAdmin<T> {
         substrate_group_id: &str,
         mailbox: Mailbox<'_>,
     ) -> String {
+        let channel = self.provisioning_channel_path(channel, substrate_group_id, mailbox);
+        format!("{channel}?forceSync=false")
+    }
+
+    pub(crate) fn provisioning_channel_path(
+        &self,
+        channel: ExistingChannel<'_>,
+        substrate_group_id: &str,
+        mailbox: Mailbox<'_>,
+    ) -> String {
         format!(
-            "https://teams.cloud.microsoft/fabric/{}/templates/api/teams/{}/channels/{}?forceSync=false",
+            "https://teams.cloud.microsoft/fabric/{}/templates/api/teams/{}/channels/{}",
             self.region,
             channel.group_id,
             encode(&substrate_channel_id(substrate_group_id, mailbox.tenant_id))
@@ -753,14 +763,14 @@ impl<T: CsaTransport> TeamAdmin<T> {
 }
 
 /// A refusal can also come with status 200 and only the code in the body.
-fn refusal(body: &Value, action: &str) -> Result<()> {
+pub(crate) fn refusal(body: &Value, action: &str) -> Result<()> {
     match body["errorCode"].as_str().unwrap_or_default() {
         "" => Ok(()),
         code => Err(Error::UnexpectedAnswer(format!("{action}: {code}"))),
     }
 }
 
-fn with_anchor(request: Request, mailbox: Mailbox<'_>) -> Request {
+pub(crate) fn with_anchor(request: Request, mailbox: Mailbox<'_>) -> Request {
     let mut request = with_headers(request);
     request
         .headers
