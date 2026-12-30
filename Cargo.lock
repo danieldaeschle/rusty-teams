@@ -1699,6 +1699,7 @@ dependencies = [
  "futures-util",
  "image",
  "libc",
+ "libpulse-binding",
  "libwebrtc",
  "log",
  "ndarray",
