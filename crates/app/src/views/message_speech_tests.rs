@@ -355,6 +355,12 @@ fn the_panel_and_the_people_of_a_card_open_at_a_request(cx: &mut TestAppContext)
         }
     });
     assert!(nodes(&mut visual, "Group", "Dana").is_empty());
+    press(&mut visual, "Owner", Expand);
+    visual.update(|window, cx| {
+        window.dispatch_keystroke(gpui_kit::Keystroke::parse("escape").unwrap(), cx);
+        window.request_a11y_action_for_test("Owner", Collapse, cx);
+    });
+    assert!(nodes(&mut visual, "Group", "Dana").is_empty());
 
     assert!(nodes(&mut visual, "Button", "Someone Else").is_empty());
     // The profile would come from another thread, which a test does not wait for.

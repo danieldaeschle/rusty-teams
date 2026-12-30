@@ -39,13 +39,19 @@ pub(super) fn popover_button(
     let (share, root_key) = (nested.share, nested.root_key);
     let (visibility, inputs) = (nested.initial_visibility, nested.inputs);
     let (width_class, source_name) = (nested.width_class, nested.source_name);
+    let is_open = Rc::new(Cell::new(false));
     Popover::new(ElementId::Name(panel_id.into()))
+        .on_open_change({
+            let is_open = is_open.clone();
+            move |open, _, _| is_open.set(*open)
+        })
         .anchor(Anchor::TopLeft)
         .p(px(PANEL_PADDING))
         .trigger(PopoverTrigger {
             id: ElementId::Name(format!("{button_id}-focus").into()),
             button,
             selected: false,
+            is_open,
         })
         .content(move |_, _, cx| {
             let cx: &App = cx;
@@ -81,6 +87,8 @@ struct PopoverTrigger {
     id: ElementId,
     button: CardButton,
     selected: bool,
+    /// Whether the panel is open now, also when no frame has shown it yet.
+    is_open: Rc<Cell<bool>>,
 }
 
 impl Selectable for PopoverTrigger {
@@ -106,16 +114,22 @@ impl RenderOnce for PopoverTrigger {
             .track_focus(&focus)
             .aria_label(joined([name, open_words(self.selected)]))
             .aria_expanded(self.selected);
-        opened_on_request(button, self.selected, focus)
+        self.is_open.set(self.selected);
+        opened_on_request(button, self.selected, self.is_open, focus)
     }
 }
 
 /// The popover opens and closes on mouse down, which a screen reader can't send. Its request goes
-/// the way of the Enter key on this button, once until the next frame shows what it did.
-fn opened_on_request(button: Stateful<Div>, open: bool, focus: FocusHandle) -> Stateful<Div> {
-    let answered = Cell::new(false);
+/// the way of the Enter key on this button, unless the panel already is as asked.
+fn opened_on_request(
+    button: Stateful<Div>,
+    open: bool,
+    is_open: Rc<Cell<bool>>,
+    focus: FocusHandle,
+) -> Stateful<Div> {
     let press = Rc::new(move |window: &mut Window, cx: &mut App| {
-        if answered.replace(true) {
+        let asked = !open;
+        if is_open.get() == asked {
             return;
         }
         if open {
