@@ -4044,3 +4044,13 @@ voice_note:
   retry: "Skúsiť znova"
   failed: "Hlasovú správu sa nedá prehrať"
   position: "Pozícia v hlasovej správe"
+workflows_dialog:
+  title: "Pracovné postupy"
+  select: "Vyberte pracovný postup, ktorý chcete nastaviť pre %{place}."
+  find: "Hľadať pracovné postupy"
+  notify_chat: "Upozorniť chat"
+  notify_team: "Upozorniť tím"
+  digest: "Uverejniť prehľad"
+  all: "Všetky šablóny"
+  none: "Zdá sa, že neexistujú žiadne navrhované pracovné postupy"
+  manage: "Spravovať Pracovné postupy"

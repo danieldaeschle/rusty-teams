@@ -28,6 +28,8 @@ pub mod shortcuts_dialog;
 mod shortcuts_tests;
 pub mod splash;
 mod tag_dialog;
+#[cfg(test)]
+mod workflows_dialog_tests;
 
 #[cfg(test)]
 pub(crate) use app_calendar::views::calendar_picker;

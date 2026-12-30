@@ -4044,3 +4044,13 @@ voice_note:
   retry: "Spróbuj ponownie"
   failed: "Nie można odtworzyć wiadomości głosowej"
   position: "Pozycja w wiadomości głosowej"
+workflows_dialog:
+  title: "Przepływy pracy"
+  select: "Wybierz przepływ pracy, który chcesz skonfigurować dla %{place}."
+  find: "Znajdowanie przepływów pracy"
+  notify_chat: "Powiadom czat"
+  notify_team: "Powiadom zespół"
+  digest: "Opublikuj podsumowanie"
+  all: "Wszystkie szablony"
+  none: "Wygląda na to, że nie ma żadnych sugerowanych przepływów pracy"
+  manage: "Zarządzanie funkcją Przepływy pracy"

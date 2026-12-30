@@ -23,7 +23,7 @@ use chatsvc::{
     PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy, ReminderChange,
     SafeLinksClient, SafeLinksPolicy, SavedMessage, ScheduledDraft, ScheduledDrafts, StatusNote,
     ThreadActivity, ThreadMembers, TranslateRequest, Translation, TranslationTrigger, Translator,
-    WindowDirection, WorkLocationKind,
+    WindowDirection, WorkLocationKind, WorkflowPlace, WorkflowTemplates,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -807,6 +807,10 @@ pub trait Remote {
 
     async fn user_apps(&self) -> Result<Vec<ChatApp>> {
         Err(Error::Unsupported("user apps"))
+    }
+
+    async fn workflow_templates(&self, _place: &WorkflowPlace) -> Result<WorkflowTemplates> {
+        Err(Error::Unsupported("workflow templates"))
     }
 
     async fn invoke_card(&self, _invoke: InvokeRequest) -> Result<InvokeResponse> {
@@ -2296,6 +2300,12 @@ impl Remote for Graph {
 
     async fn user_apps(&self) -> Result<Vec<ChatApp>> {
         Ok(CardActions::new(self.session()).user_apps().await?)
+    }
+
+    async fn workflow_templates(&self, place: &WorkflowPlace) -> Result<WorkflowTemplates> {
+        Ok(chatsvc::Workflows::new(self.session())
+            .templates(place)
+            .await?)
     }
 
     async fn invoke_card(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {

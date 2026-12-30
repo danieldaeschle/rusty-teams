@@ -4045,3 +4045,13 @@ voice_note:
   retry: "Erneut versuchen"
   failed: "Die Sprachnachricht lässt sich nicht abspielen"
   position: "Stelle in der Sprachnachricht"
+workflows_dialog:
+  title: "Workflows"
+  select: "Wählen Sie den Workflow aus, den Sie für %{place} einrichten möchten."
+  find: "Workflows suchen"
+  notify_chat: "Chat benachrichtigen"
+  notify_team: "Team benachrichtigen"
+  digest: "Digest posten"
+  all: "Alle Vorlagen"
+  none: "Anscheinend gibt es keine vorgeschlagenen Workflows"
+  manage: "Workflows verwalten"

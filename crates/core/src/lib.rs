@@ -99,6 +99,7 @@ mod translate_sync;
 mod translation;
 mod user_writes;
 mod voice_notes;
+mod workflows;
 mod youtube;
 
 pub use actions::{OpenedPost, RecoveredChat, SentMessage};
@@ -176,6 +177,10 @@ pub use chatsvc::{
     ChannelPrivacy, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinRefusal, JoinableTeam,
     JoinedByCode, LeaveTeamOutcome, RecordingPolicy, SafeLinksPolicy, TeamChange, TeamCreation,
     TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
+};
+pub use chatsvc::{
+    DialogLength, MANAGE_WORKFLOWS_URL, WORKFLOWS_APPS, WorkflowPlace, WorkflowTemplate,
+    WorkflowTemplates, workflow_web_link,
 };
 pub use chatsvc::{GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange, TeamSettings};
 pub use chatsvc::{

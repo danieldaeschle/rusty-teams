@@ -1309,3 +1309,13 @@ state:
     outdated: "Otra persona ha cambiado esta etiqueta. Las etiquetas se han vuelto a cargar."
   channel:
     manage_tags: "Administrar etiquetas"
+workflows_dialog:
+  title: "Flujos de trabajo"
+  select: "Seleccione el flujo de trabajo que desea configurar para %{place}."
+  find: "Encontrar flujos de trabajo"
+  notify_chat: "Notificar al chat"
+  notify_team: "Notificar a un equipo"
+  digest: "Publicar un resumen"
+  all: "Todas las plantillas"
+  none: "Al parecer, no hay flujos de trabajo sugeridos"
+  manage: "Administrar Flujos de trabajo"

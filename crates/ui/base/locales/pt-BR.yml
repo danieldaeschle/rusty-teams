@@ -4044,3 +4044,13 @@ voice_note:
   retry: "Tentar novamente"
   failed: "Não foi possível reproduzir a mensagem de voz"
   position: "Posição na mensagem de voz"
+workflows_dialog:
+  title: "Fluxos de trabalho"
+  select: "Selecione o fluxo de trabalho que você deseja configurar para %{place}."
+  find: "Localizar fluxos de trabalho"
+  notify_chat: "Notificar um chat"
+  notify_team: "Notificar uma equipe"
+  digest: "Postar um resumo"
+  all: "Todos os modelos"
+  none: "Parece que não há fluxos de trabalho sugeridos"
+  manage: "Gerenciar Fluxo de trabalho"

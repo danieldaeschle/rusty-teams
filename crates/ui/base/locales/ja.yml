@@ -3554,3 +3554,13 @@ errors:
     devtools: "devtools: %{error}"
     parse: "予期しない応答: %{error}"
     launch: "起動に失敗しました: %{error}"
+workflows_dialog:
+  title: "ワークフロー"
+  select: "%{place} に設定するワークフローを選択します。"
+  find: "ワークフローを検索する"
+  notify_chat: "チャットに通知する"
+  notify_team: "チームに通知する"
+  digest: "ダイジェストの投稿"
+  all: "すべてのテンプレート"
+  none: "提案されたワークフローがないようです"
+  manage: "ワークフローを管理"

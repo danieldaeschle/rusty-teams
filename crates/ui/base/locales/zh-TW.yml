@@ -4044,3 +4044,13 @@ voice_note:
   retry: "再試一次"
   failed: "無法播放語音訊息"
   position: "語音訊息中的位置"
+workflows_dialog:
+  title: "工作流程"
+  select: "選取您想要為 %{place} 設定的工作流程。"
+  find: "尋找工作流程"
+  notify_chat: "通知聊天訊息"
+  notify_team: "通知小組"
+  digest: "張貼摘要"
+  all: "所有範本"
+  none: "似乎沒有任何建議的工作流程"
+  manage: "管理工作流程"

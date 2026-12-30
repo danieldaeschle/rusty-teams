@@ -4044,3 +4044,13 @@ voice_note:
   retry: "다시 시도"
   failed: "음성 메시지를 재생할 수 없습니다"
   position: "음성 메시지 위치"
+workflows_dialog:
+  title: "워크플로"
+  select: "%{place}에 대해 설정하려는 워크플로를 선택합니다."
+  find: "워크플로 찾기"
+  notify_chat: "채팅 알림"
+  notify_team: "팀에게 알림"
+  digest: "요약 게시"
+  all: "모든 템플릿"
+  none: "제안된 워크플로가 없는 것 같습니다."
+  manage: "워크플로 관리"

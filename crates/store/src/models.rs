@@ -454,6 +454,7 @@ pub struct TeamRights {
     pub edit_channel: bool,
     pub delete_channel: bool,
     pub leave: bool,
+    pub add_workflow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

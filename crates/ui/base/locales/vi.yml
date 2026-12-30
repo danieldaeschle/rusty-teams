@@ -4044,3 +4044,13 @@ voice_note:
   retry: "Thử lại"
   failed: "Không thể phát tin nhắn thoại"
   position: "Vị trí trong tin nhắn thoại"
+workflows_dialog:
+  title: "Quy trình làm việc"
+  select: "Chọn quy trình làm việc bạn muốn thiết lập cho %{place}."
+  find: "Tìm quy trình làm việc"
+  notify_chat: "Thông báo cuộc trò chuyện"
+  notify_team: "Thông báo cho nhóm"
+  digest: "Đăng điểm tin"
+  all: "Tất cả các mẫu"
+  none: "Có vẻ như không có bất kỳ quy trình công việc đề xuất nào"
+  manage: "Quản lý Quy trình làm việc"

@@ -4044,3 +4044,13 @@ voice_note:
   retry: "Yeniden dene"
   failed: "Sesli mesaj oynatılamıyor"
   position: "Sesli mesajdaki konum"
+workflows_dialog:
+  title: "İş Akışları"
+  select: "%{place} için ayarlamak istediğiniz iş akışını seçin."
+  find: "İş akışlarını bulma"
+  notify_chat: "Sohbete bildirim gönder"
+  notify_team: "Bir ekibe haber verin"
+  digest: "Özet gönder"
+  all: "Tüm şablonlar"
+  none: "Önerilen iş akışı yok gibi görünüyor"
+  manage: "İş Akışları’nı Yönetme"

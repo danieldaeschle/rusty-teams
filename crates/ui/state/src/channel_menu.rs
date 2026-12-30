@@ -21,6 +21,7 @@ pub enum ChannelMenuItem {
     EditChannel,
     ManageChannel,
     CopyLink,
+    Workflows,
     LeaveChannel,
     DeleteChannel,
 }
@@ -64,6 +65,7 @@ impl ChannelMenuItem {
             ChannelMenuItem::EditChannel => app_base::ui_locale::tr("state.channel.edit"),
             ChannelMenuItem::ManageChannel => app_base::ui_locale::tr("state.channel.manage"),
             ChannelMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
+            ChannelMenuItem::Workflows => app_base::ui_locale::tr("workflows_dialog.title"),
             ChannelMenuItem::LeaveChannel => app_base::ui_locale::tr("state.channel.leave"),
             ChannelMenuItem::DeleteChannel => app_base::ui_locale::tr("state.channel.delete"),
         }
@@ -118,6 +120,7 @@ pub struct ChannelMenuState {
     pub admin: ChannelAdmin,
     /// Only a private or shared channel has members of its own.
     pub can_leave: bool,
+    pub workflows: bool,
 }
 
 impl ChannelMenuState {
@@ -158,6 +161,9 @@ pub fn channel_menu_entries(state: ChannelMenuState) -> Vec<MenuEntry<ChannelMen
         MenuEntry::Item(ChannelMenuItem::ManageChannel),
         MenuEntry::Item(ChannelMenuItem::CopyLink),
     ]);
+    if state.workflows {
+        entries.push(MenuEntry::Item(ChannelMenuItem::Workflows));
+    }
     if state.can_leave || state.admin.can_delete {
         entries.push(MenuEntry::Separator);
     }
@@ -310,6 +316,7 @@ impl AppState {
                 .is_none_or(|team| channel_shown(team, channel_id)),
             admin: self.channel_admin(channel_id),
             can_leave: self.channel_access(channel_id).can_leave,
+            workflows: self.can_set_up_workflows(channel_id),
         }
     }
 
@@ -651,6 +658,18 @@ mod tests {
     }
 
     #[test]
+    fn workflows_stand_below_the_link() {
+        let entries = channel_menu_entries(ChannelMenuState {
+            workflows: true,
+            ..ChannelMenuState::default()
+        });
+        assert_eq!(
+            channel_labels(&entries).split_off(4),
+            ["Manage channel", "Copy link", "Workflows"]
+        );
+    }
+
+    #[test]
     fn a_channel_can_move_to_a_chat_folder() {
         let movable = channel_menu_entries(ChannelMenuState {
             shown: true,
@@ -721,6 +740,7 @@ mod tests {
             in_folder: false,
             can_move: false,
             shown: true,
+            workflows: false,
             admin: ChannelAdmin {
                 can_edit: true,
                 can_delete: true,

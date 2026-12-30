@@ -4044,3 +4044,13 @@ voice_note:
   retry: "Try again"
   failed: "The voice message can't be played"
   position: "Position in the voice message"
+workflows_dialog:
+  title: "Workflows"
+  select: "Select the workflow you want to set up for %{place}."
+  find: "Find workflows"
+  notify_chat: "Notify a chat"
+  notify_team: "Notify a team"
+  digest: "Post a digest"
+  all: "All templates"
+  none: "It looks like there aren’t any suggested workflows"
+  manage: "Manage Workflows"

@@ -4044,3 +4044,13 @@ voice_note:
   retry: "重试"
   failed: "无法播放语音消息"
   position: "语音消息中的位置"
+workflows_dialog:
+  title: "工作流"
+  select: "选择要为 %{place} 设置的工作流。"
+  find: "查找工作流"
+  notify_chat: "通知聊天"
+  notify_team: "通知团队"
+  digest: "发布摘要"
+  all: "所有模板"
+  none: "似乎没有任何建议的工作流"
+  manage: "管理工作流"

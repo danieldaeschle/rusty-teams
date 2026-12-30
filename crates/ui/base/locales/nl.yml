@@ -1294,3 +1294,13 @@ state:
     outdated: "Iemand anders heeft deze tag gewijzigd. De tags zijn opnieuw geladen."
   channel:
     manage_tags: "Tags beheren"
+workflows_dialog:
+  title: "Werkstromen"
+  select: "Selecteer de werkstroom die u wilt instellen voor dit %{place}."
+  find: "Werkstromen zoeken"
+  notify_chat: "Een chatbericht sturen"
+  notify_team: "Een team op de hoogte stellen"
+  digest: "Een samenvatting posten"
+  all: "Alle sjablonen"
+  none: "Er zijn geen voorgestelde werkstromen"
+  manage: "Werkstromen beheren"

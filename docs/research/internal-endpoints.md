@@ -253,6 +253,12 @@ Teams on the web links (opened in a window, not requested by us): `crates/ui/sta
 | `/evergreen-assets/personal-expressions/v2/assets/emoticons/{id}/default/{size}_anim_f{tone}.png` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/ui-kit/src/emoticons/mod.rs` | emoticon images | R | no |
 | `/evergreen-assets/backgroundimages/config.json?v=7` + images from it | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/calling/src/background.rs` | call background catalog | R | no |
 
+## Workflows (`api.flow.microsoft.com`, token `https://service.flow.microsoft.com//.default`)
+
+| Host + path | Method | Module | Used for | R/W | Graph? |
+|---|---|---|---|---|---|
+| `/providers/Microsoft.ProcessSimple/galleries/public/teamsworkflowtemplates?$filter=...` | GET | `crates/chatsvc/src/workflows.rs` | templates of the "Workflows" dialog of a chat or channel, `{value: [{id, name, icons, configUrl}]}`. The filter names the category `microsoftteams_chat` or `microsoftteams_channel`. Source: scripts of Teams web (`services-store`, `workflowsManager`). | R | no |
+
 ## Third-party and SharePoint
 
 | Host + path | Method | Module | Used for | R/W | Graph? |

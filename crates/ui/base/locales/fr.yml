@@ -4045,3 +4045,13 @@ voice_note:
   retry: "Réessayer"
   failed: "Impossible de lire le message vocal"
   position: "Position dans le message vocal"
+workflows_dialog:
+  title: "Flux de travail"
+  select: "Sélectionnez le flux de travail que vous souhaitez configurer pour %{place}."
+  find: "Rechercher des flux de travail"
+  notify_chat: "Notifier une conversation"
+  notify_team: "Notifier une équipe"
+  digest: "Publier un condensé"
+  all: "Tous les modèles"
+  none: "Il semble qu’il n’y ait aucun flux de travail suggéré"
+  manage: "Gérer les flux de travail"

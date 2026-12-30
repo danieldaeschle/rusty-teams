@@ -14,7 +14,7 @@ use crate::card_state::{
 };
 use crate::data::{is_one_on_one, others};
 use crate::runtime;
-use crate::task_dialog::{UrlDialog, UrlDialogNext, open_url_dialog};
+use crate::task_dialog::{UrlDialog, UrlDialogNext};
 
 pub(crate) fn not_connected() -> String {
     app_base::ui_locale::tr("state.card.not_connected")
@@ -222,6 +222,10 @@ impl AppState {
         task: CardTask,
         cx: &mut Context<Self>,
     ) -> Task<UrlDialogNext> {
+        // A page opened from a menu has no card and no bot that waits for its answer.
+        if scope.message_id.is_empty() {
+            return Task::ready(UrlDialogNext::Close);
+        }
         let rating = match &task {
             CardTask::Feedback(reaction, _) => Some(*reaction),
             _ => None,
@@ -439,17 +443,7 @@ impl AppState {
                     app_icon,
                     feedback,
                 };
-                #[cfg(windows)]
-                open_url_dialog(
-                    url_dialog,
-                    self.task_dialog_host.clone(),
-                    self.engine.clone(),
-                    self.url_dialog_window,
-                    cx.entity(),
-                    cx,
-                );
-                #[cfg(not(windows))]
-                open_url_dialog(url_dialog, self.engine.clone(), cx);
+                self.show_url_dialog(url_dialog, cx);
                 if in_dialog {
                     self.close_task_dialog(cx);
                 }
