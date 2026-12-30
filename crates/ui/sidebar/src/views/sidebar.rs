@@ -1250,10 +1250,13 @@ impl SidebarView {
         });
     }
 
-    /// Whether every section and team in the open list is already collapsed.
+    /// Whether every visible section and team in the open list is already collapsed.
     fn all_sections_collapsed(&self, cx: &App) -> bool {
         let state = self.state.read(cx);
         let mut has_target = false;
+        let teams_hidden = self.tab == SidebarTab::Chats
+            && lists_channels(self.tab, state)
+            && state.collapsed.contains(TEAMS_SECTION_ID);
         if self.tab == SidebarTab::Chats {
             let section_ids = self.section_ids.borrow();
             for id in section_ids.iter().filter(|id| !is_pending_folder(id)) {
@@ -1269,10 +1272,21 @@ impl SidebarView {
                 }
             }
         }
-        if lists_channels(self.tab, state) {
+        if lists_channels(self.tab, state) && !teams_hidden {
+            let filtering = if self.tab == SidebarTab::Chats {
+                self.combined_channel_filter(cx)
+                    .as_ref()
+                    .is_some_and(ChannelFilter::is_active)
+            } else {
+                self.channel_filter.is_active()
+            };
             for entry in &state.sidebar.teams {
                 has_target = true;
-                if !self.collapsed_teams.contains(&entry.team.id) {
+                let fold = Fold::held_open(
+                    team_expanded(&entry.team.id, &self.collapsed_teams),
+                    filtering,
+                );
+                if fold.is_open() {
                     return false;
                 }
             }
