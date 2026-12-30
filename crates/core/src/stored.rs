@@ -783,7 +783,9 @@ impl FileCard {
                 .then(|| {
                     chatsvc::personal::personal_file_url(&self.open_url)
                         .and_then(|url| chatsvc::personal::personal_image_url(&url))
-                        .or_else(|| chatsvc::personal::personal_content_download_url(&self.open_url))
+                        .or_else(|| {
+                            chatsvc::personal::personal_content_download_url(&self.open_url)
+                        })
                 })
                 .flatten()
         })?;
