@@ -481,6 +481,8 @@ public class GpuiInputActivity extends NativeActivity {
                 + "});"
                 + "const list=raw.map(({id,c,ch})=>{"
                 + "const tp=c.threadProperties||{};const pr=c.properties||{};const lm=c.lastMessage||{};"
+                + "const mp=c.memberProperties||{};let rel=mp.relationshipState||{};if(typeof rel==='string'){try{rel=JSON.parse(rel);}catch(e){rel={};}}"
+                + "const request=!!rel.inQuarantine;"
                 + "const ptt=String(tp.productThreadType||'');"
                 + "const tt=String(tp.threadType||'').toLowerCase();"
                 + "const meeting=(tt==='meeting');"
@@ -500,7 +502,7 @@ public class GpuiInputActivity extends NativeActivity {
                 + "const time=__fmtTime(tsStr);"
                 + "const horizonStr=String(pr.consumptionhorizon||'').split(';')[0];"
                 + "let unread=false;try{if(lm.id&&horizonStr&&/^\\d+$/.test(String(lm.id))&&/^\\d+$/.test(horizonStr)){unread=BigInt(String(lm.id))>BigInt(horizonStr);}}catch(e){}"
-                + "return {id,title,preview,time,unread,favorite,meeting,ptt,hasCh:!!pr.consumptionhorizon,tsMs,mris:[],memberCount:-1};"
+                + "return {id,title,preview,time,unread,favorite,meeting,request,ptt,hasCh:!!pr.consumptionhorizon,tsMs,mris:[],memberCount:-1};"
                 + "});"
                 + "const unnamed=list.filter(x=>!x.title).slice(0,15);"
                 + "const allMris=new Set();"
@@ -524,7 +526,7 @@ public class GpuiInputActivity extends NativeActivity {
                 + "if(x.favorite&&myName&&x.title===myName)x.title=myName+' (You)';"
                 + "}"
                 + "list.sort((a,b)=>{if(a.favorite!==b.favorite)return a.favorite?-1:1;return b.tsMs-a.tsMs;});"
-                + "const clean=list.map(x=>({id:x.id,title:x.title,preview:x.preview,time:x.time,unread:x.unread,favorite:x.favorite,meeting:x.meeting}));"
+                + "const clean=list.map(x=>({id:x.id,title:x.title,preview:x.preview,time:x.time,unread:x.unread,favorite:x.favorite,meeting:x.meeting,request:x.request}));"
                 + "RustyBridge.onSyncChats(JSON.stringify(clean));"
                 + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
     }
@@ -664,7 +666,9 @@ public class GpuiInputActivity extends NativeActivity {
             boolean composing = BaseInputConnection.getComposingSpanStart(text) >= 0;
             if (composing || marked || text.length() > 0) {
                 String str = text.toString();
-                if (!composing && !str.isEmpty()) {
+                if (composing) {
+                    nativeOnImeText(0, str);
+                } else {
                     nativeOnImeText(1, str);
                 }
                 nativeIme(session, composing ? 0 : 1, str,

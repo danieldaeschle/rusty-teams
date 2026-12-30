@@ -46,6 +46,7 @@ static IME_DIRTY: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "android")]
 enum ImeAction {
+    Composing(String),
     Commit(String),
     Backspace,
     Enter,
@@ -82,6 +83,8 @@ struct WireChat {
     favorite: bool,
     #[serde(default)]
     meeting: bool,
+    #[serde(default)]
+    request: bool,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -149,14 +152,12 @@ pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnImeText(
     text: ::jni::objects::JString,
 ) {
     let action = match kind {
+        0 => match env.get_string(&text) {
+            Ok(val) => ImeAction::Composing(val.to_string_lossy().into_owned()),
+            Err(_) => return,
+        },
         1 => match env.get_string(&text) {
-            Ok(val) => {
-                let s = val.to_string_lossy().into_owned();
-                if s.is_empty() {
-                    return;
-                }
-                ImeAction::Commit(s)
-            }
+            Ok(val) => ImeAction::Commit(val.to_string_lossy().into_owned()),
             Err(_) => return,
         },
         2 => ImeAction::Backspace,
@@ -434,6 +435,7 @@ struct DemoChat {
     unread: bool,
     favorite: bool,
     meeting: bool,
+    request: bool,
     is_live: bool,
     messages: Vec<DemoMessage>,
 }
@@ -483,6 +485,7 @@ struct MobileShell {
     chats: Vec<DemoChat>,
     activities: Vec<DemoActivity>,
     draft: String,
+    composing: String,
     keyboard_open: bool,
     call_notice: Option<&'static str>,
     core_status: &'static str,
@@ -515,6 +518,7 @@ fn chats_from_wire(wire: Vec<WireChat>) -> Vec<DemoChat> {
                 unread: c.unread,
                 favorite: c.favorite,
                 meeting: c.meeting,
+                request: c.request,
                 is_live: true,
                 messages: Vec::new(),
             }
@@ -604,6 +608,7 @@ impl MobileShell {
             active_tab: MobileTab::Chats,
             open_chat: None,
             draft: String::new(),
+            composing: String::new(),
             keyboard_open: false,
             call_notice: None,
             core_status: "session · chatsvc · store · teams-core linked",
@@ -822,11 +827,16 @@ impl MobileShell {
 
     fn close_keyboard(&mut self) {
         self.keyboard_open = false;
+        self.composing.clear();
         #[cfg(target_os = "android")]
         jni::hide_keyboard_android();
     }
 
     fn send_message(&mut self, cx: &mut Context<Self>) {
+        if !self.composing.is_empty() {
+            self.draft.push_str(&self.composing);
+            self.composing.clear();
+        }
         let text = self.draft.trim().to_owned();
         if text.is_empty() {
             return;
@@ -865,9 +875,15 @@ impl MobileShell {
     fn apply_ime_action(&mut self, action: ImeAction, cx: &mut Context<Self>) {
         if self.open_chat.is_some() {
             match action {
-                ImeAction::Commit(s) => self.draft.push_str(&s),
+                ImeAction::Composing(s) => self.composing = s,
+                ImeAction::Commit(s) => {
+                    self.composing.clear();
+                    self.draft.push_str(&s);
+                }
                 ImeAction::Backspace => {
-                    self.draft.pop();
+                    if self.composing.pop().is_none() {
+                        self.draft.pop();
+                    }
                 }
                 ImeAction::Enter => {
                     self.send_message(cx);
@@ -877,11 +893,21 @@ impl MobileShell {
             cx.notify();
         } else if self.search_open && self.active_tab == MobileTab::Chats {
             match action {
-                ImeAction::Commit(s) => self.search_query.push_str(&s),
+                ImeAction::Composing(s) => self.composing = s,
+                ImeAction::Commit(s) => {
+                    self.composing.clear();
+                    self.search_query.push_str(&s);
+                }
                 ImeAction::Backspace => {
-                    self.search_query.pop();
+                    if self.composing.pop().is_none() {
+                        self.search_query.pop();
+                    }
                 }
                 ImeAction::Enter => {
+                    if !self.composing.is_empty() {
+                        self.search_query.push_str(&self.composing);
+                        self.composing.clear();
+                    }
                     self.close_keyboard();
                 }
             }
@@ -1145,12 +1171,13 @@ impl Render for MobileShell {
 
         let body = if let Some(chat_index) = self.open_chat {
             let messages = self.chats[chat_index].messages.clone();
-            let draft_display = if self.draft.is_empty() {
+            let draft_full = format!("{}{}", self.draft, self.composing);
+            let draft_display = if draft_full.is_empty() {
                 "Type a message...".to_owned()
             } else {
-                self.draft.clone()
+                draft_full.clone()
             };
-            let draft_color = if self.draft.is_empty() {
+            let draft_color = if draft_full.is_empty() {
                 0x888894
             } else {
                 0xF2F2F5
@@ -1313,16 +1340,19 @@ impl Render for MobileShell {
                         .enumerate()
                         .filter(|(_, c)| !c.favorite && matches(c))
                         .collect();
-                    let search_display = if self.search_query.is_empty() {
+                    let search_full = format!("{}{}", self.search_query, self.composing);
+                    let search_display = if search_full.is_empty() {
                         "Search chats...".to_owned()
                     } else {
-                        self.search_query.clone()
+                        search_full
                     };
-                    let search_color = if self.search_query.is_empty() {
+                    let search_color = if self.search_query.is_empty() && self.composing.is_empty()
+                    {
                         0x888894
                     } else {
                         0xF2F2F5
                     };
+                    let request_count = self.chats.iter().filter(|c| c.request).count();
                     let filter_pill =
                         |label: &'static str, filter: ChatFilter, cx: &mut Context<Self>| {
                             let selected = active_filter == filter;
@@ -1516,6 +1546,36 @@ impl Render for MobileShell {
                                     .child(filter_pill("All", ChatFilter::All, cx))
                                     .child(filter_pill("Unread", ChatFilter::Unread, cx))
                                     .child(filter_pill("Meetings", ChatFilter::Meetings, cx)),
+                            )
+                        })
+                        .when(signed_in && request_count > 0, |col| {
+                            col.child(
+                                div()
+                                    .w_full()
+                                    .px(px(14.))
+                                    .py(px(10.))
+                                    .rounded(px(12.))
+                                    .bg(rgb(0x28282D))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(14.))
+                                            .text_color(rgb(0xF2F2F5))
+                                            .child("Requests"),
+                                    )
+                                    .child(
+                                        div()
+                                            .px(px(8.))
+                                            .py(px(2.))
+                                            .rounded(px(10.))
+                                            .bg(rgb(0x3A261A))
+                                            .text_size(px(12.))
+                                            .text_color(rgb(0xF58A4B))
+                                            .child(request_count.to_string()),
+                                    ),
                             )
                         })
                         .when(show_pull, |col| {
