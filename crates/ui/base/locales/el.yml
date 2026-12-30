@@ -2352,6 +2352,7 @@ conversation:
     new: "Νέο νήμα"
     send_to: "Αποστολή σε: μόνο νήμα"
     send_to_both: "Αποστολή σε: νήμα και συνομιλία"
+    send_to_both_channel: "Αποστολή σε: νήμα και κανάλι"
     close: "Κλείσιμο νήματος"
   header:
     back_to_channel: Επιστροφή στο κανάλι

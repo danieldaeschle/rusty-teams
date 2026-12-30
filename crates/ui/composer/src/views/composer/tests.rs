@@ -6552,6 +6552,26 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_time_takes_back_the_choice_of_thread_and_channel(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                crate::demo::seed(&composer.app.read(cx).store);
+                composer.set_conversation_thread("demo-channel-1-1", Some("root"), window, cx);
+                composer.set_text("later", window, cx);
+                composer.set_share_in_main(true, cx);
+                assert_eq!(composer.schedule_blocker(cx), None);
+                composer.open_schedule_picker(cx);
+                assert!(composer.shares_in_main(), "no time is chosen yet");
+                composer.activate_schedule_row(window, cx);
+                assert!(composer.is_scheduling());
+                assert!(!composer.shares_in_main());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn a_reply_scheduled_in_one_thread_leaves_the_drafts_of_the_others(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {

@@ -2352,6 +2352,7 @@ conversation:
     new: "Нова гілка"
     send_to: "Надіслати до: лише гілка"
     send_to_both: "Надіслати до: гілка та чат"
+    send_to_both_channel: "Надіслати до: гілка та канал"
     close: "Закрити гілку"
   header:
     back_to_channel: Назад до каналу

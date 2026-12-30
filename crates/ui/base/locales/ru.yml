@@ -2352,6 +2352,7 @@ conversation:
     new: "Новая цепочка"
     send_to: "Отправить в: только цепочка"
     send_to_both: "Отправить в: цепочка и чат"
+    send_to_both_channel: "Отправить в: цепочка и канал"
     close: "Закрыть цепочку"
   header:
     back_to_channel: Назад к каналу

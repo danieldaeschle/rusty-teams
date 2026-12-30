@@ -65,6 +65,11 @@ impl ConversationRef {
     }
 }
 
+/// A channel, not a chat: Teams ids a channel `@thread.tacv2` (older ones `@thread.skype`).
+fn is_channel_id(id: &str) -> bool {
+    id.ends_with("@thread.tacv2") || id.ends_with("@thread.skype")
+}
+
 pub(crate) fn encode(value: &str) -> String {
     utf8_percent_encode(value, ENCODE_COMPONENT).to_string()
 }
@@ -335,7 +340,17 @@ impl<T: MessageTransport> Messages<T> {
             self.base_url,
             encode(&conversation.conversation_id())
         );
-        let body = message_body(client_message_id, html, display_name, properties, None);
+        let mut body = message_body(client_message_id, html, display_name, properties, None);
+        // Teams web names the root of a thread in the body as well as in the address. That was
+        // captured in channels only; a reply in a chat thread is sent as it was before.
+        if let ConversationRef::ChannelReply {
+            channel_id,
+            root_id,
+        } = conversation
+            && is_channel_id(channel_id)
+        {
+            body["replyChainId"] = json!(root_id);
+        }
         let answer = self
             .transport
             .send(Request::with_body(Method::Post, &url, body))

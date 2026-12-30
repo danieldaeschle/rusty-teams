@@ -2352,6 +2352,7 @@ conversation:
     new: "Yeni konu"
     send_to: "Gönder: yalnızca konu"
     send_to_both: "Gönder: konu ve sohbet"
+    send_to_both_channel: "Gönder: konu ve kanal"
     close: "Konuyu kapat"
   header:
     back_to_channel: Kanala dön

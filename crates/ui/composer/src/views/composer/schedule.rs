@@ -240,6 +240,8 @@ impl Composer {
             return;
         }
         self.importance = store::MessageImportance::Normal;
+        // As in Teams, a time takes back "thread and channel".
+        self.share_in_main = false;
         let outgoing = self.compose(cx);
         self.scheduling = Some(scheduled_content(&outgoing));
         self.scheduled_files = self.tray.hand_over_files();

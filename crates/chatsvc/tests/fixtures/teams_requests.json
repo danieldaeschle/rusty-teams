@@ -93,6 +93,31 @@
         }
       }
     },
+    "send a reply in a thread": {
+      "source": "capture of Teams web in a Threads channel, 2026-12-30: the body of a new message plus `replyChainId`; `isSharedInMain` when the reply also goes to the channel",
+      "method": "POST",
+      "path": "v1/users/ME/conversations/{thread}/messages",
+      "body": {
+        "id?": "<string>",
+        "messagetype": "RichText/Html",
+        "contenttype": "text",
+        "content": "<string>",
+        "imdisplayname": "<string>",
+        "clientmessageid": "<string>",
+        "replyChainId": "<string>",
+        "amsreferences?": "<array>",
+        "properties": {
+          "importance?": "<string>",
+          "subject?": "<string>",
+          "cards?": "<string>",
+          "links?": "<string>",
+          "mentions?": "<string>",
+          "files?": "<string>",
+          "qtdMsgs?": "<string>",
+          "isSharedInMain?": true
+        }
+      }
+    },
     "edit a message": {
       "source": "chunk 129368 `eu`, the same body as for a new message",
       "method": "PUT",

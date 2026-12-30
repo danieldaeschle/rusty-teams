@@ -2352,6 +2352,7 @@ conversation:
     new: "Nouveau fil"
     send_to: "Envoyer à : fil uniquement"
     send_to_both: "Envoyer à : fil et conversation"
+    send_to_both_channel: "Envoyer à : fil et canal"
     close: "Fermer le fil"
   header:
     back_to_channel: Retour au canal

@@ -2352,6 +2352,7 @@ conversation:
     new: "Chuỗi mới"
     send_to: "Gửi đến: chỉ chuỗi"
     send_to_both: "Gửi đến: chuỗi và trò chuyện"
+    send_to_both_channel: "Gửi đến: chuỗi và kênh"
     close: "Đóng chuỗi"
   header:
     back_to_channel: "Quay lại kênh"

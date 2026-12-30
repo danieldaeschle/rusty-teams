@@ -2352,6 +2352,7 @@ conversation:
     new: "Nuovo thread"
     send_to: "Invia a: solo thread"
     send_to_both: "Invia a: thread e chat"
+    send_to_both_channel: "Invia a: thread e canale"
     close: "Chiudi thread"
   header:
     back_to_channel: Torna al canale

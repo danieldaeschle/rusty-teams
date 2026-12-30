@@ -56,7 +56,7 @@ impl<R: Remote> SyncEngine<R> {
             &files_property(&extras.files),
         )
         .ok_or(Error::Unsupported(
-            "a team, channel or tag mention in a chat",
+            "a team or tag mention that only has its Graph id",
         ))?;
         if extras.share_in_main && root_id.is_some() {
             properties["isSharedInMain"] = json!(true);

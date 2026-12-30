@@ -2352,6 +2352,7 @@ conversation:
     new: "خيط جديد"
     send_to: "إرسال إلى: الخيط فقط"
     send_to_both: "إرسال إلى: الخيط والدردشة"
+    send_to_both_channel: "إرسال إلى: الخيط والقناة"
     close: "إغلاق الخيط"
   header:
     back_to_channel: العودة إلى القناة

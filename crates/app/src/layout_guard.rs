@@ -7307,6 +7307,65 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn the_send_to_choice_of_a_threads_channel_stays_inside_its_pane(cx: &mut TestAppContext) {
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1100.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel("demo-channel-1-2".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(THREAD_FOOTER_TAG));
+        let footer = visual.debug_bounds(THREAD_FOOTER_TAG).expect("footer");
+        visual.simulate_click(footer.center(), Default::default());
+        let mut thread_only_width = None;
+        for language in ["en", "de", "fr", "ru", "vi"] {
+            app_base::ui_locale::apply_locale(language);
+            collect(&mut visual, Some(THREAD_PANE_SEND_TO_TAG));
+            let pane = visual.debug_bounds(THREAD_PANE_TAG).expect("pane");
+            let choice = visual
+                .debug_bounds(THREAD_PANE_SEND_TO_TAG)
+                .expect("the choice, not the text, in a Threads channel");
+            assert!(
+                choice.left() >= pane.left() && choice.right() <= pane.right(),
+                "{language}: the choice {choice:?} must stay inside the pane {pane:?}"
+            );
+            thread_only_width.get_or_insert(choice.size.width);
+        }
+        // The longer label, "thread and channel": open the menu, take its second entry.
+        app_base::ui_locale::apply_locale("en");
+        collect(&mut visual, Some(THREAD_PANE_SEND_TO_TAG));
+        let choice = visual
+            .debug_bounds(THREAD_PANE_SEND_TO_TAG)
+            .expect("choice");
+        visual.simulate_click(choice.center(), Default::default());
+        collect(&mut visual, Some(THREAD_PANE_SEND_TO_TAG));
+        visual.simulate_keystrokes("down down enter");
+        collect(&mut visual, Some(THREAD_PANE_SEND_TO_TAG));
+        for language in ["en", "de", "fr", "ru", "vi"] {
+            app_base::ui_locale::apply_locale(language);
+            collect(&mut visual, Some(THREAD_PANE_SEND_TO_TAG));
+            let pane = visual.debug_bounds(THREAD_PANE_TAG).expect("pane");
+            let choice = visual
+                .debug_bounds(THREAD_PANE_SEND_TO_TAG)
+                .expect("the choice stays");
+            assert!(
+                choice.left() >= pane.left() && choice.right() <= pane.right(),
+                "{language}: the long label {choice:?} must stay inside the pane {pane:?}"
+            );
+            if language == "en" {
+                assert!(
+                    Some(choice.size.width) > thread_only_width,
+                    "the menu entry was taken: the label is longer now"
+                );
+            }
+        }
+    }
+
+    #[gpui_kit::test]
     fn the_thread_pane_is_resized_by_dragging_its_left_edge(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);

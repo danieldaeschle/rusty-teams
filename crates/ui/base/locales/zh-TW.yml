@@ -2352,6 +2352,7 @@ conversation:
     new: "新討論串"
     send_to: "傳送至：僅討論串"
     send_to_both: "傳送至：討論串和聊天"
+    send_to_both_channel: "傳送至：討論串和頻道"
     close: "關閉討論串"
   header:
     back_to_channel: 返回頻道

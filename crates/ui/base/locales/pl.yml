@@ -2352,6 +2352,7 @@ conversation:
     new: "Nowy wątek"
     send_to: "Wyślij do: tylko wątek"
     send_to_both: "Wyślij do: wątek i czat"
+    send_to_both_channel: "Wyślij do: wątek i kanał"
     close: "Zamknij wątek"
   header:
     back_to_channel: Wróć do kanału

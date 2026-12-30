@@ -145,21 +145,22 @@ impl<R: Remote> SyncEngine<R> {
                 });
             }
             (Conversation::Chat, Some(root_id)) => {
-                let sent = self
-                    .send_via_chatsvc(
-                        &ConversationRef::channel_reply(conversation_id, root_id),
-                        Some(root_id),
-                        &html,
-                        &mentions,
-                        extras,
-                        &[],
-                    )
-                    .await?;
-                let record = self.cache_sent(conversation_id, &sent.message, &sent.html, extras)?;
-                return Ok(SentMessage {
-                    record,
-                    kept_target_draft: false,
-                });
+                return self
+                    .send_reply_via_chatsvc(conversation_id, root_id, &html, &mentions, extras)
+                    .await;
+            }
+            // Graph has no way to send a reply to the channel as well; Teams' own service does.
+            (Conversation::Channel { .. }, Some(root_id)) if extras.share_in_main => {
+                // Teams web was not seen sending these to a channel; the quote path refuses
+                // them for a channel too.
+                if !extras.images.is_empty() || !extras.files.is_empty() {
+                    return Err(Error::Unsupported(
+                        "a picture or file in a channel reply for thread and channel",
+                    ));
+                }
+                return self
+                    .send_reply_via_chatsvc(conversation_id, root_id, &html, &mentions, extras)
+                    .await;
             }
             (Conversation::Channel { team_id }, Some(root_id)) => {
                 self.remote
@@ -180,6 +181,32 @@ impl<R: Remote> SyncEngine<R> {
             }
         };
         let record = self.cache_sent(conversation_id, &sent, &html, extras)?;
+        Ok(SentMessage {
+            record,
+            kept_target_draft: false,
+        })
+    }
+
+    /// A reply in a thread of a chat, or of a channel when it goes to the channel as well.
+    async fn send_reply_via_chatsvc(
+        &self,
+        conversation_id: &str,
+        root_id: &str,
+        html: &str,
+        mentions: &[OutgoingMention],
+        extras: &MessageExtras,
+    ) -> Result<SentMessage> {
+        let sent = self
+            .send_via_chatsvc(
+                &ConversationRef::channel_reply(conversation_id, root_id),
+                Some(root_id),
+                html,
+                mentions,
+                extras,
+                &[],
+            )
+            .await?;
+        let record = self.cache_sent(conversation_id, &sent.message, &sent.html, extras)?;
         Ok(SentMessage {
             record,
             kept_target_draft: false,
@@ -376,6 +403,13 @@ impl<R: Remote> SyncEngine<R> {
             .await?
         {
             return self.cache_sent(conversation_id, &sent, &html, extras);
+        }
+        // Graph has no flag for the channel: a reply for both is refused, never sent for the
+        // thread alone.
+        if extras.share_in_main && matches!(conversation, Conversation::Channel { .. }) {
+            return Err(Error::Unsupported(
+                "a quoted reply for thread and channel with a picture, a file or a team or tag mention",
+            ));
         }
         let sent = match (&conversation, &root_id) {
             (Conversation::Channel { team_id }, Some(root_id)) => {

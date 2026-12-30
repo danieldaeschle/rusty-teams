@@ -2352,6 +2352,7 @@ conversation:
     new: "Nové vlákno"
     send_to: "Odoslať do: iba vlákno"
     send_to_both: "Odoslať do: vlákno a chat"
+    send_to_both_channel: "Odoslať do: vlákno a kanál"
     close: "Zavrieť vlákno"
   header:
     back_to_channel: Späť na kanál
