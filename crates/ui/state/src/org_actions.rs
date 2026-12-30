@@ -21,6 +21,8 @@ pub enum OpenTarget {
         conversation_id: String,
         message_id: String,
     },
+    /// The Activity tab.
+    Activity,
 }
 
 /// What the window does for an org: show it, or leave it after Microsoft refused its sign-in.
@@ -143,6 +145,19 @@ impl AppState {
             org: org.clone(),
             open: None,
         }));
+    }
+
+    /// Shows `org` of this account, also from another account's window.
+    pub fn bring_org(&mut self, org: &Org, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::Org(OrgRequest::Show {
+            org: org.clone(),
+            open: None,
+        }));
+    }
+
+    /// Brings this org to the window with its Activity tab, also from another account.
+    pub fn show_activity_here(&mut self, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::Org(OrgRequest::OpenHere(OpenTarget::Activity)));
     }
 
     /// Brings this org to the window, also from another account, and opens the message.

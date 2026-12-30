@@ -616,6 +616,17 @@ rail:
   calendar: Kalendár
   calls: Hovory
   agents: Agenti
+  other_orgs: "Aktivita v iných kontách a organizáciách"
+  unread_chats: "Neprečítané správy v chate"
+  unread_channels: "Tímy a kanály"
+  switch_org: "Prepnúť"
+  pin_org: "Pripnúť túto organizáciu"
+  unpin_org: "Zrušiť pripnutie tejto organizácie"
+  pins_full: "Pripnutý je maximálny počet nájomníkov. Ak chcete pridať ďalšie, zrušte pripnutie jedného."
+  all_activity: "Zobraziť všetky aktivity"
+  caught_up: "Všetko máte vybavené!"
+  org_signed_out: "Ak chcete vidieť novú aktivitu, musíte sa prihlásiť do tejto organizácie alebo aplikácie Teams."
+  current_org: "Aktuálna organizácia"
   shortcut_activity: Otvoriť Aktivitu
   shortcut_chats: Zobraziť chaty
   shortcut_channels: Zobraziť kanály

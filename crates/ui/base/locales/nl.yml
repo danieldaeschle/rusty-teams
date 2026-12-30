@@ -319,6 +319,17 @@ rail:
   calendar: Agenda
   calls: Gesprekken
   agents: Agents
+  other_orgs: "Activiteit in andere accounts en organisaties"
+  unread_chats: "Ongelezen chatberichten"
+  unread_channels: "Teams en kanalen"
+  switch_org: "Overschakelen"
+  pin_org: "Deze organisatie vastmaken"
+  unpin_org: "Deze organisatie losmaken"
+  pins_full: "Het maximum aantal tenants is vastgemaakt. Ontkoppel er een om een andere toe te voegen."
+  all_activity: "Alle activiteiten bekijken"
+  caught_up: "Je bent helemaal bij!"
+  org_signed_out: "Voor deze organisatie of Teams moet u zich aanmelden om nieuwe activiteiten te zien."
+  current_org: "Huidige organisatie"
   shortcut_activity: Activiteit openen
   shortcut_chats: Chats tonen
   shortcut_channels: Kanalen tonen

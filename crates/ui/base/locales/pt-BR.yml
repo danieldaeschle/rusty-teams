@@ -616,6 +616,17 @@ rail:
   calendar: Calendário
   calls: Chamadas
   agents: Agentes
+  other_orgs: "Atividade em outras contas e organizações"
+  unread_chats: "Mensagens de chat não lidas"
+  unread_channels: "Equipes e Canais"
+  switch_org: "Alternar"
+  pin_org: "Fixar esta organização"
+  unpin_org: "Desafixar esta organização"
+  pins_full: "O máximo de locatários está fixado. Desafixe um para adicionar outro."
+  all_activity: "Ver todas as atividades"
+  caught_up: "Você está atualizado!"
+  org_signed_out: "Esta organização ou o Teams precisa que você entre para ver a nova atividade."
+  current_org: "Organização atual"
   shortcut_activity: Abrir Atividade
   shortcut_chats: Mostrar Chats
   shortcut_channels: Mostrar Canais

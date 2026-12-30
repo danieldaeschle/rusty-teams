@@ -4,6 +4,7 @@ use gpui_kit::component::{tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::org_activity::OrgActivityBar;
 use super::shortcuts::{keys_for_label, number_tabs};
 use super::sidebar::spoken::unread_words;
 use super::sidebar::{SidebarTab, SidebarView};
@@ -224,6 +225,7 @@ pub struct RailView {
     runs: Option<Entity<AgentRuns>>,
     order: Vec<SidebarTab>,
     menu_open: bool,
+    other_orgs: Entity<OrgActivityBar>,
     _observations: Vec<Subscription>,
 }
 
@@ -304,6 +306,7 @@ impl RailView {
         RailView {
             order: order_from(&saved.unwrap_or_default()),
             menu_open: false,
+            other_orgs: cx.new(|_| OrgActivityBar::new(state.clone())),
             state,
             activity,
             sidebar,
@@ -501,11 +504,10 @@ impl Render for RailView {
             .enumerate()
             .map(|(index, item)| self.item(index, item, &shown, item.tab == active, cx))
             .collect();
-        v_flex()
+        let tabs = v_flex()
             .id("rail")
             .role(Role::TabList)
             .aria_size_of_set(entries.len())
-            .debug_selector(|| "shell/islands/rail".into())
             // The others make room while the entry is on its way.
             .on_drag_move(
                 cx.listener(move |rail, event: &DragMoveEvent<DraggedTab>, _, cx| {
@@ -515,12 +517,18 @@ impl Render for RailView {
                     rail.move_tab(tab, &shown, to, cx);
                 }),
             )
+            .w_full()
+            .items_center()
+            .gap(px(ITEM_GAP))
+            .children(entries);
+        v_flex()
+            .debug_selector(|| "shell/islands/rail".into())
             .w(px(RAIL_WIDTH))
             .h_full()
             .flex_none()
-            .items_center()
-            .gap(px(ITEM_GAP))
-            .children(entries)
+            .justify_between()
+            .child(tabs)
+            .child(self.other_orgs.clone())
     }
 }
 

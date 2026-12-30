@@ -15,6 +15,7 @@ use super::{
 use crate::app_state::{AppEvent, AppHandle, AppState, Mode};
 use crate::loaded_orgs::GuestSetup;
 use crate::org_actions::{OpenTarget, OrgRequest};
+use crate::views::org_activity::{OTHER_ORGS_TAG, OrgActivityBar};
 use crate::views::shell::install_globals;
 use crate::views::status_menu::own_status_button;
 
@@ -223,4 +224,64 @@ fn a_link_opened_while_the_state_changes_reaches_the_browser(cx: &mut TestAppCon
     first.update(cx, |_, cx| app_base::open_link::open_url(cx, sheet));
     cx.run_until_parked();
     assert_eq!(cx.opened_url(), Some(format!("{sheet}?web=1")));
+}
+
+#[gpui_kit::test]
+fn the_app_bar_shows_and_pins_the_activity_of_another_account(cx: &mut TestAppContext) {
+    let (accounts, first, second) = two_accounts(cx);
+    for (state, name) in [(&first, "first"), (&second, "second")] {
+        state.update(cx, |state, _| state.account = Account::named(name).unwrap());
+    }
+    cx.update(|cx| install_globals(&first, UserInput::new(), cx));
+    let bar = cx.new(|_| OrgActivityBar::new(first.clone()));
+    let shown = bar.clone();
+    let (_, window) = cx.add_window_view(|_, _| Corner(shown));
+    let press = |window: &mut gpui_kit::VisualTestContext, tag: &'static str| {
+        draw(window);
+        let bounds = window
+            .debug_bounds(tag)
+            .unwrap_or_else(|| panic!("{tag} is not there"));
+        window.simulate_click(bounds.center(), Default::default());
+        draw(window);
+    };
+    let there = |window: &mut gpui_kit::VisualTestContext, tag: &'static str| {
+        draw(window);
+        window.debug_bounds(tag).is_some()
+    };
+    const UNREAD_CHATS: &str = "rail.unread_chats-second/";
+    assert!(!there(window, UNREAD_CHATS));
+    press(window, OTHER_ORGS_TAG);
+    assert!(there(window, UNREAD_CHATS));
+
+    press(window, "org-pin/second/");
+    assert!(!there(window, UNREAD_CHATS), "the panel closes");
+    let saved = first.read_with(window, |state, _| {
+        state.store.meta("appearance.pinned_orgs").unwrap()
+    });
+    assert_eq!(saved.as_deref(), Some("second/"));
+    press(window, OTHER_ORGS_TAG);
+    assert!(
+        !there(window, UNREAD_CHATS),
+        "a pinned org has a place of its own"
+    );
+    window.simulate_keystrokes("escape");
+    press(window, "pinned-org/second/");
+    press(window, UNREAD_CHATS);
+    window.update(|_, cx| assert_eq!(accounts.read(cx).shown(cx), second));
+}
+
+struct Corner(Entity<OrgActivityBar>);
+
+impl Render for Corner {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().flex().items_end().child(self.0.clone())
+    }
+}
+
+fn draw(window: &mut gpui_kit::VisualTestContext) {
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
 }

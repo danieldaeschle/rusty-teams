@@ -524,6 +524,17 @@ rail:
   calendar: 予定表
   calls: 通話
   agents: エージェント
+  other_orgs: "他のアカウントと組織でのアクティビティ"
+  unread_chats: "チャットの未読メッセージ"
+  unread_channels: "チームとチャネル"
+  switch_org: "切り替え"
+  pin_org: "この組織をピン留めする"
+  unpin_org: "この組織のピン留めを外す"
+  pins_full: "最大数のテナントがピン留めされています。1 つのピン留めを外して別のテナントを追加してください。"
+  all_activity: "すべてのアクティビティを表示する"
+  caught_up: "未読はありません"
+  org_signed_out: "この組織または Teams では、新しいアクティビティを表示するためにサインインする必要があります。"
+  current_org: "現在の組織"
   shortcut_activity: アクティビティを開く
   shortcut_chats: チャットを表示
   shortcut_channels: チャネルを表示

@@ -616,6 +616,17 @@ rail:
   calendar: Kalender
   calls: Anrufe
   agents: Agents
+  other_orgs: "Aktivitäten in anderen Konten und Organisationen"
+  unread_chats: "Ungelesene Chatnachrichten"
+  unread_channels: "Teams und Kanäle"
+  switch_org: "Wechseln"
+  pin_org: "Diese Organisation anheften"
+  unpin_org: "Diese Organisation lösen"
+  pins_full: "Die maximale Anzahl an Mandanten ist angeheftet. Lösen Sie einen, um einen weiteren hinzuzufügen."
+  all_activity: "Alle Aktivitäten anzeigen"
+  caught_up: "Sie sind auf dem neuesten Stand!"
+  org_signed_out: "Diese Organisation oder Teams erfordert, dass Sie sich anmelden, um neue Aktivitäten anzuzeigen."
+  current_org: "Aktuelle Organisation"
   shortcut_activity: Aktivität öffnen
   shortcut_chats: Chats anzeigen
   shortcut_channels: Kanäle anzeigen

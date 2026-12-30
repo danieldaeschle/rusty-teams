@@ -4897,6 +4897,7 @@ mod tests {
             can_add_account: |_| false,
             add_account: |_| {},
             activity_for: |_, _| None,
+            open_activity: |_, _, _| None,
             confirm_sign_out: |_, _, _| {},
             quit_would_ask: |_| false,
             request_quit: |_| {},

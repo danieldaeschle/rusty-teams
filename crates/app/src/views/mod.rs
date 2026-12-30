@@ -58,6 +58,8 @@ pub(crate) use app_conversation::views::{
 #[cfg(test)]
 pub(crate) use app_people::views::new_chat;
 pub(crate) use app_people::views::{citation_card, profile_card, search_page, switcher};
+#[cfg(test)]
+pub(crate) use app_sidebar::views::org_activity;
 pub(crate) use app_sidebar::views::{
     activity_panel, downloads_dialog, rail, sidebar, status_menu, status_message_dialog,
     window_zoom,

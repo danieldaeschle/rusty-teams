@@ -616,6 +616,17 @@ rail:
   calendar: Calendar
   calls: Calls
   agents: Agents
+  other_orgs: "Activity in other accounts and orgs"
+  unread_chats: "Unread chat messages"
+  unread_channels: "Teams and channels"
+  switch_org: "Switch"
+  pin_org: "Pin this org"
+  unpin_org: "Unpin this org"
+  pins_full: "Maximum tenants are pinned. Unpin one to add another."
+  all_activity: "See all activity"
+  caught_up: "You're all caught up!"
+  org_signed_out: "This org or Teams needs you to sign in to see new activity."
+  current_org: "Current org"
   shortcut_activity: Open Activity
   shortcut_chats: Show Chats
   shortcut_channels: Show Channels

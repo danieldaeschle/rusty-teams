@@ -616,6 +616,17 @@ rail:
   calendar: Takvim
   calls: Aramalar
   agents: "Aracılar"
+  other_orgs: "Diğer hesaplardaki ve kuruluşlardaki etkinlikler"
+  unread_chats: "Cevapsız sohbet mesajları"
+  unread_channels: "Ekipler ve kanallar"
+  switch_org: "Geçiş Yap"
+  pin_org: "Bu kuruluşu sabitle"
+  unpin_org: "Bu kuruluşun sabitlemesini kaldır"
+  pins_full: "Sabitlenebilecek en fazla kiracı sayısına ulaşıldı. Başka bir tane eklemek için birini kaldırın."
+  all_activity: "Tüm etkinliği gör"
+  caught_up: "Tümünü gördünüz!"
+  org_signed_out: "Bu kuruluş veya Teams yeni etkinliği görmek için oturum açmanızı gerektiriyor."
+  current_org: "Geçerli kuruluş"
   shortcut_activity: Etkinlik'i aç
   shortcut_chats: Sohbetleri göster
   shortcut_channels: Kanalları göster

@@ -734,27 +734,34 @@ impl<'a> ReactionImages<'a> {
 }
 
 fn kind_marker(entry: &Entry, row_group: SharedString) -> Div {
-    let marker = marker_frame(row_group);
-    let muted_icon = |name: IconName| icon(name, 10., theme::text_muted());
+    marker_frame(row_group).child(kind_glyph(entry, 10.))
+}
+
+/// The sign for what an entry is about.
+pub(super) fn kind_glyph(entry: &Entry, size: f32) -> AnyElement {
+    let muted_icon = |name: IconName| icon(name, size, theme::text_muted()).into_any_element();
+    let red_icon = |name: IconName| icon(name, size, theme::red()).into_any_element();
     match entry.kind {
-        Kind::Mention => marker
+        Kind::Mention => div()
+            .text_size(px(size))
             .text_color(theme::accent_text())
             .font_weight(FontWeight::BOLD)
-            .child("@"),
-        Kind::Reaction => marker.child(muted_icon(IconName::Heart)),
-        Kind::MissedCall => marker.child(icon(IconName::PhoneOff, 10., theme::red())),
-        Kind::Reply => marker.child(muted_icon(IconName::Reply)),
-        Kind::Call => marker.child(muted_icon(IconName::Phone)),
-        Kind::Posted => marker.child(muted_icon(IconName::MessageSquare)),
-        Kind::Team => marker.child(muted_icon(IconName::Users)),
-        Kind::App => marker.child(muted_icon(IconName::AppWindow)),
-        Kind::Other => marker.child(match entry.activity_type.as_str() {
-            "priority" => icon(POLICY_ICON, 10., theme::red()),
+            .child("@")
+            .into_any_element(),
+        Kind::Reaction => muted_icon(IconName::Heart),
+        Kind::MissedCall => red_icon(IconName::PhoneOff),
+        Kind::Reply => muted_icon(IconName::Reply),
+        Kind::Call => muted_icon(IconName::Phone),
+        Kind::Posted => muted_icon(IconName::MessageSquare),
+        Kind::Team => muted_icon(IconName::Users),
+        Kind::App => muted_icon(IconName::AppWindow),
+        Kind::Other => match entry.activity_type.as_str() {
+            "priority" => red_icon(POLICY_ICON),
             "dueReminder" | "dueReminderInChat" => muted_icon(IconName::AlarmClock),
             "threadActivity" => muted_icon(IconName::MessageSquare),
             "joinInvite" => muted_icon(IconName::Users),
             _ => muted_icon(IconName::Bell),
-        }),
+        },
     }
 }
 
@@ -800,8 +807,11 @@ impl<'a> SidebarIndex<'a> {
     }
 }
 
-#[cfg(test)]
-fn headline(entry: &Entry, sidebar: &Sidebar, resolved_names: &HashMap<String, String>) -> String {
+pub(super) fn headline(
+    entry: &Entry,
+    sidebar: &Sidebar,
+    resolved_names: &HashMap<String, String>,
+) -> String {
     headline_with_index(entry, &SidebarIndex::new(sidebar), resolved_names)
 }
 

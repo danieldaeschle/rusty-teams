@@ -616,6 +616,17 @@ rail:
   calendar: التقويم
   calls: المكالمات
   agents: الوكلاء
+  other_orgs: "النشاط في حسابات أخرى أو مؤسسات أخرى"
+  unread_chats: "رسائل الدردشة غير المقروءة"
+  unread_channels: "الفرق والقنوات"
+  switch_org: "تبديل"
+  pin_org: "تثبيت هذه المؤسسة"
+  unpin_org: "إزالة تثبيت هذه المؤسسة"
+  pins_full: "تم تثبيت الحد الأقصى للمستأجرين. قم بإلغاء تثبيت أحدها لإضافة آخر."
+  all_activity: "عرض كل الأنشطة"
+  caught_up: "لقد اطلعت على كل شيء هنا!"
+  org_signed_out: "تحتاج هذه المؤسسة أو Teams منك تسجيل الدخول للاطلاع على نشاط جديد."
+  current_org: "المؤسسة الحالية"
   shortcut_activity: فتح النشاط
   shortcut_chats: عرض المحادثات
   shortcut_channels: عرض القنوات

@@ -600,6 +600,17 @@ pub fn any_unread_channel(sidebar: &Sidebar) -> bool {
         .any(team_has_unread)
 }
 
+pub fn unread_channel_count(sidebar: &Sidebar) -> usize {
+    let teams = sidebar.teams.iter().filter(|team| !team.hidden);
+    let shown = |team: &SidebarTeam| {
+        let unread = |channel: &&ChannelRecord| {
+            channel_shows_unread(team, channel) && channel_shown(team, &channel.id)
+        };
+        team.channels.iter().filter(unread).count()
+    };
+    teams.map(shown).sum()
+}
+
 fn is_meeting(chat: &ChatRecord) -> bool {
     chat.kind.eq_ignore_ascii_case("meeting")
 }

@@ -10,6 +10,7 @@ const KEYS: &[&str] = &[
     "agents.settings",
     "agents.token",
     "app_icon",
+    "appearance.pinned_orgs",
     "appearance.rail_order",
     "appearance.settings",
     "ask_where_to_save_files",

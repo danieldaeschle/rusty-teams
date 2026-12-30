@@ -5,6 +5,7 @@ pub mod create_team_dialog;
 pub mod downloads_dialog;
 pub mod last_views;
 mod leave_team_dialog;
+pub mod org_activity;
 pub mod rail;
 pub mod section_dialog;
 mod section_icon;

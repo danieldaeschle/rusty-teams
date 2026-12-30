@@ -36,6 +36,9 @@ pub struct AppHooks {
     pub can_add_account: fn(&App) -> bool,
     pub add_account: fn(&mut App),
     pub activity_for: fn(&Entity<AppState>, &App) -> Option<Entity<ActivityCenter>>,
+    /// The same, made when the org never showed.
+    pub open_activity:
+        fn(&Entity<AppState>, &mut Window, &mut App) -> Option<Entity<ActivityCenter>>,
     pub confirm_sign_out: fn(&Entity<AppState>, &mut Window, &mut App),
     /// True when a quit now would show a question first.
     pub quit_would_ask: fn(&App) -> bool,
@@ -109,6 +112,16 @@ pub fn add_account(cx: &mut App) {
 /// The activity feed of `state`, once its views exist.
 pub fn activity_for(state: &Entity<AppState>, cx: &App) -> Option<Entity<ActivityCenter>> {
     (cx.try_global::<AppHooks>()?.activity_for)(state, cx)
+}
+
+/// The activity feed of a loaded org, also of one that never showed.
+pub fn open_activity(
+    state: &Entity<AppState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Entity<ActivityCenter>> {
+    let hooks = cx.try_global::<AppHooks>().copied()?;
+    (hooks.open_activity)(state, window, cx)
 }
 
 pub fn confirm_sign_out(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {

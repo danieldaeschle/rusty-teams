@@ -28,6 +28,7 @@ const HOLD_COMMAND: &str = "hold";
 const RESUME_COMMAND: &str = "resume";
 const OPEN_LINK_COMMAND: &str = "open-link ";
 const OPEN_CONVERSATION_COMMAND: &str = "open-conversation ";
+const OPEN_ACTIVITY_COMMAND: &str = "open-activity";
 const OPEN_CHAT_COMMAND: &str = "open-chat ";
 const OPEN_CHANNEL_COMMAND: &str = "open-channel ";
 /// How long a message link or a forwarded chat waits to sync before it is dropped.
@@ -88,6 +89,7 @@ impl RemoteCommand {
             ) => {
                 format!("{OPEN_CONVERSATION_COMMAND}{id}")
             }
+            RemoteCommand::Open(OpenTarget::Activity) => OPEN_ACTIVITY_COMMAND.to_owned(),
             RemoteCommand::ShowAccount(name) => format!("{SHOW_ACCOUNT_COMMAND}{name}"),
             RemoteCommand::Open(OpenTarget::Chat(index)) => format!("{OPEN_CHAT_COMMAND}{index}"),
             RemoteCommand::Open(OpenTarget::Channel(index)) => {
@@ -110,6 +112,7 @@ impl RemoteCommand {
             ECHO_COMMAND => return Some(RemoteCommand::EchoCall),
             HOLD_COMMAND => return Some(RemoteCommand::Hold(true)),
             RESUME_COMMAND => return Some(RemoteCommand::Hold(false)),
+            OPEN_ACTIVITY_COMMAND => return Some(RemoteCommand::Open(OpenTarget::Activity)),
             _ => {}
         }
         if let Some(name) = text.strip_prefix(INPUT_COMMAND).map(str::trim) {

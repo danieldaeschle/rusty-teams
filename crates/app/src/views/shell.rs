@@ -133,6 +133,7 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
         can_add_account: crate::loaded_accounts::can_add_account,
         add_account: crate::loaded_accounts::add_account,
         activity_for,
+        open_activity,
         confirm_sign_out: crate::sign_out::confirm,
         quit_would_ask: crate::quit::would_ask,
         request_quit: |cx| crate::quit::request(crate::quit::QuitFrom::MainWindow, cx),
@@ -297,6 +298,25 @@ pub fn activity_for(state: &Entity<AppState>, cx: &App) -> Option<Entity<Activit
         .iter()
         .find(|(owner, _)| owner == state)
         .map(|(_, activity)| activity.clone())
+}
+
+/// The activity feed of a loaded org, also of one that never showed.
+fn open_activity(
+    state: &Entity<AppState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Entity<ActivityCenter>> {
+    if let Some(activity) = activity_for(state, cx) {
+        return Some(activity);
+    }
+    if !cx.has_global::<KeptParts>() {
+        return None;
+    }
+    let activity = cx.new(|cx| ActivityCenter::new(state.clone(), window, cx));
+    cx.global_mut::<KeptParts>()
+        .activities
+        .push((state.clone(), activity.clone()));
+    Some(activity)
 }
 
 /// The call windows, once the first main window made them.
@@ -525,31 +545,32 @@ impl AppShell {
                 .map(|(_, activity)| activity.clone())
         });
         // A guest org shown for the first time in this run.
-        let new_org = reopened && kept_activity.is_none();
+        let first_views = state.read(cx).call_media.is_none();
+        let new_org = reopened && first_views;
+        if first_views {
+            let call_media = cx.new(|_| CallMedia);
+            state.update(cx, |state, _| state.call_media = Some(call_media));
+        }
         let activity = match kept_activity {
             Some(activity) => {
                 activity.update(cx, |activity, _| activity.attach_main_window(window));
                 activity
             }
             None => {
-                if state.read(cx).call_media.is_none() {
-                    let call_media = cx.new(|_| CallMedia);
-                    state.update(cx, |state, _| state.call_media = Some(call_media));
-                }
                 let activity = cx.new(|cx| ActivityCenter::new(state.clone(), window, cx));
-                if let Some(kept) = &kept {
+                if reopened {
                     cx.global_mut::<KeptParts>()
                         .activities
                         .push((state.clone(), activity.clone()));
-                    if state.read(cx).shown {
-                        kept.notifications.update(cx, |notifications, cx| {
-                            notifications.use_activity(activity.clone(), cx)
-                        });
-                    }
                 }
                 activity
             }
         };
+        if let Some(kept) = kept.as_ref().filter(|_| new_org && state.read(cx).shown) {
+            kept.notifications.update(cx, |notifications, cx| {
+                notifications.use_activity(activity.clone(), cx)
+            });
+        }
         let activity_panel = cx.new(|cx| ActivityPanel::new(state.clone(), activity.clone(), cx));
         let quick_pane = cx.new(|cx| QuickViewPane::new(state.clone(), activity.clone(), cx));
         let document_page = cx.new(|cx| DocumentPage::new(state.clone(), cx));
@@ -1456,8 +1477,16 @@ impl AppShell {
             self.show_requested_message(&conversation_id, message_id, cx);
             return;
         }
+        if *target == OpenTarget::Activity {
+            self.drop_open_request();
+            self.open_target = None;
+            self.sidebar
+                .update(cx, |sidebar, cx| sidebar.show_activity(cx));
+            return;
+        }
         let sidebar = &self.state.read(cx).sidebar;
         let selection = match target {
+            OpenTarget::Activity => None,
             OpenTarget::Chat(index) => sidebar
                 .chats
                 .get(*index)

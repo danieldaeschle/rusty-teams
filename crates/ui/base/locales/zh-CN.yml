@@ -616,6 +616,17 @@ rail:
   calendar: 日历
   calls: 通话
   agents: 智能体
+  other_orgs: "其他帐户和组织中的活动"
+  unread_chats: "未读聊天消息"
+  unread_channels: "团队和频道"
+  switch_org: "切换"
+  pin_org: "固定此组织"
+  unpin_org: "取消固定此组织"
+  pins_full: "已固定最大租户数。取消固定一个以添加另一个。"
+  all_activity: "查看所有活动"
+  caught_up: "你已跟进所有内容!"
+  org_signed_out: "此组织或 Teams 需要你登录才能查看新活动。"
+  current_org: "当前组织"
   shortcut_activity: 打开“活动”
   shortcut_chats: 显示“聊天”
   shortcut_channels: 显示“频道”

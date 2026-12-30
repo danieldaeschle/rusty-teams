@@ -211,6 +211,7 @@ mod tests {
                     let TestActivity(owner, activity) = cx.global::<TestActivity>();
                     (owner == state).then(|| activity.clone())
                 },
+                open_activity: |_, _, _| None,
                 confirm_sign_out: |_, _, _| {},
                 quit_would_ask: |_| false,
                 request_quit: |_| {},
