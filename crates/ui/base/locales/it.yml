@@ -2298,6 +2298,7 @@ conversation:
     new_chat: Rilascia per allegare alla nuova chat
     new_chat_detail: "%{files}. Le immagini vengono inserite nel messaggio. I file possono essere aggiunti dopo la creazione della chat."
   notice:
+    message_too_large: "Il messaggio è troppo grande per l'invio."
     add_person: Aggiungi prima almeno una persona
     create_failed: Impossibile creare la chat.
     delete_failed: "Eliminazione non riuscita: %{error}"

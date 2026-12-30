@@ -1173,13 +1173,13 @@ impl ConversationView {
             return;
         }
         if outgoing.exceeds_message_size_limit() {
+            self.notice = Some(crate::i18n::tr("conversation.notice.message_too_large"));
             if proposal_id.is_none() {
-                self.notice = Some(crate::i18n::tr("conversation.notice.message_too_large"));
                 self.show_main_composer(cx);
                 self.composer
                     .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
-                cx.notify();
             }
+            cx.notify();
             return;
         }
         let original = self.own_record(&edit.message_id, cx);

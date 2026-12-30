@@ -2298,6 +2298,7 @@ conversation:
     new_chat: "Pustite sem a priložte do nového chatu"
     new_chat_detail: "%{files}. Obrázky sa vložia do správy. Súbory možno pridať po vytvorení chatu."
   notice:
+    message_too_large: "Správa je príliš veľká na odoslanie."
     add_person: "Najprv pridajte aspoň jednu osobu"
     create_failed: "Chat sa nepodarilo vytvoriť."
     delete_failed: "Odstránenie zlyhalo: %{error}"

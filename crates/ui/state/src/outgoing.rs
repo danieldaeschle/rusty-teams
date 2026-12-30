@@ -103,8 +103,8 @@ fn code_block_id(html: &str, index: usize) -> uuid::Uuid {
     uuid::Uuid::from_u64_pair(high, hasher.finish())
 }
 
-/// Teams rejects messages whose serialized HTML body exceeds 90,112 UTF-8 bytes (`maxMessageContentSize`).
-pub const MAX_MESSAGE_CONTENT_BYTES: usize = 90_112;
+/// Teams web: `maxMessageContentSize`, in bytes of the HTML.
+const MAX_MESSAGE_CONTENT_BYTES: usize = 90_112;
 
 impl Outgoing {
     /// The files the people of the chat may edit once the message is out.

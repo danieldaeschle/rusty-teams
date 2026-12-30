@@ -2298,6 +2298,7 @@ conversation:
     new_chat: "Thả để đính kèm vào cuộc trò chuyện mới"
     new_chat_detail: "%{files}. Hình ảnh vào tin nhắn. Có thể thêm tệp khi cuộc trò chuyện đã được tạo."
   notice:
+    message_too_large: "Tin nhắn quá dài nên không thể gửi được."
     add_person: "Hãy thêm ít nhất một người trước"
     create_failed: "Không tạo được cuộc trò chuyện."
     delete_failed: "Xóa không thành công: %{error}"

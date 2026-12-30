@@ -2298,6 +2298,7 @@ conversation:
     new_chat: "松开即可附加到新聊天"
     new_chat_detail: "%{files}。图片会插入消息。聊天创建后即可添加文件。"
   notice:
+    message_too_large: "邮件太大，无法发送。"
     add_person: "请先添加至少一人"
     create_failed: "无法创建聊天。"
     delete_failed: "删除失败：%{error}"
