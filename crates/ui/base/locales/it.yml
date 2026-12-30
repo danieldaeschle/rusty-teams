@@ -198,6 +198,7 @@ settings:
     out_of_office: "FUORI SEDE"
     people: PERSONE
     ringtones: SUONERIE
+    call_handling: "GESTIONE CHIAMATE"
     captions: "SOTTOTITOLI E TRASCRIZIONI"
     server: SERVER
     teams_and_channels: TEAM E CANALI
@@ -511,6 +512,10 @@ settings:
     read_receipts_detail: "Consenti agli altri di sapere quando hai visualizzato i loro messaggi e scopri quando hanno visualizzato i tuoi. Chiudi e riapri le finestre di chat affinché l'impostazione abbia effetto in tali chat."
   calls:
     ringtones: Suonerie
+    second_call: "Quando sei in una chiamata e ricevi un'altra chiamata"
+    second_call_busy: "Riproduci un segnale di occupato"
+    second_call_ring: "Consenti alle nuove chiamate di chiamarmi"
+    second_call_redirect: "Reindirizza come se la chiamata fosse senza risposta"
     identify_me_in_captions: "Identificami automaticamente nei sottotitoli in tempo reale e nelle trascrizioni"
     identify_me_in_captions_detail: "Il tuo nome appare accanto a ciò che dici nei sottotitoli in tempo reale e nelle trascrizioni. Disattiva per nascondere il tuo nome in Teams."
     identify_me_loading: "Caricamento dal tuo account Teams..."
@@ -859,6 +864,7 @@ calls:
     echo_test_failed: Impossibile avviare la chiamata di prova
     captions_join_failed: Il servizio dei sottotitoli non è riuscito a partecipare
     caption_language_failed: Impossibile modificare la lingua parlata
+    second_call_save_failed: "Non è stato possibile salvare le impostazioni. Riprova."
     caption_attribution_save_failed: "Impossibile aggiornare l'identificazione nei sottotitoli"
     camera_start: "Impossibile avviare la fotocamera: %{detail}"
     camera_restart: "Impossibile riavviare la fotocamera: %{detail}"

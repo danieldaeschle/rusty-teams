@@ -588,6 +588,8 @@ pub struct AppState {
     pub call_view: crate::call::ViewSettings,
     pub caption_attribution: crate::call::CaptionAttribution,
     pub(crate) caption_attribution_generation: u64,
+    pub second_call: crate::call::SecondCall,
+    pub(crate) second_call_request: u64,
     /// A dragged side panel width that the store does not have yet.
     pub(crate) call_side_panel_unsaved: bool,
     pub call_background: crate::call::BackgroundPick,
@@ -1152,6 +1154,12 @@ impl AppState {
                 crate::call::CaptionAttribution::Unknown
             },
             caption_attribution_generation: 0,
+            second_call: if mode.demo && mode.capabilities().teams_and_channels {
+                crate::call::SecondCall::settled(Default::default())
+            } else {
+                crate::call::SecondCall::Hidden
+            },
+            second_call_request: 0,
             call_side_panel_unsaved: false,
             call_background: crate::call::BackgroundPick::None,
             call_camera: calling::DeviceChoice::SystemDefault,

@@ -546,6 +546,17 @@ async fn a_chat_request_is_answered_as_teams_does() {
 }
 
 #[tokio::test]
+async fn the_choice_for_a_second_call_is_saved_as_teams_does() {
+    let recorder = Recorder::answering(json!({}));
+    let client = chatsvc::busy_on_busy::BusyOnBusyClient::with_transport(&recorder, "emea");
+    client
+        .write(chatsvc::busy_on_busy::BusyOnBusy::PlayBusySignal)
+        .await
+        .unwrap();
+    check("choose what happens with a second call", &recorder.write());
+}
+
+#[tokio::test]
 async fn a_team_is_created_as_teams_does() {
     let recorder = Recorder::answering(json!({"value": {
         "displayName": "Planning",

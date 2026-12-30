@@ -198,6 +198,7 @@ settings:
     out_of_office: "外出"
     people: "人员"
     ringtones: "铃声"
+    call_handling: "通话处理"
     captions: "字幕和文字记录"
     server: "服务器"
     teams_and_channels: "团队和频道"
@@ -511,6 +512,10 @@ settings:
     read_receipts_detail: "让你和对方都能看到彼此何时已读消息。对于已打开的聊天窗口，请关闭后重新打开以使设置生效。"
   calls:
     ringtones: 铃声
+    second_call: "当你在通话中收到了另一个呼叫时"
+    second_call_busy: "播放忙线信号"
+    second_call_ring: "让新呼叫振铃"
+    second_call_redirect: "重定向，就像无人应答一样"
     identify_me_in_captions: "在实时字幕和文字记录中自动识别我的身份"
     identify_me_in_captions_detail: "你的姓名会显示在实时字幕和文字记录中你所说内容的旁边。关闭后将在整个 Teams 中隐藏你的姓名。"
     identify_me_loading: "正在从你的 Teams 帐户加载..."
@@ -859,6 +864,7 @@ calls:
     echo_test_failed: 无法发起测试通话
     captions_join_failed: 字幕服务无法加入
     caption_language_failed: 无法更改口述语言
+    second_call_save_failed: "无法保存你的设置。请重试。"
     caption_attribution_save_failed: "无法更新字幕中的发言人识别设置"
     camera_start: "无法启动摄像头：%{detail}"
     camera_restart: "无法重启摄像头：%{detail}"

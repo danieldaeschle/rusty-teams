@@ -198,8 +198,10 @@ impl SettingsDialog {
             self.privacy = None;
         }
         if section == SettingsSection::Calls {
-            self.app
-                .update(cx, |state, cx| state.refresh_caption_attribution(cx));
+            self.app.update(cx, |state, cx| {
+                state.refresh_caption_attribution(cx);
+                state.refresh_second_call(cx);
+            });
         }
         if section == SettingsSection::Mcp && self.mcp.is_none() {
             let app = self.app.clone();

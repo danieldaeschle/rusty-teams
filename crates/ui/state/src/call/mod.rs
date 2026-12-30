@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod breakout_actions;
+pub mod busy_on_busy;
 pub mod calendar;
 pub mod caption_attribution;
 pub mod chat_call;
@@ -53,6 +54,7 @@ pub use background::{
     load_custom_backgrounds,
 };
 pub use bubbles::{BUBBLE_SHOWN, shown_bubbles};
+pub use busy_on_busy::SecondCall;
 pub use calling::call::prejoin::{Attendance, Attendee};
 pub use caption_attribution::CaptionAttribution;
 pub use caption_style::{CaptionColor, CaptionHeight, CaptionPosition, CaptionSize};

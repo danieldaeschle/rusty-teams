@@ -185,6 +185,7 @@ settings:
     meetings_and_calls: "会議と通話"
     people: "ユーザー"
     ringtones: "着信音"
+    call_handling: "通話の処理"
     server: "サーバー"
     teams_and_channels: "チームとチャネル"
   calendar:
@@ -430,6 +431,10 @@ settings:
     read_receipts_detail: "メッセージを見たことを相手に知らせ、相手が自分のメッセージを見たかどうかもわかるようにします。この設定を反映するには、開いているチャット ウィンドウをいったん閉じて開き直してください。"
   calls:
     ringtones: 着信音
+    second_call: "通話中に別の通話を受信したとき"
+    second_call_busy: "ビジー シグナルを再生する"
+    second_call_ring: "新しい通話を呼び出す"
+    second_call_redirect: "通話に応答がないかのようにリダイレクトする"
   about:
     build: "ビルド"
   account:
@@ -756,6 +761,7 @@ calls:
     echo_test_failed: テスト通話を開始できませんでした
     captions_join_failed: キャプション サービスが参加できませんでした
     caption_language_failed: 話す言語を変更できませんでした
+    second_call_save_failed: "設定を保存できませんでした。もう一度お試しください。"
     camera_start: "カメラを開始できませんでした: %{detail}"
     camera_restart: "カメラを再起動できませんでした: %{detail}"
     sharing_start: "共有を開始できませんでした: %{detail}"

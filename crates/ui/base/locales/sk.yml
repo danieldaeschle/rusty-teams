@@ -198,6 +198,7 @@ settings:
     out_of_office: "MIMO KANCELÁRIE"
     people: "ĽUDIA"
     ringtones: "VYZVÁŇACIE TÓNY"
+    call_handling: "VYBAVOVANIE HOVOROV"
     captions: "TITULKY A PREPISY"
     server: "SERVER"
     teams_and_channels: "TÍMY A KANÁLY"
@@ -511,6 +512,10 @@ settings:
     read_receipts_detail: "Umožnite ostatným zistiť, kedy ste si prečítali ich správy, a zistite, kedy si prečítali vaše. Aby sa nastavenie v chatoch prejavilo, zatvorte a znova otvorte ich okná."
   calls:
     ringtones: Vyzváňacie tóny
+    second_call: "Keď máte hovor a prijmete ďalší hovor"
+    second_call_busy: "Prehrať zaneprázdnený signál"
+    second_call_ring: "Nech mi zvonia nové hovory"
+    second_call_redirect: "Presmerovať, ako keby bol hovor nezodpovedaný"
     identify_me_in_captions: "Automaticky ma identifikovať v živých titulkoch a prepisoch"
     identify_me_in_captions_detail: "Vaše meno sa zobrazuje vedľa toho, čo hovoríte v živých titulkoch a prepisoch. Vypnutím skryjete svoje meno v Teams."
     identify_me_loading: "Načítava sa z vášho účtu Teams..."
@@ -859,6 +864,7 @@ calls:
     echo_test_failed: Testovací hovor sa nepodarilo spustiť
     captions_join_failed: Služba titulkov sa nemohla pripojiť
     caption_language_failed: Nepodarilo sa zmeniť hovorený jazyk
+    second_call_save_failed: "Nepodarilo sa nám uložiť vaše nastavenia. Skúste to znova."
     caption_attribution_save_failed: "Nepodarilo sa aktualizovať identifikáciu rečníka v titulkoch"
     camera_start: "Kameru sa nepodarilo spustiť: %{detail}"
     camera_restart: "Kameru sa nepodarilo reštartovať: %{detail}"

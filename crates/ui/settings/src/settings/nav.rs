@@ -155,6 +155,9 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
         ],
         SettingsSection::Calls => vec![
             tr("settings.calls.ringtones"),
+            tr("settings.calls.second_call"),
+            tr("settings.calls.second_call_busy"),
+            tr("settings.calls.second_call_redirect"),
             tr("settings.calls.identify_me_in_captions"),
             tr("settings.calls.identify_me_in_captions_detail"),
         ],

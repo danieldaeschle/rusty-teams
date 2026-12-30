@@ -198,6 +198,7 @@ settings:
     out_of_office: "NICHT IM BÜRO"
     people: "PERSONEN"
     ringtones: "KLINGELTÖNE"
+    call_handling: "ANRUFBEHANDLUNG"
     captions: "UNTERTITEL UND TRANSKRIPTE"
     server: "SERVER"
     teams_and_channels: "TEAMS UND KANÄLE"
@@ -511,6 +512,10 @@ settings:
     read_receipts_detail: "Zeigen Sie anderen, wann Sie ihre Nachrichten gesehen haben, und erfahren Sie, wann sie Ihre gesehen haben. Schliessen und öffnen Sie Chatfenster erneut, damit die Einstellung in diesen Chats gilt."
   calls:
     ringtones: Klingeltöne
+    second_call: "Wenn Sie gerade ein Telefonat führen und einen anderen Anruf erhalten"
+    second_call_busy: "Besetztzeichen wiedergeben"
+    second_call_ring: "Anrufe bei mir klingeln lassen"
+    second_call_redirect: "Umleiten, als ob der Anruf unbeantwortet wäre"
     identify_me_in_captions: "Mich in Live-Untertiteln und Transkripten automatisch identifizieren"
     identify_me_in_captions_detail: "Ihr Name erscheint neben Ihren Beiträgen in Live-Untertiteln und Transkripten. Deaktivieren, um Ihren Namen in Teams auszublenden."
     identify_me_loading: "Wird aus Ihrem Teams-Konto geladen..."
@@ -859,6 +864,7 @@ calls:
     echo_test_failed: Der Testanruf konnte nicht gestartet werden
     captions_join_failed: Der Untertitel-Dienst konnte nicht beitreten
     caption_language_failed: Gesprochene Sprache konnte nicht geändert werden
+    second_call_save_failed: "Wir konnten Ihre Einstellungen nicht speichern. Versuchen Sie es noch mal."
     caption_attribution_save_failed: "Sprecheridentifikation für Untertitel konnte nicht aktualisiert werden"
     camera_start: "Kamera konnte nicht starten: %{detail}"
     camera_restart: "Kamera konnte nicht neu starten: %{detail}"

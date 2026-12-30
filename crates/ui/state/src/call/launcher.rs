@@ -853,6 +853,25 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub async fn busy_on_busy(&self) -> Result<Option<chatsvc::busy_on_busy::BusyOnBusy>, String> {
+        let session = self.ready_engine().await?.session();
+        chatsvc::busy_on_busy::BusyOnBusyClient::new(&session)
+            .read()
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn save_busy_on_busy(
+        &self,
+        choice: chatsvc::busy_on_busy::BusyOnBusy,
+    ) -> Result<(), String> {
+        let session = self.ready_engine().await?.session();
+        chatsvc::busy_on_busy::BusyOnBusyClient::new(&session)
+            .write(choice)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn propose_new_time(
         &self,
         event_id: &str,

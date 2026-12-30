@@ -1,11 +1,12 @@
 use app_ui_kit::spoken::SpokenControl as _;
+use chatsvc::busy_on_busy::BusyOnBusy;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::notifications::preview_button;
 use crate::app_state::AppState;
-use crate::call::CaptionAttribution;
+use crate::call::{CaptionAttribution, SecondCall};
 use crate::i18n::tr;
 use crate::notify::NotificationCenter;
 use crate::notify::sounds::{Ringtone, RingtoneCallType};
@@ -32,6 +33,11 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         .w_full()
         .child(caption(tr("settings.caption.ringtones")))
         .children(rows)
+        .when_some(second_call_row(app, cx), |column, row| {
+            column
+                .child(caption(tr("settings.caption.call_handling")))
+                .child(row)
+        })
         .when(show_captions, |column| {
             column
                 .child(caption(tr("settings.caption.captions")))
@@ -42,6 +48,40 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
                     connected,
                 ))
         })
+}
+
+fn second_call_row(app: &Entity<AppState>, cx: &App) -> Option<Stateful<Div>> {
+    let state = app.read(cx);
+    let SecondCall::Known { choice, saving } = state.second_call else {
+        return None;
+    };
+    let choices = BusyOnBusy::ALL
+        .into_iter()
+        .map(|option| {
+            let app = app.clone();
+            Choice::new(second_call_label(option), option == choice, move |cx| {
+                app.update(cx, |state, cx| state.set_second_call(option, cx))
+            })
+        })
+        .collect();
+    Some(control_row(
+        tr("settings.calls.second_call"),
+        "",
+        select(
+            "settings-second-call",
+            second_call_label(choice),
+            saving || state.mode.read_only,
+            choices,
+        ),
+    ))
+}
+
+fn second_call_label(choice: BusyOnBusy) -> String {
+    tr(match choice {
+        BusyOnBusy::PlayBusySignal => "settings.calls.second_call_busy",
+        BusyOnBusy::RingUser => "settings.calls.second_call_ring",
+        BusyOnBusy::RedirectAsUnansweredCall => "settings.calls.second_call_redirect",
+    })
 }
 
 fn caption_attribution_row(

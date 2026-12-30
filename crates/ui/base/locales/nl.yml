@@ -312,6 +312,10 @@ settings:
     markdown_detail: Gebruik Markdown om de structuur en het uiterlijk van berichten te bepalen. De opmaak geldt zodra je het bericht verzendt. Als dit aan staat, is het menu met opmaakopties niet zichtbaar.
   calls:
     ringtones: Beltonen
+    second_call: "Wanneer je in gesprek bent en een andere oproep ontvangt"
+    second_call_busy: "Een ingesprektoon afspelen"
+    second_call_ring: "Laat nieuwe oproepen overgaan"
+    second_call_redirect: "Omleiden alsof oproep onbeantwoord is"
 rail:
   activity: Activiteit
   chat: "Chatten"
@@ -486,6 +490,7 @@ calls:
     echo_test_failed: Het testgesprek kon niet worden gestart
     captions_join_failed: De ondertitelservice kon niet deelnemen
     caption_language_failed: De gesproken taal kon niet worden gewijzigd
+    second_call_save_failed: "Je instellingen konden niet worden opgeslagen. Probeer het opnieuw."
     camera_start: "Camera kon niet starten: %{detail}"
     camera_restart: "Camera kon niet opnieuw starten: %{detail}"
     sharing_start: "Delen kon niet starten: %{detail}"

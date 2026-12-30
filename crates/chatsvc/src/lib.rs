@@ -4,6 +4,7 @@ pub mod ams;
 pub mod app_bar;
 mod authz;
 pub mod bot_profiles;
+pub mod busy_on_busy;
 pub mod caldav;
 pub mod calendar;
 pub mod calllog;

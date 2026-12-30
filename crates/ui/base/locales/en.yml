@@ -198,6 +198,7 @@ settings:
     out_of_office: "OUT OF OFFICE"
     people: "PEOPLE"
     ringtones: "RINGTONES"
+    call_handling: "CALL HANDLING"
     captions: "CAPTIONS AND TRANSCRIPTS"
     server: "SERVER"
     teams_and_channels: "TEAMS AND CHANNELS"
@@ -511,6 +512,10 @@ settings:
     read_receipts_detail: "Let people know when you've seen their messages and know when they've seen yours. Close and reopen any chat windows for the setting to take effect in those chats."
   calls:
     ringtones: Ringtones
+    second_call: "When you're in a call and receive another call"
+    second_call_busy: "Play a busy signal"
+    second_call_ring: "Let new calls ring me"
+    second_call_redirect: "Redirect as if call is unanswered"
     identify_me_in_captions: "Automatically identify me in live captions and transcripts"
     identify_me_in_captions_detail: "Your name appears next to what you say in live captions and transcripts. Turn off to hide your name across Teams."
     identify_me_loading: "Loading from your Teams account..."
@@ -859,6 +864,7 @@ calls:
     echo_test_failed: The test call could not start
     captions_join_failed: The captions service could not join
     caption_language_failed: Could not change the spoken language
+    second_call_save_failed: "We couldn't save your settings. Please try again."
     caption_attribution_save_failed: "Could not update speaker identification in captions"
     camera_start: "Camera could not start: %{detail}"
     camera_restart: "Camera could not restart: %{detail}"

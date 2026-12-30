@@ -198,6 +198,7 @@ settings:
     out_of_office: "AUSÊNCIA TEMPORÁRIA"
     people: "PESSOAS"
     ringtones: "TOQUES"
+    call_handling: "TRATAMENTO DE CHAMADAS"
     captions: "LEGENDAS E TRANSCRIÇÕES"
     server: "SERVIDOR"
     teams_and_channels: "EQUIPES E CANAIS"
@@ -511,6 +512,10 @@ settings:
     read_receipts_detail: "Informe às pessoas quando você viu as mensagens delas e saiba quando elas viram as suas. Feche e reabra as janelas de chat para que a configuração entre em vigor nesses chats."
   calls:
     ringtones: Toques
+    second_call: "Quando você está ao telefone e recebe outra chamada"
+    second_call_busy: "Reproduzir um sinal de ocupado"
+    second_call_ring: "Deixe que novas chamadas me toquem"
+    second_call_redirect: "Redirecionar como se a chamada não fosse atendida"
     identify_me_in_captions: "Identificar-me automaticamente em legendas ao vivo e transcrições"
     identify_me_in_captions_detail: "Seu nome aparece ao lado do que você diz nas legendas ao vivo e transcrições. Desative para ocultar seu nome no Teams."
     identify_me_loading: "Carregando da sua conta do Teams..."
@@ -859,6 +864,7 @@ calls:
     echo_test_failed: A chamada de teste não pôde ser iniciada
     captions_join_failed: O serviço de legendas não conseguiu entrar
     caption_language_failed: Não foi possível alterar o idioma falado
+    second_call_save_failed: "Não foi possível salvar suas configurações. Tente novamente."
     caption_attribution_save_failed: "Não foi possível atualizar a identificação nas legendas"
     camera_start: "Não foi possível iniciar a câmera: %{detail}"
     camera_restart: "Não foi possível reiniciar a câmera: %{detail}"

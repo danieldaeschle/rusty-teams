@@ -513,6 +513,13 @@
       "path": "beta/userSettings/blocklist/manage",
       "body": { "remove": ["<string>"] }
     },
+    "choose what happens with a second call": {
+      "source": "Teams web 146711.js `setBusyOnBusySetting`",
+      "service": "middle tier",
+      "method": "PUT",
+      "path": "beta/usersettings/SetBusyOnBusySetting",
+      "body": { "busyOnBusySetting": "PlayBusySignal" }
+    },
     "add a VIP": {
       "source": "web worker inner~4 `beta/userSettings/breakthroughlist/manage` (`managePriorityContact`)",
       "service": "middle tier",
