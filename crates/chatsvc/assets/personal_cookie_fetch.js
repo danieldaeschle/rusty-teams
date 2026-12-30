@@ -34,7 +34,7 @@ try {
     return { home: homes.length === 1 ? homes[0] : null, ambiguous: false };
   };
 
-  const findBearer = (pattern, now, identity) => {
+  const findBearer = (pattern, now, identity, rejected) => {
     if (identity && identity.ambiguous) return null;
     const requiredHome = identity ? identity.home : null;
     let bearer = null;
@@ -44,7 +44,8 @@ try {
         entry.credentialType !== "AccessToken" ||
         (entry.tokenType && entry.tokenType !== "Bearer") ||
         typeof entry.secret !== "string" ||
-        !entry.secret
+        !entry.secret ||
+        entry.secret === rejected
       ) {
         continue;
       }
@@ -67,6 +68,11 @@ try {
   const BEARER_SCOPES = {
     "auth.fl": "https://auth.fl.teams.microsoft.com/teams.auth.readwrite",
     "mtsvc.fl": "https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite",
+    "personal.files": "https://my.microsoftpersonalcontent.com/v2/files.readwrite.all",
+  };
+
+  const BEARER_PATTERNS = {
+    "personal.files": /https:\/\/my\.microsoftpersonalcontent\.com\/v2\/files\.readwrite\.all/i,
   };
 
   // Teams web renews a token only when it asks for something itself, which a hidden page may never
@@ -87,6 +93,7 @@ try {
     if (!refreshToken || !tenant) return null;
     const response = await fetch("https://login.microsoftonline.com/" + tenant + "/oauth2/v2.0/token", {
       method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
       body: new URLSearchParams({
         client_id: refreshToken.clientId,
         grant_type: "refresh_token",
@@ -102,14 +109,20 @@ try {
       : null;
   };
 
-  const bearerFor = async (service, identity) => {
-    const pattern = new RegExp(service.replace(".", "\\.") + "\\.teams\\.microsoft\\.com", "i");
-    const stored = findBearer(pattern, Date.now(), identity);
-    if (stored || !identity || identity.ambiguous || !identity.home) return stored;
+  const bearerFor = async (service, identity, forceRefresh = false) => {
     const renewals = (cache.renewals = cache.renewals || {});
-    const key = service + "|" + identity.home;
+    const rejectedBearers = (cache.rejectedBearers = cache.rejectedBearers || {});
+    const key = identity && identity.home ? service + "|" + identity.home : null;
+    const rejected = key ? rejectedBearers[key] : null;
+    const pattern =
+      BEARER_PATTERNS[service] ||
+      new RegExp(service.replace(".", "\\.") + "\\.teams\\.microsoft\\.com", "i");
+    const stored = forceRefresh ? null : findBearer(pattern, Date.now(), identity, rejected);
+    if (stored || !BEARER_SCOPES[service] || !identity || identity.ambiguous || !identity.home) {
+      return stored;
+    }
     const known = renewals[key];
-    if (!known || (!known.running && known.until <= Date.now() + 60000)) {
+    if (forceRefresh || !known || (!known.running && known.until <= Date.now() + 60000)) {
       const renewal = { running: true, token: null, until: 0 };
       renewals[key] = renewal;
       renewal.done = renewBearer(service, identity)
@@ -387,6 +400,109 @@ try {
     return { status: stored.status, body: { id, base: ams.origin } };
   };
 
+  const readResponse = async (response) => {
+    if (args.binary && response.ok) {
+      let blob;
+      if (args.maxBytes) {
+        const length = Number(response.headers.get("Content-Length"));
+        if (Number.isFinite(length) && length > args.maxBytes) {
+          if (response.body) await response.body.cancel();
+          return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+        }
+        if (response.body && typeof response.body.getReader === "function") {
+          const reader = response.body.getReader();
+          const chunks = [];
+          let total = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > args.maxBytes) {
+              await reader.cancel();
+              return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+            }
+            chunks.push(value);
+          }
+          blob = new Blob(chunks, { type: response.headers.get("Content-Type") || "" });
+        } else {
+          blob = await response.blob();
+          if (blob.size > args.maxBytes) {
+            return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+          }
+        }
+      } else {
+        blob = await response.blob();
+      }
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+      return {
+        status: response.status,
+        retryAfter: response.headers.get("Retry-After"),
+        body: { base64, contentType: blob.type || response.headers.get("Content-Type") || "" },
+      };
+    }
+    const text = await response.text();
+    let body = text;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch (error) {}
+    return {
+      status: response.status,
+      retryAfter: response.headers.get("Retry-After"),
+      body,
+    };
+  };
+
+  // Personal OneDrive downloads use their own bearer token (never the Skype token), sent in the
+  // POST form body with redirect: "error" so the token can never be forwarded on a 307/308.
+  if (args.authMode === "personal_content") {
+    let parsed;
+    try {
+      parsed = new URL(args.url || "");
+    } catch (error) {
+      return { status: 0, body: "invalid_personal_content_url" };
+    }
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.port ||
+      parsed.hostname.toLowerCase() !== "my.microsoftpersonalcontent.com" ||
+      !/^\/personal\/[^/]+\/_layouts\/15\/download\.aspx$/i.test(parsed.pathname)
+    ) {
+      return { status: 0, body: "untrusted_personal_content_url" };
+    }
+    const sendContent = async (token) =>
+      fetch(parsed.href, {
+        method: "POST",
+        credentials: "omit",
+        redirect: "error",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ access_token: token }).toString(),
+        signal,
+      });
+    let contentBearer = await bearerFor("personal.files", currentIdentity, false);
+    if (!contentBearer) {
+      return { status: 0, body: "no personal content access token on the personal page" };
+    }
+    let response = await sendContent(contentBearer);
+    if (response.status === 401) {
+      signal.throwIfAborted();
+      if (currentIdentity && currentIdentity.home) {
+        const rejectedBearers = (cache.rejectedBearers = cache.rejectedBearers || {});
+        rejectedBearers["personal.files|" + currentIdentity.home] = contentBearer;
+      }
+      const renewedBearer = await bearerFor("personal.files", currentIdentity, true);
+      if (renewedBearer && renewedBearer !== contentBearer) {
+        if (response.body) await response.body.cancel();
+        response = await sendContent(renewedBearer);
+      }
+    }
+    return await readResponse(response);
+  }
+
   // A token cached by an older script has no AMS host next to it.
   let acquired = await acquireSkype(Boolean(args.upload) && !cache.ams);
   if (acquired.error) return acquired.error;
@@ -426,60 +542,7 @@ try {
     if (built.error) return built.error;
     response = await send(fetchInit(built.init));
   }
-  if (args.binary && response.ok) {
-    let blob;
-    if (args.maxBytes) {
-      const length = Number(response.headers.get("Content-Length"));
-      if (Number.isFinite(length) && length > args.maxBytes) {
-        if (response.body) await response.body.cancel();
-        return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
-      }
-      if (response.body && typeof response.body.getReader === "function") {
-        const reader = response.body.getReader();
-        const chunks = [];
-        let total = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          total += value.byteLength;
-          if (total > args.maxBytes) {
-            await reader.cancel();
-            return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
-          }
-          chunks.push(value);
-        }
-        blob = new Blob(chunks, { type: response.headers.get("Content-Type") || "" });
-      } else {
-        blob = await response.blob();
-        if (blob.size > args.maxBytes) {
-          return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
-        }
-      }
-    } else {
-      blob = await response.blob();
-    }
-    const base64 = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
-    return {
-      status: response.status,
-      retryAfter: response.headers.get("Retry-After"),
-      body: { base64, contentType: blob.type || response.headers.get("Content-Type") || "" },
-    };
-  }
-  const text = await response.text();
-  let body = text;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch (error) {}
-  return {
-    status: response.status,
-    retryAfter: response.headers.get("Retry-After"),
-    body,
-  };
+  return await readResponse(response);
 } catch (error) {
   // Let Session::run_page_script retry when the tab document is still settling after navigation.
   if (error && error.name === "SecurityError") throw error;

@@ -5,7 +5,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import call, patch
 
-from nightly import delete_nightly, main, nightly_tag, next_version, stale_nightlies
+from nightly import delete_nightly, main, newest_tested, nightly_tag, next_version, stale_nightlies
 
 NOW = datetime.datetime(2026, 11, 27, 3, 5, tzinfo=datetime.timezone.utc)
 TAG = "v0.7.0-nightly.202611270305"
@@ -33,11 +33,68 @@ class PruneTests(unittest.TestCase):
         self.assertEqual(stale, nightlies[:8])
 
 
+def jobs(linux, windows, macos):
+    names = {"Linux": linux, "Windows": windows, "macOS check": macos}
+    return [{"name": name, "conclusion": conclusion} for name, conclusion in names.items()]
+
+
+class TestedCommitTests(unittest.TestCase):
+    def newest(self, *results):
+        runs = [{"id": index, "head_sha": f"c{index}"} for index in range(len(results))]
+        return newest_tested(runs, lambda run: results[run])
+
+    def test_only_a_commit_that_passed_counts(self):
+        good = jobs("success", "success", "success")
+        for later in [
+            jobs("failure", "success", "success"),
+            jobs("success", None, None),
+            jobs("success", "success", "failure"),
+            jobs("skipped", "skipped", "skipped"),
+            jobs("cancelled", "success", "success"),
+            [],
+        ]:
+            self.assertEqual(self.newest(good, later), "c0", later)
+        self.assertIsNone(self.newest(jobs("failure", "success", "success")))
+
+    def test_a_mac_check_without_a_runner_stops_no_nightly(self):
+        good = jobs("success", "success", "success")
+        for macos in ["cancelled", None, "skipped"]:
+            self.assertEqual(self.newest(good, jobs("success", "success", macos)), "c1")
+
+
+@patch("nightly.tested_commit", return_value=SHA)
+class NewTagTests(unittest.TestCase):
+    def invoke(self, *answers):
+        with patch("nightly.run", side_effect=["owner/repo", *answers]) as run:
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                result = main()
+        return result, [entry.args for entry in run.call_args_list]
+
+    def test_the_tested_commit_is_tagged_and_built(self, _tested):
+        result, commands = self.invoke("v0.6.1", "v0.6.1", "v0.6.1", "", "", "")
+        self.assertEqual(result, 0)
+        tag = commands[4][2]
+        self.assertEqual(commands[4], ("git", "tag", tag, SHA))
+        self.assertEqual(commands[5], ("git", "push", "origin", tag))
+        self.assertEqual(commands[6][:4], ("gh", "workflow", "run", "build.yml"))
+
+    def test_a_commit_older_than_a_release_or_nightly_is_not_built(self, _tested):
+        for newer in ["v0.7.0", TAG]:
+            result, commands = self.invoke("", newer, newer)
+            self.assertEqual(result, 0)
+            self.assertEqual(len(commands), 4, commands)
+
+    def test_without_a_tested_commit_the_run_fails(self, tested):
+        tested.return_value = None
+        self.assertEqual(self.invoke(), (1, [("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")]))
+
+
+@patch("nightly.tested_commit", new=lambda _repository: SHA)
 class ExistingTagTests(unittest.TestCase):
     def invoke(self, runs, tags=None):
         stdout = io.StringIO()
         stderr = io.StringIO()
-        side_effect = ["owner/repo", TAG, SHA, runs]
+        side_effect = ["owner/repo", TAG, runs]
         if tags is not None:
             # The unchanged-HEAD path lists the tags again to retry the cleanup.
             side_effect.append(tags)
@@ -46,7 +103,7 @@ class ExistingTagTests(unittest.TestCase):
                 result = main()
         self.assertEqual(run.call_count, len(side_effect))
         self.assertEqual(
-            run.call_args_list[3].args[:5],
+            run.call_args_list[2].args[:5],
             ("gh", "api", "-X", "GET", f"repos/owner/repo/actions/runs?branch={TAG}&head_sha={SHA}&per_page=100"),
         )
         return result, stdout.getvalue(), stderr.getvalue()
@@ -64,7 +121,7 @@ class ExistingTagTests(unittest.TestCase):
         stale = nightlies[:2]  # 9 nightlies, the newest 7 are kept, oldest first
 
         # First run on this HEAD: the cleanup fails and the run fails loudly.
-        with patch("nightly.run", side_effect=["owner/repo", TAG, SHA, builds, tags]):
+        with patch("nightly.run", side_effect=["owner/repo", TAG, builds, tags]):
             with patch("nightly.delete_nightly", side_effect=subprocess.CalledProcessError(1, "gh api")) as delete:
                 with redirect_stdout(io.StringIO()):
                     with self.assertRaises(subprocess.CalledProcessError):
@@ -72,7 +129,7 @@ class ExistingTagTests(unittest.TestCase):
         delete.assert_called_once_with("owner/repo", stale[0])
 
         # Second run on the same HEAD: the cleanup is attempted again and succeeds.
-        with patch("nightly.run", side_effect=["owner/repo", TAG, SHA, builds, tags]):
+        with patch("nightly.run", side_effect=["owner/repo", TAG, builds, tags]):
             with patch("nightly.delete_nightly") as delete:
                 with redirect_stdout(io.StringIO()):
                     result = main()
@@ -89,14 +146,14 @@ class ExistingTagTests(unittest.TestCase):
 
         # A deletion fails: the run fails loudly, the protected tag is skipped,
         # and the next run on the same HEAD retries the cleanup for the rest.
-        with patch("nightly.run", side_effect=["owner/repo", TAG, SHA, builds, tags]):
+        with patch("nightly.run", side_effect=["owner/repo", TAG, builds, tags]):
             with patch("nightly.delete_nightly", side_effect=subprocess.CalledProcessError(1, "gh api")) as delete:
                 with redirect_stdout(io.StringIO()):
                     with self.assertRaises(subprocess.CalledProcessError):
                         main()
         delete.assert_called_once_with("owner/repo", newer[0])
 
-        with patch("nightly.run", side_effect=["owner/repo", TAG, SHA, builds, tags]):
+        with patch("nightly.run", side_effect=["owner/repo", TAG, builds, tags]):
             with patch("nightly.delete_nightly") as delete:
                 with redirect_stdout(io.StringIO()):
                     result = main()

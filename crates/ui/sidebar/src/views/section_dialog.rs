@@ -578,6 +578,8 @@ pub fn open_section_name_dialog(
             .title(title.clone())
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
+            // The field's Enter submits, and what is missing keeps the dialog open.
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
     window.defer(cx, move |window, cx| {

@@ -69,7 +69,8 @@ impl AppState {
         }
         let stored = if licensed { "1" } else { "0" };
         if let Err(error) = self.store.set_meta(META_COPILOT_LICENCE, stored) {
-            log::warn!("Copilot licence not saved: {error}");
+            self.diagnostics
+                .record_debug(format!("Copilot licence not saved: {error}"));
         }
         self.copilot_licence = Some(licensed);
         self.changed(cx);

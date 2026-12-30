@@ -8,18 +8,21 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{
-    AdaptiveCard, CardAction, CardActionKind, CardColumn, CardElement, CardFact, CardImage,
-    CardInput, CardItem, CardSpacing, CardText, ColumnWidth, ContainerLayout, ContainerStyle,
-    HorizontalAlignment, ImageSize, TextColor, TextSize, VerticalAlignment, WidthClass,
-    split_overflow,
+    AdaptiveCard, CardAction, CardActionKind, CardArrangement, CardColumn, CardElement, CardFact,
+    CardImage, CardInput, CardItem, CardSpacing, CardText, ColumnWidth, ContainerLayout,
+    ContainerStyle, HorizontalAlignment, ImageSize, TextColor, TextSize, VerticalAlignment,
+    WidthClass, split_overflow,
 };
 
+use super::card_arrangement::arranged_items;
 use super::card_carousel::carousel_view;
 use super::card_chart::chart_view;
 use super::card_code_block::code_block_view;
 use super::card_icon::{action_icon_view, icon_view};
 use super::card_input::{input_view, rating_display_view};
 use super::card_media::media_view;
+use super::card_people::people_view;
+use super::card_popover::popover_button;
 use super::card_table::table_view;
 use super::card_widgets::{
     badge_view, compound_button_view, leading, progress_bar_view, progress_ring_view,
@@ -72,14 +75,14 @@ pub(super) struct CardContext<'a> {
     pub(super) cx: &'a App,
     pub(super) scope: &'a CardScope,
     pub(super) state: &'a CardState,
-    share: Option<ImageShare>,
-    root_key: String,
-    initial_visibility: Rc<HashMap<String, bool>>,
-    inputs: Vec<CardInput>,
-    width_class: WidthClass,
+    pub(super) share: Option<ImageShare>,
+    pub(super) root_key: String,
+    pub(super) initial_visibility: Rc<HashMap<String, bool>>,
+    pub(super) inputs: Vec<CardInput>,
+    pub(super) width_class: WidthClass,
     /// Width inside the card's padding: what a stretched picture fills.
-    content_width: f32,
-    source_name: Option<String>,
+    pub(super) content_width: f32,
+    pub(super) source_name: Option<String>,
 }
 
 impl<'a> CardContext<'a> {
@@ -108,7 +111,7 @@ impl<'a> CardContext<'a> {
         }
     }
 
-    fn nested(&self, card: &AdaptiveCard) -> CardContext<'a> {
+    pub(super) fn nested(&self, card: &AdaptiveCard) -> CardContext<'a> {
         let mut inputs = self.inputs.clone();
         inputs.extend(card.own_inputs());
         CardContext {
@@ -126,12 +129,8 @@ impl<'a> CardContext<'a> {
     }
 
     pub(super) fn visible(&self, id: Option<&String>, initial: bool) -> bool {
-        match id {
-            Some(id) => self
-                .state
-                .is_visible(&format!("{}/{id}", self.root_key), initial),
-            None => initial,
-        }
+        let id = id.map(String::as_str);
+        self.state.shows_element(&self.root_key, id, initial)
     }
 }
 
@@ -167,6 +166,7 @@ pub fn ensure_cards_inputs(
         state.request_chat_apps(conversation_id, cx);
         for (index, card) in cards.iter().enumerate() {
             let scope = CardScope::message(conversation_id, message_id, index);
+            state.request_avatars(card.person_ids(), cx);
             state.ensure_card_inputs(&scope, card, window, cx);
         }
     });
@@ -292,8 +292,15 @@ fn aligned_body(
     layout: &ContainerLayout,
     top_level: bool,
 ) -> Div {
-    items_view(items, id, context, top_level)
-        .when_some(layout.min_height, |body, height| body.min_h(px(height)))
+    let body = match CardArrangement::pick(&layout.arrangements, context.width_class) {
+        Some(arrangement) => {
+            v_flex()
+                .w_full()
+                .child(arranged_items(arrangement, items, id, context))
+        }
+        None => items_view(items, id, context, top_level),
+    };
+    body.when_some(layout.min_height, |body, height| body.min_h(px(height)))
         .map(|body| match layout.vertical_alignment {
             VerticalAlignment::Top => body.justify_start(),
             VerticalAlignment::Center => body.justify_center(),
@@ -302,13 +309,12 @@ fn aligned_body(
         .when(layout.rtl, |body| body.text_right())
 }
 
-pub(super) fn items_view(
-    items: &[CardItem],
-    id: &str,
+/// The items to draw, each with its place in the card.
+pub(super) fn shown_items<'card>(
+    items: &'card [CardItem],
     context: &CardContext,
-    top_level: bool,
-) -> Div {
-    let shown: Vec<(usize, &CardItem)> = items
+) -> Vec<(usize, &'card CardItem)> {
+    items
         .iter()
         .enumerate()
         .filter(|(_, item)| {
@@ -318,7 +324,16 @@ pub(super) fn items_view(
                     .is_none_or(|target| target.matches(context.width_class))
                 && has_shown_content(&item.element, context)
         })
-        .collect();
+        .collect()
+}
+
+pub(super) fn items_view(
+    items: &[CardItem],
+    id: &str,
+    context: &CardContext,
+    top_level: bool,
+) -> Div {
+    let shown = shown_items(items, context);
     let mut column = v_flex().w_full();
     for (position, (index, item)) in shown.iter().enumerate() {
         let item_id = format!("{id}-{index}");
@@ -367,7 +382,7 @@ fn bleed_edges(item: &CardItem, first: bool, last: bool) -> Option<BleedEdges> {
     }
 }
 
-fn spacing_pixels(spacing: CardSpacing) -> f32 {
+pub(super) fn spacing_pixels(spacing: CardSpacing) -> f32 {
     match spacing {
         CardSpacing::None => 0.,
         CardSpacing::Small => 4.,
@@ -378,7 +393,7 @@ fn spacing_pixels(spacing: CardSpacing) -> f32 {
     }
 }
 
-fn element_view(
+pub(super) fn element_view(
     element: &CardElement,
     id: &str,
     context: &CardContext,
@@ -435,6 +450,7 @@ fn element_view(
         ),
         CardElement::Rating(display) => rating_display_view(display),
         CardElement::Chart(chart) => chart_view(chart),
+        CardElement::People(shown) => people_view(shown, id, context),
     }
 }
 
@@ -446,7 +462,8 @@ pub(super) fn container_view(
     bleed: Option<BleedEdges>,
 ) -> Div {
     let tint = container_tint(layout.style);
-    let padded = tint.is_some() || layout.background_image.is_some();
+    let padded = tint.is_some() || layout.border || layout.background_image.is_some();
+    let radius = px(container_radius(layout));
     let inset = |edge: bool| {
         if edge {
             CARD_PADDING
@@ -471,16 +488,38 @@ pub(super) fn container_view(
                     container.rounded_b(px(CARD_RADIUS - CARD_BORDER_WIDTH))
                 }),
             None => container.when(padded, |container| {
-                container
-                    .p(px(CONTAINER_PADDING))
-                    .rounded(px(CONTAINER_RADIUS))
+                container.p(px(CONTAINER_PADDING)).rounded(radius)
             }),
+        })
+        .when(layout.border, |container| {
+            container
+                .border_1()
+                .border_color(container_border(layout.style))
         })
         .when_some(tint, |container, tint| container.bg(tint))
         .when_some(layout.background_image.clone(), |container, url| {
             container.child(background_layer(&url, CONTAINER_RADIUS, context.cx))
         })
         .child(aligned_body(items, id, context, layout, false))
+}
+
+/// A border without `roundedCorners` has square corners in Teams. An area with only a colour stays round.
+fn container_radius(layout: &ContainerLayout) -> f32 {
+    if layout.border && !layout.rounded {
+        0.
+    } else {
+        CONTAINER_RADIUS
+    }
+}
+
+fn container_border(style: ContainerStyle) -> Hsla {
+    match style {
+        ContainerStyle::Default | ContainerStyle::Emphasis => theme::border_strong(),
+        ContainerStyle::Accent => theme::accent(),
+        ContainerStyle::Good => theme::green(),
+        ContainerStyle::Warning => theme::amber(),
+        ContainerStyle::Attention => theme::red(),
+    }
 }
 
 pub(super) fn container_tint(style: ContainerStyle) -> Option<Hsla> {
@@ -622,10 +661,13 @@ fn columns_view(
         .w_full()
         .gap(px(COLUMN_GAP))
         .when_some(layout.min_height, |row, height| row.min_h(px(height)))
-        .when_some(tint, |row, tint| {
+        .when(tint.is_some() || layout.border, |row| {
             row.p(px(CONTAINER_PADDING))
-                .rounded(px(CONTAINER_RADIUS))
-                .bg(tint)
+                .rounded(px(container_radius(layout)))
+        })
+        .when_some(tint, |row, tint| row.bg(tint))
+        .when(layout.border, |row| {
+            row.border_1().border_color(container_border(layout.style))
         })
         .children(
             columns
@@ -981,7 +1023,7 @@ fn actions_view(actions: &[CardAction], id: &str, context: &CardContext) -> Div 
                     split
                         .primary
                         .iter()
-                        .map(|&index| action_button(&actions[index], index, id, context)),
+                        .map(|&index| action_or_popover(&actions[index], index, id, context)),
                 )
                 .when(!split.overflow.is_empty(), |row| {
                     row.child(overflow_button(&overflow_key, overflow_open, context))
@@ -1000,7 +1042,7 @@ fn actions_view(actions: &[CardAction], id: &str, context: &CardContext) -> Div 
                         split
                             .overflow
                             .iter()
-                            .map(|&index| action_button(&actions[index], index, id, context)),
+                            .map(|&index| action_or_popover(&actions[index], index, id, context)),
                     ),
             )
         })
@@ -1062,6 +1104,25 @@ pub(super) fn slot_handler(context: &CardContext, slot_key: &str, value: usize) 
             state.set_card_slot(&scope, &slot_key, value, cx)
         });
     })
+}
+
+fn action_or_popover(
+    action: &CardAction,
+    index: usize,
+    actions_id: &str,
+    context: &CardContext,
+) -> AnyElement {
+    let button = action_button(action, index, actions_id, context);
+    match &action.kind {
+        CardActionKind::Popover { card, max_width } if action.enabled => popover_button(
+            &format!("{actions_id}-{index}"),
+            button,
+            card,
+            *max_width,
+            context,
+        ),
+        _ => button.into_any_element(),
+    }
 }
 
 fn action_button(
@@ -1136,7 +1197,7 @@ fn click_handler(
     match &action.kind {
         CardActionKind::OpenUrl(url) => {
             let url = url.clone();
-            Some(Rc::new(move |cx| app_base::open_link::open_url(cx, &url)))
+            Some(Rc::new(move |cx| crate::render::hooks::open_link(&url, cx)))
         }
         CardActionKind::Submit(_) | CardActionKind::Execute(_) => {
             let action = action.clone();
@@ -1185,7 +1246,18 @@ fn click_handler(
                 });
             }))
         }
-        CardActionKind::Unavailable(_) | CardActionKind::Unsupported => None,
+        CardActionKind::ResetInputs(input_ids) => {
+            let input_ids = input_ids.clone();
+            Some(Rc::new(move |cx| {
+                let (scope, input_ids) = (scope.clone(), input_ids.clone());
+                cx.global::<AppHandle>().0.clone().update(cx, |state, cx| {
+                    state.reset_card_inputs(&scope, &input_ids, cx)
+                });
+            }))
+        }
+        CardActionKind::Popover { .. }
+        | CardActionKind::Unavailable(_)
+        | CardActionKind::Unsupported => None,
     }
 }
 
@@ -1216,12 +1288,13 @@ fn action_label(
 }
 
 fn titled(action: &CardAction, text: String, cx: &App) -> AnyElement {
+    let text = text.trim().to_owned();
     match action.icon.as_ref().map(|icon| action_icon_view(icon, cx)) {
         Some(icon) => h_flex()
             .gap(px(ACTION_ICON_GAP))
             .items_center()
             .child(icon)
-            .child(text)
+            .when(!text.is_empty(), |row| row.child(text))
             .into_any_element(),
         None => text.into_any_element(),
     }

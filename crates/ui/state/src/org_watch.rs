@@ -4,16 +4,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use app_base::diagnostics::SessionDiagnostics;
 use app_base::orgs::Org;
 use chatsvc::{
     ChatListing, Confirmed, Conversations, EventKind, Realtime, RealtimeConfig, RealtimeEvent,
 };
 use serde_json::Value;
 use session::Session;
-use tokio::sync::{Notify, broadcast, mpsc};
+use tokio::sync::{Notify, broadcast};
 use tokio::time::Instant;
 
-use crate::backend::BackendEvent;
+use crate::backend::{BackendEvent, EventSender};
 
 const RETRY: Duration = Duration::from_secs(30);
 /// First backoff when the org refuses to renew the session (multi-factor sign-in, revoked consent,
@@ -52,7 +53,7 @@ pub(crate) async fn watch(
     org: Org,
     me: Option<String>,
     own_elsewhere: Vec<String>,
-    events: mpsc::UnboundedSender<BackendEvent>,
+    events: EventSender,
 ) {
     watch_with_wake(
         session,
@@ -70,12 +71,12 @@ async fn watch_with_wake(
     org: Org,
     me: Option<String>,
     own_elsewhere: Vec<String>,
-    events: mpsc::UnboundedSender<BackendEvent>,
+    events: EventSender,
     mut wake_rx: broadcast::Receiver<crate::wake::WakeEvent>,
 ) {
     let me = match me {
         Some(me) => Some(me),
-        None => own_object_id(&session).await,
+        None => own_object_id(&session, events.log()).await,
     };
     let own_ids: Vec<String> = me
         .into_iter()
@@ -127,7 +128,7 @@ async fn watch_with_wake(
                     return;
                 }
                 if let Some(tries) = failures.recovered() {
-                    crate::diagnostics::record(format!(
+                    events.record(format!(
                         "orgs: live updates for another org work again after {tries} failed tries"
                     ));
                 }
@@ -145,16 +146,17 @@ async fn watch_with_wake(
                                 continue;
                             };
                             if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
-                                crate::diagnostics::record("wake: guest org probe skipped (already in flight)");
+                                events.record("wake: guest org probe skipped (already in flight)");
                                 continue;
                             }
                             let liveness = liveness.clone();
                             let retry = retry.clone();
+                            let events = events.clone();
                             probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
                                 let started = Instant::now();
                                 let outcome =
                                     liveness.confirm_after_wake(crate::wake::CONFIRM_WAIT).await;
-                                crate::diagnostics::record(format!(
+                                events.record(format!(
                                     "wake: guest org probe {outcome:?} in {}ms (source={})",
                                     started.elapsed().as_millis(),
                                     wake_event.source
@@ -209,7 +211,7 @@ async fn watch_with_wake(
             }
             Err(error) => {
                 if matches!(&error, chatsvc::Error::Session(inner) if inner.account_removed()) {
-                    crate::diagnostics::record(format!(
+                    events.record(format!(
                         "orgs: the account is no longer in another org, stopped watching it: {error}"
                     ));
                     let _ = events.send(BackendEvent::OrgGone(org.id.clone()));
@@ -244,7 +246,7 @@ async fn watch_with_wake(
                 }
                 // the proxy lets it not trough soon either, so it waits as long as a refusal
                 if let Some(tries) = failures.failed(refused || blocked) {
-                    crate::diagnostics::record(format!(
+                    events.record(format!(
                         "orgs: live updates for another org failed (try {tries}, next in {} s): {error}",
                         failures.wait().as_secs()
                     ));
@@ -253,7 +255,7 @@ async fn watch_with_wake(
         }
         let skip_reason = retry_skip_reason(told_blocked, told_sign_in);
         let wait = crate::live_backoff::jittered(failures.wait());
-        if wait_for_org_retry(wait, skip_reason, &mut wake_rx).await {
+        if wait_for_org_retry(events.log(), wait, skip_reason, &mut wake_rx).await {
             failures.resumed();
         }
     }
@@ -278,6 +280,7 @@ fn should_skip_while_resting(skip_reason: Option<&str>, resting: bool) -> bool {
 /// Waits between guest-org reconnect attempts. Blocked or sign-in-required orgs keep their full
 /// backoff on wake so short sleeps do not hammer refused tenants.
 async fn wait_for_org_retry(
+    log: &SessionDiagnostics,
     wait: Duration,
     skip_reason: Option<&'static str>,
     wake_rx: &mut broadcast::Receiver<crate::wake::WakeEvent>,
@@ -301,13 +304,13 @@ async fn wait_for_org_retry(
                     continue;
                 };
                 if let Some(reason) = skip_reason {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "wake: guest org retry skipped ({reason}, source={})",
                         event.source
                     ));
                     continue;
                 }
-                crate::diagnostics::record(format!(
+                log.record(format!(
                     "wake: guest org retry triggered (source={})",
                     event.source
                 ));
@@ -363,7 +366,11 @@ impl Failures {
 
 /// My user id in every org of the account. A chat that a guest org lists can carry what I wrote
 /// under my home id, so a watch needs more than my id in its own org.
-pub(crate) async fn own_ids(home: &Session, tenants: &[chatsvc::Tenant]) -> Vec<String> {
+pub(crate) async fn own_ids(
+    home: &Session,
+    tenants: &[chatsvc::Tenant],
+    log: &SessionDiagnostics,
+) -> Vec<String> {
     let mut user_ids: Vec<String> = tenants
         .iter()
         .filter_map(|tenant| tenant.user_id.clone())
@@ -371,17 +378,17 @@ pub(crate) async fn own_ids(home: &Session, tenants: &[chatsvc::Tenant]) -> Vec<
     let home_is_known = tenants
         .iter()
         .any(|tenant| tenant.home && tenant.user_id.is_some());
-    if !home_is_known && let Some(home_id) = own_object_id(home).await {
+    if !home_is_known && let Some(home_id) = own_object_id(home, log).await {
         user_ids.push(home_id);
     }
     user_ids
 }
 
-pub(crate) async fn own_object_id(session: &Session) -> Option<String> {
+pub(crate) async fn own_object_id(session: &Session, log: &SessionDiagnostics) -> Option<String> {
     match graph::Graph::new(session.clone()).me().await {
         Ok(user) => Some(user.id.to_ascii_lowercase()),
         Err(error) => {
-            crate::diagnostics::record(format!("orgs: own id in another org not read: {error}"));
+            log.record(format!("orgs: own id in another org not read: {error}"));
             None
         }
     }
@@ -608,7 +615,15 @@ mod tests {
                 gap: None,
             })
             .unwrap();
-        assert!(wait_for_org_retry(Duration::from_secs(300), None, &mut wake_rx).await);
+        assert!(
+            wait_for_org_retry(
+                &Default::default(),
+                Duration::from_secs(300),
+                None,
+                &mut wake_rx
+            )
+            .await
+        );
         assert_eq!(started.elapsed(), Duration::ZERO);
 
         // Blocked org ignores wake and waits out the full backoff.
@@ -619,7 +634,15 @@ mod tests {
                 gap: Some(Duration::from_secs(120)),
             })
             .unwrap();
-        assert!(!wait_for_org_retry(Duration::from_secs(60), Some("blocked"), &mut wake_rx).await);
+        assert!(
+            !wait_for_org_retry(
+                &Default::default(),
+                Duration::from_secs(60),
+                Some("blocked"),
+                &mut wake_rx
+            )
+            .await
+        );
         assert_eq!(started.elapsed(), Duration::from_secs(60));
 
         // Sign-in-required org also ignores wake and waits out the full backoff.
@@ -632,6 +655,7 @@ mod tests {
             .unwrap();
         assert!(
             !wait_for_org_retry(
+                &Default::default(),
                 Duration::from_secs(60),
                 Some("sign-in required"),
                 &mut wake_rx,
@@ -644,7 +668,15 @@ mod tests {
         drop(wake_tx);
         let (_, mut closed_rx) = broadcast::channel::<crate::wake::WakeEvent>(1);
         let started = Instant::now();
-        assert!(!wait_for_org_retry(Duration::from_secs(5), None, &mut closed_rx).await);
+        assert!(
+            !wait_for_org_retry(
+                &Default::default(),
+                Duration::from_secs(5),
+                None,
+                &mut closed_rx
+            )
+            .await
+        );
         assert_eq!(started.elapsed(), Duration::from_secs(5));
     }
 
@@ -715,7 +747,7 @@ mod tests {
         )
         .await
         .expect("session");
-        let (events_tx, mut events_rx) = mpsc::unbounded_channel();
+        let (events_tx, mut events_rx) = EventSender::test_channel();
         let (_wake_tx, wake_rx) = broadcast::channel(4);
 
         let task = tokio::spawn(watch_with_wake(

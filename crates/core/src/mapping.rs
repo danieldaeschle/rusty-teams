@@ -4,16 +4,18 @@ use chrono::{DateTime, Utc};
 use graph::{Attachment, Chat, Mention, Message, Reaction};
 use regex::Regex;
 use store::{
-    ChannelRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord, TeamRecord,
-    is_bot_id, resolved_name,
+    ChannelRecord, ChatRecord, ChatWriting, MemberRecord, MessageImportance, MessageRecord,
+    TeamRecord, is_bot_id, resolved_name,
 };
 
 use crate::adaptive_card::card_content_text;
 use crate::announcement::ANNOUNCEMENT_BANNER_TYPE;
+use crate::bot_notes::BOT_NOTES_TYPE;
 use crate::call_event::CallEvent;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
 use crate::links::EMPTY_LINKS;
 use crate::markdown::plain_text_to_html;
+use crate::policy_mark::POLICY_MARK_TYPE;
 use crate::preview::OwnedPreview;
 use crate::roster_event::RosterEvent;
 use crate::stored::{AttachmentInfo, MentionInfo, QuoteInfo, ReactionInfo};
@@ -72,10 +74,16 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         .last_message_time()
         .or(chat.created_date_time)
         .or(chat.last_updated_date_time);
+    let bookmark = chat
+        .viewpoint
+        .as_ref()
+        .and_then(|viewpoint| viewpoint.bookmark);
+    let marked_from = bookmark.and_then(|bookmark| bookmark.unread_from);
     let last_read_at = chat
         .viewpoint
         .as_ref()
-        .and_then(|viewpoint| viewpoint.last_message_read_date_time);
+        .and_then(|viewpoint| viewpoint.last_message_read_date_time)
+        .map(|read| marked_from.map_or(read, |from| read.min(from)));
     let last_from_me = chat
         .last_message_preview
         .as_ref()
@@ -106,8 +114,9 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         last_message_at,
         preview_at: last_message_at.filter(|_| !keeps_stored_preview && !line_unreadable),
         last_read_at,
-        unread: !last_event_system
-            && is_unread(chat.last_message_time(), last_read_at, last_from_me),
+        unread: marked_from.is_some()
+            || !last_event_system
+                && is_unread(chat.last_message_time(), last_read_at, last_from_me),
         muted: false,
         members,
         bots,
@@ -131,8 +140,21 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         picture_url: chat.picture_url.clone(),
         picture_known: chat.picture_known,
         threaded: chat.threaded,
+        request: chat.request,
+        writing: writing(chat, my_user_id),
         read_from_server: true,
+        marked_unread: marked_from.is_some(),
+        mark_changed_at: bookmark.map(|bookmark| bookmark.changed_at),
     }
+}
+
+fn writing(chat: &Chat, my_user_id: &str) -> Option<ChatWriting> {
+    let writing = ChatWriting::from_key(chat.writing.as_deref()?)?;
+    let organizer = chat.writes_always.as_deref() == Some(my_user_id);
+    Some(match writing {
+        ChatWriting::DuringMeeting if organizer => ChatWriting::Open,
+        writing => writing,
+    })
 }
 
 fn is_unread(
@@ -180,7 +202,7 @@ pub fn message_record(conversation_id: &str, message: &Message) -> Option<Messag
         .event_detail
         .as_ref()
         .and_then(|detail| RosterEvent::from_graph(detail, message.created_date_time))
-        .filter(|event| is_system && !event.member_ids.is_empty());
+        .filter(|event| is_system && event.has_a_line_in(conversation_id));
     if is_system && call_event.is_none() && roster_event.is_none() {
         return None;
     }
@@ -313,7 +335,13 @@ pub(crate) fn attachment_info(attachment: &Attachment) -> AttachmentInfo {
             is_card
                 || matches!(
                     attachment.content_type.as_deref(),
-                    Some("messageReference" | FORWARDED_CONTENT_TYPE | ANNOUNCEMENT_BANNER_TYPE)
+                    Some(
+                        "messageReference"
+                            | FORWARDED_CONTENT_TYPE
+                            | ANNOUNCEMENT_BANNER_TYPE
+                            | BOT_NOTES_TYPE
+                            | POLICY_MARK_TYPE
+                    )
                 )
         }),
         unavailable: false,
@@ -789,6 +817,25 @@ mod tests {
         let event = crate::roster_event::roster_event(&record).unwrap();
         assert_eq!(event.member_ids, ["user-ann"]);
         assert!(crate::call_event(&record).is_none());
+    }
+
+    #[test]
+    fn a_change_without_members_has_a_line_in_a_chat_but_not_in_a_channel() {
+        let message: Message = serde_json::from_value(json!({
+            "id": "1",
+            "messageType": "systemEventMessage",
+            "createdDateTime": "2026-11-02T14:41:00Z",
+            "eventDetail": {
+                "@odata.type": "#microsoft.graph.chatRenamedEventMessageDetail",
+                "chatDisplayName": "Daily",
+                "initiator": {"user": {"id": "user-ann", "displayName": "Ann"}},
+            },
+        }))
+        .unwrap();
+        let record = message_record("19:a@thread.v2", &message).unwrap();
+        let event = crate::roster_event::roster_event(&record).unwrap();
+        assert_eq!(event.topic.as_deref(), Some("Daily"));
+        assert!(message_record("19:a@thread.tacv2", &message).is_none());
     }
 
     #[test]

@@ -986,10 +986,15 @@ impl Draft {
         for (index, kind) in kinds {
             let line = ranges[index].clone();
             let length = marker_len(&self.lines[index], &self.text[line.clone()]);
+            let nested = kind.is_in_list() && kind.depth() > self.lines[index].depth();
             self.lines[index] = kind;
-            // Only an ordered item's number counts, and its new marker always holds one.
-            let expected = self
-                .expected_marker_with(index, None, &|at| markers.number(&self.text, &ranges, at));
+            // Only an ordered item's number counts, and its new marker always holds one. An item
+            // that moves in starts a list of its own, without the number of the outer one.
+            let expected = self.expected_marker_with(index, None, &|at| {
+                (at != index || !nested)
+                    .then(|| markers.number(&self.text, &ranges, at))
+                    .flatten()
+            });
             markers.push(index, line.start..line.start + length, expected);
         }
         self.splice_each(&markers.edits, 0);

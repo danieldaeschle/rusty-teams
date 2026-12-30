@@ -429,6 +429,11 @@ impl A11y {
         update
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn node_labelled(&self, label: &str) -> Option<NodeId> {
+        self.debug.node_labelled(label)
+    }
+
     pub(crate) fn debug_tree_json(&self) -> Option<String> {
         self.debug.to_json()
     }

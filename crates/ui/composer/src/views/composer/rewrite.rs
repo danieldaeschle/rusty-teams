@@ -243,6 +243,7 @@ impl Composer {
         if !demo && let Some(profile) = local_writer(cx) {
             let instruction = rewrite_instruction(&action, &plain);
             let receiver = runtime::spawn(async move {
+                let profile = crate::agents::provider_keys::with_api_key(profile).await?;
                 agents::complete_text(&profile, REWRITE_SYSTEM, &instruction).await
             });
             cx.spawn_in(window, async move |this, cx| {

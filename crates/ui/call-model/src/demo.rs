@@ -78,6 +78,7 @@ const GUEST_PHASE: u32 = 37;
 const SELF_PHASE: u32 = 211;
 pub const DEMO_OWN_MRI: &str = "8:orgid:demo-me";
 pub const DEMO_RING_ID: u64 = 9001;
+pub const DEMO_SENSITIVITY_LABEL: uuid::Uuid = uuid::Uuid::from_u128(1);
 const DEMO_CALLER: (&str, &str) = ("8:orgid:demo-mara", "Mara Lindqvist");
 const DEMO_GUESTS: [&str; 12] = [
     "Mara Lindqvist",
@@ -699,6 +700,10 @@ async fn speak_until_hangup(
     let mut ticks = 0u32;
     let mut share_sound = false;
     let mut capability = MeetingCapability::default();
+    if scene == DemoScene::Recording {
+        capability.sensitivity_label = Some(DEMO_SENSITIVITY_LABEL);
+        control.send(CallUpdate::Capability(capability));
+    }
     let mut meeting_timer = calling::meeting_timer::MeetingTimerWatcher::default();
     if scene == DemoScene::Timer
         && let Some(timer) = calling::meeting_timer::apply_action(
@@ -794,7 +799,8 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::LocalShare(None))
                 }
                 Some(CallCommand::SetShareSound(on)) => share_sound = on,
-                Some(CallCommand::SetHand(raised)) => {
+                Some(command @ (CallCommand::RaiseHand(_) | CallCommand::LowerOwnHand)) => {
+                    let raised = matches!(command, CallCommand::RaiseHand(_));
                     set_demo_hand(&mut roster, DEMO_OWN_MRI, raised);
                     control.send(CallUpdate::Roster(roster.clone()));
                 }
@@ -806,7 +812,7 @@ async fn speak_until_hangup(
                     roster.iter_mut().for_each(|entry| entry.hand = None);
                     control.send(CallUpdate::Roster(roster.clone()));
                 }
-                Some(CallCommand::SendReaction(reaction)) => {
+                Some(CallCommand::SendReaction(reaction, _)) => {
                     control.send(CallUpdate::Reaction { mri: DEMO_OWN_MRI.to_owned(), reaction });
                 }
                 Some(CallCommand::Admit { mri }) => {
@@ -893,7 +899,8 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::IncomingVideo(enabled));
                 }
                 Some(CallCommand::SetCameraEffects(_) | CallCommand::SetVideoQuality(_) | CallCommand::SetVideoWants(_) | CallCommand::SetShareMotion(_) | CallCommand::SetShareStandout(_)) => {}
-                Some(CallCommand::StartRecording { kind, .. }) => {
+                Some(CallCommand::StartRecording { kind, language, .. }) => {
+                    control.send(CallUpdate::SpokenLanguage(language));
                     recording_on = kind != RecordingKind::TranscriptOnly;
                     transcribing_on = true;
                     control.send(CallUpdate::Recording(recording_on));
@@ -906,7 +913,12 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::Recording(recording_on));
                     control.send(CallUpdate::Transcribing(transcribing_on));
                 }
-                Some(CallCommand::SetCaptionLanguage(_)) => {}
+                Some(CallCommand::SetCaptionLanguage(language)) => {
+                    control.send(CallUpdate::SpokenLanguage(language.clone()));
+                    // The people of the demo speak English.
+                    let detection = calling::LanguageDetection { detected: "en".into(), current: language };
+                    control.send(CallUpdate::LanguageDetected { detection, transcript_is_mine: true });
+                }
                 Some(CallCommand::ConsentToRecording) => control.send(CallUpdate::ConsentRequired(false)),
                 Some(command @ (CallCommand::Hold(_) | CallCommand::HoldForSwitch)) => {
                     let hold = command != CallCommand::Hold(false);
@@ -1024,6 +1036,24 @@ pub fn demo_options() -> MeetingOptions {
         option("AllowMeetingChat", serde_json::json!("Enabled")),
         option("AllowTeamsMeetingReactions", serde_json::json!(true)),
         option("AutoRecordAndTranscribeMode", serde_json::json!("Off")),
+        option("UsersCanAdmitFromLobby", serde_json::json!("OrganizersAndPresentersOnly")),
+        option("AllowPstnUsersToBypassLobby", serde_json::json!(false)),
+        option("EntryExitAnnouncementsEnabled", serde_json::json!(false)),
+        option("WhoCanAccessTranscriptAndRecording", serde_json::json!("Default")),
+        option("YammerQNAEnabled", serde_json::json!(false)),
+        option("AttendanceReportEnabled", serde_json::json!(true)),
+        serde_json::json!({
+            "name": "SelectedSensitivityLabel",
+            "currentValue": {"id": "", "name": "None"},
+            "values": [
+                {"id": "", "name": "None"},
+                {"id": "demo-public", "name": "Public"},
+                {"id": "demo-internal", "name": "Internal", "subLabels": [
+                    {"id": DEMO_SENSITIVITY_LABEL, "name": "Staff only"},
+                    {"id": "demo-partners", "name": "With partners"},
+                ]},
+            ],
+        }),
     ]}))
     .expect("the demo options are complete")
 }

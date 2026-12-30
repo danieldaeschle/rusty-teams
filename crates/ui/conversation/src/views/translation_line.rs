@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
@@ -25,8 +26,9 @@ fn line_link(id: ElementId, label: String, color: Hsla, action: LineAction) -> S
         .cursor_pointer()
         .text_color(color)
         .hover(|link| link.underline())
+        .button_named(label.clone())
         .child(label)
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             action(cx)
         })
@@ -34,11 +36,10 @@ fn line_link(id: ElementId, label: String, color: Hsla, action: LineAction) -> S
 
 pub fn translation_line(
     row: &MessageRow,
-    index: usize,
     actions: Option<&TranslationActions>,
 ) -> Option<AnyElement> {
     let line = row.translation.as_ref()?;
-    let link_id = |name: &str| ElementId::Name(format!("translation-{name}-{index}").into());
+    let link_id = |name: &str| ElementId::Name(format!("translation-{name}-{}", row.key).into());
     let base = h_flex()
         .gap(px(LINE_GAP))
         .text_size(px(LINE_SIZE))
@@ -63,9 +64,9 @@ pub fn translation_line(
                     )
                 })
             })),
-        TranslationLine::Working => base.child(tr("translation.working")),
+        TranslationLine::Working => base.child(translation_words(line)),
         TranslationLine::Failed => {
-            base.child(tr("translation.failed"))
+            base.child(translation_words(line))
                 .children(actions.map(|actions| {
                     line_link(
                         link_id("retry"),
@@ -76,17 +77,8 @@ pub fn translation_line(
                 }))
         }
         TranslationLine::Translated {
-            language,
-            showing_original,
+            showing_original, ..
         } => {
-            let summary = match (language, showing_original) {
-                (_, true) => tr("translation.showing_original"),
-                (Some(language), false) => tr_with(
-                    "translation.translated_from",
-                    &[("language", language.as_str())],
-                ),
-                (None, false) => tr("translation.translated"),
-            };
             let toggle = if *showing_original {
                 tr("translation.see_translation")
             } else {
@@ -95,7 +87,7 @@ pub fn translation_line(
             base.child(
                 h_flex()
                     .gap(px(4.))
-                    .child(summary)
+                    .child(translation_words(line))
                     .child("\u{b7}")
                     .children(actions.map(|actions| {
                         line_link(
@@ -109,4 +101,25 @@ pub fn translation_line(
         }
     };
     Some(element.into_any_element())
+}
+
+/// What the line says besides its links.
+pub(super) fn translation_words(line: &TranslationLine) -> String {
+    match line {
+        TranslationLine::Offer { .. } => String::new(),
+        TranslationLine::Working => tr("translation.working"),
+        TranslationLine::Failed => tr("translation.failed"),
+        TranslationLine::Translated {
+            showing_original: true,
+            ..
+        } => tr("translation.showing_original"),
+        TranslationLine::Translated {
+            language: Some(language),
+            ..
+        } => tr_with(
+            "translation.translated_from",
+            &[("language", language.as_str())],
+        ),
+        TranslationLine::Translated { language: None, .. } => tr("translation.translated"),
+    }
 }

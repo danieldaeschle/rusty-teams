@@ -37,7 +37,7 @@ UI_PATH_PATTERN = re.compile(
     r"|^crates/app/src/[^/]+_view\.rs$|^crates/ui/ui-kit/src/|/locales/"
 )
 IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\(|<img\s|<video\s|github\.com/user-attachments/|\.(png|jpe?g|gif|webp|mp4|webm)\b", re.IGNORECASE)
-ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/danieldaeschle/rusty-teams/issues/|(?<![\w/&])#)(\d+)\b")
+ISSUE_REFERENCE_PATTERN = re.compile(r"(?:https://github\.com/[\w.-]+/rusty-teams/issues/|(?<![\w/&])#)(\d+)\b")
 NO_VISUAL_CHECKBOX_PATTERN = re.compile(r"^\s*[-*]\s*\[[xX]\]\s*no visible change", re.IGNORECASE | re.MULTILINE)
 PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")

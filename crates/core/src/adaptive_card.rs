@@ -8,6 +8,7 @@ use crate::card_inputs::{CardInput, RatingDisplay, merge_input_data, parse_input
 use crate::card_layout::{
     ContainerLayout, HorizontalAlignment, parse_color_hex, parse_horizontal_alignment,
 };
+use crate::card_people::{CardPeople, parse_people};
 use crate::card_table::{CardTable, parse_table};
 use crate::card_widgets::{
     CardBadge, CardCarousel, CardCodeBlock, CardCompoundButton, CardProgressBar, CardProgressRing,
@@ -38,6 +39,8 @@ const SUBMIT_ACTION: &str = "Action.Submit";
 const EXECUTE_ACTION: &str = "Action.Execute";
 const SHOW_CARD_ACTION: &str = "Action.ShowCard";
 const TOGGLE_VISIBILITY_ACTION: &str = "Action.ToggleVisibility";
+const RESET_INPUTS_ACTION: &str = "Action.ResetInputs";
+const POPOVER_ACTION: &str = "Action.Popover";
 const TEAMS_SETTINGS_KEY: &str = "msteams";
 pub const CARD_THEME: &str = "dark";
 const MESSAGE_BACK_NAME: &str = "messageback";
@@ -99,6 +102,7 @@ pub struct CardItem {
     pub spacing: CardSpacing,
     pub stretch: bool,
     pub target_width: Option<TargetWidth>,
+    pub grid_area: Option<String>,
     pub element: CardElement,
 }
 
@@ -130,6 +134,7 @@ pub enum CardElement {
     Input(CardInput),
     Rating(RatingDisplay),
     Chart(CardChart),
+    People(CardPeople),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -305,7 +310,14 @@ pub enum CardActionKind {
     Submit(SubmitAction),
     Execute(ExecuteAction),
     ShowCard(Box<AdaptiveCard>),
+    /// The panel of a button that opens over the card.
+    Popover {
+        card: Box<AdaptiveCard>,
+        max_width: Option<f32>,
+    },
     ToggleVisibility(Vec<ToggleTarget>),
+    /// The ids of the inputs that go back to what the card sent.
+    ResetInputs(Vec<String>),
     Unavailable(&'static str),
     Unsupported,
 }
@@ -500,6 +512,14 @@ impl CardAction {
         }
     }
 
+    /// What the button opens: a card below it or over it.
+    pub fn opened_card(&self) -> Option<&AdaptiveCard> {
+        match &self.kind {
+            CardActionKind::ShowCard(card) | CardActionKind::Popover { card, .. } => Some(card),
+            _ => None,
+        }
+    }
+
     pub fn invoke_payload(&self) -> Option<InvokePayload> {
         match &self.kind {
             CardActionKind::Submit(submit) => Some(submit.payload()),
@@ -599,7 +619,7 @@ impl AdaptiveCard {
     pub fn all_inputs(&self) -> Vec<CardInput> {
         let mut inputs = self.own_inputs();
         for action in self.all_actions() {
-            if let CardActionKind::ShowCard(card) = &action.kind {
+            if let Some(card) = action.opened_card() {
                 inputs.extend(card.all_inputs());
             }
         }
@@ -613,9 +633,28 @@ impl AdaptiveCard {
     }
 
     pub fn plain_text(&self) -> Option<String> {
+        self.text_where(&|_, initial| initial)
+    }
+
+    /// `visible` gets the id of an element and whether the card shows it at first.
+    pub fn text_where(&self, visible: &dyn Fn(Option<&str>, bool) -> bool) -> Option<String> {
         let mut lines = Vec::new();
-        collect_lines(&self.items, &mut lines);
+        collect_lines(&self.items, visible, &mut lines);
         (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
+    /// The accounts of the people the card shows, for their pictures.
+    pub fn person_ids(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        collect_person_ids(&self.items, &mut ids);
+        for card in self
+            .all_actions()
+            .into_iter()
+            .filter_map(CardAction::opened_card)
+        {
+            ids.extend(card.person_ids());
+        }
+        ids
     }
 
     /// The URL of every image the card can show, nested containers and cards behind a show-card button included.
@@ -624,6 +663,22 @@ impl AdaptiveCard {
         urls.extend(self.layout.background_image.as_deref());
         collect_image_urls(&self.items, &self.actions, &mut urls);
         urls
+    }
+}
+
+fn collect_person_ids(items: &[CardItem], ids: &mut Vec<String>) {
+    for item in items {
+        if let CardElement::People(shown) = &item.element {
+            ids.extend(
+                shown
+                    .people
+                    .iter()
+                    .filter_map(|person| person.user_id.clone()),
+            );
+        }
+        for nested in item.element.nested_items() {
+            collect_person_ids(nested, ids);
+        }
     }
 }
 
@@ -673,7 +728,7 @@ fn collect_image_urls<'card>(
         if let Some(CardActionIcon::Url(url)) = &action.icon {
             urls.push(url);
         }
-        if let CardActionKind::ShowCard(card) = &action.kind {
+        if let Some(card) = action.opened_card() {
             urls.extend(card.image_urls());
         }
     }
@@ -706,7 +761,7 @@ fn collect_visibility(
         if let Some(id) = &action.id {
             visibility.insert(id.clone(), action.visible);
         }
-        if let CardActionKind::ShowCard(card) = &action.kind {
+        if let Some(card) = action.opened_card() {
             collect_visibility(&card.items, &card.actions, visibility);
         }
     }
@@ -762,8 +817,13 @@ pub fn card_content_text(content: &str) -> Option<String> {
     AdaptiveCard::parse(content)?.plain_text()
 }
 
-fn collect_lines(items: &[CardItem], lines: &mut Vec<String>) {
-    for item in items.iter().filter(|item| item.visible) {
+fn collect_lines(
+    items: &[CardItem],
+    visible: &dyn Fn(Option<&str>, bool) -> bool,
+    lines: &mut Vec<String>,
+) {
+    let shown = |item: &&CardItem| visible(item.id.as_deref(), item.visible);
+    for item in items.iter().filter(shown) {
         match &item.element {
             CardElement::Text(text) => push_line(lines, &text.spans),
             CardElement::Facts(facts) => {
@@ -780,17 +840,26 @@ fn collect_lines(items: &[CardItem], lines: &mut Vec<String>) {
                 lines.extend(button.description.clone());
             }
             CardElement::ProgressRing(ring) => lines.extend(ring.label.clone()),
+            CardElement::People(shown) => {
+                let names: Vec<&str> = shown
+                    .people
+                    .iter()
+                    .map(|person| person.name.as_str())
+                    .collect();
+                lines.push(names.join(", "));
+            }
             _ => {}
         }
         match &item.element {
             CardElement::Columns { columns, .. } => {
-                for column in columns.iter().filter(|column| column.visible) {
-                    collect_lines(&column.items, lines);
+                let shown = |column: &&CardColumn| visible(column.id.as_deref(), column.visible);
+                for column in columns.iter().filter(shown) {
+                    collect_lines(&column.items, visible, lines);
                 }
             }
             element => {
                 for nested in element.nested_items() {
-                    collect_lines(nested, lines);
+                    collect_lines(nested, visible, lines);
                 }
             }
         }
@@ -833,6 +902,7 @@ fn parse_item(value: &Value) -> Option<CardItem> {
         stretch: string_field(value, "height")
             .is_some_and(|height| height.eq_ignore_ascii_case("stretch")),
         target_width: parse_target_width(value),
+        grid_area: string_field(value, "grid.area").map(str::to_owned),
         element,
     })
 }
@@ -863,6 +933,7 @@ fn parse_element(value: &Value) -> Option<CardElement> {
         "CompoundButton" => parse_compound_button(value),
         "Carousel" => parse_carousel(value),
         "ActionSet" => parse_action_set(value),
+        "Component" => parse_people(value).map(CardElement::People),
         "Rating" => Some(CardElement::Rating(parse_rating(value))),
         chart_type if is_chart_type(chart_type) => {
             parse_chart(value, chart_type).map(CardElement::Chart)
@@ -920,6 +991,7 @@ fn fallback_item(value: &Value) -> Option<CardItem> {
         spacing: CardSpacing::Default,
         stretch: false,
         target_width: None,
+        grid_area: None,
         element: CardElement::Text(plain_text_block(vec![Span::Text(text.to_owned())])),
     })
 }
@@ -1262,9 +1334,12 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
     let title = string_field(value, "title")
         .map(str::trim)
         .filter(|title| !title.is_empty());
+    let has_icon = string_field(value, "iconUrl")
+        .and_then(parse_action_icon)
+        .is_some();
     let title = match title {
         Some(title) => title,
-        None if title_required => return None,
+        None if title_required && !has_icon => return None,
         None => "",
     };
     let data = || value.get("data").cloned().unwrap_or(Value::Null);
@@ -1296,6 +1371,26 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
                 CardActionKind::ToggleVisibility(targets)
             }
         }
+        POPOVER_ACTION => popover_card(value).map_or(CardActionKind::Unsupported, |card| {
+            CardActionKind::Popover {
+                card: Box::new(card),
+                max_width: pixel_field(value, "maxPopoverWidth").filter(|width| *width > 0.),
+            }
+        }),
+        RESET_INPUTS_ACTION => {
+            let ids: Vec<String> = value
+                .get("targetInputIds")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|id| id.as_str().map(str::to_owned))
+                .collect();
+            if ids.is_empty() {
+                CardActionKind::Unsupported
+            } else {
+                CardActionKind::ResetInputs(ids)
+            }
+        }
         _ => CardActionKind::Unsupported,
     };
     Some(CardAction {
@@ -1317,6 +1412,14 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
             .filter(|tooltip| !tooltip.is_empty())
             .map(str::to_owned),
     })
+}
+
+fn popover_card(value: &Value) -> Option<AdaptiveCard> {
+    let content = value.get("content")?;
+    let title = string_field(value, "popoverTitle")
+        .map(|title| json!({"type": "TextBlock", "weight": "bolder", "wrap": true, "text": title}));
+    let body: Vec<Value> = title.into_iter().chain([content.clone()]).collect();
+    AdaptiveCard::from_value(&json!({"type": "AdaptiveCard", "body": body}))
 }
 
 fn parse_action_icon(icon_url: &str) -> Option<CardActionIcon> {
@@ -1484,7 +1587,7 @@ pub(crate) fn parse_column_width(value: Option<&Value>) -> ColumnWidth {
         .unwrap_or(ColumnWidth::Stretch)
 }
 
-fn parse_spacing(value: Option<&str>) -> CardSpacing {
+pub(crate) fn parse_spacing(value: Option<&str>) -> CardSpacing {
     match value.map(str::to_ascii_lowercase).as_deref() {
         Some("none") => CardSpacing::None,
         Some("small") => CardSpacing::Small,

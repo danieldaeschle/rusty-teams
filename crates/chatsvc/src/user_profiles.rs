@@ -21,6 +21,8 @@ pub struct UserProfile {
     pub email: Option<String>,
     pub user_principal_name: Option<String>,
     pub job_title: Option<String>,
+    #[serde(default)]
+    pub location: Option<String>,
     pub department: Option<String>,
     pub tenant_name: Option<String>,
 }
@@ -128,6 +130,7 @@ pub fn parse_user_profiles(body: &Value) -> Vec<UserProfile> {
                     .or_else(|| text(profile, "userPrincipalName")),
                 user_principal_name: text(profile, "userPrincipalName"),
                 job_title: text(profile, "jobTitle"),
+                location: text(profile, "userLocation"),
                 department: text(profile, "department"),
                 tenant_name: text(profile, "tenantName"),
             })

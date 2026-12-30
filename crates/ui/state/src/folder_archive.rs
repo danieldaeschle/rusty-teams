@@ -1,4 +1,4 @@
-//! Folder archive adapter: freeze a single selected direct folder and bind
+//! Folder archive adapter: freeze a single folder or explicit selection and bind
 //! its immutable plan to the original engine, or the synthetic demo library.
 //! The caller owns the picker, org/window cancellation and history entry.
 
@@ -15,7 +15,7 @@ use std::{
 
 use app_base::downloads::BulkDestination;
 use app_base::downloads::folder_zip::bridge::{
-    FolderZipBridgeError, FolderZipSource, download_folder_zip,
+    FolderZipBridgeError, FolderZipSource, download_folder_zip_with_stopping,
 };
 use app_base::downloads::folder_zip::{
     FolderZipEntry, FolderZipKind, FolderZipPlan, ZipPublicationCheck,
@@ -23,7 +23,8 @@ use app_base::downloads::folder_zip::{
 use app_demo::demo_library::DemoLibrary;
 use teams_core::{
     DriveEntry, DriveFolder, FolderDownloadApiError, FolderDownloadError, FolderDownloadOperation,
-    LibraryFolderManifest, LibraryManifestKind,
+    LibraryFolderManifest, LibraryManifestKind, LibrarySelectedArchiveContext,
+    PreparedSelectedLibraryArchive, SelectedArchiveGuard,
 };
 use tokio::time::Instant;
 
@@ -31,6 +32,7 @@ use crate::backend::Engine;
 
 const ARCHIVE_DEADLINE: Duration = Duration::from_secs(15 * 60);
 const MAX_NODES: usize = 500;
+const MAX_SELECTED_ROOTS: usize = 50;
 const MAX_DEPTH: usize = 16;
 
 #[derive(Debug)]
@@ -47,6 +49,7 @@ enum Backend {
         engine: Weak<Engine>,
         manifest: LibraryFolderManifest,
     },
+    Selected(PreparedSelectedLibraryArchive),
     Demo,
 }
 
@@ -73,6 +76,9 @@ impl PreparedFolderArchive {
     pub fn matches(&self, demo: bool, engine: Option<&Arc<Engine>>) -> bool {
         match &self.backend {
             Backend::Demo => demo,
+            Backend::Selected(prepared) => {
+                !demo && engine.is_some_and(|engine| prepared.matches(engine))
+            }
             Backend::Work {
                 engine: original, ..
             } => {
@@ -117,7 +123,41 @@ impl PreparedFolderArchive {
                 manifest,
             },
             entries,
+            None,
         )
+    }
+
+    pub async fn prepare_work_selection(
+        context: LibrarySelectedArchiveContext,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, FolderArchiveError> {
+        let prepared = context
+            .prepare(cancelled)
+            .await
+            .map_err(FolderArchiveError::Prepare)?
+            .ok_or(FolderArchiveError::Stopped)?;
+        let entries = prepared
+            .manifest()
+            .entries()
+            .iter()
+            .map(|e| FolderZipEntry {
+                id: e.id.clone(),
+                components: e.components.clone(),
+                kind: match e.kind {
+                    LibraryManifestKind::Folder => FolderZipKind::Folder,
+                    LibraryManifestKind::File { size } => FolderZipKind::File { size },
+                },
+            })
+            .collect();
+        let roots = prepared.root_ids().to_vec();
+        let plan = Self::from_entries(Backend::Selected(prepared), entries, Some(&roots))?;
+        let Backend::Selected(prepared) = &plan.backend else {
+            unreachable!()
+        };
+        if cancelled.load(Ordering::Acquire) || !prepared.guard().is_current() {
+            return Err(FolderArchiveError::Stopped);
+        }
+        Ok(plan)
     }
 
     /// Demo bytes are explicitly synthetic, based on the actual demo library
@@ -127,24 +167,62 @@ impl PreparedFolderArchive {
         parent: &DriveFolder,
         listed: &DriveEntry,
     ) -> Result<Self, FolderArchiveError> {
+        if !listed.is_folder() {
+            return Err(FolderArchiveError::Plan(io::Error::other(
+                "invalid demo folder",
+            )));
+        }
+        let entries = Self::demo_entries(library, parent, std::slice::from_ref(listed))?;
+        Self::from_entries(Backend::Demo, entries, None)
+    }
+
+    pub fn prepare_demo_selection(
+        library: &DemoLibrary,
+        parent: &DriveFolder,
+        listed: &[DriveEntry],
+    ) -> Result<Self, FolderArchiveError> {
+        if !(2..=MAX_SELECTED_ROOTS).contains(&listed.len())
+            || !listed.iter().any(DriveEntry::is_folder)
+        {
+            return Err(FolderArchiveError::Plan(io::Error::other(
+                "invalid demo selection",
+            )));
+        }
+        let entries = Self::demo_entries(library, parent, listed)?;
+        // The shared breadth-first scan emits each directly selected root
+        // before any descendants. Demo IDs are synthetic local-only.
+        let roots = (0..listed.len())
+            .map(|i| format!("demo-{i}"))
+            .collect::<Vec<_>>();
+        Self::from_entries(Backend::Demo, entries, Some(&roots))
+    }
+
+    fn demo_entries(
+        library: &DemoLibrary,
+        parent: &DriveFolder,
+        listed: &[DriveEntry],
+    ) -> Result<Vec<FolderZipEntry>, FolderArchiveError> {
         let invalid = || FolderArchiveError::Plan(io::Error::other("invalid demo folder"));
-        if parent.drive_id != listed.drive_id
-            || listed.parent_item_id.as_deref() != Some(parent.item_id.as_str())
-            || !listed.is_folder()
-            || !library
-                .children(&parent.item_id)
-                .iter()
-                .any(|entry| entry == listed)
+        let current = library.children(&parent.item_id);
+        if listed.is_empty()
+            || listed.iter().any(|entry| {
+                parent.drive_id != entry.drive_id
+                    || entry.parent_item_id.as_deref() != Some(parent.item_id.as_str())
+                    || !current.iter().any(|actual| actual == entry)
+            })
         {
             return Err(invalid());
         }
-        let mut pending = VecDeque::from([(listed.clone(), vec![listed.name.clone()])]);
+        let mut pending = listed
+            .iter()
+            .map(|entry| (entry.clone(), vec![entry.name.clone()]))
+            .collect::<VecDeque<_>>();
         let mut ids = HashSet::from([parent.item_id.clone()]);
         let mut entries = Vec::new();
         while let Some((entry, components)) = pending.pop_front() {
             if entries.len() >= MAX_NODES
                 || components.len() > MAX_DEPTH
-                || entry.drive_id != listed.drive_id
+                || entry.drive_id != parent.drive_id
                 || !ids.insert(entry.id.clone())
             {
                 return Err(invalid());
@@ -176,18 +254,23 @@ impl PreparedFolderArchive {
                 kind,
             });
         }
-        Self::from_entries(Backend::Demo, entries)
+        Ok(entries)
     }
 
     fn from_entries(
         backend: Backend,
         entries: Vec<FolderZipEntry>,
+        roots: Option<&[String]>,
     ) -> Result<Self, FolderArchiveError> {
         let files = entries
             .iter()
             .filter(|e| matches!(e.kind, FolderZipKind::File { .. }))
             .count();
-        let plan = FolderZipPlan::new(entries).map_err(FolderArchiveError::Plan)?;
+        let plan = match roots {
+            Some(roots) => FolderZipPlan::new_selection(entries, roots),
+            None => FolderZipPlan::new(entries),
+        }
+        .map_err(FolderArchiveError::Plan)?;
         let bytes = plan.total_file_bytes();
         Ok(Self {
             backend,
@@ -209,6 +292,28 @@ impl PreparedFolderArchive {
         cancelled: Arc<AtomicBool>,
         progress: impl FnMut(u64, u64) + Send,
     ) -> Result<PathBuf, FolderArchiveError> {
+        self.save_with_stopping(
+            demo,
+            engine,
+            target,
+            destination,
+            cancelled,
+            progress,
+            || {},
+        )
+        .await
+    }
+
+    pub async fn save_with_stopping(
+        self,
+        demo: bool,
+        engine: Option<&Arc<Engine>>,
+        target: PathBuf,
+        destination: BulkDestination,
+        cancelled: Arc<AtomicBool>,
+        progress: impl FnMut(u64, u64) + Send,
+        on_stopping: impl FnMut() + Send,
+    ) -> Result<PathBuf, FolderArchiveError> {
         if !self.matches(demo, engine) || cancelled.load(Ordering::Acquire) {
             return Err(FolderArchiveError::Stopped);
         }
@@ -221,19 +326,47 @@ impl PreparedFolderArchive {
                     .map_err(FolderArchiveError::Prepare)?;
                 // Both borrows remain in this owning async call until the
                 // worker finishes; only a non-owning receipt crosses threads.
-                download_folder_zip(
+                download_folder_zip_with_stopping(
                     self.plan,
                     target,
                     destination,
                     cancelled.clone(),
                     deadline,
-                    WorkSource { operation },
+                    WorkSource {
+                        operation,
+                        selected: None,
+                    },
                     progress,
+                    on_stopping,
                 )
                 .await
                 .map_err(FolderArchiveError::Save)
             }
-            Backend::Demo => download_folder_zip(
+            Backend::Selected(prepared) => {
+                let engine = engine.ok_or(FolderArchiveError::Stopped)?;
+                if !prepared.matches(engine) {
+                    return Err(FolderArchiveError::Stopped);
+                }
+                let operation = engine
+                    .folder_download_operation(prepared.manifest(), &cancelled)
+                    .map_err(FolderArchiveError::Prepare)?;
+                download_folder_zip_with_stopping(
+                    self.plan,
+                    target,
+                    destination,
+                    cancelled.clone(),
+                    deadline,
+                    WorkSource {
+                        operation,
+                        selected: Some(prepared.guard()),
+                    },
+                    progress,
+                    on_stopping,
+                )
+                .await
+                .map_err(FolderArchiveError::Save)
+            }
+            Backend::Demo => download_folder_zip_with_stopping(
                 self.plan,
                 target,
                 destination,
@@ -241,6 +374,7 @@ impl PreparedFolderArchive {
                 deadline,
                 DemoSource { remaining: None },
                 progress,
+                on_stopping,
             )
             .await
             .map_err(FolderArchiveError::DemoSave),
@@ -250,25 +384,52 @@ impl PreparedFolderArchive {
 
 struct WorkSource<'a> {
     operation: FolderDownloadOperation<'a>,
+    selected: Option<SelectedArchiveGuard>,
+}
+impl WorkSource<'_> {
+    fn check_selection(&self) -> Result<(), FolderDownloadError> {
+        if self
+            .selected
+            .as_ref()
+            .is_none_or(SelectedArchiveGuard::is_current)
+        {
+            Ok(())
+        } else {
+            Err(FolderDownloadError::Stopped)
+        }
+    }
 }
 impl FolderZipSource for WorkSource<'_> {
     type Error = FolderDownloadError;
     async fn open(&mut self, entry: &FolderZipEntry) -> Result<(), Self::Error> {
-        self.operation.open_file(&entry.id).await
+        self.check_selection()?;
+        self.operation.open_file(&entry.id).await?;
+        self.check_selection()
     }
     async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, Self::Error> {
-        self.operation.read_next().await
+        self.check_selection()?;
+        let chunk = self.operation.read_next().await?;
+        self.check_selection()?;
+        Ok(chunk)
     }
     async fn verify_final(&mut self) -> Result<ZipPublicationCheck, Self::Error> {
+        self.check_selection()?;
         self.operation.verify_before_publish().await?;
+        self.check_selection()?;
         let receipt = self
             .operation
             .publication_guard()
             .ok_or(FolderDownloadError::Stopped)?;
-        Ok(Box::new(move || receipt.is_current()))
+        let selected = self.selected.clone();
+        Ok(Box::new(move || {
+            receipt.is_current()
+                && selected
+                    .as_ref()
+                    .is_none_or(SelectedArchiveGuard::is_current)
+        }))
     }
     fn is_current(&self) -> bool {
-        self.operation.is_current()
+        self.operation.is_current() && self.check_selection().is_ok()
     }
 }
 
@@ -316,6 +477,77 @@ impl FolderZipSource for DemoSource {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[tokio::test]
+    async fn selected_archive_demo_actual_multiple_roots_and_direct_file() {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("demo-channel", "General");
+        let listed = demo.children(&root.id);
+        let selected = listed
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.name.as_str(),
+                    "Specs" | "Meeting notes" | "Postmortem-Draft.docx"
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(selected.len(), 3);
+        let prepared =
+            PreparedFolderArchive::prepare_demo_selection(&demo, &root.folder(), &selected)
+                .unwrap();
+        assert_eq!(prepared.file_count(), 6);
+        assert_eq!(prepared.total_bytes(), 1_332_100);
+        assert_eq!(prepared.suggested_name(), "Archive.zip");
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("Archive.zip");
+        fs::write(&target, b"existing").unwrap();
+        let saved = prepared
+            .save(
+                true,
+                None,
+                target.clone(),
+                BulkDestination::confirm(dir.path()).unwrap(),
+                Arc::new(AtomicBool::new(false)),
+                |_, _| {},
+            )
+            .await
+            .unwrap();
+        assert_ne!(saved, target);
+        assert_eq!(fs::read(&target).unwrap(), b"existing");
+        let bytes = fs::read(saved).unwrap();
+        for name in [
+            b"Specs/2026/Settings-spec-v3.docx".as_slice(),
+            b"Meeting notes/Weekly-sync-notes.docx",
+            b"Postmortem-Draft.docx",
+        ] {
+            assert!(bytes.windows(name.len()).any(|window| window == name));
+        }
+        assert_eq!(demo.children(&root.id), listed);
+        assert!(
+            PreparedFolderArchive::prepare_demo_selection(
+                &demo,
+                &root.folder(),
+                &[selected[0].clone(), selected[0].clone()]
+            )
+            .is_err()
+        );
+        let files = listed
+            .iter()
+            .filter(|entry| !entry.is_folder())
+            .take(2)
+            .cloned()
+            .collect::<Vec<_>>();
+        assert!(
+            PreparedFolderArchive::prepare_demo_selection(&demo, &root.folder(), &files).is_err()
+        );
+        assert!(demo.rename_item(&root.id, &selected[0].id, "Changed"));
+        assert!(
+            PreparedFolderArchive::prepare_demo_selection(&demo, &root.folder(), &selected)
+                .is_err()
+        );
+    }
 
     #[tokio::test]
     async fn folder_archive_demo_actual_nested_library_uses_verified_bridge() {

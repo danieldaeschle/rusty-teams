@@ -149,6 +149,7 @@ impl AgentSettings {
         let mut settings: Self = serde_json::from_str(json)?;
         for agent in &mut settings.agents {
             agent.migrate_open_session_command();
+            agent.migrate_prompt_command();
             if agent.command == crate::profile::CODEX_COMMAND && agent.mcp_config_flag.is_empty() {
                 agent.mcp_config_flag = "-c".to_string();
             }
@@ -237,6 +238,51 @@ mod tests {
         let loaded = AgentSettings::from_json(&settings.to_json()).unwrap();
         assert_eq!(loaded, settings);
         assert!(settings.validate().is_empty());
+    }
+
+    #[test]
+    fn untouched_presets_stop_showing_the_prompt_on_the_command_line() {
+        let mut settings = AgentSettings::default();
+        let legacy = [
+            "copilot -p {prompt} --output-format json --session-id {session_id}",
+            "codex exec --skip-git-repo-check {prompt}",
+            "opencode run --format json {prompt}",
+        ];
+        settings.agents = legacy
+            .iter()
+            .chain(&[
+                "codex exec --full-auto {prompt}",
+                "codex.cmd exec --skip-git-repo-check {prompt}",
+                "copilot.exe -p {prompt} --output-format json --session-id {session_id}",
+            ])
+            .map(|command| AgentProfile {
+                command: (*command).to_string(),
+                ..AgentProfile::default()
+            })
+            .collect();
+        let loaded = AgentSettings::from_json(&settings.to_json()).unwrap();
+        let commands: Vec<&str> = loaded
+            .agents
+            .iter()
+            .map(|agent| agent.command.as_str())
+            .collect();
+        let presets = [
+            AgentProfile::copilot_host(),
+            AgentProfile::codex_host(),
+            AgentProfile::opencode_host(),
+        ];
+        for (command, preset) in commands.iter().zip(&presets) {
+            assert_eq!(*command, preset.command);
+            assert!(!command.contains("{prompt}"));
+        }
+        assert_eq!(
+            commands[3..],
+            [
+                "codex exec --full-auto {prompt}",
+                "codex.cmd exec --skip-git-repo-check",
+                "copilot.exe --output-format json --session-id {session_id}",
+            ]
+        );
     }
 
     #[test]

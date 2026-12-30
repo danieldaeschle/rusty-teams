@@ -1,12 +1,12 @@
 use chatsvc::{ConversationRef, read_horizon};
 use chrono::{DateTime, Duration, Utc};
 use graph::{
-    FileReference, MessageExtras, MessageTarget, OutgoingMention, Recipient, UploadDestination,
-    UploadedFile, hosted_image_order,
+    FileReference, LinkAccess, MessageExtras, MessageTarget, OutgoingMention, Recipient, ShareRole,
+    UploadDestination, UploadedFile, hosted_image_order,
 };
 use store::{ChatRecord, MessageRecord};
 
-use crate::avatars::GroupPicture;
+use crate::avatars::{GroupPicture, chat_picture_key};
 use crate::chat_send::with_ams_images;
 use crate::draft::sent_html;
 use crate::engine::{Conversation, META_USER_ID, SyncEngine, error_status};
@@ -20,6 +20,9 @@ use crate::notes_chat::is_notes_chat;
 use crate::remote::Remote;
 use crate::scheduled::NOTES_CHAT_ID;
 use crate::teams_quote::{mention_entries, teams_quote};
+
+/// Teams checks a link for so many people (`checkAccessRecipientsLimit`).
+const MAX_LINK_CHECK_PEOPLE: usize = 30;
 
 #[derive(Debug, Clone)]
 pub struct SentMessage {
@@ -518,6 +521,16 @@ impl<R: Remote> SyncEngine<R> {
         conversation_id: &str,
         uploaded: &UploadedFile,
     ) -> Result<Option<String>> {
+        self.share_with_chat(conversation_id, uploaded, ShareRole::Read)
+            .await
+    }
+
+    async fn share_with_chat(
+        &self,
+        conversation_id: &str,
+        uploaded: &UploadedFile,
+        role: ShareRole,
+    ) -> Result<Option<String>> {
         if !matches!(self.resolve(conversation_id).await?, Conversation::Chat) {
             return Ok(None);
         }
@@ -536,7 +549,58 @@ impl<R: Remote> SyncEngine<R> {
         } else {
             other_members.into_iter().map(Recipient::ObjectId).collect()
         };
-        self.remote.share_file(uploaded, &recipients).await
+        self.remote.share_file(uploaded, &recipients, role).await
+    }
+
+    /// Whether the people of a chat can open a SharePoint link. `None` where Teams does not check:
+    /// a channel, a link elsewhere, more than thirty people.
+    pub async fn link_access(
+        &self,
+        conversation_id: &str,
+        url: &str,
+    ) -> Result<Option<LinkAccess>> {
+        if !matches!(self.resolve(conversation_id).await?, Conversation::Chat) {
+            return Ok(None);
+        }
+        let others = self.other_member_ids(conversation_id).await?;
+        if others.is_empty() || others.len() > MAX_LINK_CHECK_PEOPLE {
+            return Ok(None);
+        }
+        let group = others.len() > 1;
+        let others: Vec<_> = others.into_iter().map(Recipient::ObjectId).collect();
+        let access = self.remote.link_access(url, &others).await?;
+        Ok(access.map(|access| LinkAccess {
+            later_people_lack: access.later_people_lack && group,
+            ..access
+        }))
+    }
+
+    /// Lets the people of a chat open the file behind a SharePoint link.
+    pub async fn grant_link_access(
+        &self,
+        conversation_id: &str,
+        url: &str,
+        role: ShareRole,
+    ) -> Result<()> {
+        let file = self
+            .remote
+            .cloud_file_reference(&graph::CloudFile {
+                name: String::new(),
+                size: 0,
+                web_url: url.to_owned(),
+                drive_id: None,
+                item_id: None,
+                last_opened: None,
+            })
+            .await?;
+        self.share_with_chat(conversation_id, &file, role).await?;
+        let others: Vec<_> = self
+            .other_member_ids(conversation_id)
+            .await?
+            .into_iter()
+            .map(Recipient::ObjectId)
+            .collect();
+        self.remote.grant_link(url, &others, role).await
     }
 
     /// The home tenant does not know the guest org's user ids, so a file there is shared by email.
@@ -784,6 +848,7 @@ impl<R: Remote> SyncEngine<R> {
         if let Conversation::Channel { .. } = self.resolve(conversation_id).await? {
             return self.mark_channel_read(conversation_id).await;
         }
+        let _turn = self.turn_to_mark(conversation_id).await;
         let now = Utc::now();
         let last_message_at = self.store.newest_listed_at(conversation_id)?.unwrap_or(now);
         self.remote
@@ -792,14 +857,13 @@ impl<R: Remote> SyncEngine<R> {
                 &read_horizon::read_up_to(last_message_at, now),
             )
             .await?;
-        if is_notes_chat(conversation_id) || self.has_unread_bookmark(conversation_id) {
-            self.remote
-                .set_read_bookmark(conversation_id, &read_horizon::cleared_bookmark(now))
-                .await?;
-        }
+        // Always: another device can have marked the chat as unread since the last listing.
+        self.set_read_bookmark(conversation_id, &read_horizon::cleared_bookmark(now))
+            .await?;
         self.confirmed_reads.lock().unwrap().confirm(
             conversation_id,
             last_message_at,
+            now,
             std::time::Instant::now(),
         );
         self.store
@@ -835,7 +899,7 @@ impl<R: Remote> SyncEngine<R> {
         {
             // Held until the store has it: a refresh with older states must not write in between.
             let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
-            confirmed.confirm(channel_id, last_message_at, accepted);
+            confirmed.confirm(channel_id, last_message_at, now, accepted);
             self.store.mark_channel_read(channel_id)?;
             self.store.clear_channel_mentions(channel_id)?;
         }
@@ -873,25 +937,42 @@ impl<R: Remote> SyncEngine<R> {
         chat_id: &str,
         message_created_at: DateTime<Utc>,
     ) -> Result<()> {
+        let _turn = self.turn_to_mark(chat_id).await;
+        let now = Utc::now();
         let last_read_at = message_created_at - Duration::milliseconds(1);
         let bookmark = read_horizon::bookmark_at(
             message_created_at,
             &self.message_id_at(chat_id, message_created_at)?,
-            Utc::now(),
+            now,
         );
-        self.remote.set_read_bookmark(chat_id, &bookmark).await?;
-        self.confirmed_reads.lock().unwrap().forget(chat_id);
+        self.set_read_bookmark(chat_id, &bookmark).await?;
+        self.confirmed_reads.lock().unwrap().confirm_unread(
+            chat_id,
+            last_read_at,
+            now,
+            std::time::Instant::now(),
+        );
         self.store.mark_chat_unread(chat_id, last_read_at)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }
 
-    fn has_unread_bookmark(&self, chat_id: &str) -> bool {
-        self.chat_states
-            .lock()
-            .unwrap()
-            .get(chat_id)
-            .is_some_and(|state| state.read.bookmark_message_set)
+    /// Reading a chat and marking it as unread wait for each other, so the last one stays.
+    async fn turn_to_mark(&self, chat_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let turn = {
+            let mut turns = self.mark_turns.lock().unwrap();
+            turns.entry(chat_id.to_owned()).or_default().clone()
+        };
+        turn.lock_owned().await
+    }
+
+    async fn set_read_bookmark(&self, chat_id: &str, bookmark: &str) -> Result<()> {
+        self.remote.set_read_bookmark(chat_id, bookmark).await?;
+        // A read of the recent chats need not list this one again.
+        if let Some(state) = self.chat_states.lock().unwrap().get_mut(chat_id) {
+            state.read.set_bookmark(bookmark);
+        }
+        Ok(())
     }
 
     fn message_id_at(&self, chat_id: &str, created_at: DateTime<Utc>) -> Result<String> {
@@ -975,16 +1056,29 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Teams' "Remove chat history": the chat stays hidden until a message newer than the last one.
     pub async fn remove_chat_history(&self, chat_id: &str) -> Result<()> {
-        let last_message_at = self.store.newest_listed_at(chat_id)?;
+        let last_message_at = self.store.newest_known_at(chat_id)?;
+        self.remove_chat_history_until(chat_id, last_message_at)
+            .await
+    }
+
+    /// `last_message_at`: from before the caller took the chat off the list (`newest_known_at`).
+    pub async fn remove_chat_history_until(
+        &self,
+        chat_id: &str,
+        last_message_at: Option<DateTime<Utc>>,
+    ) -> Result<()> {
         let cleared_until_ms = cleared_until_ms(last_message_at, Utc::now());
         match self
             .remote
             .clear_chat_history(chat_id, cleared_until_ms)
             .await
         {
-            Ok(()) => self.with_locally_hidden(|locally| {
-                locally.hide(chat_id, last_message_at.unwrap_or_else(Utc::now))
-            })?,
+            Ok(()) => {
+                self.with_locally_hidden(|locally| {
+                    locally.hide(chat_id, last_message_at.unwrap_or_else(Utc::now))
+                })?;
+                self.clear_histories(&[(chat_id.to_owned(), cleared_until_ms)])?;
+            }
             Err(error) if self.is_missing_stored_unconfirmed_one_on_one(chat_id, &error)? => {}
             Err(error) => return Err(error),
         }
@@ -1014,7 +1108,7 @@ impl<R: Remote> SyncEngine<R> {
                 (picture_url.clone(), std::time::Instant::now()),
             );
         }
-        self.cache_chat_picture(&picture_url, picture.jpeg)?;
+        self.cache_picture(chat_picture_key(&picture_url), picture.jpeg)?;
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.picture_url = Some(picture_url);
             chat.picture_known = true;
@@ -1022,6 +1116,37 @@ impl<R: Remote> SyncEngine<R> {
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
+    }
+
+    /// Accepts a chat request. `person_id` is the other person of a 1:1 chat, `None` in a group.
+    pub async fn accept_chat(&self, chat_id: &str, person_id: Option<&str>) -> Result<()> {
+        match person_id {
+            Some(person_id) => self.remote.accept_chat_person(person_id).await?,
+            None => {
+                let own_user_id = self.my_user_id().await?;
+                self.remote.accept_group_chat(chat_id, &own_user_id).await?;
+            }
+        }
+        if let Some(mut chat) = self.store.chat(chat_id)? {
+            chat.request = Some(false);
+            self.store.upsert_chats(std::slice::from_ref(&chat))?;
+        }
+        let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
+    /// Blocks the person of a chat request; the chat leaves the list, as in Teams.
+    pub async fn block_chat_person(&self, chat_id: &str, person_id: &str) -> Result<()> {
+        self.remote.set_person_blocked(person_id, true).await?;
+        self.hide_chat(chat_id).await
+    }
+
+    pub async fn unblock_person(&self, user_id: &str) -> Result<()> {
+        self.remote.set_person_blocked(user_id, false).await
+    }
+
+    pub async fn blocked_people(&self) -> Result<Vec<String>> {
+        self.remote.blocked_people().await
     }
 
     pub async fn leave_chat(&self, chat_id: &str) -> Result<()> {
@@ -1042,6 +1167,7 @@ impl<R: Remote> SyncEngine<R> {
             .unwrap_or_else(Utc::now);
         self.with_locally_hidden(|locally| locally.hide(chat_id, hidden_after))?;
         self.store.remove_chats(&[chat_id.to_owned()])?;
+        self.store.forget_history(chat_id)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }
@@ -1292,7 +1418,17 @@ impl<R: Remote> SyncEngine<R> {
             .messages_by_id(conversation_id, &[message_id.to_owned()])?
             .remove(message_id)
         {
-            let preserved = crate::stored::edit_preserved(&record);
+            let mut preserved = crate::stored::edit_preserved(&record);
+            // A channel post with a team or tag mention is edited through Graph, which knows its
+            // own links. Teams' chat service does not, so a picture read through Graph goes back
+            // as the Teams image behind its link.
+            let via_graph = matches!(target, MessageTarget::Channel { .. })
+                && mention_entries(&mentions).is_none();
+            if !via_graph {
+                for media in &mut preserved.media {
+                    media.html = crate::chat_send::graph_picture_as_ams(&media.html);
+                }
+            }
             html = format!("{}{}", preserved.quote_html, preserved.with_media(&html));
             extras.files = preserved.files;
             extras.kept = preserved.kept;
@@ -1338,6 +1474,22 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         self.write_soft_delete(conversation_id, message_id).await?;
         let _ = self.refresh_message(conversation_id, message_id).await;
+        // Teams can still serve the message right after the delete: it is gone all the same.
+        if let Some(record) = self
+            .store
+            .messages_by_id(conversation_id, &[message_id.to_owned()])?
+            .remove(message_id)
+            && !record.deleted
+        {
+            let deleted = MessageRecord {
+                deleted: true,
+                body_html: String::new(),
+                shared_in_main: false,
+                ..record
+            };
+            let delta = self.ingest(conversation_id, vec![deleted])?;
+            self.announce(conversation_id, !delta.is_empty());
+        }
         Ok(())
     }
 

@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex};
 use chatsvc::ConversationRef;
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use graph::{
-    Channel, Chat, DriveFolder, Member, Message, MessageExtras, MessageTarget, OutgoingMention,
-    Photo, Presence, Recipient, SharedFile, Team, UploadDestination, UploadedFile, User,
+    Channel, Chat, DriveFolder, LinkAccess, Member, Message, MessageExtras, MessageTarget,
+    OutgoingMention, Photo, Presence, Recipient, ShareRole, SharedFile, Team, UploadDestination,
+    UploadedFile, User,
 };
 use serde_json::{Value, json};
 use store::{ChannelRecord, Store, TeamRecord};
@@ -202,6 +203,9 @@ pub(crate) struct Fake {
     pub(crate) timed_hides: Mutex<Vec<(String, i64)>>,
     pub(crate) next_hide_error: Mutex<Option<Error>>,
     pub(crate) next_clear_history_error: Mutex<Option<Error>>,
+    /// Chats whose history another client removed, up to a time in milliseconds.
+    pub(crate) cleared_histories: Mutex<HashMap<String, i64>>,
+    pub(crate) retention: Mutex<HashMap<String, i64>>,
     pub(crate) read_states: Mutex<Vec<(String, chatsvc::ReadHorizon)>>,
     /// Conversations too old for the first page of the states.
     pub(crate) old_states: Mutex<Vec<String>>,
@@ -209,6 +213,8 @@ pub(crate) struct Fake {
     pub(crate) chats_fail: Mutex<bool>,
     pub(crate) muted_fails: Mutex<bool>,
     pub(crate) read_horizon_fails: Mutex<bool>,
+    /// Holds back the answer to the next read mark.
+    pub(crate) read_horizon_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     pub(crate) link_pages: Mutex<Vec<chatsvc::MessageLinks>>,
     pub(crate) link_page_calls: Mutex<Vec<String>>,
     pub(crate) link_page_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
@@ -478,7 +484,10 @@ impl Remote for Handle {
             return Err(graph::Error::Session(session::Error::api(
                 status,
                 "https://graph.microsoft.com/v1.0/me/joinedTeams",
-                json!({"error": {"message": "Forbidden"}}),
+                json!({"error": {"message": match status {
+                    401 => r#"Unauthorized: Additional claims required {"access_token":{"capolids":{"essential":true}}}"#,
+                    _ => "Forbidden",
+                }}}),
             ))
             .into());
         }
@@ -990,6 +999,7 @@ impl Remote for Handle {
                 notification_settings: None,
                 history_cleared_ms: None,
                 hidden_at_ms: None,
+                retained_from_ms: None,
             })
             .collect();
         states.extend(
@@ -1003,6 +1013,27 @@ impl Remote for Handle {
                     notification_settings: None,
                     history_cleared_ms: None,
                     hidden_at_ms: None,
+                    retained_from_ms: None,
+                }),
+        );
+        let cleared = self.cleared_histories.lock().unwrap().clone();
+        states.extend(
+            cleared
+                .into_iter()
+                .map(|(id, cleared_ms)| chatsvc::ConversationState {
+                    id,
+                    history_cleared_ms: Some(cleared_ms),
+                    ..chatsvc::ConversationState::default()
+                }),
+        );
+        let retention = self.retention.lock().unwrap().clone();
+        states.extend(
+            retention
+                .into_iter()
+                .map(|(id, until)| chatsvc::ConversationState {
+                    id,
+                    retained_from_ms: Some(until),
+                    ..chatsvc::ConversationState::default()
                 }),
         );
         let timed = self.timed_hides.lock().unwrap().clone();
@@ -1026,6 +1057,7 @@ impl Remote for Handle {
                     notification_settings: None,
                     history_cleared_ms: None,
                     hidden_at_ms: None,
+                    retained_from_ms: None,
                 }),
         );
         if !*self.notes_placeholder.lock().unwrap()
@@ -1057,6 +1089,10 @@ impl Remote for Handle {
             return Err(Error::Unsupported("forced failure"));
         }
         self.record(format!("read horizon {conversation_id} {horizon}"));
+        let gate = self.read_horizon_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
         Ok(())
     }
 
@@ -1283,6 +1319,7 @@ impl Remote for Handle {
         &self,
         file: &UploadedFile,
         recipients: &[Recipient],
+        role: ShareRole,
     ) -> Result<Option<String>> {
         let recipients: Vec<&str> = recipients
             .iter()
@@ -1290,10 +1327,37 @@ impl Remote for Handle {
                 Recipient::ObjectId(id) | Recipient::Email(id) => id.as_str(),
             })
             .collect();
-        self.record(format!("share {} {}", file.item_id, recipients.join(",")));
+        let write = match role {
+            ShareRole::Read => "",
+            ShareRole::Write => " to edit",
+        };
+        self.record(format!(
+            "share {} {}{write}",
+            file.item_id,
+            recipients.join(",")
+        ));
         Ok(file
             .home_drive
             .then(|| "https://files.example/share".to_owned()))
+    }
+
+    async fn link_access(&self, url: &str, recipients: &[Recipient]) -> Result<Option<LinkAccess>> {
+        self.record(format!("check {url} {}", recipients.len()));
+        Ok(Some(LinkAccess {
+            someone_lacks: true,
+            later_people_lack: true,
+            can_invite: true,
+        }))
+    }
+
+    async fn grant_link(
+        &self,
+        url: &str,
+        recipients: &[Recipient],
+        _role: ShareRole,
+    ) -> Result<()> {
+        self.record(format!("grant {url} {}", recipients.len()));
+        Ok(())
     }
 
     async fn external_image(&self, url: &str) -> Result<Photo> {
@@ -1473,6 +1537,16 @@ impl Remote for Handle {
 
     async fn mark_activity_read(&self, message_id: &str) -> Result<()> {
         self.record(format!("activity read {message_id}"));
+        Ok(())
+    }
+
+    async fn mark_activity_unread(&self, message_id: &str) -> Result<()> {
+        self.record(format!("activity unread {message_id}"));
+        Ok(())
+    }
+
+    async fn remove_activity(&self, message_id: &str) -> Result<()> {
+        self.record(format!("activity removed {message_id}"));
         Ok(())
     }
 

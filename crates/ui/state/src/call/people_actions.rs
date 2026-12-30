@@ -402,6 +402,32 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_title_of_a_meeting_names_its_sensitivity_label(cx: &mut TestAppContext) {
+        let (app, _control) = app_with_meeting(cx, true);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.mode.demo = true;
+                let title = state.call_title().unwrap();
+                for (label, suffix) in [
+                    (
+                        Some(crate::call::demo::DEMO_SENSITIVITY_LABEL),
+                        " (Internal \\ Staff only)",
+                    ),
+                    (Some(uuid::Uuid::from_u128(2)), ""),
+                    (None, ""),
+                ] {
+                    let update = CallUpdate::Capability(MeetingCapability {
+                        sensitivity_label: label,
+                        ..MeetingCapability::default()
+                    });
+                    state.apply_call_update(7, update, cx);
+                    assert_eq!(state.call_title(), Some(format!("{title}{suffix}")));
+                }
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn the_options_dialog_loads_saves_only_changes_and_keeps_errors_inline(
         cx: &mut TestAppContext,
     ) {

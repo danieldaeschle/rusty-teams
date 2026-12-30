@@ -137,9 +137,9 @@ fn extras_html(html: &str, extras: &MessageExtras) -> String {
     let mut content = extras.kept_html();
     content.push_str(html);
     for index in 1..=extras.images.len() {
-        let tag = format!("<img src=\"../hostedContents/{index}/$value\">");
-        if !html.contains(&tag) {
-            content.push_str(&format!("<p>{tag}</p>"));
+        let source = format!("src=\"../hostedContents/{index}/$value\"");
+        if !html.contains(&source) {
+            content.push_str(&format!("<p><img {source}></p>"));
         }
     }
     content.push_str(&extras.files_html());

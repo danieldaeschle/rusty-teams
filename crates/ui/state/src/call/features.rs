@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use calling::{CallCommand, CallSpec, Callee, EndKind, EndReason, HoldState};
+use calling::{CallCommand, CallSpec, Callee, EndKind, EndReason, HoldState, RecordingKind};
 use gpui_kit::*;
 
 use super::alone::AloneStep;
@@ -14,6 +14,10 @@ use crate::app_state::{AppEvent, AppState};
 use crate::data::is_one_on_one;
 
 const DEMO_ROOM_GUESTS: usize = 3;
+const SPOKEN_LANGUAGE_META_KEY: &str = "call_spoken_language";
+const PICKED_LANGUAGES_META_KEY: &str = "call_spoken_languages_picked";
+/// Teams keeps as many in `savedSpokenLanguages`.
+const PICKED_LANGUAGES_KEPT: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferCandidate {
@@ -54,6 +58,7 @@ impl AppState {
             RecordAction::Start(kind) => CallCommand::StartRecording {
                 kind,
                 title: call.model.title.clone(),
+                language: self.call_spoken_language().to_owned(),
             },
             RecordAction::Stop(scope) => CallCommand::StopRecording { scope },
         };
@@ -104,12 +109,112 @@ impl AppState {
             return;
         };
         call.model.choose_caption_language(tag);
-        let captions_off = !call.model.captions_on();
-        if captions_off {
+        let unused = !call.model.captions_on() && !call.model.transcribing;
+        self.keep_spoken_language(tag);
+        if unused {
             self.send_call_command(CallCommand::SetCaptions(true));
         }
         self.send_ready_caption_language();
         cx.notify();
+    }
+
+    fn picked_spoken_languages(&self) -> Vec<String> {
+        let picked = |key| self.store.meta(key).ok().flatten();
+        picked(PICKED_LANGUAGES_META_KEY)
+            .or_else(|| picked(SPOKEN_LANGUAGE_META_KEY))
+            .iter()
+            .flat_map(|tags| tags.split(','))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn keep_spoken_language(&self, tag: &str) {
+        let mut picked = self.picked_spoken_languages();
+        picked.retain(|earlier| earlier != tag);
+        picked.insert(0, tag.to_owned());
+        picked.truncate(PICKED_LANGUAGES_KEPT);
+        let _ = self.store.set_meta(SPOKEN_LANGUAGE_META_KEY, tag);
+        let _ = self
+            .store
+            .set_meta(PICKED_LANGUAGES_META_KEY, &picked.join(","));
+    }
+
+    /// Like Teams, tells the organizer and whoever started the transcript.
+    pub(super) fn note_heard_language(
+        &mut self,
+        detection: &calling::LanguageDetection,
+        transcript_is_mine: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let app = app_base::ui_locale::active_language();
+        // The system knows the region, "de" of the app does not.
+        let system = Some(app_base::ui_locale::os_language_tag())
+            .filter(|tag| tag.split(['-', '_']).next() == Some(app.as_str()))
+            .map(|tag| tag.replace('_', "-"));
+        let mut known = self.picked_spoken_languages();
+        known.extend(system);
+        known.push(app);
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let model = &mut call.model;
+        if !detection.differs() {
+            model.heard_language = None;
+        } else if model.transcribing && (transcript_is_mine || model.organizes_meeting()) {
+            // A detection can be older than the change of the language.
+            model.heard_language = detection
+                .offered(&known)
+                .filter(|offered| model.caption_language.as_deref() != Some(*offered))
+                .or(model.heard_language);
+        }
+        cx.notify();
+    }
+
+    pub fn close_call_language_alert(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.model.heard_language = None;
+            cx.notify();
+        }
+    }
+
+    /// What Teams preselects: the language of this meeting, else the last one picked, else the
+    /// language of the app.
+    pub fn call_spoken_language(&self) -> &'static str {
+        let meeting = self
+            .call
+            .as_ref()
+            .and_then(|call| call.model.caption_language.clone());
+        let picked = || self.store.meta(SPOKEN_LANGUAGE_META_KEY).ok().flatten();
+        let app = app_base::ui_locale::active_language();
+        // The system knows the region, "de" of the app does not.
+        let system = Some(app_base::ui_locale::os_language_tag())
+            .filter(|tag| tag.split(['-', '_']).next() == Some(app.as_str()));
+        meeting
+            .or_else(picked)
+            .or(system)
+            .and_then(|tag| calling::spoken_language(&tag))
+            .or_else(|| calling::spoken_language(&app))
+            .unwrap_or(calling::SPOKEN_LANGUAGES[0].0)
+    }
+
+    /// Starts a recording or transcription in the language picked for it.
+    pub fn start_call_recording(
+        &mut self,
+        kind: RecordingKind,
+        language: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let running = call.model.captions_on() || call.model.transcribing;
+        if running && call.model.caption_language.as_deref() != Some(language) {
+            self.choose_call_caption_language(language, cx);
+        } else {
+            call.model.caption_language = Some(language.to_owned());
+            self.keep_spoken_language(language);
+        }
+        self.run_call_record_action(RecordAction::Start(kind), cx);
     }
 
     fn send_ready_caption_language(&mut self) {
@@ -293,6 +398,42 @@ impl AppState {
             cx.emit(AppEvent::CallTone(
                 chatsvc::sounds::CallTone::MeetingReminder,
             ));
+        }
+    }
+
+    pub fn check_meeting_alerts(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let model = &mut call.model;
+        let shown = |model: &CallModel| (model.end_alert.is_shown(), model.hand_alert.is_shown());
+        let before = shown(model);
+        let end = call
+            .meeting_info
+            .end
+            .filter(|_| call.meeting_info.all_day.is_none() && model.is_live() && !model.lobby);
+        model.end_alert.step(end, chrono::Utc::now());
+        let raised = model.own_hand.is_some();
+        let lower = model.hand_alert.step(raised, model.local_speaking, now);
+        if shown(model) != before {
+            cx.notify();
+        }
+        if lower {
+            self.toggle_call_hand(cx);
+        }
+    }
+
+    pub fn close_meeting_end_alert(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.model.end_alert.close();
+            cx.notify();
+        }
+    }
+
+    pub fn keep_call_hand_raised(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.model.hand_alert.keep_raised();
+            cx.notify();
         }
     }
 

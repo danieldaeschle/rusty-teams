@@ -47,8 +47,7 @@ const WAIT_FOR_EVENT: &str = "wait_for_event";
 const SCHEDULE_WAKEUP: &str = "schedule_wakeup";
 const FOLLOW_UP: &str = "follow_up";
 const SESSION_ID: &str = "session_id";
-pub(crate) const NOT_ALLOWED: &str =
-    "conversation not found or not allowed (allow it in rusty-teams Settings > MCP and CLI)";
+pub(crate) const NOT_ALLOWED: &str = "conversation not found or not allowed (allow it in rusty-teams Settings > MCP and CLI; one that forbids copying stays closed)";
 pub(crate) const NOT_LOADED: &str =
     "this conversation could not be loaded: check conversation_id, or try again later";
 pub(crate) const WRITE_DISABLED: &str =
@@ -207,7 +206,8 @@ pub struct SearchMessagesParams {
 pub struct WriteMessageParams {
     /// Raw conversation id as returned by list_chats or list_channels.
     pub conversation_id: String,
-    /// Markdown message. Optional when files are attached or messages is used.
+    /// Markdown message. Optional when files are attached or messages is used. Colon codes such as
+    /// :smile: and the names of the organization's own emoji become emoji, except in code.
     #[serde(default)]
     pub text: String,
     /// Up to 3 messages to send one after another with a natural typing pause between them, shown together in one review card. Cannot be combined with text, subject, images, files, or send_at.

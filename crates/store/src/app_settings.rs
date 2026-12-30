@@ -33,6 +33,7 @@ const KEYS: &[&str] = &[
     "prejoin_options",
     "regional.format",
     "shortcuts",
+    "sidebar.mark_all_read.dont_ask",
     "sidebar.quick_view.drafts",
     "sidebar.quick_view.mentions",
     "sidebar.quick_view.saved",

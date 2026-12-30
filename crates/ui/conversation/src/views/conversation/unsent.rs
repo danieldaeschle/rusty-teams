@@ -42,6 +42,7 @@ impl ConversationView {
             || self.send_in_flight()
             || self.has_draft_pending()
             || self.unsent_new_chat.is_some()
+            || self.app.read(cx).new_chat_kept
     }
 
     /// Saves what is typed here and in the thread beside it. False when that fails, or when a
@@ -72,7 +73,7 @@ impl ConversationView {
             || pane.is_some_and(|pane| pane.view.read(cx).holds_unstored(cx))
     }
 
-    fn is_out_of_sight(&self, cx: &App) -> bool {
+    pub(super) fn is_out_of_sight(&self, cx: &App) -> bool {
         self.covered || !(self.popped_out || self.app.read(cx).shown)
     }
 
@@ -100,6 +101,7 @@ mod tests {
     use crate::app_state::{AppState, Mode, Selection};
     use crate::views::composer::ComposerEvent;
     use crate::views::conversation::{ConversationView, Delivery};
+    use crate::views::new_chat::Pick;
 
     const CHANNEL: &str = "demo-channel-1-1";
 
@@ -188,6 +190,79 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_draft_of_a_chat_stays_there_when_new_chat_passes_it(cx: &mut TestAppContext) {
+        let (app, window, view) = open_channel(cx);
+        let mara_chat = "demo-chat-mara";
+        let person = |user_id: &str| Pick {
+            user_id: user_id.into(),
+            name: user_id.into(),
+            mail: None,
+            aliases: Vec::new(),
+            organization: None,
+        };
+        cx.update_window(window, |_, window, cx| {
+            app.update(cx, |state, cx| state.reload_sidebar(cx));
+            let state = app.read(cx);
+            let chat = state.sidebar.chats.iter().find(|chat| chat.id == mara_chat);
+            let mut members = chat.unwrap().members.iter();
+            let mara = members
+                .find_map(|member| {
+                    let id = member.user_id.as_deref()?;
+                    (id != crate::demo::DEMO_USER_ID).then(|| person(id))
+                })
+                .unwrap();
+            let both = vec![mara.clone(), person("somebody")];
+            let mara = vec![mara];
+            let store = state.store.clone();
+            let draft_for_mara = || Some(store.draft(mara_chat).unwrap()?.preview);
+            view.update(cx, |view, cx| {
+                let choose = |view: &mut ConversationView,
+                              people: &[Pick],
+                              window: &mut _,
+                              cx: &mut Context<_>| {
+                    view.draft
+                        .update(cx, |draft, cx| draft.set_chips(people.to_vec(), cx));
+                    view.on_draft_changed(window, cx);
+                    let unsent = view.composer.read(cx).unsent(cx);
+                    unsent.map_or_else(String::new, |unsent| unsent.text().to_owned())
+                };
+                view.open(Selection::Chat(mara_chat.into()), window, cx);
+                view.set_composer_text("for Mara", window, cx);
+                view.enter_draft(window, cx);
+
+                assert_eq!(choose(view, &mara, window, cx), "for Mara");
+                assert_eq!(choose(view, &both, window, cx), "");
+                assert_eq!(draft_for_mara().as_deref(), Some("for Mara"));
+                assert_eq!(choose(view, &mara, window, cx), "for Mara");
+
+                view.set_composer_text("for both", window, cx);
+                assert_eq!(choose(view, &both, window, cx), "for both");
+                // As it was loaded in Mara's chat, but here it is the text of the group.
+                view.set_composer_text("for Mara", window, cx);
+                assert_eq!(choose(view, &mara, window, cx), "for Mara");
+                view.set_composer_text("for both", window, cx);
+                assert_eq!(choose(view, &both, window, cx), "for both");
+                view.set_composer_text("", window, cx);
+                assert_eq!(choose(view, &mara, window, cx), "for both");
+                assert_eq!(choose(view, &[], window, cx), "");
+
+                view.set_composer_text("written first", window, cx);
+                assert_eq!(choose(view, &mara, window, cx), "written first");
+
+                assert_eq!(choose(view, &both, window, cx), "written first");
+                view.set_composer_text("", window, cx);
+                assert_eq!(choose(view, &mara, window, cx), "written first");
+                view.composer
+                    .update(cx, |composer, cx| composer.submit_current(window, cx));
+                // The same words again, but not the draft that was sent.
+                view.set_composer_text("written first", window, cx);
+                assert_eq!(choose(view, &both, window, cx), "written first");
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn the_failed_first_message_of_a_new_chat_counts(cx: &mut TestAppContext) {
         let (_, window, view) = open_channel(cx);
         cx.update_window(window, |_, window, cx| {
@@ -203,6 +278,37 @@ mod tests {
                 assert!(view.has_unsent_message(cx));
                 view.delete_pending(&key, cx);
                 assert!(!view.has_unsent_message(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_started_new_chat_waits_until_it_is_opened_again(cx: &mut TestAppContext) {
+        let (_, window, view) = open_channel(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                let chat = || Selection::Chat("demo-chat-mara".into());
+                let kept = |view: &ConversationView, cx: &App| view.app.read(cx).new_chat_kept;
+                view.enter_draft(window, cx);
+                view.leave_draft(window, cx);
+                assert!(!kept(view, cx), "nothing was typed");
+
+                view.enter_draft(window, cx);
+                view.draft.update(cx, |draft, cx| {
+                    draft.set_group_name("Launch", window, cx);
+                });
+                view.set_composer_text("Hello", window, cx);
+                view.leave_draft(window, cx);
+                view.open(chat(), window, cx);
+                assert!(kept(view, cx));
+                assert!(view.has_unsent_message(cx));
+
+                view.enter_draft(window, cx);
+                assert!(!kept(view, cx));
+                assert_eq!(view.draft.read(cx).group_name(cx), "Launch");
+                let text = view.composer.read(cx).unsent(cx).unwrap();
+                assert_eq!(text.text(), "Hello");
             });
         })
         .unwrap();

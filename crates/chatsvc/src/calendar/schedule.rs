@@ -864,6 +864,9 @@ fn details_have_agenda(entry: &Value) -> bool {
 }
 
 fn merge_detail_bodies(mut graph: Value, teams: Value) -> Value {
+    if let (Some(label), Some(map)) = (teams.get("sensitivityLabelId"), graph.as_object_mut()) {
+        map.insert("sensitivityLabelId".into(), label.clone());
+    }
     if let Some(content) = teams.get("bodyContent").cloned() {
         match graph.as_object_mut() {
             Some(map) => {
@@ -1007,7 +1010,26 @@ impl<T: CardTransport> Calendar<T> {
     }
 
     pub async fn delete_event(&self, event_id: &str, ical_uid: Option<&str>) -> Result<()> {
-        let answer = self.send_delete(event_id).await?;
+        self.end_event(event_id, ical_uid, None).await
+    }
+
+    /// Calls off a meeting the user organizes: everybody invited gets the cancellation with `note`.
+    pub async fn cancel_event(
+        &self,
+        event_id: &str,
+        ical_uid: Option<&str>,
+        note: &str,
+    ) -> Result<()> {
+        self.end_event(event_id, ical_uid, Some(note)).await
+    }
+
+    async fn end_event(
+        &self,
+        event_id: &str,
+        ical_uid: Option<&str>,
+        cancel_note: Option<&str>,
+    ) -> Result<()> {
+        let answer = self.send_end(event_id, cancel_note).await?;
         if answer.is_success() {
             return Ok(());
         }
@@ -1015,7 +1037,7 @@ impl<T: CardTransport> Calendar<T> {
             return Err(api_error(answer, &event_item_url(event_id)));
         };
         let graph_id = self.graph_event_id(ical_uid).await?;
-        let retried = self.send_delete(&graph_id).await?;
+        let retried = self.send_end(&graph_id, cancel_note).await?;
         if retried.is_success() {
             return Ok(());
         }
@@ -1077,12 +1099,22 @@ impl<T: CardTransport> Calendar<T> {
         Err(api_error(answer, &url))
     }
 
-    async fn send_delete(&self, event_id: &str) -> Result<session::ApiResponse> {
+    async fn send_end(
+        &self,
+        event_id: &str,
+        cancel_note: Option<&str>,
+    ) -> Result<session::ApiResponse> {
+        let url = event_item_url(event_id);
+        let request = match cancel_note {
+            Some(note) => Request::with_body(
+                Method::Post,
+                format!("{url}/cancel"),
+                json!({"comment": note}),
+            ),
+            None => Request::delete(url),
+        };
         self.transport
-            .send(
-                Request::delete(event_item_url(event_id)),
-                Scope::graph(CALENDARS_SCOPE),
-            )
+            .send(request, Scope::graph(CALENDARS_SCOPE))
             .await
     }
 
@@ -1245,6 +1277,16 @@ mod tests {
             options,
             ..event(Repeat::Never)
         }
+    }
+
+    #[test]
+    fn details_from_both_services_keep_the_label_only_teams_knows() {
+        let merged = merge_detail_bodies(
+            json!({"subject": "Plan"}),
+            json!({"bodyContent": "Agenda", "sensitivityLabelId": "label"}),
+        );
+        assert_eq!(merged["subject"], "Plan");
+        assert_eq!(merged["sensitivityLabelId"], "label");
     }
 
     #[test]
@@ -2477,6 +2519,19 @@ mod tests {
             sent[0].1,
             "https://graph.microsoft.com/v1.0/me/events/AAMk%3D"
         );
+    }
+
+    #[tokio::test]
+    async fn cancel_event_sends_the_note() {
+        let calendar = Calendar::with_transport(Scripted::new(vec![(202, Value::Null)]), "emea");
+        calendar.cancel_event("AAMk=", None, "Sorry").await.unwrap();
+        let sent = calendar.transport.sent.lock().unwrap();
+        assert_eq!(sent[0].0, Method::Post);
+        assert_eq!(
+            sent[0].1,
+            "https://graph.microsoft.com/v1.0/me/events/AAMk%3D/cancel"
+        );
+        assert_eq!(sent[0].2, Some(json!({"comment": "Sorry"})));
     }
 
     #[tokio::test]

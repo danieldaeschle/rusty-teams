@@ -25,6 +25,25 @@ const CONTROL_BUTTON_WIDTH: Pixels = px(46.);
 /// Box that renders the 16/24 window glyphs 10 px wide, like Segoe Fluent Icons at 10 px.
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 const CONTROL_ICON_SIZE: Pixels = px(15.);
+#[cfg(not(target_os = "linux"))]
+const CONTROL_GLYPH_SIZE: Pixels = px(10.);
+#[cfg(not(target_os = "linux"))]
+const CLOSE_RED: u32 = 0xc42b1c;
+
+/// The icon font of Windows 11, or the one of Windows 10, which has the same glyphs.
+#[cfg(not(target_os = "linux"))]
+fn caption_font(window: &Window) -> Option<gpui::Font> {
+    ["Segoe Fluent Icons", "Segoe MDL2 Assets"]
+        .into_iter()
+        .map(gpui::font)
+        .find(|font| {
+            let text_system = window.text_system();
+            // A missing font resolves to another family.
+            text_system
+                .get_font_for_id(text_system.resolve_font(font))
+                .is_some_and(|found| found.family == font.family)
+        })
+}
 
 /// libadwaita 1.9 `windowcontrols`: a 16 px icon with 4 px padding drawn as a 24 px circle,
 /// in a button with 5 px padding, 3 px apart (`border-spacing`).
@@ -325,59 +344,56 @@ impl ControlIcon {
     fn is_close(&self) -> bool {
         matches!(self, Self::Close { .. })
     }
-
-    #[inline]
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
-    fn hover_fg(&self, cx: &App) -> Hsla {
-        if self.is_close() {
-            cx.theme().danger_foreground
-        } else {
-            cx.theme().secondary_foreground
-        }
-    }
-
-    #[inline]
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
-    fn hover_bg(&self, cx: &App) -> Hsla {
-        if self.is_close() {
-            cx.theme().danger
-        } else {
-            cx.theme().secondary_hover
-        }
-    }
-
-    #[inline]
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
-    fn active_bg(&self, cx: &App) -> Hsla {
-        if self.is_close() {
-            cx.theme().danger_active
-        } else {
-            cx.theme().secondary_active
-        }
-    }
 }
 
 impl RenderOnce for ControlIcon {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         #[cfg(target_os = "linux")]
         {
+            let _ = window;
             self.render_linux(cx).into_any_element()
         }
         #[cfg(not(target_os = "linux"))]
         {
-            self.render_caption(cx).into_any_element()
+            self.render_caption(window, cx).into_any_element()
         }
     }
 }
 
 impl ControlIcon {
-    /// Windows' caption buttons.
+    /// Windows' caption buttons: its own glyphs, and the colors WinUI's title bar gives them.
     #[cfg(not(target_os = "linux"))]
-    fn render_caption(self, cx: &App) -> impl IntoElement {
+    fn render_caption(self, window: &Window, cx: &App) -> impl IntoElement {
         let is_windows = cfg!(target_os = "windows");
-        let hover_fg = self.hover_fg(cx);
-        let hover_bg = self.hover_bg(cx);
-        let active_bg = self.active_bg(cx);
+        let foreground = cx.theme().foreground;
+        let idle_fg = if window.is_window_active() {
+            foreground
+        } else {
+            foreground.opacity(0.36)
+        };
+        let (hover_fg, hover_bg, active_fg, active_bg) = if self.is_close() {
+            let red: Hsla = gpui::rgb(CLOSE_RED).into();
+            let white = gpui::white();
+            (white, red, white.opacity(0.7), red.opacity(0.9))
+        } else {
+            (
+                foreground,
+                foreground.opacity(0.06),
+                foreground.opacity(0.79),
+                foreground.opacity(0.04),
+            )
+        };
+        let glyph = match caption_font(window) {
+            Some(font) => div()
+                .font(font)
+                .text_size(CONTROL_GLYPH_SIZE)
+                .line_height(CONTROL_GLYPH_SIZE)
+                .child(self.glyph())
+                .into_any_element(),
+            None => Icon::new(self.icon())
+                .size(CONTROL_ICON_SIZE)
+                .into_any_element(),
+        };
         div()
             .id(self.id())
             .flex()
@@ -387,14 +403,24 @@ impl ControlIcon {
             .justify_center()
             .content_center()
             .items_center()
-            .text_color(cx.theme().foreground)
+            .text_color(idle_fg)
             .hover(|style| style.bg(hover_bg).text_color(hover_fg))
-            .active(|style| style.bg(active_bg).text_color(hover_fg))
+            .active(|style| style.bg(active_bg).text_color(active_fg))
             .when(is_windows, |this| {
                 this.window_control_area(self.window_control_area())
             })
-            .child(Icon::new(self.icon()).size(CONTROL_ICON_SIZE))
-            .into_any_element()
+            .child(glyph)
+    }
+
+    /// ChromeMinimize, ChromeRestore, ChromeMaximize and ChromeClose of the Windows icon fonts.
+    #[cfg(not(target_os = "linux"))]
+    fn glyph(&self) -> &'static str {
+        match self {
+            Self::Minimize => "\u{e921}",
+            Self::Restore => "\u{e923}",
+            Self::Maximize => "\u{e922}",
+            Self::Close { .. } => "\u{e8bb}",
+        }
     }
 }
 

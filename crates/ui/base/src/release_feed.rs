@@ -17,12 +17,18 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::release_signature;
+use crate::repository::{REPOSITORY, REPOSITORY_ID, repository_url};
 use crate::updater::UpdatePaths;
 
 pub const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
-const RELEASES_URL: &str =
-    "https://api.github.com/repos/danieldaeschle/rusty-teams/releases?per_page=30";
+
+/// Asked for by number: the old name stops leading to the moved repository as soon as another one
+/// takes it, for example a fork.
+fn releases_url() -> String {
+    format!("https://api.github.com/repositories/{REPOSITORY_ID}/releases?per_page=30")
+}
+
 /// The release asset this platform installs, and the magic bytes it must start with.
 #[cfg(test)]
 fn asset_suffix_for(os: &str, arch: &str) -> &'static str {
@@ -31,6 +37,7 @@ fn asset_suffix_for(os: &str, arch: &str) -> &'static str {
         ("windows", _) => "-windows-amd64.exe",
         ("linux", "aarch64") => "-linux-arm64",
         ("linux", _) => "-linux-amd64",
+        ("macos", "aarch64") => "-macos-arm64.zip",
         _ => "-unsupported",
     }
 }
@@ -47,11 +54,15 @@ const ASSET_SUFFIX: &str = "-linux-arm64";
 const ASSET_SUFFIX: &str = "-linux-amd64";
 #[cfg(target_os = "linux")]
 const EXECUTABLE_MAGIC: &[u8] = b"\x7fELF";
-/// macOS and any other target still compile. The suffix matches no release asset,
-/// so the feed stays idle. macOS updates by replacing the `.app`, not a Mach-O in place.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const ASSET_SUFFIX: &str = "-macos-arm64.zip";
+#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
 const ASSET_SUFFIX: &str = "-unsupported";
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+const EXECUTABLE_MAGIC: &[u8] = b"PK\x03\x04";
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+const ASSET_SUFFIX: &str = "-unsupported";
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 const EXECUTABLE_MAGIC: &[u8] = b"\0unsupported";
 const PARTIAL_SUFFIX: &str = ".partial";
 const DOWNLOAD_CHUNK: usize = 64 * 1024;
@@ -155,13 +166,9 @@ pub fn is_prerelease_tag(tag: &str) -> bool {
     parse_version(tag).is_some_and(|version| !version.pre_release.is_empty())
 }
 
-const RELEASE_PAGE: &str = "https://github.com/danieldaeschle/rusty-teams/releases/tag/";
-const RELEASE_FEED_URL: &str = "https://github.com/danieldaeschle/rusty-teams/releases.atom";
-const RELEASE_DOWNLOADS: &str = "https://github.com/danieldaeschle/rusty-teams/releases/download/";
-
 /// The GitHub page for one tag. Installs that must not replace themselves open this.
 pub fn release_page_url(tag: &str) -> String {
-    format!("{RELEASE_PAGE}{tag}")
+    repository_url(&format!("releases/tag/{tag}"))
 }
 
 /// A newer tag, even when this platform has no installable asset.
@@ -514,40 +521,75 @@ fn staged_version_allowed(staged_tag: &str, running_tag: &str) -> bool {
     }
 }
 
-/// Validates channel policy and version ordering, then installs the staged update
-/// while holding `STAGING_LOCK`, preventing a pre-release staged concurrently from
-/// slipping past an opt-out check and refusing downgrades when `running_tag` is set.
-/// Returns `Ok(false)` when updates are disabled, the staged artifact is missing,
-/// a staged pre-release was discarded because the effective preference opts out, or
-/// the staged semver tag is not newer than `running_tag`.
+/// Installs the staged update when its channel and version are allowed, and starts it.
+/// Returns `Ok(false)` when this copy may not update, `may_restart` says no, or the staged update is
+/// missing, not allowed (then it is deleted) or was replaced meanwhile.
 pub fn install_allowed_staged(
     paths: &UpdatePaths,
     running_tag: Option<&str>,
     include_prereleases: bool,
     open_link: Option<&str>,
+    may_restart: impl FnOnce() -> bool,
 ) -> Result<bool, String> {
-    let _guard = lock_staging();
-    if crate::updater::updates_disabled() {
+    if crate::updater::swap_forbidden() {
         return Ok(false);
     }
+    install_staged(
+        paths,
+        running_tag,
+        include_prereleases,
+        open_link,
+        may_restart,
+    )
+}
+
+fn install_staged(
+    paths: &UpdatePaths,
+    running_tag: Option<&str>,
+    include_prereleases: bool,
+    open_link: Option<&str>,
+    may_restart: impl FnOnce() -> bool,
+) -> Result<bool, String> {
+    let allowed_tag = || allowed_staged_tag_unlocked(paths, running_tag, include_prereleases);
+    let checked = {
+        let _guard = lock_staging();
+        allowed_tag()
+    };
+    let Some(checked) = checked else {
+        return Ok(false);
+    };
+    // The lock is free while `may_restart` waits for the UI thread, which takes it too. From the
+    // second look on it is held, so no other update is staged in the middle of the swap.
+    crate::updater::install_and_relaunch(paths, open_link, || {
+        if !may_restart() {
+            return None;
+        }
+        let guard = lock_staging();
+        (allowed_tag().as_ref() == Some(&checked)).then_some(guard)
+    })
+}
+
+/// The tag of the staged update. One this copy must not install is deleted.
+fn allowed_staged_tag_unlocked(
+    paths: &UpdatePaths,
+    running_tag: Option<&str>,
+    include_prereleases: bool,
+) -> Option<String> {
     let effective_prereleases =
         read_nightly_preference_unlocked(paths).unwrap_or(include_prereleases);
     if !effective_prereleases && staged_is_prerelease_unlocked(paths) {
         remove_staged_unlocked(paths);
-        return Ok(false);
+        return None;
     }
     if !paths.update_exe.exists() || !paths.version_file.exists() {
-        return Ok(false);
+        return None;
     }
-    if let Some(running) = running_tag {
-        let staged_tag = fs::read_to_string(&paths.version_file).unwrap_or_default();
-        if !staged_version_allowed(&staged_tag, running) {
-            remove_staged_unlocked(paths);
-            return Ok(false);
-        }
+    let staged_tag = fs::read_to_string(&paths.version_file).unwrap_or_default();
+    if running_tag.is_some_and(|running| !staged_version_allowed(&staged_tag, running)) {
+        remove_staged_unlocked(paths);
+        return None;
     }
-    crate::updater::install_and_relaunch(paths, open_link)?;
-    Ok(true)
+    Some(staged_tag)
 }
 
 /// A newer release a previous run downloaded but did not install. A staged update that is not
@@ -686,43 +728,56 @@ async fn releases(
     running_tag: &str,
     include_prereleases: bool,
 ) -> Result<Vec<Release>, String> {
-    let refused = match get(client, RELEASES_URL).await {
+    let refused = match get(client, &releases_url()).await {
         Ok(body) => return serde_json::from_slice(&body).map_err(|error| error.to_string()),
-        Err(error) if error.starts_with("status 403") || error.starts_with("status 429") => error,
+        Err(error) if error.starts_with("status 4") => error,
         Err(error) => return Err(error),
     };
-    let feed = get(client, RELEASE_FEED_URL).await.map_err(|_| refused)?;
-    let mut releases = releases_in_feed(&String::from_utf8_lossy(&feed));
+    let feed = get(client, &repository_url("releases.atom"))
+        .await
+        .map_err(|_| refused)?;
+    let (repository, mut releases) = releases_in_feed(&String::from_utf8_lossy(&feed));
     let newest =
         newest_release(running_tag, include_prereleases, &releases).map(|r| r.tag_name.clone());
     if let Some(release) = releases
         .iter_mut()
         .find(|release| Some(&release.tag_name) == newest.as_ref())
     {
-        release.assets = website_assets(client, &release.tag_name).await?;
+        release.assets = website_assets(client, &repository, &release.tag_name).await?;
     }
     Ok(releases)
 }
 
-/// The links name the repository's current owner, also when the feed was asked for under an old one.
-fn releases_in_feed(feed: &str) -> Vec<Release> {
-    feed.split("href=\"https://github.com/")
+/// The repository and its releases. The links name the current owner, also when the feed was asked
+/// for under an old one.
+fn releases_in_feed(feed: &str) -> (String, Vec<Release>) {
+    let links: Vec<(&str, &str)> = feed
+        .split("href=\"https://github.com/")
         .skip(1)
         .filter_map(|rest| rest.split('"').next()?.split_once("/releases/tag/"))
-        .map(|(_, tag)| tag)
-        .filter(|tag| parse_version(tag).is_some())
-        .map(|tag| Release {
-            tag_name: tag.to_owned(),
+        .filter(|(_, tag)| parse_version(tag).is_some())
+        .collect();
+    let repository = links.first().map_or(REPOSITORY, |(name, _)| name);
+    let releases = links
+        .iter()
+        .map(|(_, tag)| Release {
+            tag_name: (*tag).to_owned(),
             draft: false,
             prerelease: is_prerelease_tag(tag),
             assets: Vec::new(),
             body: None,
         })
-        .collect()
+        .collect();
+    (repository.to_owned(), releases)
 }
 
-async fn website_assets(client: &HttpClient, tag: &str) -> Result<Vec<ReleaseAsset>, String> {
-    let address = |name: &str| format!("{RELEASE_DOWNLOADS}{tag}/{name}");
+async fn website_assets(
+    client: &HttpClient,
+    repository: &str,
+    tag: &str,
+) -> Result<Vec<ReleaseAsset>, String> {
+    let address =
+        |name: &str| format!("https://github.com/{repository}/releases/download/{tag}/{name}");
     let sums = get(client, &address("SHA256SUMS")).await?;
     let mut assets = Vec::new();
     for line in String::from_utf8_lossy(&sums).lines() {
@@ -952,10 +1007,9 @@ mod tests {
         let feed = r#"<link rel="self" href="https://github.com/new-owner/app/releases.atom"/>
             <link rel="alternate" href="https://github.com/new-owner/app/releases/tag/v9.1.0"/>
             <content>&lt;a href=&quot;https://github.com/new-owner/app/releases/tag/v9.9.9&quot;</content>"#;
-        let tags: Vec<_> = releases_in_feed(feed)
-            .into_iter()
-            .map(|r| r.tag_name)
-            .collect();
+        let (repository, releases) = releases_in_feed(feed);
+        assert_eq!(repository, "new-owner/app");
+        let tags: Vec<_> = releases.into_iter().map(|r| r.tag_name).collect();
         assert_eq!(tags, ["v9.1.0"]);
     }
 
@@ -965,17 +1019,22 @@ mod tests {
         let served = name.clone();
         let client: HttpClient = FakeHttpClient::create(move |request| {
             let url = request.uri().to_string();
-            let page = |tag: &str| format!("<link href=\"{RELEASE_PAGE}{tag}\"/>");
-            let answer = if url == RELEASES_URL {
+            let page = |tag: &str| {
+                format!("<link href=\"https://github.com/new-owner/app/releases/tag/{tag}\"/>")
+            };
+            let answer = if url == releases_url() {
                 Response::builder().status(403).body(AsyncBody::empty())
-            } else if url == RELEASE_FEED_URL {
+            } else if url == repository_url("releases.atom") {
                 let feed = [page("v9.2.0-nightly.1"), page("v9.1.0"), page("v0.1.0")].concat();
                 Response::builder().body(feed.into())
             } else if url.ends_with("/v9.1.0/SHA256SUMS") {
                 Response::builder().body(format!("ab12  {served}\ncd34  {served}.sig\n").into())
             } else {
                 assert_eq!(request.method().as_str(), "HEAD");
-                assert!(url.ends_with(&format!("/v9.1.0/{served}")), "{url}");
+                assert_eq!(
+                    url,
+                    format!("https://github.com/new-owner/app/releases/download/v9.1.0/{served}")
+                );
                 Response::builder()
                     .header("Content-Length", "42")
                     .body(AsyncBody::empty())
@@ -1008,9 +1067,24 @@ mod tests {
         assert!(error.contains("3/6 bytes after 3 attempts"));
         assert_eq!(fs::read(path).unwrap(), b"abc");
         assert_eq!(
-            get(&client, RELEASES_URL).await.unwrap_err(),
+            get(&client, &releases_url()).await.unwrap_err(),
             "error decoding response body: connection reset"
         );
+    }
+
+    #[test]
+    fn a_question_before_the_swap_does_not_hold_the_staging_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = UpdatePaths::beside(&directory.path().join("teams"));
+        write_partial(&paths);
+        stage(&paths, "v0.4.0", None, false).unwrap();
+        let installed = install_staged(&paths, Some("v0.3.0"), false, None, || {
+            assert!(!discard_unallowed_staged(&paths, false));
+            write_partial(&paths);
+            stage(&paths, "v0.5.0", None, false).unwrap()
+        });
+        assert!(!installed.unwrap(), "another update was staged meanwhile");
+        assert!(paths.update_exe.exists());
     }
 
     /// What a finished download leaves for `stage`.
@@ -1047,6 +1121,7 @@ mod tests {
             ("windows", "x86_64", "rusty-teams-0.5.0-windows-amd64.exe"),
             ("linux", "aarch64", "rusty-teams-0.5.0-linux-arm64"),
             ("linux", "x86_64", "rusty-teams-0.5.0-linux-amd64"),
+            ("macos", "aarch64", "rusty-teams-0.5.0-macos-arm64.zip"),
         ] {
             assert!(asset.ends_with(asset_suffix_for(os, arch)), "{asset}");
         }
@@ -1058,6 +1133,8 @@ mod tests {
             "windows"
         } else if cfg!(target_os = "linux") {
             "linux"
+        } else if cfg!(target_os = "macos") {
+            "macos"
         } else {
             "other"
         };
@@ -1155,7 +1232,7 @@ mod tests {
     fn the_release_page_is_the_tag_url() {
         assert_eq!(
             release_page_url("v0.5.0"),
-            "https://github.com/danieldaeschle/rusty-teams/releases/tag/v0.5.0"
+            format!("https://github.com/{REPOSITORY}/releases/tag/v0.5.0")
         );
     }
 
@@ -1340,13 +1417,13 @@ mod tests {
 
         write_partial(&paths);
         stage(&paths, "v0.3.0-nightly.1", None, false).unwrap();
-        assert!(!install_allowed_staged(&paths, None, false, None).unwrap());
+        assert!(!install_staged(&paths, None, false, None, || true).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
 
         write_partial(&paths);
         stage(&paths, "v0.3.0", None, true).unwrap();
-        assert!(!install_allowed_staged(&paths, None, false, None).unwrap());
+        assert!(!install_staged(&paths, None, false, None, || true).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
         assert!(!prerelease_marker(&paths).exists());
@@ -1370,13 +1447,13 @@ mod tests {
 
         write_partial(&paths);
         stage(&paths, "v0.2.0", None, false).unwrap();
-        assert!(!install_allowed_staged(&paths, Some("v0.3.0"), true, None).unwrap());
+        assert!(!install_staged(&paths, Some("v0.3.0"), true, None, || true).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
 
         write_partial(&paths);
         stage(&paths, "v0.3.0", None, false).unwrap();
-        assert!(!install_allowed_staged(&paths, Some("v0.3.0"), true, None).unwrap());
+        assert!(!install_staged(&paths, Some("v0.3.0"), true, None, || true).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
     }
@@ -1390,7 +1467,7 @@ mod tests {
         write_nightly_preference(&paths, false);
 
         // Even if the caller captured `include_prereleases = true` earlier, the lock re-read rejects it.
-        assert!(!install_allowed_staged(&paths, Some("v0.2.0"), true, None).unwrap());
+        assert!(!install_staged(&paths, Some("v0.2.0"), true, None, || true).unwrap());
         assert!(!paths.update_exe.exists());
         assert!(!paths.version_file.exists());
         assert!(!prerelease_marker(&paths).exists());

@@ -17,6 +17,7 @@ pub(crate) struct FakeFolders {
     pub(crate) settings: ChatSectionSettings,
     pub(crate) folders_fail: bool,
     pub(crate) layout_fail: bool,
+    pub(crate) copy_blocks: Vec<(String, bool)>,
     pub(crate) change_fail_after_apply: std::sync::atomic::AtomicBool,
     pub(crate) team_order: Mutex<Option<Vec<(String, i64)>>>,
     pub(crate) calls: Mutex<Vec<String>>,
@@ -59,6 +60,7 @@ impl FakeFolders {
             settings: ChatSectionSettings::default(),
             folders_fail: false,
             layout_fail: false,
+            copy_blocks: Vec::new(),
             change_fail_after_apply: std::sync::atomic::AtomicBool::new(false),
             team_order: Mutex::new(Some(Vec::new())),
             calls: Mutex::new(Vec::new()),
@@ -92,7 +94,7 @@ impl FolderSource for FakeFolders {
         Box::pin(async { Ok(self.channels.clone()) })
     }
 
-    fn team_layout(&self) -> BoxFuture<'_, Result<Vec<TeamLayoutRecord>>> {
+    fn team_layout(&self) -> BoxFuture<'_, Result<teams_core::TeamLayoutAnswer>> {
         Box::pin(async {
             if self.layout_fail {
                 return Err(Error::Folders("layout down".to_owned()));
@@ -101,7 +103,7 @@ impl FolderSource for FakeFolders {
             if let Some(release) = release {
                 let _ = release.await;
             }
-            Ok(self.layout.clone())
+            Ok((self.layout.clone(), self.copy_blocks.clone()))
         })
     }
 
@@ -456,6 +458,32 @@ impl FolderSource for FakeFolders {
         })
     }
 
+    fn change_team<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        change: &'a chatsvc::TeamChange,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let call = format!("change {team_thread_id} {group_id} {change:?}");
+            self.calls.lock().unwrap().push(call);
+            Ok(())
+        })
+    }
+
+    fn set_team_picture<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        jpeg: &'a [u8],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let call = format!("picture {team_thread_id} {group_id} {}", jpeg.len());
+            self.calls.lock().unwrap().push(call);
+            Ok(())
+        })
+    }
+
     fn leave_team<'a>(
         &'a self,
         team_thread_id: &'a str,
@@ -679,6 +707,7 @@ fn alpha_layout(secret_hidden: bool) -> Vec<TeamLayoutRecord> {
         substrate_group_id: None,
         threaded: false,
         external_members: false,
+        access: Default::default(),
         channel_id: channel_id.into(),
         general,
         hidden,
@@ -766,6 +795,7 @@ async fn a_new_channel_reads_the_team_layout_again_after_an_overlapping_hide() {
             substrate_group_id: None,
             threaded: false,
             external_members: false,
+            access: Default::default(),
             channel_id: CHANNEL.into(),
             general: false,
             hidden: true,
@@ -840,6 +870,7 @@ async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
             substrate_group_id: None,
             threaded: false,
             external_members: false,
+            access: Default::default(),
             channel_id: CHANNEL.into(),
             general: false,
             hidden: false,
@@ -895,6 +926,7 @@ async fn a_new_channel_layout_waits_for_a_hide_that_overlapped_its_read() {
             substrate_group_id: None,
             threaded: false,
             external_members: false,
+            access: Default::default(),
             channel_id: CHANNEL.into(),
             general: false,
             hidden: false,
@@ -1179,6 +1211,7 @@ async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
     let mut source = FakeFolders::new();
     let source_mut = Arc::get_mut(&mut source).unwrap();
     source_mut.folders_fail = true;
+    source_mut.copy_blocks = vec![("19:held".into(), true), ("19:free".into(), false)];
     source_mut.layout = vec![TeamLayoutRecord {
         copy_blocked: false,
         rights: Default::default(),
@@ -1188,6 +1221,7 @@ async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
             substrate_group_id: None,
             threaded: false,
             external_members: false,
+            access: Default::default(),
             channel_id: "alpha-general".into(),
             general: true,
             hidden: false,
@@ -1204,6 +1238,8 @@ async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
 
     let error = engine.refresh_folders().await.unwrap_err();
 
+    assert!(teams_core::copy_blocked(engine.store(), "19:held"));
+    assert!(!teams_core::copy_blocked(engine.store(), "19:free"));
     assert!(error.to_string().contains("folders down"));
     assert_eq!(
         engine.store().channel_tabs("alpha-general").unwrap().len(),

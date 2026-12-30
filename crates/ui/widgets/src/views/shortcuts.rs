@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 
 use gpui_kit::component::input::Enter;
 use gpui_kit::*;
@@ -10,10 +11,11 @@ use crate::keyboard_layout::{self, LayoutBinding};
 use super::custom_keys::custom_keys;
 
 use super::actions::{
-    COMPOSER_KEY_CONTEXT as COMPOSER_CONTEXT, EditLastMessage, EditLink, InsertTableLine, NewChat,
-    OpenSearch, OpenSwitcher, PastePlainText, RemoveTableLine, ReplyToHovered, ScheduleSend,
-    SetHeading1, SetHeading2, SetHeading3, SetParagraph, ToggleBold, ToggleCallMute, ToggleCode,
-    ToggleCodeBlock, ToggleFormatBar, ToggleItalic, ToggleQuote, ToggleStrike, ToggleSubscript,
+    AttachFile, COMPOSER_KEY_CONTEXT as COMPOSER_CONTEXT, EditLastMessage, EditLink,
+    InsertTableLine, NewChat, OpenSearch, OpenSwitcher, PastePlainText, RemoveTableLine,
+    ReplyToHovered, ScheduleSend, SetHeading1, SetHeading2, SetHeading3, SetParagraph, ToggleBold,
+    ToggleBulletedList, ToggleCallMute, ToggleCode, ToggleCodeBlock, ToggleFormatBar,
+    ToggleImportant, ToggleItalic, ToggleNumberedList, ToggleQuote, ToggleStrike, ToggleSubscript,
     ToggleSuperscript, ToggleUnderline,
 };
 
@@ -65,6 +67,7 @@ actions!(
         FilterNonMeetingChats,
         FilterMeetingChats,
         FilterMutedChats,
+        FilterChannels,
         ClearChatFilters,
         MarkAllRead,
         CollapseAllSections,
@@ -109,6 +112,9 @@ actions!(
         PanShareLeft,
         PanShareRight,
         ShowShortcuts,
+        ShowCommands,
+        OpenHelp,
+        ToggleDetails,
         OpenSettings,
         ZoomIn,
         ZoomOut,
@@ -127,6 +133,11 @@ actions!(
         CalendarNewEvent
     ]
 );
+
+/// A tab beside the name of the open chat or channel, counted from 0.
+#[derive(Action, Clone, PartialEq, Eq)]
+#[action(namespace = teams, no_json)]
+pub struct OpenHeaderTab(pub usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
@@ -197,7 +208,10 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(General, GlobalOverTextFields, "Go to search", "ctrl-e", Some("cmd-e"), OpenSearch),
     shortcut!(General, Global, "New chat", "ctrl-n", Some("cmd-n"), NewChat),
     shortcut!(General, OutsideTextFields, "Pop out selected chat", "ctrl-enter", Some("cmd-enter"), PopOutSelectedChat),
+    shortcut!(General, GlobalOverTextFields, "Open conversation in new window", "ctrl-o", Some("cmd-o"), PopOutSelectedChat),
+    shortcut!(General, GlobalOverTextFields, "Show commands", "ctrl-/", Some("cmd-/"), ShowCommands),
     shortcut!(General, GlobalOverTextFields, "Keyboard shortcuts", "ctrl-.", Some("cmd-."), ShowShortcuts),
+    shortcut!(General, GlobalOverTextFields, "Open Help", "f1", None, OpenHelp),
     shortcut!(General, GlobalOverTextFields, "Settings", "ctrl-,", Some("cmd-,"), OpenSettings),
     shortcut!(General, OutsideComposer, "Zoom in", "ctrl-=", Some("cmd-="), ZoomIn),
     shortcut!(General, GlobalOverTextFields, "Zoom out", "ctrl--", Some("cmd--"), ZoomOut),
@@ -210,8 +224,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, GlobalOverTextFields, "Open Activity", "ctrl-1", Some("cmd-1"), OpenActivity),
     shortcut!(Navigation, GlobalOverTextFields, "Show Chats", "ctrl-2", Some("cmd-2"), OpenChatsTab),
     shortcut!(Navigation, GlobalOverTextFields, "Show Channels", "ctrl-3", Some("cmd-3"), OpenChannelsTab),
-    shortcut!(Navigation, GlobalOverTextFields, "Open Saved", "ctrl-4", Some("cmd-4"), OpenSaved),
-    shortcut!(Navigation, GlobalOverTextFields, "Open Calendar", "ctrl-shift-4", Some("cmd-shift-4"), OpenCalendar),
+    shortcut!(Navigation, GlobalOverTextFields, "Open Calendar", "ctrl-4", Some("cmd-4"), OpenCalendar),
+    shortcut!(Navigation, GlobalOverTextFields, "Open Saved", "ctrl-shift-4", Some("cmd-shift-4"), OpenSaved),
     shortcut!(Navigation, GlobalOverTextFields, "Show Calls", "ctrl-5", Some("cmd-5"), OpenCallsTab),
     shortcut!(Navigation, GlobalOverTextFields, "Open Agents", "ctrl-6", Some("cmd-6"), OpenAgents),
     shortcut!(Navigation, GlobalOverTextFields, "Go back", "alt-left", Some("cmd-["), GoBack),
@@ -222,6 +236,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, GlobalOverTextFields, "Go to next unread conversation", "ctrl-alt-down", None, NextUnreadConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Go to a specific chat or channel", "ctrl-g", Some("cmd-g"), OpenSwitcher),
     shortcut!(Navigation, Global, "Go to compose box", "ctrl-r", Some("cmd-r"), GoToComposeBox),
+    shortcut!(Navigation, OutsideMacTextFields, "Toggle details pane", "alt-p", None, ToggleDetails),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 1st tab on chat header", "alt-1", None, OpenHeaderTab(0)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 2nd tab on chat header", "alt-2", None, OpenHeaderTab(1)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 3rd tab on chat header", "alt-3", None, OpenHeaderTab(2)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 4th tab on chat header", "alt-4", None, OpenHeaderTab(3)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 5th tab on chat header", "alt-5", None, OpenHeaderTab(4)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 6th tab on chat header", "alt-6", None, OpenHeaderTab(5)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 7th tab on chat header", "alt-7", None, OpenHeaderTab(6)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 8th tab on chat header", "alt-8", None, OpenHeaderTab(7)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 9th tab on chat header", "alt-9", None, OpenHeaderTab(8)),
     shortcut!(Navigation, GlobalOverTextFields, "Open filter", "ctrl-shift-f", Some("cmd-shift-f"), OpenChatFilter),
     shortcut!(Navigation, OutsideTextFields, "Scroll messages up one page", "pageup", None, ScrollMessagesPageUp),
     shortcut!(Navigation, OutsideTextFields, "Scroll messages down one page", "pagedown", None, ScrollMessagesPageDown),
@@ -231,6 +255,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by chats only", "ctrl-alt-c", None, FilterNonMeetingChats),
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by meeting chats only", "ctrl-alt-b", None, FilterMeetingChats),
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by muted chats only", "ctrl-alt-q", None, FilterMutedChats),
+    shortcut!(Navigation, OutsideTextFields, "Show channels only", "ctrl-alt-a", None, FilterChannels),
     shortcut!(Navigation, OutsideTextFields, "Remove all filters in the chat list", "ctrl-alt-z", None, ClearChatFilters),
     shortcut!(Navigation, Global, MARK_ALL_READ_LABEL, "shift-escape", None, MarkAllRead),
     shortcut!(Navigation, OutsideMacTextFields, COLLAPSE_ALL_LABEL, "alt-q", None, CollapseAllSections),
@@ -263,10 +288,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Composer, Composer, "Insert link", "ctrl-k", Some("cmd-k"), EditLink),
     shortcut!(Composer, Composer, "Paste as plain text", "ctrl-shift-v", Some("cmd-shift-v"), PastePlainText),
     shortcut!(Composer, Composer, "Schedule send", "ctrl-shift-enter", None, ScheduleSend),
+    shortcut!(Composer, Composer, "Mark as important", "ctrl-shift-i", Some("cmd-shift-i"), ToggleImportant),
+    shortcut!(Composer, Composer, "Attach file", "alt-shift-o", None, AttachFile),
     shortcut!(Composer, Composer, "Insert column or row", "ctrl-alt-=", None, InsertTableLine),
     shortcut!(Composer, Composer, "Delete column, row, or table", "ctrl-alt--", None, RemoveTableLine),
     shortcut!(Composer, Composer, "Code block", "ctrl-shift-b", None, ToggleCodeBlock),
     shortcut!(Composer, Composer, "Quote", "ctrl-alt-4", None, ToggleQuote),
+    shortcut!(Composer, Composer, "Numbered list", "ctrl-shift-7", Some("cmd-shift-7"), ToggleNumberedList),
+    shortcut!(Composer, Composer, "Bulleted list", "ctrl-shift-8", Some("cmd-shift-8"), ToggleBulletedList),
     shortcut!(Composer, Composer, "Heading 1", "ctrl-alt-1", None, SetHeading1),
     shortcut!(Composer, Composer, "Heading 2", "ctrl-alt-2", None, SetHeading2),
     shortcut!(Composer, Composer, "Heading 3", "ctrl-alt-3", None, SetHeading3),
@@ -313,11 +342,65 @@ pub fn ends_push_to_talk(key: &str) -> bool {
     }
 }
 
+/// The tabs of the bar in their usual order. Ctrl+1 opens the first one of the bar, as in Teams.
+const TAB_LABELS: [&str; 6] = [
+    "Open Activity",
+    "Show Chats",
+    "Show Channels",
+    "Open Calendar",
+    "Show Calls",
+    "Open Agents",
+];
+const TAB_KEYS: [(&str, &str); 6] = [
+    ("ctrl-1", "cmd-1"),
+    ("ctrl-2", "cmd-2"),
+    ("ctrl-3", "cmd-3"),
+    ("ctrl-4", "cmd-4"),
+    ("ctrl-5", "cmd-5"),
+    ("ctrl-6", "cmd-6"),
+];
+
+thread_local! {
+    static TAB_PLACES: Cell<[&'static str; 6]> = const { Cell::new(TAB_LABELS) };
+}
+
+/// `shown` first, then the tabs the bar does not show.
+fn tab_places(shown: &[&'static str]) -> [&'static str; 6] {
+    let mut places = TAB_LABELS;
+    places.sort_by_key(|label| {
+        let place = shown.iter().position(|one| one == label);
+        place.unwrap_or(shown.len())
+    });
+    places
+}
+
+/// Gives the tabs of the bar the number keys of their places.
+pub fn number_tabs(shown: &[&'static str], cx: &mut App) {
+    let places = tab_places(shown);
+    if TAB_PLACES.replace(places) != places {
+        cx.defer(bind_again);
+    }
+}
+
 impl Shortcut {
+    pub fn default_keys(&self) -> &'static str {
+        match TAB_PLACES.get().iter().position(|tab| *tab == self.label) {
+            Some(place) => TAB_KEYS[place].0,
+            None => self.keys,
+        }
+    }
+
+    fn default_mac_keys(&self) -> Option<&'static str> {
+        match TAB_PLACES.get().iter().position(|tab| *tab == self.label) {
+            Some(place) => Some(TAB_KEYS[place].1),
+            None => self.mac_keys,
+        }
+    }
+
     pub fn keys_for_platform(&self) -> &'static str {
-        match self.mac_keys {
+        match self.default_mac_keys() {
             Some(mac_keys) if cfg!(target_os = "macos") => mac_keys,
-            _ => self.keys,
+            _ => self.default_keys(),
         }
     }
 
@@ -342,10 +425,13 @@ impl Shortcut {
             .chain(linux_keys)
             .filter(|(label, _)| *label == self.label)
             .map(|(_, alternate)| *alternate);
-        [self.keys]
+        [self.default_keys()]
             .into_iter()
             .chain(alternates)
-            .chain(self.mac_keys.filter(|_| cfg!(target_os = "macos")))
+            .chain(
+                self.default_mac_keys()
+                    .filter(|_| cfg!(target_os = "macos")),
+            )
             .map(Cow::Borrowed)
             .collect()
     }
@@ -449,7 +535,7 @@ fn format_keys(keys: &str, localized: bool) -> String {
         .chain([key])
         .map(|part| {
             let (catalog_key, english) = match part {
-                "ctrl" => return "Ctrl".to_owned(),
+                "ctrl" => ("shortcuts.key.ctrl", "Ctrl"),
                 "cmd" => return "Cmd".to_owned(),
                 "alt" => return "Alt".to_owned(),
                 "shift" => ("shortcuts.key.shift", "Shift"),

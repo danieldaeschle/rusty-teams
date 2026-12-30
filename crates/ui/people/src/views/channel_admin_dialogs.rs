@@ -575,10 +575,43 @@ pub fn open_edit_channel_dialog(
             .title(title.clone())
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
     window.defer(cx, move |window, cx| {
         field.update(cx, |input, cx| input.focus(window, cx));
+    });
+}
+
+pub fn confirm_leave_channel(
+    state: Entity<AppState>,
+    channel_id: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let channel_name = state.read(cx).channel_name(channel_id).unwrap_or_default();
+    let text = tr_with(
+        "channel_dialog.leave_channel_text",
+        &[("channel", &channel_name)],
+    );
+    let channel_id = channel_id.to_owned();
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (state, channel_id) = (state.clone(), channel_id.clone());
+        let cancel = Button::new("leave-channel-cancel")
+            .label(tr("common.cancel"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let leave = Button::new("leave-channel-confirm")
+            .label(tr("channel_dialog.leave_channel_confirm"))
+            .primary()
+            .on_click(move |_, window, cx| {
+                state.update(cx, |state, cx| state.leave_channel(&channel_id, cx));
+                window.close_dialog(cx);
+            });
+        alert
+            .title(tr("channel_dialog.leave_channel_title"))
+            .description(text.clone())
+            .footer(DialogFooter::new().child(cancel).child(leave))
+            .on_ok(|_, _, _| false)
     });
 }
 

@@ -264,12 +264,7 @@ impl AgentsSettings {
             Probe::Missing(error) => Some((error.clone(), theme::red_soft())),
         };
         let shows_base = matches!(profile.backend, AgentBackend::OpenAi { .. });
-        let key_saved = match &profile.backend {
-            AgentBackend::OpenAi { api_key, .. } | AgentBackend::Anthropic { api_key, .. } => {
-                !api_key.is_empty()
-            }
-            AgentBackend::Command => false,
-        };
+        let key_saved = !profile.api_key().is_empty() || !profile.key_id.is_empty();
         let model_problem = problems.iter().find_map(|problem| match problem {
             agents::SettingsProblem::EmptyModel { agent_id } if agent_id == &profile.id => {
                 Some(tr("agents.settings.choose_model"))

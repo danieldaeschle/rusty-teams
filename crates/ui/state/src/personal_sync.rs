@@ -25,6 +25,7 @@ use teams_core::{CoreEvent, chat_record, message_record};
 
 use crate::account_context::{AccountContext, TeamsContext};
 use crate::backend::{BackendEvent, ConnectionState, EventSender, SyncProgress};
+use app_base::diagnostics::SessionDiagnostics;
 
 const KEEP_KEY_LIMIT: Duration = Duration::from_secs(10);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
@@ -111,68 +112,21 @@ struct ActivitySyncState {
     in_flight: bool,
 }
 
-#[derive(Default)]
-struct PendingActivityMarks {
-    marked_read: HashSet<String>,
-    marked_all_read_ms: Option<i64>,
-}
-
-impl PendingActivityMarks {
-    fn apply_and_prune(&mut self, snapshot: &mut chatsvc::ActivitySnapshot) {
-        self.marked_read.retain(|message_id| {
-            snapshot
-                .items
-                .iter()
-                .any(|item| item.message_id == *message_id && !snapshot.is_read(item))
-        });
-        for message_id in &self.marked_read {
-            snapshot.mark_read(message_id);
-        }
-        match self.marked_all_read_ms {
-            Some(marked_ms) if snapshot.horizons.bookmark_ms >= marked_ms => {
-                self.marked_all_read_ms = None;
-            }
-            Some(marked_ms) => snapshot.mark_all_read(marked_ms),
-            None => {}
-        }
-    }
-}
-
 /// Kept with the session: another account has a feed of its own.
-type ActivityMarks = Mutex<PendingActivityMarks>;
+type ActivityMarks = Mutex<chatsvc::PendingActivityMarks>;
 
-pub(crate) fn record_personal_activity_read(
+pub(crate) fn record_personal_activity(
     session: &Session,
     store: &Store,
-    message_ids: &[String],
+    record: impl FnOnce(&mut chatsvc::PendingActivityMarks),
 ) {
     let marks = session.extension::<ActivityMarks>();
     let mut marks = marks.lock().expect("pending activity marks lock");
-    for message_id in message_ids {
-        marks.marked_read.insert(message_id.clone());
-    }
-    update_stored_activity_locked(store, &mut marks);
-}
-
-pub(crate) fn record_personal_activity_all_read(session: &Session, store: &Store, now_ms: i64) {
-    let marks = session.extension::<ActivityMarks>();
-    let mut marks = marks.lock().expect("pending activity marks lock");
-    marks.marked_all_read_ms = Some(
-        marks
-            .marked_all_read_ms
-            .map_or(now_ms, |previous| previous.max(now_ms)),
-    );
-    update_stored_activity_locked(store, &mut marks);
-}
-
-fn update_stored_activity_locked(store: &Store, marks: &mut PendingActivityMarks) {
-    let Some(text) = store.meta(META_ACTIVITY_FEED).ok().flatten() else {
+    record(&mut marks);
+    let Some(mut snapshot) = teams_core::stored_activity_feed(store) else {
         return;
     };
-    let Ok(mut snapshot) = serde_json::from_str::<chatsvc::ActivitySnapshot>(&text) else {
-        return;
-    };
-    marks.apply_and_prune(&mut snapshot);
+    marks.apply(&mut snapshot);
     if let Ok(serialized) = serde_json::to_string(&snapshot) {
         let _ = store.set_meta(META_ACTIVITY_FEED, &serialized);
     }
@@ -308,7 +262,7 @@ pub(crate) fn my_display_name(store: &Store) -> String {
         .unwrap_or_default()
 }
 
-pub async fn supervise_personal(
+pub(crate) async fn supervise_personal(
     store: Arc<Store>,
     transport: Arc<dyn Transport>,
     events: EventSender,
@@ -328,15 +282,18 @@ pub async fn supervise_personal(
         let session = loop {
             match Session::with_transport(transport.clone(), SessionConfig::for_personal()).await {
                 Ok(session) => {
-                    let check =
-                        check_personal_session(&session, expected_personal_account.as_deref())
-                            .await;
+                    let check = check_personal_session(
+                        events.log(),
+                        &session,
+                        expected_personal_account.as_deref(),
+                    )
+                    .await;
                     let unverified_for = unverified_since.map(|started| started.elapsed());
                     match connect_personal_check(check, unverified_for) {
                         ConnectPersonalCheck::Ready => break session,
                         ConnectPersonalCheck::Wait => {
                             if !logged_unverified {
-                                crate::diagnostics::record(
+                                events.record(
                                     "personal sync: the Teams Free profile could not verify the expected Microsoft account",
                                 );
                                 logged_unverified = true;
@@ -355,7 +312,7 @@ pub async fn supervise_personal(
                                     "the Teams Free profile could not verify the expected Microsoft account"
                                 }
                             };
-                            crate::diagnostics::record(format!("personal sync: {message}"));
+                            events.record(format!("personal sync: {message}"));
                             let _ = events
                                 .send(BackendEvent::Connection(ConnectionState::LoginRequired));
                             unverified_since = None;
@@ -387,7 +344,12 @@ pub async fn supervise_personal(
         let mut cache_key_kept = false;
         loop {
             match sync_personal_check(
-                check_personal_session(&session, expected_personal_account.as_deref()).await,
+                check_personal_session(
+                    events.log(),
+                    &session,
+                    expected_personal_account.as_deref(),
+                )
+                .await,
             ) {
                 SyncPersonalCheck::Continue => {
                     logged_sync_unverified = false;
@@ -427,7 +389,7 @@ pub async fn supervise_personal(
                 }
                 SyncPersonalCheck::Skip => {
                     if !logged_sync_unverified {
-                        crate::diagnostics::record(
+                        events.record(
                             "personal sync: the Teams Free profile could not verify the expected Microsoft account",
                         );
                         logged_sync_unverified = true;
@@ -436,7 +398,7 @@ pub async fn supervise_personal(
                     continue;
                 }
                 SyncPersonalCheck::LoginRequired => {
-                    crate::diagnostics::record(
+                    events.record(
                         "personal sync: the Teams Free profile is signed in to a different Microsoft account",
                     );
                     let _ = events.send(BackendEvent::Connection(ConnectionState::LoginRequired));
@@ -447,7 +409,7 @@ pub async fn supervise_personal(
             match sync_once(&session, &lanes, &store, &events, &mut cache).await {
                 Ok(()) => {
                     if std::mem::take(&mut first_pass) {
-                        crate::diagnostics::record(format!(
+                        events.record(format!(
                             "personal sync: first pass done {} ms after the page answered",
                             connected_at.elapsed().as_millis()
                         ));
@@ -460,13 +422,12 @@ pub async fn supervise_personal(
                 }
                 Err(error) => {
                     let message = error.to_string();
-                    crate::diagnostics::record(format!("personal sync: {message}"));
+                    events.record(format!("personal sync: {message}"));
                     let (delay, is_cold_start_retry) =
                         sync_error_delay(first_pass, &message, cold_start_attempts);
                     if is_cold_start_retry {
                         cold_start_attempts = cold_start_attempts.saturating_add(1);
-                        let _ =
-                            events.send(BackendEvent::Connection(ConnectionState::Connecting));
+                        let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
                     } else {
                         let _ = events.send(BackendEvent::Connection(ConnectionState::Failed(
                             message.chars().take(120).collect(),
@@ -492,10 +453,11 @@ fn sync_error_delay(
     error_message: &str,
     cold_start_attempts: u32,
 ) -> (Duration, bool) {
-    if first_pass && error_message.contains(COLD_START_TOKEN_MISSING) {
-        if let Some(delay) = COLD_START_RETRY_DELAYS.get(cold_start_attempts as usize) {
-            return (*delay, true);
-        }
+    if first_pass
+        && error_message.contains(COLD_START_TOKEN_MISSING)
+        && let Some(delay) = COLD_START_RETRY_DELAYS.get(cold_start_attempts as usize)
+    {
+        return (*delay, true);
     }
     (SYNC_INTERVAL, false)
 }
@@ -540,6 +502,7 @@ fn sync_personal_check(check: PersonalAccountCheck) -> SyncPersonalCheck {
 }
 
 pub(crate) async fn check_personal_session(
+    log: &SessionDiagnostics,
     session: &Session,
     expected: Option<&str>,
 ) -> PersonalAccountCheck {
@@ -552,7 +515,7 @@ pub(crate) async fn check_personal_session(
     match session.personal_sign_in().await {
         Ok(sign_in) => session::check_personal_account(Some(expected), &sign_in),
         Err(error) => {
-            crate::diagnostics::record(format!(
+            log.record(format!(
                 "personal sync: could not read the Teams Free account: {error}"
             ));
             PersonalAccountCheck::Unverified
@@ -578,7 +541,9 @@ async fn sync_once(
             Ok(updates) => Ok(updates),
             Err(error) if token.is_some() && !is_cold_start_token_missing(&error) => {
                 // A stale token must not wedge the feed; fall back to the initial sync once.
-                log::warn!("personal CSA sync token was rejected: {error}");
+                events
+                    .log()
+                    .record_debug(format!("personal CSA sync token was rejected: {error}"));
                 let _ = store.set_meta(META_CSA_SYNC_TOKEN, "0");
                 fetch_updates(&lanes[0], None).await
             }
@@ -608,7 +573,6 @@ async fn sync_once(
     let mut name_hints = HashMap::new();
     let updates = match csa_result {
         Ok(updates) => {
-            remember_sync_token(store, &updates);
             remember_me(store, &updates);
             infer_me_from_chats(store, &updates);
             name_hints = name_hints_from_updates(&updates);
@@ -623,14 +587,16 @@ async fn sync_once(
             (Some(updates), conversations)
         }
         (Err(csa_error), Ok(conversations)) => {
-            log::warn!("personal CSA updates failed, continuing with chatsvc: {csa_error}");
+            events.log().record_debug(format!(
+                "personal CSA updates failed, continuing with chatsvc: {csa_error}"
+            ));
             cache.full_conversations_synced = true;
             (None, conversations)
         }
         (Ok(updates), Err(chatsvc_error)) => {
-            log::warn!(
+            events.log().record_debug(format!(
                 "personal chatsvc conversations failed, continuing with CSA: {chatsvc_error}"
-            );
+            ));
             (Some(updates), Vec::new())
         }
         (Err(csa_error), Err(_)) => return Err(csa_error),
@@ -643,7 +609,7 @@ async fn sync_once(
                 folders_changed = store_personal_folders(store, &folders);
             }
             Err(error) => {
-                crate::diagnostics::record(format!("personal folders: not refreshed: {error}"));
+                events.record(format!("personal folders: not refreshed: {error}"));
             }
         }
     }
@@ -683,6 +649,28 @@ async fn sync_once(
     let mut chats = merge_chats(csa_chats, chatsvc_chats);
     listed_departures_move_the_chat(&mut chats);
     let hidden_until = collect_hidden_until(updates.as_ref(), &conversations);
+    let cleared: Vec<(String, i64)> =
+        collect_until(updates.as_ref(), &conversations, &["clearHistoryTime"])
+            .into_iter()
+            .collect();
+    let cleared = store.clear_histories(&cleared, |conversation_id| {
+        for event in [
+            CoreEvent::MessagesChanged {
+                conversation_id: conversation_id.to_owned(),
+            },
+            CoreEvent::SidebarChanged,
+        ] {
+            let _ = events.send(BackendEvent::Core(event));
+        }
+    });
+    match (cleared, &updates) {
+        (Ok(()), Some(updates)) => remember_sync_token(store, updates),
+        (Ok(()), None) => {}
+        // Without the new token the next pass gets the same changes again.
+        (Err(error), _) => events.log().record_debug(format!(
+            "a removed chat history was not deleted here: {error}"
+        )),
+    }
     let mut hidden_ids = Vec::new();
     chats.retain(|chat| {
         let is_hidden = hidden_until.get(&chat.id).is_some_and(|&until_ms| {
@@ -818,7 +806,9 @@ fn spawn_personal_activity_sync(
         let mut snapshot = match feed.snapshot().await {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                log::debug!("personal activity feed sync failed: {error}");
+                events
+                    .log()
+                    .record_debug(format!("personal activity feed sync failed: {error}"));
                 return;
             }
         };
@@ -837,7 +827,7 @@ fn persist_activity_snapshot(
     snapshot: &mut chatsvc::ActivitySnapshot,
 ) -> bool {
     let mut marks = marks.lock().expect("pending activity marks lock");
-    marks.apply_and_prune(snapshot);
+    marks.settle(snapshot);
     let previous = match store.meta(META_ACTIVITY_FEED) {
         Ok(Some(text)) => serde_json::from_str::<chatsvc::ActivitySnapshot>(&text).ok(),
         Ok(None) => None,
@@ -889,23 +879,37 @@ fn timestamp_ms_field(value: &Value, key: &str) -> Option<i64> {
     (ms > 0).then_some(ms)
 }
 
-fn hidden_until_from_chat(chat: &Value) -> Option<i64> {
+/// The latest of the times `names` on the chat or in its properties.
+fn until_from_chat(chat: &Value, names: &[&str]) -> Option<i64> {
     let props = chat.get("properties");
-    [
-        timestamp_ms_field(chat, "historyHiddenTime"),
-        timestamp_ms_field(chat, "clearHistoryTime"),
-        props.and_then(|p| timestamp_ms_field(p, "historyHiddenTime")),
-        props.and_then(|p| timestamp_ms_field(p, "clearHistoryTime")),
-    ]
-    .into_iter()
-    .flatten()
-    .max()
+    names
+        .iter()
+        .flat_map(|name| {
+            [
+                timestamp_ms_field(chat, name),
+                props.and_then(|props| timestamp_ms_field(props, name)),
+            ]
+        })
+        .flatten()
+        .max()
 }
 
 /// Collects `historyHiddenTime` / `clearHistoryTime` (epoch ms) from CSA updates and chatsvc
 /// conversations so hidden/cleared personal chats stay out of the list until a newer message
 /// arrives (matching `hidden_chats.rs` for work accounts).
 fn collect_hidden_until(updates: Option<&Value>, conversations: &[Value]) -> HashMap<String, i64> {
+    collect_until(
+        updates,
+        conversations,
+        &["historyHiddenTime", "clearHistoryTime"],
+    )
+}
+
+fn collect_until(
+    updates: Option<&Value>,
+    conversations: &[Value],
+    names: &[&str],
+) -> HashMap<String, i64> {
     let mut hidden: HashMap<String, i64> = HashMap::new();
     let csa_chats = updates
         .and_then(|u| u.get("chats"))
@@ -916,7 +920,7 @@ fn collect_hidden_until(updates: Option<&Value>, conversations: &[Value]) -> Has
         let Some(id) = chat.get("id").and_then(Value::as_str) else {
             continue;
         };
-        if let Some(until_ms) = hidden_until_from_chat(chat) {
+        if let Some(until_ms) = until_from_chat(chat, names) {
             hidden
                 .entry(id.to_owned())
                 .and_modify(|existing| *existing = (*existing).max(until_ms))
@@ -1273,7 +1277,11 @@ fn chat_record_from_conversation(
             })
             .collect()
     };
-    let graph = graph_chat(&normalized, named(members), named(bots))?;
+    let mut graph = graph_chat(&normalized, named(members), named(bots))?;
+    if let Some(viewpoint) = &mut graph.viewpoint {
+        // Reading a chat of a personal account sends no bookmark, so a mark would never go.
+        viewpoint.bookmark = None;
+    }
     let mut record = chat_record(&graph, my_user_id);
     record.read_from_server = false;
     if thread_properties.is_none() && record.picture_url.is_none() {
@@ -1691,7 +1699,9 @@ async fn fetch_changed_messages(
         let page = match answer {
             Ok(page) => page,
             Err(error) => {
-                log::warn!("personal messages for {chat_id}: {error}");
+                events
+                    .log()
+                    .record_debug(format!("personal messages for {chat_id}: {error}"));
                 if refused(&error) {
                     read.insert(chat_id);
                 }
@@ -1722,7 +1732,9 @@ async fn fetch_changed_messages(
                     changed |= !written.added.is_empty() || !written.updated.is_empty();
                 }
                 Err(error) => {
-                    log::warn!("personal messages and cursor for {chat_id} not stored: {error}");
+                    events.log().record_debug(format!(
+                        "personal messages and cursor for {chat_id} not stored: {error}"
+                    ));
                     continue;
                 }
             }
@@ -1810,7 +1822,7 @@ async fn verify_older_history_owner(store: &Store, session: &Session) -> teams_c
         ));
     }
     if let Some(account) = expected_account.as_deref() {
-        match check_personal_session(session, Some(account)).await {
+        match check_personal_session(&Default::default(), session, Some(account)).await {
             PersonalAccountCheck::Match => {}
             PersonalAccountCheck::Mismatch => return Ok(false),
             PersonalAccountCheck::Unverified => {
@@ -1883,7 +1895,7 @@ pub async fn load_older_personal(
     if !verify_older_history_owner(&store, &session).await? {
         return Ok(Vec::new());
     }
-    let records: Vec<_> = page
+    let mut records: Vec<_> = page
         .messages
         .iter()
         .filter_map(|native| {
@@ -1891,6 +1903,11 @@ pub async fn load_older_personal(
             message_record(&conversation_id, &graph)
         })
         .collect();
+    // The service still lists the messages of a removed history. They say nothing about where
+    // this page ends either: one changed lately can come before newer messages.
+    if let Some(until) = store.history_cleared_until(&conversation_id)? {
+        records.retain(|record| record.created_at.timestamp_millis() > until);
+    }
     let oldest = records.iter().map(|record| record.created_at).min();
     store.upsert_messages_with_sync_state(
         &conversation_id,
@@ -2403,11 +2420,6 @@ fn add_known_names(
     profile_names: &HashMap<String, Option<String>>,
     names: &mut HashMap<String, String>,
 ) {
-    for (id, name) in profile_names {
-        if let Some(name) = name {
-            names.entry(id.clone()).or_insert_with(|| name.clone());
-        }
-    }
     for member in store
         .recent_chats(TRACKED_CHATS)
         .unwrap_or_default()
@@ -2417,6 +2429,11 @@ fn add_known_names(
     {
         if let Some(id) = member.user_id {
             names.entry(id).or_insert(member.display_name);
+        }
+    }
+    for (id, name) in profile_names {
+        if let Some(name) = name {
+            names.entry(id.clone()).or_insert_with(|| name.clone());
         }
     }
 }
@@ -2970,7 +2987,7 @@ mod tests {
     #[test]
     fn only_a_longer_sync_shows_its_progress_and_it_always_ends() {
         let shown = |started: Duration, total: usize| {
-            let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+            let (events, mut receiver) = EventSender::test_channel();
             let mut report = ProgressReport::new(events, total);
             report.started = Instant::now() - started;
             report.read_one();
@@ -2991,7 +3008,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_slow_chat_does_not_keep_the_progress_away() {
-        let (events, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (events, mut receiver) = EventSender::test_channel();
         let mut report = ProgressReport::new(events, 8);
         report.started = Instant::now() - PROGRESS_AFTER;
         report
@@ -3417,6 +3434,32 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_as_unread_that_a_read_here_cannot_remove_is_left_out() {
+        let conversation = json!({
+            "id": "19:marked@thread.v2",
+            "properties": {
+                "consumptionhorizon": "1734000000000;1734000000000;1",
+                "consumptionHorizonBookmark": "1733999999999;1734000005000;1734000000000"
+            },
+            "threadProperties": {"productThreadType": "Chat", "topic": "Trip"},
+            "lastMessage": {
+                "id": "1734000000000",
+                "messagetype": "Text",
+                "content": "hello",
+                "from": "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/contacts/8:live:.cid.peer",
+                "imdisplayname": "Ada Peer",
+                "originalarrivaltime": "2024-12-12T10:40:00.000Z"
+            }
+        });
+        let hints = HashMap::new();
+        let record =
+            chat_record_from_conversation(&conversation, None, Vec::new(), &hints, "me", None)
+                .unwrap();
+        assert!(!record.marked_unread);
+        assert!(!record.unread);
+    }
+
+    #[test]
     fn the_chat_snapshot_answers_known_chats_and_reads_unknown_ones() {
         let store = Store::open_in_memory().unwrap();
         let chat = ChatRecord {
@@ -3802,6 +3845,13 @@ mod tests {
         assert_eq!(hidden.get("19:hidden@thread.v2"), Some(&1_700_000_005_000));
         assert_eq!(hidden.get("19:cleared@thread.v2"), Some(&1_700_000_009_000));
         assert!(!hidden.contains_key("19:visible@thread.v2"));
+        // Only a removed history deletes messages here, not a hidden chat.
+        let cleared = collect_until(Some(&updates), &conversations, &["clearHistoryTime"]);
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(
+            cleared.get("19:cleared@thread.v2"),
+            Some(&1_700_000_009_000)
+        );
     }
 
     #[test]
@@ -4033,6 +4083,12 @@ mod tests {
         add_known_names(&store, &HashMap::new(), &mut names);
         assert_eq!(names["silent-1"], "Silent Peer");
         assert_eq!(names["peer-1"], "New Name");
+
+        // A name the chat learned later is newer than the one from the profile.
+        let profiles = HashMap::from([("silent-1".to_owned(), Some("Old Name".to_owned()))]);
+        let mut names = HashMap::new();
+        add_known_names(&store, &profiles, &mut names);
+        assert_eq!(names["silent-1"], "Silent Peer");
     }
 
     #[test]
@@ -4103,69 +4159,6 @@ mod tests {
     }
 
     #[test]
-    fn pending_marks_survive_stale_snapshot_reload() {
-        // 1. Individual mark_read tested separately with version_ms > bookmark_ms so the item
-        // starts genuinely unread before apply_and_prune runs.
-        let mut single_marks = PendingActivityMarks::default();
-        single_marks.marked_read.insert("msg-1".to_owned());
-
-        let mut unread = chatsvc::ActivitySnapshot {
-            items: vec![chatsvc::ActivityItem {
-                message_id: "msg-1".to_owned(),
-                activity_type: "mention".to_owned(),
-                timestamp_ms: 400,
-                version_ms: 400,
-                read_flag: false,
-                ..Default::default()
-            }],
-            horizons: chatsvc::ActivityHorizons {
-                seen_ms: 100,
-                bookmark_ms: 100,
-            },
-        };
-        assert!(!unread.is_read(&unread.items[0]));
-        single_marks.apply_and_prune(&mut unread);
-        assert!(unread.items[0].read_flag);
-        assert!(single_marks.marked_read.contains("msg-1"));
-
-        let mut confirmed_single = chatsvc::ActivitySnapshot {
-            items: vec![chatsvc::ActivityItem {
-                read_flag: true,
-                ..unread.items[0].clone()
-            }],
-            horizons: unread.horizons.clone(),
-        };
-        single_marks.apply_and_prune(&mut confirmed_single);
-        assert!(single_marks.marked_read.is_empty());
-
-        // 2. Mark-all tested separately until the server confirms bookmark_ms >= marked_all_read_ms.
-        let mut all_marks = PendingActivityMarks {
-            marked_all_read_ms: Some(500),
-            ..Default::default()
-        };
-        let mut stale_all = chatsvc::ActivitySnapshot {
-            items: Vec::new(),
-            horizons: chatsvc::ActivityHorizons {
-                seen_ms: 100,
-                bookmark_ms: 100,
-            },
-        };
-        all_marks.apply_and_prune(&mut stale_all);
-        assert_eq!(stale_all.horizons.bookmark_ms, 500);
-        assert_eq!(all_marks.marked_all_read_ms, Some(500));
-
-        let mut confirmed_all = chatsvc::ActivitySnapshot {
-            items: Vec::new(),
-            horizons: chatsvc::ActivityHorizons {
-                seen_ms: 600,
-                bookmark_ms: 500,
-            },
-        };
-        all_marks.apply_and_prune(&mut confirmed_all);
-        assert_eq!(all_marks.marked_all_read_ms, None);
-    }
-
-    #[test]
     fn cold_start_token_miss_retries_quickly_before_reporting_failure() {
         let missing = r#"HTTP 0: "no auth.fl.teams access token on the personal page" (chatsvc)"#;
         assert_eq!(
@@ -4180,14 +4173,8 @@ mod tests {
             sync_error_delay(true, missing, 2),
             (Duration::from_secs(4), true)
         );
-        assert_eq!(
-            sync_error_delay(true, missing, 3),
-            (SYNC_INTERVAL, false)
-        );
-        assert_eq!(
-            sync_error_delay(false, missing, 0),
-            (SYNC_INTERVAL, false)
-        );
+        assert_eq!(sync_error_delay(true, missing, 3), (SYNC_INTERVAL, false));
+        assert_eq!(sync_error_delay(false, missing, 0), (SYNC_INTERVAL, false));
         assert_eq!(
             sync_error_delay(true, "HTTP 500: server error", 0),
             (SYNC_INTERVAL, false)

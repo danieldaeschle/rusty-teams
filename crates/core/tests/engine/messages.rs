@@ -308,6 +308,30 @@ async fn messages_are_published_while_link_previews_are_pending() {
 }
 
 #[tokio::test]
+async fn a_deleted_message_shows_deleted_while_teams_still_serves_it() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.set_chat_messages(vec![message(1, 1, "<p>oops</p>")]);
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut events = engine.subscribe();
+    engine.soft_delete_confirmed(CHAT, "m0001").await.unwrap();
+    let stored = engine
+        .store()
+        .messages_by_id(CHAT, &["m0001".to_owned()])
+        .unwrap()
+        .remove("m0001")
+        .unwrap();
+    assert!(stored.deleted);
+    assert!(stored.body_html.is_empty());
+    let events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert!(events.contains(&CoreEvent::SidebarChanged), "{events:?}");
+    assert!(events.into_iter().any(|event| matches!(
+        event,
+        CoreEvent::MessagesChanged { conversation_id } if conversation_id == CHAT
+    )));
+}
+
+#[tokio::test]
 async fn system_messages_are_not_cached() {
     let fake = Arc::new(Fake::default());
     let system: Message = serde_json::from_value(json!({
@@ -863,6 +887,83 @@ async fn one_message_quotes_several_others_in_order() {
         serde_json::from_str(properties["qtdMsgs"].as_str().unwrap()).unwrap();
     assert_eq!(quoted[0]["messageId"], "m0002");
     assert_eq!(quoted[1]["messageId"], "m0001");
+}
+
+#[tokio::test]
+async fn a_channel_edit_keeps_a_picture_read_through_graph_as_its_teams_image() {
+    use base64::Engine as _;
+
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let ams = "https://eu-api.asm.skype.com/v1/objects/0-neu-d5-abc/views/imgpsh_fullsize";
+    let id = base64::engine::general_purpose::STANDARD.encode(format!("id=x,type=1,url={ams}"));
+    let picture = format!(
+        "<img src=\"https://graph.microsoft.com/v1.0/teams/team-1/channels/c/messages/m0030/hostedContents/{id}/$value\">"
+    );
+    let mut record = engine
+        .store()
+        .messages_by_id(CHANNEL, &["m0030".to_owned()])
+        .unwrap()
+        .remove("m0030")
+        .unwrap();
+    record.body_html = format!("<p>before</p><p>{picture}</p>");
+    engine.store().upsert_messages(&[record]).unwrap();
+    engine
+        .edit_post_html(CHANNEL, "m0030", "<p>after</p>", &[], None)
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    let body = calls
+        .iter()
+        .find_map(|call| call.strip_prefix("edit "))
+        .unwrap();
+    assert!(
+        body.contains("src=\"https://eu-api.asm.skype.com/v1/objects/0-neu-d5-abc/views/imgo\" itemid=\"0-neu-d5-abc\""),
+        "{body}"
+    );
+    assert!(!body.contains("graph.microsoft.com"), "{body}");
+}
+
+#[tokio::test]
+async fn a_channel_edit_through_graph_keeps_the_graph_picture_as_it_is() {
+    use base64::Engine as _;
+
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let ams = "https://eu-api.asm.skype.com/v1/objects/0-neu-d5-abc/views/imgo";
+    let id = base64::engine::general_purpose::STANDARD.encode(format!("id=x,type=1,url={ams}"));
+    let link = format!(
+        "https://graph.microsoft.com/v1.0/teams/team-1/channels/c/messages/m0030/hostedContents/{id}/$value"
+    );
+    let picture = format!("<img src=\"{link}\">");
+    let mut record = engine
+        .store()
+        .messages_by_id(CHANNEL, &["m0030".to_owned()])
+        .unwrap()
+        .remove("m0030")
+        .unwrap();
+    record.body_html = format!("<p>before</p><p>{picture}</p>");
+    engine.store().upsert_messages(&[record]).unwrap();
+    // A team mention sends the edit through Graph, which knows its own links.
+    engine
+        .edit_post_html(
+            CHANNEL,
+            "m0030",
+            "<p>@Squad</p>",
+            &[MentionInput::team("team-1", "Squad")],
+            None,
+        )
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    let body = calls
+        .iter()
+        .find_map(|call| call.strip_prefix("edit "))
+        .unwrap();
+    assert!(body.contains(&link), "{body}");
+    assert!(!body.contains("itemid=\"0-neu-d5-abc\""), "{body}");
 }
 
 #[tokio::test]
@@ -1679,6 +1780,7 @@ fn confirm_team_thread(engine: &SyncEngine<Handle>) {
                 substrate_group_id: None,
                 threaded: false,
                 external_members: false,
+                access: Default::default(),
             }],
         }])
         .unwrap();
@@ -2693,6 +2795,21 @@ async fn activity_feed_is_stored_and_marked_read_like_teams() {
     assert_eq!(fake.calls().last().unwrap(), "activity all read");
     let stored = teams_core::stored_activity_feed(engine.store()).unwrap();
     assert!(stored.is_read(&stored.items[0]));
+
+    engine.mark_activity_unread("1791368000001").await.unwrap();
+    let stored = teams_core::stored_activity_feed(engine.store()).unwrap();
+    assert!(!stored.is_read(&stored.items[0]));
+    engine.remove_activity("1791368000001").await.unwrap();
+    assert_eq!(
+        fake.calls().last().unwrap(),
+        "activity removed 1791368000001"
+    );
+    engine.refresh_sidebar().await.unwrap();
+    let stored = teams_core::stored_activity_feed(engine.store()).unwrap();
+    assert!(
+        stored.items.is_empty(),
+        "a fetch from before the DELETE does not bring it back"
+    );
 }
 async fn stored_feed_unread(fake: &Arc<Fake>, engine: &SyncEngine<Handle>) {
     fake.activity_feed.lock().unwrap().items[0].read_flag = true;

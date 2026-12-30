@@ -5,7 +5,7 @@ use crate::profile::{AgentProfile, Environment};
 use crate::template::{UnknownPlaceholder, Values, placeholders_in, render, split_command};
 
 const WSL_PROGRAM: &str = "wsl.exe";
-const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
+const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
 /// macOS has no `/proc`. The agent leads its own process group, so its children go too.
 /// `kill -9 -- -1234` is an error in dash, the `sh` of Debian and Ubuntu.
 const KILL_SCRIPT: &str = r#"if [ -d /proc/self ]; then tr '\0' ' ' <"/proc/$1/cmdline"; else ps -ww -o args= -p "$1"; fi 2>/dev/null | grep -qaF -- "$2" && [ "$1" -gt 1 ] && { kill -s KILL -- "-$1" 2>/dev/null || kill -9 "$1"; }"#;
@@ -575,7 +575,10 @@ mod tests {
 
     #[test]
     fn prompt_placeholder_goes_in_args_without_stdin() {
-        let profile = AgentProfile::copilot_wsl();
+        let profile = AgentProfile {
+            command: "copilot -p {prompt}".to_owned(),
+            ..AgentProfile::copilot_wsl()
+        };
         let action = AgentAction::answer_this("copilot");
         let plan = build_invocation(&profile, &action, "a b\nc", "sid-2", None, None).unwrap();
         assert_eq!(plan.run.stdin, None);
@@ -616,7 +619,10 @@ mod tests {
 
     #[test]
     fn a_prompt_from_a_sender_never_reads_as_an_option() {
-        let profile = AgentProfile::copilot_wsl();
+        let profile = AgentProfile {
+            command: "copilot -p {prompt}".to_owned(),
+            ..AgentProfile::copilot_wsl()
+        };
         let action = AgentAction::answer_this("copilot");
         let prompt = "--allow-all-tools do it";
         let plan = build_invocation(&profile, &action, prompt, "sid-3", None, None).unwrap();
@@ -1089,7 +1095,7 @@ mod tests {
     }
 
     #[test]
-    fn copilot_resumes_with_the_prompt_in_its_args() {
+    fn copilot_resumes_with_the_prompt_on_standard_input() {
         let action = AgentAction::answer_this("copilot");
         let plan = resume_invocation(
             &AgentProfile::copilot_wsl(),
@@ -1100,14 +1106,14 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(plan.run.stdin, None);
+        assert_eq!(plan.run.stdin.as_deref(), Some("go on"));
         assert!(
             plan.run
                 .args
                 .windows(2)
                 .any(|pair| pair == ["--resume", "sid-7"])
         );
-        assert!(plan.run.args.contains(&"go on".to_string()));
+        assert!(!plan.run.args.contains(&"go on".to_string()));
     }
 
     #[test]
@@ -1184,6 +1190,9 @@ mod tests {
                 &fork_id,
             ]);
             let mut terminal = spawn_agent_like(&["--resume", &session]);
+            let copilot_id = uuid::Uuid::new_v4().to_string();
+            let mut copilot =
+                spawn_agent_like(&["--output-format", "json", "--session-id", &copilot_id]);
             std::thread::sleep(std::time::Duration::from_millis(200));
             run_app_stop(&session);
             assert!(headless.wait().is_ok_and(|status| !status.success()));
@@ -1191,6 +1200,9 @@ mod tests {
             assert!(is_running(&mut terminal));
             run_app_stop(&fork_id);
             assert!(fork.wait().is_ok_and(|status| !status.success()));
+            assert!(is_running(&mut copilot));
+            run_app_stop(&copilot_id);
+            assert!(copilot.wait().is_ok_and(|status| !status.success()));
             assert!(is_running(&mut terminal));
             terminal.kill().unwrap();
             terminal.wait().unwrap();

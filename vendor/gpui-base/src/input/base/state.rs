@@ -248,6 +248,11 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("cmd-a", SelectAll, Some(CONTEXT)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-a", SelectAll, Some(CONTEXT)),
+        // Bind classic clipboard keys first so platform-primary Ctrl/Cmd shortcuts
+        // win `highest_precedence_binding_for_action_in` for menu shortcut labels.
+        // shift-delete stays forward-delete (bound above).
+        KeyBinding::new("shift-insert", Paste, Some(CONTEXT)),
+        KeyBinding::new("ctrl-insert", Copy, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-c", Copy, Some(CONTEXT)),
         #[cfg(not(target_os = "macos"))]
@@ -260,9 +265,6 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("cmd-v", Paste, Some(CONTEXT)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-v", Paste, Some(CONTEXT)),
-        // The classic clipboard keys. shift-delete stays forward-delete (bound above).
-        KeyBinding::new("shift-insert", Paste, Some(CONTEXT)),
-        KeyBinding::new("ctrl-insert", Copy, Some(CONTEXT)),
         #[cfg(target_os = "macos")]
         KeyBinding::new("ctrl-a", MoveHome, Some(CONTEXT)),
         #[cfg(target_os = "macos")]

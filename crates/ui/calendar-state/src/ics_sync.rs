@@ -91,6 +91,11 @@ pub fn normalize_ics_url(url: &str) -> Result<String, String> {
     Ok(parsed.to_string())
 }
 
+/// Without the address: a private calendar link opens the calendar for everybody who has it.
+fn failure(error: reqwest::Error) -> String {
+    error.without_url().to_string()
+}
+
 async fn fetch_one(
     url: &str,
     account_id: &str,
@@ -102,11 +107,11 @@ async fn fetch_one(
         .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(|e| e.to_string())?;
-    let response = client.get(url).send().await.map_err(|e| e.to_string())?;
+    let response = client.get(url).send().await.map_err(failure)?;
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status()));
     }
-    let body = response.text().await.map_err(|e| e.to_string())?;
+    let body = response.text().await.map_err(failure)?;
     let parsed = parse_calendar(&body);
     let series_uids: HashSet<String> = parsed
         .iter()

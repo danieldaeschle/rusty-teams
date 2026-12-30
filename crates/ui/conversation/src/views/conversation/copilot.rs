@@ -10,6 +10,7 @@ use super::ConversationView;
 use super::chat_header_actions::CHAT_HEADER_COPILOT_TAG;
 use crate::active_locale::localized_input;
 use crate::agents::message_context;
+use crate::agents::provider_keys::with_api_key;
 use crate::app_state::Selection;
 use crate::i18n::{tr, tr_with};
 use crate::render::{layout_card_blocks, render_blocks};
@@ -180,13 +181,18 @@ impl ConversationView {
         let failed = failed_answer(&writer_display_name(cx));
         if let Some(profile) = crate::agents::local_writer(cx) {
             let state = self.app.read(cx);
+            if teams_core::copy_blocked(&state.store, &chat_id) {
+                let refusal = Err(tr("message_menu.copy_blocked"));
+                self.settle_copilot(generation, index, refusal, cx);
+                return;
+            }
             let chat = message_context::chat_title(state, &chat_id);
             let thread = message_context::recent_thread(state, &chat_id);
             let user = message_context::ask_prompt(&chat, &thread, &prompt);
-            let receiver =
-                runtime::spawn(
-                    async move { agents::complete_text(&profile, ASK_SYSTEM, &user).await },
-                );
+            let receiver = runtime::spawn(async move {
+                let profile = with_api_key(profile).await?;
+                agents::complete_text(&profile, ASK_SYSTEM, &user).await
+            });
             cx.spawn(async move |this, cx| {
                 let answer = match receiver.await {
                     Ok(Ok(text)) => Ok(text),

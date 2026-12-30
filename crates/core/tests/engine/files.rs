@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use graph::{HostedImage, Message, MessageExtras, UploadedFile};
-use teams_core::{CoreEvent, Error};
+use teams_core::{CoreEvent, Error, ShareRole};
 
 use super::channels::channel_engine;
 use super::common::*;
@@ -81,6 +81,32 @@ async fn a_file_in_the_home_drive_is_shared_by_email() {
     assert!(
         fake.calls()
             .contains(&"share item-1 ada@example.com".to_owned())
+    );
+}
+#[tokio::test]
+async fn the_people_of_a_chat_get_access_to_a_pasted_link() {
+    const LINK: &str = "https://contoso.sharepoint.com/:w:/s/team/x";
+    let fake = Arc::new(Fake::default());
+    *fake.cloud_file.lock().unwrap() = Some(uploaded());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let access = engine.link_access(CHAT, LINK).await.unwrap().unwrap();
+    let group = fake.calls().contains(&format!("check {LINK} 2"));
+    assert!(access.someone_lacks);
+    assert_eq!(access.later_people_lack, group);
+    engine
+        .grant_link_access(CHAT, LINK, ShareRole::Write)
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.starts_with("share item-1 ") && call.ends_with(" to edit"))
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.starts_with(&format!("grant {LINK} ")))
     );
 }
 #[tokio::test]

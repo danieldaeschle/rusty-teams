@@ -23,14 +23,16 @@ use crate::data::{self, Directory, PresenceKind};
 use crate::forward_selection::ForwardSelection;
 use crate::image_view_gallery::MediaViewerRequest;
 use crate::local_previews::{LocalPreview, load_local_previews};
-use crate::message_actions::{ForwardSource, SavedSet};
+use crate::message_actions::{ForwardRequest, SavedSet};
 use crate::notice::Notice;
 use crate::notify::LateArrivals;
 use crate::presence_link::LinkSignal;
 use crate::profile_state::{ProfileCache, ProfileRequest};
+use crate::sidebar_model::name_general_channels;
 use crate::translation::TranslationState;
 use crate::typing::TypingState;
 use crate::work_sign_out::WorkSignOut;
+use app_base::diagnostics::SessionDiagnostics;
 use calling::meeting::LiveMeeting;
 
 const COLLAPSED_META_KEY: &str = "ui.collapsed_sections";
@@ -197,6 +199,8 @@ pub enum AppEvent {
     },
     Settings(crate::settings_section::SettingsSection),
     Profile,
+    /// Somebody clicked a source in the answer of a bot.
+    Citation,
     Call,
     Ring,
     LiveMeeting,
@@ -265,6 +269,8 @@ pub struct AppState {
     pub account: Account,
     /// The cache the `--database` flag names. Such a run is not held to one instance per account.
     pub database: Option<std::path::PathBuf>,
+    /// The account's log, call reports, call dumps and support packages.
+    pub diagnostics: SessionDiagnostics,
     /// The session's sign-in browser: managed Chrome or Firefox on Linux and macOS, WebView2
     /// on Windows. `--endpoint` and the demo have none.
     pub browser: Option<Arc<dyn BrowserControl>>,
@@ -305,13 +311,17 @@ pub struct AppState {
     pub(crate) personal_presence: crate::own_status::PersonalPresence,
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
-    work_read_marks: crate::read_receipt::WorkReadMarks,
+    pub(crate) work_read_marks: crate::read_receipt::WorkReadMarks,
     pub(crate) account_settings_failed: bool,
     pub sidebar: Sidebar,
     pub selection: Option<Selection>,
     pub late_arrivals: LateArrivals,
     pub acked_urgent: std::collections::HashSet<String>,
     pub new_chat: bool,
+    /// A started new chat waits behind another one, so the list shows its row.
+    pub new_chat_kept: bool,
+    /// The open new chat closes without being kept.
+    pub new_chat_discarded: bool,
     /// What the New chat page starts with, taken by the view that shows it.
     pub new_chat_start: NewChatStart,
     /// Group chats whose new picture is being sent: a second one waits, or the older could land last.
@@ -329,6 +339,7 @@ pub struct AppState {
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
     pub sign_in_host: Option<String>,
+    pub(crate) login_ended: bool,
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
     pub sync_progress: Option<crate::backend::SyncProgress>,
@@ -386,7 +397,8 @@ pub struct AppState {
     pub followed_presence: Vec<crate::presence_follow::FollowedPerson>,
     pub dismissed_absence_notices: std::collections::HashSet<String>,
     pub followed_changes: Vec<(String, String)>,
-    pub keep_unread: Option<String>,
+    /// Chats marked as unread that stay so while they are open, here or in a window of their own.
+    pub(crate) keep_unread: HashSet<String>,
     /// The main window shows a page such as the calendar in place of the selected conversation.
     pub conversation_covered: bool,
     pub restorable_deletes: crate::restorable_deletes::RestorableDeletes,
@@ -402,10 +414,14 @@ pub struct AppState {
     pub shows_documents: bool,
     pub document: Option<crate::documents::OpenDocument>,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
+    pub(crate) channel_about: Option<crate::channel_about::ChannelAbout>,
     pub join_teams: Option<crate::join_teams::JoinTeams>,
     /// `None` when the organization does not let the user create teams, or did not tell yet.
     pub team_creation: Option<teams_core::TeamCreation>,
     pub(crate) team_creation_known: bool,
+    /// What the organization allows with the tags of teams, once Teams told.
+    pub(crate) tag_policy: Option<teams_core::TagPolicy>,
+    pub(crate) tag_loads: crate::manage_team_tags::TagLoads,
     /// Teams was asked for a new team and has not answered. Closing the form does not take it back.
     pub creating_team: bool,
     pub search_page: Option<crate::search_page::SearchPage>,
@@ -454,7 +470,7 @@ pub struct AppState {
     /// The tabs people added to a chat, read together with its pins.
     pub chat_tabs: HashMap<String, Vec<store::ChannelTabRecord>>,
     pub post_follows: crate::post_follow::PostFollows,
-    pub forward_request: Option<ForwardSource>,
+    pub forward_request: Option<ForwardRequest>,
     pub forward_selection: Option<ForwardSelection>,
     // the window that asked, so the viewer opens there and not behind a call window
     pub media_viewer_request: Option<(WindowId, MediaViewerRequest)>,
@@ -476,10 +492,12 @@ pub struct AppState {
     pub own_time_zone_requested: bool,
     /// The mailbox's Outlook categories in their order. The calendar state reads them.
     pub outlook_categories: Vec<graph::OutlookCategory>,
+    pub sensitivity_labels: crate::sensitivity_labels::SensitivityLabels,
     pub status_menu_open: bool,
     pub status_message_request: bool,
     pub profiles: ProfileCache,
     pub profile_request: Option<ProfileRequest>,
+    pub citation_request: Option<(teams_core::Citation, Point<Pixels>)>,
     pub call: Option<ActiveCall>,
     pub held_call: Option<ActiveCall>,
     pub(crate) meeting_switch: Option<crate::call::meeting_switch::MeetingSwitch>,
@@ -505,6 +523,10 @@ pub struct AppState {
     pub(crate) call_share_sound_once: Option<bool>,
     pub recording_policy: teams_core::RecordingPolicy,
     pub allow_priority_messages: bool,
+    pub(crate) safe_links: crate::safe_links::SafeLinks,
+    /// The user ids of the people who come through "Do not disturb".
+    pub priority_contacts: std::collections::HashSet<String>,
+    pub(crate) priority_contacts_task: Option<Task<()>>,
     pub account_sounds: Option<chatsvc::sound_settings::SoundSettings>,
     pub chat_settings: teams_core::ChatSettingsDocument,
     pub markdown_mode: bool,
@@ -549,8 +571,8 @@ pub struct AppState {
     pub call_effects: calling::CameraEffects,
     pub meet_now_pending: bool,
     pub prejoin: Option<crate::call::PendingJoin>,
-    /// Only the visible banner owns this observation. Prejoin may take a receiver.
-    pub(crate) banner_roster: std::rc::Weak<crate::call::prejoin::BannerRoster>,
+    /// Only the views that show a roster own its observation. Prejoin may take a receiver.
+    pub(crate) live_rosters: Vec<std::rc::Weak<crate::call::prejoin::BannerRoster>>,
     pub(crate) preview_capture: std::cell::RefCell<crate::call::preview::PreviewCapture>,
     pub(crate) camera_starting: std::cell::Cell<Option<u64>>,
     pub prejoin_count: u64,
@@ -695,6 +717,8 @@ impl AppState {
         self.refresh_translation_settings(cx);
         self.refresh_recording_policy(cx);
         self.refresh_messaging_policy(cx);
+        self.refresh_safe_links(cx);
+        self.follow_priority_contacts(cx);
         self.refresh_sound_settings(cx);
         self.refresh_chat_settings(cx);
         self.refresh_app_bar_order(cx);
@@ -709,12 +733,13 @@ impl AppState {
             return;
         };
         let read = crate::runtime::spawn(async move { engine.refresh_app_bar_order().await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let updated = match read.await {
                 Ok(Ok(Some(updated))) => updated,
                 Ok(Ok(None)) => return,
                 Ok(Err(error)) => {
-                    log::warn!("app bar order not read: {error}");
+                    log.record_debug(format!("app bar order not read: {error}"));
                     this.update(cx, |state, _| state.account_settings_failed = true)
                         .ok();
                     return;
@@ -740,7 +765,8 @@ impl AppState {
     ) {
         self.rail_order = Some(order.clone());
         if let Err(error) = self.store.set_meta(teams_core::META_RAIL_ORDER, &order) {
-            log::warn!("app bar order not saved locally: {error}");
+            self.diagnostics
+                .record_debug(format!("app bar order not saved locally: {error}"));
         }
         if !save_to_account
             || self.mode.read_only
@@ -782,9 +808,10 @@ impl AppState {
         let write = crate::runtime::spawn(async move {
             engine.save_app_bar_order(&order, &visible_teams_keys).await
         });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             if let Ok(Err(error)) = write.await {
-                log::warn!("app bar order not saved: {error}");
+                log.record_debug(format!("app bar order not saved: {error}"));
             }
             let _ = this.update(cx, |state, cx| {
                 state.app_bar_save_in_flight = false;
@@ -806,7 +833,8 @@ impl AppState {
 
     pub fn new(store: Arc<Store>, mode: Mode) -> Self {
         let rail_order = store.meta(teams_core::META_RAIL_ORDER).ok().flatten();
-        let sidebar = store.sidebar().unwrap_or_default();
+        let mut sidebar = store.sidebar().unwrap_or_default();
+        name_general_channels(&mut sidebar);
         let speed_dial = crate::call::speed_dial::load(&store);
         let chat_list_width = crate::chat_list_width::ChatListWidth::load(&store);
         let notifications_paused_until = crate::notify::pause::load(&store);
@@ -838,6 +866,7 @@ impl AppState {
         let mut state = AppState {
             account: Account::default(),
             database: None,
+            diagnostics: SessionDiagnostics::default(),
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
@@ -868,6 +897,8 @@ impl AppState {
             late_arrivals: LateArrivals::default(),
             acked_urgent: Default::default(),
             new_chat: false,
+            new_chat_kept: false,
+            new_chat_discarded: false,
             new_chat_start: NewChatStart::default(),
             pictures_in_flight: HashSet::new(),
             outbox_resending: false,
@@ -881,6 +912,7 @@ impl AppState {
             },
             browser_sign_in: BrowserSignInState::Idle,
             sign_in_host: None,
+            login_ended: false,
             live: LiveState::Off,
             last_sync: None,
             sync_progress: demo_sync_progress(mode.demo),
@@ -920,7 +952,7 @@ impl AppState {
             followed_presence: Vec::new(),
             dismissed_absence_notices: Default::default(),
             followed_changes: Vec::new(),
-            keep_unread: None,
+            keep_unread: HashSet::new(),
             conversation_covered: false,
             restorable_deletes: Default::default(),
             typing: TypingState::default(),
@@ -934,9 +966,12 @@ impl AppState {
             shows_documents: false,
             document: None,
             manage_team: None,
+            channel_about: None,
             join_teams: None,
             team_creation: None,
             team_creation_known: false,
+            tag_policy: None,
+            tag_loads: Default::default(),
             creating_team: false,
             search_page: None,
             scheduled: Vec::new(),
@@ -995,10 +1030,12 @@ impl AppState {
             own_time_zone: None,
             own_time_zone_requested: false,
             outlook_categories: Vec::new(),
+            sensitivity_labels: Default::default(),
             status_menu_open: false,
             status_message_request: false,
             profiles: ProfileCache::new(),
             profile_request: None,
+            citation_request: None,
             call: None,
             call_end: None,
             held_call: None,
@@ -1019,6 +1056,9 @@ impl AppState {
             call_share_sound_once: None,
             recording_policy: teams_core::RecordingPolicy::default(),
             allow_priority_messages: true,
+            safe_links: Default::default(),
+            priority_contacts: Default::default(),
+            priority_contacts_task: None,
             account_sounds: None,
             chat_settings,
             markdown_mode,
@@ -1059,7 +1099,7 @@ impl AppState {
             call_effects: calling::CameraEffects::default(),
             meet_now_pending: false,
             prejoin: None,
-            banner_roster: Default::default(),
+            live_rosters: Vec::new(),
             preview_capture: Default::default(),
             camera_starting: Default::default(),
             prejoin_count: 0,
@@ -1200,9 +1240,10 @@ impl AppState {
         if !engine.has_older_chats() || engine.is_loading_older_chats() {
             return;
         }
+        let log = self.diagnostics.clone();
         drop(crate::runtime::spawn(async move {
             if let Err(error) = engine.load_older_chats().await {
-                crate::diagnostics::record(format!("sync: older chats not loaded: {error}"));
+                log.record(format!("sync: older chats not loaded: {error}"));
             }
         }));
     }
@@ -1339,6 +1380,13 @@ impl AppState {
             .unwrap_or_default()
             .into_iter()
             .collect();
+        self.directory.guests = self
+            .store
+            .guests()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        self.directory.personal_account = self.personal_session.is_some();
         self.reapply_section_changes();
         if let Ok(settings) = teams_core::stored_section_settings(&self.store) {
             self.directory.section_settings = settings;
@@ -1480,6 +1528,7 @@ impl AppState {
         if keys.is_empty() {
             return false;
         }
+        let log = self.diagnostics.clone();
         if let Some(engine) = self.engine.clone() {
             self.directory.mark_avatars_pending(&keys);
             let done = data::fetch_avatars(&engine, keys.clone());
@@ -1540,8 +1589,8 @@ impl AppState {
                             status: 400, ..
                         })) => {
                             if had_bytes {
-                                log::warn!("personal avatar refresh returned empty or 400; keeping cached photo");
-                                crate::diagnostics::record(
+                                log.record_debug(format!("personal avatar refresh returned empty or 400; keeping cached photo"));
+                                log.record(
                                     "personal avatar: kept cached photo after empty/400 response",
                                 );
                             } else {
@@ -1555,8 +1604,8 @@ impl AppState {
                             }
                         }
                         Err(error) => {
-                            log::warn!("personal avatar failed: {error}");
-                            crate::diagnostics::record(format!("personal avatar: {error}"));
+                            log.record_debug(format!("personal avatar failed: {error}"));
+                            log.record(format!("personal avatar: {error}"));
                             if !had_bytes {
                                 let _ = tx.send((key, None, true));
                             }
@@ -1784,7 +1833,8 @@ impl AppState {
                 self.custom_emoji_saved = match teams_core::store_custom_emoji(&self.store, &keys) {
                     Ok(()) => true,
                     Err(error) => {
-                        log::warn!("custom emoji catalog not saved: {error}");
+                        self.diagnostics
+                            .record_debug(format!("custom emoji catalog not saved: {error}"));
                         false
                     }
                 };
@@ -1911,6 +1961,7 @@ impl AppState {
                 None => {
                     let started = Instant::now();
                     let done = fetch(&engine, image.clone());
+                    let log = self.diagnostics.clone();
                     cx.spawn(async move |this, cx| {
                         let failure = match done.await {
                             Ok(Ok(())) => None,
@@ -1919,7 +1970,7 @@ impl AppState {
                         };
                         let elapsed = started.elapsed();
                         if elapsed.as_secs() >= 5 {
-                            crate::diagnostics::record(format!(
+                            log.record(format!(
                                 "images: preview fetch took {} ms, success={}",
                                 elapsed.as_millis(),
                                 failure.is_none()
@@ -1934,7 +1985,7 @@ impl AppState {
                                 .unwrap_or_default();
                             // The failure can carry the whole address of a shared file.
                             let reason = failure.split(" (http").next().unwrap_or_default();
-                            log::warn!("image from {host} not loaded: {reason}");
+                            log.record_debug(format!("image from {host} not loaded: {reason}"));
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
                                 // Redraw the failed-image placeholder.
@@ -2025,6 +2076,7 @@ impl AppState {
             let cache = cache.clone();
             let key = image.key().to_owned();
             let url = image.url.clone();
+            let log = self.diagnostics.clone();
             cx.spawn(async move |this, cx| {
                 let downloaded = app_base::runtime::spawn(async move {
                     download_personal_image(&session, &cache, &key).await
@@ -2033,7 +2085,7 @@ impl AppState {
                 let path = match downloaded {
                     Ok(Ok(path)) => Some(path),
                     Ok(Err(error)) => {
-                        log::warn!("personal image not loaded: {error}");
+                        log.record_debug(format!("personal image not loaded: {error}"));
                         None
                     }
                     Err(_) => None,
@@ -2080,6 +2132,7 @@ impl AppState {
                 cx.notify();
             }
             cx.emit(AppEvent::Jump);
+            self.read_kept_unread(selection.conversation_id(), cx);
         } else {
             self.select(selection, cx);
         }
@@ -2219,21 +2272,26 @@ impl AppState {
         }
         let mut changed = Vec::new();
         for update in updates {
-            let activity = update.activity.as_deref().and_then(Activity::from_service);
-            let mut kind = data::presence_kind_of(Availability::from_service(&update.availability));
-            if activity == Some(Activity::OutOfOffice) {
-                kind = PresenceKind::OutOfOffice;
-            }
+            let activity = update
+                .activity
+                .as_deref()
+                .and_then(Activity::from_service)
+                .filter(|activity| *activity != Activity::OutOfOffice);
+            let kind = data::shown_presence(
+                Availability::from_service(&update.availability),
+                activity,
+                update.out_of_office,
+            );
             let activity_changed = self.directory.set_activity(&update.user_id, activity);
             let presence_changed = self.directory.set_presence(&update.user_id, kind);
             if activity_changed || presence_changed {
                 changed.push(update.user_id);
             }
         }
-        log::debug!(
+        self.diagnostics.record_debug(format!(
             "personal presence: {received} updates, {} changed",
             changed.len()
-        );
+        ));
         if changed.is_empty() {
             return;
         }
@@ -2272,6 +2330,7 @@ impl AppState {
                     user_id: presence.user_id,
                     availability: presence.availability,
                     activity: presence.activity,
+                    out_of_office: presence.out_of_office,
                 });
             }
             self.apply_personal_presence(updates, generation, cx);
@@ -2330,6 +2389,7 @@ impl AppState {
             !self.mode.read_only,
             identity,
             after,
+            self.diagnostics.clone(),
             move |event| {
                 let _ = ring_tx.send(event);
             },
@@ -2374,6 +2434,7 @@ impl AppState {
             Some(activity) => *activity.activity.borrow(),
             None => !self.mode.no_window,
         };
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let retry = Arc::new(tokio::sync::Notify::new());
             let start_retry = retry.clone();
@@ -2410,18 +2471,20 @@ impl AppState {
                     realtime
                 }
                 Ok(Err(error)) => {
-                    crate::diagnostics::record(format!("personal realtime: start failed: {error}"));
+                    log.record(format!("personal realtime: start failed: {error}"));
                     return;
                 }
                 Err(_) => {
-                    crate::diagnostics::record("personal realtime: start task dropped".to_owned());
+                    log.record("personal realtime: start task dropped".to_owned());
                     return;
                 }
             };
             let (forward_tx, mut forward_rx) =
                 tokio::sync::mpsc::unbounded_channel::<PersonalLoopEvent>();
             let mut wake_rx = crate::wake::subscribe();
+            let bridge_log = log.clone();
             let bridge = app_base::runtime::spawn(async move {
+                let log = bridge_log;
                 let liveness = realtime.liveness();
                 let resend = Arc::new(tokio::sync::Notify::new());
                 let (mut activity, unregister) = match activity {
@@ -2436,6 +2499,7 @@ impl AppState {
                     activity.clone(),
                     resend.clone(),
                     &unregister,
+                    log.clone(),
                 );
                 let mut probe_task: Option<crate::wake::AbortOnDrop> = None;
                 let mut wake_open = true;
@@ -2469,17 +2533,18 @@ impl AppState {
                                 continue;
                             };
                             if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
-                                crate::diagnostics::record("wake: personal realtime probe skipped (already in flight)");
+                                log.record("wake: personal realtime probe skipped (already in flight)");
                                 continue;
                             }
                             let liveness = liveness.clone();
                             let retry = retry.clone();
                             let forward_tx = forward_tx.clone();
+                            let log = log.clone();
                             probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
                                 let started = Instant::now();
                                 let outcome =
                                     liveness.confirm_after_wake(crate::wake::CONFIRM_WAIT).await;
-                                crate::diagnostics::record(format!(
+                                log.record(format!(
                                     "wake: personal realtime probe {outcome:?} in {}ms (source={})",
                                     started.elapsed().as_millis(),
                                     wake_event.source
@@ -2520,7 +2585,7 @@ impl AppState {
                     PersonalLoopEvent::Realtime(RealtimeEvent::Status(status))
                         if status.kind != StatusKind::Connected =>
                     {
-                        crate::diagnostics::record(format!(
+                        log.record(format!(
                             "personal realtime: {:?} {}",
                             status.kind, status.detail
                         ));
@@ -2605,10 +2670,11 @@ impl AppState {
             return;
         }
         self.directory.mark_presence_pending(&wanted);
+        let log = self.diagnostics.clone();
         if let Some(engine) = self.engine.clone() {
             self.directory.mark_presence_requested(&wanted, now);
             drop(data::watch_presence(&engine, wanted.clone()));
-            let done = data::refresh_presence(&engine, wanted.clone());
+            let done = data::refresh_presence(&engine, wanted.clone(), log.clone());
             let requested = wanted.clone();
             cx.spawn(async move |this, cx| {
                 let failed = !matches!(done.await, Ok(Ok(())));
@@ -2652,11 +2718,11 @@ impl AppState {
                 let presences = match found {
                     Ok(Ok(presences)) => presences,
                     Ok(Err(error)) => {
-                        crate::diagnostics::record(format!("personal presence: {error}"));
+                        log.record(format!("personal presence: {error}"));
                         Vec::new()
                     }
                     Err(_) => {
-                        crate::diagnostics::record("personal presence: task dropped".to_owned());
+                        log.record("personal presence: task dropped".to_owned());
                         Vec::new()
                     }
                 };
@@ -2742,10 +2808,15 @@ impl AppState {
             };
             if let Some(expected) = expected {
                 let generation = self.personal_realtime_generation;
+                let log = self.diagnostics.clone();
                 cx.spawn(async move |this, cx| {
                     let check = app_base::runtime::spawn(async move {
-                        crate::personal_sync::check_personal_session(&session, Some(&expected))
-                            .await
+                        crate::personal_sync::check_personal_session(
+                            &log,
+                            &session,
+                            Some(&expected),
+                        )
+                        .await
                     })
                     .await;
                     if !matches!(check, Ok(session::PersonalAccountCheck::Match)) {
@@ -2828,16 +2899,17 @@ impl AppState {
             )
         });
         if let Some(saved) = saved {
-            Self::reload_after_section_change(saved, cx);
+            self.reload_after_section_change(saved, cx);
         }
         cx.emit(AppEvent::Sidebar);
         cx.notify();
     }
 
     /// Reloads the sidebar; after a failure the store still has the old section.
-    fn reload_after_section_change(saved: data::Done, cx: &mut Context<Self>) {
+    fn reload_after_section_change(&self, saved: data::Done, cx: &mut Context<Self>) {
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
-            let failed = section_change_failed(saved.await);
+            let failed = section_change_failed(&log, saved.await);
             this.update(cx, |state, cx| {
                 state.reload_directory();
                 state.release_retired_avatar_textures(cx);
@@ -2866,9 +2938,7 @@ impl AppState {
 
     /// Clears the badge in the store and sends the receipt. True when the sidebar must reload.
     fn read_chat(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
-        if self.keeps_unread(conversation_id) {
-            self.keep_unread = None;
-        }
+        self.stop_keeping_unread(conversation_id);
         if self.mode.demo {
             let Some(chat) = self
                 .sidebar
@@ -2900,6 +2970,7 @@ impl AppState {
         let last_message_at = chat.and_then(|chat| chat.last_message_at).unwrap_or(now);
         // Read up to what the receipt says, not now: a message the receipt misses stays unread.
         let _ = self.store.mark_chat_read(conversation_id, last_message_at);
+        let log = self.diagnostics.clone();
         if self.engine.is_none() {
             let session = self
                 .personal_session
@@ -2946,7 +3017,7 @@ impl AppState {
                     Err(error) => {
                         // The badge already cleared locally; the receipt stays pending and is
                         // retried on the next open or when the personal session reconnects.
-                        app_base::diagnostics::record(format!("personal read horizon: {error}"));
+                        log.record(format!("personal read horizon: {error}"));
                     }
                 }
             }));
@@ -2977,10 +3048,11 @@ impl AppState {
         cx.notify();
         let conversation_id = conversation_id.to_owned();
         let request_id = conversation_id.clone();
+        let reader = engine.clone();
         let done = crate::runtime::spawn(async move {
             tokio::time::timeout(
                 crate::read_receipt::ANSWER_WITHIN,
-                engine.mark_read(&request_id),
+                reader.mark_read(&request_id),
             )
             .await
         });
@@ -2991,19 +3063,25 @@ impl AppState {
                 state
                     .work_read_marks
                     .finish(&conversation_id, sent, std::time::Instant::now());
+                if sent && engine.is_marked_unread(&conversation_id) {
+                    // Another device has marked it after the read.
+                    state.follow_unread_mark(conversation_id.clone(), true);
+                }
                 // Discard stale loads so they cannot restore the unread badge.
                 state.sidebar_load.local_change();
                 state.reload_sidebar_after_sync(cx);
                 match result {
                     Ok(Ok(Ok(()))) => {}
-                    Ok(Ok(Err(error))) => log::warn!(
+                    Ok(Ok(Err(error))) => state.diagnostics.record_debug(format!(
                         "read mark not sent, the conversation stays unread: {}",
                         crate::read_receipt::failure_kind(&error)
-                    ),
-                    Ok(Err(_)) => {
-                        log::warn!("read mark not answered, the conversation stays unread")
-                    }
-                    Err(_) => log::warn!("read mark not sent, the conversation stays unread"),
+                    )),
+                    Ok(Err(_)) => state.diagnostics.record_debug(format!(
+                        "read mark not answered, the conversation stays unread"
+                    )),
+                    Err(_) => state
+                        .diagnostics
+                        .record_debug(format!("read mark not sent, the conversation stays unread")),
                 }
             })
             .ok();
@@ -3038,6 +3116,7 @@ impl AppState {
             .map(|(conversation_id, horizon)| (conversation_id.clone(), horizon.clone()))
             .collect();
         for (conversation_id, horizon) in pending {
+            let log = self.diagnostics.clone();
             let session = session.clone();
             let pending = self.pending_receipts.clone();
             drop(crate::runtime::spawn(async move {
@@ -3053,9 +3132,7 @@ impl AppState {
                 {
                     Ok(()) => forget_pending_receipt(&pending, &conversation_id, &horizon),
                     Err(error) => {
-                        app_base::diagnostics::record(format!(
-                            "personal read horizon retry: {error}"
-                        ));
+                        log.record(format!("personal read horizon retry: {error}"));
                     }
                 }
             }));
@@ -3152,6 +3229,18 @@ impl AppState {
         cx.emit(AppEvent::ShowConversation);
     }
 
+    /// Throws a started new chat away, open or waiting.
+    pub fn discard_new_chat(&mut self, cx: &mut Context<Self>) {
+        self.new_chat_kept = false;
+        if self.new_chat {
+            self.new_chat_discarded = true;
+            self.close_new_chat(cx);
+        } else {
+            cx.emit(AppEvent::Sidebar);
+            cx.notify();
+        }
+    }
+
     pub fn close_new_chat(&mut self, cx: &mut Context<Self>) {
         if !self.new_chat {
             return;
@@ -3173,6 +3262,7 @@ impl AppState {
                 cx.emit(AppEvent::Sidebar);
                 cx.notify();
             }
+            self.read_kept_unread(selection.conversation_id(), cx);
             return;
         }
         // A jump whose conversation was left before its rows landed must not run on a later visit.
@@ -3180,7 +3270,7 @@ impl AppState {
             .take_if(|jump| jump.selection != selection);
         let conversation_id = selection.conversation_id().to_owned();
         self.selection = Some(selection);
-        self.keep_unread = None;
+        self.stop_keeping_unread(&conversation_id);
         self.forward_selection = None;
         cx.emit(AppEvent::Selection);
         cx.notify();
@@ -3397,6 +3487,7 @@ impl AppState {
         self.sidebar_load.local_change();
         if let Ok(sidebar) = self.store.sidebar() {
             self.sidebar = sidebar;
+            name_general_channels(&mut self.sidebar);
             self.clear_badges_of_read_marks_on_their_way();
             self.apply_bot_titles();
         }
@@ -3416,6 +3507,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.sidebar = loaded.sidebar;
+        name_general_channels(&mut self.sidebar);
         self.clear_badges_of_read_marks_on_their_way();
         self.apply_bot_titles();
         self.calls_list.invalidate();
@@ -3436,6 +3528,7 @@ impl AppState {
     }
 
     pub fn apply(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
+        let log = self.diagnostics.clone();
         match event {
             BackendEvent::Connection(connection) => {
                 if matches!(connection, ConnectionState::LoginRequired) {
@@ -3471,7 +3564,8 @@ impl AppState {
                 if connection == self.connection {
                     return;
                 }
-                app_base::diagnostics::record(format!("connection: {connection:?}"));
+                self.diagnostics
+                    .record(format!("connection: {connection:?}"));
                 let came_online = connection == ConnectionState::Online;
                 self.connection = connection;
                 if self.connection == ConnectionState::Online {
@@ -3495,12 +3589,22 @@ impl AppState {
             }
             BackendEvent::BrowserSignIn(sign_in) => {
                 if sign_in != self.browser_sign_in {
-                    app_base::diagnostics::record(format!("browser_sign_in: {sign_in:?}"));
+                    self.diagnostics
+                        .record(format!("browser_sign_in: {sign_in:?}"));
                 }
                 self.browser_sign_in = sign_in;
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
                 cx.notify();
+            }
+            BackendEvent::LoginEnded(ended) => {
+                self.diagnostics.record(if ended {
+                    "session: Microsoft refuses new tokens, offering to sign in again"
+                } else {
+                    "session: Microsoft gives new tokens again"
+                });
+                self.login_ended = ended;
+                self.refresh_connection_banner(cx);
             }
             BackendEvent::SignInHost(host) => {
                 if host != self.sign_in_host {
@@ -3532,8 +3636,8 @@ impl AppState {
             BackendEvent::CallPresence(handle) => {
                 self.set_call_presence(handle);
             }
-            BackendEvent::Calendar(events) => {
-                self.apply_calendar(events, cx);
+            BackendEvent::Calendar(load) => {
+                self.apply_agenda_load(load, cx);
                 cx.emit(AppEvent::Calendar(CalendarRequest::AgendaPolled));
             }
             BackendEvent::CalendarNudge(nudge) => self.calendar_nudge = Some(nudge),
@@ -3551,6 +3655,7 @@ impl AppState {
                     self.cancel_org_foreground_operations();
                     self.team_creation = None;
                     self.team_creation_known = false;
+                    self.tag_policy = None;
                     self.creating_team = false;
                 }
                 self.engine = Some(engine);
@@ -3566,6 +3671,7 @@ impl AppState {
                 self.refresh_scheduled(cx);
                 self.refresh_copilot_licence(cx);
                 self.refresh_team_creation(cx);
+                self.refresh_tag_policy(cx);
                 self.refresh_account_settings(cx);
                 let waiting = self.directory.waiting_presence_ids();
                 self.request_presence(waiting, cx);
@@ -3576,6 +3682,10 @@ impl AppState {
                 self.refresh_own_status(cx);
                 cx.emit(AppEvent::Status);
             }
+            BackendEvent::Core(CoreEvent::ChatUnreadMarkChanged {
+                chat_id,
+                marked_unread,
+            }) => self.follow_unread_mark(chat_id, marked_unread),
             BackendEvent::Core(CoreEvent::SidebarChanged) => self.reload_sidebar_after_sync(cx),
             BackendEvent::Core(CoreEvent::ChannelLayoutChanged { channel_id }) => {
                 self.apply_channel_layout(&channel_id, cx);
@@ -3762,7 +3872,7 @@ impl AppState {
                 {
                     crate::runtime::handle().spawn(async move {
                         if engine.retry_discarded_attachments().await.is_err() {
-                            crate::diagnostics::record("attachments: discard retry interrupted");
+                            log.record("attachments: discard retry interrupted");
                         }
                     });
                 }
@@ -3770,6 +3880,7 @@ impl AppState {
                     // Teams may not have answered before the sign-in; an answer it gave is reused.
                     self.refresh_copilot_licence(cx);
                     self.refresh_team_creation(cx);
+                    self.refresh_tag_policy(cx);
                 }
                 let first = self.last_sync.is_none();
                 self.last_sync = Some(at);
@@ -3794,7 +3905,7 @@ impl AppState {
                 // per-account instance claim. An automatic successor would then read another
                 // run's handoff, so leave the stop banner up instead of writing that file.
                 if self.database.is_some() {
-                    app_base::diagnostics::record(
+                    self.diagnostics.record(
                         "connection: personal account handoff skipped for a custom database",
                     );
                     return;
@@ -3802,14 +3913,13 @@ impl AppState {
                 // A handoff without an account could activate a different personal profile;
                 // leave the account stop up for the user instead of relaunching blindly.
                 let Some(account) = account else {
-                    app_base::diagnostics::record(
+                    self.diagnostics.record(
                         "connection: personal account refusal without an account name; staying on sign-in",
                     );
                     return;
                 };
-                app_base::diagnostics::record(
-                    "connection: switching to the personal Teams Free path",
-                );
+                self.diagnostics
+                    .record("connection: switching to the personal Teams Free path");
                 let previous = crate::account_context::AccountContext::path(&self.account)
                     .map(|path| crate::account_context::AccountContext::load(&path))
                     .as_ref()
@@ -3847,7 +3957,7 @@ impl AppState {
                         if let Some(browser) = &self.browser {
                             browser.personal_handoff_failed();
                         }
-                        app_base::diagnostics::record(format!(
+                        self.diagnostics.record(format!(
                             "connection: could not save the personal account context: {error}"
                         ));
                         let text = app_base::ui_locale::tr("notice.generic_detail")
@@ -3860,7 +3970,7 @@ impl AppState {
                 if self.relaunching {
                     return;
                 }
-                app_base::diagnostics::record(
+                self.diagnostics.record(
                     "connection: consumer token refused, retrying without OS single sign-on",
                 );
                 self.relaunch_once(cx, "os sso refused", true, false);
@@ -4093,7 +4203,8 @@ impl AppState {
         if std::mem::replace(&mut self.relaunching, true) {
             return;
         }
-        app_base::diagnostics::record("connection: switching account, back to the email prompt");
+        self.diagnostics
+            .record("connection: switching account, back to the email prompt");
         // The saved context goes, and with it what keeps an older request from acting.
         if let Some(request) = WorkSignOut::path(&self.account)
             && let Err(error) = WorkSignOut::leave_for_prompt(&request, self.mode.context)
@@ -4165,7 +4276,8 @@ impl AppState {
 
     fn relaunch_failed(&mut self, cx: &mut Context<Self>, reason: &'static str, error: &str) {
         self.relaunching = false;
-        app_base::diagnostics::record(format!("could not relaunch for {reason}: {error}"));
+        self.diagnostics
+            .record(format!("could not relaunch for {reason}: {error}"));
         let text = app_base::ui_locale::tr("notice.generic_detail").replace("%{detail}", error);
         self.raise_notice(text, None, cx);
     }
@@ -4199,6 +4311,7 @@ fn save_section_change(
 
 /// Whether the save failed; the error text can hold folder ids, so it isn't logged.
 fn section_change_failed(
+    log: &SessionDiagnostics,
     saved: Result<Result<(), String>, tokio::sync::oneshot::error::RecvError>,
 ) -> bool {
     match saved {
@@ -4472,9 +4585,18 @@ mod tests {
         refused.0.send(Err("403".to_owned())).unwrap();
         drop(dropped.0);
 
-        assert!(!super::section_change_failed(accepted.1.await));
-        assert!(super::section_change_failed(refused.1.await));
-        assert!(super::section_change_failed(dropped.1.await));
+        assert!(!super::section_change_failed(
+            &Default::default(),
+            accepted.1.await
+        ));
+        assert!(super::section_change_failed(
+            &Default::default(),
+            refused.1.await
+        ));
+        assert!(super::section_change_failed(
+            &Default::default(),
+            dropped.1.await
+        ));
     }
 
     /// Rows saved by a lookup that could not find pictures must not hide them for good.
@@ -4796,6 +4918,7 @@ mod tests {
         Sidebar {
             chats: vec![chat("c1", "First", true), chat("c2", "", false)],
             teams: vec![SidebarTeam {
+                access: Default::default(),
                 rights: Default::default(),
                 team: TeamRecord {
                     id: "t".into(),
@@ -5221,6 +5344,7 @@ mod tests {
                     user_id: "alice".into(),
                     availability: "Offline".into(),
                     activity: Some("OffWork".into()),
+                    out_of_office: false,
                     last_active_at: Some("2026-01-01T10:00:00Z".into()),
                     device_type: None,
                 }],
@@ -5250,6 +5374,7 @@ mod tests {
                 user_id: "alice".into(),
                 availability: availability.into(),
                 activity: None,
+                out_of_office: false,
             }]);
         };
         hear("Available");
@@ -5281,6 +5406,7 @@ mod tests {
             user_id: "alice".into(),
             availability: "Available".into(),
             activity: None,
+            out_of_office: false,
         }]);
         let app = cx.update(|cx| {
             cx.new(|_| {
@@ -5396,6 +5522,109 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_open_chat_marked_unread_on_another_device_stays_unread_until_it_is_read(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .upsert_chats(&[chat("open", "First", true), chat("other", "Second", true)])
+            .unwrap();
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), mode)));
+        let is_unread = |id: &str| store.chat(id).unwrap().unwrap().unread;
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.reload_sidebar(cx);
+                state.selection = Some(Selection::Chat("open".into()));
+                let change_mark =
+                    |state: &mut AppState, chat_id: &str, marked_unread, cx: &mut _| {
+                        let change = CoreEvent::ChatUnreadMarkChanged {
+                            chat_id: chat_id.to_owned(),
+                            marked_unread,
+                        };
+                        state.apply(BackendEvent::Core(change), cx);
+                    };
+                change_mark(state, "open", true, cx);
+                change_mark(state, "other", true, cx);
+                assert!(state.keeps_unread("open"));
+                // It can be open in a window of its own.
+                assert!(state.keeps_unread("other"));
+
+                // The list can show it as read before the mark is stored.
+                state.sidebar.chats[0].unread = false;
+                state.reload_sidebar(cx);
+                change_mark(state, "other", false, cx);
+                assert!(!state.keeps_unread("other"));
+                assert!(state.keeps_unread("open"));
+                change_mark(state, "open", false, cx);
+                assert!(!state.keeps_unread("open"));
+
+                change_mark(state, "open", true, cx);
+                state.select(Selection::Chat("open".into()), cx);
+                assert!(!state.keeps_unread("open"));
+                assert!(!is_unread("open"));
+                assert!(is_unread("other"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_request_marked_unread_is_not_read_before_it_is_accepted(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut asked = chat("asked", "First", true);
+        asked.request = Some(true);
+        store.upsert_chats(&[asked]).unwrap();
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), mode)));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.reload_sidebar(cx);
+                state.selection = Some(Selection::Chat("asked".into()));
+                state.follow_unread_mark("asked".into(), true);
+                state.select(Selection::Chat("asked".into()), cx);
+            })
+        });
+        assert!(store.chat("asked").unwrap().unwrap().unread);
+
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.follow_unread_mark("asked".into(), true);
+                state.accept_chat("asked", Some("mara"), cx);
+                assert!(!state.keeps_unread("asked"));
+            })
+        });
+        assert!(!store.chat("asked").unwrap().unwrap().unread);
+    }
+
+    #[gpui_kit::test]
+    fn a_request_keeps_its_mark_until_teams_has_accepted_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut asked = chat("asked", "First", true);
+        asked.request = Some(true);
+        store.upsert_chats(&[asked]).unwrap();
+        let engine = super::test_engine(store.clone());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.engine = Some(engine);
+                state.reload_sidebar(cx);
+                state.follow_unread_mark("asked".into(), true);
+                state.accept_chat("asked", Some("mara"), cx);
+                assert!(state.keeps_unread("asked"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn the_badge_goes_while_the_read_mark_is_on_its_way_and_returns_when_it_fails(
         cx: &mut TestAppContext,
     ) {
@@ -5442,6 +5671,12 @@ mod tests {
             })
         });
         assert_eq!(badges(cx), (false, false));
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                state.follow_unread_mark("c1".into(), true);
+                assert!(!state.keeps_unread("c1"), "the read removes the mark");
+            })
+        });
         assert!(store.chat("c1").unwrap().unwrap().unread);
         assert!(store.channel("channel").unwrap().unwrap().unread);
 

@@ -14,14 +14,15 @@ use crate::agents::AgentRun;
 use crate::app_state::AppState;
 use crate::data::{account_card_images, public_card_images};
 use crate::forward_selection::block_reason;
+use crate::message_actions::SharedRecap;
 use crate::rows::{Delivery, MessageRow, PostRow, ReactionChip, RecordingCard};
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
 use crate::sidebar_model::ChannelKind;
 use crate::translation::TranslationLine;
 use crate::views::adaptive_card::{ensure_cards_inputs, request_card_refreshes};
-use crate::views::attachments::ImageActions;
+use crate::views::attachments::{FileActions, ImageActions};
 use crate::views::call_card::CallActions;
-use crate::views::call_notice::RecapActions;
+use crate::views::call_notice::{RecapActions, RecapShare};
 use crate::views::composer::Composer;
 use crate::views::jump_highlight::JumpHighlight;
 use crate::views::message_appear::Appear;
@@ -30,6 +31,7 @@ use crate::views::message_row::{
     DeliveryActions, RightPress, RowActions, RowSelect, SharedRowAction,
 };
 use crate::views::post_card::{PostAction, PostActions};
+use crate::views::post_fold::{PostFold, PostFolds};
 use crate::views::reaction_proposal_pill::ReactionPill;
 use crate::views::toolbar_placement::{PostMessageBounds, TimelineBounds};
 use crate::views::translation_line::{LineAction, TranslationActions};
@@ -52,6 +54,7 @@ pub(super) struct RenderEnv {
     pub reply_editor: Option<(String, Entity<Composer>)>,
     pub timeline: TimelineBounds,
     pub post_message_bounds: PostMessageBounds,
+    pub post_folds: PostFolds,
     pub agent_runs: Rc<RefCell<HashMap<String, AgentRun>>>,
     pub reaction_proposals: Rc<RefCell<HashMap<String, ReactionProposal>>>,
     pub forward_selection: Option<SelectionSnapshot>,
@@ -61,6 +64,21 @@ pub(super) struct RenderEnv {
 
 fn boxed(action: impl Fn(&mut App) + 'static) -> Box<dyn Fn(&mut App)> {
     Box::new(action)
+}
+
+pub(super) fn recap_share(app: Entity<AppState>, recap: SharedRecap) -> RecapShare {
+    let (copy_app, url) = (app.clone(), recap.url.clone());
+    RecapShare {
+        copy_link: Rc::new(move |cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+            copy_app.update(cx, |state, cx| {
+                state.raise_notice(tr("shell.link_copied"), None, cx)
+            });
+        }),
+        share: Rc::new(move |cx| {
+            app.update(cx, |state, cx| state.request_recap_share(recap.clone(), cx))
+        }),
+    }
 }
 
 impl RenderEnv {
@@ -287,7 +305,9 @@ impl RenderEnv {
                 hovered,
             ),
         };
-        let actionable = is_real && !message.deleted;
+        let actionable = is_real
+            && !message.deleted
+            && !self.app.read(cx).is_chat_request(&message.conversation_id);
         let (menu, react, reaction_controls, add_reaction) = view
             .upgrade()
             .filter(|_| actionable)
@@ -330,16 +350,22 @@ impl RenderEnv {
             self.request_quick_reaction_images(&menu.quick, cx);
         }
         let right_click_opens_actions = self.app.read(cx).actions_on_right_click;
-        let open_context = (right_click_opens_actions && actionable).then(|| {
+        let open_context = actionable.then(|| {
             let (view, key) = (view.clone(), message.key.clone());
-            Rc::new(move |position, window: &Window, cx: &mut App| {
-                let selection =
-                    gpui_kit::base::TextSelection::selected_text_at(position, window, cx);
-                view.update(cx, |this, cx| {
-                    this.open_context_menu(&key, position, selection, cx)
-                })
-                .ok();
-            }) as crate::views::message_row::OpenMessageContext
+            let open = Rc::new(
+                move |position: Point<Pixels>, window: &Window, cx: &mut App| {
+                    let selection =
+                        gpui_kit::base::TextSelection::selected_text_at(position, window, cx);
+                    view.update(cx, |this, cx| {
+                        this.open_context_menu(&key, position, selection, cx)
+                    })
+                    .ok();
+                },
+            );
+            crate::views::message_row::RightClickMenu {
+                always: right_click_opens_actions,
+                open,
+            }
         });
         let context_menu = view
             .upgrade()
@@ -404,13 +430,17 @@ impl RenderEnv {
             .flatten()
             .map(|entity| {
                 let state = self.app.read(cx);
-                entity.read(cx).file_actions(
-                    &state.downloads,
-                    &message.key,
-                    &message.files,
-                    view.clone(),
-                    state.web_pages.clone(),
-                )
+                let sender = message.sender_id.as_deref().filter(|_| !message.own);
+                FileActions {
+                    external: sender.is_some_and(|sender| state.directory.is_external(sender)),
+                    ..entity.read(cx).file_actions(
+                        &state.downloads,
+                        &message.key,
+                        &message.files,
+                        view.clone(),
+                        state.web_pages.clone(),
+                    )
+                }
             });
         let open_image = (is_real
             && !message.deleted
@@ -474,12 +504,17 @@ impl RenderEnv {
                 voice_note_card(&self.app, note, &id, !selecting, cx)
             })
             .collect();
+        let locked = self.reply_lock(cx).is_some();
+        let mut menu = menu;
+        if let Some(menu) = menu.as_mut().filter(|_| locked) {
+            menu.reply = None;
+        }
         RowActions {
             under_author: None,
             select,
             bot,
             delivery,
-            reply: reply.filter(|_| !selecting),
+            reply: reply.filter(|_| !selecting && !locked),
             open_context: open_context.filter(|_| !selecting),
             right_press: self.right_press.clone(),
             context_menu: context_menu.filter(|_| !selecting),
@@ -509,6 +544,8 @@ impl RenderEnv {
                     crate::i18n::tr_with("message_row.reminder_due", &[("time", due.as_str())])
                         .into()
                 }),
+            new_post: false,
+            read_aloud: window.is_a11y_active(),
             pinned: self
                 .app
                 .read(cx)
@@ -586,13 +623,19 @@ impl RenderEnv {
             })
         };
         let recording = call.recap.as_ref().map(|recap| &recap.recording);
-        let share = recording
-            .and_then(|recording| recording.url.clone())
-            .map(|url| {
-                boxed(move |cx| cx.write_to_clipboard(ClipboardItem::new_string(url.clone())))
-            });
         let directory = &self.app.read(cx).directory;
         let me = directory.me.as_ref().map(|me| me.user_id.clone());
+        let share = call.recap.as_ref().and_then(|card| {
+            Some(recap_share(
+                self.app.clone(),
+                SharedRecap {
+                    url: card.recording.url.clone()?,
+                    title: card.title.clone(),
+                    date_line: card.date_line.clone(),
+                    can_grant: me.is_some() && card.recording.organizer_id == me,
+                },
+            ))
+        });
         let remove_expiration = recording
             .filter(|recording| me.is_some() && recording.organizer_id == me)
             .filter(|recording| recording.expires_in_days.is_some())
@@ -692,6 +735,12 @@ impl RenderEnv {
         });
     }
 
+    fn reply_lock(&self, cx: &App) -> Option<String> {
+        let view = self.view.upgrade()?;
+        let lock = view.read(cx).channel_lock(true, cx)?;
+        Some(lock.text())
+    }
+
     pub fn post_actions(&self, post: &PostRow, window: &mut Window, cx: &mut App) -> PostActions {
         self.request_author_presence(&post.root, cx);
         let message_key = post.root.key.clone();
@@ -718,7 +767,9 @@ impl RenderEnv {
             .as_ref()
             .filter(|(open_root, _)| *open_root == root_key)
             .map(|(_, composer)| self.inline_reply_editor(composer));
+        let reply_lock = self.reply_lock(cx);
         let mut root = self.message_actions(&post.root, window, cx);
+        root.new_post = post.is_new;
         let mut replies: Vec<RowActions> = post
             .replies
             .iter()
@@ -743,13 +794,24 @@ impl RenderEnv {
             // Teams has only Reply in thread on a post of a Threads channel.
             menu.reply = None;
         }
+        let (fold_view, fold_root) = (self.view.clone(), root_key);
         PostActions {
             root,
             replies,
             open_thread,
-            open_reply,
-            reply_editor,
+            open_reply: open_reply.filter(|_| reply_lock.is_none()),
+            reply_editor: reply_editor.filter(|_| reply_lock.is_none()),
+            reply_lock,
             message_bounds: self.post_message_bounds.clone(),
+            fold: PostFold {
+                folds: self.post_folds.clone(),
+                refresh: Rc::new(move |cx| {
+                    let root_key = fold_root.clone();
+                    fold_view
+                        .update(cx, |this, cx| this.remeasure_post(root_key, cx))
+                        .ok();
+                }),
+            },
         }
     }
 

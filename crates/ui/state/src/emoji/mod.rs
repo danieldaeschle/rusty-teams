@@ -3,6 +3,7 @@ pub mod recent;
 use app_ui_kit::emoji::typing;
 use std::ops::Range;
 use std::sync::OnceLock;
+use teams_core::{Cell, Draft, MarkKind};
 
 pub use recent::Recent;
 pub use typing::{active_query, closing_code, smiley_before_space, trailing_smiley, typed_char};
@@ -290,7 +291,7 @@ fn categories_in(entries: &[Emoji]) -> Vec<Category> {
     categories
 }
 
-/// Ranked by: recent, exact, shortcode prefix, localized prefix, word start, contains, emoji order.
+/// Exact shortcodes lead; then recent, exact, shortcode prefix, localized prefix, word start, contains, emoji order.
 pub fn search(query: &str, recent: &[String], limit: usize) -> Vec<Match> {
     search_in(
         &app_base::ui_locale::active_language(),
@@ -324,8 +325,9 @@ fn search_in(language: &str, query: &str, recent: &[String], limit: usize) -> Ve
             ))
         })
         .collect();
-    hits.sort_by_key(|(recent_rank, tier, position, order, _)| {
-        (*recent_rank, *tier, *position, *order)
+    hits.sort_by_key(|(recent_rank, tier, position, order, found)| {
+        let exact_shortcode = *tier == Tier::Exact && found.alias.is_none();
+        (!exact_shortcode, *recent_rank, *tier, *position, *order)
     });
     hits.into_iter()
         .take(limit)
@@ -357,9 +359,109 @@ pub fn lookup(code: &str) -> Option<&'static str> {
     find_alias(existing).or_else(|| find_alias(index("en")))
 }
 
+/// The full Teams key of the organization emoji called `code`.
+pub fn custom_key<'a>(code: &str, custom: &'a [String]) -> Option<&'a str> {
+    custom
+        .iter()
+        .find(|key| {
+            chatsvc::custom_emoji(key).is_some_and(|emoji| emoji.name.eq_ignore_ascii_case(code))
+        })
+        .map(String::as_str)
+}
+
+/// Markdown nobody types, such as an agent's message: its `:name:` codes become the emoji the
+/// composer makes of them while typing. Unknown codes and code stay as they are.
+pub fn draft_from_markdown(markdown: &str, custom: &[String]) -> Draft {
+    let mut draft = Draft::from_markdown(markdown);
+    for index in 0..draft.lines().len() {
+        let Some(mut table) = draft.table(index).cloned() else {
+            continue;
+        };
+        for row in 0..table.row_count() {
+            for column in 0..table.column_count() {
+                let cell = Cell::new(row, column);
+                let mut content = table.cell_draft(cell);
+                convert_codes(&mut content, custom);
+                table.set_cell_draft(cell, &content);
+            }
+        }
+        draft.set_table(index, table);
+    }
+    convert_codes(&mut draft, custom);
+    draft
+}
+
+fn convert_codes(draft: &mut Draft, custom: &[String]) {
+    let mut cursor = 0;
+    while let Some(offset) = draft.text()[cursor..].find(':') {
+        cursor += offset + 1;
+        let Some((range, code)) = closing_code(draft.text(), cursor) else {
+            continue;
+        };
+        let touches_code = draft.in_code(range.start)
+            || draft.marks().iter().any(|mark| {
+                mark.kind == MarkKind::Code
+                    && mark.range.start < range.end
+                    && range.start < mark.range.end
+            });
+        if touches_code {
+            continue;
+        }
+        if let Some(key) = custom_key(code, custom) {
+            cursor = draft.replace_with_custom_emoji(range, key);
+        } else if let Some(glyph) = lookup(code) {
+            cursor = range.start + glyph.len();
+            draft.replace(range, glyph);
+        }
+    }
+    draft.take_edits();
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CATEGORIES, Recent, categories_in, index, lookup, search, search_in};
+    use super::{
+        CATEGORIES, Recent, categories_in, draft_from_markdown, index, lookup, search, search_in,
+    };
+
+    fn converted(markdown: &str) -> String {
+        draft_from_markdown(markdown, &["team-party;demo-party".to_owned()]).to_html()
+    }
+
+    #[test]
+    fn markdown_codes_become_emoji() {
+        let glyph = lookup("smile").unwrap();
+        let html = converted("**Hi** :TEAM-party: and :smile:, bye");
+        assert!(html.contains("itemid=\"team-party;demo-party\""), "{html}");
+        assert!(html.contains(glyph), "{html}");
+        assert!(html.contains("<b>Hi</b>"), "{html}");
+        assert!(!html.contains(":smile:") && !html.contains(":TEAM-party:"));
+    }
+
+    #[test]
+    fn markdown_codes_in_tables_become_emoji() {
+        let html = converted("| a | b |\n|---|---|\n| :team-party: | :smile: |");
+        assert!(html.contains("itemid=\"team-party;demo-party\""), "{html}");
+        assert!(html.contains(lookup("smile").unwrap()), "{html}");
+    }
+
+    #[test]
+    fn code_and_unknown_codes_stay_text() {
+        for markdown in [
+            "`:smile:`",
+            "`a :smile:`",
+            ":`ok`:",
+            "```\n:smile: :team-party:\n```",
+            "at 10:30: we meet",
+            ":no-such-emoji:",
+            "https://example.com/:smile:",
+        ] {
+            assert_eq!(
+                draft_from_markdown(markdown, &["team-party;demo-party".to_owned()]),
+                teams_core::Draft::from_markdown(markdown),
+                "{markdown}"
+            );
+        }
+    }
 
     #[test]
     fn every_emoji_lands_in_one_category_in_emoji_order() {
@@ -406,6 +508,14 @@ mod tests {
         let recent = vec!["🤔".to_owned()];
         assert_eq!(glyphs("th", &recent)[0], "🤔");
         assert!(search("th", &recent, 7)[0].recent);
+    }
+
+    #[test]
+    fn exact_code_beats_a_recent_partial_match() {
+        let recent = vec!["😆".to_owned()];
+        let found = search_in("en", "smile", &recent, 7);
+        assert_eq!(found[0].glyph, "😄");
+        assert_eq!(found[0].code, "smile");
     }
 
     #[test]

@@ -1160,6 +1160,7 @@ async fn team_layout_from_teams_orders_and_hides_the_sidebar() {
                 substrate_group_id: None,
                 threaded: false,
                 external_members: false,
+                access: Default::default(),
                 channel_id: "zeta-old".into(),
                 general: false,
                 hidden: true,
@@ -1336,24 +1337,27 @@ fn folders_with_listing() -> Arc<FakeFolders> {
 
 #[tokio::test]
 async fn a_guest_refused_by_graph_gets_the_teams_teams_lists() {
-    let fake = Arc::new(Fake::default());
-    *fake.teams_status.lock().unwrap() = Some(403);
-    let engine =
-        engine_with(&fake, SyncConfig::default()).with_folder_source(folders_with_listing());
+    for status in [403, 401] {
+        let fake = Arc::new(Fake::default());
+        *fake.teams_status.lock().unwrap() = Some(status);
+        let engine =
+            engine_with(&fake, SyncConfig::default()).with_folder_source(folders_with_listing());
 
-    let summary = engine.refresh_sidebar().await.unwrap();
-    assert_eq!(
-        (summary.teams, summary.channels, summary.failed_teams),
-        (1, 2, 0)
-    );
-    let sidebar = engine.sidebar().unwrap();
-    assert_eq!(sidebar.teams[0].team.name, "Host team");
-    let channels: Vec<&str> = sidebar.teams[0]
-        .channels
-        .iter()
-        .map(|channel| channel.name.as_str())
-        .collect();
-    assert_eq!(channels, ["General", "Design"]);
+        let summary = engine.refresh_sidebar().await.unwrap();
+        assert_eq!(
+            (summary.teams, summary.channels, summary.failed_teams),
+            (1, 2, 0),
+            "{status}"
+        );
+        let sidebar = engine.sidebar().unwrap();
+        assert_eq!(sidebar.teams[0].team.name, "Host team");
+        let channels: Vec<&str> = sidebar.teams[0]
+            .channels
+            .iter()
+            .map(|channel| channel.name.as_str())
+            .collect();
+        assert_eq!(channels, ["General", "Design"]);
+    }
 }
 
 #[tokio::test]

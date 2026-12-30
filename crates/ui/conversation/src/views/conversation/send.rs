@@ -4,8 +4,8 @@ use super::super::composer::{EditPreview, MAX_REPLIES, Outgoing, ReplyPreview};
 use crate::app_state::Selection;
 use crate::notice::short_error;
 use crate::outbox::{
-    Delivered, client_message_id, deliver, deliver_personal, new_outbox_id, outbox_record,
-    outgoing_of, refresh_personal_conversation,
+    Delivered, client_message_id, deliver, deliver_again, deliver_personal, new_outbox_id,
+    outbox_record, outgoing_of, refresh_personal_conversation,
 };
 use crate::pending_rows::pending_row;
 use crate::rows::{Delivery, Row, message_draft_with_mentions, reply_excerpt};
@@ -35,7 +35,73 @@ pub(super) struct UnsentNewChat {
     error: String,
 }
 
+/// People and text of a new chat that was left before its first message.
+pub(super) struct StartedNewChat {
+    recipients: Vec<super::super::new_chat::Pick>,
+    group_name: String,
+    outgoing: Option<Outgoing>,
+}
+
 impl ConversationView {
+    /// Call before the screen of the new chat is cleared. A chat that exists already keeps its
+    /// text itself.
+    pub(super) fn keep_started_new_chat(&mut self, cx: &mut Context<Self>) {
+        let discarded = self
+            .app
+            .update(cx, |state, _| std::mem::take(&mut state.new_chat_discarded));
+        if discarded
+            || !self.draft_active
+            || self.current.is_some()
+            || self.draft_created.is_some()
+            || self.unsent_new_chat.is_some()
+            || self.has_draft_pending()
+        {
+            return;
+        }
+        let draft = self.draft.read(cx);
+        let recipients = draft.chips().to_vec();
+        let group_name = draft.group_name(cx);
+        let outgoing = self.composer.read(cx).unsent(cx).map(|mut outgoing| {
+            // Leaving the box deletes what it had uploaded.
+            outgoing.files.clear();
+            outgoing
+        });
+        if recipients.is_empty() && group_name.is_empty() && outgoing.is_none() {
+            return;
+        }
+        self.started_new_chat = Some(StartedNewChat {
+            recipients,
+            group_name,
+            outgoing,
+        });
+        self.tell_new_chat_kept(cx);
+    }
+
+    fn tell_new_chat_kept(&self, cx: &mut Context<Self>) {
+        let kept = self.started_new_chat.is_some();
+        self.app.update(cx, |state, cx| {
+            state.new_chat_kept = kept;
+            cx.emit(crate::app_state::AppEvent::Sidebar);
+            cx.notify();
+        });
+    }
+
+    pub(super) fn show_started_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let kept = self.app.read(cx).new_chat_kept;
+        let Some(started) = self.started_new_chat.take().filter(|_| kept) else {
+            return;
+        };
+        self.draft.update(cx, |draft, cx| {
+            draft.set_group_name(&started.group_name, window, cx);
+            draft.set_chips(started.recipients, cx);
+        });
+        if let Some(outgoing) = started.outgoing {
+            self.composer
+                .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+        }
+        self.tell_new_chat_kept(cx);
+    }
+
     /// Call before the screen of the new chat is cleared.
     pub(super) fn keep_unsent_new_chat(&mut self, cx: &App) {
         let failed = self.pending.iter().find_map(|row| match &row.delivery {
@@ -98,6 +164,12 @@ impl ConversationView {
             None => self.send(outgoing, window, cx),
         }
     }
+    pub(super) fn read_kept_unread(&self, cx: &mut Context<Self>) {
+        if let Some(chat_id) = self.conversation_id() {
+            self.app
+                .update(cx, |state, cx| state.read_kept_unread(&chat_id, cx));
+        }
+    }
     pub(super) fn typing_root(&self) -> Option<String> {
         match self.current.as_ref().map(|current| &current.mode) {
             Some(ViewMode::Thread(root_id)) => Some(root_id.clone()),
@@ -116,6 +188,7 @@ impl ConversationView {
         else {
             return;
         };
+        let log = state.diagnostics.clone();
         drop(runtime::spawn(async move {
             let sent = engine
                 .send_typing(&conversation_id, thread_root_id.as_deref())
@@ -123,7 +196,7 @@ impl ConversationView {
             if let Err(error) = sent
                 && cfg!(debug_assertions)
             {
-                crate::diagnostics::record(format!("typing indicator not sent: {error}"));
+                log.record(format!("typing indicator not sent: {error}"));
             }
         }));
     }
@@ -373,6 +446,7 @@ impl ConversationView {
         let conversation_id = current.selection.conversation_id().to_owned();
         let (target, thread_root_id) = self.outbox_route(reply_root.clone());
         let created_at = Utc::now();
+        let tried_before = store.outbox_conversation(&id).ok().flatten().is_some();
         self.push_pending(
             id.clone(),
             created_at,
@@ -392,6 +466,7 @@ impl ConversationView {
         ) {
             store.put_outbox(&record).ok();
         }
+        self.read_kept_unread(cx);
         self.notice = None;
         self.rebuild(false, cx);
         if self.in_feed() {
@@ -466,12 +541,65 @@ impl ConversationView {
         let (app, conversation) = (self.app.clone(), conversation_id.clone());
         let outbox_id = id.clone();
         let receiver = runtime::spawn(async move {
+            let thread_root_id = thread_root_id.as_deref();
+            if tried_before {
+                deliver_again(
+                    &engine,
+                    &outbox_id,
+                    &conversation_id,
+                    target,
+                    thread_root_id,
+                    &outgoing,
+                )
+                .await
+            } else {
+                deliver(
+                    &engine,
+                    &outbox_id,
+                    &conversation_id,
+                    target,
+                    thread_root_id,
+                    &outgoing,
+                )
+                .await
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = receiver.await;
+            settle_send(&this, &app, &id, conversation, result, cx);
+        })
+        .detach();
+    }
+    /// For a message that was prepared in a chat the user has left since then.
+    pub(super) fn send_to_other_chat(
+        &mut self,
+        conversation_id: String,
+        outgoing: Outgoing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.app.read(cx);
+        let Some(engine) = state.engine.clone() else {
+            return;
+        };
+        let (id, target) = (new_outbox_id(), OutboxTarget::Flat);
+        let record = outbox_record(&id, &conversation_id, target, None, &outgoing, Utc::now());
+        if let Some(record) = record {
+            state.store.put_outbox(&record).ok();
+        }
+        self.app.update(cx, |state, cx| {
+            state.read_kept_unread(&conversation_id, cx);
+            state.begin_outbox_compose(id.clone())
+        });
+        let (app, conversation, outbox_id) =
+            (self.app.clone(), conversation_id.clone(), id.clone());
+        let receiver = runtime::spawn(async move {
             deliver(
                 &engine,
                 &outbox_id,
                 &conversation_id,
                 target,
-                thread_root_id.as_deref(),
+                None,
                 &outgoing,
             )
             .await
@@ -895,11 +1023,13 @@ impl ConversationView {
             teams_core::Draft::from_spans_with_mentions(&spans, &teams_core::mentions(&record))
         };
         if in_chat {
-            // A chat edit keeps its people and bots; an Everyone mention stays text as before.
+            // A chat edit keeps its people, contacts and bots; an Everyone mention stays text as before.
             mentions.retain(|mention| {
                 matches!(
                     mention.target,
-                    graph::MentionTarget::User { .. } | graph::MentionTarget::Bot { .. }
+                    graph::MentionTarget::User { .. }
+                        | graph::MentionTarget::Contact { .. }
+                        | graph::MentionTarget::Bot { .. }
                 )
             });
         } else {
@@ -939,7 +1069,7 @@ impl ConversationView {
         let post = !in_chat && self.in_feed() && record.reply_to_id.is_none();
         Some(Outgoing {
             banner: None,
-            draft: teams_core::Draft::from_markdown(text),
+            draft: crate::emoji::draft_from_markdown(text, &self.app.read(cx).custom_emoji),
             subject: None,
             mentions: mentions
                 .iter()
@@ -1096,6 +1226,9 @@ impl ConversationView {
             } else {
                 let session = personal_session.expect("personal session");
                 let messages = chatsvc::personal::messages(&session);
+                let (text_html, mention_entries) =
+                    teams_core::personal_mentions(&text_html, &mentions)
+                        .map_err(|error| short_error(&error))?;
                 let (personal_html, qtd_msgs) = personal_edit_html(&preserved, &text_html);
                 chatsvc::personal::edit_html_with_quotes(
                     &messages,
@@ -1103,6 +1236,7 @@ impl ConversationView {
                     &edit.message_id,
                     &personal_html,
                     qtd_msgs.as_deref(),
+                    Some(&mention_entries),
                 )
                 .await
                 .map_err(|error| error.to_string())

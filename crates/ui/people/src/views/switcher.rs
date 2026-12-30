@@ -43,7 +43,7 @@ use crate::backend::ConnectionState;
 use crate::data::{Directory, Person, is_one_on_one, one_on_one_bot};
 use crate::format;
 use crate::runtime;
-use crate::sidebar_model::{AvatarSpec, avatar_for};
+use crate::sidebar_model::{AvatarSpec, avatar_for, shown_channel_name};
 use crate::theme::{self, ElevatedSurface as _};
 use app_ui_kit::scroll_edge::{EdgeTags, edge_lines};
 use state::search_page::SearchTab;
@@ -261,10 +261,11 @@ pub fn stored_candidate(state: &AppState, conversation_id: &str) -> Option<(Stri
     }
     let channel = state.store.channel(conversation_id).ok().flatten()?;
     let team = state.store.team(&channel.team_id).ok().flatten()?;
+    let channel_name = shown_channel_name(&channel.name);
     Some((
-        format!("{} / {}", team.name, channel.name),
+        format!("{} / {}", team.name, channel_name),
         Candidate {
-            title: channel.name,
+            title: channel_name,
             subtitle: team.name.clone(),
             avatar: CandidateAvatar::Team {
                 name: team.name,
@@ -559,6 +560,7 @@ impl Switcher {
             return;
         }
         let generation = self.generation;
+        let log = state.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SERVER_DEBOUNCE).await;
             let still_current = this
@@ -574,7 +576,7 @@ impl Switcher {
             let people = match receiver.await {
                 Ok(Ok(people)) => people,
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("search suggestions: {error}"));
+                    log.record(format!("search suggestions: {error}"));
                     return;
                 }
                 Err(_) => return,

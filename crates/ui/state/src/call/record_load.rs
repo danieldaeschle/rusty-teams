@@ -26,8 +26,24 @@ impl AppState {
         .detach();
     }
 
+    pub(crate) fn apply_interpreters(&mut self) {
+        let sign_language = self.sign_language();
+        let interpreters = match sign_language.enabled {
+            true => sign_language.interpreters,
+            false => Vec::new(),
+        };
+        let changed = self
+            .call
+            .as_mut()
+            .is_some_and(|call| call.model.set_interpreters(interpreters));
+        if changed {
+            self.sync_video_wants();
+        }
+    }
+
     /// Calls run on the home tenant's registration, also while a guest org is open.
     pub(crate) fn apply_recording_rights(&mut self) {
+        self.apply_interpreters();
         let Some(call) = self.call.as_mut() else {
             return;
         };

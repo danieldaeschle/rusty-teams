@@ -1,8 +1,10 @@
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use chrono::{Local, Offset as _};
+use chrono::{FixedOffset, Local, NaiveDate, Offset as _};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::Scrollbar;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
     Disableable as _, Side,
@@ -15,7 +17,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::DriveEntry;
+use teams_core::{
+    AccessLinkScope, AccessLinkType, AccessOrigin, AccessPrincipalKind, AccessRole, DriveEntry,
+    LibraryAccessOverview, PermissionChange,
+};
 
 use super::drive_entry::{BADGE_SIZE, entry_badge, modified_text};
 use super::file_badge::file_badge;
@@ -23,8 +28,8 @@ use super::widgets::{icon, menu_icon};
 use crate::office_files::OfficeFile;
 
 use crate::channel_files::{
-    LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedItem,
-    grouped_items, size_label, visible_library_indices,
+    LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedGroup,
+    SharedItem, grouped_items, size_label, visible_library_indices,
 };
 use crate::downloads::{DownloadState, MAX_BULK_DOWNLOAD_FILES, percent_label};
 use crate::i18n::{tr, tr_with};
@@ -37,6 +42,7 @@ const MODIFIED_BY_WIDTH: f32 = 160.;
 const SIZE_WIDTH: f32 = 90.;
 const SKELETON_ROWS: usize = 6;
 const NEW_FOLDER_WIDTH: f32 = 220.;
+pub const CHAT_UPLOAD_TAG: &str = "shared-tab/upload-to-chat";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SharedScope {
@@ -47,15 +53,27 @@ pub enum SharedScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageItemAction {
     Open,
+    Download,
     CopyLink,
     JumpToPost,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AccessTab {
+    #[default]
+    People,
+    Groups,
+    Links,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SharedCommand {
     Scope(SharedScope),
     Filter(MessageFilter),
+    ExpandMessageCache(u64),
+    RetryMessageCache(u64),
     ToggleSearch,
+    UploadToChat,
     Sort(LibrarySortField),
     SortDirection(bool),
     Crumb(usize),
@@ -64,6 +82,11 @@ pub enum SharedCommand {
     Download(usize, u64),
     DownloadFolder(usize, u64),
     VersionHistory(usize, u64),
+    AccessOverview(usize, u64),
+    CloseAccessOverview,
+    AccessTab(AccessTab),
+    OpenAccessInSharePoint,
+    AccessChange(usize, u64, PermissionChange),
     Share(usize, u64),
     CopyLink(usize, u64),
     Rename(usize, u64),
@@ -73,6 +96,8 @@ pub enum SharedCommand {
     Delete(usize, u64),
     SelectFile(usize, bool, u64),
     SelectAllFiles(bool, u64),
+    ClearSelection(u64),
+    DownloadSelectedArchive(u64),
     CopySelectedLinks(u64),
     DownloadSelected(u64),
     MoveSelected(u64),
@@ -89,6 +114,7 @@ pub enum SharedCommand {
     OpenItem(usize),
     JumpToPost(usize),
     MessageItem(usize, u64, MessageItemAction),
+    RecapItem(usize, u64, MessageItemAction),
 }
 
 pub type SharedRun = Rc<dyn Fn(SharedCommand, &mut Window, &mut App)>;
@@ -104,9 +130,13 @@ pub struct LibraryView<'a> {
     pub listing: &'a Listing,
     pub selected: &'a BTreeSet<usize>,
     pub can_download_selected: bool,
+    pub selected_archive_available: bool,
+    pub preparing_selected_archive: bool,
+    pub can_download_selected_archive: bool,
     pub folder_archive_available: bool,
     pub can_move_selected: bool,
     pub can_copy_selected: bool,
+    pub access_overview_available: bool,
     pub can_delete_selected: bool,
     pub bulk_delete_operation: Option<u64>,
     pub query: &'a str,
@@ -121,14 +151,199 @@ pub struct LibraryView<'a> {
     pub download_states: Vec<Option<DownloadState>>,
 }
 
+/// The virtual list retains only a row map and the shared source snapshot.
+/// Group and item rows keep exactly the same order as the original Shared UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MessageRow {
+    Group(SharedGroup),
+    Item(usize),
+    More,
+    Loading,
+    Failed,
+}
+
+struct MessageRows {
+    source: Rc<Vec<SharedItem>>,
+    rows: Vec<MessageRow>,
+    generation: u64,
+    day: NaiveDate,
+    offset: FixedOffset,
+    end: Option<MessageRow>,
+}
+
+impl MessageRows {
+    fn anchor_in(&self, next: &Self, index: usize) -> Option<usize> {
+        match *self.rows.get(index)? {
+            MessageRow::Group(group) => next
+                .rows
+                .iter()
+                .position(|row| *row == MessageRow::Group(group)),
+            MessageRow::Item(source_index) => {
+                let item = &self.source[source_index];
+                // Author and parent-post labels can change while the same
+                // attachment remains in the list (e.g. when an older root
+                // enters the scan). They must not be part of the scroll anchor.
+                let matches = |source: &[SharedItem], row: MessageRow| match row {
+                    MessageRow::Item(i) => {
+                        let candidate = &source[i];
+                        candidate.message_id == item.message_id && candidate.content == item.content
+                    }
+                    _ => false,
+                };
+                // Preserve the occurrence of an identical attachment within
+                // the same message rather than jumping to its first duplicate.
+                let occurrence = self.rows[..index]
+                    .iter()
+                    .filter(|&&row| matches(&self.source, row))
+                    .count();
+                next.rows
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &row)| matches(&next.source, row))
+                    .nth(occurrence)
+                    .map(|(index, _)| index)
+            }
+            _ => None,
+        }
+    }
+}
+
+pub struct MessageList {
+    scroll: ListState,
+    snapshot: RefCell<Option<Rc<MessageRows>>>,
+    hinted_width: Rc<Cell<Pixels>>,
+}
+
+impl Default for MessageList {
+    fn default() -> Self {
+        Self {
+            scroll: ListState::new(0, ListAlignment::Top, px(300.)),
+            snapshot: RefCell::new(None),
+            hinted_width: Rc::new(Cell::new(px(0.))),
+        }
+    }
+}
+
+impl MessageList {
+    pub fn reset(&self) {
+        self.snapshot.replace(None);
+        self.scroll.reset(0);
+        self.hinted_width.set(px(0.));
+    }
+
+    fn rows(&self, view: &MessagesView<'_>) -> Rc<MessageRows> {
+        let now = Local::now();
+        let day = now.date_naive();
+        let offset = now.offset().fix();
+        let end = if view.cache_failed {
+            Some(MessageRow::Failed)
+        } else if view.cache_loading {
+            Some(MessageRow::Loading)
+        } else if view.cache_can_expand {
+            Some(MessageRow::More)
+        } else {
+            None
+        };
+        let mut previous = self.snapshot.borrow_mut();
+        if let Some(old) = previous.as_ref()
+            && old.generation == view.generation
+            && Rc::ptr_eq(&old.source, &view.items)
+            && old.day == day
+            && old.offset == offset
+            && old.end == end
+        {
+            return old.clone();
+        }
+        let mut rows = Vec::new();
+        for (group, indices) in grouped_items(&view.items, view.filter, view.query, day, offset) {
+            rows.push(MessageRow::Group(group));
+            rows.extend(indices.into_iter().map(MessageRow::Item));
+        }
+        rows.extend(end);
+        let next = Rc::new(MessageRows {
+            source: view.items.clone(),
+            rows,
+            generation: view.generation,
+            day,
+            offset,
+            end,
+        });
+        if let Some(old) = previous.as_ref() {
+            self.update_scroll(old, &next);
+        } else {
+            self.scroll
+                .reset_with_uniform_height(next.rows.len(), px(ROW_HEIGHT));
+        }
+        *previous = Some(next.clone());
+        next
+    }
+
+    fn update_scroll(&self, old: &MessageRows, next: &MessageRows) {
+        // Keep row height estimates across append and incoming messages. Only
+        // fully equal rows can keep their existing measurements; metadata
+        // changes still remeasure, and action generations still invalidate old
+        // callbacks. Scroll anchors use the narrower identity in anchor_in.
+        let same = |a: MessageRow, b: MessageRow| match (a, b) {
+            (MessageRow::Item(a), MessageRow::Item(b)) => old.source[a] == next.source[b],
+            _ => a == b,
+        };
+        let prefix = old
+            .rows
+            .iter()
+            .zip(&next.rows)
+            .take_while(|(a, b)| same(**a, **b))
+            .count();
+        let suffix = old.rows[prefix..]
+            .iter()
+            .rev()
+            .zip(next.rows[prefix..].iter().rev())
+            .take_while(|(a, b)| same(**a, **b))
+            .count();
+        let top = self.scroll.logical_scroll_top();
+        if prefix == old.rows.len() && prefix == next.rows.len() {
+            return;
+        }
+        self.scroll.splice(
+            prefix..old.rows.len() - suffix,
+            next.rows.len() - prefix - suffix,
+        );
+        // New rows have no height yet. Keep the scrollbar usable across
+        // unmeasured items without measuring them eagerly.
+        self.scroll.clone().with_uniform_item_height(px(ROW_HEIGHT));
+        if top.item_ix == 0 && top.offset_in_item == px(0.) {
+            self.scroll.scroll_to(ListOffset::default());
+        } else if (prefix..old.rows.len() - suffix).contains(&top.item_ix) {
+            // If a middle block changes on refresh, relocate the same anchor.
+            // If it disappeared, ListState has already clamped to the splice.
+            if let Some(index) = old.anchor_in(next, top.item_ix) {
+                self.scroll.scroll_to(ListOffset {
+                    item_ix: index,
+                    ..top
+                });
+            }
+        }
+    }
+
+    pub(crate) fn scroll(&self) -> ListState {
+        self.scroll.clone()
+    }
+}
+
 pub struct MessagesView<'a> {
-    pub items: &'a [SharedItem],
+    pub items: Rc<Vec<SharedItem>>,
     pub generation: u64,
     pub filter: MessageFilter,
     pub query: &'a str,
     pub search: Option<&'a Entity<InputState>>,
-    pub download_states: Vec<Option<DownloadState>>,
+    pub download: Rc<dyn Fn(&SharedItem, &App) -> Option<String>>,
     pub has_library: bool,
+    /// Files can be sent to the chat from here.
+    pub can_upload: bool,
+    pub uploading: bool,
+    pub list: &'a MessageList,
+    pub cache_can_expand: bool,
+    pub cache_loading: bool,
+    pub cache_failed: bool,
 }
 
 pub fn download_label(state: Option<&DownloadState>) -> Option<String> {
@@ -363,6 +578,7 @@ fn sort_title(field: LibrarySortField, sort: LibrarySort, run: &SharedRun) -> im
 fn column_header(
     files: usize,
     selected: usize,
+    files_only_label: bool,
     generation: u64,
     sort: LibrarySort,
     run: &SharedRun,
@@ -381,7 +597,11 @@ fn column_header(
         .text_color(theme::text_faint())
         .child(
             Checkbox::new("library-select-all")
-                .accessibility_label(tr("app_menu.select_all"))
+                .accessibility_label(if files_only_label {
+                    tr("shared_tab.selected_archive_select_all_files")
+                } else {
+                    tr("app_menu.select_all")
+                })
                 .checked(files > 0 && selected == files)
                 .disabled(files == 0)
                 .on_change(move |checked, window, cx| {
@@ -407,6 +627,7 @@ fn library_row_menu(
     popup: PopupMenu,
     folder: Option<Option<u8>>,
     folder_archive: bool,
+    access_overview: bool,
     index: usize,
     generation: u64,
     mutation_generation: Option<u64>,
@@ -451,7 +672,16 @@ fn library_row_menu(
         IconName::Link,
         SharedCommand::CopyLink(index, generation),
     ));
-    if let Some(generation) = mutation_generation {
+    let popup = if folder.is_none() && access_overview {
+        popup.item(item(
+            tr("shared_tab.access_overview"),
+            IconName::Users,
+            SharedCommand::AccessOverview(index, generation),
+        ))
+    } else {
+        popup
+    };
+    let popup = if let Some(generation) = mutation_generation {
         let popup = popup
             .item(item(
                 tr("shared_tab.share"),
@@ -497,7 +727,531 @@ fn library_row_menu(
         ))
     } else {
         popup
+    };
+    popup
+}
+
+pub enum AccessOverviewView<'a> {
+    Loading,
+    Ready(&'a LibraryAccessOverview),
+    Failed(&'a str),
+}
+
+fn access_role_key(role: AccessRole) -> &'static str {
+    match role {
+        AccessRole::Read => "shared_tab.access_view",
+        AccessRole::Write => "shared_tab.access_edit",
+        AccessRole::Owner => "team_page.owner",
+        AccessRole::Unknown => "common.unknown",
     }
+}
+
+fn access_principal_key(kind: AccessPrincipalKind) -> &'static str {
+    match kind {
+        AccessPrincipalKind::Person => "search_page.person",
+        AccessPrincipalKind::Group => "shared_tab.access_group",
+        AccessPrincipalKind::Application => "shared_tab.access_application",
+        AccessPrincipalKind::Unknown => "common.unknown",
+    }
+}
+
+fn access_scope_key(scope: AccessLinkScope) -> &'static str {
+    match scope {
+        AccessLinkScope::Anyone => "shared_tab.access_anyone",
+        AccessLinkScope::Organization => "shared_tab.access_org",
+        AccessLinkScope::SpecificPeople => "shared_tab.access_specific",
+        AccessLinkScope::ExistingAccess => "shared_tab.access_existing",
+        AccessLinkScope::Unknown => "common.unknown",
+    }
+}
+fn access_type_key(kind: AccessLinkType) -> &'static str {
+    match kind {
+        AccessLinkType::View => "shared_tab.access_view",
+        AccessLinkType::Edit => "shared_tab.access_edit",
+        AccessLinkType::Embed => "shared_tab.access_embed",
+        AccessLinkType::Unknown => "common.unknown",
+    }
+}
+
+// A display row is not a permission identity or a capability. In particular,
+// a recipient named in a sharing link is not a direct People/Groups grant.
+struct AccessDisplayRow {
+    permission_index: usize,
+    name: String,
+    detail: String,
+    roles: String,
+    tab: Option<AccessTab>,
+}
+
+fn access_row_matches(row: &AccessDisplayRow, query: &str) -> bool {
+    query.is_empty()
+        || row.name.to_lowercase().contains(query)
+        || row.detail.to_lowercase().contains(query)
+}
+
+fn access_display_rows(overview: &LibraryAccessOverview) -> Vec<AccessDisplayRow> {
+    let mut rows = Vec::new();
+    for (permission_index, permission) in overview.permissions.iter().enumerate() {
+        let roles = permission
+            .roles
+            .iter()
+            .map(|role| tr(access_role_key(*role)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let origin = if permission.origin == AccessOrigin::Inherited {
+            tr("shared_tab.access_inherited")
+        } else {
+            String::new()
+        };
+        if let Some(link) = permission.link {
+            let mut details = permission
+                .principals
+                .iter()
+                .map(|principal| {
+                    format!(
+                        "{} · {}",
+                        principal
+                            .display_name
+                            .clone()
+                            .unwrap_or_else(|| tr("common.unknown")),
+                        tr(access_principal_key(principal.kind))
+                    )
+                })
+                .collect::<Vec<_>>();
+            if link.prevents_download == Some(true) {
+                details.push(tr("shared_tab.access_no_download"));
+            }
+            if !origin.is_empty() {
+                details.push(origin);
+            }
+            rows.push(AccessDisplayRow {
+                permission_index,
+                name: format!(
+                    "{} · {}",
+                    tr(access_scope_key(link.scope)),
+                    tr(access_type_key(link.kind))
+                ),
+                detail: details.join(" · "),
+                roles,
+                tab: Some(AccessTab::Links),
+            });
+            continue;
+        }
+        for principal in &permission.principals {
+            rows.push(AccessDisplayRow {
+                permission_index,
+                name: principal
+                    .display_name
+                    .clone()
+                    .unwrap_or_else(|| tr("common.unknown")),
+                detail: [tr(access_principal_key(principal.kind)), origin.clone()]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+                roles: roles.clone(),
+                tab: match principal.kind {
+                    AccessPrincipalKind::Person => Some(AccessTab::People),
+                    AccessPrincipalKind::Group => Some(AccessTab::Groups),
+                    AccessPrincipalKind::Application | AccessPrincipalKind::Unknown => None,
+                },
+            });
+        }
+        if permission.principals.is_empty() {
+            rows.push(AccessDisplayRow {
+                permission_index,
+                name: tr("common.unknown"),
+                detail: origin,
+                roles,
+                tab: None,
+            });
+        }
+    }
+    rows
+}
+
+pub(super) fn access_change_role(
+    permission: &teams_core::AccessPermission,
+    demo_mutable: bool,
+) -> Option<AccessRole> {
+    if permission.link.is_some()
+        || permission.origin == AccessOrigin::Inherited
+        || !matches!(permission.principals.as_slice(), [principal] if principal.kind == AccessPrincipalKind::Person
+            && principal.display_name.as_ref().is_some_and(|name| !name.trim().is_empty()))
+    {
+        return None;
+    }
+    let role = match permission.roles.as_slice() {
+        [AccessRole::Read] => AccessRole::Read,
+        [AccessRole::Write] => AccessRole::Write,
+        _ => return None,
+    };
+    (demo_mutable
+        || permission
+            .mutation
+            .as_ref()
+            .is_some_and(|proof| proof.role() == role))
+    .then_some(role)
+}
+
+fn access_name_key(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    name.trim()
+        .chars()
+        .filter(|ch| !matches!(ch, '\u{200c}' | '\u{200d}'))
+        .nfkc()
+        .flat_map(char::to_uppercase)
+        .nfkc()
+        .collect()
+}
+
+/// The displayed name alone cannot distinguish recipients. Every displayed
+/// non-link People row participates, even a row that is itself read-only.
+pub(super) fn access_unique_change_role(
+    overview: &LibraryAccessOverview,
+    index: usize,
+    demo_mutable: bool,
+) -> Option<AccessRole> {
+    let permission = overview.permissions.get(index)?;
+    let role = access_change_role(permission, demo_mutable)?;
+    let name = access_name_key(permission.principals.first()?.display_name.as_deref()?);
+    if name.is_empty() {
+        return None;
+    }
+    let count = overview
+        .permissions
+        .iter()
+        .filter(|p| p.link.is_none())
+        .flat_map(|p| &p.principals)
+        .filter(|principal| {
+            principal.kind == AccessPrincipalKind::Person
+                && principal
+                    .display_name
+                    .as_ref()
+                    .is_some_and(|other| access_name_key(other) == name)
+        })
+        .take(2)
+        .count();
+    (count == 1).then_some(role)
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct AccessActions<'a> {
+    pub writable: bool,
+    pub changing: bool,
+    pub demo_mutable: Option<usize>,
+    pub revision: u64,
+    pub notice: Option<&'a str>,
+}
+
+/// Classic Manage Access ordering follows Microsoft's published reference:
+/// https://techcommunity.microsoft.com/blog/microsoftmissioncriticalblog/the-new-sharing-experience-is-coming-to-sharepoint-online-what-admins-need-to-kn/4539859
+/// This foundation shows only the returned subset, without claiming edit rights.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_access_overview(
+    entry: &DriveEntry,
+    demo: bool,
+    state: AccessOverviewView<'_>,
+    tab: AccessTab,
+    search: &Entity<InputState>,
+    query: &str,
+    can_open_sharepoint: bool,
+    actions: AccessActions<'_>,
+    run: &SharedRun,
+) -> AnyElement {
+    let close_run = run.clone();
+    let open_run = run.clone();
+    let title = h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(theme::text_label())
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr("shared_tab.access_overview")),
+        )
+        .when(demo, |row| {
+            row.child(
+                div()
+                    .text_size(theme::text_caption())
+                    .text_color(theme::text_muted())
+                    .child(tr("title_bar.demo")),
+            )
+        })
+        .child(
+            Button::new("access-overview-close")
+                .ghost()
+                .compact()
+                .icon(IconName::X)
+                .label(tr("common.close"))
+                .disabled(actions.changing)
+                .tab_stop(true)
+                .on_click(move |_, window, cx| {
+                    close_run(SharedCommand::CloseAccessOverview, window, cx)
+                }),
+        );
+    let body = match state {
+        AccessOverviewView::Loading => div()
+            .text_color(theme::text_muted())
+            .child(tr("shared_tab.access_loading"))
+            .into_any_element(),
+        AccessOverviewView::Failed(message) => div()
+            .text_color(theme::text_muted())
+            .child(message.to_owned())
+            .into_any_element(),
+        AccessOverviewView::Ready(overview) => {
+            let rows = access_display_rows(overview);
+            let tabs = h_flex().w_full().gap(px(12.)).children(
+                [
+                    (
+                        AccessTab::People,
+                        "access-people",
+                        "shared_tab.access_people",
+                    ),
+                    (
+                        AccessTab::Groups,
+                        "access-groups",
+                        "shared_tab.access_groups",
+                    ),
+                    (AccessTab::Links, "access-links", "shared_tab.access_links"),
+                ]
+                .into_iter()
+                .map(|(value, id, key)| {
+                    let count = rows.iter().filter(|row| row.tab == Some(value)).count();
+                    let run = run.clone();
+                    Button::new(id)
+                        .ghost()
+                        .compact()
+                        .tab_stop(true)
+                        .label(format!("{} · {count}", tr(key)))
+                        .when(tab == value, |button| button.primary())
+                        .on_click(move |_, window, cx| {
+                            run(SharedCommand::AccessTab(value), window, cx)
+                        })
+                }),
+            );
+            let query = query.trim().to_lowercase();
+            let matches = |row: &AccessDisplayRow| access_row_matches(row, &query);
+            let visible = rows
+                .iter()
+                .filter(|row| row.tab == Some(tab) && matches(row))
+                .collect::<Vec<_>>();
+            // Unclassified records stay visible in People as a separate section,
+            // not in its count. A missing grant is not evidence of no access.
+            let unknown = rows
+                .iter()
+                .filter(|row| row.tab.is_none() && matches(row))
+                .collect::<Vec<_>>();
+            let row_view = |row: &AccessDisplayRow| {
+                let glyph = match row.tab {
+                    Some(AccessTab::People) => IconName::UserRound,
+                    Some(AccessTab::Groups) => IconName::Users,
+                    Some(AccessTab::Links) => IconName::Link,
+                    None => IconName::Users,
+                };
+                let index = row.permission_index;
+                let role = actions
+                    .writable
+                    .then(|| {
+                        access_unique_change_role(
+                            overview,
+                            index,
+                            demo && actions.demo_mutable == Some(index),
+                        )
+                    })
+                    .flatten();
+                let role_view = if let Some(role) = role {
+                    let run = run.clone();
+                    let revision = actions.revision;
+                    div()
+                        .debug_selector(move || format!("access-role-{index}").into())
+                        .child(
+                            Button::new(("access-role", index))
+                                .ghost()
+                                .compact()
+                                .tab_stop(true)
+                                .label(row.roles.clone())
+                                .icon(IconName::ChevronDown)
+                                .dropdown_menu(move |menu, _, _| {
+                                    let mut menu = menu;
+                                    for (choice, label, glyph) in [
+                                        (
+                                            PermissionChange::Write,
+                                            "shared_tab.access_edit",
+                                            IconName::Pencil,
+                                        ),
+                                        (
+                                            PermissionChange::Read,
+                                            "shared_tab.access_view",
+                                            IconName::Eye,
+                                        ),
+                                        (
+                                            PermissionChange::Remove,
+                                            "shared_tab.access_remove_direct",
+                                            IconName::Trash,
+                                        ),
+                                    ] {
+                                        if (choice == PermissionChange::Read
+                                            && role == AccessRole::Read)
+                                            || (choice == PermissionChange::Write
+                                                && role == AccessRole::Write)
+                                        {
+                                            continue;
+                                        }
+                                        let run = run.clone();
+                                        menu = menu.item(
+                                            PopupMenuItem::new(tr(label))
+                                                .icon(menu_icon(glyph))
+                                                .on_click(move |_, window, cx| {
+                                                    run(
+                                                        SharedCommand::AccessChange(
+                                                            index, revision, choice,
+                                                        ),
+                                                        window,
+                                                        cx,
+                                                    )
+                                                }),
+                                        );
+                                    }
+                                    menu
+                                }),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex_none()
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_muted())
+                        .child(row.roles.clone())
+                        .into_any_element()
+                };
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(8.))
+                    .py(px(9.))
+                    .child(icon(glyph, 18., theme::text_muted()))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(3.))
+                            .child(div().child(row.name.clone()))
+                            .when(!row.detail.is_empty(), |column| {
+                                column.child(
+                                    div()
+                                        .text_size(theme::text_caption())
+                                        .text_color(theme::text_muted())
+                                        .child(row.detail.clone()),
+                                )
+                            }),
+                    )
+                    .child(role_view)
+            };
+            v_flex()
+                .size_full()
+                .gap(px(10.))
+                .child(tabs)
+                .child(Input::new(search))
+                .child(
+                    v_flex()
+                        .id("access-overview-records")
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scrollbar()
+                        .when(
+                            visible.is_empty() && (tab != AccessTab::People || unknown.is_empty()),
+                            |list| {
+                                list.child(div().text_color(theme::text_muted()).child(tr(
+                                    if rows.is_empty() {
+                                        "shared_tab.access_empty"
+                                    } else {
+                                        "shared_tab.access_no_match"
+                                    },
+                                )))
+                            },
+                        )
+                        .children(visible.into_iter().map(row_view))
+                        .when(tab == AccessTab::People && !unknown.is_empty(), |list| {
+                            list.child(
+                                div()
+                                    .pt(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(tr("common.unknown")),
+                            )
+                            .children(unknown.into_iter().map(row_view))
+                        }),
+                )
+                .into_any_element()
+        }
+    };
+    // Compact classic panel in the existing guarded Shared surface; no
+    // actionable permission controls are implied by the returned subset.
+    div()
+        .id("access-overview")
+        .debug_selector(|| "access-overview".into())
+        .size_full()
+        .p(px(SIDE_PADDING))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            v_flex()
+                .w_full()
+                .max_w(px(446.))
+                .h_full()
+                .max_h(px(609.))
+                .min_h_0()
+                .p(px(12.))
+                .gap(px(10.))
+                .rounded(px(8.))
+                .bg(theme::surface())
+                .child(title)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(library_entry_badge(entry))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(entry.name.clone()),
+                        ),
+                )
+                .child(
+                    Button::new("access-open-sharepoint")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::ExternalLink)
+                        .label(tr("shared_tab.access_open_sharepoint"))
+                        .disabled(!can_open_sharepoint || actions.changing)
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            open_run(SharedCommand::OpenAccessInSharePoint, window, cx)
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_muted())
+                        .child(tr("shared_tab.access_disclaimer")),
+                )
+                .children(actions.notice.map(|notice| {
+                    div()
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_muted())
+                        .child(notice.to_owned())
+                }))
+                .child(v_flex().flex_1().min_h_0().w_full().child(body)),
+        )
+        .into_any_element()
 }
 
 fn folder_color_items(
@@ -601,6 +1355,8 @@ fn entry_row(
     generation: u64,
     mutation_generation: Option<u64>,
     folder_archive: bool,
+    selectable_folder: bool,
+    access_overview: bool,
     run: &SharedRun,
 ) -> impl IntoElement {
     let folder = entry.is_folder();
@@ -641,21 +1397,26 @@ fn entry_row(
         .when(selected, |row| row.bg(theme::selection()))
         .hover(|row| row.bg(theme::row_hover()))
         .on_click(move |_, window, cx| open_run(SharedCommand::Open(index, generation), window, cx))
-        .child(div().w_4().flex_none().when(!folder, |cell| {
-            cell.child(
-                Checkbox::new(("library-check", index))
-                    .accessibility_label(entry.name.clone())
-                    .checked(selected)
-                    .on_change(move |checked, window, cx| {
-                        cx.stop_propagation();
-                        select(
-                            SharedCommand::SelectFile(index, *checked, generation),
-                            window,
-                            cx,
-                        );
-                    }),
-            )
-        }))
+        .child(
+            div()
+                .w_4()
+                .flex_none()
+                .when(!folder || selectable_folder, |cell| {
+                    cell.child(
+                        Checkbox::new(("library-check", index))
+                            .accessibility_label(entry.name.clone())
+                            .checked(selected)
+                            .on_change(move |checked, window, cx| {
+                                cx.stop_propagation();
+                                select(
+                                    SharedCommand::SelectFile(index, *checked, generation),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    )
+                }),
+        )
         .child(name)
         .child(
             div()
@@ -676,6 +1437,7 @@ fn entry_row(
                                 popup,
                                 folder_color,
                                 folder_archive,
+                                access_overview,
                                 index,
                                 generation,
                                 mutation_generation,
@@ -694,6 +1456,7 @@ fn entry_row(
                 popup,
                 folder_color,
                 folder_archive,
+                access_overview,
                 index,
                 generation,
                 mutation_generation,
@@ -758,6 +1521,57 @@ fn centered() -> Div {
 
 fn centered_note(text: String) -> Div {
     centered().child(div().min_w_0().child(text))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EmptyMessagesCopy {
+    Note(&'static str),
+    TitleHint {
+        title: &'static str,
+        hint: &'static str,
+    },
+}
+
+/// A channel keeps the channel sentence. A chat names the chat, and Files or Links
+/// name that filter. A search with no hit stays the shared "no matches" line.
+fn empty_messages_copy(has_library: bool, query: &str, filter: MessageFilter) -> EmptyMessagesCopy {
+    if !query.trim().is_empty() {
+        return EmptyMessagesCopy::Note("sidebar.filter.no_matches");
+    }
+    if has_library {
+        return EmptyMessagesCopy::Note("shared_tab.empty_messages");
+    }
+    match filter {
+        MessageFilter::All => EmptyMessagesCopy::TitleHint {
+            title: "shared_tab.empty_chat",
+            hint: "shared_tab.empty_chat_hint",
+        },
+        MessageFilter::Files => EmptyMessagesCopy::TitleHint {
+            title: "shared_tab.empty_chat_files",
+            hint: "shared_tab.empty_chat_files_hint",
+        },
+        MessageFilter::Links => EmptyMessagesCopy::TitleHint {
+            title: "shared_tab.empty_chat_links",
+            hint: "shared_tab.empty_chat_links_hint",
+        },
+    }
+}
+
+fn empty_messages_note(view: &MessagesView<'_>) -> Div {
+    match empty_messages_copy(view.has_library, view.query, view.filter) {
+        EmptyMessagesCopy::Note(key) => centered_note(tr(key)),
+        EmptyMessagesCopy::TitleHint { title, hint } => centered()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().min_w_0().child(tr(title)))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(theme::text_caption())
+                    .text_color(theme::text_muted())
+                    .child(tr(hint)),
+            ),
+    }
 }
 
 fn new_folder_row(input: &Entity<InputState>, renaming: bool) -> Div {
@@ -948,6 +1762,14 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
         .iter()
         .filter(|&&index| !entries[index].is_folder())
         .count();
+    let selected_files = visible
+        .iter()
+        .filter(|&&index| view.selected.contains(&index) && !entries[index].is_folder())
+        .count();
+    let includes_folder = view
+        .selected
+        .iter()
+        .any(|&index| entries.get(index).is_some_and(DriveEntry::is_folder));
     let toolbar = view.path.map(|path| {
         if !view.selected.is_empty() {
             let copy = run.clone();
@@ -956,11 +1778,12 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
             let copy_selected = run.clone();
             let delete = run.clone();
             let generation = view.generation;
-            let can_copy = view.selected.iter().all(|&index| {
-                entries
-                    .get(index)
-                    .is_some_and(|entry| !entry.web_url.trim().is_empty())
-            });
+            let can_copy = !includes_folder
+                && view.selected.iter().all(|&index| {
+                    entries
+                        .get(index)
+                        .is_some_and(|entry| !entry.web_url.trim().is_empty())
+                });
             return h_flex()
                 .gap(px(4.))
                 .child(
@@ -977,7 +1800,34 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                             copy(SharedCommand::CopySelectedLinks(generation), window, cx)
                         }),
                 )
-                .child(
+                .child(if includes_folder {
+                    Button::new("library-download-selected-archive")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Download)
+                        .label(tr(if view.preparing_selected_archive {
+                            "shared_tab.selected_archive_preparing"
+                        } else {
+                            "shared_tab.selected_archive_download"
+                        }))
+                        .tooltip(if view.can_download_selected_archive {
+                            tr("shared_tab.selected_archive_hint")
+                        } else {
+                            tr("shared_tab.selected_archive_unavailable")
+                        })
+                        .disabled(
+                            view.preparing_selected_archive || !view.can_download_selected_archive,
+                        )
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            download(
+                                SharedCommand::DownloadSelectedArchive(generation),
+                                window,
+                                cx,
+                            )
+                        })
+                        .into_any_element()
+                } else {
                     Button::new("library-download-selected")
                         .ghost()
                         .compact()
@@ -1000,8 +1850,9 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         .tab_stop(true)
                         .on_click(move |_, window, cx| {
                             download(SharedCommand::DownloadSelected(generation), window, cx)
-                        }),
-                )
+                        })
+                        .into_any_element()
+                })
                 .child(
                     Button::new("library-move-selected")
                         .ghost()
@@ -1050,7 +1901,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         } else {
                             tr("shared_tab.bulk_delete_body")
                         })
-                        .disabled(!view.can_delete_selected)
+                        .disabled(includes_folder || !view.can_delete_selected)
                         .tab_stop(true)
                         .on_click(move |_, window, cx| {
                             delete(SharedCommand::DeleteSelected(generation), window, cx)
@@ -1060,7 +1911,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     "library-clear",
                     tr("common.cancel"),
                     IconName::X,
-                    SharedCommand::SelectAllFiles(false, generation),
+                    SharedCommand::ClearSelection(generation),
                     run,
                 ))
                 .into_any_element();
@@ -1147,6 +1998,19 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         && view
                             .path
                             .is_some_and(|path| entry.can_modify_in(path.current())),
+                    view.selected_archive_available
+                        && entry.is_folder()
+                        && view
+                            .path
+                            .is_some_and(|path| entry.can_modify_in(path.current())),
+                    view.access_overview_available
+                        && !entry.is_folder()
+                        && view.path.is_some_and(|path| {
+                            let parent = path.current();
+                            entry.drive_id == parent.drive_id
+                                && entry.parent_item_id.as_deref() == Some(parent.item_id.as_str())
+                                && entry.id != parent.item_id
+                        }),
                     run,
                 )
             }))
@@ -1170,7 +2034,8 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
         }))
         .child(column_header(
             files,
-            view.selected.len(),
+            selected_files,
+            view.selected_archive_available,
             view.generation,
             view.sort,
             run,
@@ -1257,6 +2122,7 @@ fn message_row_menu(
     popup: PopupMenu,
     index: usize,
     generation: u64,
+    is_file: bool,
     can_copy: bool,
     run: &SharedRun,
 ) -> PopupMenu {
@@ -1277,6 +2143,15 @@ fn message_row_menu(
         IconName::ExternalLink,
         MessageItemAction::Open,
     ));
+    let popup = if is_file {
+        popup.item(item(
+            tr("shared_tab.version_download"),
+            IconName::Download,
+            MessageItemAction::Download,
+        ))
+    } else {
+        popup
+    };
     let popup = if can_copy {
         popup.item(item(
             tr("common.copy_link"),
@@ -1309,6 +2184,7 @@ pub fn item_row(
     });
     let (menu_run, more_run) = (run.clone(), run.clone());
     let can_copy = item.copy_url().is_some();
+    let is_file = matches!(item.content, SharedContent::File(_));
     // A file sent without text has no excerpt, so the jump link needs a label of its own.
     let post = if item.post_label.is_empty() {
         tr("state.reply_excerpt.message")
@@ -1319,7 +2195,7 @@ pub fn item_row(
         .gap(px(4.))
         .text_size(theme::text_small())
         .text_color(theme::text_muted())
-        .child(format!("{} in", item.author))
+        .child(format!("{} \u{b7}", item.author))
         .child(
             div()
                 .id(ElementId::NamedInteger("shared-post".into(), index as u64))
@@ -1384,12 +2260,12 @@ pub fn item_row(
                         ))
                         .tab_stop(true)
                         .dropdown_menu(move |popup, _, _| {
-                            message_row_menu(popup, index, generation, can_copy, &more_run)
+                            message_row_menu(popup, index, generation, is_file, can_copy, &more_run)
                         }),
                 ),
         )
         .context_menu(move |popup, _, _| {
-            message_row_menu(popup, index, generation, can_copy, &menu_run)
+            message_row_menu(popup, index, generation, is_file, can_copy, &menu_run)
         })
         .into_any_element()
     } else {
@@ -1398,55 +2274,115 @@ pub fn item_row(
 }
 
 pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
-    let now = Local::now();
-    let groups = grouped_items(
-        view.items,
-        view.filter,
-        view.query,
-        now.date_naive(),
-        now.offset().fix(),
-    );
-    let body = if groups.is_empty() {
-        centered_note(tr(if view.query.trim().is_empty() {
-            "shared_tab.empty_messages"
-        } else {
-            "sidebar.filter.no_matches"
-        }))
-        .into_any_element()
+    let generation = view.generation;
+    let snapshot = view.list.rows(&view);
+    let body = if snapshot.rows.is_empty() {
+        empty_messages_note(&view).into_any_element()
     } else {
-        v_flex()
+        let scroll = view.list.scroll.clone();
+        let tail = snapshot.rows.len() - 1;
+        let row_run = run.clone();
+        let download = view.download.clone();
+        div()
             .id("shared-messages")
+            .relative()
             .w_full()
             .flex_1()
             .min_h_0()
-            .overflow_y_scrollbar()
-            .children(groups.into_iter().map(|(group, indices)| {
-                v_flex()
-                    .w_full()
-                    .child(
-                        div()
+            .child(
+                list(scroll.clone(), move |row, _, cx| {
+                    let Some(&row) = snapshot.rows.get(row) else {
+                        return div().into_any_element();
+                    };
+                    match row {
+                        MessageRow::Group(group) => div()
                             .px(px(SIDE_PADDING))
                             .pt(px(12.))
                             .pb(px(4.))
                             .text_size(theme::text_caption())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text_faint())
-                            .child(group.label()),
-                    )
-                    .children(indices.into_iter().map(|index| {
-                        let download = view
-                            .download_states
-                            .get(index)
-                            .and_then(|state| download_label(state.as_ref()));
-                        item_row(
-                            index,
-                            &view.items[index],
-                            download,
-                            Some(view.generation),
-                            run,
-                        )
-                    }))
-            }))
+                            .child(group.label())
+                            .into_any_element(),
+                        MessageRow::Item(index) => {
+                            let item = &snapshot.source[index];
+                            item_row(index, item, download(item, cx), Some(generation), &row_run)
+                        }
+                        // A one-pixel sentinel marks the end for layout, never
+                        // presents an extra button or local cache terminology.
+                        MessageRow::More => div().h(px(1.)).into_any_element(),
+                        MessageRow::Loading => h_flex()
+                            .w_full()
+                            .justify_center()
+                            .items_center()
+                            .gap(px(8.))
+                            .py(px(8.))
+                            .child(app_ui_kit::spinner::spinner(16.))
+                            .child(tr("shared_tab.messages_loading"))
+                            .into_any_element(),
+                        MessageRow::Failed => {
+                            let run = row_run.clone();
+                            h_flex()
+                                .w_full()
+                                .justify_center()
+                                .items_center()
+                                .gap(px(8.))
+                                .py(px(8.))
+                                .child(tr("shared_tab.messages_error"))
+                                .child(
+                                    Button::new("shared-messages-retry")
+                                        .debug_selector(|| "shared-messages-retry".into())
+                                        .ghost()
+                                        .compact()
+                                        .label(tr("common.retry"))
+                                        .tab_stop(true)
+                                        .on_click(move |_, window, cx| {
+                                            run(
+                                                SharedCommand::RetryMessageCache(generation),
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                )
+                                .into_any_element()
+                        }
+                    }
+                })
+                .size_full(),
+            )
+            .child(Scrollbar::vertical(&scroll))
+            .child({
+                let run = run.clone();
+                let can_expand = view.cache_can_expand;
+                let hinted_width = view.list.hinted_width.clone();
+                // This runs after list layout, including the first frame and
+                // resizes. A short or empty filtered list therefore extends
+                // without requiring a scroll gesture.
+                canvas(
+                    move |_, _, _| {
+                        let viewport = scroll.viewport_bounds();
+                        let near_end = can_expand
+                            && viewport.size.height > px(0.)
+                            && scroll
+                                .bounds_for_item(tail)
+                                .is_some_and(|bounds| bounds.top() <= viewport.bottom() + px(160.));
+                        // GPUI discards height estimates when width changes
+                        // (see text_viewer.rs). Restore them once per width.
+                        if hinted_width.replace(viewport.size.width) != viewport.size.width {
+                            scroll.with_uniform_item_height(px(ROW_HEIGHT));
+                        }
+                        near_end
+                    },
+                    move |_, near_end, window, cx| {
+                        if near_end {
+                            window.defer(cx, move |window, cx| {
+                                run(SharedCommand::ExpandMessageCache(generation), window, cx);
+                            });
+                        }
+                    },
+                )
+                .absolute()
+            })
             .into_any_element()
     };
     v_flex()
@@ -1463,7 +2399,25 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
                 .flex_none()
                 .px(px(SIDE_PADDING))
                 .pb(px(6.))
-                .child(search_control(view.search, SharedScope::Messages, run)),
+                .gap(px(4.))
+                .child(search_control(view.search, SharedScope::Messages, run))
+                .when(view.can_upload, |row| {
+                    let run = run.clone();
+                    row.child(
+                        Button::new("shared-upload")
+                            .debug_selector(|| CHAT_UPLOAD_TAG.into())
+                            .ghost()
+                            .compact()
+                            .icon(IconName::Upload)
+                            .label(tr("common.upload"))
+                            .loading(view.uploading)
+                            .disabled(view.uploading)
+                            .tab_stop(true)
+                            .on_click(move |_, window, cx| {
+                                run(SharedCommand::UploadToChat, window, cx)
+                            }),
+                    )
+                }),
         )
         .child(body)
         .into_any_element()
@@ -1474,16 +2428,154 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     use gpui_kit::{
-        Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
-        TestAppContext, Window, div,
+        AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+        Styled as _, TestAppContext, Window, div, px,
     };
     use teams_core::DriveEntry;
 
     use super::{
-        FOLDER_COLORS, SharedCommand, SharedRun, entry_row, folder_badge_ink, relative_luminance,
-        sharepoint_folder_color,
+        AccessOverviewView, EmptyMessagesCopy, FOLDER_COLORS, MessageFilter, ROW_HEIGHT,
+        SIDE_PADDING, SharedCommand, SharedRun, empty_messages_copy, entry_row, folder_badge_ink,
+        relative_luminance, render_access_overview, sharepoint_folder_color,
     };
     use crate::theme::Shade;
+
+    fn message_rows(items: Vec<crate::channel_files::SharedItem>) -> super::MessageRows {
+        use super::{MessageRow, MessageRows};
+        use crate::channel_files::{MessageFilter, grouped_items};
+        let now = chrono::Utc::now();
+        let day = now.date_naive();
+        let offset = chrono::FixedOffset::east_opt(0).unwrap();
+        let mut rows = Vec::new();
+        for (group, indices) in grouped_items(&items, MessageFilter::All, "", day, offset) {
+            rows.push(MessageRow::Group(group));
+            rows.extend(indices.into_iter().map(MessageRow::Item));
+        }
+        MessageRows {
+            source: Rc::new(items),
+            rows,
+            generation: 1,
+            day,
+            offset,
+            end: None,
+        }
+    }
+
+    #[test]
+    fn shared_message_list_keeps_anchor_when_older_root_enriches_metadata() {
+        use super::{MessageList, MessageRow};
+        use crate::channel_files::shared_items;
+        use gpui_kit::ListOffset;
+        use store::MessageRecord;
+        let now = chrono::Utc::now();
+        let record = |id: &str, minute: i64, root: Option<&str>| MessageRecord {
+            conversation_id: "synthetic-channel".into(),
+            message_id: id.into(),
+            reply_to_id: root.map(str::to_owned),
+            sender_id: None,
+            sender_name: Some("Synthetic author".into()),
+            created_at: now - chrono::Duration::minutes(minute),
+            edited_at: None,
+            deleted: false,
+            body_html: "<p>Message</p>".into(),
+            attachments_json: format!(
+                r#"[{{"content_type":"reference","name":"{id}.docx","url":"https://x/{id}.docx","text":null,"size":10}}]"#
+            ),
+            reactions_json: "[]".into(),
+            mentions_json: "[]".into(),
+            sender_application_id: None,
+            links_json: "[]".into(),
+            subject: None,
+            call_event_json: None,
+            importance: Default::default(),
+            shared_in_main: false,
+        };
+        let mut records: Vec<_> = (0..60)
+            .map(|index| {
+                record(
+                    &format!("reply-{index}"),
+                    index,
+                    matches!(index, 8 | 30 | 53).then_some("older-root"),
+                )
+            })
+            .collect();
+        let old = message_rows(shared_items(&records));
+        assert_eq!(old.source[30].message_id, "reply-30");
+        assert!(old.source[30].post_label.is_empty());
+        // Multiple reply rows acquire their parent label when an older root
+        // enters the scan, and one existing author name is also enriched.
+        records[8].sender_name = Some("Enriched synthetic author".into());
+        let mut root = record("older-root", 14 * 24 * 60, None);
+        root.subject = Some("Older channel post".into());
+        records.push(root);
+        let next = message_rows(shared_items(&records));
+        for index in [8, 30, 53] {
+            assert_ne!(old.source[index], next.source[index]);
+            assert_eq!(next.source[index].post_label, "Older channel post");
+        }
+        assert_eq!(next.source.len(), old.source.len() + 1);
+        let list = MessageList::default();
+        list.scroll
+            .reset_with_uniform_height(old.rows.len(), px(ROW_HEIGHT));
+        let anchor = old
+            .rows
+            .iter()
+            .position(|row| *row == MessageRow::Item(30))
+            .unwrap();
+        list.scroll.scroll_to(ListOffset {
+            item_ix: anchor,
+            offset_in_item: px(7.),
+        });
+        list.update_scroll(&old, &next);
+        let top = list.scroll.logical_scroll_top();
+        assert_eq!(next.rows[top.item_ix], MessageRow::Item(30));
+        assert_eq!(top.item_ix, anchor);
+        assert_eq!(top.offset_in_item, px(7.));
+    }
+
+    #[test]
+    fn shared_message_list_anchor_preserves_exact_duplicate_occurrence() {
+        use super::{MessageList, MessageRow};
+        use crate::channel_files::{SharedContent, SharedItem};
+        use gpui_kit::ListOffset;
+        let now = chrono::Utc::now();
+        let item = |id: &str, url: &str| SharedItem {
+            message_id: id.into(),
+            content: SharedContent::Link(url.into()),
+            author: "Synthetic author".into(),
+            post_label: String::new(),
+            created_at: now,
+        };
+        let first = item("same-message", "https://example.test/same");
+        let old = message_rows(vec![
+            first.clone(),
+            item("different-message", "https://example.test/same"),
+            first.clone(),
+            item("same-message", "https://example.test/different"),
+        ]);
+        let mut updated = old.source.as_ref().clone();
+        updated[0].author = "Updated author".into();
+        updated[2].post_label = "New parent label".into();
+        updated.insert(0, item("new-message", "https://example.test/new"));
+        let next = message_rows(updated);
+        let list = MessageList::default();
+        list.scroll
+            .reset_with_uniform_height(old.rows.len(), px(ROW_HEIGHT));
+        let anchor = old
+            .rows
+            .iter()
+            .position(|row| *row == MessageRow::Item(2))
+            .unwrap();
+        list.scroll.scroll_to(ListOffset {
+            item_ix: anchor,
+            offset_in_item: px(3.),
+        });
+        list.update_scroll(&old, &next);
+        let top = list.scroll.logical_scroll_top();
+        assert_eq!(next.rows[top.item_ix], MessageRow::Item(3));
+        assert_eq!(top.item_ix, anchor + 1);
+        assert_eq!(top.offset_in_item, px(3.));
+    }
 
     fn entry(name: &str, child_count: Option<u64>, size: u64) -> DriveEntry {
         DriveEntry {
@@ -1500,6 +2592,43 @@ mod tests {
             e_tag: None,
             folder_color: None,
         }
+    }
+
+    #[test]
+    fn an_empty_chat_shared_tab_names_the_chat_and_a_channel_keeps_the_channel_sentence() {
+        assert_eq!(
+            empty_messages_copy(false, "", MessageFilter::All),
+            EmptyMessagesCopy::TitleHint {
+                title: "shared_tab.empty_chat",
+                hint: "shared_tab.empty_chat_hint",
+            }
+        );
+        assert_eq!(
+            empty_messages_copy(false, "", MessageFilter::Files),
+            EmptyMessagesCopy::TitleHint {
+                title: "shared_tab.empty_chat_files",
+                hint: "shared_tab.empty_chat_files_hint",
+            }
+        );
+        assert_eq!(
+            empty_messages_copy(false, "", MessageFilter::Links),
+            EmptyMessagesCopy::TitleHint {
+                title: "shared_tab.empty_chat_links",
+                hint: "shared_tab.empty_chat_links_hint",
+            }
+        );
+        assert_eq!(
+            empty_messages_copy(true, "", MessageFilter::Files),
+            EmptyMessagesCopy::Note("shared_tab.empty_messages")
+        );
+        assert_eq!(
+            empty_messages_copy(false, "report", MessageFilter::All),
+            EmptyMessagesCopy::Note("sidebar.filter.no_matches")
+        );
+        assert_eq!(
+            empty_messages_copy(true, "report", MessageFilter::Links),
+            EmptyMessagesCopy::Note("sidebar.filter.no_matches")
+        );
     }
 
     #[test]
@@ -1528,6 +2657,7 @@ mod tests {
         entry: DriveEntry,
         commands: Rc<RefCell<Vec<SharedCommand>>>,
         folder_archive: bool,
+        selectable_folder: bool,
     }
 
     impl Render for RowHarness {
@@ -1542,6 +2672,8 @@ mod tests {
                 42,
                 Some(42),
                 self.folder_archive,
+                self.selectable_folder,
+                false,
                 &run,
             ))
         }
@@ -1571,6 +2703,7 @@ mod tests {
                 .unwrap(),
                 commands,
                 folder_archive,
+                selectable_folder: false,
             }
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -1585,6 +2718,59 @@ mod tests {
         cx.simulate_keystrokes(keys);
         cx.run_until_parked();
         assert_eq!(&*commands.borrow(), &[expected]);
+    }
+
+    fn selected_folder_checkbox(cx: &mut TestAppContext, keyboard: bool) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx)=cx.add_window_view({
+            let commands=commands.clone();
+            move |_,_| RowHarness {
+                entry:serde_json::from_value(serde_json::json!({
+                    "id":"nonempty-folder","name":"Folder","folder":{"childCount":3},
+                    "parentReference":{"driveId":"demo-drive","id":"demo-parent"},"eTag":"demo-version"
+                })).unwrap(),
+                commands, folder_archive:true, selectable_folder:true,
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        if keyboard {
+            cx.update(|window, cx| {
+                window.focus_next(cx);
+                assert!(window.focused(cx).is_some());
+                window.draw(cx).clear(cx);
+            });
+            let keystroke = gpui_kit::Keystroke::parse("space").unwrap();
+            cx.simulate_event(gpui_kit::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+        } else {
+            cx.simulate_click(
+                gpui_kit::point(px(SIDE_PADDING + 8.), px(ROW_HEIGHT / 2.)),
+                gpui_kit::Modifiers::default(),
+            );
+        }
+        cx.run_until_parked();
+        assert_eq!(
+            &*commands.borrow(),
+            &[SharedCommand::SelectFile(0, true, 42)]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn selected_archive_folder_checkbox_pointer_does_not_open_row(cx: &mut TestAppContext) {
+        selected_folder_checkbox(cx, false);
+    }
+
+    #[gpui_kit::test]
+    fn selected_archive_folder_checkbox_keyboard_does_not_open_row(cx: &mut TestAppContext) {
+        selected_folder_checkbox(cx, true);
     }
 
     #[gpui_kit::test]
@@ -1652,6 +2838,200 @@ mod tests {
             true,
         );
     }
+    #[test]
+    fn manage_access_duplicate_people_names_are_never_actionable() {
+        use super::{AccessRole, access_unique_change_role};
+        use teams_core::{
+            AccessOrigin, AccessPermission, AccessPrincipal, AccessPrincipalKind,
+            LibraryAccessOverview,
+        };
+        let person = |name: &str, role| AccessPermission {
+            roles: vec![role],
+            principals: vec![AccessPrincipal {
+                kind: AccessPrincipalKind::Person,
+                display_name: Some(name.into()),
+            }],
+            link: None,
+            origin: AccessOrigin::Unknown,
+            mutation: None,
+        };
+        for other in [
+            "Élodie",
+            "éLODIE",
+            "E\u{301}lodie",
+            "Élo\u{200d}die",
+            "Élo\u{200c}die",
+        ] {
+            let overview = LibraryAccessOverview {
+                permissions: vec![
+                    person("Élodie", AccessRole::Read),
+                    person(other, AccessRole::Read),
+                ],
+            };
+            assert_eq!(access_unique_change_role(&overview, 0, true), None);
+            assert_eq!(access_unique_change_role(&overview, 1, true), None);
+        }
+        let overview = LibraryAccessOverview {
+            permissions: vec![
+                person("Élodie", AccessRole::Read),
+                person("Élodie", AccessRole::Owner),
+            ],
+        };
+        assert_eq!(access_unique_change_role(&overview, 0, true), None);
+        let overview = LibraryAccessOverview {
+            permissions: vec![
+                person("Élodie", AccessRole::Read),
+                person("Someone Else", AccessRole::Read),
+            ],
+        };
+        assert_eq!(
+            access_unique_change_role(&overview, 0, true),
+            Some(AccessRole::Read)
+        );
+    }
+
+    #[test]
+    fn manage_access_tabs_keep_link_recipients_separate_and_unknown_unclassified() {
+        use super::{AccessTab, access_change_role, access_display_rows, access_row_matches};
+        use teams_core::{
+            AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessPermission,
+            AccessPrincipal, AccessPrincipalKind, AccessRole, LibraryAccessOverview,
+        };
+        let person = AccessPrincipal {
+            kind: AccessPrincipalKind::Person,
+            display_name: Some("Alex Demo".into()),
+        };
+        let group = AccessPrincipal {
+            kind: AccessPrincipalKind::Group,
+            display_name: Some("Project Demo".into()),
+        };
+        let overview = LibraryAccessOverview {
+            permissions: vec![
+                AccessPermission {
+                    roles: vec![AccessRole::Read],
+                    principals: vec![person.clone()],
+                    link: None,
+                    origin: AccessOrigin::Unknown,
+                    mutation: None,
+                },
+                AccessPermission {
+                    roles: vec![AccessRole::Write],
+                    principals: vec![group.clone()],
+                    link: None,
+                    origin: AccessOrigin::Inherited,
+                    mutation: None,
+                },
+                AccessPermission {
+                    roles: vec![AccessRole::Read],
+                    principals: vec![person, group],
+                    link: Some(AccessLink {
+                        scope: AccessLinkScope::SpecificPeople,
+                        kind: AccessLinkType::View,
+                        prevents_download: Some(true),
+                    }),
+                    origin: AccessOrigin::Unknown,
+                    mutation: None,
+                },
+                AccessPermission {
+                    roles: vec![AccessRole::Unknown],
+                    principals: vec![],
+                    link: None,
+                    origin: AccessOrigin::Unknown,
+                    mutation: None,
+                },
+            ],
+        };
+        let rows = access_display_rows(&overview);
+        for permission in &overview.permissions {
+            assert_eq!(access_change_role(permission, false), None);
+        }
+        assert_eq!(
+            access_change_role(&overview.permissions[0], true),
+            Some(AccessRole::Read)
+        );
+        for permission in &overview.permissions[1..] {
+            assert_eq!(access_change_role(permission, true), None);
+        }
+        let mut owner = overview.permissions[0].clone();
+        owner.roles = vec![AccessRole::Owner];
+        assert_eq!(access_change_role(&owner, true), None);
+        let mut unnamed = overview.permissions[0].clone();
+        unnamed.principals[0].display_name = None;
+        assert_eq!(access_change_role(&unnamed, true), None);
+        assert_eq!(
+            rows.iter().map(|row| row.tab).collect::<Vec<_>>(),
+            vec![
+                Some(AccessTab::People),
+                Some(AccessTab::Groups),
+                Some(AccessTab::Links),
+                None
+            ]
+        );
+        assert!(rows[2].detail.contains("Alex Demo"));
+        assert!(rows[2].detail.contains("Project Demo"));
+        assert_eq!(rows[0].name, "Alex Demo");
+        assert_eq!(rows[1].name, "Project Demo");
+        assert!(access_row_matches(&rows[2], "alex"));
+        assert!(!access_row_matches(&rows[1], "alex"));
+        assert!(access_row_matches(&rows[1], "project"));
+        assert!(!access_row_matches(&rows[0], "no result"));
+    }
+
+    struct AccessPanelHarness {
+        commands: Rc<RefCell<Vec<SharedCommand>>>,
+        search: gpui_kit::Entity<super::InputState>,
+    }
+    impl Render for AccessPanelHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let commands = self.commands.clone();
+            let run: SharedRun = Rc::new(move |command, _, _| commands.borrow_mut().push(command));
+            div().size_full().tab_group().child(render_access_overview(
+                &entry("Report.docx", None, 12),
+                false,
+                AccessOverviewView::Loading,
+                super::AccessTab::People,
+                &self.search,
+                "",
+                false,
+                super::AccessActions::default(),
+                &run,
+            ))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn library_access_overview_close_is_keyboard_reachable(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx) = cx.add_window_view({
+            let commands = commands.clone();
+            move |window, cx| AccessPanelHarness {
+                commands,
+                search: cx.new(|cx| super::InputState::new(window, cx)),
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| {
+            window.focus_next(cx);
+            assert!(window.focused(cx).is_some());
+            // Button's keyboard handler is drawn using its current focus
+            // state. Match the component's own keyboard activation test.
+            window.draw(cx).clear(cx);
+        });
+        let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+        cx.simulate_event(gpui_kit::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+        cx.run_until_parked();
+        assert_eq!(&*commands.borrow(), &[SharedCommand::CloseAccessOverview]);
+    }
+
     struct MessageRowHarness {
         item: crate::channel_files::SharedItem,
         commands: Rc<RefCell<Vec<SharedCommand>>>,

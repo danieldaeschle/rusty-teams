@@ -138,7 +138,7 @@ const MAX_ARRIVAL_PICTURES: usize = 4;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preview {
     Text(String),
-    /// Text with org emoji, whose pictures the toast draws in place of their `:name:`.
+    /// Text with org emoji, whose pictures the toast draws in place of their `:name:`, or mentions.
     EmojiText(TextPreview),
     Image,
 }
@@ -155,6 +155,13 @@ impl Preview {
     pub fn emoji(&self) -> &[PreviewEmoji] {
         match self {
             Preview::EmojiText(preview) => &preview.emoji,
+            Preview::Text(_) | Preview::Image => &[],
+        }
+    }
+
+    pub fn mentions(&self) -> &[std::ops::Range<usize>] {
+        match self {
+            Preview::EmojiText(preview) => &preview.mentions,
             Preview::Text(_) | Preview::Image => &[],
         }
     }
@@ -198,6 +205,7 @@ pub struct ChatSignals {
     pub meeting: bool,
     pub participated: bool,
     pub desktop: DesktopNotifications,
+    pub from_priority_contact: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,6 +233,11 @@ pub struct Incoming {
 impl Incoming {
     pub fn is_direct(&self) -> bool {
         self.kind == ChatKind::Direct
+    }
+
+    /// Teams counts priority contacts only in a chat with that one person.
+    pub fn is_priority(&self) -> bool {
+        self.is_direct() && self.chat.from_priority_contact
     }
 
     pub fn is_urgent(&self) -> bool {
@@ -383,12 +396,13 @@ const SILENT: Decision = Decision {
 /// Teams lets urgent messages through Do not disturb ("You'll only get notifications for urgent messages and from your priority contacts").
 pub fn decide(settings: &Settings, incoming: &Incoming, environment: Environment) -> Decision {
     let urgent = incoming.is_urgent();
+    let breaks_through = urgent || incoming.is_priority();
     let suppressed = settings.all_off
         || !alerts(&settings.account, incoming)
         || !channel_toasts(&settings.account, incoming)
         || environment.chat_in_foreground
         || environment.system_quiet
-        || (environment.own_do_not_disturb && !urgent)
+        || (environment.own_do_not_disturb && !breaks_through)
         || environment.paused
         || (settings.mute_in_calls && environment.in_call)
         || (!urgent && !account_toasts(&settings.account, incoming));
@@ -396,10 +410,14 @@ pub fn decide(settings: &Settings, incoming: &Incoming, environment: Environment
         return SILENT;
     }
     let busy_allows = settings.sounds.sound_when_busy || !environment.busy();
+    let normal_sound = match environment.own_do_not_disturb {
+        true => settings.sounds.urgent_sound,
+        false => settings.sounds.notification_sound,
+    };
     let urgent_sound = urgent && settings.sounds.urgent_sound && busy_allows;
     Decision {
         toast: true,
-        sound: urgent_sound || (!urgent && settings.sounds.notification_sound && busy_allows),
+        sound: urgent_sound || (!urgent && normal_sound && busy_allows),
         urgent_sound,
     }
 }
@@ -523,6 +541,7 @@ mod tests {
         let preview = Preview::EmojiText(TextPreview {
             text: ":ship:".into(),
             emoji: vec![emoji("https://example.com/ship.png"), emoji(&org)],
+            ..TextPreview::default()
         });
         let fetched: Vec<_> = preview
             .arrival_pictures()
@@ -547,6 +566,7 @@ mod tests {
         let preview = Preview::EmojiText(TextPreview {
             text: "abcdef".into(),
             emoji,
+            ..TextPreview::default()
         });
         let fetched: Vec<_> = preview
             .arrival_pictures()
@@ -675,6 +695,39 @@ mod tests {
         ] {
             assert_eq!(decide(&Settings::default(), &group(), environment), SILENT);
         }
+    }
+
+    #[test]
+    fn a_priority_contact_passes_do_not_disturb_only_in_the_chat_with_them() {
+        let dnd = Environment {
+            own_do_not_disturb: true,
+            ..Default::default()
+        };
+        let from = |kind, from_priority_contact| Incoming {
+            kind,
+            chat: ChatSignals {
+                from_priority_contact,
+                ..ChatSignals::default()
+            },
+            ..group()
+        };
+        let mut settings = Settings::default();
+        settings.sounds.urgent_sound = true;
+        let shown = decide(&settings, &from(ChatKind::Direct, true), dnd);
+        assert!(shown.toast && shown.sound && !shown.urgent_sound);
+        settings.sounds.urgent_sound = false;
+        let quiet = decide(&settings, &from(ChatKind::Direct, true), dnd);
+        assert!(quiet.toast && !quiet.sound);
+        assert_eq!(
+            decide(&settings, &from(ChatKind::Direct, false), dnd),
+            SILENT
+        );
+        assert_eq!(decide(&settings, &from(group().kind, true), dnd), SILENT);
+        settings.all_off = true;
+        assert_eq!(
+            decide(&settings, &from(ChatKind::Direct, true), dnd),
+            SILENT
+        );
     }
 
     fn urgent() -> Incoming {

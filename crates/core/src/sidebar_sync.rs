@@ -55,6 +55,11 @@ enum StateScope {
     Recent,
 }
 
+/// Hidden or its history removed: the chat is off the list until a newer message.
+fn gone_until_ms(state: &ConversationState) -> Option<i64> {
+    state.hidden_at_ms.max(state.history_cleared_ms)
+}
+
 impl<R: Remote> SyncEngine<R> {
     pub async fn refresh_sidebar(&self) -> Result<SidebarSummary> {
         self.refresh_sidebar_with(false, StateScope::All).await
@@ -304,6 +309,17 @@ impl<R: Remote> SyncEngine<R> {
         listed: &[graph::Chat],
     ) -> Result<()> {
         let states = states.unwrap_or_default();
+        // Also a history removed in another Teams client.
+        let cleared: Vec<(String, i64)> = states
+            .iter()
+            .filter_map(|state| Some((state.id.clone(), state.history_cleared_ms?)))
+            .collect();
+        self.clear_histories(&cleared)?;
+        let retained_from: Vec<(String, i64)> = states
+            .iter()
+            .filter_map(|state| Some((state.id.clone(), state.retained_from_ms?)))
+            .collect();
+        self.apply_retention(&retained_from)?;
         let reported: Vec<&str> = states
             .iter()
             .filter(|state| state.hidden == Some(true))
@@ -311,7 +327,7 @@ impl<R: Remote> SyncEngine<R> {
             .collect();
         let timed_ids: Vec<String> = states
             .iter()
-            .filter(|state| state.hidden_at_ms.is_some())
+            .filter(|state| gone_until_ms(state).is_some())
             .map(|state| state.id.clone())
             .collect();
         let cached_times = self
@@ -340,7 +356,7 @@ impl<R: Remote> SyncEngine<R> {
         let hidden_by_time: Vec<&str> = states
             .iter()
             .filter(|state| {
-                let Some(hidden_at_ms) = state.hidden_at_ms else {
+                let Some(gone_until_ms) = gone_until_ms(state) else {
                     return false;
                 };
                 cached_times.get(&state.id).is_some_and(|last_message_at| {
@@ -349,7 +365,7 @@ impl<R: Remote> SyncEngine<R> {
                     (*last_message_at)
                         .max(departure)
                         .max(listed)
-                        .is_none_or(|last| last.timestamp_millis() <= hidden_at_ms)
+                        .is_none_or(|last| last.timestamp_millis() <= gone_until_ms)
                 })
             })
             .map(|state| state.id.as_str())
@@ -804,6 +820,7 @@ impl<R: Remote> SyncEngine<R> {
         let home_tenant = self.my_tenant_id().await.ok();
         self.store
             .upsert_external_people(&native.external_people(home_tenant.as_deref()))?;
+        self.store.add_guests(&native.guests())?;
         Ok(())
     }
 
@@ -867,10 +884,25 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub(crate) fn keep_confirmed_reads(&self, records: &mut [ChatRecord]) {
-        self.confirmed_reads
+        let changed_elsewhere = self
+            .confirmed_reads
             .lock()
             .unwrap()
             .apply(records, std::time::Instant::now());
+        for mark in changed_elsewhere {
+            let _ = self.events.send(CoreEvent::ChatUnreadMarkChanged {
+                chat_id: mark.chat_id,
+                marked_unread: mark.is_set,
+            });
+        }
+    }
+
+    /// Whether the user has marked the chat as unread, here or on another device.
+    pub fn is_marked_unread(&self, chat_id: &str) -> bool {
+        self.confirmed_reads
+            .lock()
+            .unwrap()
+            .is_marked_unread(chat_id)
     }
 
     fn any_chat_changed(&self, records: &[ChatRecord]) -> Result<bool> {
@@ -1246,15 +1278,14 @@ fn is_folder_chat(id: &str) -> bool {
 }
 
 /// Graph refuses `/me/joinedTeams` for a guest of an org that does not let guests read its groups
-/// (`GetUserGroupsRequest` … Forbidden), while Teams itself still lists the teams.
+/// (`GetUserGroupsRequest` … Forbidden) or whose Conditional Access asks for more than this
+/// sign-in has (401), while Teams itself still lists the teams.
 fn is_forbidden(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Graph(graph::Error::Session(session::Error::Api {
-            status: 403,
-            ..
-        }))
-    )
+    let Error::Graph(graph::Error::Session(session::Error::Api { status, body, .. })) = error
+    else {
+        return false;
+    };
+    *status == 403 || session::is_policy_refusal(*status, body)
 }
 
 fn listed_channel(channel: chatsvc::ListedChannel) -> graph::Channel {

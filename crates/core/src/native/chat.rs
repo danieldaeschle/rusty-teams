@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use graph::Chat;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use store::ChatWriting;
 
 use super::message::graph_message_json;
 
@@ -137,12 +138,51 @@ pub fn graph_chat(conversation: &Value, members: Vec<Value>, bots: Vec<Value>) -
         "viewpoint": {
             "lastMessageReadDateTime": read_time(read.consumed_until_ms),
             "isHidden": null,
+            "bookmark": read.bookmark_changed_at().map(|changed_at| {
+                json!({"unreadFrom": read.marked_unread_from(), "changedAt": changed_at})
+            }),
         },
         "pictureUrl": group_picture(kind, thread),
         "pictureKnown": true,
         "threaded": thread["chatModalityType"].as_str() == Some("Conversational"),
+        "request": chatsvc::is_chat_request(conversation),
+        "writing": chat_writing(thread).map(ChatWriting::key),
+        "writesAlways": writes_always(thread),
     }))
     .ok()
+}
+
+/// Teams locks the composer after leaving, and as the organizer set it for the chat of a meeting.
+fn chat_writing(thread: &Value) -> Option<ChatWriting> {
+    let thread = thread.as_object()?;
+    let at = |key: &str| {
+        let value = thread.get(key)?;
+        value.as_i64().or_else(|| value.as_str()?.parse().ok())
+    };
+    if let (Some(joined), Some(left)) = (at("lastjoinat"), at("lastleaveat"))
+        && joined < left
+    {
+        return Some(ChatWriting::NotMember);
+    }
+    let policy = thread.get("meetingChatPolicy").and_then(Value::as_str);
+    Some(match policy {
+        Some("ChatDisabled" | "ChatDisabledForDevice") => ChatWriting::Off,
+        Some(
+            "InMeeting"
+            | "InMeetingAnonymousDisabled"
+            | "InMeetingRestrictOrganizer"
+            | "InMeetingAnonymousDisabledRestrictOrganizer",
+        ) => ChatWriting::DuringMeeting,
+        _ => ChatWriting::Open,
+    })
+}
+
+fn writes_always(thread: &Value) -> Option<&str> {
+    let policy = thread["meetingChatPolicy"].as_str()?;
+    if policy.ends_with("RestrictOrganizer") {
+        return None;
+    }
+    thread["creator"].as_str()?.strip_prefix(ORGID_PREFIX)
 }
 
 /// The picture set on a group chat: thread property `picture` is `URL@` and an AMS view of the uploaded image.
@@ -289,6 +329,37 @@ fn rfc3339(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_chat_says_who_may_write() {
+        let chat = |thread: Value| {
+            let conversation = json!({"id": "19:meeting_a@thread.v2", "threadProperties": thread});
+            let chat = super::graph_chat(&conversation, Vec::new(), Vec::new()).unwrap();
+            let writing = |me: &str| crate::mapping::chat_record(&chat, me).writing.unwrap();
+            [writing("organizer"), writing("guest")]
+        };
+        let meeting = |policy: &str| {
+            chat(json!({
+                "productThreadType": "Meeting",
+                "creator": "8:orgid:organizer",
+                "meetingChatPolicy": policy,
+            }))
+        };
+        use store::ChatWriting::{DuringMeeting, NotMember, Off, Open};
+        assert_eq!(meeting("ChatEnabled"), [Open, Open]);
+        assert_eq!(meeting("ChatEnabledAnonymousDisabled"), [Open, Open]);
+        assert_eq!(meeting("ChatDisabled"), [Off, Off]);
+        assert_eq!(meeting("InMeeting"), [Open, DuringMeeting]);
+        assert_eq!(
+            meeting("InMeetingRestrictOrganizer"),
+            [DuringMeeting, DuringMeeting]
+        );
+        let left = |joined: &str, left: &str| {
+            chat(json!({"productThreadType": "Chat", "lastjoinat": joined, "lastleaveat": left}))[0]
+        };
+        assert_eq!(left("1790000000000", "1790000009000"), NotMember);
+        assert_eq!(left("1790000009000", "1790000000000"), Open);
+    }
+
+    #[test]
     fn roster_members_keep_people_from_both_pages_and_bots_stay_beside_them() {
         let rows = [
             json!({"id":"8:orgid:self"}),
@@ -375,6 +446,27 @@ mod tests {
             chat_type(&json!({"id": "19:ann_bob@unq.gbl.spaces"})),
             Some("oneOnOne")
         );
+    }
+
+    #[test]
+    fn a_read_chat_with_an_unread_bookmark_is_unread() {
+        let record = |bookmark: &str| {
+            let mut group = conversation("19:a@thread.v2", "Chat");
+            group["properties"]["consumptionHorizonBookmark"] = json!(bookmark);
+            chat_record(&graph_chat(&group, Vec::new(), Vec::new()).unwrap(), "me")
+        };
+        let marked = record("1794474789020;1794474999000;1794474789021");
+        assert!(marked.unread);
+        let millis = |time: Option<DateTime<Utc>>| time.unwrap().timestamp_millis();
+        assert_eq!(millis(marked.last_read_at), 1794474789020);
+        assert!(marked.marked_unread);
+        assert_eq!(millis(marked.mark_changed_at), 1794474999000);
+
+        let cleared = record("0;1794474999000;0");
+        assert!(!cleared.unread);
+        assert_eq!(millis(cleared.last_read_at), 1794474789021);
+        assert!(!cleared.marked_unread);
+        assert_eq!(millis(cleared.mark_changed_at), 1794474999000);
     }
 
     #[test]

@@ -8,7 +8,7 @@ macro_rules! symbols {
     };
 }
 
-const SYMBOLS: [(&str, &[u8]); 217] = symbols![
+const SYMBOLS: [(&str, &[u8]); 221] = symbols![
     "account_circle",
     "add",
     "alarm",
@@ -88,6 +88,7 @@ const SYMBOLS: [(&str, &[u8]); 217] = symbols![
     "folder",
     "folder_delete",
     "folder_open",
+    "follow_thread",
     "format_clear",
     "format_color_text",
     "format_h1",
@@ -188,8 +189,10 @@ const SYMBOLS: [(&str, &[u8]); 217] = symbols![
     "star",
     "star_fill",
     "status_available",
+    "status_available_oof",
     "status_away",
     "status_dnd",
+    "status_dnd_oof",
     "status_dot",
     "status_offline",
     "status_ring",
@@ -209,6 +212,7 @@ const SYMBOLS: [(&str, &[u8]); 217] = symbols![
     "undo",
     "unfold_less",
     "unfold_more",
+    "unfollow_thread",
     "upload",
     "verified_user",
     "videocam",

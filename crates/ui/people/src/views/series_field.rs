@@ -19,8 +19,8 @@ use super::new_meeting_dialog::DATE_FIELD_WIDTH;
 use super::scheduler::FormTimeFields;
 use super::widgets::date_field;
 use crate::format::{
-    WeekdayWidth, clock_label, day_month_label, month_name, regional_first_day,
-    weekday_date_year_label, weekday_name,
+    WeekdayWidth, clock_label, day_month_label, month_name, month_name_of_a_day,
+    regional_first_day, weekday_date_year_label, weekday_name,
 };
 use crate::i18n::{tr, tr_with};
 use crate::theme;
@@ -162,10 +162,11 @@ fn day_of_month(date: NaiveDate) -> String {
     if NUMERIC.contains(&active_language().as_str()) {
         return day_month_label(date);
     }
+    let month = inside_sentence(month_name_of_a_day(date));
     tr_with(
         "calls.meeting.month_day",
         &[
-            ("month", month_text(date).as_str()),
+            ("month", month.as_str()),
             ("day", date.day().to_string().as_str()),
         ],
     )
@@ -837,6 +838,9 @@ mod tests {
         app_base::ui_locale::apply_locale("pl");
         let polish = text(monthly(MonthDay::Weekday), None);
         assert!(polish.contains("niedziela, 3. w miesiącu"), "{polish}");
+        app_base::ui_locale::apply_locale("el");
+        let greek = text(Repeat::Yearly { on: MonthDay::Date }, None);
+        assert!(greek.contains("κάθε 20 Δεκεμβρίου"), "{greek}");
         app_base::ui_locale::apply_locale("en");
         assert_eq!(
             summary(

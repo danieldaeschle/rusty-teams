@@ -43,6 +43,7 @@ const FIRST_SHOWN_MINUTE: i64 = 7 * 60 + 30;
 pub const DAY_VIEW_WIDTH: f32 = 250.;
 const DAY_VIEW_HEIGHT: f32 = 460.;
 const DAY_HOUR_HEIGHT: f32 = 44.;
+const TWO_LINES_MINUTES: i64 = 60;
 const DAY_LABEL_WIDTH: f32 = 52.;
 const DAY_PEOPLE_HEIGHT: f32 = 108.;
 /// Shorter entries have no room for text.
@@ -705,10 +706,16 @@ impl Scheduler {
                     .border_l_2()
                     .border_color(color)
                     .bg(color.opacity(0.3))
-                    .child(
-                        div()
-                            .truncate()
-                            .child(format!("{} - {end_label}", label(block.start))),
+                    // A short block has room for one line; its times stand in the form above.
+                    .when(
+                        !taken || shown_end - block.start >= TWO_LINES_MINUTES,
+                        |shown| {
+                            shown.child(
+                                div()
+                                    .truncate()
+                                    .child(format!("{} - {end_label}", label(block.start))),
+                            )
+                        },
                     )
                     .when(taken, |shown| {
                         shown.child(div().truncate().child(tr("calls.meeting.you_unavailable")))

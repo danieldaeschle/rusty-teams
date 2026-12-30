@@ -45,6 +45,10 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
     ("app/src/layout_guard.rs", "layout test fixture"),
     ("graph/src/tabs.rs", "channel tab web links"),
     (
+        "graph/src/files.rs",
+        "who can open a SharePoint link, checked on its own site",
+    ),
+    (
         "ui/conversation/src/inline_video.rs",
         "SharePoint video player link",
     ),
@@ -57,7 +61,15 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
         "ui/state/src/documents.rs",
         "host check of documents shown in the app",
     ),
+    (
+        "ui/conversation/src/views/message_row.rs",
+        "help pages about blocked messages",
+    ),
     ("app/src/views/chat_list_menu_tests.rs", "test fixture"),
+    (
+        "ui/conversation/src/views/conversation/chat_call_tests.rs",
+        "test fixture",
+    ),
 ];
 
 #[test]

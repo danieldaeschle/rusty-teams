@@ -1,6 +1,7 @@
 use crate::views::image_memory::bounded;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use chrono::Local;
 use gpui_kit::base::GlobalState;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -10,6 +11,7 @@ use gpui_kit::*;
 
 use super::avatar::{person_avatar, person_avatar_filling};
 use super::reaction_picker::PickHandler;
+use super::spoken;
 use crate::data::Directory;
 use crate::emoticons::{picture, reaction_label};
 use crate::reaction_model::{
@@ -151,7 +153,6 @@ fn pill_content(chip: &ReactionChip, background: Hsla, directory: &Directory) ->
 
 fn pill(
     chip: &ReactionChip,
-    index: usize,
     own: bool,
     directory: &Directory,
     react: Option<PickHandler>,
@@ -174,6 +175,7 @@ fn pill(
     };
     let glyph = chip.click_glyph.clone();
     let tooltip_text = chip_tooltip(chip);
+    let (spoken, pressed) = (spoken::reaction_label(chip), chip.mine);
     let toggle = controls.map(|controls| {
         let is_open = controls
             .popover
@@ -188,7 +190,7 @@ fn pill(
     });
     h_flex()
         .id(ElementId::Name(
-            format!("reaction-{index}-{}", chip.reaction_type).into(),
+            format!("reaction-{}", chip.reaction_type).into(),
         ))
         .h(px(PILL_HEIGHT))
         .flex_none()
@@ -218,10 +220,12 @@ fn pill(
         })
         .when_some(react, |pill, react| {
             pill.cursor_pointer()
+                .button_named(spoken)
+                .aria_toggled(pressed.into())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                     GlobalState::suppress_text_selection(cx)
                 })
-                .on_click(move |_, window, cx| {
+                .on_press(move |_, window, cx| {
                     cx.stop_propagation();
                     react(&glyph, window, cx);
                 })
@@ -364,7 +368,6 @@ fn popover(
 
 pub fn reaction_pills(
     chips: &[ReactionChip],
-    index: usize,
     own: bool,
     directory: &Directory,
     react: Option<PickHandler>,
@@ -380,7 +383,7 @@ pub fn reaction_pills(
             div()
                 .relative()
                 .flex_none()
-                .child(pill(chip, index, own, directory, react.clone(), controls))
+                .child(pill(chip, own, directory, react.clone(), controls))
                 .when_some(open_here, |wrapper, (controls, state)| {
                     wrapper.child(popover(chips, state.tab.as_deref(), directory, controls))
                 })

@@ -21,6 +21,8 @@ pub struct CallRow {
     pub title: String,
     pub subline: String,
     pub time_label: String,
+    /// The full date and the time, for the details.
+    pub when_label: String,
     pub missed: bool,
     pub meeting: bool,
     pub user_id: Option<String>,
@@ -123,6 +125,14 @@ pub fn call_rows<'a>(
                 title,
                 subline: subline(entry),
                 time_label: format::list_time_label(entry.started_at, today, offset),
+                when_label: {
+                    let started = offset.at(entry.started_at);
+                    format!(
+                        "{}, {}",
+                        format::weekday_long_date_label(started.date_naive()),
+                        format::clock_label(&started)
+                    )
+                },
                 missed: entry.missed(),
                 meeting: entry.is_meeting,
                 user_id,
@@ -235,18 +245,19 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        let receiver = runtime::spawn(async move { engine.list_call_logs().await });
+        let receiver = runtime::spawn(async move { engine.call_log().await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| match receiver.await {
-            Ok(Ok(entries)) => {
+            Ok(Ok((entries, ends_early))) => {
                 this.update(cx, |state, cx| {
                     state.call_history = entries;
-                    state.calls_list.invalidate();
+                    state.calls_list.set_ends_early(ends_early);
                     cx.emit(AppEvent::CallHistory);
                     cx.notify();
                 })
                 .ok();
             }
-            Ok(Err(error)) => crate::diagnostics::record(format!(
+            Ok(Err(error)) => log.record(format!(
                 "calls: history not loaded: {}",
                 short_error(&error)
             )),
@@ -294,9 +305,12 @@ impl AppState {
     }
 
     pub fn call_back_from_history(&mut self, row: &CallRow, cx: &mut Context<Self>) {
-        let Some(user_id) = row.user_id.as_deref() else {
-            return;
-        };
+        if let Some(user_id) = row.user_id.as_deref() {
+            self.call_person_back(user_id, cx);
+        }
+    }
+
+    pub fn call_person_back(&mut self, user_id: &str, cx: &mut Context<Self>) {
         match self.one_on_one_chat_with(user_id) {
             Some(chat_id) => self.start_chat_call(&chat_id, cx),
             None => self.raise_notice(app_base::ui_locale::tr("calls.notice.no_chat"), None, cx),
@@ -312,14 +326,6 @@ impl AppState {
         match self.chat_of_call_row(row) {
             Some(chat_id) => self.show_conversation(Selection::Chat(chat_id), cx),
             None => self.raise_notice(notice.to_owned(), None, cx),
-        }
-    }
-
-    pub fn activate_call_row(&mut self, row: &CallRow, cx: &mut Context<Self>) {
-        if row.meeting {
-            self.open_chat_of_call_row(row, cx);
-        } else {
-            self.call_back_from_history(row, cx);
         }
     }
 

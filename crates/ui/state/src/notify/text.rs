@@ -20,6 +20,8 @@ pub struct ToastText {
     pub image_only: bool,
     /// The org emoji in `preview`, by their place in it.
     pub emoji: Vec<PreviewEmoji>,
+    /// The names of mentioned people in `preview`.
+    pub mentions: Vec<Range<usize>>,
 }
 
 /// The preview as the app's own card draws it: each picture is painted into its [`PICTURE_ROOM`].
@@ -27,17 +29,22 @@ pub struct ToastText {
 pub struct DrawnPreview {
     pub text: String,
     pub images: Vec<(Range<usize>, PathBuf)>,
+    pub mentions: Vec<Range<usize>>,
 }
 
 impl ToastText {
     /// `picture` gives the local file of an emoji's URL. Without one the emoji keeps its `:name:`.
     pub fn drawn_preview(&self, mut picture: impl FnMut(&str) -> Option<PathBuf>) -> DrawnPreview {
         let mut drawn = DrawnPreview::default();
+        let mut mentions = self.mentions.iter().peekable();
         let mut copied_to = 0;
         for emoji in &self.emoji {
             let Some(path) = picture(&emoji.url) else {
                 continue;
             };
+            while let Some(range) = mentions.next_if(|range| range.end <= emoji.range.start) {
+                drawn.mentions.push(moved(range, copied_to, &drawn.text));
+            }
             drawn
                 .text
                 .push_str(&self.preview[copied_to..emoji.range.start]);
@@ -50,6 +57,9 @@ impl ToastText {
             drawn.images.push((start..drawn.text.len(), path));
             copied_to = emoji.range.end;
         }
+        for range in mentions {
+            drawn.mentions.push(moved(range, copied_to, &drawn.text));
+        }
         drawn.text.push_str(&self.preview[copied_to..]);
         drawn
     }
@@ -57,6 +67,12 @@ impl ToastText {
     pub fn narration(&self) -> String {
         format!("{}, {}, {}", self.title, self.subtitle, self.preview)
     }
+}
+
+/// `range` of the preview in the drawn text, which holds everything before `copied_to` already.
+fn moved(range: &Range<usize>, copied_to: usize, drawn: &str) -> Range<usize> {
+    let at = |edge: usize| edge - copied_to + drawn.len();
+    at(range.start)..at(range.end)
 }
 
 pub fn describe(model: &ToastModel, preview_on: bool) -> ToastText {
@@ -74,12 +90,16 @@ pub fn describe(model: &ToastModel, preview_on: bool) -> ToastText {
     let subtitle = match &model.org {
         Some(org) => org.name.clone(),
         None if model.reminder => app_base::ui_locale::tr("state.reminder.toast_subtitle"),
+        None if model.event.is_some() => app_base::ui_locale::tr("rail.calendar"),
         None => subtitle_of(&model.kind),
     };
     let body = match model.preview.text() {
-        Some(text) if preview_on || model.status_change => text.to_owned(),
+        Some(text) if preview_on || (model.status_change && model.event.is_none()) => {
+            text.to_owned()
+        }
         None if preview_on => app_base::ui_locale::tr("state.notify.image"),
         _ if model.reminder => app_base::ui_locale::tr("state.reminder.toast_hidden"),
+        _ if model.event.is_some() => String::new(),
         _ => app_base::ui_locale::tr("state.notify.new_message"),
     };
     let prefix = if preview_on && model.kind != ChatKind::Direct {
@@ -100,12 +120,20 @@ pub fn describe(model: &ToastModel, preview_on: bool) -> ToastText {
     } else {
         Vec::new()
     };
+    let mentions = if preview_on {
+        (model.preview.mentions().iter())
+            .map(|range| range.start + prefix.len()..range.end + prefix.len())
+            .collect()
+    } else {
+        Vec::new()
+    };
     ToastText {
         title,
         subtitle,
         preview: format!("{prefix}{body}"),
         image_only: preview_on && model.preview == Preview::Image,
         emoji,
+        mentions,
     }
 }
 
@@ -118,24 +146,6 @@ fn subtitle_of(kind: &ChatKind) -> String {
         ),
         ChatKind::Channel { team, channel } => format!("{team} > {channel}"),
     }
-}
-
-/// Byte range of the first word after each `@`, for highlighting mentions.
-pub fn mention_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
-    let mut ranges = Vec::new();
-    let mut search_from = 0;
-    while let Some(offset) = text[search_from..].find('@') {
-        let start = search_from + offset;
-        let end = text[start + 1..]
-            .char_indices()
-            .find(|(_, character)| !character.is_alphanumeric())
-            .map_or(text.len(), |(index, _)| start + 1 + index);
-        if end > start + 1 {
-            ranges.push(start..end);
-        }
-        search_from = end.max(start + 1);
-    }
-    ranges
 }
 
 #[cfg(test)]
@@ -172,6 +182,7 @@ mod tests {
             fade: Fade::shown(Instant::now()),
             agent: None,
             status_change: false,
+            event: None,
             reminder: false,
             urgent: false,
             os_sound: false,
@@ -252,6 +263,7 @@ mod tests {
 
     fn emoji_preview() -> Preview {
         Preview::EmojiText(teams_core::TextPreview {
+            mentions: vec![0..2, 17..18],
             text: "ok :ship: :party:!".into(),
             emoji: vec![
                 PreviewEmoji {
@@ -284,6 +296,10 @@ mod tests {
             .map(|(range, path)| (&drawn.text[range.clone()], path.to_str().unwrap()))
             .collect();
         assert_eq!(pictures, [(PICTURE_ROOM, "ship"), (PICTURE_ROOM, "party")]);
+        let mentions: Vec<_> = (drawn.mentions.iter())
+            .map(|range| &drawn.text[range.clone()])
+            .collect();
+        assert_eq!(mentions, ["ok", "!"]);
     }
 
     #[test]
@@ -316,15 +332,5 @@ mod tests {
         let text = describe(&model(ChatKind::Direct, Preview::Image), true);
         assert_eq!(text.preview, "Image");
         assert!(text.image_only);
-    }
-
-    #[test]
-    fn mention_ranges_cover_first_word_after_at() {
-        let text = "Ping @Jonas can you ask @Mara @";
-        let found: Vec<&str> = mention_ranges(text)
-            .into_iter()
-            .map(|range| &text[range])
-            .collect();
-        assert_eq!(found, ["@Jonas", "@Mara"]);
     }
 }

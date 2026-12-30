@@ -92,9 +92,10 @@ pub(super) fn sync_share_software_audio(
         );
         return;
     }
+    let remote_silent = s.remote_audio_inactive || (!s.is_meeting && s.remote_hold);
     let muted = share_software_muted(
         s.muted,
-        s.local_hold,
+        s.local_hold || remote_silent,
         s.hold_asked(),
         control.silence_waits(s.muted),
     );
@@ -107,7 +108,7 @@ pub(super) fn sync_share_software_audio(
             s.software_audio.as_ref(),
         );
     }
-    let on_hold = s.direct_hold(control);
+    let on_hold = s.direct_hold(control) || remote_silent;
     sync_software_audio(
         &s.factory,
         options,

@@ -35,6 +35,8 @@ pub(super) struct MeetingTab {
     stuck_offers: bool,
     /// The server refuses the first of these offers.
     first_offer_fails: bool,
+    /// Teams refuses the first change of the own endpoint state.
+    first_entry_fails: bool,
     /// `meetingDetails` of the join answer.
     meeting_details: serde_json::Value,
     /// Runs once while Teams answers the recording consent.
@@ -77,6 +79,7 @@ impl Transport for MeetingTab {
         let answer_md_link = self.answer_md_link;
         let stuck_offers = self.stuck_offers;
         let mut first_offer_fails = self.first_offer_fails;
+        let mut first_entry_fails = self.first_entry_fails;
         let meeting_details = self.meeting_details.clone();
         let during_consent = self.during_consent.clone();
         let missed_roster = self.missed_roster.clone();
@@ -102,6 +105,12 @@ impl Transport for MeetingTab {
                     if script.contains(OFFER) && std::mem::take(&mut first_offer_fails) {
                         command.respond(Ok(json!({
                             "result": {"value": {"results": [{"status": 500, "body": {}}]}}
+                        })));
+                        continue;
+                    }
+                    if script.contains(ENDPOINT_STATE) && std::mem::take(&mut first_entry_fails) {
+                        command.respond(Ok(json!({
+                            "result": {"value": {"results": [{"status": 403, "body": {"subCode": 23009}}]}}
                         })));
                         continue;
                     }
@@ -1006,8 +1015,11 @@ async fn drive_retries_lost_answer_without_consuming_queued_sharing_or_failing_v
 }
 
 /// The requests of one prepared join, without the escapes of the page script.
-async fn prepared_join(click: bool) -> Vec<String> {
-    let tab = Arc::new(MeetingTab::default());
+async fn prepared_join(click: bool, refused: bool) -> Vec<String> {
+    let tab = Arc::new(MeetingTab {
+        first_entry_fails: refused,
+        ..Default::default()
+    });
     let session = Session::with_transport(
         tab.clone(),
         SessionConfig {
@@ -1070,7 +1082,13 @@ async fn prepared_join(click: bool) -> Vec<String> {
             .join(crate::camera::CameraStart::Off, DeviceChoice::SystemDefault)
             .expect("waits for the click");
         click.send();
-        while !requests().iter().any(|r| r.contains(ENDPOINT_STATE)) {
+        let entries = if refused { 2 } else { 1 };
+        while requests()
+            .iter()
+            .filter(|r| r.contains(ENDPOINT_STATE))
+            .count()
+            < entries
+        {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         handle.commands.send(CallCommand::Hangup).unwrap();
@@ -1084,7 +1102,7 @@ async fn prepared_join(click: bool) -> Vec<String> {
 
 #[tokio::test]
 async fn a_prepared_join_enters_the_meeting_only_with_the_click() {
-    let requests = prepared_join(true).await;
+    let requests = prepared_join(true, false).await;
     let entered: Vec<_> = requests
         .iter()
         .filter(|r| r.contains(ENDPOINT_STATE))
@@ -1095,8 +1113,27 @@ async fn a_prepared_join_enters_the_meeting_only_with_the_click() {
 }
 
 #[tokio::test]
+async fn a_refused_prepared_join_joins_the_normal_way() {
+    let requests = prepared_join(true, true).await;
+    let entered: Vec<_> = requests
+        .iter()
+        .filter(|r| r.contains(ENDPOINT_STATE))
+        .collect();
+    assert_eq!(entered.len(), 2);
+    assert!(entered[0].contains("\"preheatProperties\":0"));
+    assert!(!entered[1].contains("preheatProperties"));
+    let joins = |preheat: bool| {
+        let joins = requests.iter().filter(|r| r.contains("callInvitation"));
+        joins
+            .filter(|r| r.contains("\"preheatProperties\":1") == preheat)
+            .count()
+    };
+    assert_eq!((joins(true), joins(false)), (1, 1));
+}
+
+#[tokio::test]
 async fn a_cancelled_preview_leaves_without_ever_entering() {
-    let requests = prepared_join(false).await;
+    let requests = prepared_join(false, false).await;
     assert!(!requests.iter().any(|r| r.contains(ENDPOINT_STATE)));
     assert_eq!(requests.iter().filter(|r| r.contains(LEAVE)).count(), 1);
 }
@@ -1693,6 +1730,7 @@ async fn drive_meeting_companion_takeover_cancels_queued_share_and_routes_compan
                         recovery_answer: None,
                         connected: false,
                         retargeted: false,
+                        remote_audio_inactive: false,
                     });
                     s.share_pending = Some(ShareSource {
                         id: 9,

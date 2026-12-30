@@ -2,7 +2,9 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use chatsvc::{Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs};
+use chatsvc::{
+    Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs, same_meeting,
+};
 use chrono::{DateTime, Duration, Local, NaiveDate, Utc, Weekday};
 use gpui_kit::Context;
 
@@ -10,7 +12,8 @@ use crate::CalendarState;
 use crate::call::agenda::demo_events;
 use crate::call::calendar::{demo_anchor, same_source_event};
 use crate::call::week_grid::{
-    CalendarSpan, WeekLayout, dates_range, local_midnight, visible_dates, week_start,
+    AGENDA_DAYS, CalendarSpan, WeekLayout, dates_range, first_of_month, local_midnight,
+    month_shown, visible_dates, week_start,
 };
 use crate::google_calendar_sync::FailedCalendar;
 
@@ -137,6 +140,11 @@ pub struct CalendarLoadFailure {
     pub sign_in: bool,
 }
 
+/// Half a year ahead of the first day.
+const MAX_AGENDA_STEPS: i64 = 6;
+/// Below this many events the agenda may not fill a window.
+const SHORT_AGENDA: usize = 20;
+
 #[derive(Debug, Clone, Default)]
 pub struct CalendarWeek {
     pub start: Option<NaiveDate>,
@@ -162,6 +170,8 @@ pub struct CalendarWeek {
     span_before_peek: Option<CalendarSpan>,
     /// First date, months moved and the start that gave: a month back retraces a month forward.
     month_step: Option<(NaiveDate, i32, NaiveDate)>,
+    /// Steps of `AGENDA_DAYS` the agenda loaded beyond the first, while scrolling down.
+    agenda_steps: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,11 +271,42 @@ impl CalendarState {
 
     /// The dates the grid draws, in column order.
     pub fn calendar_dates(&self) -> Vec<NaiveDate> {
-        visible_dates(
-            self.calendar_week.span,
-            self.calendar_start(),
-            &self.calendar_layout(),
-        )
+        let span = self.calendar_week.span;
+        let start = self.calendar_start();
+        if span == CalendarSpan::Agenda {
+            let days = AGENDA_DAYS * (1 + self.calendar_week.agenda_steps);
+            return start.iter_days().take(days as usize).collect();
+        }
+        visible_dates(span, start, &self.calendar_layout())
+    }
+
+    /// The dates marked in the small month: the agenda has no end, so only its first day.
+    pub fn calendar_marked_dates(&self) -> Vec<NaiveDate> {
+        match self.calendar_week.span {
+            CalendarSpan::Agenda => vec![self.calendar_start()],
+            _ => self.calendar_dates(),
+        }
+    }
+
+    /// Loads the next days of the agenda, asked for when its list is scrolled near the end.
+    pub fn extend_agenda(&mut self, cx: &mut Context<Self>) {
+        let week = &mut self.calendar_week;
+        if week.span != CalendarSpan::Agenda
+            || week.loading
+            || !week.failures.is_empty()
+            || week.agenda_steps >= MAX_AGENDA_STEPS
+        {
+            return;
+        }
+        week.agenda_steps += 1;
+        self.load_calendar_week(cx);
+    }
+
+    /// A list too short to scroll would never ask for more.
+    fn fill_agenda(&mut self, cx: &mut Context<Self>) {
+        if self.calendar_week.events.len() < SHORT_AGENDA {
+            self.extend_agenda(cx);
+        }
     }
 
     pub fn calendar_shows_today(&self) -> bool {
@@ -296,6 +337,51 @@ impl CalendarState {
         if let Some(span) = self.calendar_week.span_before_peek.take() {
             self.calendar_week.span = span;
         }
+    }
+
+    /// A closed calendar does not reload, so what a poll found deleted goes from its copies here,
+    /// also from those saved for the next time it opens.
+    pub(crate) fn drop_deleted_events(&mut self, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let app = app.read(cx);
+        let deleted = &app.grid_events.deleted;
+        if deleted.is_empty() {
+            return;
+        }
+        let listed = |copy: &CalendarEvent| {
+            app.calendar_events
+                .iter()
+                .any(|event| same_meeting(event, copy))
+        };
+        // The copy in the other calendar is gone too, if the poll could read that calendar.
+        let gone = |copy: &CalendarEvent| {
+            deleted.iter().any(|event| {
+                let other_copy =
+                    app.grid_events.polled.contains(&copy.source) && same_meeting(event, copy);
+                same_source_event(event, copy) || (other_copy && !listed(copy))
+            })
+        };
+        let week = &mut self.calendar_week;
+        week.source_events.retain(|event| !gone(event));
+        week.restored_events.retain(|event| !gone(event));
+        self.merge_copies_again();
+        self.save_calendar_cache();
+        self.report_grid(cx);
+    }
+
+    /// A meeting that lost the copy shown for it shows another one that is left.
+    fn merge_copies_again(&mut self) {
+        let home = store::load_calendar_accounts(&self.store).home;
+        let week = &mut self.calendar_week;
+        let mut events = merge_fresh_and_restored(
+            &week.source_events,
+            &week.restored_events,
+            home_calendar(&home),
+        );
+        retain_peek_details(&week.events, &mut events);
+        week.events = events;
     }
 
     /// Reload the visible range after an agenda poll while the calendar is on screen.
@@ -361,7 +447,7 @@ impl CalendarState {
             CalendarSpan::WorkWeek | CalendarSpan::Week => {
                 crate::call::week_grid::week_start(moved, layout.first_day)
             }
-            CalendarSpan::Day => moved,
+            CalendarSpan::Day | CalendarSpan::Agenda => moved,
         };
         self.calendar_week.start = Some(next);
         self.request_calendar_scroll_to_now(cx);
@@ -380,9 +466,9 @@ impl CalendarState {
     /// Month the mini month shows: the user's own choice, else the visible range.
     pub fn calendar_mini_month_shown(&self) -> NaiveDate {
         self.calendar_mini_month.unwrap_or_else(|| {
-            let dates = self.calendar_dates();
+            let dates = self.calendar_marked_dates();
             let middle = dates.get(dates.len() / 2).copied();
-            crate::call::week_grid::first_of_month(middle.unwrap_or_else(|| self.calendar_start()))
+            first_of_month(middle.unwrap_or_else(|| self.calendar_start()))
         })
     }
 
@@ -409,7 +495,8 @@ impl CalendarState {
         // Every navigation lands here: the mini month follows the grid again.
         self.calendar_mini_month = None;
         self.calendar_week.month_step = None;
-        if !crate::call::calendar_now::shows_hour_grid(self.calendar_week.span) {
+        self.calendar_week.agenda_steps = 0;
+        if self.calendar_week.span == CalendarSpan::Month {
             self.calendar_changed(cx);
             return;
         }
@@ -440,6 +527,7 @@ impl CalendarState {
         }
         self.calendar_week.start = Some(self.calendar_span_start(date));
         self.calendar_week.month_step = None;
+        self.calendar_week.agenda_steps = 0;
         self.calendar_week.peek_target = Some(PeekTarget {
             start,
             subjects,
@@ -489,16 +577,11 @@ impl CalendarState {
 
     /// Span chosen from the view menu; remembered as the last used span.
     pub fn set_calendar_span(&mut self, span: CalendarSpan, cx: &mut Context<Self>) {
-        let today = Local::now().date_naive();
-        let start = self.calendar_start();
-        let anchor = if self.calendar_shows_today() {
-            today
-        } else {
-            start
-        };
+        let anchor = self.date_in_view();
         self.calendar_week.peek_target = None;
         self.calendar_week.span_before_peek = None;
         self.calendar_week.span = span;
+        self.calendar_week.agenda_steps = 0;
         self.calendar_week.start = Some(self.calendar_span_start(anchor));
         self.calendar_mini_month = None;
         if self.calendar_prefs.last_span != span {
@@ -509,6 +592,20 @@ impl CalendarState {
             self.request_calendar_scroll_to_now(cx);
         }
         self.load_calendar_week(cx);
+    }
+
+    /// The date that stays in view when the calendar switches to another span.
+    fn date_in_view(&self) -> NaiveDate {
+        let today = Local::now().date_naive();
+        let start = self.calendar_start();
+        // A month also draws some days of the months around it.
+        let (first, shows_today) = if self.calendar_week.span == CalendarSpan::Month {
+            let month = month_shown(start);
+            (month, first_of_month(today) == month)
+        } else {
+            (start, self.calendar_shows_today())
+        };
+        if shows_today { today } else { first }
     }
 
     pub fn show_calendar_date(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
@@ -535,7 +632,12 @@ impl CalendarState {
             // Demo meetings sit Monday to Friday of the week the grid shows.
             // The Monday inside the first shown week, whatever day the week starts on.
             let dates = self.calendar_dates();
-            let anchor = dates.get(6).or(dates.last()).copied().unwrap_or(start);
+            let anchor = if self.calendar_week.span == CalendarSpan::Agenda {
+                // It starts with today: on a weekend the next meetings are after it.
+                start + Duration::days(2)
+            } else {
+                dates.get(6).or(dates.last()).copied().unwrap_or(start)
+            };
             let monday = week_start(anchor, Weekday::Mon);
             events.extend(demo_week(monday));
             events.extend(demo_other_calendars(
@@ -557,7 +659,12 @@ impl CalendarState {
             self.calendar_week.peek_target = None;
             return;
         }
-        if self.calendar_week.range != Some((from, to)) {
+        // More days of the agenda: the events shown stay until the answer is there.
+        let grown = self.calendar_week.span == CalendarSpan::Agenda
+            && (self.calendar_week.range).is_some_and(|shown| shown.0 == from && shown.1 < to);
+        if grown {
+            self.calendar_week.range = Some((from, to));
+        } else if self.calendar_week.range != Some((from, to)) {
             self.calendar_week.range = Some((from, to));
             let (sources, restored) = cached_source_events(&self.store, from, to);
             // The cache holds no answer under way: a failed reply leaves these copies.
@@ -584,6 +691,7 @@ impl CalendarState {
         self.calendar_changed(cx);
         let teams_account = self.account.clone();
         let store = self.store.clone();
+        let log = self.diagnostics.clone();
         let receiver = crate::runtime::spawn(async move {
             let started = Instant::now();
             let accounts = store::load_calendar_accounts(&store);
@@ -616,6 +724,7 @@ impl CalendarState {
                     from,
                     to,
                     &mut failed,
+                    &log,
                 )
                 .await;
                 if result.is_ok() {
@@ -657,7 +766,7 @@ impl CalendarState {
             let other_outlook = async {
                 let calendar = Calendar::new(engine.remote().session());
                 let (events, failure) = crate::outlook_calendar_sync::fetch_other_outlook_events(
-                    &calendar, &store, from, to,
+                    &calendar, &store, from, to, &log,
                 )
                 .await;
                 Some(Ok((events, failure.into_iter().collect())))
@@ -710,7 +819,7 @@ impl CalendarState {
                 &mut combined,
                 &mut failures,
             );
-            crate::diagnostics::record(load_summary(
+            log.record(load_summary(
                 from,
                 to,
                 outlook_count,
@@ -745,14 +854,12 @@ impl CalendarState {
                 }
                 state.calendar_week.loading = false;
                 let (mut fresh, failures, failed_google, home) = loaded;
-                let previous = std::mem::take(&mut state.calendar_week.events);
-                retain_peek_details(&previous, &mut fresh);
                 let mut previous_sources = std::mem::take(&mut state.calendar_week.source_events);
                 previous_sources.append(&mut state.calendar_week.restored_events);
+                retain_peek_details(&previous_sources, &mut fresh);
                 let restored =
                     failed_source_events(&previous_sources, &fresh, &failures, &failed_google);
-                let mut events = merge_fresh_and_restored(&fresh, &restored, home_calendar(&home));
-                retain_peek_details(&previous, &mut events);
+                let events = merge_fresh_and_restored(&fresh, &restored, home_calendar(&home));
                 state.forget_grid_answers(&fresh);
                 state.calendar_week.source_events = fresh;
                 state.calendar_week.restored_events = restored;
@@ -767,6 +874,7 @@ impl CalendarState {
                 if state.calendar_week.failures.is_empty() {
                     state.calendar_week.peek_target = None;
                 }
+                state.fill_agenda(cx);
             })
             .ok();
         })
@@ -826,7 +934,7 @@ fn cached_source_events(
 }
 
 #[cfg(test)]
-fn cached_events(
+pub(crate) fn cached_events(
     store: &store::Store,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
@@ -894,7 +1002,7 @@ impl CacheWriter {
         self.waiting.lock().unwrap().push_back(save);
     }
 
-    fn write_next(&self, store: &store::Store) {
+    pub(crate) fn write_next(&self, store: &store::Store) {
         let _writing = self.writing.lock().unwrap();
         let next = self.waiting.lock().unwrap().pop_front();
         if let Some(save) = next {
@@ -1096,8 +1204,11 @@ fn home_calendar(home: &store::CalendarRef) -> Option<chatsvc::HomeCalendar<'_>>
     })
 }
 
+/// Only Outlook lists its events without the details that opening the card reads. What another
+/// calendar leaves out was removed there. `previous` holds the events of each source, not the
+/// merged ones: a merged Outlook event can show details of its Google copy.
 fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent]) {
-    for event in events {
+    for event in events.iter_mut().filter(|event| event.source.is_outlook()) {
         let Some(old) = previous
             .iter()
             .find(|candidate| same_source_event(candidate, event))
@@ -1122,8 +1233,7 @@ fn retain_peek_details(previous: &[CalendarEvent], events: &mut [CalendarEvent])
         if event.series_master_id.is_none() {
             event.series_master_id = old.series_master_id.clone();
         }
-        // Google always sends the reminders: none means that they were turned off.
-        if event.reminders.is_empty() && event.source != CalendarSource::Google {
+        if event.reminders.is_empty() {
             event.reminders = old.reminders.clone();
         }
         if event.reminder.is_none() {
@@ -1365,6 +1475,7 @@ fn demo_all_day(monday: NaiveDate) -> Vec<CalendarEvent> {
 
 /// One demo meeting with the roster and description a real invite has, for the details view.
 fn with_demo_details(event: &mut CalendarEvent) {
+    event.sensitivity_label = Some(crate::call::demo::DEMO_SENSITIVITY_LABEL);
     let attendee = |name: &str, response: ResponseType, required: bool| EventAttendee {
         name: name.to_owned(),
         address: None,
@@ -1465,6 +1576,31 @@ mod tests {
                 let expected = month_before(state.calendar_start());
                 state.shift_calendar_by_months(-1, cx);
                 assert_eq!(state.calendar_start(), expected, "after another view");
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_shown_range_stays_when_a_setting_or_the_view_changes(cx: &mut TestAppContext) {
+        use crate::call::week_grid::{CalendarSpan, month_shown};
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let (_app_state, app) = calendar_with(store, mode, cx);
+        let march = |day| chrono::NaiveDate::from_ymd_opt(2026, 3, day).unwrap();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_calendar_span(CalendarSpan::Month, cx);
+                state.show_calendar_date(march(15), cx);
+                state.update_calendar_prefs(|_| (), cx);
+                assert_eq!(month_shown(state.calendar_start()), march(1));
+                state.set_calendar_span(CalendarSpan::Month, cx);
+                assert_eq!(month_shown(state.calendar_start()), march(1));
+                state.set_calendar_span(CalendarSpan::Day, cx);
+                assert_eq!(state.calendar_start(), march(1));
             })
         });
     }
@@ -2219,6 +2355,38 @@ mod tests {
             "calendar grid: 2026-11-15T23:00Z..2026-11-20T23:00Z outlook=3 google=- caldav=- in 412 ms; \
              Google failed: client_secret is missing"
         );
+    }
+
+    #[test]
+    fn only_outlook_events_keep_details_that_a_reload_leaves_out() {
+        use CalendarSource::{CalDav, Google, Ics, Outlook, OutlookOther};
+        for source in [Outlook, Google, CalDav, Ics, OutlookOther] {
+            for new_location in [None, Some("Room 2".to_owned())] {
+                let fresh = CalendarEvent {
+                    location: new_location,
+                    ..event("meeting", source, 9)
+                };
+                let mut previous = fresh.clone();
+                with_demo_details(&mut previous);
+                previous.body_preview = Some("Agenda".into());
+                previous.response_counts = Some(chatsvc::AttendeeResponseCounts::default());
+                previous.reminders = vec![10];
+                previous.series = true;
+                previous.series_master_id = Some("series".into());
+
+                let mut reloaded = [fresh.clone()];
+                super::retain_peek_details(std::slice::from_ref(&previous), &mut reloaded);
+                let expected = if source == Outlook {
+                    CalendarEvent {
+                        location: fresh.location.or(previous.location.clone()),
+                        ..previous
+                    }
+                } else {
+                    fresh
+                };
+                assert_eq!(reloaded, [expected], "{source:?}");
+            }
+        }
     }
 
     #[test]

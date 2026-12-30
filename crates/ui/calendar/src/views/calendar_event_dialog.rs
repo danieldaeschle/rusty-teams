@@ -88,6 +88,7 @@ pub struct EventPeek {
     agenda: Option<(String, Vec<AgendaPart>)>,
     collapsed: Vec<ResponseType>,
     message: Entity<InputState>,
+    focus_handle: FocusHandle,
     /// The people's addresses last asked for, so a notify that changes none of them asks nothing.
     asked_addresses: Vec<String>,
     _observation: Subscription,
@@ -110,9 +111,12 @@ impl EventPeek {
             .as_ref()
             .map(|value| value.chars().count())
             .unwrap_or(0);
-        app_base::diagnostics::record(format!(
+        state.read(cx).diagnostics.record(format!(
             "calendar peek: open {event_key} preview_chars={opening_preview}"
         ));
+        if event.sensitivity_label.is_some() {
+            state.update(cx, |state, cx| state.load_sensitivity_labels(cx));
+        }
         let calendar = calendar(&state, cx);
         calendar
             .update(cx, |calendar, cx| {
@@ -146,6 +150,8 @@ impl EventPeek {
                 cx.notify();
             }
         });
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
         let mut peek = EventPeek {
             state,
             calendar,
@@ -154,6 +160,7 @@ impl EventPeek {
             agenda: None,
             collapsed: Vec::new(),
             message,
+            focus_handle,
             asked_addresses: Vec::new(),
             _observation: observation,
             _calendar_observation: calendar_observation,
@@ -170,7 +177,7 @@ impl EventPeek {
             .map(|value| value.chars().count())
             .unwrap_or(0);
         if pulled != opening_preview {
-            app_base::diagnostics::record(format!(
+            peek.state.read(cx).diagnostics.record(format!(
                 "calendar peek: pulled preview_chars={pulled} for {event_key}"
             ));
         }
@@ -213,7 +220,13 @@ impl EventPeek {
     }
 
     fn pull_event(&mut self, cx: &mut Context<Self>) {
+        let labelled = self.event.sensitivity_label.is_some();
         self.event = known_details(&self.event, &self.calendar, &self.state, cx);
+        if !labelled && self.event.sensitivity_label.is_some() {
+            // `AppState` is still being updated when its own notify brings the label.
+            let state = self.state.clone();
+            cx.defer(move |cx| state.update(cx, |state, cx| state.load_sensitivity_labels(cx)));
+        }
         self.refresh_agenda(cx);
     }
 
@@ -615,7 +628,8 @@ impl EventPeek {
                     .child(self.subject_label()),
             )
             .child(self.when_line())
-            .children(self.location_line());
+            .children(self.location_line())
+            .children(self.sensitivity_line(cx));
 
         if !organizer.is_empty() {
             let face = self.small_face(&organizer, event.organizer_address.as_deref(), cx);
@@ -699,6 +713,26 @@ impl EventPeek {
                 .text_color(theme::text_soft())
                 .child(location)
         })
+    }
+
+    /// The label of the organization, once its name is known.
+    fn sensitivity_line(&self, cx: &App) -> Option<Div> {
+        let state = self.state.read(cx);
+        let label = state
+            .sensitivity_labels
+            .get(self.event.sensitivity_label?)?;
+        let name = match &label.parent {
+            Some(parent) => format!("{parent} / {}", label.name),
+            None => label.name.clone(),
+        };
+        Some(
+            div()
+                .w_full()
+                .whitespace_normal()
+                .text_size(theme::text_body())
+                .text_color(theme::text_soft())
+                .child(format!("{}: {name}", tr("calendar.peek.sensitivity"))),
+        )
     }
 
     /// Teams' reply button: "RSVP" until you answer, then your answer; the menu has the three
@@ -1002,6 +1036,10 @@ impl EventPeek {
                 self.location_chip()
                     .map(|chip| fact_row(IconName::MapPin, chip)),
             )
+            .children(
+                self.sensitivity_line(cx)
+                    .map(|line| fact_row(IconName::Shield, line)),
+            )
             .children(self.google_meta_rows(cx));
         let controls = self.rsvp_message_controls(cx);
         if !controls.is_empty() {
@@ -1259,13 +1297,13 @@ fn avatar(initials: String, size: f32) -> Div {
         .size(px(size))
         .flex_none()
         .rounded_full()
-        .bg(theme::accent_soft())
+        .bg(theme::accent())
         .flex()
         .items_center()
         .justify_center()
         .text_size(px((size * 0.4).round()))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::accent_text())
+        .text_color(theme::on_accent())
         .child(initials)
 }
 
@@ -1766,6 +1804,7 @@ impl Render for EventPeek {
                     .text_color(theme::text())
                     .occlude()
                     .overflow_hidden()
+                    .track_focus(&self.focus_handle)
                     .capture_key_down(cx.listener(Self::on_key_down)),
             )
     }

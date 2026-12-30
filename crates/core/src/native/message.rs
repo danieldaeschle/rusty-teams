@@ -4,14 +4,24 @@ use chrono::{DateTime, Utc};
 use graph::Message;
 use serde_json::{Value, json};
 
+use std::sync::LazyLock;
+
+use regex::{Captures, Regex};
+
 use super::markup::{QuotedMessage, graph_body};
+use crate::bot_notes::BotNotes;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
+use crate::policy_mark::PolicyMark;
 use crate::teams_quote::SHARED_CONTACT;
 use chatsvc::graph_events::{event_detail, is_event, user_id};
 
 const BOT_PREFIX: &str = "28:";
 const FORWARD_CONTEXT: &str = "originalMessageContext";
 const ANNOTATION_KEYS: [&str; 3] = ["follow", "star", "acks"];
+/// Teams marks the number of a source in the answer of a bot with this element.
+static CITATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<cite\b[^>]*itemtype="[^"]*/Citation"[^>]*>\s*(\[\d+\])\s*</cite>"#).unwrap()
+});
 const SWIFT_MARKER: &str = "<Swift b64=\"";
 
 /// A chat service message as Graph would serve it, so the record mapping stays the same for both sources.
@@ -88,11 +98,24 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
             .zip(&body.forwards)
             .map(|(context, inner)| context.attachment(inner)),
     );
+    let notes = BotNotes::of_native(native);
+    attachments.extend(notes.as_ref().map(BotNotes::attachment));
+    attachments.extend(PolicyMark::of_native(native).map(|mark| mark.attachment()));
     let mut html = if message_type == "RichText/Media_Card" {
         String::new()
     } else {
         body.html
     };
+    if let Some(notes) = &notes {
+        html = CITATION
+            .replace_all(&html, |cite: &Captures<'_>| {
+                match notes.citation_link(conversation_id, &id, &cite[1]) {
+                    Some(link) => format!("<a href=\"{link}\">{}</a>", &cite[1]),
+                    None => cite[1].to_owned(),
+                }
+            })
+            .into_owned();
+    }
     for marker in &attachments {
         let Some(attachment_id) = marker["id"].as_str() else {
             continue;
@@ -201,15 +224,47 @@ fn mentions(properties: &Value, texts: &std::collections::HashMap<String, String
     )
 }
 
+pub(crate) fn with_personal_item_fragment(url: &str, item_id: &str) -> Option<String> {
+    let item_id = item_id.trim();
+    if item_id.is_empty() || item_id.contains(['/', '\\', '?', '#', '&']) {
+        return None;
+    }
+    let raw_lower = url.to_ascii_lowercase();
+    if raw_lower.contains("%2e") || raw_lower.contains("%2f") || raw_lower.contains("%5c") {
+        return None;
+    }
+    let mut parsed = url::Url::parse(url).ok()?;
+    if parsed.scheme() != "https" || parsed.port().is_some() {
+        return None;
+    }
+    if !parsed
+        .host_str()
+        .is_some_and(|host| host.eq_ignore_ascii_case("my.microsoftpersonalcontent.com"))
+    {
+        return None;
+    }
+    let rest = parsed.path().strip_prefix("/personal/")?;
+    let drive_id = rest.split('/').next()?;
+    if drive_id.is_empty() || matches!(drive_id, "." | "..") {
+        return None;
+    }
+    if parsed.fragment().is_none() {
+        parsed.set_fragment(Some(&format!("itemid={item_id}")));
+    }
+    Some(parsed.into())
+}
+
 fn file_attachments(properties: &Value) -> Vec<Value> {
     json_list(&properties["files"])
         .iter()
         .filter_map(|file| {
             let id = text(file, &["itemid", "id"])?;
-            let url = file
+            let raw_url = file
                 .pointer("/fileInfo/fileUrl")
                 .and_then(Value::as_str)
                 .or_else(|| text(file, &["objectUrl"]))?;
+            let url = with_personal_item_fragment(raw_url, id)
+                .unwrap_or_else(|| raw_url.to_owned());
             Some(json!({
                 "id": id,
                 "contentType": "reference",
@@ -511,6 +566,24 @@ mod tests {
         assert_eq!(
             html,
             r#"<p>see</p><attachment id="c1"></attachment><attachment id="f1"></attachment>"#
+        );
+    }
+
+    #[test]
+    fn personal_onedrive_file_keeps_file_url_with_itemid_fragment() {
+        let message = native(
+            "RichText/Html",
+            "",
+            json!({
+                "files": r#"[{"itemid":"11111111-2222-3333-4444-555555555555","fileName":"notes.txt","baseUrl":"https://my.microsoftpersonalcontent.com/personal/0123456789abcdef","objectUrl":"https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/Documents/Microsoft Teams Chat Files/notes.txt","fileInfo":{"siteUrl":"https://my.microsoftpersonalcontent.com/personal/0123456789abcdef","fileUrl":"https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/Documents/Microsoft Teams Chat Files/notes.txt"}}]"#,
+            }),
+        );
+        let graph = graph_message(CHAT, &message).unwrap();
+        assert_eq!(graph.attachments.len(), 1);
+        assert_eq!(graph.attachments[0].name.as_deref(), Some("notes.txt"));
+        assert_eq!(
+            graph.attachments[0].content_url.as_deref(),
+            Some("https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/Documents/Microsoft%20Teams%20Chat%20Files/notes.txt#itemid=11111111-2222-3333-4444-555555555555")
         );
     }
 

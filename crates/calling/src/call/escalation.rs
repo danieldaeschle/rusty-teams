@@ -12,6 +12,7 @@ pub(super) struct NextPeer {
     pub(super) recovery_answer: Option<String>,
     pub(super) connected: bool,
     pub(super) retargeted: bool,
+    pub(super) remote_audio_inactive: bool,
 }
 
 pub(super) async fn next_peer_event(next: &mut Option<NextPeer>) -> Option<PeerEvent> {
@@ -161,6 +162,7 @@ pub(super) async fn start_escalation(
         recovery_answer: None,
         connected: false,
         retargeted: false,
+        remote_audio_inactive: false,
     })
 }
 
@@ -723,6 +725,7 @@ pub(super) fn attach_share_line(
     if let Some(share) =
         reusable_presentation_line(peer, plan, camera_mid, local_camera_mid.as_deref())
     {
+        prefer_h264_share_codecs(&share, factory)?;
         return local_video.add_share_line(share, camera);
     }
     let share = add_share_line(peer, factory)?;

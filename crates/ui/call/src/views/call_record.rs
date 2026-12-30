@@ -1,5 +1,4 @@
 use app_ui_kit::settings_rows::switch;
-use calling::SPOKEN_LANGUAGES;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -10,6 +9,7 @@ use gpui_kit::*;
 
 use super::call_extras::confirm_record_action;
 use super::call_transcript::TranscriptPanel;
+use super::spoken_language::{language_section, language_select, on_language};
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{
@@ -336,13 +336,19 @@ fn attribution_section(
 
 pub fn open_captions_settings(app: &Entity<AppState>, window: &mut Window, cx: &mut App) {
     app.update(cx, |state, cx| state.refresh_caption_attribution(cx));
+    let language = app
+        .read(cx)
+        .call
+        .as_ref()
+        .and_then(|call| call.model.caption_language.clone());
+    let languages = language_select(language.as_deref(), window, cx);
+    let language_app = app.clone();
+    on_language(&languages, cx, move |tag, cx| {
+        language_app.update(cx, |state, cx| state.choose_call_caption_language(tag, cx))
+    });
     let app = app.clone();
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let state = app.read(cx);
-        let language = state
-            .call
-            .as_ref()
-            .and_then(|call| call.model.caption_language.clone());
         let (size, position) = (
             state.call_view.caption_size,
             state.call_view.caption_position,
@@ -351,23 +357,6 @@ pub fn open_captions_settings(app: &Entity<AppState>, window: &mut Window, cx: &
         let attribution = state.caption_attribution;
         let read_only = state.mode.read_only;
         let connected = state.call_launcher.is_some() || state.mode.demo;
-        let languages = SPOKEN_LANGUAGES
-            .iter()
-            .map(|(tag, label)| {
-                let app = app.clone();
-                let chosen = *tag;
-                choice_chip(
-                    format!("captions-language-{tag}"),
-                    label,
-                    language.as_deref() == Some(tag),
-                    move |cx| {
-                        app.update(cx, |state, cx| {
-                            state.choose_call_caption_language(chosen, cx)
-                        })
-                    },
-                )
-            })
-            .collect();
         let sizes = CaptionSize::ALL
             .iter()
             .map(|choice| {
@@ -403,7 +392,7 @@ pub fn open_captions_settings(app: &Entity<AppState>, window: &mut Window, cx: &
                 v_flex()
                     .id("captions-settings")
                     .gap(px(SECTION_GAP))
-                    .child(section(tr("calls.record.spoken_language"), languages))
+                    .child(language_section(&languages))
                     .child(section(tr("calls.record.size"), sizes))
                     .child(section(tr("calls.record.position"), positions))
                     .when(show_attribution, |column| {

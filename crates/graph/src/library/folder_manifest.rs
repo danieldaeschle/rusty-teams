@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 use session::{
-    GRAPH, GraphContentError, GraphContentRead, Method, Scope, SessionEpochGuard,
-    VerifiedLibraryFile,
+    ArchiveMetadataEntry, ArchiveMetadataError, ArchiveMetadataKind, ArchiveMetadataReply,
+    ArchiveMetadataRequest, GRAPH, GraphContentError, GraphContentRead, Method, Scope, Session,
+    SessionEpochGuard, VerifiedLibraryFile,
 };
 use tokio::time::{Instant, timeout_at};
 
@@ -20,6 +21,7 @@ use crate::urls;
 // A bounded read-only preparation, deliberately smaller than SharePoint's
 // browser ZIP limits. No file content, signed URLs, or local filesystem paths.
 const MAX_NODES: usize = 500;
+const MAX_SELECTED_ROOTS: usize = 50;
 const MAX_PAGES: usize = 100;
 const MAX_FOLDER_PAGES: usize = 10;
 const MAX_DEPTH: usize = 16;
@@ -56,6 +58,8 @@ pub struct LibraryFolderManifest {
     total_file_bytes: u64,
     session_key: (u64, u64),
     parent_id: String,
+    roots: HashSet<String>,
+    strict_metadata: bool,
 }
 
 impl LibraryFolderManifest {
@@ -71,15 +75,11 @@ impl LibraryFolderManifest {
         self.total_file_bytes
     }
 
-    // Only the immutable manifest from prepare_folder_download can supply the
-    // requested identity. Walk to its selected root, not an arbitrary path.
+    // Only the immutable manifest can supply the requested identity. Walk
+    // to its explicitly approved root, not an arbitrary path.
     fn chain(&self, id: &str) -> Result<Vec<&LibraryManifestItem>> {
-        let root = self
-            .entries
-            .first()
-            .ok_or(LibraryManifestError::InvalidEntry)?;
         let mut current = id;
-        let mut chain = Vec::new();
+        let mut chain: Vec<&LibraryManifestItem> = Vec::new();
         loop {
             let item = self
                 .entries
@@ -89,15 +89,26 @@ impl LibraryFolderManifest {
             if chain.len() >= MAX_DEPTH || chain.contains(&item) {
                 return Err(LibraryManifestError::InvalidEntry);
             }
-            if !chain.is_empty() && item.kind != LibraryManifestKind::Folder {
-                return Err(LibraryManifestError::InvalidEntry);
+            if let Some(child) = chain.last() {
+                if item.kind != LibraryManifestKind::Folder
+                    || child.components.len() != item.components.len() + 1
+                    || !child.components.starts_with(&item.components)
+                {
+                    return Err(LibraryManifestError::InvalidEntry);
+                }
             }
             chain.push(item);
-            if item.id == root.id {
-                if item.parent_id != self.parent_id || item.kind != LibraryManifestKind::Folder {
+            if self.roots.contains(&item.id) {
+                if item.parent_id != self.parent_id
+                    || item.components.len() != 1
+                    || (chain.len() > 1 && item.kind != LibraryManifestKind::Folder)
+                {
                     return Err(LibraryManifestError::InvalidEntry);
                 }
                 break;
+            }
+            if item.parent_id == self.parent_id {
+                return Err(LibraryManifestError::InvalidEntry);
             }
             current = &item.parent_id;
         }
@@ -135,12 +146,19 @@ type DownloadResult<T> = std::result::Result<T, FolderDownloadError>;
 /// observations and up to three requests (Graph body, fresh metadata and
 /// anonymous body after a 302), then every manifest entry one final observation. Bound expensive nested manifests before opening a stream.
 fn operation_request_budget(manifest: &LibraryFolderManifest) -> DownloadResult<usize> {
+    if manifest.roots.is_empty() {
+        return Err(FolderDownloadError::Manifest(
+            LibraryManifestError::InvalidEntry,
+        ));
+    }
     let mut budget = manifest.entries.len();
     for entry in &manifest.entries {
+        // Empty directories are still archive entries. Require every one
+        // to terminate at an explicitly approved root before any stream.
+        let chain = manifest
+            .chain(&entry.id)
+            .map_err(FolderDownloadError::Manifest)?;
         if matches!(entry.kind, LibraryManifestKind::File { .. }) {
-            let chain = manifest
-                .chain(&entry.id)
-                .map_err(FolderDownloadError::Manifest)?;
             budget = budget
                 .checked_add(2 * chain.len() + 3)
                 .filter(|n| *n <= MAX_OPERATION_READS)
@@ -394,36 +412,53 @@ impl FolderDownloadOperation<'_> {
             if Instant::now() >= self.deadline {
                 return Err(FolderDownloadError::Limit);
             }
-            let url = format!(
-                "{}?$select={SELECT}",
-                urls::drive_item(&self.manifest.drive_id, &expected.id)
-            );
-            let response = timeout_at(
-                self.deadline,
-                session.request(Method::Get, &url, &scope, None),
-            )
-            .await
-            .map_err(|_| FolderDownloadError::Limit)?
-            .map_err(|_| FolderDownloadError::Manifest(LibraryManifestError::Unavailable))?;
-            if self.cancelled.load(Ordering::Acquire)
-                || session.is_revoked()
-                || session.cache_key() != self.manifest.session_key
-            {
-                return Err(FolderDownloadError::Stopped);
-            }
-            if response.status != 200 {
-                return Err(FolderDownloadError::Manifest(
-                    LibraryManifestError::Unavailable,
-                ));
-            }
             let ancestors = &expected.components[..expected.components.len() - 1];
-            let actual = parse_item(
-                &response.body,
-                &self.manifest.drive_id,
-                &expected.parent_id,
-                ancestors,
-            )
-            .map_err(FolderDownloadError::Manifest)?;
+            let actual = if self.manifest.strict_metadata {
+                let Some(actual) = strict_observe_item(
+                    session,
+                    self.manifest,
+                    expected,
+                    ancestors,
+                    self.cancelled,
+                    self.deadline,
+                )
+                .await
+                .map_err(FolderDownloadError::Manifest)?
+                else {
+                    return Err(FolderDownloadError::Stopped);
+                };
+                actual
+            } else {
+                let url = format!(
+                    "{}?$select={SELECT}",
+                    urls::drive_item(&self.manifest.drive_id, &expected.id)
+                );
+                let response = timeout_at(
+                    self.deadline,
+                    session.request(Method::Get, &url, &scope, None),
+                )
+                .await
+                .map_err(|_| FolderDownloadError::Limit)?
+                .map_err(|_| FolderDownloadError::Manifest(LibraryManifestError::Unavailable))?;
+                if self.cancelled.load(Ordering::Acquire)
+                    || session.is_revoked()
+                    || session.cache_key() != self.manifest.session_key
+                {
+                    return Err(FolderDownloadError::Stopped);
+                }
+                if response.status != 200 {
+                    return Err(FolderDownloadError::Manifest(
+                        LibraryManifestError::Unavailable,
+                    ));
+                }
+                parse_item(
+                    &response.body,
+                    &self.manifest.drive_id,
+                    &expected.parent_id,
+                    ancestors,
+                )
+                .map_err(FolderDownloadError::Manifest)?
+            };
             if &actual != expected {
                 return Err(FolderDownloadError::Manifest(LibraryManifestError::Changed));
             }
@@ -541,6 +576,102 @@ fn parse_item(
     })
 }
 
+fn projected_item(
+    item: ArchiveMetadataEntry,
+    parent: &str,
+    ancestors: &[String],
+) -> Result<LibraryManifestItem> {
+    let kind = match item.kind {
+        ArchiveMetadataKind::Folder => LibraryManifestKind::Folder,
+        ArchiveMetadataKind::File { size } => LibraryManifestKind::File { size },
+    };
+    if !path_id(&item.id)
+        || item.id == parent
+        || item.parent_id != parent
+        || !valid_name(&item.name)
+        || item.e_tag.trim().is_empty()
+        || item.e_tag.trim() == "*"
+        || item.e_tag.len() > 1024
+        || item.e_tag.chars().any(char::is_control)
+    {
+        return Err(LibraryManifestError::InvalidEntry);
+    }
+    let mut components = ancestors.to_vec();
+    components.push(item.name);
+    if components.len() > MAX_DEPTH
+        || components.iter().map(|part| part.len() + 1).sum::<usize>() > 2048
+    {
+        return Err(LibraryManifestError::Limit);
+    }
+    Ok(LibraryManifestItem {
+        id: item.id,
+        parent_id: item.parent_id,
+        e_tag: item.e_tag,
+        components,
+        kind,
+    })
+}
+
+fn map_archive_error(error: ArchiveMetadataError) -> LibraryManifestError {
+    match error {
+        ArchiveMetadataError::Changed => LibraryManifestError::Changed,
+        ArchiveMetadataError::InvalidResponse => LibraryManifestError::InvalidPage,
+        ArchiveMetadataError::Limit => LibraryManifestError::Limit,
+        _ => LibraryManifestError::Unavailable,
+    }
+}
+
+async fn strict_page(
+    session: &Session,
+    key: (u64, u64),
+    request: &ArchiveMetadataRequest<'_>,
+    cancelled: &AtomicBool,
+    deadline: Instant,
+) -> Result<Option<ArchiveMetadataReply>> {
+    match session
+        .read_archive_metadata(key, request, cancelled, deadline)
+        .await
+    {
+        Ok(reply) => Ok(Some(reply)),
+        Err(ArchiveMetadataError::Stopped) => Ok(None),
+        Err(error) => Err(map_archive_error(error)),
+    }
+}
+
+fn one_projected(
+    reply: ArchiveMetadataReply,
+    parent: &str,
+    ancestors: &[String],
+) -> Result<LibraryManifestItem> {
+    if reply.next.is_some() || reply.entries.len() != 1 {
+        return Err(LibraryManifestError::InvalidPage);
+    }
+    projected_item(
+        reply.entries.into_iter().next().expect("exactly one"),
+        parent,
+        ancestors,
+    )
+}
+
+async fn strict_observe_item(
+    session: &Session,
+    manifest: &LibraryFolderManifest,
+    expected: &LibraryManifestItem,
+    ancestors: &[String],
+    cancelled: &AtomicBool,
+    deadline: Instant,
+) -> Result<Option<LibraryManifestItem>> {
+    let request = ArchiveMetadataRequest::Item {
+        drive: &manifest.drive_id,
+        parent: &expected.parent_id,
+        item: &expected.id,
+    };
+    strict_page(session, manifest.session_key, &request, cancelled, deadline)
+        .await?
+        .map(|reply| one_projected(reply, &expected.parent_id, ancestors))
+        .transpose()
+}
+
 fn decoded(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
     if bytes.iter().enumerate().any(|(i, b)| {
@@ -628,6 +759,74 @@ fn same_collection(drive: &str, folder: &str, link: &str) -> bool {
     keys.contains("$skiptoken")
 }
 
+/// Frozen listed identity with no URL, author, or other unneeded fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RootExpectation {
+    id: String,
+    name: String,
+    e_tag: String,
+    kind: LibraryManifestKind,
+}
+
+/// Validate every root before making any request. This private helper also
+/// prepares the bounded selection shape for a future strict read-only
+/// multi-root API, without exposing or activating that API here.
+fn selected_root_expectations(
+    parent: &DriveFolder,
+    listed: &[DriveEntry],
+) -> Result<Vec<RootExpectation>> {
+    if listed.len() > MAX_SELECTED_ROOTS {
+        return Err(LibraryManifestError::Limit);
+    }
+    if listed.is_empty()
+        || !listed.iter().any(DriveEntry::is_folder)
+        || !path_id(&parent.drive_id)
+        || !path_id(&parent.item_id)
+    {
+        return Err(LibraryManifestError::Changed);
+    }
+    let mut ids = HashSet::new();
+    let mut names = HashSet::new();
+    let mut bytes = 0u64;
+    let mut roots = Vec::with_capacity(listed.len());
+    for entry in listed {
+        if !entry.can_modify_in(parent)
+            || !path_id(&entry.id)
+            || !valid_name(&entry.name)
+            || !ids.insert(entry.id.as_str())
+            || !names.insert(entry.name.to_lowercase())
+        {
+            return Err(LibraryManifestError::Changed);
+        }
+        let e_tag = entry
+            .e_tag
+            .as_ref()
+            .filter(|tag| {
+                !tag.trim().is_empty()
+                    && tag.trim() != "*"
+                    && tag.len() <= 1024
+                    && !tag.chars().any(char::is_control)
+            })
+            .ok_or(LibraryManifestError::Changed)?;
+        let kind = if entry.is_folder() {
+            LibraryManifestKind::Folder
+        } else {
+            bytes = bytes
+                .checked_add(entry.size)
+                .filter(|sum| *sum <= MAX_BYTES)
+                .ok_or(LibraryManifestError::Limit)?;
+            LibraryManifestKind::File { size: entry.size }
+        };
+        roots.push(RootExpectation {
+            id: entry.id.clone(),
+            name: entry.name.clone(),
+            e_tag: e_tag.clone(),
+            kind,
+        });
+    }
+    Ok(roots)
+}
+
 struct Builder {
     manifest: LibraryFolderManifest,
     ids: HashSet<String>,
@@ -644,11 +843,47 @@ impl Builder {
                 total_file_bytes: 0,
                 session_key,
                 parent_id: parent.into(),
+                roots: HashSet::new(),
+                strict_metadata: false,
             },
             ids: HashSet::from([parent.into()]),
             siblings: HashSet::new(),
             pending: VecDeque::new(),
         }
+    }
+
+    fn insert_root(&mut self, item: LibraryManifestItem) -> Result<()> {
+        if self.manifest.roots.len() >= MAX_SELECTED_ROOTS {
+            return Err(LibraryManifestError::Limit);
+        }
+        if item.parent_id != self.manifest.parent_id || item.components.len() != 1 {
+            return Err(LibraryManifestError::InvalidEntry);
+        }
+        let id = item.id.clone();
+        self.insert(item)?;
+        self.manifest.roots.insert(id);
+        Ok(())
+    }
+
+    fn insert_verified_root(&mut self, expected: &RootExpectation, raw: &Value) -> Result<()> {
+        let item = parse_item(raw, &self.manifest.drive_id, &self.manifest.parent_id, &[])?;
+        self.insert_expected_root(expected, item)
+    }
+
+    fn insert_expected_root(
+        &mut self,
+        expected: &RootExpectation,
+        item: LibraryManifestItem,
+    ) -> Result<()> {
+        if item.id != expected.id
+            || item.components.len() != 1
+            || item.components.first().map(String::as_str) != Some(expected.name.as_str())
+            || item.e_tag != expected.e_tag
+            || item.kind != expected.kind
+        {
+            return Err(LibraryManifestError::Changed);
+        }
+        self.insert_root(item)
     }
 
     fn insert(&mut self, item: LibraryManifestItem) -> Result<()> {
@@ -685,6 +920,133 @@ impl Builder {
     }
 }
 
+trait SelectedMetadataReader {
+    fn read<'a>(
+        &'a self,
+        request: ArchiveMetadataRequest<'a>,
+    ) -> impl std::future::Future<Output = Result<Option<ArchiveMetadataReply>>> + Send + 'a;
+}
+
+struct NativeSelectedReader<'a> {
+    session: &'a Session,
+    key: (u64, u64),
+    cancelled: &'a AtomicBool,
+    deadline: Instant,
+}
+
+impl SelectedMetadataReader for NativeSelectedReader<'_> {
+    fn read<'a>(
+        &'a self,
+        request: ArchiveMetadataRequest<'a>,
+    ) -> impl std::future::Future<Output = Result<Option<ArchiveMetadataReply>>> + Send + 'a {
+        async move {
+            strict_page(
+                self.session,
+                self.key,
+                &request,
+                self.cancelled,
+                self.deadline,
+            )
+            .await
+        }
+    }
+}
+
+async fn build_selected_manifest(
+    parent: &DriveFolder,
+    roots: &[RootExpectation],
+    key: (u64, u64),
+    deadline: Instant,
+    stopped: impl Fn() -> bool,
+    reader: &impl SelectedMetadataReader,
+) -> Result<Option<LibraryFolderManifest>> {
+    let mut builder = Builder::new(&parent.drive_id, &parent.item_id, key);
+    builder.manifest.strict_metadata = true;
+    // Freeze and verify every explicitly selected root before traversing any
+    // descendants. One global builder/budget, never concatenate subtrees.
+    for expected in roots {
+        if stopped() {
+            return Ok(None);
+        }
+        if Instant::now() >= deadline {
+            return Err(LibraryManifestError::Limit);
+        }
+        let Some(reply) = reader
+            .read(ArchiveMetadataRequest::Item {
+                drive: &parent.drive_id,
+                parent: &parent.item_id,
+                item: &expected.id,
+            })
+            .await?
+        else {
+            return Ok(None);
+        };
+        if stopped() {
+            return Ok(None);
+        }
+        let item = one_projected(reply, &parent.item_id, &[])?;
+        builder.insert_expected_root(expected, item)?;
+    }
+
+    let mut total_pages = 0;
+    while let Some((folder, path)) = builder.pending.pop_front() {
+        let mut cursor = None;
+        let mut seen = HashSet::new();
+        for page_no in 0..MAX_FOLDER_PAGES {
+            if stopped() {
+                return Ok(None);
+            }
+            if total_pages >= MAX_PAGES || Instant::now() >= deadline {
+                return Err(LibraryManifestError::Limit);
+            }
+            total_pages += 1;
+            let Some(reply) = reader
+                .read(ArchiveMetadataRequest::Children {
+                    drive: &parent.drive_id,
+                    folder: &folder,
+                    cursor: cursor.as_ref(),
+                })
+                .await?
+            else {
+                return Ok(None);
+            };
+            if stopped() {
+                return Ok(None);
+            }
+            if reply.entries.len() > 200 {
+                return Err(LibraryManifestError::Limit);
+            }
+            for item in reply.entries {
+                builder.insert(projected_item(item, &folder, &path)?)?;
+            }
+            match reply.next {
+                None => break,
+                Some(next) => {
+                    if page_no + 1 == MAX_FOLDER_PAGES {
+                        return Err(LibraryManifestError::Limit);
+                    }
+                    if !seen.insert(next.clone()) {
+                        return Err(LibraryManifestError::InvalidPage);
+                    }
+                    cursor = Some(next);
+                }
+            }
+        }
+    }
+    if stopped() {
+        return Ok(None);
+    }
+    if Instant::now() >= deadline {
+        return Err(LibraryManifestError::Limit);
+    }
+    operation_request_budget(&builder.manifest).map_err(|error| match error {
+        FolderDownloadError::Manifest(inner) => inner,
+        FolderDownloadError::Limit => LibraryManifestError::Limit,
+        _ => LibraryManifestError::Unavailable,
+    })?;
+    Ok(Some(builder.manifest))
+}
+
 impl Graph {
     /// Start a native-only operation after selection confirmation. Caller owns
     /// staged local archive and active org/window context; the deadline includes
@@ -717,6 +1079,42 @@ impl Graph {
         })
     }
 
+    /// Prepare one archive for an explicitly selected set of direct sibling
+    /// entries. Existing file-only and one-folder paths remain separate.
+    /// Strict native metadata only, original key, no file bytes or writes.
+    pub async fn prepare_selected_folder_download(
+        &self,
+        parent: &DriveFolder,
+        listed: &[DriveEntry],
+        expected_key: (u64, u64),
+        cancelled: &AtomicBool,
+    ) -> Result<Option<LibraryFolderManifest>> {
+        if listed.len() < 2 {
+            return Err(LibraryManifestError::Changed);
+        }
+        let roots = selected_root_expectations(parent, listed)?;
+        let session = self.session();
+        let stopped = || {
+            cancelled.load(Ordering::Acquire)
+                || session.is_revoked()
+                || session.cache_key() != expected_key
+        };
+        if stopped() {
+            return Ok(None);
+        }
+        if !session.is_native() {
+            return Err(LibraryManifestError::Unavailable);
+        }
+        let deadline = Instant::now() + DEADLINE;
+        let reader = NativeSelectedReader {
+            session,
+            key: expected_key,
+            cancelled,
+            deadline,
+        };
+        build_selected_manifest(parent, &roots, expected_key, deadline, stopped, &reader).await
+    }
+
     /// Enumerate a single selected direct folder and all ordinary descendants
     /// in the same drive, from observed accessible pages only. This is not a
     /// snapshot, does not verify ACL completeness, and creates nothing.
@@ -728,15 +1126,8 @@ impl Graph {
         listed: &DriveEntry,
         cancelled: &AtomicBool,
     ) -> Result<Option<LibraryFolderManifest>> {
-        if !listed.is_folder()
-            || !listed.can_modify_in(parent)
-            || !path_id(&parent.drive_id)
-            || !path_id(&parent.item_id)
-            || !path_id(&listed.id)
-            || !valid_name(&listed.name)
-        {
-            return Err(LibraryManifestError::Changed);
-        }
+        let roots = selected_root_expectations(parent, std::slice::from_ref(listed))?;
+        let expected = roots.first().ok_or(LibraryManifestError::Changed)?;
         let session = self.session();
         let key = session.cache_key();
         let stopped = || {
@@ -764,16 +1155,8 @@ impl Graph {
         if root.status != 200 {
             return Err(LibraryManifestError::Unavailable);
         }
-        let item = parse_item(&root.body, &parent.drive_id, &parent.item_id, &[])?;
-        if item.kind != LibraryManifestKind::Folder
-            || item.id != listed.id
-            || item.components != [listed.name.clone()]
-            || Some(item.e_tag.as_str()) != listed.e_tag.as_deref()
-        {
-            return Err(LibraryManifestError::Changed);
-        }
         let mut builder = Builder::new(&parent.drive_id, &parent.item_id, key);
-        builder.insert(item)?;
+        builder.insert_verified_root(expected, &root.body)?;
         let mut total_pages = 0;
         while let Some((folder, path)) = builder.pending.pop_front() {
             let mut url = format!(
@@ -865,26 +1248,43 @@ impl Graph {
             if stopped() {
                 return Ok(false);
             }
-            let url = format!(
-                "{}?$select={SELECT}",
-                urls::drive_item(&manifest.drive_id, &expected.id)
-            );
-            let response = timeout_at(deadline, session.request(Method::Get, &url, &scope, None))
-                .await
-                .map_err(|_| LibraryManifestError::Limit)?
-                .map_err(|_| LibraryManifestError::Unavailable)?;
-            if stopped() {
-                return Ok(false);
-            }
-            if response.status != 200 {
-                return Err(LibraryManifestError::Unavailable);
-            }
-            let actual = parse_item(
-                &response.body,
-                &manifest.drive_id,
-                &expected.parent_id,
-                &components,
-            )?;
+            let actual = if manifest.strict_metadata {
+                let Some(actual) = strict_observe_item(
+                    session,
+                    manifest,
+                    expected,
+                    &components,
+                    cancelled,
+                    deadline,
+                )
+                .await?
+                else {
+                    return Ok(false);
+                };
+                actual
+            } else {
+                let url = format!(
+                    "{}?$select={SELECT}",
+                    urls::drive_item(&manifest.drive_id, &expected.id)
+                );
+                let response =
+                    timeout_at(deadline, session.request(Method::Get, &url, &scope, None))
+                        .await
+                        .map_err(|_| LibraryManifestError::Limit)?
+                        .map_err(|_| LibraryManifestError::Unavailable)?;
+                if stopped() {
+                    return Ok(false);
+                }
+                if response.status != 200 {
+                    return Err(LibraryManifestError::Unavailable);
+                }
+                parse_item(
+                    &response.body,
+                    &manifest.drive_id,
+                    &expected.parent_id,
+                    &components,
+                )?
+            };
             if &actual != expected {
                 return Err(LibraryManifestError::Changed);
             }
@@ -930,6 +1330,467 @@ mod tests {
         (parent, listed, raw)
     }
 
+    struct SelectedScript(std::sync::Mutex<VecDeque<(String, Option<ArchiveMetadataReply>)>>);
+
+    impl SelectedMetadataReader for SelectedScript {
+        fn read<'a>(
+            &'a self,
+            request: ArchiveMetadataRequest<'a>,
+        ) -> impl std::future::Future<Output = Result<Option<ArchiveMetadataReply>>> + Send + 'a
+        {
+            async move {
+                let (expected, reply) = self
+                    .0
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("unexpected metadata read");
+                let actual = match request {
+                    ArchiveMetadataRequest::Item {
+                        drive,
+                        parent,
+                        item,
+                    } => {
+                        assert_eq!(drive, "b!drive");
+                        assert_eq!(parent, "parent");
+                        format!("item:{item}")
+                    }
+                    ArchiveMetadataRequest::Children {
+                        drive,
+                        folder,
+                        cursor,
+                    } => {
+                        assert_eq!(drive, "b!drive");
+                        assert!(cursor.is_none(), "unexpected continuation");
+                        format!("children:{folder}")
+                    }
+                };
+                assert_eq!(actual, expected);
+                Ok(reply)
+            }
+        }
+    }
+
+    fn projected(id: &str, parent: &str, name: &str, folder: bool) -> ArchiveMetadataEntry {
+        ArchiveMetadataEntry {
+            id: id.into(),
+            parent_id: parent.into(),
+            name: name.into(),
+            e_tag: "\"v1\"".into(),
+            kind: if folder {
+                ArchiveMetadataKind::Folder
+            } else {
+                ArchiveMetadataKind::File { size: 42 }
+            },
+        }
+    }
+
+    fn reply(entries: Vec<ArchiveMetadataEntry>) -> Option<ArchiveMetadataReply> {
+        Some(ArchiveMetadataReply {
+            entries,
+            next: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn selected_archive_strict_traversal_checks_all_roots_before_shared_bfs() {
+        let (parent, first, _) = fixture();
+        let other: DriveEntry =
+            serde_json::from_value(item("other", "parent", "Other", true)).unwrap();
+        let direct: DriveEntry =
+            serde_json::from_value(item("direct", "parent", "Report.docx", false)).unwrap();
+        let roots = selected_root_expectations(&parent, &[first, other, direct]).unwrap();
+        let script = SelectedScript(std::sync::Mutex::new(VecDeque::from([
+            (
+                "item:selected".into(),
+                reply(vec![projected("selected", "parent", "Archive", true)]),
+            ),
+            (
+                "item:other".into(),
+                reply(vec![projected("other", "parent", "Other", true)]),
+            ),
+            (
+                "item:direct".into(),
+                reply(vec![projected("direct", "parent", "Report.docx", false)]),
+            ),
+            (
+                "children:selected".into(),
+                reply(vec![projected("nested", "selected", "Empty", true)]),
+            ),
+            (
+                "children:other".into(),
+                reply(vec![projected("inner", "other", "Inner.docx", false)]),
+            ),
+            ("children:nested".into(), reply(vec![])),
+        ])));
+        let manifest = build_selected_manifest(
+            &parent,
+            &roots,
+            (7, 8),
+            Instant::now() + DEADLINE,
+            || false,
+            &script,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(script.0.lock().unwrap().is_empty());
+        assert!(manifest.strict_metadata);
+        assert_eq!(manifest.entries.len(), 5);
+        assert_eq!(manifest.total_file_bytes(), 84);
+        assert_eq!(manifest.session_key, (7, 8));
+        assert_eq!(manifest.chain("direct").unwrap().len(), 1);
+        assert_eq!(manifest.chain("nested").unwrap().len(), 2);
+        assert_eq!(manifest.chain("inner").unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn selected_archive_strict_traversal_rejects_changed_stopped_or_alias_without_partial_plan()
+     {
+        let (parent, first, _) = fixture();
+        let direct: DriveEntry =
+            serde_json::from_value(item("direct", "parent", "Report.docx", false)).unwrap();
+        let roots = selected_root_expectations(&parent, &[first, direct]).unwrap();
+        let mut changed = projected("direct", "parent", "Report.docx", false);
+        changed.kind = ArchiveMetadataKind::File { size: 43 };
+        for reply_two in [None, reply(vec![changed])] {
+            let is_stopped = reply_two.is_none();
+            let script = SelectedScript(std::sync::Mutex::new(VecDeque::from([
+                (
+                    "item:selected".into(),
+                    reply(vec![projected("selected", "parent", "Archive", true)]),
+                ),
+                ("item:direct".into(), reply_two),
+            ])));
+            let result = build_selected_manifest(
+                &parent,
+                &roots,
+                (7, 8),
+                Instant::now() + DEADLINE,
+                || false,
+                &script,
+            )
+            .await;
+            if is_stopped {
+                assert_eq!(result, Ok(None));
+            } else {
+                assert_eq!(result, Err(LibraryManifestError::Changed));
+            }
+            assert!(script.0.lock().unwrap().is_empty());
+        }
+        let script = SelectedScript(std::sync::Mutex::new(VecDeque::from([
+            (
+                "item:selected".into(),
+                reply(vec![projected("selected", "parent", "Archive", true)]),
+            ),
+            (
+                "item:direct".into(),
+                reply(vec![projected("direct", "parent", "Report.docx", false)]),
+            ),
+            (
+                "children:selected".into(),
+                reply(vec![projected("direct", "selected", "Alias.docx", false)]),
+            ),
+        ])));
+        assert_eq!(
+            build_selected_manifest(
+                &parent,
+                &roots,
+                (7, 8),
+                Instant::now() + DEADLINE,
+                || false,
+                &script
+            )
+            .await,
+            Err(LibraryManifestError::InvalidEntry)
+        );
+        assert!(script.0.lock().unwrap().is_empty());
+        assert!(
+            projected_item(projected("bad", "parent", "CON.txt", false), "parent", &[]).is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn selected_archive_strict_traversal_bounds_total_across_all_roots() {
+        let (parent, _, _) = fixture();
+        let mut listed = Vec::new();
+        let mut steps = VecDeque::new();
+        for root in ["one", "two", "three"] {
+            listed.push(serde_json::from_value(item(root, "parent", root, true)).unwrap());
+            steps.push_back((
+                format!("item:{root}"),
+                reply(vec![projected(root, "parent", root, true)]),
+            ));
+        }
+        let roots = selected_root_expectations(&parent, &listed).unwrap();
+        for root in ["one", "two", "three"] {
+            let entries = (0..200)
+                .map(|i| {
+                    let id = format!("{root}{i}");
+                    projected(&id, root, &id, false)
+                })
+                .collect();
+            steps.push_back((format!("children:{root}"), reply(entries)));
+        }
+        let script = SelectedScript(std::sync::Mutex::new(steps));
+        assert_eq!(
+            build_selected_manifest(
+                &parent,
+                &roots,
+                (7, 8),
+                Instant::now() + DEADLINE,
+                || false,
+                &script
+            )
+            .await,
+            Err(LibraryManifestError::Limit)
+        );
+        assert!(script.0.lock().unwrap().is_empty());
+        assert_eq!(
+            build_selected_manifest(&parent, &roots, (7, 8), Instant::now(), || false, &script)
+                .await,
+            Err(LibraryManifestError::Limit)
+        );
+        assert_eq!(
+            build_selected_manifest(
+                &parent,
+                &roots,
+                (7, 8),
+                Instant::now() + DEADLINE,
+                || true,
+                &script
+            )
+            .await,
+            Ok(None)
+        );
+    }
+
+    #[tokio::test]
+    async fn selected_archive_native_entry_refuses_page_only_and_stale_before_metadata() {
+        let tab = session::TabChannel::new(false);
+        let session = session::Session::with_transport(
+            std::sync::Arc::new(ReadTab(tab.control.clone())),
+            session::SessionConfig {
+                native_http: false,
+                apps: &[session::App::Teams],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let graph = Graph::new(session.clone());
+        let (parent, first, _) = fixture();
+        let direct: DriveEntry =
+            serde_json::from_value(item("direct", "parent", "Report.docx", false)).unwrap();
+        let listed = [first, direct];
+        let cancel = AtomicBool::new(false);
+        let key = session.cache_key();
+        assert_eq!(
+            graph
+                .prepare_selected_folder_download(&parent, &listed, key, &cancel)
+                .await,
+            Err(LibraryManifestError::Unavailable)
+        );
+        assert_eq!(
+            graph
+                .prepare_selected_folder_download(
+                    &parent,
+                    &listed,
+                    (key.0, key.1.wrapping_add(1)),
+                    &cancel
+                )
+                .await,
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn selected_archive_roots_are_explicit_and_independently_revalidated() {
+        let (parent, first, _) = fixture();
+        let other_raw = item("other", "parent", "Other", true);
+        let file_raw = item("direct", "parent", "Report.docx", false);
+        let listed = vec![
+            first,
+            serde_json::from_value(other_raw.clone()).unwrap(),
+            serde_json::from_value(file_raw.clone()).unwrap(),
+        ];
+        let roots = selected_root_expectations(&parent, &listed).unwrap();
+        let mut builder = Builder::new(&parent.drive_id, &parent.item_id, (0, 0));
+        builder
+            .insert_verified_root(&roots[0], &fixture().2)
+            .unwrap();
+        builder.insert_verified_root(&roots[1], &other_raw).unwrap();
+        let mut changed = file_raw.clone();
+        changed["size"] = json!(43);
+        assert_eq!(
+            builder.insert_verified_root(&roots[2], &changed),
+            Err(LibraryManifestError::Changed)
+        );
+        builder.insert_verified_root(&roots[2], &file_raw).unwrap();
+        builder
+            .insert(
+                parse_item(
+                    &item("nested", "other", "Nested.docx", false),
+                    "b!drive",
+                    "other",
+                    &["Other".into()],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(builder.manifest.total_file_bytes(), 84);
+        assert_eq!(
+            builder
+                .manifest
+                .chain("direct")
+                .unwrap()
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            ["direct"]
+        );
+        assert_eq!(
+            builder
+                .manifest
+                .chain("nested")
+                .unwrap()
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            ["other", "nested"]
+        );
+        assert_eq!(builder.manifest.chain("selected").unwrap().len(), 1);
+        assert_eq!(operation_request_budget(&builder.manifest), Ok(16));
+        assert_eq!(
+            builder.insert(
+                parse_item(
+                    &item("direct", "other", "Alias", false),
+                    "b!drive",
+                    "other",
+                    &["Other".into()]
+                )
+                .unwrap()
+            ),
+            Err(LibraryManifestError::InvalidEntry)
+        );
+        builder
+            .insert(
+                parse_item(
+                    &item("unselected", "parent", "Unselected", false),
+                    "b!drive",
+                    "parent",
+                    &[],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            builder.manifest.chain("unselected"),
+            Err(LibraryManifestError::InvalidEntry)
+        );
+        // The archive budget must reject a stray empty folder too, even
+        // though it would never be opened by the file stream.
+        let mut builder = Builder::new("b!drive", "parent", (0, 0));
+        builder
+            .insert_verified_root(&roots[0], &fixture().2)
+            .unwrap();
+        builder
+            .insert(
+                parse_item(
+                    &item("stray", "parent", "Stray", true),
+                    "b!drive",
+                    "parent",
+                    &[],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            operation_request_budget(&builder.manifest),
+            Err(FolderDownloadError::Manifest(
+                LibraryManifestError::InvalidEntry
+            ))
+        );
+    }
+
+    #[test]
+    fn selected_archive_budget_is_global_across_individually_valid_roots() {
+        let mut builder = Builder::new("b!drive", "parent", (0, 0));
+        for root in ["one", "two"] {
+            builder
+                .insert_root(
+                    parse_item(&item(root, "parent", root, true), "b!drive", "parent", &[])
+                        .unwrap(),
+                )
+                .unwrap();
+            for index in 0..200 {
+                let id = format!("{root}{index}");
+                builder
+                    .insert(
+                        parse_item(
+                            &item(&id, root, &id, false),
+                            "b!drive",
+                            root,
+                            &[root.into()],
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+            }
+            if root == "one" {
+                assert!(operation_request_budget(&builder.manifest).is_ok());
+            }
+        }
+        assert_eq!(
+            operation_request_budget(&builder.manifest),
+            Err(FolderDownloadError::Limit)
+        );
+        assert_eq!(builder.manifest.entries.len(), 402);
+    }
+
+    #[test]
+    fn selected_archive_roots_reject_duplicates_foreign_items_and_limits() {
+        let (parent, first, _) = fixture();
+        assert_eq!(
+            selected_root_expectations(&parent, &[first.clone(), first.clone()]),
+            Err(LibraryManifestError::Changed)
+        );
+        let mut alias = first.clone();
+        alias.id = "other".into();
+        alias.name = "ARCHIVE".into();
+        assert_eq!(
+            selected_root_expectations(&parent, &[first.clone(), alias]),
+            Err(LibraryManifestError::Changed)
+        );
+        let mut foreign: DriveEntry =
+            serde_json::from_value(item("direct", "parent", "Report.docx", false)).unwrap();
+        foreign.parent_item_id = Some("different".into());
+        assert_eq!(
+            selected_root_expectations(&parent, &[first.clone(), foreign.clone()]),
+            Err(LibraryManifestError::Changed)
+        );
+        foreign.parent_item_id = Some("parent".into());
+        foreign.size = MAX_BYTES + 1;
+        assert_eq!(
+            selected_root_expectations(&parent, &[first.clone(), foreign]),
+            Err(LibraryManifestError::Limit)
+        );
+        let mut many = vec![first];
+        for i in 1..MAX_SELECTED_ROOTS {
+            let id = format!("root{i}");
+            many.push(serde_json::from_value(item(&id, "parent", &id, false)).unwrap());
+        }
+        assert_eq!(
+            selected_root_expectations(&parent, &many).unwrap().len(),
+            MAX_SELECTED_ROOTS
+        );
+        many.push(many[0].clone());
+        assert_eq!(
+            selected_root_expectations(&parent, &many),
+            Err(LibraryManifestError::Limit)
+        );
+    }
+
     #[test]
     fn folder_download_sequence_rejects_reuse_and_incomplete_archive() {
         let mut builder = Builder::new("b!drive", "parent", (0, 0));
@@ -940,7 +1801,7 @@ mod tests {
             &[],
         )
         .unwrap();
-        builder.insert(root).unwrap();
+        builder.insert_root(root).unwrap();
         builder
             .insert(
                 parse_item(
@@ -1002,7 +1863,7 @@ mod tests {
             &[],
         )
         .unwrap();
-        builder.insert(root).unwrap();
+        builder.insert_root(root).unwrap();
         builder
             .insert(
                 parse_item(
@@ -1047,7 +1908,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut builder = Builder::new("b!drive", "parent", session.cache_key());
         builder
-            .insert(
+            .insert_root(
                 parse_item(
                     &item("selected", "parent", "Archive", true),
                     "b!drive",
@@ -1093,7 +1954,7 @@ mod tests {
             let mut builder = Builder::new("b!drive", "parent", session.cache_key());
             let root = item("selected", "parent", "Archive", true);
             builder
-                .insert(parse_item(&root, "b!drive", "parent", &[]).unwrap())
+                .insert_root(parse_item(&root, "b!drive", "parent", &[]).unwrap())
                 .unwrap();
             let mut operation = FolderDownloadOperation {
                 graph: &graph,
@@ -1229,7 +2090,7 @@ mod tests {
             &[],
         )
         .unwrap();
-        builder.insert(root).unwrap();
+        builder.insert_root(root).unwrap();
         let path = vec!["Archive".to_owned()];
         let first = parse_item(
             &item("one", "selected", "Report", false),

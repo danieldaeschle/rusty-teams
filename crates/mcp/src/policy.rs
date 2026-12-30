@@ -60,6 +60,8 @@ pub struct AgentPolicy {
     pub allowed_host: Option<String>,
     /// Conversations with a running write window: readable and writable while it lasts.
     pub granted: BTreeSet<String>,
+    /// Teams forbids copying out of these, so agents do not read them, whatever else is allowed.
+    pub copy_blocked: BTreeSet<String>,
 }
 
 impl Default for AgentPolicy {
@@ -85,6 +87,7 @@ impl Default for AgentPolicy {
             settings: false,
             allowed_host: None,
             granted: BTreeSet::new(),
+            copy_blocked: BTreeSet::new(),
         }
     }
 }
@@ -187,6 +190,7 @@ impl AgentPolicy {
 
     pub fn can_read(&self, kind: ConversationKind, conversation_id: &str) -> bool {
         self.enabled
+            && !self.copy_blocked.contains(conversation_id)
             && (self.access(kind).allows(conversation_id) || self.granted.contains(conversation_id))
     }
 
@@ -232,6 +236,7 @@ impl AgentPolicy {
 
     pub fn can_read_any_kind(&self, conversation_id: &str) -> bool {
         self.enabled
+            && !self.copy_blocked.contains(conversation_id)
             && (self.chats.allows(conversation_id)
                 || self.channels.allows(conversation_id)
                 || self.granted.contains(conversation_id))

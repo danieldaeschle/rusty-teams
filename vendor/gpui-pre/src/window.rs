@@ -6980,6 +6980,24 @@ impl Window {
         self.a11y.activate_for_test();
     }
 
+    /// Does what a screen reader's request does, on the only node whose label starts with `label`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn request_a11y_action_for_test(
+        &mut self,
+        label: &str,
+        action: accesskit::Action,
+        cx: &mut App,
+    ) {
+        let target_node = self.a11y.node_labelled(label).expect("one node");
+        let request = accesskit::ActionRequest {
+            action,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node,
+            data: None,
+        };
+        self.handle_a11y_action(request, cx);
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()

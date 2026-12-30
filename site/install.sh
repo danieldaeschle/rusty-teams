@@ -11,23 +11,26 @@
 set -eu
 
 REPO="danieldaeschle/rusty-teams"
-API="https://api.github.com/repos/$REPO/releases"
+# By number, which stays the same when the repository moves to another owner.
+API="https://api.github.com/repositories/1409045630/releases"
 # The public halves of the release signing key, the same as RELEASE_PUBLIC_KEY of the builds.
 PUBLIC_KEYS="DVs5kaAXBQW5hJghxqqTl5YEEWTYtaPJGwYcnBkt5cU= aQO8Hgv6sosAY2U2GwgPBkOR81bvssSCIyoeRZkP6zE="
 
 channel="stable"
 version=""
 prefix=""
+check_signature="yes"
 work=""
 staged_file=""
 
 usage() {
   cat <<'EOF'
-Usage: install [--nightly | --version X.Y.Z] [--prefix DIR]
+Usage: install [--nightly | --version X.Y.Z] [--prefix DIR] [--no-signature]
 
   --nightly        newest build, pre-releases included
   --version X.Y.Z  that release, e.g. 0.10.1 or 0.11.0-nightly.202612170836
   --prefix DIR     install the plain binary (Linux) or the app (macOS) into DIR
+  --no-signature   install although this computer cannot check the signature
   --help           show this help
 EOF
 }
@@ -57,6 +60,7 @@ parse_args() {
       esac
       shift
       ;;
+    --no-signature) check_signature="no" ;;
     -h | --help)
       usage
       exit 0
@@ -120,12 +124,21 @@ expected_hash() {
   return 0
 }
 
-# Releases from before the list was signed: up to 0.12.0, and the nightlies of 2026.
-is_unsigned_release() {
-  case "$1" in
-  v0.[0-9].* | v0.1[0-2].* | v*-nightly.2026*) return 0 ;;
-  esac
-  return 1
+# The releases from before the list was signed, each with the SHA-256 of its SHA256SUMS.
+UNSIGNED_RELEASES="
+v0.11.0 94231973f3165d27e2234b260dce43e0cdca27300807608920d763fd794cc206
+v0.12.0-nightly.202612230854 64322cc1d5e883412437251738a3c9dc51f5e682bfb419a50ec0bd9a77f5297b
+v0.12.0 fcb016b9ba73b56b3c627661de5c6e032890647ef83e96282e98ff2b6c0a4051
+v0.13.0-nightly.202612240859 ebbab0ef0647c05e185780cba09c99fbb3cd234f381cd828f448e7789221e5a3
+v0.13.0-nightly.202612250913 61d566e1de6d05a75d6e6a559753211e9ccd86339f40c85b0e2925d8077f7daa
+v0.13.0-nightly.202612260848 abd5e800517b8de3304bbb9015e7901d1504d0410a1b9ace8b2f1865bf83503d
+v0.13.0-nightly.202612270900 56b9f5b0121806cbf221ad4d3893b4fffeef0460797970a31928391b64fab05d
+v0.13.0-nightly.202612280958 5ff20f20361ea3bd0cbf121605c46b9c02dc3f99f266e3077f779c28109dff48
+"
+
+# True when the SHA256SUMS in $work is the one that release $1 had.
+is_known_unsigned_release() {
+  printf '%s\n' "$UNSIGNED_RELEASES" | grep -qxF "$1 $(sha256_of "$work/SHA256SUMS")"
 }
 
 # True when openssl knows Ed25519 signatures. The LibreSSL of macOS and openssl 1 do not.
@@ -135,11 +148,15 @@ can_verify() {
 
 # Stops unless a release key signed the SHA256SUMS in $work. $1 is the folder of the release.
 verify_checksum_list() {
-  if is_unsigned_release "${1##*/}"; then
-    say "This release has no signed checksums yet"
+  if is_known_unsigned_release "${1##*/}"; then
+    say "This release is from before the checksums were signed; its list is the known one"
     return 0
   fi
   if ! can_verify; then
+    # A Mac has no openssl 3 of its own. The app goes to /Applications without administrator rights.
+    if [ "$check_signature" = "yes" ] && [ "$(uname -s)" != "Darwin" ]; then
+      fail "the signature of the release needs openssl 3 to be checked, nothing installed; --no-signature installs without the check"
+    fi
     say "The signature of the checksums was not checked: that needs openssl 3"
     return 0
   fi
@@ -163,6 +180,12 @@ verify_checksum_list() {
 download_verified() {
   url="$1"
   file="$work/${url##*/}"
+  tag="${url%/*}"
+  tag="${tag##*/}"
+  case "${url##*/}" in
+  rusty-teams-"${tag#v}"-*) ;;
+  *) fail "${url##*/} is not from the release $tag, nothing installed" ;;
+  esac
   say "Downloading ${url##*/}"
   fetch -o "$file" "$url"
   fetch -o "$work/SHA256SUMS" "${url%/*}/SHA256SUMS"

@@ -73,7 +73,7 @@ pub fn utc_of(zone: &impl TimeZone, date: NaiveDate, time: NaiveTime) -> Option<
         .map(|moment| moment.with_timezone(&Utc))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormValues {
     pub subject: String,
     pub date: Option<NaiveDate>,
@@ -263,7 +263,12 @@ pub(super) fn draft_with_times(
         return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
     }
     let times = if values.options.all_day {
-        all_day_times(date, end_date)
+        let times = all_day_times(date, end_date);
+        EventTimes {
+            start: start.unwrap_or(times.start),
+            end: end.unwrap_or(times.end),
+            ..times
+        }
     } else {
         let typed = (date.and_time(values.start), end_date.and_time(values.end));
         timed(typed, zone, time_zone_name.as_deref(), start, end)?
@@ -413,6 +418,7 @@ impl AppState {
         }
         let accounts = store::load_calendar_accounts(&self.store);
         let (teams_account, store) = (self.account.clone(), self.store.clone());
+        let log = self.diagnostics.clone();
         self.spawn_calendar_write(
             "calls.meeting.err_read_only",
             move |launcher| async move {
@@ -422,6 +428,7 @@ impl AppState {
                     accounts,
                     teams_account,
                     store,
+                    log,
                 )
                 .await
                 .map(|created| created.warning)

@@ -33,7 +33,7 @@ impl Composer {
     }
 
     /// Chats only, as in Teams, and not while something else is written or edited.
-    fn offers_voice(&self, cx: &App) -> bool {
+    pub(super) fn offers_voice(&self, cx: &App) -> bool {
         self.voice.is_some()
             || self.editing.is_none()
                 && self.replies.is_empty()
@@ -82,7 +82,7 @@ impl Composer {
         self.voice = self.unsent_voice.remove(conversation_id).map(Voice::Kept);
     }
 
-    fn press_voice(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn press_voice(&mut self, cx: &mut Context<Self>) {
         match self.voice.take() {
             None => {
                 self.voice = Some(Voice::Recording(self.app.read(cx).record_voice()));

@@ -9,11 +9,12 @@ use teams_core::is_notes_chat;
 
 use super::{ConversationView, HEADER_COMPACT_GAP, HEADER_GAP, ViewMode};
 use crate::app_state::{AppState, Selection};
+use crate::call::has_group_room;
 use crate::data::Directory;
-use crate::find_in_chat::find_in_chat;
 use crate::i18n::tr;
 use crate::theme;
 use crate::views::avatar::status_glyph;
+use crate::views::call_people::call_faces;
 use crate::views::channel_menu::channel_menu;
 use crate::views::chat_menu::{ChatMenuTarget, MenuContext, chat_menu};
 use crate::views::composer::plus_menu::chat_invitees;
@@ -49,7 +50,7 @@ impl ConversationView {
                 .ghost()
                 .size(px(BUTTON_SIZE))
                 .rounded(px(8.))
-                .tooltip(find_in_chat())
+                .tooltip(self.find_label(cx))
                 .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx)))
                 .into_any_element(),
         )
@@ -106,9 +107,10 @@ impl ConversationView {
     /// them, and Copilot is not always there, so the header is measured with each.
     pub(super) fn header_layout_id(&self, chat_id: &str) -> String {
         let meeting = if self.header_in_meeting.get() {
-            "back"
+            "back".to_owned()
         } else {
-            "join"
+            let (faces, digits) = self.header_call_faces.get();
+            format!("join{faces}+{digits}")
         };
         let copilot = if self.header_has_copilot.get() {
             "copilot"
@@ -122,6 +124,35 @@ impl ConversationView {
     pub(super) fn is_in_meeting(&self, state: &AppState) -> bool {
         let current = self.current.as_ref();
         current.is_some_and(|current| state.is_in_meeting_of(current.selection.conversation_id()))
+    }
+
+    /// Only while the header shows the call: a chat that is left, covered or hidden is not followed.
+    pub(super) fn follow_chat_call(&mut self, cx: &mut Context<Self>) {
+        let chat_id = self
+            .header_chat_id()
+            .filter(|_| !self.is_out_of_sight(cx) && (!self.pinned || self.popped_out))
+            .filter(|chat_id| self.app.read(cx).running_meeting(chat_id).is_some())
+            .map(str::to_owned);
+        let followed = self.chat_call.take();
+        self.chat_call = chat_id.and_then(|chat_id| {
+            self.app.update(cx, |state, cx| {
+                state.follow_chat_call(&chat_id, followed, cx)
+            })
+        });
+    }
+
+    pub(super) fn call_faces(&self, state: &AppState) -> (usize, usize) {
+        let mut chats = state.sidebar.chats.iter();
+        self.header_chat_id()
+            .filter(|chat_id| chats.any(|chat| chat.id == *chat_id && has_group_room(chat)))
+            .and_then(|chat_id| state.running_call_attendance(chat_id))
+            .map_or((0, 0), |attendance| {
+                let (faces, more) = call_faces(&attendance);
+                (
+                    faces,
+                    more.checked_ilog10().map_or(0, |tens| tens as usize + 1),
+                )
+            })
     }
 
     pub(super) fn refresh_join_button(&self, cx: &mut Context<Self>) {
@@ -196,6 +227,7 @@ impl ConversationView {
         let context = MenuContext::new(&self.app, cx);
         let view = cx.entity().downgrade();
         let details_label = self.details_label();
+        let find_label = self.find_label(cx);
         let copilot_label = self.copilot_offered(cx).then(|| self.copilot_label(cx));
         Some(
             Button::new(CHAT_HEADER_MORE_TAG)
@@ -212,6 +244,7 @@ impl ConversationView {
                             view.clone(),
                             copilot_label.clone(),
                             details_label.clone(),
+                            find_label.clone(),
                         )
                     } else {
                         popup
@@ -233,11 +266,12 @@ fn overflow_items(
     view: WeakEntity<ConversationView>,
     copilot_label: Option<String>,
     details_label: String,
+    find_label: String,
 ) -> PopupMenu {
     let (find_view, details_view) = (view.clone(), view.clone());
     popup
         .item(
-            PopupMenuItem::new(find_in_chat())
+            PopupMenuItem::new(find_label)
                 .icon(menu_icon(IconName::Search))
                 .on_click(move |_, window, cx| {
                     find_view

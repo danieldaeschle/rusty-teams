@@ -52,9 +52,9 @@ const LANGUAGE_REGIONS: [(&str, &str); 5] = [
     ("fa", "ir"),
 ];
 /// Languages that write a decimal comma (CLDR), except the locales below.
-const DECIMAL_COMMA_LANGUAGES: [&str; 17] = [
+const DECIMAL_COMMA_LANGUAGES: [&str; 18] = [
     "de", "fr", "it", "es", "pt", "nl", "sv", "da", "nb", "no", "fi", "pl", "cs", "sk", "ru", "tr",
-    "uk",
+    "uk", "el",
 ];
 const DECIMAL_POINT_LOCALES: [&str; 4] = ["de-ch", "de-li", "it-ch", "es-mx"];
 const TWELVE_HOUR_CLOCK: &str = "%-I:%M %p";
@@ -81,6 +81,8 @@ struct UnitDates {
     /// "至" ("2026/12/14至2026/12/18").
     range_elides: bool,
     range_joiner: &'static str,
+    /// Between the date and the weekday after it.
+    weekday_joiner: &'static str,
 }
 
 static KOREAN_DATES: UnitDates = UnitDates {
@@ -93,6 +95,7 @@ static KOREAN_DATES: UnitDates = UnitDates {
     meridiem: ["오전", "오후"],
     range_elides: true,
     range_joiner: "~",
+    weekday_joiner: " ",
 };
 
 static TAIWAN_DATES: UnitDates = UnitDates {
@@ -105,6 +108,25 @@ static TAIWAN_DATES: UnitDates = UnitDates {
     meridiem: ["上午", "下午"],
     range_elides: false,
     range_joiner: "至",
+    weekday_joiner: " ",
+};
+
+static CHINA_DATES: UnitDates = UnitDates {
+    clock: "%p%-I:%M",
+    hour: "%p%-I时",
+    range_elides: true,
+    weekday_joiner: "",
+    ..TAIWAN_DATES
+};
+
+static JAPANESE_DATES: UnitDates = UnitDates {
+    clock: "%p%-I:%M",
+    hour: "%p%-I時",
+    meridiem: ["午前", "午後"],
+    range_elides: true,
+    range_joiner: "～",
+    weekday_joiner: "",
+    ..TAIWAN_DATES
 };
 
 impl UnitDates {
@@ -198,7 +220,8 @@ pub fn clock_label_in(style: Option<DateStyle>, time: &impl Timelike) -> String 
 
 /// "오후 1시": a whole hour of the 12-hour clock, when the regional format writes units.
 pub fn unit_hour_label(hour: u32) -> Option<String> {
-    let units = current_date_style()?.units?;
+    let style = current_date_style().filter(DateStyle::twelve_hour)?;
+    let units = style.units?;
     let time = NaiveTime::from_hms_opt(hour, 0, 0)?;
     let pattern = units.spell_meridiem(units.hour, hour);
     Some(time.format(&pattern).to_string())
@@ -254,6 +277,105 @@ pub fn calendar_day_number(date: NaiveDate) -> String {
 /// Month name in the app language (`calendar.month.mNN`), not chrono's English `%B`.
 pub fn month_name(date: NaiveDate) -> String {
     crate::ui_locale::tr(&format!("calendar.month.m{:02}", date.month()))
+}
+
+/// Greek has another ending beside a day, and the catalog has only the one that stands alone.
+const GREEK_MONTHS_OF_A_DAY: [&str; 12] = [
+    "Ιανουαρίου",
+    "Φεβρουαρίου",
+    "Μαρτίου",
+    "Απριλίου",
+    "Μαΐου",
+    "Ιουνίου",
+    "Ιουλίου",
+    "Αυγούστου",
+    "Σεπτεμβρίου",
+    "Οκτωβρίου",
+    "Νοεμβρίου",
+    "Δεκεμβρίου",
+];
+
+const POLISH_MONTHS_OF_A_DAY: [&str; 12] = [
+    "stycznia",
+    "lutego",
+    "marca",
+    "kwietnia",
+    "maja",
+    "czerwca",
+    "lipca",
+    "sierpnia",
+    "września",
+    "października",
+    "listopada",
+    "grudnia",
+];
+const RUSSIAN_MONTHS_OF_A_DAY: [&str; 12] = [
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
+];
+const UKRAINIAN_MONTHS_OF_A_DAY: [&str; 12] = [
+    "січня",
+    "лютого",
+    "березня",
+    "квітня",
+    "травня",
+    "червня",
+    "липня",
+    "серпня",
+    "вересня",
+    "жовтня",
+    "листопада",
+    "грудня",
+];
+const SLOVAK_MONTHS_OF_A_DAY: [&str; 12] = [
+    "januára",
+    "februára",
+    "marca",
+    "apríla",
+    "mája",
+    "júna",
+    "júla",
+    "augusta",
+    "septembra",
+    "októbra",
+    "novembra",
+    "decembra",
+];
+
+/// Month name beside a day: "December", but "Δεκεμβρίου" and not "Δεκέμβριος".
+pub fn month_name_of_a_day(date: NaiveDate) -> String {
+    let months = match crate::ui_locale::active_language().as_str() {
+        "el" => GREEK_MONTHS_OF_A_DAY,
+        "pl" => POLISH_MONTHS_OF_A_DAY,
+        "ru" => RUSSIAN_MONTHS_OF_A_DAY,
+        "sk" => SLOVAK_MONTHS_OF_A_DAY,
+        "uk" => UKRAINIAN_MONTHS_OF_A_DAY,
+        "es" | "fr" | "it" | "nl" | "pt-BR" => return month_name(date).to_lowercase(),
+        _ => return month_name(date),
+    };
+    months[date.month0() as usize].to_owned()
+}
+
+/// The word between day and month, the one before the year, and what follows it, as
+/// `Intl.DateTimeFormat` writes a long date in the language of the app.
+fn date_words() -> [&'static str; 3] {
+    match crate::ui_locale::active_language().as_str() {
+        "es" | "pt-BR" => [" de ", " de ", ""],
+        "ru" => [" ", " ", " г."],
+        "uk" => [" ", " ", " р."],
+        "vi" => [" ", ", ", ""],
+        _ => [" ", " ", ""],
+    }
 }
 
 /// "November 2026" / "2026년 11월" — month title of the month grid.
@@ -322,7 +444,7 @@ pub fn calendar_range_label(start: NaiveDate, end: NaiveDate) -> String {
         date.format(style.map_or("%-d", |style| style.day_number()))
             .to_string()
     };
-    let (start_month, end_month) = (month_name(start), month_name(end));
+    let (start_month, end_month) = (month_name_of_a_day(start), month_name_of_a_day(end));
     if style.is_none_or(|style| style.month_first()) {
         let to = format!("{end_month} {}, {}", day(end), end.year());
         return if start == end {
@@ -348,6 +470,22 @@ pub fn calendar_range_label(start: NaiveDate, end: NaiveDate) -> String {
             format!("{}.–{to}", day(start))
         };
     }
+    if crate::ui_locale::active_language() != "en" {
+        let [before_month, before_year, after_year] = date_words();
+        let year = |date: NaiveDate| format!("{before_year}{}{after_year}", date.year());
+        let day = |date: NaiveDate| date.day();
+        let to = format!("{}{before_month}{end_month}{}", day(end), year(end));
+        return if start == end {
+            to
+        } else if start.year() != end.year() {
+            let from = format!("{}{before_month}{start_month}", day(start));
+            format!("{from}{} - {to}", year(start))
+        } else if start.month() != end.month() {
+            format!("{}{before_month}{start_month} - {to}", day(start))
+        } else {
+            format!("{}-{to}", day(start))
+        };
+    }
     let to = format!("{} {end_month}, {}", day(end), end.year());
     if start == end {
         to
@@ -367,15 +505,17 @@ pub fn date_style(locale: &str) -> DateStyle {
     let units = match locale.as_str() {
         "zh-tw" => Some(&TAIWAN_DATES),
         _ if language == "ko" => Some(&KOREAN_DATES),
+        _ if language == "zh" => Some(&CHINA_DATES),
+        _ if language == "ja" => Some(&JAPANESE_DATES),
         _ => None,
     };
     let twelve_hour = TWELVE_HOUR_LOCALES.contains(&locale.as_str());
     let clock = match units {
         // CLDR `ko` and `zh-TW` keep the 12-hour clock: "오후 2:30", "下午2:30".
-        Some(units) => units.clock,
-        None if !twelve_hour => "%H:%M",
-        None if locale == "en-au" || locale == "en-nz" || locale == "en-in" => "%-I:%M %P",
-        None => "%-I:%M %p",
+        Some(units) if units.weekday_joiner == " " => units.clock,
+        _ if !twelve_hour => "%H:%M",
+        _ if locale == "en-au" || locale == "en-nz" || locale == "en-in" => "%-I:%M %P",
+        _ => "%-I:%M %p",
     };
     let (day_month, day_month_year) = match language {
         _ if locale == "en-us" || locale == "en-ph" || locale == "en-ca" => {
@@ -456,8 +596,8 @@ pub fn weekday_date_year_label(date: NaiveDate) -> String {
 /// "Thursday, 16. November 2026" / "2026년 11월 16일 목요일": full weekday and the long date.
 pub fn weekday_long_date_label(date: NaiveDate) -> String {
     let weekday = weekday_name(date.weekday(), WeekdayWidth::Full);
-    if writes_units() {
-        return format!("{} {weekday}", long_date_label(date));
+    if let Some(units) = current_date_style().and_then(|style| style.units) {
+        return format!("{}{}{weekday}", long_date_label(date), units.weekday_joiner);
     }
     format!("{weekday}, {}", long_date_label(date))
 }
@@ -473,14 +613,16 @@ pub fn long_date_label(date: NaiveDate) -> String {
     if let Some(units) = style.and_then(|style| style.units) {
         return date.format(units.date).to_string();
     }
-    let month = month_name(date);
+    let month = month_name_of_a_day(date);
     let day = date.day();
     if style.is_none_or(|style| style.month_first()) {
         format!("{month} {day}, {}", date.year())
     } else if style.is_some_and(|style| style.day_month.ends_with('.')) {
         format!("{day}. {month} {}", date.year())
     } else {
-        format!("{day} {month} {}", date.year())
+        let [before_month, before_year, after_year] = date_words();
+        let year = date.year();
+        format!("{day}{before_month}{month}{before_year}{year}{after_year}")
     }
 }
 
@@ -505,9 +647,17 @@ fn is_cjk_ideograph(character: char) -> bool {
     )
 }
 
+/// As in Teams: brackets and punctuation do not count, and one word gives one letter.
 pub fn initials(name: &str) -> String {
-    let words: Vec<&str> = name
-        .split(|character: char| !character.is_alphanumeric())
+    let plain = without_brackets(name);
+    let plain = if plain.contains(char::is_alphanumeric) {
+        plain.as_str()
+    } else {
+        name
+    };
+    let words: Vec<&str> = plain
+        .split_whitespace()
+        .map(|word| word.trim_start_matches(|character: char| !character.is_alphanumeric()))
         .filter(|word| !word.is_empty())
         .collect();
     if let Some(first) = words
@@ -519,7 +669,7 @@ pub fn initials(name: &str) -> String {
     }
     let letters: Vec<char> = match words.as_slice() {
         [] => return "?".to_owned(),
-        [single] => single.chars().take(2).collect(),
+        [single] => single.chars().take(1).collect(),
         [first, .., last] => first.chars().take(1).chain(last.chars().take(1)).collect(),
     };
     letters.into_iter().flat_map(char::to_uppercase).collect()
@@ -538,8 +688,39 @@ pub fn team_initials(name: &str) -> String {
     }
 }
 
+/// "Mara" of "Mara Lindqvist" and of "Lindqvist, Mara".
 pub fn first_name(name: &str) -> &str {
-    name.split_whitespace().next().unwrap_or(name)
+    if let Some((family, rest)) = name.split_once(',') {
+        let is_title = |word: &str| word.chars().filter(|letter| letter.is_uppercase()).count() > 1;
+        if let Some(given) = first_word_of(rest).filter(|word| !is_title(word)) {
+            return given;
+        }
+        return first_word_of(family).unwrap_or(name);
+    }
+    first_word_of(name).unwrap_or(name)
+}
+
+fn first_word_of(text: &str) -> Option<&str> {
+    text.split_whitespace()
+        .map(|word| word.trim_matches(','))
+        .find(|word| !word.is_empty())
+}
+
+fn without_brackets(name: &str) -> String {
+    let mut depth = 0usize;
+    name.chars()
+        .filter(|character| match character {
+            '(' | '[' | '{' | '<' => {
+                depth += 1;
+                false
+            }
+            ')' | ']' | '}' | '>' => {
+                depth = depth.saturating_sub(1);
+                false
+            }
+            _ => depth == 0,
+        })
+        .collect()
 }
 
 pub fn badge_text(count: u32) -> String {
@@ -719,6 +900,56 @@ mod tests {
         assert_eq!(first_day_for_locale("en-US-u-hc-h23"), Weekday::Sun);
         set_date_locale(None);
         assert_eq!(regional_first_day(), Weekday::Mon);
+    }
+
+    #[test]
+    fn long_dates_are_written_like_in_the_browser() {
+        let _guard = crate::ui_locale::locale_test_lock();
+        let day = |month, day| NaiveDate::from_ymd_opt(2026, month, day).unwrap();
+        for (language, region, date, range) in [
+            ("fr", "fr-FR", "28 décembre 2026", "7-11 décembre 2026"),
+            ("pl", "pl-PL", "28 grudnia 2026", "7-11 grudnia 2026"),
+            ("ru", "ru-RU", "28 декабря 2026 г.", "7-11 декабря 2026 г."),
+            (
+                "es",
+                "es-ES",
+                "28 de diciembre de 2026",
+                "7-11 de diciembre de 2026",
+            ),
+            ("sk", "sk-SK", "28. decembra 2026", "7.–11. decembra 2026"),
+            ("ja", "ja-JP", "2026年12月28日", "2026年12月7日～11日"),
+            ("zh-CN", "zh-CN", "2026年12月28日", "2026年12月7日至11日"),
+        ] {
+            crate::ui_locale::apply_locale(language);
+            set_date_locale(Some(region));
+            assert_eq!(long_date_label(day(12, 28)), date);
+            assert_eq!(calendar_range_label(day(12, 7), day(12, 11)), range);
+        }
+        assert_eq!(weekday_long_date_label(day(12, 28)), "2026年12月28日星期一");
+        assert_eq!(
+            clock_label(&day(12, 28).and_hms_opt(14, 30, 0).unwrap()),
+            "14:30"
+        );
+        assert_eq!(unit_hour_label(13), None);
+        crate::ui_locale::apply_locale("en");
+        set_date_locale(None);
+    }
+
+    #[test]
+    fn a_greek_month_has_another_ending_beside_a_day() {
+        let _guard = crate::ui_locale::locale_test_lock();
+        let date = |month, day| NaiveDate::from_ymd_opt(2026, month, day).unwrap();
+        crate::ui_locale::apply_locale("el");
+        set_date_locale(Some("el-GR"));
+        assert_eq!(month_year_label(date(12, 28)), "Δεκέμβριος 2026");
+        assert_eq!(long_date_label(date(12, 28)), "28 Δεκεμβρίου 2026");
+        assert_eq!(long_date_label(date(5, 1)), "1 Μαΐου 2026");
+        assert_eq!(
+            calendar_range_label(date(10, 30), date(11, 12)),
+            "30 Οκτωβρίου - 12 Νοεμβρίου 2026"
+        );
+        set_date_locale(None);
+        crate::ui_locale::apply_locale("en");
     }
 
     #[test]
@@ -1003,7 +1234,12 @@ mod tests {
     #[test]
     fn initials_use_first_and_last_word() {
         assert_eq!(initials("Mara Lindqvist"), "ML");
-        assert_eq!(initials("Ada"), "AD");
+        assert_eq!(initials("Ada"), "A");
+        assert_eq!(initials("Anna Berg (Contoso)"), "AB");
+        assert_eq!(initials("Lindqvist, Mara"), "LM");
+        assert_eq!(first_name("Lindqvist, Mara"), "Mara");
+        assert_eq!(first_name("Mara Lindqvist, PhD"), "Mara");
+        assert_eq!(first_name("Mara Lindqvist"), "Mara");
         assert_eq!(initials("anna maria von Berg"), "AB");
         assert_eq!(initials("  "), "?");
         assert_eq!(initials("Release planning"), "RP");

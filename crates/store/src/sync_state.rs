@@ -1,7 +1,9 @@
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
+use crate::chat_history::cleared_until;
 use crate::error::Result;
 use crate::models::SyncState;
+use crate::retention::retention_until;
 use crate::store::Store;
 use crate::time::{optional_from_millis, optional_to_millis};
 
@@ -62,6 +64,23 @@ pub(crate) fn write_sync_state(
     conversation_id: &str,
     state: &SyncState,
 ) -> Result<()> {
+    // Everything older than a removed chat history is removed too: there is nothing to load.
+    // Not in a channel, which lists its posts by their last reply.
+    let is_chat: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM chats WHERE id = ?1)",
+        [conversation_id],
+        |row| row.get(0),
+    )?;
+    let retained_from = if is_chat {
+        retention_until(connection, conversation_id)?
+    } else {
+        None
+    };
+    let cleared = cleared_until(connection, conversation_id)?.max(retained_from);
+    let ends = optional_to_millis(state.oldest_loaded)
+        .zip(cleared)
+        .is_some_and(|(oldest, until)| oldest <= until);
+    let has_more = state.has_more && !ends;
     connection.execute(
             "INSERT INTO sync_state (conversation_id, newest_seen, oldest_loaded, has_more, older_cursor, delta_link)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -73,8 +92,8 @@ pub(crate) fn write_sync_state(
                 conversation_id,
                 optional_to_millis(state.newest_seen),
                 optional_to_millis(state.oldest_loaded),
-                state.has_more,
-                state.older_cursor,
+                has_more,
+                state.older_cursor.as_ref().filter(|_| !ends),
                 state.delta_link,
             ],
         )?;

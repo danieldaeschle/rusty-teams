@@ -13,10 +13,10 @@ use gpui_kit::{
 
 use super::{
     ASKED_LINE_HEIGHT, BODY_LINE_HEIGHT, BODY_MIN_LINES, BUTTON_HEIGHT, CARD_PADDING, CardActions,
-    FeedbackField, MAX_HEIGHT_SHARE, PROPOSAL_ASKED, PROPOSAL_ASKED_TEXT, PROPOSAL_BEFORE,
-    PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_CONTENT, PROPOSAL_MORE, PROPOSAL_MORE_ASKED,
-    PROPOSAL_MORE_BUTTONS, PROPOSAL_PICTURE_ROWS, PROPOSAL_THUMBNAILS, PROPOSAL_VIEW, render,
-    sample_entry, sample_png,
+    FeedbackField, PROPOSAL_ASKED, PROPOSAL_ASKED_TEXT, PROPOSAL_BEFORE, PROPOSAL_BUTTONS,
+    PROPOSAL_CARD, PROPOSAL_CONTENT, PROPOSAL_MORE, PROPOSAL_MORE_ASKED, PROPOSAL_MORE_BUTTONS,
+    PROPOSAL_PICTURE_ROWS, PROPOSAL_THUMBNAILS, PROPOSAL_VIEW, max_height, render, sample_entry,
+    sample_png,
 };
 use crate::agent_api::{ProposalEntry, ProposalStatus};
 use crate::render::{
@@ -67,7 +67,7 @@ impl Render for Host {
             actions,
             field.as_ref(),
             Utc::now(),
-            window.viewport_size().height * MAX_HEIGHT_SHARE,
+            px(max_height(f32::from(window.viewport_size().height))),
             cx,
         );
         div()

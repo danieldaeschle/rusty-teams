@@ -73,6 +73,7 @@ pub fn open_add_team_members(app: &Entity<AppState>, window: &mut Window, cx: &m
                     .bg(theme::surface_raised())
                     .child(dialog_people.clone()),
             )
+            .on_ok(|_, _, _| false)
             .footer(footer)
     });
     window.defer(cx, move |window, cx| {

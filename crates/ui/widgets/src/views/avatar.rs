@@ -231,8 +231,11 @@ pub fn presence_size(avatar_size: f32) -> f32 {
 pub fn status_glyph(kind: PresenceKind) -> Option<(&'static str, Hsla)> {
     Some(match kind {
         PresenceKind::Available => ("status_available", theme::green()),
+        PresenceKind::AvailableOutOfOffice => ("status_available_oof", theme::green()),
         PresenceKind::Busy => ("status_dot", theme::red()),
+        PresenceKind::BusyOutOfOffice => ("status_ring", theme::red()),
         PresenceKind::DoNotDisturb => ("status_dnd", theme::red()),
+        PresenceKind::DoNotDisturbOutOfOffice => ("status_dnd_oof", theme::red()),
         PresenceKind::Away => ("status_away", theme::amber()),
         PresenceKind::OutOfOffice => ("status_dot", theme::out_of_office()),
         PresenceKind::Offline => ("status_offline", theme::text_muted()),

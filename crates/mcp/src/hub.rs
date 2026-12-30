@@ -186,9 +186,21 @@ impl Proposal {
 
     fn may_skip_review(&self, state: &HubState, policy: &AgentPolicy) -> bool {
         !needs_review(state, &self.conversation_id, self.writer.as_deref())
+            && self.goes_out_within_the_window(state)
             && self
                 .local_paths()
                 .all(|path| policy.allows_attachment(path))
+    }
+
+    /// A time window does not cover a message Teams sends after its end.
+    fn goes_out_within_the_window(&self, state: &HubState) -> bool {
+        let Some(send_at) = self.send_at.filter(|_| state.policy.review) else {
+            return true;
+        };
+        state
+            .free_writing
+            .get(&self.conversation_id)
+            .is_some_and(|window| send_at <= window.until)
     }
 
     /// It has something the compose box cannot hold, a time or a forwarded message. So it cannot
@@ -792,7 +804,7 @@ fn conversation_access(
         return Ok(false);
     }
     if policy.granted.contains(conversation_id) {
-        return Ok(true);
+        return Ok(!policy.copy_blocked.contains(conversation_id));
     }
     Ok(match conversation_kind(store, conversation_id)? {
         Some(kind) => policy.can_read(kind, conversation_id),
@@ -1035,6 +1047,7 @@ pub enum UiEvent {
 
 #[derive(Default)]
 struct HubState {
+    store: Option<Arc<Store>>,
     policy: AgentPolicy,
     pending: HashMap<String, Proposal>,
     /// The pending draft of a conversation whose files are on their way up, by proposal id.
@@ -1096,6 +1109,7 @@ impl AgentHub {
     pub fn new(store: Arc<Store>, policy: AgentPolicy, ui: UnboundedSender<UiEvent>) -> Arc<Self> {
         Arc::new(AgentHub {
             state: Mutex::new(HubState {
+                store: Some(store.clone()),
                 policy,
                 ..HubState::default()
             }),
@@ -1293,6 +1307,7 @@ impl AgentHub {
 
     pub fn set_policy(&self, mut policy: AgentPolicy) {
         policy.granted.clear();
+        policy.copy_blocked.clear();
         self.lock().policy = policy;
     }
 
@@ -3122,17 +3137,27 @@ fn effective_policy(state: &HubState) -> AgentPolicy {
         .filter(|(_, grant)| grant.from_user && grant.until > now)
         .map(|(conversation_id, _)| conversation_id.clone())
         .collect();
-    if !state.policy.enabled && !granted.is_empty() {
+    if !state.policy.enabled && granted.is_empty() {
+        return state.policy.clone();
+    }
+    let copy_blocked = state
+        .store
+        .as_deref()
+        .map(teams_core::copy_blocked_conversations)
+        .unwrap_or_default();
+    if !state.policy.enabled {
         return AgentPolicy {
             enabled: true,
             port: state.policy.port,
             review: state.policy.review,
             granted,
+            copy_blocked,
             ..AgentPolicy::default()
         };
     }
     AgentPolicy {
         granted,
+        copy_blocked,
         ..state.policy.clone()
     }
 }
@@ -3729,6 +3754,52 @@ mod tests {
             .collect();
         assert_eq!(kinds.len(), 3);
         assert_eq!(kinds[1], None);
+    }
+
+    #[test]
+    fn a_window_does_not_cover_a_message_scheduled_after_its_end() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        let until = now_millis() + chrono::Duration::minutes(15);
+        hub.grant_free_writing("c1", until, None, None, false);
+        let skips = |send_at| {
+            let proposal = hub
+                .add_proposal(NewProposal {
+                    conversation_id: "c1".into(),
+                    text: "later".into(),
+                    send_at: Some(send_at),
+                    ..Default::default()
+                })
+                .unwrap();
+            let state = hub.lock();
+            proposal.may_skip_review(&state, &effective_policy(&state))
+        };
+        assert!(skips(until));
+        assert!(!skips(until + chrono::Duration::minutes(1)));
+        hub.set_policy(AgentPolicy {
+            review: false,
+            ..open_policy()
+        });
+        assert!(skips(until + chrono::Duration::days(1)));
+    }
+
+    #[test]
+    fn a_chat_with_a_copy_ban_is_closed_to_agents() {
+        let (hub, _ui, store) = hub_with(open_policy());
+        let reads = |id| hub.policy().can_read(ConversationKind::Chat, id);
+        assert!(reads("c1") && reads("c2"));
+        store.set_meta("copy_blocked_chats", r#"["c1"]"#).unwrap();
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() + chrono::Duration::minutes(5),
+            None,
+            None,
+            true,
+        );
+        assert!(!reads("c1") && reads("c2"));
+        assert!(!hub.policy().can_read_any_kind("c1"));
+        assert!(!conversation_readable(&store, &hub.policy(), "c1"));
+        store.set_meta("copy_blocked_chats", "[]").unwrap();
+        assert!(reads("c1"));
     }
 
     #[test]

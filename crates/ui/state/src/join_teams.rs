@@ -108,11 +108,12 @@ impl AppState {
                 .joinable_teams((!asked.is_empty()).then_some(asked.as_str()))
                 .await
         });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let teams = match receiver.await {
                 Ok(Ok(teams)) => TeamsLoad::Loaded(teams),
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("join team: list failed: {error}"));
+                    log.record(format!("join team: list failed: {error}"));
                     TeamsLoad::Failed
                 }
                 Err(_) => TeamsLoad::Failed,
@@ -153,11 +154,12 @@ impl AppState {
         self.set_join_step(group_id.clone(), JoinStep::Joining, cx);
         let joined = group_id.clone();
         let receiver = runtime::spawn(async move { engine.join_team(&joined).await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
             let step = match receiver.await {
                 Ok(Ok(())) => JoinStep::Joined,
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("join team failed: {error}"));
+                    log.record(format!("join team failed: {error}"));
                     JoinStep::Failed
                 }
                 Err(_) => JoinStep::Failed,
@@ -210,7 +212,9 @@ impl AppState {
                 }
                 Ok(Ok(None)) => state.set_code_step(JoinStep::Failed, cx),
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("join team by code failed: {error}"));
+                    state
+                        .diagnostics
+                        .record(format!("join team by code failed: {error}"));
                     state.set_code_step(JoinStep::Failed, cx);
                 }
                 Err(_) => state.set_code_step(JoinStep::Failed, cx),

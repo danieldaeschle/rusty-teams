@@ -70,7 +70,7 @@ pub fn answers_without_tool_limit(command: &str) -> bool {
     )
 }
 
-fn program_name(command: &str) -> String {
+pub(crate) fn program_name(command: &str) -> String {
     let program = crate::template::split_command(command)
         .into_iter()
         .next()

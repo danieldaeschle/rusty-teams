@@ -96,6 +96,7 @@ mod tests {
 
     fn team(id: &str, hidden: bool, channels: &[&str], hidden_channels: &[&str]) -> SidebarTeam {
         SidebarTeam {
+            access: Default::default(),
             team: TeamRecord {
                 id: id.to_owned(),
                 name: id.to_owned(),

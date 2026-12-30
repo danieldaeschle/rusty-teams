@@ -121,7 +121,9 @@ impl ConversationView {
                 submit: action(Self::submit_feedback),
                 cancel: action(Self::close_feedback),
             });
-        let max_height = window.viewport_size().height * proposal_card::MAX_HEIGHT_SHARE;
+        let max_height = px(proposal_card::max_height(f32::from(
+            window.viewport_size().height,
+        )));
         let card = proposal_card::render(
             &entry,
             quote,
@@ -385,7 +387,7 @@ impl ConversationView {
         let quote = target
             .filter(|(record, _)| !self.in_feed() || record.reply_to_id.is_some())
             .map(|(_, preview)| preview);
-        let outgoing = outgoing_for(&entry, quote, destination);
+        let outgoing = outgoing_for(&entry, quote, destination, &self.app.read(cx).custom_emoji);
         let outbox_id = new_outbox_id();
         agent_api::expect_delivery(&entry.proposal.id, &outbox_id, cx);
         if thread_root.is_none() {
