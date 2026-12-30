@@ -1208,6 +1208,8 @@ calls:
     size_large: "大"
     position_bottom: "底部"
     position_top: "顶部"
+    color_black: "黑色"
+    color_white: "白色"
     layout_gallery: "画廊模式"
     layout_speaker: "演讲者"
     layout_content: "关注内容"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "1 天后过期"
     view: "查看概括"
   record:
+    background_color: "背景颜色"
     captions_settings: "字幕设置"
     label: "录制和转录"
     position: "位置"

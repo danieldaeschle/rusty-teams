@@ -1208,6 +1208,8 @@ calls:
     size_large: "Gross"
     position_bottom: "Unten"
     position_top: "Oben"
+    color_black: "Schwarz"
+    color_white: "Weiss"
     layout_gallery: "Galerie"
     layout_speaker: "Sprecher"
     layout_content: "Fokus auf Inhalte"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "Läuft in 1 Tag ab"
     view: "Zusammenfassung anzeigen"
   record:
+    background_color: "Hintergrundfarbe"
     captions_settings: "Einstellungen für Untertitel"
     label: "Aufzeichnen und transkribieren"
     position: "Position"

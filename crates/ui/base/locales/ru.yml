@@ -1208,6 +1208,8 @@ calls:
     size_large: "Крупный"
     position_bottom: "Внизу"
     position_top: "Вверху"
+    color_black: "Черный"
+    color_white: "Белый"
     layout_gallery: "Галерея"
     layout_speaker: "Выступающий"
     layout_content: "Фокус на содержимом"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "Истекает через 1 день"
     view: "Просмотреть сводку"
   record:
+    background_color: "Цвет фона"
     captions_settings: "Параметры субтитров"
     label: "Запись и транскрибирование"
     position: "Положение"

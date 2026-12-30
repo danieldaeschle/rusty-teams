@@ -1208,6 +1208,8 @@ calls:
     size_large: "Lớn"
     position_bottom: "Dưới cùng"
     position_top: "Trên cùng"
+    color_black: "Đen"
+    color_white: "Trắng"
     layout_gallery: "Chế độ xem dạng lưới"
     layout_speaker: "Người nói"
     layout_content: "Tập trung vào nội dung"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "Hết hạn sau 1 ngày"
     view: "Xem bản tóm lược"
   record:
+    background_color: "Màu nền"
     captions_settings: "Cài đặt phụ đề"
     label: "Ghi âm và chép lại"
     position: "Vị trí"

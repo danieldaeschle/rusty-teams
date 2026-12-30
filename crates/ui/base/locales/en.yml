@@ -1208,6 +1208,8 @@ calls:
     size_large: "Large"
     position_bottom: "Bottom"
     position_top: "Top"
+    color_black: "Black"
+    color_white: "White"
     layout_gallery: "Gallery"
     layout_speaker: "Speaker"
     layout_content: "Focus on content"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "Expires in 1 day"
     view: "View recap"
   record:
+    background_color: "Background colour"
     captions_settings: "Captions settings"
     label: "Record and transcribe"
     position: "Position"

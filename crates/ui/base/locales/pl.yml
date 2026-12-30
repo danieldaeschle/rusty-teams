@@ -1208,6 +1208,8 @@ calls:
     size_large: "Duży"
     position_bottom: "Na dole"
     position_top: "Na górze"
+    color_black: "Czarny"
+    color_white: "Biały"
     layout_gallery: "Galeria"
     layout_speaker: "Prelegent"
     layout_content: "Skoncentruj się na zawartości"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "Wygasa za 1 dzień"
     view: "Wyświetl podsumowanie"
   record:
+    background_color: "Kolor tła"
     captions_settings: "Ustawienia napisów"
     label: "Nagrywaj i transkrybuj"
     position: "Położenie"

@@ -1208,6 +1208,8 @@ calls:
     size_large: "Veľké"
     position_bottom: "Dole"
     position_top: "Hore"
+    color_black: "Čierna"
+    color_white: "Biela"
     layout_gallery: "Galéria"
     layout_speaker: "Rečník"
     layout_content: "Zamerať sa na obsah"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "Platnosť vyprší o 1 deň"
     view: "Zobraziť rekapituláciu"
   record:
+    background_color: "Farba pozadia"
     captions_settings: "Nastavenia titulkov"
     label: "Zaznamenať a prepísať"
     position: "Poloha"

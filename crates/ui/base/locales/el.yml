@@ -1208,6 +1208,8 @@ calls:
     size_large: "Μεγάλο"
     position_bottom: "Κάτω"
     position_top: "Επάνω"
+    color_black: "Μαύρο"
+    color_white: "Λευκό"
     layout_gallery: "Συλλογή"
     layout_speaker: "Ομιλητής"
     layout_content: "Εστίαση στο περιεχόμενο"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "Λήγει σε 1 ημέρα"
     view: "Προβολή σύνοψης"
   record:
+    background_color: "Χρώμα φόντου"
     captions_settings: "Ρυθμίσεις υποτίτλων"
     label: "Εγγραφή και απομαγνητοφώνηση"
     position: "Θέση"

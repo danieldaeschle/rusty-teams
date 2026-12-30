@@ -1208,6 +1208,8 @@ calls:
     size_large: "Великий"
     position_bottom: "Знизу"
     position_top: "Згори"
+    color_black: "Чорний"
+    color_white: "Білий"
     layout_gallery: "Галерея"
     layout_speaker: "Мовець"
     layout_content: "Фокус на вмісті"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "Термін спливає через 1 день"
     view: "Переглянути зведення"
   record:
+    background_color: "Колір фону"
     captions_settings: "Налаштування субтитрів"
     label: "Записати та транскрибувати"
     position: "Розташування"

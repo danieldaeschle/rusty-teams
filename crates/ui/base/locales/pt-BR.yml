@@ -1208,6 +1208,8 @@ calls:
     size_large: "Grande"
     position_bottom: "Parte inferior"
     position_top: "Parte superior"
+    color_black: "Preto"
+    color_white: "Branco"
     layout_gallery: "Galeria"
     layout_speaker: "Orador"
     layout_content: "Foco no conteúdo"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "Expira em 1 dia"
     view: "Exibir resumo"
   record:
+    background_color: "Cor do plano de fundo"
     captions_settings: "Configurações de legendas"
     label: "Gravar e transcrever"
     position: "Posição"

@@ -1208,6 +1208,8 @@ calls:
     size_large: Grande
     position_bottom: In basso
     position_top: In alto
+    color_black: "Nero"
+    color_white: "Bianco"
     layout_gallery: Raccolta
     layout_speaker: Relatore
     layout_content: "Focus sul contenuto"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: Scade tra 1 giorno
     view: Visualizza riepilogo
   record:
+    background_color: "Colore di sfondo"
     captions_settings: Impostazioni dei sottotitoli
     label: Registra e trascrivi
     position: Posizione

@@ -14,8 +14,8 @@ use super::spoken_language::{language_section, language_select, on_language};
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{
-    CallModel, CaptionAttribution, CaptionPosition, CaptionSize, RecordBlock, RecordFeature,
-    record_actions,
+    CallModel, CaptionAttribution, CaptionColor, CaptionPosition, CaptionSize, RecordBlock,
+    RecordFeature, record_actions,
 };
 use crate::i18n::tr;
 use crate::theme;
@@ -155,8 +155,10 @@ fn choice_chip(
     } else {
         (theme::surface_raised(), theme::text())
     };
+    let tag = id.clone();
     div()
         .id(ElementId::Name(id.into()))
+        .debug_selector(move || tag)
         .h(px(CHIP_HEIGHT))
         .px(px(12.))
         .flex()
@@ -191,6 +193,26 @@ fn section(title: String, chips: Vec<Stateful<Div>>) -> Stateful<Div> {
                 .child(title),
         )
         .child(h_flex().flex_wrap().gap(px(8.)).children(chips))
+}
+
+fn color_chips(
+    part: &str,
+    selected: CaptionColor,
+    app: &Entity<AppState>,
+    choose: fn(&mut AppState, CaptionColor, &mut Context<AppState>),
+) -> Vec<Stateful<Div>> {
+    CaptionColor::ALL
+        .into_iter()
+        .map(|color| {
+            let app = app.clone();
+            choice_chip(
+                format!("captions-{part}-{}", color.meta()),
+                color.label(),
+                selected == color,
+                move |cx| app.update(cx, |state, cx| choose(state, color, cx)),
+            )
+        })
+        .collect()
 }
 
 fn attribution_title(text: String) -> Stateful<Div> {
@@ -350,6 +372,7 @@ pub fn open_captions_settings(app: &Entity<AppState>, window: &mut Window, cx: &
             state.call_view.caption_size,
             state.call_view.caption_position,
         );
+        let colors = state.call_view.caption_colors;
         let show_attribution = state.can_configure_caption_attribution();
         let attribution = state.caption_attribution;
         let read_only = state.mode.read_only;
@@ -382,6 +405,18 @@ pub fn open_captions_settings(app: &Entity<AppState>, window: &mut Window, cx: &
                 )
             })
             .collect();
+        let text_colors = color_chips(
+            "text",
+            colors.text(),
+            &app,
+            AppState::set_call_caption_text_color,
+        );
+        let backgrounds = color_chips(
+            "background",
+            colors.background(),
+            &app,
+            AppState::set_call_caption_background,
+        );
         dialog
             .title(tr("calls.record.captions_settings"))
             .w(px(SETTINGS_WIDTH))
@@ -392,6 +427,8 @@ pub fn open_captions_settings(app: &Entity<AppState>, window: &mut Window, cx: &
                     .child(language_section(&languages))
                     .child(section(tr("calls.record.size"), sizes))
                     .child(section(tr("calls.record.position"), positions))
+                    .child(section(tr("composer.format.font_color"), text_colors))
+                    .child(section(tr("calls.record.background_color"), backgrounds))
                     .when(show_attribution, |column| {
                         column.child(attribution_section(&app, attribution, read_only, connected))
                     }),

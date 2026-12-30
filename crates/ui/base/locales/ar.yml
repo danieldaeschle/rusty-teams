@@ -1208,6 +1208,8 @@ calls:
     size_large: "كبير"
     position_bottom: "أسفل"
     position_top: "أعلى"
+    color_black: "أسود"
+    color_white: "أبيض"
     layout_gallery: "معرض"
     layout_speaker: "متحدث"
     layout_content: "التركيز على المحتوى"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "ينتهي خلال يوم واحد"
     view: "عرض الملخص"
   record:
+    background_color: "لون الخلفية"
     captions_settings: "إعدادات التسميات التوضيحية"
     label: "تسجيل ونسخ إلى نص"
     position: "الموضع"

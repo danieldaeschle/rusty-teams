@@ -1208,6 +1208,8 @@ calls:
     size_large: "Grande"
     position_bottom: "En bas"
     position_top: "En haut"
+    color_black: "Noir"
+    color_white: "Blanc"
     layout_gallery: "Galerie"
     layout_speaker: "Intervenant"
     layout_content: "Focalisation sur le contenu"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "Expire dans 1 jour"
     view: "Afficher le résumé"
   record:
+    background_color: "Couleur d’arrière-plan"
     captions_settings: "Paramètres des sous-titres"
     label: "Enregistrer et transcrire"
     position: "Position"

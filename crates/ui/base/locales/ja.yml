@@ -1052,6 +1052,8 @@ calls:
     size_large: "大"
     position_bottom: "下"
     position_top: "上"
+    color_black: "黒"
+    color_white: "白"
     layout_gallery: "ギャラリー"
     layout_speaker: "スピーカー"
     layout_content: "コンテンツにフォーカスを移動"
@@ -1304,6 +1306,7 @@ calls:
     expires_one: "1 日後に期限切れ"
     view: "要約を表示"
   record:
+    background_color: "背景の色"
     captions_settings: "キャプションの設定"
     label: "レコーディングと文字起こし"
     position: "位置"

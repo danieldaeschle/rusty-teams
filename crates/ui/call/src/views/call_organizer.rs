@@ -835,6 +835,8 @@ pub fn captions_overlay(model: &CallModel, now: Instant) -> Option<AnyElement> {
         return None;
     }
     let shown = CAPTION_SHOWN.as_secs_f32();
+    let colors = model.view.caption_colors;
+    let (text, background) = (colors.text(), colors.background());
     Some(
         div()
             .id("call-captions")
@@ -856,8 +858,8 @@ pub fn captions_overlay(model: &CallModel, now: Instant) -> Option<AnyElement> {
                     .px(px(16.))
                     .py(px(8.))
                     .rounded(px(10.))
-                    .bg(hsla(0., 0., 0., CAPTION_BACKGROUND))
-                    .text_color(theme::white())
+                    .bg(Hsla::from(rgb(background.rgb())).opacity(background.box_opacity()))
+                    .text_color(rgb(text.rgb()))
                     .text_size(px(model.view.caption_size.text_size()))
                     .children(lines.into_iter().map(|line| {
                         let age = now.saturating_duration_since(line.at).as_secs_f32();

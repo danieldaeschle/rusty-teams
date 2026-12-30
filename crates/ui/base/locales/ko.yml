@@ -1208,6 +1208,8 @@ calls:
     size_large: "크게"
     position_bottom: "하단"
     position_top: "상단"
+    color_black: "검은색"
+    color_white: "흰색"
     layout_gallery: "갤러리"
     layout_speaker: "발언자"
     layout_content: "콘텐츠에 포커스 맞추기"
@@ -1484,6 +1486,7 @@ calls:
     expires_one: "1일 후 만료"
     view: "요약 보기"
   record:
+    background_color: "배경색"
     captions_settings: "캡션 설정"
     label: "녹음/녹화 및 기록"
     position: "위치"

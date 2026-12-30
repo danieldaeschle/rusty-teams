@@ -54,7 +54,7 @@ pub use background::{
 pub use bubbles::{BUBBLE_SHOWN, shown_bubbles};
 pub use calling::call::prejoin::{Attendance, Attendee};
 pub use caption_attribution::CaptionAttribution;
-pub use caption_style::{CaptionPosition, CaptionSize};
+pub use caption_style::{CaptionColor, CaptionPosition, CaptionSize};
 pub use chat_call::ChatCallRoster;
 pub use demo::DemoScene;
 pub use features::TransferCandidate;
