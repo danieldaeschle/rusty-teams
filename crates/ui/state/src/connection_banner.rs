@@ -185,6 +185,14 @@ pub struct BannerTiming {
     problem: Option<BannerKind>,
     /// Someone asked for the next try, so its result is said also when it is the same.
     try_requested: bool,
+    requested_tries: u64,
+}
+
+/// What a screen reader says about the connection, again after each press of Retry.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConnectionNews {
+    pub words: String,
+    pub requested_tries: u64,
 }
 
 impl BannerTiming {
@@ -333,10 +341,12 @@ impl AppState {
     }
 
     /// What a screen reader says about the banner when it changes.
-    pub fn connection_news(&self) -> String {
+    pub fn connection_news(&self) -> ConnectionNews {
         let kind = self.connection_banner.said();
-        kind.map(|kind| banner_text(kind, None).text)
-            .unwrap_or_default()
+        ConnectionNews {
+            words: kind.map_or_else(String::new, |kind| banner_text(kind, None).text),
+            requested_tries: self.connection_banner.requested_tries,
+        }
     }
 
     /// The banner the current state asks for. Sign in needs the managed browser (none with
@@ -415,6 +425,8 @@ impl AppState {
         };
         retry.notify_one();
         self.connection_banner.try_requested = true;
+        self.connection_banner.requested_tries += 1;
+        cx.notify();
         if self.wanted_banner() == Some(BannerKind::Offline) {
             self.apply(BackendEvent::Connection(ConnectionState::Connecting), cx);
         }
@@ -692,6 +704,27 @@ mod tests {
             assert_eq!(state.connection_banner.visible(), Some(BannerKind::Offline));
         });
         retry.notified().await;
+    }
+
+    /// "Reconnecting" stays the same text after a failed try.
+    #[gpui_kit::test]
+    fn retry_is_answered_also_while_the_app_reconnects(cx: &mut TestAppContext) {
+        offline_app(cx).update(cx, |state, cx| {
+            state.apply(BackendEvent::LiveRetry(Arc::default()), cx);
+            state.connection = ConnectionState::Online;
+            state.live = LiveState::Reconnecting;
+            let now = Instant::now();
+            let reconnecting = Some(BannerKind::Reconnecting);
+            state.connection_banner = BannerTiming::default();
+            state.connection_banner.update(reconnecting, now);
+            state
+                .connection_banner
+                .update(reconnecting, now + SHOW_AFTER);
+            let before = state.connection_news();
+            state.retry_live(cx);
+            assert_eq!(state.connection_news().words, before.words);
+            assert_ne!(state.connection_news(), before);
+        });
     }
 
     struct NoWindow;

@@ -5,7 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::widgets::icon;
-use crate::connection_banner::BannerText;
+use crate::connection_banner::{BannerText, ConnectionNews};
 use crate::theme;
 use app_ui_kit::layout::ISLAND_GAP;
 
@@ -16,7 +16,7 @@ const BANNER_ICON_SIZE: f32 = 14.;
 /// `news` is what a screen reader says, `left` is the space the rail takes left of the islands, so the banner lines up with them.
 pub fn render_connection_banner(
     banner: BannerText,
-    news: String,
+    news: ConnectionNews,
     left: f32,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_leave: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -43,8 +43,8 @@ pub fn render_connection_banner(
         ))
         .child(
             div()
-                .id("connection-banner-text")
-                .text_reading(news)
+                .id(("connection-banner-text", news.requested_tries))
+                .text_reading(news.words)
                 .aria_live_polite()
                 .child(banner.text)
                 .min_w_0()

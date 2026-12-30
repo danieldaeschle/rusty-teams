@@ -17,6 +17,8 @@ pub(super) struct NewMessages {
     pub read_aloud: bool,
     said: Vec<Said>,
     count: u64,
+    /// Texts that were on screen when another page covered the conversation.
+    heard: Vec<String>,
 }
 
 struct Said {
@@ -48,6 +50,23 @@ impl NewMessages {
 }
 
 impl ConversationView {
+    /// What still shows after another page went away is not said again.
+    pub(super) fn is_news(&self, text: &str) -> bool {
+        !self.new_messages.heard.iter().any(|heard| heard == text)
+    }
+
+    pub(super) fn remember_heard_texts(&mut self) {
+        let shown = [&self.notice, &self.draft_error].into_iter().flatten();
+        self.new_messages.heard = shown.cloned().collect();
+    }
+
+    /// A text that went away is news when it comes back.
+    pub(super) fn forget_texts_that_left(&mut self) {
+        let shown = [&self.notice, &self.draft_error];
+        let heard = &mut self.new_messages.heard;
+        heard.retain(|text| shown.contains(&&Some(text.clone())));
+    }
+
     pub(super) fn say_new_messages(&mut self, messages: &MessagesInFront, cx: &mut Context<Self>) {
         if self.says_messages_of(&messages.conversation_id) {
             self.say(messages.words.clone(), cx);
@@ -114,9 +133,12 @@ impl ConversationView {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use chrono::Utc;
-    use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, WindowOptions};
+    use gpui_kit::{
+        AnyWindowHandle, AppContext as _, Context, Entity, TestAppContext, WindowOptions,
+    };
     use store::{OutboxRecord, OutboxTarget, Store};
 
     use crate::app_state::{AppState, Mode, Selection};
@@ -124,6 +146,7 @@ mod tests {
     use crate::rows::Delivery;
     use crate::views::composer::Outgoing;
     use crate::views::conversation::ConversationView;
+    use crate::views::conversation::scheduled::ScheduledAction;
 
     const CHAT: &str = "19:chat";
 
@@ -180,6 +203,51 @@ mod tests {
         store.mark_outbox_failed("waiting", "refused").unwrap();
         assert_eq!(said_after_change(cx), 1);
         assert_eq!(said_after_change(cx), 0);
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_change_is_said_in_its_own_chat_alone(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (app, _, view) = open_chat(store, cx);
+        for (chat, said) in [(CHAT, 1), ("19:other", 0)] {
+            let draft = teams_core::ScheduledDraft {
+                id: "later".into(),
+                client_message_id: "later".into(),
+                inner_thread_id: chat.into(),
+                send_at: Utc::now() + Duration::from_secs(3600),
+                html: "<p>Hello</p>".into(),
+                properties: serde_json::json!({}),
+                delivery_state: None,
+            };
+            app.update(cx, |state, _| state.scheduled = vec![draft]);
+            view.update(cx, |view, cx| {
+                view.fail_scheduled_change("later".into(), ScheduledAction::Delete, cx)
+            });
+            assert_eq!(take_said(&view, cx).len(), said, "{chat}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_notice_is_not_said_again_when_the_calendar_closes(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (_, window, view) = open_chat(store, cx);
+        let mut is_news =
+            |change: &dyn Fn(&mut ConversationView, &mut Context<ConversationView>)| {
+                view.update(cx, |view, cx| {
+                    change(view, cx);
+                    cx.notify();
+                });
+                cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap();
+                view.read_with(cx, |view, _| view.is_news("Not sent"))
+            };
+        assert!(is_news(&|view, _| view.notice = Some("Not sent".into())));
+        assert!(!is_news(&|view, cx| {
+            view.set_covered(true, cx);
+            view.set_covered(false, cx);
+        }));
+        is_news(&|view, _| view.notice = None);
+        assert!(is_news(&|view, _| view.notice = Some("Not sent".into())));
     }
 
     #[gpui_kit::test]
