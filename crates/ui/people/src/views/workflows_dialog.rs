@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use app_ui_kit::spinner::spinner;
-use app_ui_kit::spoken::SpokenControl as _;
+use app_ui_kit::spoken::{SpokenControl as _, read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -152,10 +152,11 @@ fn centered(content: impl IntoElement) -> AnyElement {
 impl Render for WorkflowsList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sections = self.sections(cx);
+        let note = |key: &str| centered(read_news("workflows-note", tr(key)));
         let nothing = match &self.load {
             Load::Loading => Some(centered(spinner(20.))),
-            Load::Failed => Some(centered(tr("state.team.change_failed"))),
-            Load::Loaded(_) if sections.is_empty() => Some(centered(tr("workflows_dialog.none"))),
+            Load::Failed => Some(note("state.team.change_failed")),
+            Load::Loaded(_) if sections.is_empty() => Some(note("workflows_dialog.none")),
             Load::Loaded(_) => None,
         };
         let mut list = v_flex().gap(px(GAP));
@@ -179,10 +180,13 @@ impl Render for WorkflowsList {
         v_flex()
             .debug_selector(|| "workflows-dialog".into())
             .gap(px(GAP))
-            .child(div().text_color(theme::text_muted()).child(tr_with(
-                "workflows_dialog.select",
-                &[("place", &self.place_name)],
-            )))
+            .child(
+                read_text(
+                    "workflows-text",
+                    tr_with("workflows_dialog.select", &[("place", &self.place_name)]),
+                )
+                .text_color(theme::text_muted()),
+            )
             .child(
                 h_flex()
                     .px(px(ROW_PADDING))

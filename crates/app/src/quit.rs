@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use app_base::ui_locale::{tr, tr_with};
+use app_ui_kit::spoken::{read_heading, read_text};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -330,10 +331,17 @@ fn ask(state: Entity<AppState>, window: Option<AnyWindowHandle>, cx: &mut App) {
     }
 }
 
+/// Shows the question whether or not a call runs.
+#[cfg(test)]
+pub(crate) fn ask_in(window: AnyWindowHandle, state: Entity<AppState>, cx: &mut App) {
+    set_phase(Phase::Asking, cx);
+    ask(state, Some(window), cx);
+}
+
 fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &App) -> Dialog {
     let app_icon = crate::active_appearance::current(cx).app_icon;
     let name = app_base::app_name();
-    let app = [("app", name.as_ref())];
+    let title = tr_with("quit.title", &[("app", name.as_ref())]);
     let accepted = prompt.clone();
     let footer = DialogFooter::new()
         .child(
@@ -367,6 +375,8 @@ fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &Ap
         );
     dialog
         .w(px(DIALOG_WIDTH))
+        .accessibility_label(title.clone())
+        .accessibility_description(tr("quit.body"))
         // Escape, Enter and the close button end here; Cancel resets it itself.
         .on_close(|_, _, cx| {
             if phase(cx) == Phase::Asking {
@@ -386,12 +396,11 @@ fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &Ap
                     ),
                 )
                 .child(
-                    div()
+                    read_heading("quit-title", title)
                         .text_lg()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr_with("quit.title", &app)),
+                        .font_weight(FontWeight::SEMIBOLD),
                 )
-                .child(tr("quit.body"))
+                .child(read_text("quit-body", tr("quit.body")))
                 .child(
                     Checkbox::new("quit-confirm")
                         .label(tr("quit.always_ask"))

@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use app_ui_kit::spoken::{read_news, read_text};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -253,25 +254,22 @@ impl Render for TransferPicker {
             }));
 
         let list_body = if self.loading {
-            div()
+            read_text("transfer-loading", tr("calendar.view.loading"))
                 .p(px(12.))
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .child(tr("calendar.view.loading"))
                 .into_any_element()
         } else if let Some(error) = &self.error {
-            div()
+            read_news("transfer-problem", error.clone())
                 .p(px(12.))
                 .text_size(theme::text_small())
                 .text_color(theme::red_soft())
-                .child(error.clone())
                 .into_any_element()
         } else if self.folders.is_empty() {
-            div()
+            read_news("transfer-empty", tr("shared_tab.transfer_empty"))
                 .p(px(12.))
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .child(tr("shared_tab.transfer_empty"))
                 .into_any_element()
         } else {
             v_flex()
@@ -340,10 +338,9 @@ impl Render for TransferPicker {
         });
 
         let cross_library_note = self.cross_library_move_blocked().then(|| {
-            div()
+            read_news("transfer-blocked", tr("shared_tab.move_same_library"))
                 .text_size(theme::text_small())
                 .text_color(theme::red_soft())
-                .child(tr("shared_tab.move_same_library"))
         });
 
         v_flex()

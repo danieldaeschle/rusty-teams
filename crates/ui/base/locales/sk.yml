@@ -777,6 +777,7 @@ install:
   update_available_body: "Je dostupná verzia Rusty Teams %{version}. Momentálne používate verziu %{current}."
   update_now: Aktualizovať
   update_downloading: "Sťahuje sa verzia %{version}... %{percent}%"
+  update_started: "Sťahuje sa verzia %{version}..."
   hide: Skryť
   update_ready_title: Aktualizácia je pripravená
   update_ready_body: "Verzia %{version} je stiahnutá. Reštartujte Rusty Teams a dokončite aktualizáciu."

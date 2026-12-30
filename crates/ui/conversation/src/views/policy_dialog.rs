@@ -1,6 +1,7 @@
 //! "What can I do?" on a message of the user's own that a rule of the organization stopped.
 use std::rc::Rc;
 
+use app_ui_kit::spoken::{read_heading, read_text};
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -166,20 +167,21 @@ impl Render for PolicyChoice {
                 .label(tr("message_row.policy.learn_more"))
                 .on_click(move |_, _, cx| app_ui_kit::render::hooks::open_link(&help, cx))
         });
-        let conditions = case.conditions.iter();
+        let conditions = case.conditions.iter().enumerate();
         v_flex()
             .gap(px(12.))
             .text_size(theme::text_body())
-            .children(conditions.map(|condition| div().child(format!("\u{2022} {condition}"))))
-            .children(case.text.clone().map(|text| div().child(text)))
+            .children(conditions.map(|(index, condition)| {
+                read_text(("policy-condition", index), format!("\u{2022} {condition}"))
+            }))
+            .children(case.text.clone().map(|text| read_text("policy-text", text)))
             .children(help.map(|help| div().flex().child(help)))
             .when(case.may_report(), |body| {
                 body.child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr("message_row.policy.what_you_can_do")),
+                    read_heading("policy-choices", tr("message_row.policy.what_you_can_do"))
+                        .font_weight(FontWeight::SEMIBOLD),
                 )
-                .child(tr(explanation(case)))
+                .child(read_text("policy-explanation", tr(explanation(case))))
             })
             .when(case.may_override(), |body| body.child(self.choices(cx)))
     }

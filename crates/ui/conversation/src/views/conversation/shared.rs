@@ -9,6 +9,7 @@ use std::sync::{
 use std::time::Instant;
 
 use crate::office_files::OfficeFile;
+use app_ui_kit::spoken::{read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -5237,10 +5238,9 @@ fn open_new_link_dialog(
                     .child(gpui_kit::component::input::Input::new(&url_input))
                     .child(gpui_kit::component::input::Input::new(&name_input))
                     .children(err_text.map(|msg| {
-                        div()
+                        read_news("new-link-problem", msg)
                             .text_size(theme::text_small())
                             .text_color(theme::red_soft())
-                            .child(msg)
                     })),
             )
             .footer(DialogFooter::new().child(cancel).child(confirm))
@@ -5422,27 +5422,24 @@ struct VersionHistoryDialog {
 impl Render for VersionHistoryDialog {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         if self.loading {
-            return div()
+            return read_text("versions-loading", tr("shared_tab.version_history_loading"))
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .child(tr("shared_tab.version_history_loading"))
                 .into_any_element();
         }
         let versions = match &self.versions {
             Ok(versions) => versions,
             Err(error) => {
-                return div()
+                return read_news("versions-problem", error.clone())
                     .text_size(theme::text_small())
                     .text_color(theme::red_soft())
-                    .child(error.clone())
                     .into_any_element();
             }
         };
         if versions.is_empty() {
-            return div()
+            return read_news("versions-empty", tr("shared_tab.version_history_empty"))
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .child(tr("shared_tab.version_history_empty"))
                 .into_any_element();
         }
 
@@ -5943,22 +5940,22 @@ impl Render for ShareLinkDialog {
                         ),
                 ),
             );
-        let line = |text: String, color: Hsla| {
-            div()
-                .text_size(theme::text_small())
-                .text_color(color)
-                .child(text)
+        let line = |line: Stateful<Div>, color: Hsla| {
+            line.text_size(theme::text_small()).text_color(color)
         };
         let result = match &self.step {
             ShareStep::Choosing | ShareStep::Creating => None,
-            ShareStep::Failed(reason) => Some(line(reason.clone(), theme::red_soft())),
+            ShareStep::Failed(reason) => {
+                let problem = read_news("share-problem", reason.clone());
+                Some(line(problem, theme::red_soft()).into_any_element())
+            }
             ShareStep::Created(url) => {
                 let copied = url.clone();
                 Some(
                     v_flex()
                         .gap_1()
                         .child(line(
-                            tr("shared_tab.share_link_created"),
+                            read_news("share-created", tr("shared_tab.share_link_created")),
                             theme::text_muted(),
                         ))
                         .child(
@@ -5969,7 +5966,7 @@ impl Render for ShareLinkDialog {
                                 .bg(theme::surface())
                                 .p_2()
                                 .child(
-                                    line(url.clone(), theme::text_muted())
+                                    line(read_text("share-url", url.clone()), theme::text_muted())
                                         .min_w_0()
                                         .flex_1()
                                         .truncate(),
@@ -5986,7 +5983,8 @@ impl Render for ShareLinkDialog {
                                             }
                                         })),
                                 ),
-                        ),
+                        )
+                        .into_any_element(),
                 )
             }
         };

@@ -777,6 +777,7 @@ install:
   update_available_body: "Rusty Teams %{version} 버전을 사용할 수 있습니다. 현재 버전은 %{current}입니다."
   update_now: "업데이트"
   update_downloading: "%{version} 다운로드 중... %{percent}%"
+  update_started: "%{version} 다운로드 중..."
   hide: "숨기기"
   update_ready_title: "업데이트 준비 완료"
   update_ready_body: "%{version} 다운로드가 완료되었습니다. 업데이트를 마치려면 Rusty Teams를 다시 시작하세요."

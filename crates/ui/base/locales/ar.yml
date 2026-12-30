@@ -774,6 +774,7 @@ install:
   update_available_body: "Rusty Teams %{version} متاح. لديك %{current}."
   update_now: تحديث
   update_downloading: "جارٍ تنزيل %{version}... %{percent}%"
+  update_started: "جارٍ تنزيل %{version}..."
   hide: إخفاء
   update_ready_title: التحديث جاهز
   update_ready_body: "%{version} تم تنزيله. أعد تشغيل Rusty Teams لإكمال التحديث."

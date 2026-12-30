@@ -709,6 +709,27 @@ Dialog:
     zh-HK: 取消
     zh-TW: 取消
     it: Annulla
+  close:
+    en: "Close"
+    ar: "إغلاق"
+    de: "Schliessen"
+    el: "Κλείσιμο"
+    es: "Cerrar"
+    fr: "Fermer"
+    ja: "閉じる"
+    ko: "닫기"
+    nl: "Sluiten"
+    pl: "Zamknij"
+    pt-BR: "Fechar"
+    ru: "Закрыть"
+    sk: "Zavrieť"
+    tr: "Kapat"
+    uk: "Закрити"
+    vi: "Đóng"
+    zh-CN: "关闭"
+    zh-HK: "關閉"
+    zh-TW: "關閉"
+    it: "Chiudi"
 Command:
   placeholder:
     en: Type a command or search...

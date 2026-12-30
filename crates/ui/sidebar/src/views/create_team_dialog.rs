@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::read_news;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -156,10 +157,9 @@ impl Render for CreateTeamForm {
             .child(labeled(&tr("team_dialog.name"), Input::new(&self.name)))
             .when_some(problem, |form, problem| {
                 form.child(
-                    div()
+                    read_news("team-problem", problem)
                         .text_size(theme::text_small())
-                        .text_color(theme::red_soft())
-                        .child(problem),
+                        .text_color(theme::red_soft()),
                 )
             })
             .child(labeled(

@@ -777,6 +777,7 @@ install:
   update_available_body: "Rusty Teams %{version} 现已推出。你当前使用的是 %{current}。"
   update_now: 更新
   update_downloading: "正在下载 %{version}… %{percent}%"
+  update_started: "正在下载 %{version}…"
   hide: 隐藏
   update_ready_title: 更新已就绪
   update_ready_body: "已下载 %{version}。请重启 Rusty Teams 以完成更新。"

@@ -2,6 +2,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use app_ui_kit::spoken::read_news;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::Dialog;
@@ -224,10 +225,9 @@ impl Render for GroupPictureForm {
                     )
                     .when_some(self.problem, |column, problem| {
                         column.child(
-                            div()
+                            read_news("group-picture-problem", tr(problem))
                                 .text_size(px(MESSAGE_SIZE))
-                                .text_color(theme::red_soft())
-                                .child(tr(problem)),
+                                .text_color(theme::red_soft()),
                         )
                     }),
             )
@@ -264,7 +264,10 @@ pub fn open_group_picture_dialog(
 ) {
     let form = cx.new(|cx| GroupPictureForm::new(app, of, cx));
     window.open_dialog(cx, move |dialog: Dialog, _, _| {
-        dialog.w(px(DIALOG_WIDTH)).child(form.clone())
+        dialog
+            .accessibility_label(tr(BUTTON_TOOLTIP))
+            .w(px(DIALOG_WIDTH))
+            .child(form.clone())
     });
 }
 

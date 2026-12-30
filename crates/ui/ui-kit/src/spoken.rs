@@ -105,6 +105,11 @@ pub fn read_text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Sta
         .child(text)
 }
 
+/// Like `read_text`, and said when it appears or changes, as what is wrong in a form.
+pub fn read_news(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+    read_text(id, text).aria_live_polite()
+}
+
 /// A drawn text that a screen reader lists as a heading, unless it is empty.
 pub fn read_heading(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
     let text = text.into();

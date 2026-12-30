@@ -777,6 +777,7 @@ install:
   update_available_body: Rusty Teams %{version} kullanılabilir. Sizdeki sürüm %{current}.
   update_now: Güncelle
   update_downloading: "%{version} indiriliyor... %{percent}%"
+  update_started: "%{version} indiriliyor..."
   hide: Gizle
   update_ready_title: Güncelleme hazır
   update_ready_body: "%{version} indirildi. Güncellemeyi tamamlamak için Rusty Teams'i yeniden başlatın."

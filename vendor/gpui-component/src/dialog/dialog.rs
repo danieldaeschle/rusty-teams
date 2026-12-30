@@ -8,7 +8,7 @@ use gpui::{
     SharedString, StyleRefinement, Styled, Window, WindowControlArea, anchored, div, hsla, point,
     prelude::FluentBuilder, px,
 };
-use gpui_base::{ElementExt as _, TextSelectionScopeId};
+use gpui_base::{ElementExt as _, TextSelectionScopeId, plain_text};
 use rust_i18n::t;
 
 use crate::{
@@ -247,6 +247,12 @@ impl BaseDialogRoot {
     fn layer(self, index: usize, topmost: bool) -> Self {
         map_base_root!(self, layer(index, topmost))
     }
+    fn accessibility_label(self, label: SharedString) -> Self {
+        map_base_root!(self, accessibility_label(label))
+    }
+    fn accessibility_description(self, description: SharedString) -> Self {
+        map_base_root!(self, accessibility_description(description))
+    }
     fn focus_handle(self, focus: FocusHandle) -> Self {
         map_base_root!(self, focus_handle(focus))
     }
@@ -303,6 +309,8 @@ pub struct Dialog {
     children: Vec<AnyElement>,
     trigger: Option<AnyElement>,
     title: Option<AnyElement>,
+    pub(super) accessibility_label: Option<SharedString>,
+    pub(super) accessibility_description: Option<SharedString>,
     pub(crate) header: Option<AnyElement>,
     pub(crate) footer: Option<AnyElement>,
     pub(crate) content_builder: Option<ContentBuilderFn>,
@@ -333,6 +341,8 @@ impl Dialog {
             style: StyleRefinement::default(),
             trigger: None,
             title: None,
+            accessibility_label: None,
+            accessibility_description: None,
             header: None,
             footer: None,
             content_builder: None,
@@ -364,6 +374,19 @@ impl Dialog {
     /// Sets the title of the dialog.
     pub fn title(mut self, title: impl IntoElement) -> Self {
         self.title = Some(title.into_any_element());
+        self
+    }
+
+    /// The name a screen reader says when the dialog opens. A title that is only text is the
+    /// default.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// What a screen reader says after the name when the dialog opens.
+    pub fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.accessibility_description = Some(description.into());
         self
     }
 
@@ -611,6 +634,11 @@ impl RenderOnce for Dialog {
             1.,
         ));
 
+        let accessibility_label = self
+            .accessibility_label
+            .take()
+            .or_else(|| self.title.as_mut().and_then(plain_text));
+
         let dialog_elevation = crate::elevation::dialog(cx);
 
         anchored()
@@ -633,6 +661,12 @@ impl RenderOnce for Dialog {
                                     == WindowState::read(window, cx).active_dialogs.len(),
                             )
                             .focus_handle(self.focus_handle.clone())
+                            .when_some(accessibility_label, |this, label| {
+                                this.accessibility_label(label)
+                            })
+                            .when_some(self.accessibility_description, |this, description| {
+                                this.accessibility_description(description)
+                            })
                             .close_on_escape(self.props.keyboard)
                             .close_on_backdrop_press(self.props.overlay_closable)
                             .dismiss_below_y(TITLE_BAR_HEIGHT)
@@ -750,6 +784,7 @@ impl RenderOnce for Dialog {
                                                 .trigger(|button| {
                                                     Button::new("close")
                                                         .with_base(button)
+                                                        .accessibility_label(t!("Dialog.close"))
                                                         .small()
                                                         .ghost()
                                                         .icon(IconName::Close)

@@ -2185,8 +2185,14 @@ fn ask_what_to_move(
             "calls.meeting.send_update"
         };
         let occurrence = choice("calendar-move-occurrence", label, false).primary();
+        let title = event_title(&event);
+        let name = match title.is_empty() {
+            true => tr("calendar.peek.no_title"),
+            false => title.clone(),
+        };
         alert
-            .title(event_title(&event))
+            .accessibility_label(name)
+            .title(title)
             .description(moved_to(&event, start, end))
             .footer(
                 DialogFooter::new()

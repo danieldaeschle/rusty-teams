@@ -5,7 +5,7 @@ use crate::views::image_memory::bounded;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use app_ui_kit::spoken::SpokenControl as _;
+use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -89,17 +89,19 @@ fn ask_before_opening(
         .and_then(|url| url.host_str().map(str::to_owned));
     window.open_alert_dialog(cx, move |alert, _, _| {
         let open = open.clone();
+        let text = tr("conversation.external_file.text");
+        let host = host.clone();
         alert
             .title(tr("conversation.external_file.title"))
+            .accessibility_description(format!("{text} {}", host.as_deref().unwrap_or_default()))
             .description(
                 v_flex()
                     .gap(px(4.))
-                    .child(tr("conversation.external_file.text"))
-                    .children(host.clone().map(|host| {
-                        div()
+                    .child(read_text("external-file-text", text))
+                    .children(host.map(|host| {
+                        read_text("external-file-host", host)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
-                            .child(host)
                     })),
             )
             .footer(
