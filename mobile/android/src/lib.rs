@@ -757,10 +757,16 @@ impl MobileShell {
                             .map(|c| c.id.clone());
                         let mut next = chats_from_wire(wire);
                         for chat in &mut next {
-                            if let Some(old) = self.chats.iter().find(|c| c.id == chat.id)
-                                && !old.messages.is_empty()
-                            {
-                                chat.messages = old.messages.clone();
+                            if let Some(old) = self.chats.iter().find(|c| c.id == chat.id) {
+                                if !old.messages.is_empty() {
+                                    chat.messages = old.messages.clone();
+                                }
+                                if chat.avatar_path.is_none() && old.avatar_path.is_some() {
+                                    chat.avatar_path = old.avatar_path.clone();
+                                }
+                                if chat.presence.is_empty() && !old.presence.is_empty() {
+                                    chat.presence = old.presence.clone();
+                                }
                             }
                         }
                         self.open_chat = open_id.and_then(|id| next.iter().position(|c| c.id == id));
@@ -1650,14 +1656,16 @@ impl Render for MobileShell {
                         div()
                             .id(SharedString::from(chat.id.clone()))
                             .w_full()
-                            .px(px(14.))
-                            .py(px(12.))
-                            .rounded(px(14.))
-                            .bg(rgb(0x232327))
+                            .px(px(12.))
+                            .py(px(10.))
+                            .rounded(px(12.))
+                            .bg(rgb(0x161618))
+                            .border_b_1()
+                            .border_color(rgb(0x232328))
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(14.))
+                            .gap(px(12.))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_chat(index, cx)))
                             .child({
                                 let dot_color = presence_color(&chat.presence);
@@ -1766,32 +1774,34 @@ impl Render for MobileShell {
                         .min_h_0()
                         .w_full()
                         .overflow_y_scroll()
-                        .p(px(14.))
+                        .px(px(10.))
+                        .py(px(8.))
                         .flex()
                         .flex_col()
-                        .gap(px(10.))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
-                                if this.account_label.is_some() {
+                        .gap(px(2.))
+                        .capture_any_mouse_down(cx.listener(
+                            |this, event: &gpui::MouseDownEvent, _, _| {
+                                if this.account_label.is_some() && !this.requests_open {
                                     this.pull_start_y = Some(f32::from(event.position.y));
                                     this.pull_distance = 0.0;
                                 }
-                            }),
-                        )
-                        .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-                            if let Some(start) = this.pull_start_y {
-                                let delta = (f32::from(event.position.y) - start).max(0.0);
-                                if (delta - this.pull_distance).abs() > 4.0 {
-                                    this.pull_distance = delta;
-                                    cx.notify();
+                            },
+                        ))
+                        .on_mouse_move(cx.listener(
+                            |this, event: &gpui::MouseMoveEvent, _, cx| {
+                                if let Some(start) = this.pull_start_y {
+                                    let delta = (f32::from(event.position.y) - start).max(0.0);
+                                    if (delta - this.pull_distance).abs() > 4.0 {
+                                        this.pull_distance = delta;
+                                        cx.notify();
+                                    }
                                 }
-                            }
-                        }))
+                            },
+                        ))
                         .on_mouse_up(
                             gpui::MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                let trigger = this.pull_distance >= 36.0;
+                            cx.listener(|this, _: &gpui::MouseUpEvent, _, cx| {
+                                let trigger = this.pull_distance >= 48.0;
                                 this.pull_start_y = None;
                                 this.pull_distance = 0.0;
                                 if trigger && !this.syncing {
@@ -2248,7 +2258,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v11-m7-live"
+    "android-gpui-v12-m7-ux"
 }
 
 #[cfg(target_os = "android")]
@@ -2356,6 +2366,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v11-m7-live");
+        assert_eq!(experimental_milestone(), "android-gpui-v12-m7-ux");
     }
 }

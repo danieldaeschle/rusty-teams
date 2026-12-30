@@ -16,7 +16,6 @@ import android.text.Selection;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -55,9 +54,6 @@ public class GpuiInputActivity extends NativeActivity {
     private boolean signInReported = false;
     private int safeTopPx = 0;
     private int safeBottomPx = 0;
-    private float pullStartY = -1f;
-    private float pullStartX = -1f;
-    private boolean pullTriggered = false;
     private final Handler actionHandler = new Handler(Looper.getMainLooper());
     private final Runnable actionPoller = new Runnable() {
         @Override public void run() {
@@ -169,30 +165,6 @@ public class GpuiInputActivity extends NativeActivity {
         if (!nativeOnBackPressed()) {
             super.onBackPressed();
         }
-    }
-
-    @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (signInDialog == null || !signInDialog.isShowing()) {
-            float density = Math.max(1f, getResources().getDisplayMetrics().density);
-            int action = ev.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                pullStartY = ev.getRawY();
-                pullStartX = ev.getRawX();
-                pullTriggered = false;
-            } else if (action == MotionEvent.ACTION_MOVE && !pullTriggered && pullStartY >= 0f) {
-                float dy = ev.getRawY() - pullStartY;
-                float dx = Math.abs(ev.getRawX() - pullStartX);
-                // Ignore header taps; trigger when user pulls clearly downward (>= 64dp).
-                if (pullStartY > safeTopPx + 70f * density && dy >= 64f * density && dy > dx * 1.8f) {
-                    pullTriggered = true;
-                    nativeRequestRefresh();
-                }
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                pullStartY = -1f;
-                pullTriggered = false;
-            }
-        }
-        return super.dispatchTouchEvent(ev);
     }
 
     private void showSignInWebView(String startUrl, String mode) {
@@ -588,6 +560,8 @@ public class GpuiInputActivity extends NativeActivity {
                 + "if(pr.ok){const arr=await pr.json();if(Array.isArray(arr)){for(const item of arr){const p=item&&item.presence;if(item&&item.mri&&p){const av=String(p.availability||'');if(av&&av!=='PresenceUnknown'){presMap[item.mri]=av;devMap[item.mri]=String(p.deviceType||'');}}}break;}}"
                 + "}catch(e){}}}"
                 // Fetch profile imageUri first (matching crates/chatsvc/src/personal/media.rs), then download profilepicturev2.
+                // Always fetch self avatar into avatarMap[selfMri] so Favorites (You) never misses its photo.
+                + "if(selfMri&&!presTargets.has(selfMri))presTargets.add(selfMri);"
                 + "const avatarMap={};"
                 + "await __ensureImageCookie(t);"
                 + "if(presTargets.size>0){const avTargets=Array.from(presTargets).slice(0,12);"
@@ -601,9 +575,8 @@ public class GpuiInputActivity extends NativeActivity {
                 + "const b64=await __blobToBase64(await ar.blob());if(!b64)return;"
                 + "const saved=RustyBridge.saveMediaFile('avatars',key,b64);if(saved)avatarMap[m]=saved;"
                 + "}catch(e){}}));}"
-                + "const firstAv=Object.values(avatarMap)[0]||'';"
                 + "list.sort((a,b)=>{if(a.favorite!==b.favorite)return a.favorite?-1:1;return b.tsMs-a.tsMs;});"
-                + "const clean=list.map(x=>{const m=(x.mris&&x.mris[0])||(x.favorite?selfMri:'');const av=avatarMap[m]||(x.favorite?(avatarMap[selfMri]||firstAv):'');return {id:x.id,title:x.title,preview:x.preview,time:x.time,unread:x.unread,favorite:x.favorite,meeting:x.meeting,request:x.request,peerMri:(x.mris&&x.mris[0])||'',avatarPath:av,presence:presMap[m]||presMap[selfMri]||'',device:devMap[m]||''};});"
+                + "const clean=list.map(x=>{const m=(x.mris&&x.mris[0])||(x.favorite?selfMri:'');const av=avatarMap[m]||(x.favorite?(avatarMap[selfMri]||''):'');return {id:x.id,title:x.title,preview:x.preview,time:x.time,unread:x.unread,favorite:x.favorite,meeting:x.meeting,request:x.request,peerMri:(x.mris&&x.mris[0])||'',avatarPath:av,presence:presMap[m]||presMap[selfMri]||'',device:devMap[m]||''};});"
                 + "RustyBridge.onSyncChats(JSON.stringify(clean));"
                 + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
     }
