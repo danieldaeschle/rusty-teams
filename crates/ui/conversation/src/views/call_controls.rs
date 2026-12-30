@@ -290,13 +290,24 @@ fn choose_call(app: &Entity<AppState>, chat_id: &str, with_video: bool, cx: &mut
 }
 
 /// Rings the people of a chat. Teams asks first in a group.
-pub fn ring_chat(app: &Entity<AppState>, chat_id: &str, window: &mut Window, cx: &mut App) {
+pub fn ring_chat(
+    app: &Entity<AppState>,
+    chat_id: &str,
+    with_video: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let ring = move |app: &Entity<AppState>, chat_id: &str, cx: &mut App| {
+        app.update(cx, |state, cx| {
+            state.ring_chat_call(chat_id, with_video, cx)
+        });
+    };
     let state = app.read(cx);
     let asks = state.call.is_none()
         && state.running_meeting(chat_id).is_none()
         && (state.sidebar.chats.iter()).any(|chat| chat.id == chat_id && asks_before_ringing(chat));
     if !asks {
-        return start_call(app, chat_id, false, cx);
+        return ring(app, chat_id, cx);
     }
     let (app, chat_id) = (app.clone(), chat_id.to_owned());
     window.open_alert_dialog(cx, move |alert, _, _| {
@@ -307,10 +318,14 @@ pub fn ring_chat(app: &Entity<AppState>, chat_id: &str, window: &mut Window, cx:
         let confirm = Button::new("ring-group-confirm")
             .debug_selector(|| RING_GROUP_CONFIRM_TAG.into())
             .primary()
-            .label(tr("calls.chrome.audio_call"))
+            .label(tr(if with_video {
+                "calls.chrome.video_call"
+            } else {
+                "calls.chrome.audio_call"
+            }))
             .on_click(move |_, window, cx| {
                 window.close_dialog(cx);
-                start_call(&app, &chat_id, false, cx);
+                ring(&app, &chat_id, cx);
             });
         alert
             .title(tr("calls.chrome.ring_group_question"))
@@ -410,27 +425,27 @@ fn call_split_button(
                         .disabled(too_big)
                         .on_click(move |_, window, cx| {
                             if meet_now {
-                                ring_chat(&audio, &audio_chat, window, cx)
+                                ring_chat(&audio, &audio_chat, false, window, cx)
                             } else {
                                 choose_call(&audio, &audio_chat, false, cx)
                             }
                         });
-                    if meet_now {
-                        popup
-                            .item(audio_item)
-                            .when(too_big, |popup| popup.label(too_big_to_ring_text()))
-                    } else {
-                        popup
-                            .item(
-                                PopupMenuItem::new(tr("calls.chrome.video_call"))
-                                    .icon(menu_icon(IconName::Video))
-                                    .action(Box::new(StartVideoCall))
-                                    .on_click(move |_, _, cx| {
-                                        choose_call(&video, &video_chat, true, cx)
-                                    }),
-                            )
-                            .item(audio_item)
-                    }
+                    let video_item = PopupMenuItem::new(tr("calls.chrome.video_call"))
+                        .icon(menu_icon(IconName::Video))
+                        .disabled(too_big)
+                        // The keys start "Meet now" in a group.
+                        .when(!meet_now, |item| item.action(Box::new(StartVideoCall)))
+                        .on_click(move |_, window, cx| {
+                            if meet_now {
+                                ring_chat(&video, &video_chat, true, window, cx)
+                            } else {
+                                choose_call(&video, &video_chat, true, cx)
+                            }
+                        });
+                    popup
+                        .item(video_item)
+                        .item(audio_item)
+                        .when(too_big, |popup| popup.label(too_big_to_ring_text()))
                 }),
         )
         .into_any_element()
