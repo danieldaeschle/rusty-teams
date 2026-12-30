@@ -528,6 +528,7 @@ calls:
   page:
     title: Gesprekken
     history: Geschiedenis
+    filter_history: "Filteren op naam of nummer"
     speed_dial: Snelkiezen
     speed_dial_empty: "Voeg personen toe aan snelkeuze voor snelle toegang."
     speed_dial_add: "Toevoegen aan snelkeuze"

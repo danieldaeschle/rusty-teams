@@ -914,6 +914,7 @@ calls:
     details: "Dettagli chiamata"
     title: Chiamate
     history: Cronologia
+    filter_history: "Filtra in base al nome o al numero"
     speed_dial: Composizione rapida
     speed_dial_empty: "Aggiungi persone alla chiamata rapida per l'accesso rapido."
     expired: "Record della cronologia delle chiamate precedenti non disponibili. La cronologia delle chiamate meno recenti è stata eliminata a causa dei criteri di conservazione dell'organizzazione."
@@ -1297,6 +1298,7 @@ calls:
     no_missed: Nessuna chiamata persa
     no_incoming: Nessuna chiamata in entrata
     no_outgoing: Nessuna chiamata in uscita
+    no_match: "Nessuna chiamata trovata"
     audio_computer: Audio del computer
     audio_room: "Audio della sala"
     audio_none: "Non usare l'audio"

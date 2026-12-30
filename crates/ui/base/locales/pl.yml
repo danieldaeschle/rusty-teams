@@ -914,6 +914,7 @@ calls:
     details: "Szczegóły połączenia"
     title: Połączenia
     history: Historia
+    filter_history: "Filtruj według nazwy lub numeru"
     speed_dial: Szybkie wybieranie
     speed_dial_empty: "Dodaj osoby do szybkiego wybierania, aby uzyskać szybki dostęp."
     expired: "Wcześniejsze rekordy historii połączeń są niedostępne. Starsza historia połączeń została usunięta ze względu na zasady przechowywania Twojej organizacji."
@@ -1297,6 +1298,7 @@ calls:
     no_missed: "Brak nieodebranych połączeń"
     no_incoming: "Brak połączeń przychodzących"
     no_outgoing: "Brak połączeń wychodzących"
+    no_match: "Nie znaleziono połączeń"
     audio_computer: "Dźwięk komputera"
     audio_room: "Dźwięk sali"
     audio_none: "Nie używaj dźwięku"

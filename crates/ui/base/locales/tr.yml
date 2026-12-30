@@ -914,6 +914,7 @@ calls:
     details: "Arama ayrıntıları"
     title: Aramalar
     history: Geçmiş
+    filter_history: "Ad veya numaraya göre filtreleyin"
     speed_dial: Hızlı arama
     speed_dial_empty: Hızlı erişim için kişileri hızlı aramaya ekleyin.
     expired: "Geçmiş arama geçmişi kayıtları kullanılamıyor. Kuruluşunuzun bekletme ilkesi nedeniyle eski arama geçmişi silindi."
@@ -1297,6 +1298,7 @@ calls:
     no_missed: Cevapsız arama yok
     no_incoming: Gelen arama yok
     no_outgoing: Giden arama yok
+    no_match: "Arama bulunamadı"
     audio_computer: Bilgisayar sesi
     audio_room: "Oda sesi"
     audio_none: Ses kullanma

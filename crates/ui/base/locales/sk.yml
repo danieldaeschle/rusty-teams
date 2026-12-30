@@ -914,6 +914,7 @@ calls:
     details: "Podrobnosti o hovore"
     title: Hovory
     history: História
+    filter_history: "Filtrovať podľa mena alebo čísla"
     speed_dial: Rýchla voľba
     speed_dial_empty: "Pridajte používateľa do rýchlej voľby pre rýchly prístup."
     expired: "Záznamy o histórii minulých hovorov nie sú dostupné. Staršia história hovorov bola odstránená v súlade s politikou uchovávania údajov vašej organizácie."
@@ -1297,6 +1298,7 @@ calls:
     no_missed: "Žiadne zmeškané hovory"
     no_incoming: "Žiadne prichádzajúce hovory"
     no_outgoing: "Žiadne odchádzajúce hovory"
+    no_match: "Nenašli sa žiadne hovory"
     audio_computer: "Zvuk počítača"
     audio_room: "Zvuk miestnosti"
     audio_none: "Nepoužívať zvuk"

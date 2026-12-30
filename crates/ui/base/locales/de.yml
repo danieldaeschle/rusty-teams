@@ -914,6 +914,7 @@ calls:
     details: "Anrufdetails"
     title: Anrufe
     history: Verlauf
+    filter_history: "Nach Namen oder Nummer filtern"
     speed_dial: Kurzwahl
     speed_dial_empty: "Fügen Sie Personen zu Kurzwahl hinzu, um schnell darauf zugreifen zu können."
     expired: "Frühere Anrufverlaufsdatensätze sind nicht verfügbar. Die ältere Anrufliste wird aufgrund der Aufbewahrungsrichtlinie Ihrer Organisation gelöscht."
@@ -1297,6 +1298,7 @@ calls:
     no_missed: "Keine verpassten Anrufe"
     no_incoming: "Keine eingehenden Anrufe"
     no_outgoing: "Keine ausgehenden Anrufe"
+    no_match: "Keine Anrufe gefunden"
     audio_computer: "Computeraudio"
     audio_room: "Raumaudio"
     audio_none: "Kein Audio verwenden"
