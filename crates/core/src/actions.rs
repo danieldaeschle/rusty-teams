@@ -1,8 +1,8 @@
 use chatsvc::{ConversationRef, read_horizon};
 use chrono::{DateTime, Duration, Utc};
 use graph::{
-    FileReference, MessageExtras, MessageTarget, OutgoingMention, Recipient, UploadDestination,
-    UploadedFile, hosted_image_order,
+    FileReference, LinkAccess, MessageExtras, MessageTarget, OutgoingMention, Recipient, ShareRole,
+    UploadDestination, UploadedFile, hosted_image_order,
 };
 use store::{ChatRecord, MessageRecord};
 
@@ -20,6 +20,9 @@ use crate::notes_chat::is_notes_chat;
 use crate::remote::Remote;
 use crate::scheduled::NOTES_CHAT_ID;
 use crate::teams_quote::{mention_entries, teams_quote};
+
+/// Teams checks a link for so many people (`checkAccessRecipientsLimit`).
+const MAX_LINK_CHECK_PEOPLE: usize = 30;
 
 #[derive(Debug, Clone)]
 pub struct SentMessage {
@@ -518,6 +521,16 @@ impl<R: Remote> SyncEngine<R> {
         conversation_id: &str,
         uploaded: &UploadedFile,
     ) -> Result<Option<String>> {
+        self.share_with_chat(conversation_id, uploaded, ShareRole::Read)
+            .await
+    }
+
+    async fn share_with_chat(
+        &self,
+        conversation_id: &str,
+        uploaded: &UploadedFile,
+        role: ShareRole,
+    ) -> Result<Option<String>> {
         if !matches!(self.resolve(conversation_id).await?, Conversation::Chat) {
             return Ok(None);
         }
@@ -536,7 +549,58 @@ impl<R: Remote> SyncEngine<R> {
         } else {
             other_members.into_iter().map(Recipient::ObjectId).collect()
         };
-        self.remote.share_file(uploaded, &recipients).await
+        self.remote.share_file(uploaded, &recipients, role).await
+    }
+
+    /// Whether the people of a chat can open a SharePoint link. `None` where Teams does not check:
+    /// a channel, a link elsewhere, more than thirty people.
+    pub async fn link_access(
+        &self,
+        conversation_id: &str,
+        url: &str,
+    ) -> Result<Option<LinkAccess>> {
+        if !matches!(self.resolve(conversation_id).await?, Conversation::Chat) {
+            return Ok(None);
+        }
+        let others = self.other_member_ids(conversation_id).await?;
+        if others.is_empty() || others.len() > MAX_LINK_CHECK_PEOPLE {
+            return Ok(None);
+        }
+        let group = others.len() > 1;
+        let others: Vec<_> = others.into_iter().map(Recipient::ObjectId).collect();
+        let access = self.remote.link_access(url, &others).await?;
+        Ok(access.map(|access| LinkAccess {
+            later_people_lack: access.later_people_lack && group,
+            ..access
+        }))
+    }
+
+    /// Lets the people of a chat open the file behind a SharePoint link.
+    pub async fn grant_link_access(
+        &self,
+        conversation_id: &str,
+        url: &str,
+        role: ShareRole,
+    ) -> Result<()> {
+        let file = self
+            .remote
+            .cloud_file_reference(&graph::CloudFile {
+                name: String::new(),
+                size: 0,
+                web_url: url.to_owned(),
+                drive_id: None,
+                item_id: None,
+                last_opened: None,
+            })
+            .await?;
+        self.share_with_chat(conversation_id, &file, role).await?;
+        let others: Vec<_> = self
+            .other_member_ids(conversation_id)
+            .await?
+            .into_iter()
+            .map(Recipient::ObjectId)
+            .collect();
+        self.remote.grant_link(url, &others, role).await
     }
 
     /// The home tenant does not know the guest org's user ids, so a file there is shared by email.

@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex};
 use chatsvc::ConversationRef;
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use graph::{
-    Channel, Chat, DriveFolder, Member, Message, MessageExtras, MessageTarget, OutgoingMention,
-    Photo, Presence, Recipient, SharedFile, Team, UploadDestination, UploadedFile, User,
+    Channel, Chat, DriveFolder, LinkAccess, Member, Message, MessageExtras, MessageTarget,
+    OutgoingMention, Photo, Presence, Recipient, ShareRole, SharedFile, Team, UploadDestination,
+    UploadedFile, User,
 };
 use serde_json::{Value, json};
 use store::{ChannelRecord, Store, TeamRecord};
@@ -1318,6 +1319,7 @@ impl Remote for Handle {
         &self,
         file: &UploadedFile,
         recipients: &[Recipient],
+        role: ShareRole,
     ) -> Result<Option<String>> {
         let recipients: Vec<&str> = recipients
             .iter()
@@ -1325,10 +1327,37 @@ impl Remote for Handle {
                 Recipient::ObjectId(id) | Recipient::Email(id) => id.as_str(),
             })
             .collect();
-        self.record(format!("share {} {}", file.item_id, recipients.join(",")));
+        let write = match role {
+            ShareRole::Read => "",
+            ShareRole::Write => " to edit",
+        };
+        self.record(format!(
+            "share {} {}{write}",
+            file.item_id,
+            recipients.join(",")
+        ));
         Ok(file
             .home_drive
             .then(|| "https://files.example/share".to_owned()))
+    }
+
+    async fn link_access(&self, url: &str, recipients: &[Recipient]) -> Result<Option<LinkAccess>> {
+        self.record(format!("check {url} {}", recipients.len()));
+        Ok(Some(LinkAccess {
+            someone_lacks: true,
+            later_people_lack: true,
+            can_invite: true,
+        }))
+    }
+
+    async fn grant_link(
+        &self,
+        url: &str,
+        recipients: &[Recipient],
+        _role: ShareRole,
+    ) -> Result<()> {
+        self.record(format!("grant {url} {}", recipients.len()));
+        Ok(())
     }
 
     async fn external_image(&self, url: &str) -> Result<Photo> {

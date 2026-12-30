@@ -2443,6 +2443,12 @@ composer:
     shared_with_you: "与你共享"
   delivery:
     send_as_standard: "作为标准消息发送"
+  link_access:
+    now: "一名或多名用户将需要访问权限才能查看此文件。"
+    now_and_later: "此聊天中的一名或多名用户以及稍后加入聊天的用户将需要访问权限才能访问此文件。"
+    later: "稍后加入此聊天的用户需要访问权限才能访问此文件。"
+    can_view: "此聊天中的人员可以查看此项目"
+    can_edit: "此聊天中的人员可以编辑此项目"
   draft:
     image: "图像"
   format:

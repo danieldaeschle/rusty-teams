@@ -2443,6 +2443,12 @@ composer:
     shared_with_you: "已與您共用"
   delivery:
     send_as_standard: "以標準訊息傳送"
+  link_access:
+    now: "一或多個人員需要檢視此檔案的權限。"
+    now_and_later: "此聊天中的一或多個人員及稍後加入此聊天的人員需要存取此檔案的權限。"
+    later: "稍後加入此聊天的人員需要存取此檔案的權限。"
+    can_view: "此聊天中的人員可以檢視此項目"
+    can_edit: "此聊天中的人員可以編輯此項目"
   draft:
     image: "影像"
   format:

@@ -2443,6 +2443,12 @@ composer:
     shared_with_you: "Được chia sẻ với bạn"
   delivery:
     send_as_standard: "Gửi dưới dạng tiêu chuẩn"
+  link_access:
+    now: "Một hoặc nhiều người sẽ cần bạn cho phép để xem tệp này."
+    now_and_later: "Một hoặc nhiều người trong cuộc trò chuyện này và những người tham gia cuộc trò chuyện sau đó sẽ cần bạn cho phép truy nhập tệp này."
+    later: "Những người tham gia cuộc trò chuyện sau này sẽ cần bạn cho phép truy nhập tệp này."
+    can_view: "Những người trong cuộc trò chuyện này có thể xem mục này"
+    can_edit: "Những người trong cuộc trò chuyện này có thể chỉnh sửa mục này"
   draft:
     image: "Hình ảnh"
   format:

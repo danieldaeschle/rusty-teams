@@ -136,6 +136,7 @@ impl Composer {
             self.fetch_link_preview(url, cx);
         }
         self.link.meeting = meeting;
+        self.check_link_access(cx);
         cx.notify();
     }
     pub(super) fn fetch_link_preview(&mut self, url: String, cx: &mut Context<Self>) {
@@ -1103,6 +1104,7 @@ impl Render for Composer {
             .children(self.render_audience_hint())
             .children(self.render_meeting_chip())
             .children(self.render_link_preview(cx))
+            .children(self.render_link_access(cx))
             .child(
                 div()
                     .relative()

@@ -2443,6 +2443,12 @@ composer:
     shared_with_you: "나와 공유한 항목"
   delivery:
     send_as_standard: "표준으로 보내기"
+  link_access:
+    now: "한 명 이상의 사용자가 이 파일을 볼 수 있는 권한이 필요합니다."
+    now_and_later: "이 채팅의 1명 이상의 사용자와 이 채팅에 나중에 참가하는 사용자에게 이 파일에 액세스할 수 있는 권한이 필요합니다."
+    later: "이 채팅에 나중에 참가하는 사용자에게 이 파일에 액세스할 수 있는 권한이 필요합니다."
+    can_view: "이 채팅의 사용자는 이 항목을 볼 수 있습니다"
+    can_edit: "이 채팅의 사용자는 이 항목을 편집할 수 있습니다"
   draft:
     image: "이미지"
   format:

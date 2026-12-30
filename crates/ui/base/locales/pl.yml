@@ -2443,6 +2443,12 @@ composer:
     shared_with_you: "Udostępnione Tobie"
   delivery:
     send_as_standard: "Wyślij jako standardową"
+  link_access:
+    now: "Co najmniej jedna osoba będzie potrzebować Twojej zgody na wyświetlenie tego pliku."
+    now_and_later: "Co najmniej jedna osoba w tym czacie i osoby, które dołączą do czatu później, będą potrzebować Twojej zgody na dostęp do tego pliku."
+    later: "Osoby, które dołączą do czatu później, będą potrzebować Twojej zgody na dostęp do tego pliku."
+    can_view: "Osoby w tym czacie mogą wyświetlać ten element"
+    can_edit: "Osoby w tym czacie mogą edytować ten element"
   draft:
     image: "Obraz"
   format:

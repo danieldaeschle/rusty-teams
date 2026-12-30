@@ -208,6 +208,14 @@ fn entry_preview(entry: &Value) -> Option<LinkPreview> {
 /// The link a message being written gets a preview for: a set link, else a typed address. Code is
 /// left out.
 pub fn first_draft_link(html: &str) -> Option<String> {
+    first_link_where(html, is_public_link)
+}
+
+pub fn first_sharepoint_link(html: &str) -> Option<String> {
+    first_link_where(html, |link| graph::sharepoint_origin(link).is_some())
+}
+
+fn first_link_where(html: &str, wanted: impl Fn(&str) -> bool) -> Option<String> {
     let document = Html::parse_fragment(html);
     let outside_code = |node: scraper::ElementRef<'_>| {
         !std::iter::once(node)
@@ -219,7 +227,7 @@ pub fn first_draft_link(html: &str) -> Option<String> {
         .select(&selector)
         .filter(|anchor| outside_code(*anchor))
         .filter_map(|anchor| anchor.value().attr("href"))
-        .find(|href| is_public_link(href));
+        .find(|href| wanted(href));
     if let Some(link) = set_link {
         return Some(link.to_owned());
     }
@@ -236,7 +244,7 @@ pub fn first_draft_link(html: &str) -> Option<String> {
         .map(|word| word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']))
         .find(|word| {
             let lower = word.to_ascii_lowercase();
-            (lower.starts_with("http://") || lower.starts_with("https://")) && is_public_link(word)
+            (lower.starts_with("http://") || lower.starts_with("https://")) && wanted(word)
         })
         .map(str::to_owned)
 }
@@ -320,6 +328,23 @@ mod tests {
 
     fn links(entries: Value) -> String {
         entries.to_string()
+    }
+
+    #[test]
+    fn a_sharepoint_link_is_found_behind_other_links_but_not_in_code() {
+        const LINK: &str = "https://contoso.sharepoint.com/:w:/s/team/plan";
+        for (html, found) in [
+            (format!("<p>https://example.com and {LINK}.</p>"), true),
+            (format!("<p><a href=\"{LINK}\">Plan</a></p>"), true),
+            (format!("<pre><code>{LINK}</code></pre>"), false),
+            ("<p>https://example.com</p>".to_owned(), false),
+        ] {
+            assert_eq!(
+                super::first_sharepoint_link(&html).as_deref(),
+                found.then_some(LINK),
+                "{html}"
+            );
+        }
     }
 
     #[test]

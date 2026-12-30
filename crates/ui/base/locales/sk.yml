@@ -2443,6 +2443,12 @@ composer:
     shared_with_you: "Zdieľané s vami"
   delivery:
     send_as_standard: "Odoslať ako štandardnú správu"
+  link_access:
+    now: "Minimálne jedna osoba bude potrebovať vaše povolenie na zobrazenie tohto súboru."
+    now_and_later: "Minimálne jedna osoba v tomto chate a ľudia, ktorí sa k chatu pripoja neskôr, budú potrebovať vaše povolenie na prístup k tomuto súboru."
+    later: "Ľudia, ktorí sa pripoja k chatu neskôr, budú potrebovať vaše povolenie na prístup k tomuto súboru."
+    can_view: "Ľudia v tomto chate môžu zobraziť túto položku"
+    can_edit: "Ľudia v tomto chate môžu upravovať túto položku"
   draft:
     image: "Obrázok"
   format:

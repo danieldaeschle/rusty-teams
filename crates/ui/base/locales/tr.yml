@@ -2443,6 +2443,12 @@ composer:
     shared_with_you: Sizinle paylaşılanlar
   delivery:
     send_as_standard: Standart olarak gönder
+  link_access:
+    now: "Bir veya daha fazla kişinin bu dosyayı görüntülemek için izninize ihtiyacı var."
+    now_and_later: "Bu sohbetteki bir veya daha fazla kişinin ve sohbete daha sonra katılacak kişilerin bu dosyaya erişmek için izninize ihtiyacı var."
+    later: "Sohbete daha sonra katılacak kişilerin bu dosyaya erişmek için izninize ihtiyacı var."
+    can_view: "Bu sohbetteki kişiler bu öğeyi görüntüleyebilir"
+    can_edit: "Bu sohbetteki kişiler bu öğeyi düzenleyebilir"
   draft:
     image: Resim
   format:

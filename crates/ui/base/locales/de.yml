@@ -2443,6 +2443,12 @@ composer:
     shared_with_you: "Für Sie freigegeben"
   delivery:
     send_as_standard: "Als Standard senden"
+  link_access:
+    now: "Mindestens eine Person benötigt die Berechtigung zum Anzeigen dieser Datei von Ihnen."
+    now_and_later: "Mindestens eine Person in diesem Chat und Personen, die dem Chat später beitreten, benötigen die Berechtigung für den Zugriff auf diese Datei von Ihnen."
+    later: "Personen, die dem Chat später beitreten, benötigen die Berechtigung für den Zugriff auf diese Datei von Ihnen."
+    can_view: "Personen in diesem Chat können dieses Element anzeigen"
+    can_edit: "Personen in diesem Chat können dieses Element bearbeiten"
   draft:
     image: "Bild"
   format:

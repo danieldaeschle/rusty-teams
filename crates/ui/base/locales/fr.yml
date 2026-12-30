@@ -2443,6 +2443,12 @@ composer:
     shared_with_you: "Partagé avec vous"
   delivery:
     send_as_standard: "Envoyer en priorité standard"
+  link_access:
+    now: "Une ou plusieurs personnes ont besoin de votre autorisation pour afficher ce fichier."
+    now_and_later: "Un ou plusieurs participants à cette conversation et les personnes qui rejoignent la conversation plus tard auront besoin de votre autorisation pour accéder à ce fichier."
+    later: "Les personnes qui rejoignent la conversation plus tard auront besoin de votre autorisation pour accéder à ce fichier."
+    can_view: "Les personnes de cette conversation peuvent afficher cet élément"
+    can_edit: "Les personnes de cette conversation peuvent modifier cet élément"
   draft:
     image: "Image"
   format:

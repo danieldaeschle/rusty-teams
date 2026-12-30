@@ -287,6 +287,11 @@ pub fn shared_drive_item_as_html(share_id: &str) -> String {
     format!("{}/content?format=html", shared_drive_item(share_id))
 }
 
+/// What a sharing link lets people do.
+pub fn share_permission(share_id: &str) -> String {
+    format!("{GRAPH}/v1.0/shares/{}/permission", segment(share_id))
+}
+
 pub fn drive_item_invite(drive_id: &str, item_id: &str) -> String {
     format!(
         "{GRAPH}/v1.0/drives/{}/items/{}/invite",

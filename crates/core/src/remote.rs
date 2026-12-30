@@ -27,9 +27,9 @@ use chatsvc::{
 use chrono::{DateTime, Utc};
 use graph::{
     Channel, Chat, CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FolderDownloadOperation,
-    Graph, IncomingChannel, LibraryFolderManifest, Member, Message, MessageExtras, MessageTarget,
-    OutgoingMention, Photo, Presence, QuickSite, Recipient, ShareLinkScope, ShareLinkType,
-    SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
+    Graph, IncomingChannel, LibraryFolderManifest, LinkAccess, Member, Message, MessageExtras,
+    MessageTarget, OutgoingMention, Photo, Presence, QuickSite, Recipient, ShareLinkScope,
+    ShareLinkType, ShareRole, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
 };
 
 use crate::error::{Error, Result};
@@ -508,8 +508,26 @@ pub trait Remote {
         &self,
         _file: &UploadedFile,
         _recipients: &[Recipient],
+        _role: ShareRole,
     ) -> Result<Option<String>> {
         Err(Error::Unsupported("sharing a file"))
+    }
+
+    async fn link_access(
+        &self,
+        _url: &str,
+        _recipients: &[Recipient],
+    ) -> Result<Option<LinkAccess>> {
+        Ok(None)
+    }
+
+    async fn grant_link(
+        &self,
+        _url: &str,
+        _recipients: &[Recipient],
+        _role: ShareRole,
+    ) -> Result<()> {
+        Err(Error::Unsupported("sharing a link"))
     }
 
     async fn recent_files(&self, _top: usize) -> Result<Vec<CloudFile>> {
@@ -1877,8 +1895,17 @@ impl Remote for Graph {
         &self,
         file: &UploadedFile,
         recipients: &[Recipient],
+        role: ShareRole,
     ) -> Result<Option<String>> {
-        Ok(Graph::share_item(self, file, recipients).await?)
+        Ok(Graph::share_item(self, file, recipients, role).await?)
+    }
+
+    async fn link_access(&self, url: &str, recipients: &[Recipient]) -> Result<Option<LinkAccess>> {
+        Ok(Graph::link_access(self, url, recipients).await?)
+    }
+
+    async fn grant_link(&self, url: &str, recipients: &[Recipient], role: ShareRole) -> Result<()> {
+        Ok(Graph::grant_link(self, url, recipients, role).await?)
     }
 
     async fn recent_files(&self, top: usize) -> Result<Vec<CloudFile>> {

@@ -45,6 +45,10 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
     ("app/src/layout_guard.rs", "layout test fixture"),
     ("graph/src/tabs.rs", "channel tab web links"),
     (
+        "graph/src/files.rs",
+        "who can open a SharePoint link, checked on its own site",
+    ),
+    (
         "ui/conversation/src/inline_video.rs",
         "SharePoint video player link",
     ),
