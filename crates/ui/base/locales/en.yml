@@ -1427,6 +1427,10 @@ calls:
     spoken_language_detail: "Choose the language everyone speaks. The transcript and the captions use it for everyone."
     start: "Start"
     stop_detail: "The file is saved to the organizer's OneDrive and the link arrives in the meeting chat."
+    change_language_for_all: "Change meeting spoken language to %{language} for everyone to ensure the accuracy of features that process audio."
+    confirm_language: "Confirm"
+    language_may_be_wrong: "Spoken language setting may be incorrect"
+    select_language: "Select a language"
   stage:
     bring_back: "Bring back"
     full_window_hint: "Double-click or press Esc to leave full window"

@@ -6,10 +6,12 @@ use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
 use super::call_health::dark_text;
+use super::call_organizer::pill;
+use super::call_record::open_captions_settings;
 use super::widgets::symbol;
 use crate::app_state::AppState;
 use crate::call::CallModel;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::theme;
 
 const HEIGHT: f32 = 40.;
@@ -86,6 +88,56 @@ pub(super) fn meeting_end_banner(app: &Entity<AppState>, model: &CallModel) -> O
             }))
             .into_any_element()
     })
+}
+
+/// The recorder hears another language than the one it writes.
+pub(super) fn language_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {
+    let heard = model.heard_language.filter(|_| model.transcribing)?;
+    let (_, name, _) = calling::SPOKEN_LANGUAGES
+        .iter()
+        .find(|(tag, ..)| *tag == heard)?;
+    let (change, choose, close) = (app.clone(), app.clone(), app.clone());
+    let text = format!(
+        "{} - {}",
+        tr("calls.record.language_may_be_wrong"),
+        tr_with(
+            "calls.record.change_language_for_all",
+            &[("language", name)]
+        )
+    );
+    Some(
+        call_banner("call-language-banner", theme::amber(), dark_text())
+            .child(banner_text(text))
+            .child(
+                banner_buttons()
+                    .child(
+                        pill(
+                            "call-language-choose",
+                            tr("calls.record.select_language"),
+                            false,
+                        )
+                        .on_click(move |_, window, cx| open_captions_settings(&choose, window, cx)),
+                    )
+                    .child(
+                        pill(
+                            "call-language-change",
+                            tr("calls.record.confirm_language"),
+                            true,
+                        )
+                        .on_click(move |_, _, cx| {
+                            change.update(cx, |state, cx| {
+                                state.choose_call_caption_language(heard, cx)
+                            })
+                        }),
+                    )
+                    .child(
+                        close_button("call-language-close").on_click(move |_, _, cx| {
+                            close.update(cx, |state, cx| state.close_call_language_alert(cx))
+                        }),
+                    ),
+            )
+            .into_any_element(),
+    )
 }
 
 pub(super) fn lower_hand_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {

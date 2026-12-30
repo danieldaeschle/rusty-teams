@@ -1427,6 +1427,10 @@ calls:
     spoken_language_detail: "Wybierz język, którym mówią wszyscy. Transkrypcja i napisy używają go dla wszystkich."
     start: "Rozpocznij"
     stop_detail: "Plik zostanie zapisany w usłudze OneDrive organizatora, a link pojawi się na czacie spotkania."
+    change_language_for_all: "Zmień język mówiony spotkania na %{language} dla wszystkich osób, aby zapewnić dokładność funkcji przetwarzających dźwięk."
+    confirm_language: "Potwierdź"
+    language_may_be_wrong: "Ustawienie języka mówionego może być niepoprawne"
+    select_language: "Wybierz język"
   stage:
     bring_back: "Przywróć"
     full_window_hint: "Kliknij dwukrotnie lub naciśnij Esc, aby opuścić pełne okno"

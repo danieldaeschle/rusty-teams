@@ -1427,6 +1427,10 @@ calls:
     spoken_language_detail: "Scegli la lingua parlata da tutti. La trascrizione e i sottotitoli la usano per tutti."
     start: "Avvia"
     stop_detail: "Il file viene salvato su OneDrive dell'organizzatore e il link viene condiviso nella chat della riunione."
+    change_language_for_all: "Cambia la lingua parlata della riunione in %{language} per tutti, per garantire l'accuratezza delle funzionalità che elaborano l'audio."
+    confirm_language: "Conferma"
+    language_may_be_wrong: "L'impostazione della lingua parlata potrebbe non essere corretta"
+    select_language: "Seleziona una lingua"
   stage:
     bring_back: Ripristina
     full_window_hint: Fai doppio clic o premi Esc per uscire dalla finestra intera

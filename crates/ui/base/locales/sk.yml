@@ -1427,6 +1427,10 @@ calls:
     spoken_language_detail: "Vyberte jazyk, ktorým všetci hovoria. Prepis a titulky ho použijú pre všetkých."
     start: "Spustiť"
     stop_detail: "Súbor sa uloží do OneDrivu organizátora a odkaz sa zobrazí v chate schôdze."
+    change_language_for_all: "Zmeňte hovorený jazyk schôdze na %{language} pre každého, aby ste zabezpečili presnosť funkcií, ktoré spracovávajú zvuk."
+    confirm_language: "Potvrdiť"
+    language_may_be_wrong: "Nastavenie hovoreného jazyka môže byť nesprávne"
+    select_language: "Vyberte jazyk"
   stage:
     bring_back: "Obnoviť"
     full_window_hint: "Dvojitým kliknutím alebo stlačením Esc opustíte celé okno"

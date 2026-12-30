@@ -1427,6 +1427,10 @@ calls:
     spoken_language_detail: "Wählen Sie die Sprache, die alle sprechen. Transkript und Untertitel verwenden sie für alle."
     start: "Starten"
     stop_detail: "Die Datei wird im OneDrive der organisierenden Person gespeichert und der Link erscheint im Besprechungschat."
+    change_language_for_all: "Ändern Sie die gesprochene Besprechungssprache in %{language}, um die Genauigkeit der Features, die Audio verarbeiten, für alle sicherzustellen."
+    confirm_language: "Bestätigen"
+    language_may_be_wrong: "Die Einstellung für die gesprochene Sprache könnte möglicherweise falsch sein"
+    select_language: "Sprache auswählen"
   stage:
     bring_back: "Zurückholen"
     full_window_hint: "Doppelklicken oder Esc drücken, um die Vollfensteransicht zu verlassen"

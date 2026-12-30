@@ -1427,6 +1427,10 @@ calls:
     spoken_language_detail: "Choisissez la langue parlée par tous. La transcription et les sous-titres l'utilisent pour tout le monde."
     start: "Démarrer"
     stop_detail: "Le fichier est enregistré dans le OneDrive de l'organisateur et le lien arrive dans la conversation de la réunion."
+    change_language_for_all: "Modifiez la langue parlée de la réunion en %{language} pour que tout le monde puisse garantir la précision des fonctionnalités qui traitent l’audio."
+    confirm_language: "Confirmer"
+    language_may_be_wrong: "Le paramètre de langue utilisée est peut-être incorrect"
+    select_language: "Sélectionner une langue"
   stage:
     bring_back: "Rétablir"
     full_window_hint: "Double-cliquez ou appuyez sur Échap pour quitter la fenêtre complète"

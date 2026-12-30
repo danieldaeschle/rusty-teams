@@ -1427,6 +1427,10 @@ calls:
     spoken_language_detail: "Herkesin konuştuğu dili seçin. Transkript ve alt yazılar bu dili herkes için kullanır."
     start: "Başlat"
     stop_detail: Dosya düzenleyenin OneDrive'ına kaydedilir ve bağlantı toplantı sohbetine gelir.
+    change_language_for_all: "Ses işleme özelliklerinin doğruluğunu sağlamak için, toplantının konuşma dilini herkes için %{language} olarak değiştirin."
+    confirm_language: "Onayla"
+    language_may_be_wrong: "Konuşma dili ayarı yanlış olabilir"
+    select_language: "Dil seçin"
   stage:
     bring_back: Geri getir
     full_window_hint: Tam pencereden çıkmak için çift tıklayın veya Esc'ye basın

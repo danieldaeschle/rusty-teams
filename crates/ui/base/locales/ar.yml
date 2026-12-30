@@ -1427,6 +1427,10 @@ calls:
     spoken_language_detail: "اختر اللغة التي يتحدث بها الجميع. يستخدمها النص المكتوب والتسميات التوضيحية للجميع."
     start: "بدء"
     stop_detail: "يتم حفظ الملف في OneDrive الخاص بالمنظم ويصل الرابط في محادثة الاجتماع."
+    change_language_for_all: "يمكنك تغيير اللغة المنطوقة للاجتماع إلى %{language} للجميع لضمان دقة الميزات التي تعالج الصوت."
+    confirm_language: "تأكيد"
+    language_may_be_wrong: "قد يكون إعداد اللغة المنطوقة غير صحيح"
+    select_language: "تحديد اللغة"
   stage:
     bring_back: "إعادة"
     full_window_hint: "انقر نقرًا مزدوجًا أو اضغط Esc للخروج من ملء النافذة"

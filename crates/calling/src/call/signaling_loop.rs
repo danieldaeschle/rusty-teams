@@ -2433,6 +2433,16 @@ pub(super) async fn on_peer_event(
                     }
                     control.send(CallUpdate::Caption(named_caption(entry, &s.roster)));
                 }
+                for detection in parse_language_detections(&message.payload) {
+                    let started_by = s
+                        .roster
+                        .caption_bot()
+                        .and_then(|bot| bot.transcript_by.as_deref());
+                    control.send(CallUpdate::LanguageDetected {
+                        detection,
+                        transcript_is_mine: started_by == Some(s.own_mri.as_str()),
+                    });
+                }
             }
         }
     }

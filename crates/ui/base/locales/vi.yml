@@ -1427,6 +1427,10 @@ calls:
     spoken_language_detail: "Chọn ngôn ngữ mà mọi người đang nói. Bản chép lời và phụ đề dùng ngôn ngữ này cho tất cả mọi người."
     start: "Bắt đầu"
     stop_detail: "Tệp được lưu vào OneDrive của người tổ chức và liên kết sẽ được gửi trong trò chuyện cuộc họp."
+    change_language_for_all: "Thay đổi ngôn ngữ nói của cuộc họp thành %{language} cho tất cả mọi người để đảm bảo tính chính xác của các tính năng xử lý âm thanh."
+    confirm_language: "Xác nhận"
+    language_may_be_wrong: "Cài đặt Ngôn ngữ nói có thể không chính xác"
+    select_language: "Chọn ngôn ngữ"
   stage:
     bring_back: "Đưa trở lại"
     full_window_hint: "Bấm đúp hoặc nhấn Esc để thoát chế độ toàn cửa sổ"

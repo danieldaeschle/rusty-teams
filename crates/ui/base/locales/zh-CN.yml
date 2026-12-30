@@ -1427,6 +1427,10 @@ calls:
     spoken_language_detail: "选择大家使用的语言。转录和字幕会对所有人使用该语言。"
     start: "开始"
     stop_detail: "文件会保存到组织者的 OneDrive，链接会发送到会议聊天中。"
+    change_language_for_all: "为每个人将会议口语更改为 %{language}，以确保处理音频的功能的准确度。"
+    confirm_language: "确认"
+    language_may_be_wrong: "口语设置可能不正确"
+    select_language: "选择语言"
   stage:
     bring_back: "移回会议窗口"
     full_window_hint: "双击或按 Esc 退出全窗口模式"

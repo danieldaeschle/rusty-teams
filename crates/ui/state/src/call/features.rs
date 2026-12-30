@@ -15,6 +15,9 @@ use crate::data::is_one_on_one;
 
 const DEMO_ROOM_GUESTS: usize = 3;
 const SPOKEN_LANGUAGE_META_KEY: &str = "call_spoken_language";
+const PICKED_LANGUAGES_META_KEY: &str = "call_spoken_languages_picked";
+/// Teams keeps as many in `savedSpokenLanguages`.
+const PICKED_LANGUAGES_KEPT: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferCandidate {
@@ -107,12 +110,71 @@ impl AppState {
         };
         call.model.choose_caption_language(tag);
         let unused = !call.model.captions_on() && !call.model.transcribing;
-        let _ = self.store.set_meta(SPOKEN_LANGUAGE_META_KEY, tag);
+        self.keep_spoken_language(tag);
         if unused {
             self.send_call_command(CallCommand::SetCaptions(true));
         }
         self.send_ready_caption_language();
         cx.notify();
+    }
+
+    fn picked_spoken_languages(&self) -> Vec<String> {
+        let picked = |key| self.store.meta(key).ok().flatten();
+        picked(PICKED_LANGUAGES_META_KEY)
+            .or_else(|| picked(SPOKEN_LANGUAGE_META_KEY))
+            .iter()
+            .flat_map(|tags| tags.split(','))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn keep_spoken_language(&self, tag: &str) {
+        let mut picked = self.picked_spoken_languages();
+        picked.retain(|earlier| earlier != tag);
+        picked.insert(0, tag.to_owned());
+        picked.truncate(PICKED_LANGUAGES_KEPT);
+        let _ = self.store.set_meta(SPOKEN_LANGUAGE_META_KEY, tag);
+        let _ = self
+            .store
+            .set_meta(PICKED_LANGUAGES_META_KEY, &picked.join(","));
+    }
+
+    /// Like Teams, tells the organizer and whoever started the transcript.
+    pub(super) fn note_heard_language(
+        &mut self,
+        detection: &calling::LanguageDetection,
+        transcript_is_mine: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let app = app_base::ui_locale::active_language();
+        // The system knows the region, "de" of the app does not.
+        let system = Some(app_base::ui_locale::os_language_tag())
+            .filter(|tag| tag.split(['-', '_']).next() == Some(app.as_str()))
+            .map(|tag| tag.replace('_', "-"));
+        let mut known = self.picked_spoken_languages();
+        known.extend(system);
+        known.push(app);
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let model = &mut call.model;
+        if !detection.differs() {
+            model.heard_language = None;
+        } else if model.transcribing && (transcript_is_mine || model.organizes_meeting()) {
+            // A detection can be older than the change of the language.
+            model.heard_language = detection
+                .offered(&known)
+                .filter(|offered| model.caption_language.as_deref() != Some(*offered))
+                .or(model.heard_language);
+        }
+        cx.notify();
+    }
+
+    pub fn close_call_language_alert(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.model.heard_language = None;
+            cx.notify();
+        }
     }
 
     /// What Teams preselects: the language of this meeting, else the last one picked, else the
@@ -150,7 +212,7 @@ impl AppState {
             self.choose_call_caption_language(language, cx);
         } else {
             call.model.caption_language = Some(language.to_owned());
-            let _ = self.store.set_meta(SPOKEN_LANGUAGE_META_KEY, language);
+            self.keep_spoken_language(language);
         }
         self.run_call_record_action(RecordAction::Start(kind), cx);
     }

@@ -1427,6 +1427,10 @@ calls:
     spoken_language_detail: "選擇大家使用的語言。文字記錄和字幕會對所有人使用此語言。"
     start: "開始"
     stop_detail: "檔案已儲存至主辦人的 OneDrive，連結會張貼在會議聊天中。"
+    change_language_for_all: "將會議口語語言變更為 %{language}，以確保處理音訊功能正確運作。"
+    confirm_language: "確認"
+    language_may_be_wrong: "口語語言設定可能不正確"
+    select_language: "選取語言"
   stage:
     bring_back: "移回視窗"
     full_window_hint: "按兩下或按 Esc 鍵退出全視窗"

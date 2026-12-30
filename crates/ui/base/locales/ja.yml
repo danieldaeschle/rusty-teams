@@ -1255,6 +1255,10 @@ calls:
     spoken_language_detail: "全員が話している言語を選択してください。トランスクリプトと字幕は、全員に対してこの言語を使用します。"
     start: "開始"
     stop_detail: "ファイルは開催者の OneDrive に保存され、リンクが会議チャットに届きます。"
+    change_language_for_all: "音声を処理する機能の正確性を確保するために、会議の音声言語をすべてのユーザーに対して %{language} に変更します。"
+    confirm_language: "確認"
+    language_may_be_wrong: "音声言語の設定が正しくない可能性があります"
+    select_language: "言語の選択"
   stage:
     bring_back: "元に戻す"
     full_window_hint: "ダブルクリックするか Esc キーを押すとウィンドウ全体表示を終了します"

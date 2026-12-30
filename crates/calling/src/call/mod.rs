@@ -80,7 +80,7 @@ use crate::candidates::{
 };
 use crate::captions::{
     BotAction, CAPTIONS_DATA_ID, CaptionEntry, CaptionFlow, CaptionState, CaptionStep,
-    parse_caption_message,
+    parse_caption_message, parse_language_detections,
 };
 use crate::control::{CallCommand, CallControl, CallUpdate, Progress};
 use crate::data_channel::Depacketizer;

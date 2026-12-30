@@ -410,6 +410,8 @@ pub struct CallModel {
     pub caption_lines: Vec<CaptionLine>,
     pub transcript: Transcript,
     pub caption_language: Option<String>,
+    /// The language heard instead of the one of the transcript, until it is changed or closed.
+    pub heard_language: Option<&'static str>,
     language_pending: bool,
     pub background: BackgroundPick,
     pub video_quality: calling::VideoQuality,
@@ -498,6 +500,7 @@ impl CallModel {
             caption_lines: Vec::new(),
             transcript: Transcript::default(),
             caption_language: None,
+            heard_language: None,
             language_pending: false,
             background: BackgroundPick::None,
             video_quality: calling::VideoQuality::default(),
@@ -715,12 +718,19 @@ impl CallModel {
             CallUpdate::Caption(entry) => self.note_caption(entry, Instant::now()),
             CallUpdate::Recording(on) => self.recording = on,
             CallUpdate::RecordingAudioOnly(audio_only) => self.recording_audio_only = audio_only,
-            CallUpdate::Transcribing(on) => self.transcribing = on,
+            CallUpdate::Transcribing(on) => {
+                self.transcribing = on;
+                if !on {
+                    self.heard_language = None;
+                }
+            }
             CallUpdate::SpokenLanguage(tag) => {
                 if !self.language_pending {
                     self.caption_language = calling::spoken_language(&tag).map(str::to_owned);
                 }
+                self.heard_language = None;
             }
+            CallUpdate::LanguageDetected { .. } => {}
             CallUpdate::RecordingPending(pending) => self.record_pending = pending,
             CallUpdate::CaptureStarted(_) => {}
             CallUpdate::MeetingTenant(tenant) => self.meeting_tenant = Some(tenant),
@@ -815,6 +825,7 @@ impl CallModel {
     pub fn choose_caption_language(&mut self, tag: &str) {
         self.caption_language = Some(tag.to_owned());
         self.language_pending = true;
+        self.heard_language = None;
     }
 
     pub fn take_ready_caption_language(&mut self) -> Option<String> {

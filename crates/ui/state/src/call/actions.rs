@@ -1032,6 +1032,13 @@ impl AppState {
                 CallMedia::changed(&media, cx);
                 return;
             }
+            CallUpdate::LanguageDetected {
+                ref detection,
+                transcript_is_mine,
+            } => {
+                self.note_heard_language(detection, transcript_is_mine, cx);
+                return;
+            }
             CallUpdate::Stats { .. } => return,
             CallUpdate::Levels { local, remote } => {
                 let rings = |model: &CallModel| (model.local_speaking, model.remote_speaking);
@@ -4620,6 +4627,77 @@ mod tests {
             Some(CallCommand::SetCaptionLanguage("de-DE".into()))
         );
         assert_eq!(control.try_recv_command(), None);
+    }
+
+    fn hear(
+        app: &Entity<AppState>,
+        cx: &mut TestAppContext,
+        detected: &str,
+        transcript_is_mine: bool,
+    ) -> Option<&'static str> {
+        let update = CallUpdate::LanguageDetected {
+            detection: calling::LanguageDetection {
+                detected: detected.into(),
+                current: "fr-fr".into(),
+            },
+            transcript_is_mine,
+        };
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(7, update, cx);
+                state.call.as_ref().unwrap().model.heard_language
+            })
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_transcript_in_the_wrong_language_is_told_to_who_can_change_it(cx: &mut TestAppContext) {
+        let _locale = app_base::ui_locale::locale_test_lock();
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        assert_eq!(hear(&app, cx, "en", true), None, "nothing is transcribed");
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(7, CallUpdate::Transcribing(true), cx);
+                state.choose_call_caption_language("pt-PT", cx);
+            })
+        });
+        let speak = |cx: &mut TestAppContext, tag: &str| {
+            let update = CallUpdate::SpokenLanguage(tag.into());
+            cx.update(|cx| {
+                app.update(cx, |state, cx| {
+                    state.apply_call_update(7, update, cx);
+                    state.call.as_ref().unwrap().model.heard_language
+                })
+            })
+        };
+        assert_eq!(hear(&app, cx, "pt", true), None, "sent before the change");
+        speak(cx, "fr-fr");
+        assert_eq!(
+            hear(&app, cx, "pt", false),
+            None,
+            "somebody else started it"
+        );
+        assert_eq!(
+            hear(&app, cx, "de", true),
+            None,
+            "not a language of this user"
+        );
+        assert_eq!(hear(&app, cx, "pt", true), Some("pt-PT"));
+        assert_eq!(hear(&app, cx, "fr", true), None, "the language fits again");
+        assert_eq!(hear(&app, cx, "pt", true), Some("pt-PT"));
+        assert_eq!(speak(cx, "pt-br"), None, "somebody else changed it");
+        speak(cx, "fr-fr");
+        assert_eq!(hear(&app, cx, "pt", true), Some("pt-PT"));
+        let left = cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.choose_call_caption_language("pt-PT", cx);
+                state.call.as_ref().unwrap().model.heard_language
+            })
+        });
+        assert_eq!(left, None);
+        while let Some(command) = control.try_recv_command() {
+            assert_eq!(command, CallCommand::SetCaptionLanguage("pt-PT".into()));
+        }
     }
 
     #[gpui_kit::test]
