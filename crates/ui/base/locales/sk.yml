@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Ľudia v mojej organizácii a dôveryhodných organizáciách"
       people_in_my_org_no_guests: "Ľudia v mojej organizácii okrem hostí"
       specific_people: "Konkrétni ľudia"
+    facilitator: "Facilitator"
     loading: "Načítavajú sa možnosti schôdze..."
     no_label: "Žiadne"
     label_reason_title: "Vyžaduje sa zdôvodnenie"
@@ -1858,6 +1859,7 @@ status_menu:
   view_account: Zobraziť účet
   sign_out: "Odhlásiť sa"
   switch_account: Prepnúť účet
+  add_account: "Pridať ďalšie konto"
   set_status_message: "Nastaviť správu o stave"
   resume_notifications: Obnoviť upozornenia
   chat_list: Zoznam chatov
@@ -2276,6 +2278,8 @@ conversation:
     schedule_meeting: "Naplánovať schôdzu"
   pin:
     fallback: Pripnutá správa
+    previous: "Predchádzajúca pripnutá správa"
+    next: "Ďalšia pripnutá správa"
     unpin_for_everyone: "Zrušiť pripnutie pre všetkých"
     position: "%{position} z %{total}"
   deleted_tombstone: Táto správa bola odstránená.

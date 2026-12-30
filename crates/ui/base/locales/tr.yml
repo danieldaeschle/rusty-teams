@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: Kuruluşumdaki ve güvenilen kuruluşlardaki kişiler
       people_in_my_org_no_guests: Kuruluşumdaki kişiler, konuklar hariç
       specific_people: "Belirli kişiler"
+    facilitator: "Facilitator"
     loading: Toplantı seçenekleri yükleniyor...
     no_label: "Hiçbiri"
     label_reason_title: "Gerekçe gerekiyor"
@@ -1858,6 +1859,7 @@ status_menu:
   view_account: Hesabı görüntüle
   sign_out: Oturumu kapat
   switch_account: Hesap değiştir
+  add_account: "Başka bir hesap ekle"
   set_status_message: Durum iletisi ayarla
   resume_notifications: Bildirimleri sürdür
   chat_list: Sohbet listesi
@@ -2276,6 +2278,8 @@ conversation:
     schedule_meeting: "Toplantı zamanla"
   pin:
     fallback: Sabitlenmiş ileti
+    previous: "Önceki sabitlenmiş ileti"
+    next: "Sonraki sabitlenmiş ileti"
     unpin_for_everyone: Herkes için sabitlemeyi kaldır
     position: "%{position} / %{total}"
   deleted_tombstone: "Bu mesaj silindi."

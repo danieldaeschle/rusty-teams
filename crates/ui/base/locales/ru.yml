@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Люди из моей организации и доверенных организаций"
       people_in_my_org_no_guests: "Люди из моей организации, без гостей"
       specific_people: "Определенные пользователи"
+    facilitator: "Facilitator"
     loading: "Загрузка параметров собрания..."
     no_label: "Нет"
     label_reason_title: "Требуется обоснование"
@@ -1858,6 +1859,7 @@ status_menu:
   view_account: Просмотреть учетную запись
   sign_out: "Выйти"
   switch_account: Сменить учетную запись
+  add_account: "Добавить еще одну учетную запись"
   set_status_message: "Задать подпись к статусу"
   resume_notifications: Возобновить уведомления
   chat_list: Список чатов
@@ -2276,6 +2278,8 @@ conversation:
     schedule_meeting: "Запланировать собрание"
   pin:
     fallback: Закрепленное сообщение
+    previous: "Предыдущее закрепленное сообщение"
+    next: "Следующее закрепленное сообщение"
     unpin_for_everyone: Открепить для всех
     position: "%{position} из %{total}"
   deleted_tombstone: "Сообщение удалено."

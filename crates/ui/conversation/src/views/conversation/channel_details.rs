@@ -1,4 +1,5 @@
 use app_ui_kit::render::elements::emoji_text;
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use chrono::{Local, Offset, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -509,7 +510,8 @@ impl ConversationView {
                         )
                     }),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .button_named(joined([item.title.clone(), item.byline.clone()]))
+            .on_press(cx.listener(move |this, _, _, cx| {
                 this.jump_to_message(&channel_id, &message_id, cx);
             }))
             .into_any_element()

@@ -1,6 +1,7 @@
 ---
 status: proposed
 date: 2026-11-29
+superseded-by: 0133 (for accounts added in the app)
 ---
 
 # ADR 0030: Accounts run side by side, one process per account

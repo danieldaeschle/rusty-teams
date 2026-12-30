@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Люди з моєї та довірених організацій"
       people_in_my_org_no_guests: "Люди з моєї організації, без гостей"
       specific_people: "Певні учасники"
+    facilitator: "Facilitator"
     loading: "Завантаження параметрів наради..."
     no_label: "Немає"
     label_reason_title: "Потрібне обґрунтування"
@@ -1858,6 +1859,7 @@ status_menu:
   view_account: Переглянути обліковий запис
   sign_out: "Вийти"
   switch_account: Змінити обліковий запис
+  add_account: "Додати інший обліковий запис"
   set_status_message: Указати опис стану
   resume_notifications: Відновити сповіщення
   chat_list: Список чатів
@@ -2276,6 +2278,8 @@ conversation:
     schedule_meeting: "Запланувати нараду"
   pin:
     fallback: Закріплене повідомлення
+    previous: "Попереднє закріплене повідомлення"
+    next: "Наступне закріплене повідомлення"
     unpin_for_everyone: Відкріпити для всіх
     position: "%{position} з %{total}"
   deleted_tombstone: Це повідомлення видалено.

@@ -4,10 +4,19 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use store::Store;
 use store::account::Account;
 
-use super::{LoadedAccounts, any_in_call, call_or_shown, install, states};
+use app_base::accounts::Accounts;
+use app_base::user_activity::UserInput;
+use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
+
+use super::{
+    LoadedAccounts, Opener, add_account, any_in_call, call_or_shown, can_add_account, homes,
+    install, show_account, states,
+};
 use crate::app_state::{AppEvent, AppHandle, AppState, Mode};
 use crate::loaded_orgs::GuestSetup;
 use crate::org_actions::{OpenTarget, OrgRequest};
+use crate::views::shell::install_globals;
+use crate::views::status_menu::own_status_button;
 
 const MODE: Mode = Mode {
     demo: true,
@@ -19,9 +28,9 @@ const MODE: Mode = Mode {
     demo_downloads: false,
 };
 
-fn setup() -> GuestSetup {
+fn setup(account: &str) -> GuestSetup {
     GuestSetup {
-        account: Account::named("loaded-accounts-test").unwrap(),
+        account: Account::named(account).unwrap(),
         mode: MODE,
         database: None,
         start_org: None,
@@ -44,8 +53,10 @@ fn two_accounts(
         crate::demo::seed(&store);
         let [first, second] = [Store::open_in_memory().unwrap(), store]
             .map(|store| cx.new(|_| AppState::new(Arc::new(store), MODE)));
-        let accounts = install(first.clone(), setup(), cx);
-        accounts.update(cx, |accounts, cx| accounts.add(second.clone(), setup(), cx));
+        let accounts = install(first.clone(), setup("first"), cx);
+        accounts.update(cx, |accounts, cx| {
+            accounts.add(second.clone(), setup("second"), cx)
+        });
         (accounts, first, second)
     });
     cx.run_until_parked();
@@ -126,4 +137,80 @@ fn one_account_has_the_call_and_another_one_can_take_over(cx: &mut TestAppContex
         assert!(!first.read(cx).call_elsewhere);
         assert_eq!(call_or_shown(cx), Some(first.clone()));
     });
+}
+
+#[gpui_kit::test]
+fn an_added_account_comes_to_the_window_and_the_list_keeps_it(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("accounts.json");
+    let (accounts, first, second) = two_accounts(cx);
+    for (state, name) in [(&first, "first"), (&second, "second")] {
+        state.update(cx, |state, _| state.account = Account::named(name).unwrap());
+    }
+    let mut list = Accounts::only(Some("first".to_owned()));
+    list.add(Some("second".to_owned()));
+    list.show(Some("second".to_owned()));
+    cx.update(|cx| {
+        assert!(!can_add_account(cx));
+        let opener = Opener {
+            list,
+            file: Some(file.clone()),
+            arguments: crate::Arguments {
+                demo: true,
+                ..Default::default()
+            },
+            user_input: UserInput::new(),
+            on_exit: Default::default(),
+        };
+        accounts.update(cx, |accounts, cx| {
+            accounts.load_others(opener, Vec::new(), cx)
+        });
+        assert_eq!(accounts.read(cx).shown(cx), second);
+        show_account(&first, cx);
+        assert_eq!(accounts.read(cx).shown(cx), first);
+        assert!(can_add_account(cx));
+        add_account(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let homes = homes(cx);
+        assert_eq!(homes.len(), 3);
+        assert_eq!(accounts.read(cx).shown(cx), homes[2]);
+        homes[2]
+            .read(cx)
+            .store
+            .set_meta("appearance.settings", "dark")
+            .unwrap();
+        let shared = first.read(cx).store.meta("appearance.settings").unwrap();
+        assert_eq!(shared.as_deref(), Some("dark"));
+    });
+    let saved = Accounts::load(&file, |_| None);
+    assert_eq!(saved.slots().len(), 3);
+    assert_eq!(saved.shown_index(), 2);
+}
+
+struct Bar(Entity<AppState>);
+
+impl Render for Bar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let button = own_status_button(&self.0, self.0.read(cx), cx);
+        div().size_full().children(button)
+    }
+}
+
+#[gpui_kit::test]
+fn an_account_that_is_not_signed_in_has_the_menu_that_leads_back(cx: &mut TestAppContext) {
+    let (_, first, _second) = two_accounts(cx);
+    let bar = first.clone();
+    let (_, window) = cx.add_window_view(|_, _| Bar(bar));
+    let shown = |window: &mut gpui_kit::VisualTestContext| {
+        window.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        window.debug_bounds("shell/title-bar/own-status").is_some()
+    };
+    assert!(!shown(window), "one account alone waits without a menu");
+    window.update(|_, cx| install_globals(&first, UserInput::new(), cx));
+    assert!(shown(window));
 }

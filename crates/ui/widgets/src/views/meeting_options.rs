@@ -385,6 +385,15 @@ fn options_fields(edit_options: &EditOptions, options: &MeetingOptions) -> Div {
                 |options, on| options.attendance_report = Some(on),
             )
         }))
+        .children(options.facilitator.map(|on| {
+            switch_row(
+                tr("calls.options.facilitator"),
+                "options-facilitator",
+                edit_options,
+                on,
+                |options, on| options.facilitator = Some(on),
+            )
+        }))
 }
 
 pub fn meeting_options_body(edit_options: &EditOptions, dialog: &OptionsDialog) -> Div {

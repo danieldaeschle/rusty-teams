@@ -30,6 +30,10 @@ pub enum OrgRequest {
     Show { org: Org, open: Option<OpenTarget> },
     /// Open the target in the org that knows it.
     Open(OpenTarget),
+    /// Show the account with this name, or the default one.
+    Account(Option<String>),
+    /// Show this org of its account and open the target there, from another account's window.
+    OpenHere(OpenTarget),
     /// Go back to the home org, stop the refused guest org and say so.
     Refused(String),
     /// The guest org removed the account: close it if it is open, and drop it from the list.
@@ -128,6 +132,20 @@ impl AppState {
             org: org.clone(),
             open: None,
         }));
+    }
+
+    /// Brings this org to the window, also from another account, and opens the message.
+    pub fn show_message_here(
+        &mut self,
+        conversation_id: String,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let target = OpenTarget::Message {
+            conversation_id,
+            message_id,
+        };
+        cx.emit(AppEvent::Org(OrgRequest::OpenHere(target)));
     }
 
     /// Switches the window to `org` and opens the message a notification stands for once the org

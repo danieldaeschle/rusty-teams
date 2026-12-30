@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "我所在组织和受信任组织中的人员"
       people_in_my_org_no_guests: "我所在组织的人员（来宾除外）"
       specific_people: "特定人员"
+    facilitator: "Facilitator"
     loading: "正在加载会议选项…"
     no_label: "无"
     label_reason_title: "需要理由"
@@ -1858,6 +1859,7 @@ status_menu:
   view_account: 查看帐户
   sign_out: "注销"
   switch_account: 切换帐户
+  add_account: "添加其它帐户"
   set_status_message: 设置状态消息
   resume_notifications: 恢复通知
   chat_list: 聊天列表
@@ -2276,6 +2278,8 @@ conversation:
     schedule_meeting: "安排会议"
   pin:
     fallback: 已固定的消息
+    previous: "上一条已固定的消息"
+    next: "下一条已固定的消息"
     unpin_for_everyone: 为所有人取消固定
     position: "%{position}/%{total}"
   deleted_tombstone: 此消息已删除。

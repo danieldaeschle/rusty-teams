@@ -883,6 +883,7 @@ status_menu:
   view_account: Account bekijken
   sign_out: "Afmelden"
   switch_account: "Van account wisselen"
+  add_account: "Nog een account toevoegen"
   set_status_message: Statusbericht instellen
   resume_notifications: Meldingen hervatten
   chat_list: Chatlijst

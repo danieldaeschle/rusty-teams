@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Pessoas na minha organização e em organizações confiáveis"
       people_in_my_org_no_guests: "Pessoas na minha organização, sem convidados"
       specific_people: "Pessoas específicas"
+    facilitator: "Facilitator"
     loading: "Carregando as opções da reunião..."
     no_label: "Nenhum"
     label_reason_title: "Justificativa necessária"
@@ -1858,6 +1859,7 @@ status_menu:
   view_account: Ver conta
   sign_out: "Sair"
   switch_account: "Alternar conta"
+  add_account: "Adicionar outra conta"
   set_status_message: Definir mensagem de status
   resume_notifications: Retomar notificações
   chat_list: Lista de chats
@@ -2276,6 +2278,8 @@ conversation:
     schedule_meeting: "Agendar reunião"
   pin:
     fallback: "Mensagem fixada"
+    previous: "Mensagem fixada anterior"
+    next: "Próxima mensagem fixada"
     unpin_for_everyone: "Desafixar para todos"
     position: "%{position} de %{total}"
   deleted_tombstone: "Esta mensagem foi excluída."

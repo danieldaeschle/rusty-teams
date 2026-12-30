@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use reqwest::StatusCode;
@@ -13,6 +14,13 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// A large file takes a while to load from Teams.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const LARGEST_PAGE: usize = 200;
+
+static INCOMPLETE: AtomicBool = AtomicBool::new(false);
+
+/// Whether a list lacks newer messages that the app could not load from Teams.
+pub fn incomplete() -> bool {
+    INCOMPLETE.load(Ordering::Relaxed)
+}
 
 pub struct Client {
     http: reqwest::Client,
@@ -58,6 +66,17 @@ impl Client {
             offline,
             allow_offline,
         })
+    }
+
+    #[cfg(test)]
+    pub fn at(endpoint: String) -> Client {
+        Client {
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            endpoint,
+            token: "test".to_owned(),
+            offline: false,
+            allow_offline: false,
+        }
     }
 
     pub async fn ask(&self, noun: &str, verb: &str, asked: &Value) -> Result<Value, Failure> {
@@ -122,6 +141,9 @@ impl Client {
             let Value::Array(items) = answer["items"].take() else {
                 return Err(Failure::internal("the app answered without a list"));
             };
+            if answer["incomplete"] == true && !crate::offline::answered() {
+                INCOMPLETE.store(true, Ordering::Relaxed);
+            }
             let next = answer["next_cursor"].as_str().map(str::to_owned);
             let count = items.len();
             show(items)?;

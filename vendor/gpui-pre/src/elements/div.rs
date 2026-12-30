@@ -1431,6 +1431,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Make a screen reader say the value of this element when it appears or changes, once it has
+    /// finished what it is saying.
+    fn aria_live_polite(mut self) -> Self {
+        self.interactivity().aria.live_polite = true;
+        self
+    }
+
     /// Set the numeric value for this element.
     fn aria_numeric_value(mut self, value: f64) -> Self {
         self.interactivity().aria.numeric_value = Some(value);
@@ -2161,6 +2168,7 @@ pub(crate) struct AriaProperties {
     pub(crate) expands_on_click: bool,
     pub(crate) toggled: Option<accesskit::Toggled>,
     pub(crate) disabled: bool,
+    pub(crate) live_polite: bool,
     pub(crate) numeric_value: Option<f64>,
     pub(crate) min_numeric_value: Option<f64>,
     pub(crate) max_numeric_value: Option<f64>,
@@ -3668,6 +3676,9 @@ impl Interactivity {
         }
         if self.aria.disabled {
             node.set_disabled();
+        }
+        if self.aria.live_polite {
+            node.set_live(accesskit::Live::Polite);
         }
         if let Some(value) = self.aria.numeric_value {
             node.set_numeric_value(value);

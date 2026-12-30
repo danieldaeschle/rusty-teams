@@ -1,5 +1,6 @@
 //! The background picker and the demo devices, shown in calls and in the settings.
 
+use app_ui_kit::spoken::SpokenControl as _;
 use std::path::PathBuf;
 
 use calling::{AudioDevice, DeviceLists};
@@ -116,7 +117,9 @@ fn thumbnail(
                 .into_any_element(),
             None => div().size_full().into_any_element(),
         })
-        .on_click(move |_, _, cx| {
+        .button_named(label)
+        .aria_toggled(selected.into())
+        .on_press_in_menu(move |_, cx| {
             app.update(cx, |state, cx| {
                 state.pick_camera_background(preview_id, pick.clone(), cx)
             })
@@ -151,44 +154,48 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
                 }),
         );
     if !menu.images.is_empty() || !menu.customs.is_empty() {
-        popup = popup.item(PopupMenuItem::element(move |_, _| {
-            let defaults = grid_menu
-                .images
-                .iter()
-                .enumerate()
-                .map(|(index, (id, name, path))| {
-                    let pick = BackgroundPick::Default(id.clone());
+        popup = popup.item(
+            PopupMenuItem::element(move |_, _| {
+                let defaults =
+                    grid_menu
+                        .images
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (id, name, path))| {
+                            let pick = BackgroundPick::Default(id.clone());
+                            thumbnail(
+                                &grid_app,
+                                preview_id,
+                                index,
+                                name.clone(),
+                                path.clone(),
+                                grid_menu.pick == pick,
+                                pick,
+                            )
+                        });
+                let customs = grid_menu.customs.iter().enumerate().map(|(index, path)| {
+                    let pick = BackgroundPick::Custom(path.clone());
+                    let name = path
+                        .file_name()
+                        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
                     thumbnail(
                         &grid_app,
                         preview_id,
-                        index,
-                        name.clone(),
-                        path.clone(),
+                        grid_menu.images.len() + index,
+                        name,
+                        Some(path.clone()),
                         grid_menu.pick == pick,
                         pick,
                     )
                 });
-            let customs = grid_menu.customs.iter().enumerate().map(|(index, path)| {
-                let pick = BackgroundPick::Custom(path.clone());
-                let name = path
-                    .file_name()
-                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-                thumbnail(
-                    &grid_app,
-                    preview_id,
-                    grid_menu.images.len() + index,
-                    name,
-                    Some(path.clone()),
-                    grid_menu.pick == pick,
-                    pick,
-                )
-            });
-            h_flex()
-                .w(px(MENU_WIDTH - MENU_PADDING))
-                .flex_wrap()
-                .gap(px(THUMBNAIL_GAP))
-                .children(defaults.chain(customs))
-        }));
+                h_flex()
+                    .w(px(MENU_WIDTH - MENU_PADDING))
+                    .flex_wrap()
+                    .gap(px(THUMBNAIL_GAP))
+                    .children(defaults.chain(customs))
+            })
+            .aria_label(tr("calls.chrome.background")),
+        );
     }
     popup.item(
         PopupMenuItem::new(tr("calls.chrome.add_image"))

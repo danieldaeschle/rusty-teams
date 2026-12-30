@@ -127,6 +127,10 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
         pop_out: chat_pop_out::pop_out,
         active_pop_out: chat_pop_out::active_target,
         loaded_orgs: crate::loaded_accounts::states,
+        accounts: crate::loaded_accounts::homes,
+        show_account: crate::loaded_accounts::show_account,
+        can_add_account: crate::loaded_accounts::can_add_account,
+        add_account: crate::loaded_accounts::add_account,
         activity_for,
         confirm_sign_out: crate::sign_out::confirm,
         quit_would_ask: crate::quit::would_ask,
@@ -2356,9 +2360,9 @@ impl Render for AppShell {
         let title_bar = render_title_bar(
             show_apps,
             crate::active_appearance::current(cx).app_icon,
-            state
-                .account
-                .name()
+            // Only an app of its own (`--account`) carries the name it was started with.
+            (state.account.name())
+                .filter(|_| !crate::loaded_accounts::can_add_account(cx))
                 .map(|name| SharedString::from(name.to_owned())),
             mode_label(state.mode),
             navigation,
@@ -2369,7 +2373,7 @@ impl Render for AppShell {
                 ),
                 downloads,
                 Some(settings_more),
-                own_status_button(&self.state, state),
+                own_status_button(&self.state, state, cx),
             ]
             .into_iter()
             .flatten(),

@@ -1,4 +1,4 @@
-use app_ui_kit::spoken::{counted, joined};
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
 use chrono::{Local, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -33,6 +33,7 @@ pub(crate) const SIGN_OUT_TAG: &str = "shell/title-bar/own-status/sign-out";
 const VIEW_ACCOUNT_URL: &str = "https://myaccount.microsoft.com";
 const TITLE_PRESENCE_SIZE: f32 = 14.;
 const HEADER_AVATAR_SIZE: f32 = 40.;
+const ACCOUNT_AVATAR_SIZE: f32 = 28.;
 const PRESENCE_OVERHANG: f32 = 2.;
 const TITLE_BUTTON_INSET: f32 = 2.;
 const OWN_STATUS_BUTTON_SIZE: f32 =
@@ -92,6 +93,7 @@ fn sign_in_icon(id: &'static str, size: f32) -> Stateful<Div> {
 #[derive(Clone)]
 struct MenuContext {
     app: Entity<AppState>,
+    signed_in: bool,
     person: Person,
     email: String,
     note: Option<String>,
@@ -113,13 +115,27 @@ fn out_of_office_line(status: &PresenceStatus) -> Option<String> {
     })
 }
 
-pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
-    let person = state.directory.me.clone()?;
+pub fn own_status_button(app: &Entity<AppState>, state: &AppState, cx: &App) -> Option<AnyElement> {
+    let me = state.directory.me.clone();
+    let signed_in = me.is_some();
+    // An account that is not signed in yet has the button too: it leads back to the others.
+    let person = me.or_else(|| {
+        (super::app_hooks::accounts(cx).len() > 1).then(|| Person {
+            user_id: String::new(),
+            display_name: tr("auth.sign_in"),
+        })
+    })?;
     let presence = state.directory.presence_of(&person.user_id);
     let summary = state_summary(&state.own_status, state.own_presence_kind(), &Local::now());
-    let spoken = joined([person.display_name.clone(), summary.label.clone()]);
+    let status_label = if signed_in {
+        summary.label.clone()
+    } else {
+        Default::default()
+    };
+    let spoken = joined([person.display_name.clone(), status_label]);
     let context = MenuContext {
         app: app.clone(),
+        signed_in,
         email: state.own_email.clone(),
         note: state.own_status.note.as_ref().map(|note| note.text.clone()),
         status: state.own_status.clone(),
@@ -246,8 +262,10 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                         )
                         .child(sign_out_link(sign_out_app)),
                 )
-                .child(line(context.email.clone(), theme::text_muted()))
-                .child(
+                .when(!context.email.is_empty(), |lines| {
+                    lines.child(line(context.email.clone(), theme::text_muted()))
+                })
+                .children(context.signed_in.then(|| {
                     h_flex()
                         .id("status-menu-view-account")
                         .gap(px(4.))
@@ -256,10 +274,13 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                         .text_size(theme::text_small())
                         .text_color(theme::text_soft())
                         .hover(|link| link.text_color(theme::accent_text()))
+                        .button_named(tr("status_menu.view_account"))
                         .child(tr("status_menu.view_account"))
                         .child(menu_icon(IconName::ExternalLink).size(px(12.)))
-                        .on_click(|_, _, cx| app_base::open_link::open_url(cx, VIEW_ACCOUNT_URL)),
-                )
+                        .on_press_in_menu(|_, cx| {
+                            app_base::open_link::open_url(cx, VIEW_ACCOUNT_URL)
+                        })
+                }))
                 .children(
                     out_of_office_line(&state.own_status)
                         .map(|text| line(text, theme::out_of_office())),
@@ -306,11 +327,19 @@ fn status_menu(
     let submenu_context = context.clone();
     let popup = popup
         .min_w(px(MENU_WIDTH))
-        .item(PopupMenuItem::element(move |_, cx| {
-            header(&header_context, cx)
-        }))
+        .item(
+            PopupMenuItem::element(move |_, cx| header(&header_context, cx)).aria_label(joined([
+                context.person.display_name.clone(),
+                context.email.clone(),
+            ])),
+        )
         .separator();
-    org_items(popup, &context.app, cx)
+    if !context.signed_in {
+        return account_items(popup, &context.app, cx);
+    }
+    let popup = org_items(popup, &context.app, cx);
+    account_items(popup, &context.app, cx)
+        .separator()
         .submenu_with_icon(
             Some(status_icon(context.summary.presence)),
             row_label,
@@ -386,6 +415,80 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
             },
         )
         .separator()
+}
+
+/// The other accounts of the app, each with its unread chats, and a row to add one more.
+fn account_items(
+    popup: PopupMenu,
+    app: &Entity<AppState>,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let account = app.read(cx).account.clone();
+    let others: Vec<_> = super::app_hooks::accounts(cx)
+        .into_iter()
+        .filter(|home| home.read(cx).account != account)
+        .collect();
+    let can_add = super::app_hooks::can_add_account(cx);
+    if others.is_empty() && !can_add {
+        return popup;
+    }
+    others
+        .into_iter()
+        .fold(popup, |popup, home| {
+            let state = home.read(cx);
+            let me = state.directory.me.clone();
+            let name = me.as_ref().map(|me| me.display_name.clone());
+            let title = name.unwrap_or_else(|| tr("auth.sign_in"));
+            let email = state.own_email.clone();
+            let unread = crate::sidebar_model::unread_conversation_ids(&state.sidebar).len();
+            let spoken = joined([org_label(&title, unread, false, false), email.clone()]);
+            let row_home = home.clone();
+            popup.item(
+                PopupMenuItem::element(move |_, cx| {
+                    let state = row_home.read(cx);
+                    let avatar = person_avatar(
+                        &state.directory,
+                        me.as_ref().map(|me| me.user_id.as_str()),
+                        &title,
+                        ACCOUNT_AVATAR_SIZE,
+                    );
+                    h_flex()
+                        .w(px(MENU_WIDTH - HEADER_INSET))
+                        .ml(px(-(ICON_COLUMN + 4.)))
+                        .py(px(4.))
+                        .gap(px(8.))
+                        .items_center()
+                        .child(avatar)
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().truncate().child(title.clone()))
+                                .when(!email.is_empty(), |lines| {
+                                    lines.child(
+                                        div()
+                                            .truncate()
+                                            .text_size(theme::text_small())
+                                            .text_color(theme::text_muted())
+                                            .child(email.clone()),
+                                    )
+                                }),
+                        )
+                        .when(unread > 0, |row| {
+                            row.child(count_badge(unread.min(u32::MAX as usize) as u32, false))
+                        })
+                })
+                .aria_label(spoken)
+                .on_click(move |_, _, cx| super::app_hooks::show_account(&home, cx)),
+            )
+        })
+        .when(can_add, |popup| {
+            popup.item(
+                PopupMenuItem::new(tr("status_menu.add_account"))
+                    .icon(menu_icon(IconName::Plus))
+                    .on_click(|_, _, cx| super::app_hooks::add_account(cx)),
+            )
+        })
 }
 
 /// What a screen reader says for an organization: its name, then what the signs beside it mean.
@@ -550,9 +653,10 @@ fn settings_more_menu(
                     call_app.update(cx, |state, cx| state.start_test_call(cx));
                 }),
         )
-        .item(PopupMenuItem::element(move |_, cx| {
-            super::window_zoom::menu_row(&zoom_app, cx)
-        }));
+        .item(
+            PopupMenuItem::element(move |_, cx| super::window_zoom::menu_row(&zoom_app, cx))
+                .aria_label(tr("window_zoom.zoom")),
+        );
     // Clears the persisted account context and relaunches onto the email prompt (ADR 0031).
     // Hidden in demo mode: the relaunch drops argv and would exit the demo without --demo.
     let popup = if demo {

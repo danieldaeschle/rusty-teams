@@ -132,6 +132,8 @@ pub enum LoadedOrgsEvent {
     },
     /// A second process asked for this chat or channel.
     Open(OpenTarget),
+    /// Another account was asked for.
+    Account(Option<String>),
     /// An org's call started or ended, or an org came or went.
     Call,
     /// This org takes a call: every other one hangs up.
@@ -200,6 +202,12 @@ impl LoadedOrgs {
             }
             AppEvent::Org(OrgRequest::Open(target)) => {
                 cx.emit(LoadedOrgsEvent::Open(target.clone()))
+            }
+            AppEvent::Org(OrgRequest::OpenHere(target)) => {
+                self.show_state(state, Some(target.clone()), true, cx)
+            }
+            AppEvent::Org(OrgRequest::Account(slot)) => {
+                cx.emit(LoadedOrgsEvent::Account(slot.clone()))
             }
             AppEvent::Org(OrgRequest::Refused(tenant_id)) => self.leave_refused(tenant_id, cx),
             AppEvent::Org(OrgRequest::Gone(tenant_id)) => self.leave_gone(tenant_id, cx),

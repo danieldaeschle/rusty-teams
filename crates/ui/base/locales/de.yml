@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Personen in meiner Organisation und in vertrauenswürdigen Organisationen"
       people_in_my_org_no_guests: "Personen in meiner Organisation, ohne Gäste"
       specific_people: "Bestimmte Personen"
+    facilitator: "Facilitator"
     loading: "Besprechungsoptionen werden geladen..."
     no_label: "Keine"
     label_reason_title: "Begründung erforderlich"
@@ -1858,6 +1859,7 @@ status_menu:
   view_account: Konto anzeigen
   sign_out: "Abmelden"
   switch_account: Konto wechseln
+  add_account: "Weiteres Konto hinzufügen"
   set_status_message: Statusmeldung festlegen
   resume_notifications: Benachrichtigungen fortsetzen
   chat_list: Chatliste
@@ -2276,6 +2278,8 @@ conversation:
     schedule_meeting: "Besprechung planen"
   pin:
     fallback: Angeheftete Nachricht
+    previous: "Vorherige angeheftete Nachricht"
+    next: "Nächste angeheftete Nachricht"
     unpin_for_everyone: "Für alle loslösen"
     position: "%{position} von %{total}"
   deleted_tombstone: Diese Nachricht wurde gelöscht.

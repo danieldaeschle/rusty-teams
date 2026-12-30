@@ -26,6 +26,12 @@ pub struct AppHooks {
     pub main_window: fn(&App) -> Option<AnyWindowHandle>,
     /// The loaded orgs, the home org first.
     pub loaded_orgs: fn(&App) -> Vec<Entity<AppState>>,
+    /// The home org of every account, in the order of the profile menu.
+    pub accounts: fn(&App) -> Vec<Entity<AppState>>,
+    pub show_account: fn(&Entity<AppState>, &mut App),
+    /// False when the app runs on one account alone.
+    pub can_add_account: fn(&App) -> bool,
+    pub add_account: fn(&mut App),
     pub activity_for: fn(&Entity<AppState>, &App) -> Option<Entity<ActivityCenter>>,
     pub confirm_sign_out: fn(&Entity<AppState>, &mut Window, &mut App),
     /// True when a quit now would show a question first.
@@ -66,6 +72,29 @@ pub fn loaded_orgs(cx: &App) -> Vec<Entity<AppState>> {
     cx.try_global::<AppHooks>()
         .map(|hooks| (hooks.loaded_orgs)(cx))
         .unwrap_or_default()
+}
+
+pub fn accounts(cx: &App) -> Vec<Entity<AppState>> {
+    cx.try_global::<AppHooks>()
+        .map(|hooks| (hooks.accounts)(cx))
+        .unwrap_or_default()
+}
+
+pub fn show_account(home: &Entity<AppState>, cx: &mut App) {
+    if let Some(hooks) = cx.try_global::<AppHooks>().copied() {
+        (hooks.show_account)(home, cx);
+    }
+}
+
+pub fn can_add_account(cx: &App) -> bool {
+    cx.try_global::<AppHooks>()
+        .is_some_and(|hooks| (hooks.can_add_account)(cx))
+}
+
+pub fn add_account(cx: &mut App) {
+    if let Some(hooks) = cx.try_global::<AppHooks>().copied() {
+        (hooks.add_account)(cx);
+    }
 }
 
 /// The activity feed of `state`, once its views exist.

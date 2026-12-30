@@ -1352,6 +1352,7 @@ calls:
       people_in_my_org_and_trusted_orgs: "Άτομα στον οργανισμό μου και σε αξιόπιστους οργανισμούς"
       people_in_my_org_no_guests: "Άτομα στον οργανισμό μου, χωρίς επισκέπτες"
       specific_people: "Συγκεκριμένα άτομα"
+    facilitator: "Facilitator"
     loading: "Φόρτωση επιλογών σύσκεψης…"
     no_label: "Καμία"
     label_reason_title: "Απαιτείται αιτιολόγηση"
@@ -1858,6 +1859,7 @@ status_menu:
   view_account: Προβολή λογαριασμού
   sign_out: "Αποσύνδεση"
   switch_account: Αλλαγή λογαριασμού
+  add_account: "Προσθήκη άλλου λογαριασμού"
   set_status_message: Ορισμός μηνύματος κατάστασης
   resume_notifications: Συνέχιση ειδοποιήσεων
   chat_list: Λίστα συνομιλιών
@@ -2276,6 +2278,8 @@ conversation:
     schedule_meeting: "Προγραμματισμός σύσκεψης"
   pin:
     fallback: Καρφιτσωμένο μήνυμα
+    previous: "Προηγούμενο καρφιτσωμένο μήνυμα"
+    next: "Επόμενο καρφιτσωμένο μήνυμα"
     unpin_for_everyone: Ξεκαρφίτσωμα για όλους
     position: "%{position} από %{total}"
   deleted_tombstone: "Αυτό το μήνυμα διαγράφηκε."

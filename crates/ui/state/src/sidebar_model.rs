@@ -1039,6 +1039,19 @@ pub(crate) fn name_general_channels(sidebar: &mut store::Sidebar) {
     }
 }
 
+pub fn unread_conversation_ids(sidebar: &store::Sidebar) -> HashSet<&str> {
+    let chats = sidebar.chats.iter().filter(|chat| chat.unread);
+    let channels = sidebar
+        .teams
+        .iter()
+        .flat_map(|team| team.channels.iter())
+        .filter(|channel| channel.unread);
+    chats
+        .map(|chat| chat.id.as_str())
+        .chain(channels.map(|channel| channel.id.as_str()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
