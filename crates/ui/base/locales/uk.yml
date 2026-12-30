@@ -2241,6 +2241,7 @@ conversation:
     shared: Спільні
     chat: Чат
     recap: "Зведення"
+    storyline: Storyline
   details:
     open_channel: Відкрити відомості про канал
     close_channel: Закрити відомості про канал

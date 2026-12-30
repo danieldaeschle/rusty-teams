@@ -2241,6 +2241,7 @@ conversation:
     shared: Udostępnione
     chat: Czat
     recap: Podsumowanie
+    storyline: Storyline
   details:
     open_channel: Otwórz szczegóły kanału
     close_channel: Zamknij szczegóły kanału

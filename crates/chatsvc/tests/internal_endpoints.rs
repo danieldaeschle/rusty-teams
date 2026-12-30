@@ -62,6 +62,10 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
         "host check of documents shown in the app",
     ),
     (
+        "ui/state/src/storyline.rs",
+        "Viva Engage page of the Storyline tab",
+    ),
+    (
         "ui/conversation/src/views/message_row.rs",
         "help pages about blocked messages",
     ),

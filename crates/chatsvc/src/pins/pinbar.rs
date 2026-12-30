@@ -54,6 +54,17 @@ fn pinned_message(item: &Value, parent_id: Option<&str>) -> Option<PinnedMessage
     })
 }
 
+/// Deep link to an app's static tab inside a chat.
+pub fn entity_tab_link(chat_id: &str, app_id: &str, entity_id: &str) -> String {
+    let context = json!({"chatId": chat_id, "contextType": "chat"});
+    format!(
+        "{ENTITY_LINK}/{}/{}?context={}",
+        encode(app_id),
+        encode(entity_id),
+        encode(&context.to_string())
+    )
+}
+
 /// `None` for a tab of an app that names nothing to open.
 fn chat_tab(item: &Value, chat_id: &str) -> Option<ChannelTab> {
     if item.get("type")?.as_str()? != TAB_TYPE {
@@ -64,13 +75,7 @@ fn chat_tab(item: &Value, chat_id: &str) -> Option<ChannelTab> {
     let configuration = properties.get("configuration").unwrap_or(&Value::Null);
     let open_url = tab_open_url(configuration).or_else(|| {
         let entity_id = configuration.get("entityId")?.as_str()?;
-        let context = json!({"chatId": chat_id, "contextType": "chat"});
-        Some(format!(
-            "{ENTITY_LINK}/{}/{}?context={}",
-            encode(app_id),
-            encode(entity_id),
-            encode(&context.to_string())
-        ))
+        Some(entity_tab_link(chat_id, app_id, entity_id))
     })?;
     Some(ChannelTab {
         id: item.get("pinBarItemId")?.as_str()?.to_owned(),

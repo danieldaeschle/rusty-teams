@@ -216,6 +216,7 @@ pub enum AppEvent {
     CallTone(chatsvc::sounds::CallTone),
     SoundSettings,
     ChatSettings,
+    StorylinePolicy,
     RailOrder,
     FollowedStatus {
         user_id: String,
@@ -548,6 +549,7 @@ pub struct AppState {
     /// The user ids of the people who come through "Do not disturb".
     pub priority_contacts: std::collections::HashSet<String>,
     pub(crate) priority_contacts_task: Option<Task<()>>,
+    pub storyline_policy: teams_core::StorylinePolicy,
     pub account_sounds: Option<chatsvc::sound_settings::SoundSettings>,
     pub chat_settings: teams_core::ChatSettingsDocument,
     pub markdown_mode: bool,
@@ -755,6 +757,7 @@ impl AppState {
         self.refresh_messaging_policy(cx);
         self.refresh_safe_links(cx);
         self.follow_priority_contacts(cx);
+        self.refresh_storyline_policy(cx);
         self.refresh_sound_settings(cx);
         self.refresh_chat_settings(cx);
         self.refresh_app_bar_order(cx);
@@ -1107,6 +1110,7 @@ impl AppState {
             safe_links: Default::default(),
             priority_contacts: Default::default(),
             priority_contacts_task: None,
+            storyline_policy: teams_core::StorylinePolicy::default(),
             account_sounds: None,
             chat_settings,
             markdown_mode,

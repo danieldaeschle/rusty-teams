@@ -2241,6 +2241,7 @@ conversation:
     shared: "Đã chia sẻ"
     chat: "Trò chuyện"
     recap: "Tóm lược"
+    storyline: Storyline
   details:
     open_channel: "Mở chi tiết kênh"
     close_channel: "Đóng chi tiết kênh"

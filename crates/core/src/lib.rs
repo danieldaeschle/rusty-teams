@@ -159,6 +159,7 @@ pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::DeletedChannel;
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
+pub use chatsvc::entity_tab_link;
 pub use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTags};
 pub use chatsvc::substrate_search;
 pub use chatsvc::{
@@ -175,8 +176,8 @@ pub use chatsvc::{
 };
 pub use chatsvc::{
     ChannelPrivacy, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinRefusal, JoinableTeam,
-    JoinedByCode, LeaveTeamOutcome, RecordingPolicy, SafeLinksPolicy, TeamChange, TeamCreation,
-    TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
+    JoinedByCode, LeaveTeamOutcome, RecordingPolicy, SafeLinksPolicy, StorylinePolicy, TeamChange,
+    TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
 };
 pub use chatsvc::{
     DialogLength, MANAGE_WORKFLOWS_URL, WORKFLOWS_APPS, WorkflowPlace, WorkflowTemplate,
