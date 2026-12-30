@@ -1,0 +1,30 @@
+# Standalone experimental Android workspace (Part of #791).
+# Intentionally excluded from the root desktop Cargo.toml workspace so desktop
+# builds, Cargo.lock, and CI remain untouched during prototyping.
+
+[workspace]
+resolver = "2"
+
+[package]
+name = "rusty-teams-android"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "rusty_teams_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Note: desktop currently pins `gpui-pre = 0.3.8` (`gpui-kit = 0.7.1`).
+# `gpui-pre-mobile` 0.1.0 targets `gpui-pre = 0.3.4`; `longbridge/gpui-mobile`
+# main targets `gpui-pre = 0.3.10`. Unify these before enabling the full UI deps.
+# gpui = { package = "gpui-pre", version = "=0.3.10", default-features = false }
+# gpui-mobile = { package = "gpui-pre-mobile", git = "https://github.com/longbridge/gpui-mobile" }
+
+# Shared logic crates (to be linked once `crates/store` excludes zbus on Android):
+# session = { path = "../../crates/session" }
+# chatsvc = { path = "../../crates/chatsvc" }
+# graph = { path = "../../crates/graph" }
+# teams-core = { path = "../../crates/core" }
