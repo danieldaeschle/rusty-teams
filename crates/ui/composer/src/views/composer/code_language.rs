@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::input::InlineToken;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -192,6 +193,8 @@ impl Composer {
         let toggle = composer.clone();
         let button = h_flex()
             .id(ElementId::Name(format!("code-language-{at}").into()))
+            .button_named(name.clone())
+            .aria_expands_on_click(self.code_language_menu == Some(line))
             .debug_selector(|| CODE_LANGUAGE_TAG.into())
             .h(px(24.))
             .px(px(6.))
@@ -222,6 +225,8 @@ impl Composer {
         let options_toggle = composer.clone();
         let options_button = h_flex()
             .id(ElementId::Name(format!("code-options-{at}").into()))
+            .button_named(tr("composer.format.more"))
+            .aria_expands_on_click(self.code_options_menu == Some(line))
             .debug_selector(|| CODE_OPTIONS_TAG.into())
             .size(px(24.))
             .items_center()
@@ -294,6 +299,9 @@ impl Composer {
                             .child(
                                 h_flex()
                                     .id("code-auto-detect-language")
+                                    .role(Role::MenuItemCheckBox)
+                                    .aria_label(tr("composer.code_auto_detect_language"))
+                                    .aria_toggled(enabled.into())
                                     .debug_selector(|| CODE_AUTO_DETECT_TAG.into())
                                     .gap(px(8.))
                                     .px(px(10.))
@@ -350,6 +358,9 @@ impl Composer {
             let (id, name) = (language.id, language_name(language));
             div()
                 .id(ElementId::Name(format!("code-language-{id}").into()))
+                .role(Role::MenuItemRadio)
+                .aria_label(name.clone())
+                .aria_toggled((id == chosen).into())
                 .debug_selector(move || format!("{CODE_LANGUAGE_ROW_TAG}{id}"))
                 .px(px(10.))
                 .py(px(5.))
@@ -363,7 +374,7 @@ impl Composer {
                     window.prevent_default();
                     cx.stop_propagation();
                 })
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_press(cx.listener(move |this, _, window, cx| {
                     this.choose_code_language(at, id, window, cx)
                 }))
                 .child(name)

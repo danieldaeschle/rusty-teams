@@ -235,6 +235,7 @@ pub fn chat_menu(
                     .text_color(theme::red_soft())
                     .child(tr("chat_menu.leave"))
             })
+            .aria_label(tr("chat_menu.leave"))
             .icon(menu_icon(IconName::LogOut).text_color(theme::red_soft()))
             .on_click(move |_, window, cx| {
                 confirm_leave(&leave_state, &leave_id, &title, member_count, window, cx);

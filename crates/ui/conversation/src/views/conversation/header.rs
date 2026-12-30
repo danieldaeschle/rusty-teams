@@ -405,6 +405,7 @@ impl ConversationView {
                         stack = Some(members_popover(
                             &self.app,
                             chat_id,
+                            chat.members.len(),
                             chat_header_actions::member_count(chat.members.len())
                                 .debug_selector(|| MEMBERS_BUTTON.into()),
                             &self.members_open,

@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{RoleOverride, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::widgets::{icon, symbol};
@@ -132,6 +132,7 @@ pub fn downloads_menu_anchor(
             .ghost()
             .size_0()
             .p_0()
+            .role(RoleOverride::Presentational)
             .tab_stop(false),
     );
     Some(

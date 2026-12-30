@@ -1,5 +1,7 @@
 pub mod add_team_members_dialog;
 #[cfg(test)]
+mod button_speech_tests;
+#[cfg(test)]
 mod chat_list_menu_tests;
 #[cfg(test)]
 mod chat_list_speech_tests;

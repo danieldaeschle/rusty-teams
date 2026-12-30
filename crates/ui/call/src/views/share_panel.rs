@@ -264,7 +264,7 @@ impl SharePanel {
             .cursor_pointer()
             .role(Role::Button)
             .aria_label(title.clone())
-            .aria_expanded(!folded)
+            .aria_expands_on_click(!folded)
             .child(icon(arrow, 14., theme::text_muted()))
             .child(
                 div()
