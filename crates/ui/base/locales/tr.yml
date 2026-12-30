@@ -2927,6 +2927,7 @@ state:
   restore_failed: İleti geri yüklenemedi. Lütfen yeniden deneyin
   share_outlook: Outlook'ta paylaş
   channel:
+    max_pinned_messages: "Maksimum %{count} sabitlenmiş mesaja ulaşıldı. Yeni bir ileti sabitlemek için bir iletinin sabitlemesini kaldırın."
     notifications: Kanal bildirimleri
     pin: Sabitle
     unpin: Sabitlemeyi kaldır

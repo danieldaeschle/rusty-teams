@@ -2927,6 +2927,7 @@ state:
   restore_failed: Ripristino del messaggio non riuscito. Riprova
   share_outlook: "Condividere in Outlook"
   channel:
+    max_pinned_messages: "È stato raggiunto il massimo di %{count} messaggi aggiunti. Rimuovi un messaggio per aggiungerne uno nuovo."
     notifications: Notifiche del canale
     pin: "Aggiungi"
     unpin: Non fissare più
