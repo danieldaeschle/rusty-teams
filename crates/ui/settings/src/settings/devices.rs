@@ -240,7 +240,9 @@ impl DevicesView {
     }
 
     fn start_preview(&mut self, cx: &Context<Self>) {
-        if !self.preview_blocked {
+        // Tests never open the real camera of the machine.
+        let testing = cfg!(any(test, feature = "test-support"));
+        if !self.preview_blocked && !testing {
             let quality = self.app.read(cx).call_video_quality;
             self.preview.start(&self.camera, quality);
         }
