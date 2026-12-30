@@ -4076,6 +4076,7 @@ dependencies = [
  "chatsvc",
  "gpui-pre",
  "gpui-pre-mobile",
+ "jni 0.21.1",
  "log",
  "session",
  "store",

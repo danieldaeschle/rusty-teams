@@ -13,7 +13,11 @@ extern crate gpui_mobile;
 
 use std::borrow::Cow;
 #[cfg(target_os = "android")]
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::path::PathBuf;
+#[cfg(target_os = "android")]
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+#[cfg(target_os = "android")]
+use std::sync::{Mutex, OnceLock};
 #[cfg(target_os = "android")]
 use std::time::Duration;
 
@@ -26,9 +30,20 @@ static CAN_GO_BACK: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "android")]
 static BACK_REQUESTED: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "android")]
+static PENDING_JAVA_ACTION: AtomicU8 = AtomicU8::new(0);
+#[cfg(target_os = "android")]
 static INSET_TOP_BITS: AtomicU32 = AtomicU32::new(0x4210_0000); // 36.0f32 default
 #[cfg(target_os = "android")]
 static INSET_BOTTOM_BITS: AtomicU32 = AtomicU32::new(0x4180_0000); // 16.0f32 default
+#[cfg(target_os = "android")]
+static DATA_DIR: OnceLock<String> = OnceLock::new();
+#[cfg(target_os = "android")]
+static SIGN_IN_EVENT: Mutex<Option<(String, String)>> = Mutex::new(None);
+#[cfg(target_os = "android")]
+static SIGN_IN_DIRTY: AtomicBool = AtomicBool::new(false);
+
+const META_ACCOUNT_MODE: &str = "mobile_account_mode";
+const META_ACCOUNT_HOST: &str = "mobile_account_host";
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
@@ -57,6 +72,57 @@ pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeSetSafeInsets(
     }
     if bottom_dp.is_finite() && bottom_dp >= 0.0 {
         INSET_BOTTOM_BITS.store(bottom_dp.to_bits(), Ordering::SeqCst);
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeSetDataDir(
+    mut env: ::jni::JNIEnv,
+    _class: ::jni::objects::JClass,
+    path: ::jni::objects::JString,
+) {
+    if let Ok(value) = env.get_string(&path) {
+        let dir = value.to_string_lossy().into_owned();
+        if !dir.is_empty() {
+            let _ = DATA_DIR.set(dir);
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeTakeAction(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+) -> i32 {
+    PENDING_JAVA_ACTION.swap(0, Ordering::SeqCst) as i32
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSignInResult(
+    mut env: ::jni::JNIEnv,
+    _class: ::jni::objects::JClass,
+    mode: ::jni::objects::JString,
+    ok: u8,
+    host: ::jni::objects::JString,
+) {
+    if ok == 0 {
+        return;
+    }
+    let Ok(mode_val) = env.get_string(&mode) else {
+        return;
+    };
+    let Ok(host_val) = env.get_string(&host) else {
+        return;
+    };
+    let mode_str = mode_val.to_string_lossy().into_owned();
+    let host_str = host_val.to_string_lossy().into_owned();
+    log::info!("sign-in ready: mode={mode_str} host={host_str}");
+    if let Ok(mut slot) = SIGN_IN_EVENT.lock() {
+        *slot = Some((mode_str, host_str));
+        SIGN_IN_DIRTY.store(true, Ordering::SeqCst);
     }
 }
 
@@ -182,14 +248,56 @@ struct MobileShell {
     keyboard_open: bool,
     call_notice: Option<&'static str>,
     core_status: &'static str,
+    store: Option<store::Store>,
+    db_status: String,
+    account_mode: Option<String>,
+    account_host: Option<String>,
 }
 
 impl MobileShell {
     fn new() -> Self {
         let _ = std::any::type_name::<teams_core::ChatSection>();
         let _ = std::any::type_name::<session::Session>();
-        let _ = std::any::type_name::<store::Store>();
         let _ = std::any::type_name::<chatsvc::Error>();
+
+        let (opened_store, db_status, account_mode, account_host) = {
+            #[cfg(target_os = "android")]
+            {
+                if let Some(dir) = DATA_DIR.get() {
+                    let db_path = PathBuf::from(dir).join("rusty-teams.db");
+                    match store::Store::open(&db_path) {
+                        Ok(s) => {
+                            let mode = s
+                                .meta(META_ACCOUNT_MODE)
+                                .ok()
+                                .flatten()
+                                .filter(|v| !v.is_empty());
+                            let host = s
+                                .meta(META_ACCOUNT_HOST)
+                                .ok()
+                                .flatten()
+                                .filter(|v| !v.is_empty());
+                            (
+                                Some(s),
+                                "SQLite cache open · rusty-teams.db".to_owned(),
+                                mode,
+                                host,
+                            )
+                        }
+                        Err(err) => {
+                            log::warn!("store::Store::open failed: {err}");
+                            (None, format!("SQLite unavailable: {err}"), None, None)
+                        }
+                    }
+                } else {
+                    (None, "SQLite pending data dir".to_owned(), None, None)
+                }
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                (None, "SQLite disabled on host tests".to_owned(), None, None)
+            }
+        };
 
         Self {
             active_tab: MobileTab::Chats,
@@ -198,6 +306,10 @@ impl MobileShell {
             keyboard_open: false,
             call_notice: None,
             core_status: "session · chatsvc · store · teams-core linked",
+            store: opened_store,
+            db_status,
+            account_mode,
+            account_host,
             chats: vec![
                 DemoChat {
                     id: "release-planning",
@@ -305,6 +417,43 @@ impl MobileShell {
             "Audio calling isn't wired on Android yet"
         });
         cx.notify();
+    }
+
+    fn start_sign_in(&mut self, personal: bool, cx: &mut Context<Self>) {
+        #[cfg(target_os = "android")]
+        PENDING_JAVA_ACTION.store(if personal { 1 } else { 2 }, Ordering::SeqCst);
+        let _ = personal;
+        cx.notify();
+    }
+
+    fn sign_out(&mut self, cx: &mut Context<Self>) {
+        self.account_mode = None;
+        self.account_host = None;
+        if let Some(store) = &self.store {
+            let _ = store.set_meta(META_ACCOUNT_MODE, "");
+            let _ = store.set_meta(META_ACCOUNT_HOST, "");
+        }
+        #[cfg(target_os = "android")]
+        PENDING_JAVA_ACTION.store(3, Ordering::SeqCst);
+        cx.notify();
+    }
+
+    fn apply_sign_in(&mut self, mode: String, host: String, cx: &mut Context<Self>) {
+        if let Some(store) = &self.store {
+            let _ = store.set_meta(META_ACCOUNT_MODE, &mode);
+            let _ = store.set_meta(META_ACCOUNT_HOST, &host);
+        }
+        self.account_mode = Some(mode);
+        self.account_host = Some(host);
+        cx.notify();
+    }
+
+    fn subtitle(&self) -> String {
+        match (self.account_mode.as_deref(), self.account_host.as_deref()) {
+            (Some("personal"), Some(host)) => format!("Personal · {host}"),
+            (Some("work"), Some(host)) => format!("Work · {host}"),
+            _ => "Rusty Teams Mobile · Demo".to_owned(),
+        }
     }
 
     fn open_keyboard(&mut self, cx: &mut Context<Self>) {
@@ -507,7 +656,8 @@ impl Render for MobileShell {
                         div()
                             .text_size(px(11.))
                             .text_color(rgb(0xF58A4B))
-                            .child("Rusty Teams Mobile · Demo"),
+                            .truncate()
+                            .child(self.subtitle()),
                     ),
             )
             .when(self.open_chat.is_some(), |row| {
@@ -834,69 +984,150 @@ impl Render for MobileShell {
                                     .child(entry.detail),
                             )
                     })),
-                MobileTab::Settings => div()
-                    .flex_1()
-                    .w_full()
-                    .p(px(16.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .w_full()
-                            .p(px(16.))
-                            .rounded(px(14.))
-                            .bg(rgb(0x232327))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .text_size(px(15.))
-                                    .text_color(rgb(0xFFFFFF))
-                                    .child("Build Info"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(rgb(0xB8B8C2))
-                                    .child(format!("Milestone: {}", experimental_milestone())),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(rgb(0x78C890))
-                                    .child(format!("● {}", self.core_status)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(rgb(0x9A9AA6))
-                                    .child("SDK 37.2 · Build-Tools 37.0.0 · NDK 30"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .p(px(16.))
-                            .rounded(px(14.))
-                            .bg(rgb(0x232327))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .text_size(px(15.))
-                                    .text_color(rgb(0xFFFFFF))
-                                    .child("Next Milestone (M7)"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(rgb(0xB8B8C2))
-                                    .child("Microsoft OAuth sign-in, live sync, and SQLite persistence."),
-                            ),
-                    ),
+                MobileTab::Settings => {
+                    let signed_in = self.account_mode.is_some();
+                    let account_label = match (
+                        self.account_mode.as_deref(),
+                        self.account_host.as_deref(),
+                    ) {
+                        (Some("personal"), Some(host)) => {
+                            format!("● Connected (Personal · {host})")
+                        }
+                        (Some("work"), Some(host)) => format!("● Connected (Work · {host})"),
+                        _ => "○ Not signed in (Demo chats)".to_owned(),
+                    };
+                    let account_color = if signed_in { 0x78C890 } else { 0xB8B8C2 };
+
+                    div()
+                        .flex_1()
+                        .w_full()
+                        .p(px(16.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .w_full()
+                                .p(px(16.))
+                                .rounded(px(14.))
+                                .bg(rgb(0x232327))
+                                .flex()
+                                .flex_col()
+                                .gap(px(10.))
+                                .child(
+                                    div()
+                                        .text_size(px(15.))
+                                        .text_color(rgb(0xFFFFFF))
+                                        .child("Account (M7)"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(account_color))
+                                        .child(account_label),
+                                )
+                                .child(
+                                    div()
+                                        .id("sign-in-personal")
+                                        .w_full()
+                                        .py(px(10.))
+                                        .px(px(14.))
+                                        .rounded(px(10.))
+                                        .bg(rgb(0xD96B2B))
+                                        .text_size(px(14.))
+                                        .text_color(rgb(0xFFFFFF))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.start_sign_in(true, cx);
+                                        }))
+                                        .child("Sign in · Personal (Teams Free)"),
+                                )
+                                .child(
+                                    div()
+                                        .id("sign-in-work")
+                                        .w_full()
+                                        .py(px(10.))
+                                        .px(px(14.))
+                                        .rounded(px(10.))
+                                        .bg(rgb(0x303036))
+                                        .text_size(px(14.))
+                                        .text_color(rgb(0xF2F2F5))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.start_sign_in(false, cx);
+                                        }))
+                                        .child("Sign in · Work / School"),
+                                )
+                                .when(signed_in, |card| {
+                                    card.child(
+                                        div()
+                                            .id("sign-out-button")
+                                            .w_full()
+                                            .py(px(9.))
+                                            .px(px(14.))
+                                            .rounded(px(10.))
+                                            .bg(rgb(0x3A2020))
+                                            .text_size(px(13.))
+                                            .text_color(rgb(0xF2A0A0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.sign_out(cx);
+                                            }))
+                                            .child("Sign out & clear WebView cookies"),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .p(px(16.))
+                                .rounded(px(14.))
+                                .bg(rgb(0x232327))
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .text_size(px(15.))
+                                        .text_color(rgb(0xFFFFFF))
+                                        .child("Build & Cache"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(0xB8B8C2))
+                                        .child(format!("Milestone: {}", experimental_milestone())),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(0x78C890))
+                                        .child(format!("● {}", self.core_status)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(if self.store.is_some() {
+                                            0x78C890
+                                        } else {
+                                            0xE0B060
+                                        }))
+                                        .child(format!("● {}", self.db_status)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(rgb(0x9A9AA6))
+                                        .child("SDK 37.2 · Build-Tools 37.0.0 · NDK 30"),
+                                ),
+                        )
+                }
             }
         };
 
@@ -951,7 +1182,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v4"
+    "android-gpui-v5-m7"
 }
 
 #[cfg(target_os = "android")]
@@ -985,6 +1216,14 @@ fn android_main(app: android_activity::AndroidApp) {
                     if BACK_REQUESTED.load(Ordering::SeqCst) {
                         let _ = back_entity.update(cx, |_, cx| cx.notify());
                     }
+                    if SIGN_IN_DIRTY.swap(false, Ordering::SeqCst)
+                        && let Ok(mut slot) = SIGN_IN_EVENT.lock()
+                        && let Some((mode, host)) = slot.take()
+                    {
+                        let _ = back_entity.update(cx, |shell, cx| {
+                            shell.apply_sign_in(mode, host, cx);
+                        });
+                    }
                 }
             })
             .detach();
@@ -999,6 +1238,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v4");
+        assert_eq!(experimental_milestone(), "android-gpui-v5-m7");
     }
 }
