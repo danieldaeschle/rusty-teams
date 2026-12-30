@@ -493,10 +493,11 @@ async fn sync_once(
     events: &EventSender,
     cache: &mut SyncCache,
 ) -> chatsvc::Result<()> {
-    let max_pages = if cache.full_conversations_synced {
-        1
-    } else {
+    let show_progress = !cache.full_conversations_synced;
+    let max_pages = if show_progress {
         MAX_CONVERSATION_PAGES
+    } else {
+        1
     };
     let token = store.meta(META_CSA_SYNC_TOKEN).ok().flatten();
     let csa = async {
@@ -686,7 +687,7 @@ async fn sync_once(
     }
 
     let FetchedMessages { read, changed } =
-        fetch_changed_messages(lanes, store, events, &chats, &refresh).await;
+        fetch_changed_messages(lanes, store, events, &chats, &refresh, show_progress).await;
     let fetched = read.len();
     for chat in chats.iter().filter(|chat| refresh.contains(&chat.id)) {
         if read.contains(&chat.id) {
@@ -1641,6 +1642,7 @@ async fn fetch_changed_messages(
     events: &EventSender,
     chats: &[store::ChatRecord],
     refresh: &HashSet<String>,
+    show_progress: bool,
 ) -> FetchedMessages {
     let mut read = HashSet::new();
     let mut changed = false;
@@ -1650,13 +1652,22 @@ async fn fetch_changed_messages(
         .collect();
     wanted.sort_by_key(|chat| std::cmp::Reverse(chat.last_message_at));
     let wanted: Vec<String> = wanted.into_iter().map(|chat| chat.id.clone()).collect();
-    let mut progress = ProgressReport::new(events.clone(), wanted.len());
+    let mut progress = show_progress.then(|| ProgressReport::new(events.clone(), wanted.len()));
     let mut answers = std::pin::pin!(on_lanes(lanes, wanted, async |lane, chat_id: String| {
         let page = fetch_messages_page(lane, &chat_id, None).await;
         (chat_id, page)
     }));
-    while let Some((chat_id, answer)) = progress.during(answers.next()).await {
-        progress.read_one();
+    loop {
+        let next = match progress.as_mut() {
+            Some(report) => report.during(answers.next()).await,
+            None => answers.next().await,
+        };
+        let Some((chat_id, answer)) = next else {
+            break;
+        };
+        if let Some(report) = progress.as_mut() {
+            report.read_one();
+        }
         let page = match answer {
             Ok(page) => page,
             Err(error) => {
