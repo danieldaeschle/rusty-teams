@@ -172,6 +172,40 @@ fn the_chat_list_menu_marks_as_read_and_collapses(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn collapse_all_switches_to_expand_all_when_all_sections_are_collapsed(cx: &mut TestAppContext) {
+    let (mut visual, app) = shell(cx);
+    let initial_collapsed = collapsed_sections(&visual, &app);
+    assert_eq!(
+        open_menu(&mut visual, "chat-list-more"),
+        [
+            "Mark all as read",
+            "Collapse all sections",
+            "Customize view"
+        ]
+    );
+    choose(&mut visual, "Collapse all sections");
+    assert!(collapsed_sections(&visual, &app) > initial_collapsed);
+    assert_eq!(
+        open_menu(&mut visual, "chat-list-more"),
+        [
+            "Mark all as read",
+            "Expand all sections",
+            "Customize view"
+        ]
+    );
+    choose(&mut visual, "Expand all sections");
+    assert_eq!(collapsed_sections(&visual, &app), 0);
+    assert_eq!(
+        open_menu(&mut visual, "chat-list-more"),
+        [
+            "Mark all as read",
+            "Collapse all sections",
+            "Customize view"
+        ]
+    );
+}
+
+#[gpui_kit::test]
 fn the_shortcuts_act_on_the_channel_list(cx: &mut TestAppContext) {
     let (mut visual, app) = shell(cx);
     visual.dispatch_action(OpenChannelsTab);

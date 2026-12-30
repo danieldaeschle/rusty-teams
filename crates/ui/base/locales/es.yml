@@ -912,6 +912,7 @@ sidebar:
   show_message_previews: Mostrar vistas previas de los mensajes
   mark_all_read: Marcar todo como leído
   collapse_all: Contraer todas las secciones
+  expand_all: Expandir todas las secciones
   hidden_teams: Equipos ocultos
   shared_channel: "Canal compartido"
   shared_with_other_orgs: "Este canal se comparte con miembros de otras organizaciones"

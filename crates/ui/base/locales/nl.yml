@@ -901,6 +901,7 @@ sidebar:
   show_message_previews: Berichtvoorbeelden tonen
   mark_all_read: Alles markeren als gelezen
   collapse_all: Alle secties samenvouwen
+  expand_all: Alle secties uitvouwen
   hidden_teams: Verborgen teams
   shared_channel: "Gedeeld kanaal"
   shared_with_other_orgs: "Dit kanaal wordt gedeeld met leden in andere organisaties"

@@ -1879,6 +1879,7 @@ sidebar:
   mark_all_read_question: "Alles in dieser Liste als gelesen markieren?"
   mark_all_read_detail: "Dies kann nicht rückgängig gemacht werden."
   collapse_all: "Alle Abschnitte reduzieren"
+  expand_all: "Alle Abschnitte erweitern"
   hidden_teams: Ausgeblendete Teams
   shared_channel: "Freigegebener Kanal"
   shared_with_other_orgs: "Dieser Kanal ist für Mitglieder in anderen Organisationen freigegeben"

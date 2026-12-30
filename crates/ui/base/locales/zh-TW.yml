@@ -1879,6 +1879,7 @@ sidebar:
   mark_all_read_question: "將此清單中的所有內容標示為已讀?"
   mark_all_read_detail: "此動作無法復原。"
   collapse_all: 摺疊所有區段
+  expand_all: 展開所有區段
   hidden_teams: 隱藏的團隊
   shared_channel: "共用頻道"
   shared_with_other_orgs: "此頻道會與其他組織中的成員共用"

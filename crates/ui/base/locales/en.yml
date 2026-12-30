@@ -1879,6 +1879,7 @@ sidebar:
   mark_all_read_question: "Mark everything in this list as read?"
   mark_all_read_detail: "This can't be undone."
   collapse_all: Collapse all sections
+  expand_all: Expand all sections
   hidden_teams: Hidden teams
   shared_channel: "Shared channel"
   shared_with_other_orgs: "This channel is shared with members in other orgs"

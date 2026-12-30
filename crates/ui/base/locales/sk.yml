@@ -1879,6 +1879,7 @@ sidebar:
   mark_all_read_question: "Označiť všetko v tomto zozname ako prečítané?"
   mark_all_read_detail: "Táto akcia sa nedá vrátiť späť."
   collapse_all: Zbaliť všetky sekcie
+  expand_all: Rozbaliť všetky sekcie
   hidden_teams: Skryté tímy
   shared_channel: "Zdieľaný kanál"
   shared_with_other_orgs: "Tento kanál sa zdieľa s členmi v iných organizáciách"

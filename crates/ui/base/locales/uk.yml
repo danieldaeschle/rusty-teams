@@ -1879,6 +1879,7 @@ sidebar:
   mark_all_read_question: "Позначити все в цьому списку як прочитане?"
   mark_all_read_detail: "Цю дію не можна скасувати."
   collapse_all: Згорнути всі розділи
+  expand_all: Розгорнути всі розділи
   hidden_teams: Приховані команди
   shared_channel: "Спільний канал"
   shared_with_other_orgs: "Доступ до цього каналу надано учасникам з інших організацій"

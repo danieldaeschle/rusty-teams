@@ -437,10 +437,15 @@ fn mark_all_read_item(sidebar: &WeakEntity<SidebarView>, read_only: bool) -> Pop
         })
 }
 
-fn collapse_all_item(sidebar: &WeakEntity<SidebarView>) -> PopupMenuItem {
+fn collapse_all_item(sidebar: &WeakEntity<SidebarView>, all_collapsed: bool) -> PopupMenuItem {
     let sidebar = sidebar.clone();
-    shortcut_item(tr("sidebar.collapse_all"), COLLAPSE_ALL_LABEL)
-        .icon(menu_icon(IconName::ChevronsDownUp))
+    let (label, icon) = if all_collapsed {
+        (tr("sidebar.expand_all"), IconName::ChevronsUpDown)
+    } else {
+        (tr("sidebar.collapse_all"), IconName::ChevronsDownUp)
+    };
+    shortcut_item(label, COLLAPSE_ALL_LABEL)
+        .icon(menu_icon(icon))
         .on_click(move |_, _, cx| {
             sidebar
                 .update(cx, |sidebar, cx| sidebar.collapse_list(cx))
@@ -1151,9 +1156,12 @@ impl SidebarView {
         let state = self.state.clone();
         let read_only = self.state.read(cx).mode.read_only;
         let sidebar = cx.entity().downgrade();
-        list_menu_button("chat-list-more").dropdown_menu(move |menu, _, _| {
+        list_menu_button("chat-list-more").dropdown_menu(move |menu, _, cx| {
+            let all_collapsed = sidebar
+                .read_with(cx, |sidebar, cx| sidebar.all_sections_collapsed(cx))
+                .unwrap_or(false);
             menu.item(mark_all_read_item(&sidebar, read_only))
-                .item(collapse_all_item(&sidebar))
+                .item(collapse_all_item(&sidebar, all_collapsed))
                 .separator()
                 .item(customize_view_item(&state))
         })
@@ -1162,9 +1170,12 @@ impl SidebarView {
     fn channel_list_menu_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let read_only = self.state.read(cx).mode.read_only;
         let sidebar = cx.entity().downgrade();
-        list_menu_button("channel-list-more").dropdown_menu(move |menu, _, _| {
+        list_menu_button("channel-list-more").dropdown_menu(move |menu, _, cx| {
+            let all_collapsed = sidebar
+                .read_with(cx, |sidebar, cx| sidebar.all_sections_collapsed(cx))
+                .unwrap_or(false);
             menu.item(mark_all_read_item(&sidebar, read_only))
-                .item(collapse_all_item(&sidebar))
+                .item(collapse_all_item(&sidebar, all_collapsed))
         })
     }
 
@@ -1239,8 +1250,52 @@ impl SidebarView {
         });
     }
 
-    /// Collapses every section and team of the open list.
+    /// Whether every section and team in the open list is already collapsed.
+    fn all_sections_collapsed(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        let mut has_target = false;
+        if self.tab == SidebarTab::Chats {
+            let section_ids = self.section_ids.borrow();
+            for id in section_ids.iter().filter(|id| !is_pending_folder(id)) {
+                has_target = true;
+                if !state.collapsed.contains(id) {
+                    return false;
+                }
+            }
+            if lists_channels(self.tab, state) {
+                has_target = true;
+                if !state.collapsed.contains(TEAMS_SECTION_ID) {
+                    return false;
+                }
+            }
+        }
+        if lists_channels(self.tab, state) {
+            for entry in &state.sidebar.teams {
+                has_target = true;
+                if !self.collapsed_teams.contains(&entry.team.id) {
+                    return false;
+                }
+            }
+        }
+        has_target
+    }
+
+    /// Collapses every section and team of the open list, or expands them when all are already collapsed.
     pub fn collapse_list(&mut self, cx: &mut Context<Self>) {
+        if self.all_sections_collapsed(cx) {
+            if self.tab == SidebarTab::Chats {
+                let mut section_ids = self.section_ids.borrow().clone();
+                if lists_channels(self.tab, self.state.read(cx)) {
+                    section_ids.push(TEAMS_SECTION_ID.to_owned());
+                }
+                self.state
+                    .update(cx, |state, cx| state.expand_sections(&section_ids, cx));
+            }
+            if lists_channels(self.tab, self.state.read(cx)) {
+                self.expand_all_teams(cx);
+            }
+            return;
+        }
         if self.tab == SidebarTab::Chats {
             let mut section_ids = self.section_ids.borrow().clone();
             if lists_channels(self.tab, self.state.read(cx)) {
@@ -2785,6 +2840,15 @@ impl SidebarView {
         let teams = &self.state.read(cx).sidebar.teams;
         self.collapsed_teams
             .extend(teams.iter().map(|entry| entry.team.id.clone()));
+        save_collapsed_teams(&self.state.read(cx).store, &self.collapsed_teams);
+        cx.notify();
+    }
+
+    fn expand_all_teams(&mut self, cx: &mut Context<Self>) {
+        let teams = &self.state.read(cx).sidebar.teams;
+        for entry in teams {
+            self.collapsed_teams.remove(&entry.team.id);
+        }
         save_collapsed_teams(&self.state.read(cx).store, &self.collapsed_teams);
         cx.notify();
     }

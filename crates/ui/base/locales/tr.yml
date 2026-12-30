@@ -1879,6 +1879,7 @@ sidebar:
   mark_all_read_question: "Bu listedeki her şey okundu olarak işaretlensin mi?"
   mark_all_read_detail: "Bu işlem geri alınamaz."
   collapse_all: Tüm bölümleri daralt
+  expand_all: Tüm bölümleri genişlet
   hidden_teams: Gizli ekipler
   shared_channel: "Paylaşılan kanal"
   shared_with_other_orgs: "Bu kanal diğer kuruluşlardaki üyelerle paylaşılıyor"

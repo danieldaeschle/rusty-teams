@@ -1879,6 +1879,7 @@ sidebar:
   mark_all_read_question: "Oznaczyć wszystko na tej liście jako przeczytane?"
   mark_all_read_detail: "Tego nie można cofnąć."
   collapse_all: Zwiń wszystkie sekcje
+  expand_all: Rozwiń wszystkie sekcje
   hidden_teams: Ukryte zespoły
   shared_channel: "Kanał udostępniony"
   shared_with_other_orgs: "Ten kanał jest udostępniany członkom w innych organizacjach"

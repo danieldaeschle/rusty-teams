@@ -1879,6 +1879,7 @@ sidebar:
   mark_all_read_question: "이 목록의 모든 항목을 읽음으로 표시할까요?"
   mark_all_read_detail: "이 작업은 실행을 취소할 수 없습니다."
   collapse_all: "모든 섹션 축소"
+  expand_all: "모든 섹션 확장"
   hidden_teams: "숨겨진 팀"
   shared_channel: "공유 채널"
   shared_with_other_orgs: "이 채널은 다른 조직의 구성원과 공유됩니다"

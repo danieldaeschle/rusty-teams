@@ -1653,6 +1653,7 @@ sidebar:
   mark_all_read_question: "このリストのすべてを既読にしますか?"
   mark_all_read_detail: "これを元に戻すことはできません。"
   collapse_all: すべてのセクションを折りたたむ
+  expand_all: すべてのセクションを展開する
   hidden_teams: 非表示のチーム
   shared_channel: "共有チャネル"
   shared_with_other_orgs: "このチャンネルは他の組織のメンバーと共有されます"

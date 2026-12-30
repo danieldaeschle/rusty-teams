@@ -1879,6 +1879,7 @@ sidebar:
   mark_all_read_question: "Contrassegnare tutto l'elenco come letto?"
   mark_all_read_detail: "Questa operazione non può essere annullata."
   collapse_all: Comprimi tutte le sezioni
+  expand_all: Espandi tutte le sezioni
   hidden_teams: Team nascosti
   shared_channel: "Canale condiviso"
   shared_with_other_orgs: "Questo canale è condiviso con i membri di altre organizzazioni"
