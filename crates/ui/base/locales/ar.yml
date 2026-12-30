@@ -1428,6 +1428,8 @@ calls:
     make_attendee: "تحويل إلى حاضر"
     make_presenter: "تعيين كمقدّم عرض"
     more: "المزيد"
+    mute_notifications: "كتم صوت الإعلامات"
+    allow_notifications: "السماح بالإعلامات"
     mute: "كتم الصوت"
     pin_for_me: "تثبيت لي"
     remove_detail: "سيغادرون المكالمة ولا يمكنهم العودة إلا إذا انضموا مرة أخرى."

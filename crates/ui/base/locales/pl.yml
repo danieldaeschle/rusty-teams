@@ -1428,6 +1428,8 @@ calls:
     make_attendee: "Ustaw jako uczestnika"
     make_presenter: "Ustaw jako prezentera"
     more: "Więcej"
+    mute_notifications: "Wycisz powiadomienia"
+    allow_notifications: "Zezwalaj na powiadomienia"
     mute: "Wycisz"
     pin_for_me: "Przypnij dla mnie"
     remove_detail: "Ta osoba opuści połączenie i wróci tylko wtedy, gdy dołączy ponownie."

@@ -1428,6 +1428,8 @@ calls:
     make_attendee: "Tornar participante"
     make_presenter: "Tornar apresentador"
     more: "Mais"
+    mute_notifications: "Silenciar notificações"
+    allow_notifications: "Permitir notificações"
     mute: "Ativar mudo"
     pin_for_me: "Fixar para mim"
     remove_detail: "A pessoa sai da chamada e só pode voltar se entrar novamente."

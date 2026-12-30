@@ -1428,6 +1428,8 @@ calls:
     make_attendee: "Zmeniť na účastníka"
     make_presenter: "Zmeniť na prezentujúceho"
     more: "Viac"
+    mute_notifications: "Stlmiť oznámenia"
+    allow_notifications: "Povoliť oznámenia"
     mute: "Stlmiť"
     pin_for_me: "Pripnúť pre mňa"
     remove_detail: "Opustia hovor a môžu sa vrátiť iba opätovným pripojením."

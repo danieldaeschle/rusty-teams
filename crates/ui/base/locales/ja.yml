@@ -1248,6 +1248,8 @@ calls:
     make_attendee: "出席者にする"
     make_presenter: "発表者にする"
     more: "その他"
+    mute_notifications: "通知をミュート"
+    allow_notifications: "通知を許可"
     mute: "ミュート"
     pin_for_me: "自分用にピン留めする"
     remove_detail: "このユーザーは通話から退出し、再び参加しない限り戻れません。"

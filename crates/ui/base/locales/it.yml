@@ -1428,6 +1428,8 @@ calls:
     make_attendee: Rendi partecipante
     make_presenter: Rendi relatore
     more: Altro
+    mute_notifications: "Disattiva notifiche"
+    allow_notifications: "Consenti notifiche"
     mute: Disattiva audio
     pin_for_me: "Aggiungi per me"
     remove_detail: La persona abbandona la chiamata e può rientrare solo partecipando di nuovo.

@@ -1428,6 +1428,8 @@ calls:
     make_attendee: "Définir comme participant"
     make_presenter: "Définir comme présentateur"
     more: "Plus"
+    mute_notifications: "Désactiver les notifications"
+    allow_notifications: "Autoriser les notifications"
     mute: "Couper le son"
     pin_for_me: "Épingler pour moi"
     remove_detail: "Cette personne quitte l'appel et ne peut revenir qu'en rejoignant à nouveau la réunion."

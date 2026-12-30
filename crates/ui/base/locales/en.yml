@@ -1428,6 +1428,8 @@ calls:
     make_attendee: "Make attendee"
     make_presenter: "Make presenter"
     more: "More"
+    mute_notifications: "Mute notifications"
+    allow_notifications: "Allow notifications"
     mute: "Mute"
     pin_for_me: "Pin for me"
     remove_detail: "They leave the call and can only come back if they join again."

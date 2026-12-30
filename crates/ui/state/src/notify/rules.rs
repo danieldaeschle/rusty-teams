@@ -253,11 +253,17 @@ pub struct Environment {
     pub paused: bool,
     pub own_busy: bool,
     pub in_call: bool,
+    /// What the menu of the running meeting says, instead of the setting for all calls.
+    pub muted_for_meeting: Option<bool>,
 }
 
 impl Environment {
     pub fn busy(&self) -> bool {
         self.in_call || self.own_busy
+    }
+
+    fn muted_by_call(&self, settings: &Settings) -> bool {
+        self.in_call && self.muted_for_meeting.unwrap_or(settings.mute_in_calls)
     }
 }
 
@@ -404,7 +410,7 @@ pub fn decide(settings: &Settings, incoming: &Incoming, environment: Environment
         || environment.system_quiet
         || (environment.own_do_not_disturb && !breaks_through)
         || environment.paused
-        || (settings.mute_in_calls && environment.in_call)
+        || environment.muted_by_call(settings)
         || (!urgent && !account_toasts(&settings.account, incoming));
     if suppressed {
         return SILENT;
@@ -433,7 +439,7 @@ pub fn decide_proposal(
         || environment.system_quiet
         || environment.own_do_not_disturb
         || environment.paused
-        || (settings.mute_in_calls && environment.in_call);
+        || environment.muted_by_call(settings);
     if suppressed {
         return SILENT;
     }
@@ -937,6 +943,26 @@ mod tests {
         };
         assert_eq!(decide(&settings, &group(), in_call), SILENT);
         assert!(decide(&settings, &group(), Environment::default()).toast);
+    }
+
+    #[test]
+    fn the_choice_for_a_meeting_wins_over_the_setting_for_calls() {
+        for setting in [false, true] {
+            let settings = Settings {
+                mute_in_calls: setting,
+                ..Default::default()
+            };
+            for muted in [false, true] {
+                let meeting = Environment {
+                    in_call: true,
+                    muted_for_meeting: Some(muted),
+                    ..Default::default()
+                };
+                assert_eq!(decide(&settings, &group(), meeting).toast, !muted);
+                let proposal = decide_proposal(&settings, DesktopNotifications::On, meeting);
+                assert_eq!(proposal.toast, !muted);
+            }
+        }
     }
 
     #[test]

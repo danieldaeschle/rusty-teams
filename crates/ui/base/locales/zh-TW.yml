@@ -1428,6 +1428,8 @@ calls:
     make_attendee: "設為出席者"
     make_presenter: "設為簡報者"
     more: "其他"
+    mute_notifications: "將通知設為靜音"
+    allow_notifications: "允許通知"
     mute: "靜音"
     pin_for_me: "為我釘選"
     remove_detail: "他們將離開通話，僅能透過重新加入回到通話中。"
