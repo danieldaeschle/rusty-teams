@@ -1413,6 +1413,8 @@ calls:
     hide_for_me: Benim için gizle
     hold: Beklet
     lobby_view: "Görüntüle"
+    lobby_mute: "Bildirimlerin sesini kapat"
+    lobby_muted: "Toplantının geri kalanı için lobi bildirimlerinin sesi kapatıldı."
     lobby_many: Lobide %{count} kişi bekliyor
     lobby_one: Lobide 1 kişi bekliyor
     make_attendee: Katılımcı yap

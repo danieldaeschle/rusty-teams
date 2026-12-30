@@ -385,9 +385,18 @@ impl AppState {
             .call
             .as_ref()
             .is_some_and(|call| call.model.can_admit() && !call.model.lobby_guests().is_empty());
-        if waiting {
-            self.show_call(true, cx);
-            self.set_call_lobby_list(true, cx);
+        if !waiting {
+            return;
+        }
+        self.show_call(true, cx);
+        // The list hangs on the notice. While that is muted, the people show who waits.
+        match self.call.as_ref() {
+            Some(call) if call.model.lobby_mute.is_muted() => {
+                if !call.people_open {
+                    self.toggle_call_people(cx);
+                }
+            }
+            _ => self.set_call_lobby_list(true, cx),
         }
     }
 
