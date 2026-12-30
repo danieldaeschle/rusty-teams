@@ -36,6 +36,7 @@ const COLD_START_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(4),
 ];
+const REALTIME_WAKE_DEBOUNCE: Duration = Duration::from_millis(250);
 const FOLDERS_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 /// Same budget as the Linux/macOS browser start: a page that is not ready yet is not a logout.
 const PERSONAL_UNVERIFIED_WAIT: Duration = Duration::from_secs(20);
@@ -267,6 +268,7 @@ pub(crate) async fn supervise_personal(
     transport: Arc<dyn Transport>,
     events: EventSender,
     expected_personal_account: Option<String>,
+    sync_wake: Arc<tokio::sync::Notify>,
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
     let expected_personal_account = expected_personal_account
@@ -437,7 +439,12 @@ pub(crate) async fn supervise_personal(
                     continue;
                 }
             }
-            tokio::time::sleep(SYNC_INTERVAL).await;
+            tokio::select! {
+                () = tokio::time::sleep(SYNC_INTERVAL) => {}
+                () = sync_wake.notified() => {
+                    tokio::time::sleep(REALTIME_WAKE_DEBOUNCE).await;
+                }
+            }
         }
     }
 }

@@ -182,6 +182,7 @@ pub enum BackendEvent {
     PersonalSession(Session),
     /// What a personal account tells others about the user's presence.
     PersonalActivity(PersonalActivity),
+    PersonalSyncWake(Arc<tokio::sync::Notify>),
 }
 
 #[derive(Clone)]
@@ -226,6 +227,7 @@ impl BackendEvent {
             BackendEvent::RetryWithoutOsSso => "RetryWithoutOsSso".into(),
             BackendEvent::PersonalSession(_) => "PersonalSession".into(),
             BackendEvent::PersonalActivity(_) => "PersonalActivity".into(),
+            BackendEvent::PersonalSyncWake(_) => "PersonalSyncWake".into(),
         }
     }
 }
@@ -599,11 +601,20 @@ async fn supervise(
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
     if matches!(context, TeamsContext::Personal) {
+        let sync_wake = Arc::new(tokio::sync::Notify::new());
         let _ = events.send(BackendEvent::PersonalActivity(PersonalActivity {
             activity,
             presence,
         }));
-        crate::personal_sync::supervise_personal(store, transport, events, personal_account).await;
+        let _ = events.send(BackendEvent::PersonalSyncWake(sync_wake.clone()));
+        crate::personal_sync::supervise_personal(
+            store,
+            transport,
+            events,
+            personal_account,
+            sync_wake,
+        )
+        .await;
         return;
     }
     let home = Home::connect(account, transport, &events).await;
