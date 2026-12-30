@@ -24,6 +24,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputConnectionWrapper;
 import android.view.inputmethod.InputMethodManager;
+import android.util.Base64;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
@@ -37,6 +38,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+import java.io.File;
+import java.io.FileOutputStream;
 import org.json.JSONObject;
 
 /** NativeActivity with a UI-thread InputConnection for multistage IMEs. */
@@ -75,6 +78,16 @@ public class GpuiInputActivity extends NativeActivity {
                 String payload = nativeGetSyncArg();
                 if (payload != null && !payload.isEmpty()) {
                     runSyncJs(buildSendMessageJs(payload));
+                }
+            } else if (action == 7) {
+                String payload = nativeGetSyncArg();
+                if (payload != null && !payload.isEmpty()) {
+                    runSyncJs(buildRequestActionJs(payload, true));
+                }
+            } else if (action == 8) {
+                String payload = nativeGetSyncArg();
+                if (payload != null && !payload.isEmpty()) {
+                    runSyncJs(buildRequestActionJs(payload, false));
                 }
             }
             actionHandler.postDelayed(this, 100);
@@ -428,8 +441,12 @@ public class GpuiInputActivity extends NativeActivity {
                 + "const j=await r.json();"
                 + "const t=j&&j.skypeToken&&j.skypeToken.skypetoken;"
                 + "if(!t)throw new Error('authz missing skypetoken');"
-                + "c.token=t;c.selfId=__decodeSelfId(t);c.exp=Date.now()+Number((j.skypeToken&&j.skypeToken.expiresIn)||3600)*1000;"
+                + "const ups=(j.regionGtms&&(j.regionGtms.presenceUPS||j.regionGtms.unifiedPresence))||'';"
+                + "c.token=t;c.selfId=__decodeSelfId(t);c.presence=ups;c.exp=Date.now()+Number((j.skypeToken&&j.skypeToken.expiresIn)||3600)*1000;"
                 + "return t;}"
+                + "async function __blobToBase64(blob){return new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>{const s=String(fr.result||'');const i=s.indexOf(',');res(i>=0?s.slice(i+1):'');};fr.onerror=rej;fr.readAsDataURL(blob);});}"
+                + "async function __ensureImageCookie(t){const c=window.__rtSkype=window.__rtSkype||{};if(c.imgExp&&c.imgExp>Date.now()+60000)return;const mb=__findBearer(/mtsvc\\.fl\\.teams/i);if(!mb)return;try{await fetch('https://teams.live.com/api/mt/beta/imageauth/cookie',{method:'POST',credentials:'include',headers:{Authorization:'Bearer '+mb,'X-Skypetoken':t}});c.imgExp=Date.now()+1800000;}catch(e){}}"
+                + "function __safeKey(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(16);}"
                 + "function __stripHtml(s){if(!s)return '';return String(s).replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'\"').replace(/&#39;/g,\"'\").replace(/\\s+/g,' ').trim();}"
                 + "function __fmtTime(ts){if(!ts)return '';const d=new Date(ts);if(isNaN(d.getTime()))return '';const now=new Date();if(d.toDateString()===now.toDateString()){return d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});}return d.toLocaleDateString([],{month:'short',day:'numeric'});}";
     }
@@ -521,13 +538,36 @@ public class GpuiInputActivity extends NativeActivity {
                 + "const nameMap={};for(const p of profiles){const mri=p.mri||p.id||'';const dn=String(p.displayName||p.name||'').trim();if(mri&&dn)nameMap[mri]=dn;}"
                 + "for(const x of unnamed){if(!x.title&&x.mris.length>0){const names=x.mris.map(m=>nameMap[m]).filter(Boolean);if(names.length>0)x.title=names.slice(0,3).join(', ');}}"
                 + "}}catch(e){}}"
-                // Label the solo Favorites self-chat with "(You)" and solo group chats as "Just me".
+                // Tune (You), Favorites, and "Just me" matching desktop Teams Web.
+                + "const selfMri=(window.__rtSkype&&window.__rtSkype.selfId)?('8:live:.cid.'+window.__rtSkype.selfId.replace(/^8:live:(\\.cid\\.)?/i,'')):'';"
                 + "for(const x of list){"
                 + "if(!x.title){if(x.ptt==='Chat')x.title='Just me';else if(x.ptt==='OneToOneChat'&&!x.hasCh){x.favorite=true;x.title=myName?(myName+' (You)'):'You';}else x.title=myName||'Chat';}"
                 + "if(x.favorite&&myName&&x.title===myName)x.title=myName+' (You)';"
+                + "if(x.mris.length===0&&selfMri&&x.ptt==='OneToOneChat')x.mris.push(selfMri);"
                 + "}"
+                // Live consumer presence lookup (same shape & headers as crates/chatsvc/src/personal/presence.rs).
+                + "const presMap={};const devMap={};"
+                + "const presTargets=new Set();for(const x of list){for(const m of x.mris){if(m)presTargets.add(m);}}if(selfMri)presTargets.add(selfMri);"
+                + "if(presTargets.size>0){"
+                + "const pUrls=['https://presence.teams.live.com/v1/presence/getpresence/','https://noam.presence.teams.live.com/v1/presence/getpresence/','https://emea.presence.teams.live.com/v1/presence/getpresence/','https://apac.presence.teams.live.com/v1/presence/getpresence/'];"
+                + "const ups=(window.__rtSkype&&window.__rtSkype.presence)||'';"
+                + "if(ups&&ups.indexOf('http')===0){pUrls.unshift(ups.replace(/\\/+$/,'')+'/presence/getpresence/');}"
+                + "const pBody=JSON.stringify(Array.from(presTargets).slice(0,30).map(m=>({mri:m})));"
+                + "for(const pu of pUrls){try{const pr=await fetch(pu,{method:'POST',credentials:'include',headers:{'X-Skypetoken':t,'x-ms-client-consumer-type':'teams4life','Content-Type':'application/json'},body:pBody});"
+                + "if(pr.ok){const arr=await pr.json();if(Array.isArray(arr)){for(const item of arr){const p=item&&item.presence;if(item&&item.mri&&p){presMap[item.mri]=String(p.availability||'');devMap[item.mri]=String(p.deviceType||'');}}break;}}"
+                + "}catch(e){}}}"
+                // Fetch profile avatars into <filesDir>/avatars/ via authenticated WebView.
+                + "const avatarMap={};"
+                + "if(mtBearer){const avTargets=Array.from(presTargets).slice(0,12);"
+                + "await Promise.allSettled(avTargets.map(async m=>{"
+                + "try{const key='av_'+__safeKey(m)+'.png';"
+                + "const ar=await fetch('https://teams.live.com/api/mt/beta/users/'+encodeURIComponent(m)+'/profilepicturev2?size=HR64x64',{credentials:'include',headers:{Authorization:'Bearer '+mtBearer,'X-Skypetoken':t}});"
+                + "if(!ar.ok)return;const ct=String(ar.headers.get('content-type')||'');if(ct.indexOf('image/')<0)return;"
+                + "const b64=await __blobToBase64(await ar.blob());if(!b64)return;"
+                + "const saved=RustyBridge.saveMediaFile('avatars',key,b64);if(saved)avatarMap[m]=saved;"
+                + "}catch(e){}}));}"
                 + "list.sort((a,b)=>{if(a.favorite!==b.favorite)return a.favorite?-1:1;return b.tsMs-a.tsMs;});"
-                + "const clean=list.map(x=>({id:x.id,title:x.title,preview:x.preview,time:x.time,unread:x.unread,favorite:x.favorite,meeting:x.meeting,request:x.request}));"
+                + "const clean=list.map(x=>{const m=(x.mris&&x.mris[0])||(x.favorite?selfMri:'');return {id:x.id,title:x.title,preview:x.preview,time:x.time,unread:x.unread,favorite:x.favorite,meeting:x.meeting,request:x.request,peerMri:(x.mris&&x.mris[0])||'',avatarPath:avatarMap[m]||'',presence:presMap[m]||'',device:devMap[m]||''};});"
                 + "RustyBridge.onSyncChats(JSON.stringify(clean));"
                 + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
     }
@@ -544,12 +584,27 @@ public class GpuiInputActivity extends NativeActivity {
                 + "let myId='',myName='';"
                 + "for(let i=0;i<localStorage.length;i++){const v=localStorage.getItem(localStorage.key(i)||'')||'';if(v[0]==='{'){try{const o=JSON.parse(v);if(o.homeAccountId&&o.localAccountId){myId=String(o.localAccountId);myName=String(o.name||'').trim();break;}}catch(e){}}}"
                 + "const skypeSelf=(window.__rtSkype&&window.__rtSkype.selfId)||'';"
-                + "const msgs=(data.messages||[]).filter(m=>m&&m.messagetype&&m.messagetype.indexOf('Text')>=0&&!m.properties?.deletetime).reverse().map(m=>{"
+                + "await __ensureImageCookie(t);"
+                + "const rawMsgs=(data.messages||[]).filter(m=>m&&m.messagetype&&m.messagetype.indexOf('Text')>=0&&!m.properties?.deletetime).reverse();"
+                + "const msgs=[];"
+                + "for(const m of rawMsgs){"
                 + "const sender=String(m.imdisplayname||'').trim();"
                 + "const from=String(m.from||'');"
                 + "const own=!!((skypeSelf&&from.indexOf(skypeSelf)>=0)||(myId&&from.indexOf(myId)>=0)||(myName&&sender===myName));"
-                + "return {id:String(m.id||''),sender:own?'You':(sender||'Unknown'),text:__stripHtml(m.content||''),time:__fmtTime(m.originalarrivaltime||''),own:own};"
-                + "}).filter(m=>m.text.length>0);"
+                + "const html=String(m.content||'');"
+                + "let text=__stripHtml(html);"
+                + "let attachment='';let imagePath='';"
+                + "const pr=m.properties||{};"
+                + "if(pr.files){try{const fs=typeof pr.files==='string'?JSON.parse(pr.files):pr.files;if(Array.isArray(fs)&&fs.length>0&&fs[0].title){attachment=String(fs[0].title);}}catch(e){}}"
+                + "const im=html.match(/<img[^>]+src=[\"']([^\"']+)[\"']/i);"
+                + "if(im&&im[1]){const src=im[1].replace(/&amp;/g,'&');if(/^https:\\/\\//i.test(src)){try{"
+                + "const ir=await fetch(src,{credentials:'include',headers:{'X-Skypetoken':t}});"
+                + "if(ir.ok&&String(ir.headers.get('content-type')||'').indexOf('image/')>=0){"
+                + "const b64=await __blobToBase64(await ir.blob());"
+                + "if(b64){imagePath=RustyBridge.saveMediaFile('media','img_'+__safeKey(src)+'.png',b64)||'';}"
+                + "}}catch(e){}}if(!attachment)attachment='Image';}"
+                + "if(text.length>0||imagePath||attachment){msgs.push({id:String(m.id||''),sender:own?'You':(sender||'Unknown'),text:text,time:__fmtTime(m.originalarrivaltime||''),own:own,imagePath:imagePath,attachment:attachment});}"
+                + "}"
                 + "RustyBridge.onSyncMessages(convId,JSON.stringify(msgs));"
                 + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
     }
@@ -569,6 +624,25 @@ public class GpuiInputActivity extends NativeActivity {
                 + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
     }
 
+    private String buildRequestActionJs(String payloadJson, boolean accept) {
+        String qPayload = JSONObject.quote(payloadJson);
+        String listName = accept ? "acceptlist" : "blocklist";
+        return "(async function(){try{" + skypeHelperJs()
+                + "const p=JSON.parse(" + qPayload + ");"
+                + "const t=await __getSkype();"
+                + "const mb=__findBearer(/mtsvc\\.fl\\.teams/i);"
+                + "if(p.peerMri&&mb){"
+                + "const r=await fetch('https://teams.live.com/api/mt/beta/userSettings/" + listName + "',{method:'POST',credentials:'include',headers:{Authorization:'Bearer '+mb,'X-Skypetoken':t,'Content-Type':'application/json'},body:JSON.stringify({add:[p.peerMri]})});"
+                + "if(!r.ok)throw new Error('request " + listName + " HTTP '+r.status);"
+                + "}else if(" + (accept ? "true" : "false") + "&&window.__rtSkype&&window.__rtSkype.selfId){"
+                + "const selfMri='8:live:.cid.'+window.__rtSkype.selfId.replace(/^8:live:(\\.cid\\.)?/i,'');"
+                + "const r=await fetch('https://teams.live.com/api/chatsvc/consumer/v1/threads/'+encodeURIComponent(p.conversationId)+'/members/'+encodeURIComponent(selfMri),{method:'PUT',credentials:'include',headers:{'X-Skypetoken':t,'Content-Type':'application/json'},body:JSON.stringify({relationshipState:'Accepted'})});"
+                + "if(!r.ok)throw new Error('request accept HTTP '+r.status);"
+                + "}"
+                + "RustyBridge.onRequestDone();"
+                + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
+    }
+
     private final class RustyBridge {
         @JavascriptInterface public void onSyncChats(String json) {
             nativeOnSyncChats(json);
@@ -578,6 +652,25 @@ public class GpuiInputActivity extends NativeActivity {
         }
         @JavascriptInterface public void onSendOk(String convId) {
             runSyncJs(buildSyncMessagesJs(convId));
+        }
+        @JavascriptInterface public void onRequestDone() {
+            runSyncJs(buildSyncChatsJs());
+        }
+        @JavascriptInterface public String saveMediaFile(String folder, String filename, String base64) {
+            try {
+                if (filename == null || filename.contains("/") || filename.contains("..")) return "";
+                File dir = new File(getFilesDir(), folder);
+                if (!dir.exists() && !dir.mkdirs()) return "";
+                File out = new File(dir, filename);
+                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+                if (bytes.length == 0 || bytes.length > 5_000_000) return "";
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(bytes);
+                }
+                return out.getAbsolutePath();
+            } catch (Exception e) {
+                return "";
+            }
         }
         @JavascriptInterface public void onSyncError(String message) {
             android.util.Log.w("rusty-teams-android", "sync error: " + message);

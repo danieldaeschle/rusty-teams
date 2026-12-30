@@ -85,6 +85,14 @@ struct WireChat {
     meeting: bool,
     #[serde(default)]
     request: bool,
+    #[serde(default, rename = "peerMri")]
+    peer_mri: String,
+    #[serde(default, rename = "avatarPath")]
+    avatar_path: String,
+    #[serde(default)]
+    presence: String,
+    #[serde(default)]
+    device: String,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -97,6 +105,10 @@ struct WireMessage {
     time: String,
     #[serde(default)]
     own: bool,
+    #[serde(default, rename = "imagePath")]
+    image_path: String,
+    #[serde(default)]
+    attachment: String,
 }
 
 #[cfg(target_os = "android")]
@@ -422,6 +434,8 @@ struct DemoMessage {
     text: String,
     time: String,
     own: bool,
+    image_path: Option<String>,
+    attachment: Option<String>,
 }
 
 #[derive(Clone)]
@@ -436,8 +450,22 @@ struct DemoChat {
     favorite: bool,
     meeting: bool,
     request: bool,
+    peer_mri: String,
+    avatar_path: Option<String>,
+    presence: String,
+    device: String,
     is_live: bool,
     messages: Vec<DemoMessage>,
+}
+
+fn presence_color(availability: &str) -> Option<u32> {
+    match availability.trim().to_ascii_lowercase().as_str() {
+        "available" | "availableidle" => Some(0x2EA043),
+        "away" | "berightback" => Some(0xD29922),
+        "busy" | "donotdisturb" | "busyidle" | "inmeeting" | "inacall" => Some(0xE5534B),
+        "offline" | "appearoffline" => Some(0x6E7681),
+        _ => None,
+    }
 }
 
 fn initials_for(title: &str) -> String {
@@ -501,6 +529,7 @@ struct MobileShell {
     chat_filter: ChatFilter,
     search_open: bool,
     search_query: String,
+    requests_open: bool,
 }
 
 fn chats_from_wire(wire: Vec<WireChat>) -> Vec<DemoChat> {
@@ -508,6 +537,11 @@ fn chats_from_wire(wire: Vec<WireChat>) -> Vec<DemoChat> {
         .map(|c| {
             let initials = initials_for(&c.title);
             let color = color_for(&c.id);
+            let avatar_path = if c.avatar_path.is_empty() {
+                None
+            } else {
+                Some(c.avatar_path)
+            };
             DemoChat {
                 id: c.id,
                 title: c.title,
@@ -519,6 +553,10 @@ fn chats_from_wire(wire: Vec<WireChat>) -> Vec<DemoChat> {
                 favorite: c.favorite,
                 meeting: c.meeting,
                 request: c.request,
+                peer_mri: c.peer_mri,
+                avatar_path,
+                presence: c.presence,
+                device: c.device,
                 is_live: true,
                 messages: Vec::new(),
             }
@@ -624,6 +662,7 @@ impl MobileShell {
             chat_filter: ChatFilter::All,
             search_open: false,
             search_query: String::new(),
+            requests_open: false,
             chats: cached_chats.unwrap_or_default(),
             activities: Vec::new(),
         }
@@ -714,6 +753,16 @@ impl MobileShell {
                                     text: m.text,
                                     time: m.time,
                                     own: m.own,
+                                    image_path: if m.image_path.is_empty() {
+                                        None
+                                    } else {
+                                        Some(m.image_path)
+                                    },
+                                    attachment: if m.attachment.is_empty() {
+                                        None
+                                    } else {
+                                        Some(m.attachment)
+                                    },
                                 })
                                 .collect();
                             if let Some(last) = chat.messages.last() {
@@ -740,6 +789,34 @@ impl MobileShell {
         self.call_notice = None;
         self.close_keyboard();
         cx.notify();
+    }
+
+    fn handle_request(&mut self, index: usize, accept: bool, cx: &mut Context<Self>) {
+        if let Some(chat) = self.chats.get(index) {
+            let conv_id = chat.id.clone();
+            let peer_mri = chat.peer_mri.clone();
+            #[cfg(target_os = "android")]
+            {
+                let payload = serde_json::json!({
+                    "conversationId": conv_id,
+                    "peerMri": peer_mri,
+                })
+                .to_string();
+                if let Ok(mut arg) = PENDING_SYNC_ARG.lock() {
+                    *arg = Some(payload);
+                }
+                PENDING_JAVA_ACTION.store(if accept { 7 } else { 8 }, Ordering::SeqCst);
+            }
+            if accept {
+                if let Some(c) = self.chats.get_mut(index) {
+                    c.request = false;
+                }
+            } else {
+                self.chats.remove(index);
+            }
+            self.syncing = true;
+            cx.notify();
+        }
     }
 
     fn show_call_notice(&mut self, video: bool, cx: &mut Context<Self>) {
@@ -851,6 +928,8 @@ impl MobileShell {
                 text: text.clone(),
                 time: "Now".to_owned(),
                 own: true,
+                image_path: None,
+                attachment: None,
             });
             if chat.is_live {
                 #[cfg(target_os = "android")]
@@ -1084,7 +1163,16 @@ impl Render for MobileShell {
                             .text_size(px(11.))
                             .text_color(rgb(0xF58A4B))
                             .truncate()
-                            .child(self.subtitle()),
+                            .child(if let Some(idx) = self.open_chat {
+                                let c = &self.chats[idx];
+                                match (c.presence.is_empty(), c.device.is_empty()) {
+                                    (false, false) => format!("{} · {}", c.presence, c.device),
+                                    (false, true) => c.presence.clone(),
+                                    _ => self.subtitle(),
+                                }
+                            } else {
+                                self.subtitle()
+                            }),
                     ),
             )
             .when(
@@ -1253,12 +1341,33 @@ impl Render for MobileShell {
                                                     message.sender, message.time
                                                 )),
                                         )
-                                        .child(
-                                            div()
-                                                .text_size(px(15.))
-                                                .text_color(rgb(0xF5F5F8))
-                                                .child(message.text),
-                                        ),
+                                        .when_some(message.image_path, |col, path| {
+                                            col.child(
+                                                img(std::path::PathBuf::from(path))
+                                                    .max_w(px(260.))
+                                                    .rounded(px(10.)),
+                                            )
+                                        })
+                                        .when_some(message.attachment, |col, name| {
+                                            col.child(
+                                                div()
+                                                    .px(px(10.))
+                                                    .py(px(5.))
+                                                    .rounded(px(8.))
+                                                    .bg(rgb(0x1F1F22))
+                                                    .text_size(px(12.))
+                                                    .text_color(rgb(0xF5C29B))
+                                                    .child(format!("Attachment · {name}")),
+                                            )
+                                        })
+                                        .when(!message.text.is_empty(), |col| {
+                                            col.child(
+                                                div()
+                                                    .text_size(px(15.))
+                                                    .text_color(rgb(0xF5F5F8))
+                                                    .child(message.text),
+                                            )
+                                        }),
                                 )
                         })),
                 )
@@ -1352,7 +1461,13 @@ impl Render for MobileShell {
                     } else {
                         0xF2F2F5
                     };
-                    let request_count = self.chats.iter().filter(|c| c.request).count();
+                    let requests: Vec<(usize, &DemoChat)> = self
+                        .chats
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| c.request)
+                        .collect();
+                    let request_count = requests.len();
                     let filter_pill =
                         |label: &'static str, filter: ChatFilter, cx: &mut Context<Self>| {
                             let selected = active_filter == filter;
@@ -1402,19 +1517,45 @@ impl Render for MobileShell {
                             .items_center()
                             .gap(px(14.))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_chat(index, cx)))
-                            .child(
+                            .child({
+                                let dot_color = presence_color(&chat.presence);
+                                let avatar_el = if let Some(path) = &chat.avatar_path {
+                                    img(std::path::PathBuf::from(path))
+                                        .size(px(avatar_size))
+                                        .rounded(px(avatar_size / 2.0))
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .size(px(avatar_size))
+                                        .rounded(px(avatar_size / 2.0))
+                                        .bg(rgb(chat.color))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_color(rgb(0xFFFFFF))
+                                        .text_size(px(15.))
+                                        .child(chat.initials.clone())
+                                        .into_any_element()
+                                };
                                 div()
+                                    .relative()
                                     .size(px(avatar_size))
                                     .flex_none()
-                                    .rounded(px(avatar_size / 2.0))
-                                    .bg(rgb(chat.color))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_color(rgb(0xFFFFFF))
-                                    .text_size(px(15.))
-                                    .child(chat.initials.clone()),
-                            )
+                                    .child(avatar_el)
+                                    .when_some(dot_color, |wrap, col| {
+                                        wrap.child(
+                                            div()
+                                                .absolute()
+                                                .bottom(px(0.))
+                                                .right(px(0.))
+                                                .size(px(12.))
+                                                .rounded(px(6.))
+                                                .bg(rgb(col))
+                                                .border_2()
+                                                .border_color(rgb(0x232327)),
+                                        )
+                                    })
+                            })
                             .child(
                                 div()
                                     .flex_1()
@@ -1551,6 +1692,7 @@ impl Render for MobileShell {
                         .when(signed_in && request_count > 0, |col| {
                             col.child(
                                 div()
+                                    .id("requests-toggle-row")
                                     .w_full()
                                     .px(px(14.))
                                     .py(px(10.))
@@ -1560,11 +1702,19 @@ impl Render for MobileShell {
                                     .flex_row()
                                     .items_center()
                                     .justify_between()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.requests_open = !this.requests_open;
+                                        cx.notify();
+                                    }))
                                     .child(
                                         div()
                                             .text_size(px(14.))
                                             .text_color(rgb(0xF2F2F5))
-                                            .child("Requests"),
+                                            .child(if self.requests_open {
+                                                "Requests (hide)"
+                                            } else {
+                                                "Requests"
+                                            }),
                                     )
                                     .child(
                                         div()
@@ -1577,6 +1727,95 @@ impl Render for MobileShell {
                                             .child(request_count.to_string()),
                                     ),
                             )
+                            .when(self.requests_open, |inner| {
+                                inner.children(requests.into_iter().map(|(idx, req)| {
+                                    div()
+                                        .w_full()
+                                        .p(px(12.))
+                                        .rounded(px(12.))
+                                        .bg(rgb(0x232327))
+                                        .border_1()
+                                        .border_color(rgb(0x3A261A))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(8.))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(14.))
+                                                        .text_color(rgb(0xF2F2F5))
+                                                        .child(req.title.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.))
+                                                        .text_color(rgb(0x9A9AA6))
+                                                        .child(req.time.clone()),
+                                                ),
+                                        )
+                                        .when(!req.preview.is_empty(), |c| {
+                                            c.child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .text_color(rgb(0xB8B8C2))
+                                                    .truncate()
+                                                    .child(req.preview.clone()),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .gap(px(8.))
+                                                .child(
+                                                    div()
+                                                        .id(SharedString::from(format!(
+                                                            "accept-{idx}"
+                                                        )))
+                                                        .flex_1()
+                                                        .py(px(7.))
+                                                        .rounded(px(8.))
+                                                        .bg(rgb(0xD96B2B))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .text_size(px(13.))
+                                                        .text_color(rgb(0xFFFFFF))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.handle_request(idx, true, cx);
+                                                            },
+                                                        ))
+                                                        .child("Accept"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id(SharedString::from(format!(
+                                                            "block-{idx}"
+                                                        )))
+                                                        .flex_1()
+                                                        .py(px(7.))
+                                                        .rounded(px(8.))
+                                                        .bg(rgb(0x3A2020))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .text_size(px(13.))
+                                                        .text_color(rgb(0xF2A0A0))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.handle_request(idx, false, cx);
+                                                            },
+                                                        ))
+                                                        .child("Block"),
+                                                ),
+                                        )
+                                }))
+                            })
                         })
                         .when(show_pull, |col| {
                             let label = if self.syncing {
@@ -1942,7 +2181,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v8-m7-ime"
+    "android-gpui-v9-m7-full"
 }
 
 #[cfg(target_os = "android")]
@@ -2028,6 +2267,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v8-m7-ime");
+        assert_eq!(experimental_milestone(), "android-gpui-v9-m7-full");
     }
 }
