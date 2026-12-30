@@ -2065,7 +2065,12 @@ async fn search_stays_inside_the_allowed_scope() {
 async fn proposal_resolution_reaches_wait_for_event() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
-    let (_, start) = call(&client, "wait_for_event", json!({"timeout_seconds": 1})).await;
+    let (_, start) = call(
+        &client,
+        "wait_for_event",
+        json!({"types": ["proposal_resolved"], "timeout_seconds": 1}),
+    )
+    .await;
     let start: Value = serde_json::from_str(&start).unwrap();
     let cursor = start["next"].as_u64().unwrap();
 
@@ -2084,7 +2089,7 @@ async fn proposal_resolution_reaches_wait_for_event() {
     let (_, events) = call(
         &client,
         "wait_for_event",
-        json!({"timeout_seconds": 5, "since": cursor}),
+        json!({"types": ["proposal_resolved"], "timeout_seconds": 5, "since": cursor}),
     )
     .await;
     let events: Value = serde_json::from_str(&events).unwrap();
@@ -2131,7 +2136,12 @@ async fn an_agent_that_stopped_waiting_hears_the_requested_change_once() {
             .len(),
         1
     );
-    let (_, events) = call(&client, "wait_for_event", json!({"timeout_seconds": 1})).await;
+    let (_, events) = call(
+        &client,
+        "wait_for_event",
+        json!({"types": ["proposal_resolved"], "timeout_seconds": 1}),
+    )
+    .await;
     assert_eq!(json_of(&events)["events"], json!([]));
 }
 
@@ -2148,7 +2158,12 @@ async fn wait_for_event_without_since_still_brings_an_unseen_result() {
     let proposal_id = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
     assert!(harness.hub.resolve(&proposal_id, Outcome::Discarded));
 
-    let (_, events) = call(&client, "wait_for_event", json!({"timeout_seconds": 5})).await;
+    let (_, events) = call(
+        &client,
+        "wait_for_event",
+        json!({"types": ["proposal_resolved"], "timeout_seconds": 5}),
+    )
+    .await;
     let events = json_of(&events);
     assert_eq!(events["events"].as_array().unwrap().len(), 1);
     assert_eq!(events["events"][0]["proposal_id"], proposal_id.as_str());
@@ -4563,7 +4578,12 @@ async fn a_meeting_of_the_command_waits_for_the_review() {
 #[tokio::test]
 async fn the_command_watches_the_conversations_and_kinds_it_asked_for() {
     let harness = Harness::start(true).await;
-    let (_, first) = command(&harness, "event/wait", json!({"timeout_seconds": 0})).await;
+    let (_, first) = command(
+        &harness,
+        "event/wait",
+        json!({"types": ["new_message"], "timeout_seconds": 0}),
+    )
+    .await;
     assert_eq!(first["items"], json!([]));
     let asked = json!({"conversation": ALLOWED_CHAT, "text": "Build is green"});
     let (_, started) = command(&harness, "message/send", asked).await;
@@ -4587,10 +4607,13 @@ async fn the_command_watches_the_conversations_and_kinds_it_asked_for() {
     .await;
     assert_eq!(other["items"], json!([]));
     assert_eq!(other["since"], seen["since"]);
-    let asked = watch(json!([]), json!([HIDDEN_CHAT]));
+    let asked = watch(json!(["new_message"]), json!([HIDDEN_CHAT]));
     assert_eq!(command(&harness, "event/wait", asked).await.0, 404);
-    let asked = watch(json!(["nonsense"]), json!([]));
-    assert_eq!(command(&harness, "event/wait", asked).await.0, 400);
+    for types in [json!([]), json!(["nonsense"])] {
+        let (status, body) = command(&harness, "event/wait", watch(types, json!([]))).await;
+        assert_eq!(status, 400);
+        assert!(body.to_string().contains("late_message"), "{body}");
+    }
 }
 
 #[tokio::test]
@@ -5873,6 +5896,10 @@ async fn oversized_arguments_of_read_tools_are_refused() {
     assert!(text.contains("query is longer"), "{text}");
 }
 
+fn all_types() -> Value {
+    json!(mcp::EventName::ALL.map(mcp::EventName::as_str))
+}
+
 async fn next_events(
     client: &RunningService<rmcp::RoleClient, ClientConfig>,
     cursor: u64,
@@ -5880,14 +5907,19 @@ async fn next_events(
     let (_, events) = call(
         client,
         "wait_for_event",
-        json!({"timeout_seconds": 5, "since": cursor}),
+        json!({"types": all_types(), "timeout_seconds": 5, "since": cursor}),
     )
     .await;
     json_of(&events)
 }
 
 async fn event_cursor(client: &RunningService<rmcp::RoleClient, ClientConfig>) -> u64 {
-    let (_, start) = call(client, "wait_for_event", json!({"timeout_seconds": 1})).await;
+    let (_, start) = call(
+        client,
+        "wait_for_event",
+        json!({"types": all_types(), "timeout_seconds": 1}),
+    )
+    .await;
     json_of(&start)["next"].as_u64().unwrap()
 }
 
@@ -6311,7 +6343,7 @@ async fn meetings_need_the_permission_and_go_through_review() {
     let (_, events) = call(
         &client,
         "wait_for_event",
-        json!({"timeout_seconds": 1, "since": 0}),
+        json!({"types": ["meeting_resolved"], "timeout_seconds": 1, "since": 0}),
     )
     .await;
     assert!(
@@ -6451,7 +6483,12 @@ async fn an_agent_takes_back_only_a_reaction_the_user_has() {
 async fn wait_for_event_quiet_seconds_batches_messages_using_receipt_time() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
-    let (_, start) = call(&client, "wait_for_event", json!({"timeout_seconds": 1})).await;
+    let (_, start) = call(
+        &client,
+        "wait_for_event",
+        json!({"types": ["new_message"], "timeout_seconds": 1}),
+    )
+    .await;
     let cursor = json_of(&start)["next"].as_u64().unwrap();
 
     let hub = harness.hub.clone();
@@ -6481,7 +6518,7 @@ async fn wait_for_event_quiet_seconds_batches_messages_using_receipt_time() {
     let (is_error, body) = call(
         &client,
         "wait_for_event",
-        json!({"timeout_seconds": 5, "since": cursor, "quiet_seconds": 1}),
+        json!({"types": ["new_message"], "timeout_seconds": 5, "since": cursor, "quiet_seconds": 1}),
     )
     .await;
     emitter.await.unwrap();
@@ -6500,10 +6537,92 @@ async fn wait_for_event_quiet_seconds_batches_messages_using_receipt_time() {
 }
 
 #[tokio::test]
+async fn wait_for_event_brings_only_the_types_it_was_asked_for() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let cursor = harness.hub.last_seq();
+    harness
+        .hub
+        .message_arrived(ALLOWED_CHAT, "own1", true, Utc::now(), None, "mine");
+
+    let other = json!({"types": ["new_message"], "timeout_seconds": 1, "since": cursor});
+    let (_, body) = call(&client, "wait_for_event", other).await;
+    assert_eq!(json_of(&body)["events"], json!([]));
+
+    let asked =
+        json!({"types": ["new_message", "own_message"], "timeout_seconds": 1, "since": cursor});
+    let (_, body) = call(&client, "wait_for_event", asked).await;
+    let body = json_of(&body);
+    assert_eq!(body["events"][0]["type"], "own_message");
+    assert_eq!(body["events"][0]["message_id"], "own1");
+}
+
+#[tokio::test]
+async fn wait_for_event_without_a_known_type_names_all_types() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    for asked in [
+        json!({}),
+        json!({"types": []}),
+        json!({"types": ["nonsense"]}),
+    ] {
+        let (is_error, text) = call(&client, "wait_for_event", asked).await;
+        assert!(is_error);
+        for name in mcp::EventName::ALL.map(mcp::EventName::as_str) {
+            assert!(text.contains(name), "{name} is not in {text}");
+        }
+    }
+
+    let tools = client.list_all_tools().await.unwrap();
+    let wait = (tools.iter())
+        .find(|tool| tool.name == "wait_for_event")
+        .unwrap();
+    assert_eq!(wait.input_schema["required"], json!(["types"]));
+    let schema = json!(wait.input_schema).to_string();
+    let description = wait.description.as_deref().unwrap();
+    for name in mcp::EventName::ALL.map(mcp::EventName::as_str) {
+        assert!(schema.contains(name), "{name} is not in {schema}");
+        assert!(description.contains(name), "{name} is not described");
+    }
+}
+
+#[tokio::test]
+async fn a_result_nobody_waits_for_does_not_end_the_wait_and_comes_beside_the_events() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let write = json!({"conversation_id": ALLOWED_CHAT, "text": "Sounds good"});
+    let (_, body) = call(&client, "write_message", write).await;
+    let proposal_id = json_of(&body)["proposal_id"].as_str().unwrap().to_owned();
+    assert!(harness.hub.resolve(&proposal_id, Outcome::Discarded));
+
+    let started = tokio::time::Instant::now();
+    let asked = json!({"types": ["new_message"], "timeout_seconds": 1});
+    let result = call_raw(&client, "wait_for_event", asked.clone()).await;
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    let texts: Vec<Value> = (result.content.iter())
+        .filter_map(|content| content.as_text())
+        .map(|text| json_of(&text.text))
+        .collect();
+    assert_eq!(texts[0]["events"], json!([]));
+    assert_eq!(
+        texts[1]["your_outcomes"][0]["proposal_id"],
+        proposal_id.as_str()
+    );
+
+    let result = call_raw(&client, "wait_for_event", asked).await;
+    assert_eq!(result.content.len(), 1, "told once");
+}
+
+#[tokio::test]
 async fn wait_for_event_quiet_seconds_timeout_keeps_cursor() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
-    let (_, start) = call(&client, "wait_for_event", json!({"timeout_seconds": 1})).await;
+    let (_, start) = call(
+        &client,
+        "wait_for_event",
+        json!({"types": ["new_message"], "timeout_seconds": 1}),
+    )
+    .await;
     let cursor = json_of(&start)["next"].as_u64().unwrap();
 
     harness.hub.message_arrived(
@@ -6518,7 +6637,7 @@ async fn wait_for_event_quiet_seconds_timeout_keeps_cursor() {
     let (is_error, body) = call(
         &client,
         "wait_for_event",
-        json!({"timeout_seconds": 1, "since": cursor, "quiet_seconds": 2}),
+        json!({"types": ["new_message"], "timeout_seconds": 1, "since": cursor, "quiet_seconds": 2}),
     )
     .await;
     assert!(!is_error, "{body}");
@@ -6529,7 +6648,7 @@ async fn wait_for_event_quiet_seconds_timeout_keeps_cursor() {
     let (is_error, body) = call(
         &client,
         "wait_for_event",
-        json!({"timeout_seconds": 5, "since": cursor, "quiet_seconds": 2}),
+        json!({"types": ["new_message"], "timeout_seconds": 5, "since": cursor, "quiet_seconds": 2}),
     )
     .await;
     assert!(!is_error, "{body}");

@@ -94,7 +94,7 @@ pub struct AgentApi {
     announced_meetings: HashSet<String>,
     announced_changes: HashSet<String>,
     revision_watchers: HashMap<String, Task<()>>,
-    personal_messages: bridge::PersonalMessages,
+    personal_messages: bridge::MessageReporter,
 }
 
 /// The command wrote or removed a draft in the store of the home org.
@@ -244,7 +244,7 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         announced_meetings: HashSet::new(),
         announced_changes: HashSet::new(),
         revision_watchers: HashMap::new(),
-        personal_messages: bridge::PersonalMessages::from_now(),
+        personal_messages: bridge::MessageReporter::from_now(),
     });
     bridge::drain_ui_events(receiver, api.downgrade(), cx);
     api.update(cx, |api, cx| {
@@ -304,8 +304,13 @@ fn personal_chat_changed(app: &Entity<AppState>, chat_id: &str, cx: &mut App) {
     };
     api.update(cx, |api, _| {
         let my_id = mcp::TeamsSource::me_id(api.source.as_ref());
-        api.personal_messages
-            .chat_changed(&api.store, &api.hub, chat_id, my_id.as_deref());
+        api.personal_messages.conversation_changed(
+            &api.store,
+            &api.hub,
+            chat_id,
+            &HashSet::new(),
+            my_id.as_deref(),
+        );
     });
 }
 

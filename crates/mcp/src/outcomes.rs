@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::hub::EventName;
+
 /// Per writer: one agent's backlog does not push out another's results.
 const CAPACITY: usize = 200;
 /// How long after its last call an agent still counts as there: one wait_for_event lasts up to 50 s.
@@ -36,19 +38,25 @@ pub enum OutcomeKind {
 }
 
 impl UnseenOutcome {
+    /// The type of the event this outcome stands for.
+    pub fn event_name(&self) -> EventName {
+        match self.kind {
+            OutcomeKind::Message => EventName::ProposalResolved,
+            OutcomeKind::Reaction { .. } => EventName::ReactionResolved,
+            OutcomeKind::MessageChange { .. } => EventName::MessageChangeResolved,
+        }
+    }
+
     /// The same shape wait_for_event uses for the event this outcome stands for.
     pub fn to_event(&self) -> Value {
         let mut event = match &self.kind {
-            OutcomeKind::Message => json!({ "type": "proposal_resolved" }),
-            OutcomeKind::Reaction { message_id } => {
-                json!({ "type": "reaction_resolved", "message_id": message_id })
+            OutcomeKind::Message => json!({}),
+            OutcomeKind::Reaction { message_id } => json!({ "message_id": message_id }),
+            OutcomeKind::MessageChange { message_id, action } => {
+                json!({ "message_id": message_id, "action": action })
             }
-            OutcomeKind::MessageChange { message_id, action } => json!({
-                "type": "message_change_resolved",
-                "message_id": message_id,
-                "action": action,
-            }),
         };
+        event["type"] = json!(self.event_name().as_str());
         event["seq"] = json!(self.seq);
         event["proposal_id"] = json!(self.proposal_id);
         event["conversation_id"] = json!(self.conversation_id);

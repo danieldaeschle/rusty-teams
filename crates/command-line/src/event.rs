@@ -12,7 +12,8 @@ pub enum EventVerb {
         /// Only these. Without one, all allowed ones.
         #[arg(value_name = "CONVERSATION")]
         conversations: Vec<String>,
-        /// Only this kind, such as new_message or reaction_changed. Can be there several times.
+        /// The events to print, such as new_message or reaction_changed. At least one, can be there
+        /// several times. Without one, the error names all there are.
         #[arg(long = "type", value_name = "TYPE")]
         types: Vec<String>,
     },
