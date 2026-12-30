@@ -914,6 +914,7 @@ calls:
     details: "Détails de l’appel"
     title: Appels
     history: Historique
+    filter_history: "Filtrer par nom ou numéro"
     speed_dial: Numérotation abrégée
     speed_dial_empty: "Ajoutez des personnes à la numérotation rapide pour un accès rapide."
     expired: "Les enregistrements de l’historique des appels précédents ne sont pas disponibles. L’historique des appels plus ancien a été supprimé en raison de la stratégie de rétention de votre organisation."
@@ -1297,6 +1298,7 @@ calls:
     no_missed: "Aucun appel manqué"
     no_incoming: "Aucun appel entrant"
     no_outgoing: "Aucun appel sortant"
+    no_match: "Aucun appel trouvé"
     audio_computer: "Audio de l'ordinateur"
     audio_room: "Audio de la salle"
     audio_none: "Ne pas utiliser le son"

@@ -3,6 +3,7 @@ use std::time::Duration;
 use chrono::{Local, Offset, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
@@ -10,9 +11,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::call_people::search_box;
 use super::new_chat::{INPUT_MIN_WIDTH, NarrowField, NewChatDraft};
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::widgets::{icon, menu_icon, symbol};
+use crate::active_locale::localized_input;
 use crate::app_state::{AppEvent, AppState};
 use crate::call::{
     CALL_ROW_HEIGHT, CallRow, EMPTY_HEIGHT, HistoryFilter, ListEntry, SpeedDialEntry,
@@ -26,6 +29,8 @@ pub const CALLS_SPEED_DIAL_TAG: &str = "shell/islands/main/calls-speed-dial";
 pub const CALLS_DETAILS_TAG: &str = "shell/islands/main/calls-details";
 pub const CALLS_DIAL_TO_TAG: &str = "shell/islands/main/calls-dial/to";
 pub const CALLS_HISTORY_TITLE_TAG: &str = "shell/islands/main/calls-history/title";
+pub const CALLS_HISTORY_SEARCH_TAG: &str = "shell/islands/main/calls-history/search";
+const HISTORY_SEARCH_WIDTH: f32 = 220.;
 pub const CALLS_HISTORY_FILTERS_TAG: &str = "shell/islands/main/calls-history/filters";
 const CALL_BACK_TAG: &str = "calls-row-call-back";
 const DETAILS_BACK_TAG: &str = "calls-details-back";
@@ -278,6 +283,13 @@ fn history_filters(state: &Entity<AppState>, current: HistoryFilter) -> AnyEleme
         .into_any_element()
 }
 
+fn history_search(search: &Entity<InputState>) -> Div {
+    search_box(search, HISTORY_FILTER_HEIGHT)
+        .debug_selector(|| CALLS_HISTORY_SEARCH_TAG.into())
+        .w(px(HISTORY_SEARCH_WIDTH))
+        .max_w_full()
+}
+
 fn empty_row(text: &'static str) -> AnyElement {
     div()
         .h(px(EMPTY_HEIGHT))
@@ -395,7 +407,8 @@ pub struct CallsPage {
     details: Option<CallRow>,
     shown: bool,
     scroll: ScrollHandle,
-    _observations: [Subscription; 3],
+    search: Entity<InputState>,
+    _observations: [Subscription; 4],
 }
 
 fn calls_event(event: &AppEvent) -> bool {
@@ -423,7 +436,17 @@ impl CallsPage {
         let speed_dial_app = app.clone();
         let speed_dial_people =
             cx.new(|cx| NewChatDraft::new(speed_dial_app, window, cx).compact());
+        let search = localized_input(|| tr("calls.page.filter_history"), window, cx);
+        // The list outlives the window, the text in the box does not.
+        app.update(cx, |state, cx| state.set_call_history_query("", cx));
         let observations = [
+            cx.subscribe(&search, |this, search, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let query = search.read(cx).value();
+                    this.scroll.set_offset(Point::default());
+                    (this.app).update(cx, |state, cx| state.set_call_history_query(&query, cx));
+                }
+            }),
             cx.subscribe(&app, |_, _, event: &AppEvent, cx| {
                 if calls_event(event) {
                     cx.notify();
@@ -457,6 +480,7 @@ impl CallsPage {
             details: None,
             shown: false,
             scroll: ScrollHandle::new(),
+            search,
             _observations: observations,
         }
     }
@@ -867,7 +891,8 @@ impl CallsPage {
                             .text_color(theme::text())
                             .child(tr("calls.page.history")),
                     )
-                    .child(history_filters(&self.app, filter)),
+                    .child(history_filters(&self.app, filter))
+                    .child(history_search(&self.search)),
             )
             .child(with_top_edge(
                 div()
@@ -967,6 +992,7 @@ mod tests {
         DETAILS_BACK_TAG,
     };
     use crate::app_state::{AppState, Mode};
+    use crate::call::ListEntry;
 
     #[gpui_kit::test]
     fn a_click_on_a_call_shows_its_details_and_calls_nobody(cx: &mut TestAppContext) {
@@ -1010,5 +1036,44 @@ mod tests {
         assert!(visual.debug_bounds(CALLS_SPEED_DIAL_TAG).is_some());
         click(&mut visual, CALLS_SPEED_DIAL_TOGGLE_TAG);
         assert!(visual.debug_bounds(CALLS_SPEED_DIAL_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn the_search_filters_the_history_until_the_page_is_built_again(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.new(|_| AppState::new(store, mode));
+        app.update(cx, |state, cx| {
+            state.refresh_call_history(cx);
+            state.rebuild_calls_list(cx);
+        });
+        let page_app = app.clone();
+        let (handle, page) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| CallsPage::new(page_app, window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1400.), px(900.)));
+        visual.run_until_parked();
+        let entries = |visual: &VisualTestContext| {
+            app.read_with(visual, |state, _| state.calls_list.entries().to_vec())
+        };
+        let all = entries(&visual);
+        let search = page.read_with(&visual, |page, _| page.search.clone());
+        visual.update(|window, cx| search.update(cx, |state, cx| state.focus(window, cx)));
+        visual.simulate_input("nobody has this name");
+        visual.run_until_parked();
+        assert!(matches!(entries(&visual)[0], ListEntry::Empty(_)));
+        visual.update(|window, cx| {
+            let app = app.clone();
+            cx.new(|cx| CallsPage::new(app, window, cx))
+        });
+        assert_eq!(entries(&visual), all);
     }
 }

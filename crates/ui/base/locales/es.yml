@@ -539,6 +539,7 @@ calls:
   page:
     title: Llamadas
     history: Historial
+    filter_history: "Filtrar por nombre o número"
     speed_dial: Marcación rápida
     speed_dial_empty: "Agregue personas a la marcación rápida para obtener acceso rápido."
     speed_dial_add: "Agregar a marcación rápida"

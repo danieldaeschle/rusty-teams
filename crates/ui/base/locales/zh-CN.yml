@@ -914,6 +914,7 @@ calls:
     details: "通话详细信息"
     title: 通话
     history: 历史记录
+    filter_history: "按姓名或号码筛选"
     speed_dial: 快速拨号
     speed_dial_empty: "将人员添加到快速拨号以实现快速访问。"
     expired: "过去的呼叫历史记录不可用。由于你组织的保留策略，旧呼叫历史记录已被删除。"
@@ -1297,6 +1298,7 @@ calls:
     no_missed: "没有未接来电"
     no_incoming: "没有呼入记录"
     no_outgoing: "没有呼出记录"
+    no_match: "未找到通话"
     audio_computer: "计算机音频"
     audio_room: "会议室音频"
     audio_none: "不使用音频"

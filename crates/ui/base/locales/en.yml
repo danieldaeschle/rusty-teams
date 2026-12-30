@@ -914,6 +914,7 @@ calls:
     details: "Call details"
     title: Calls
     history: History
+    filter_history: "Filter by name or number"
     speed_dial: Speed dial
     speed_dial_empty: Add people to speed dial for quick access.
     expired: "Past call history records unavailable. Older call history is deleted due to your org's retention policy."
@@ -1297,6 +1298,7 @@ calls:
     no_missed: "No missed calls"
     no_incoming: "No incoming calls"
     no_outgoing: "No outgoing calls"
+    no_match: "No calls found"
     audio_computer: "Computer audio"
     audio_room: "Room audio"
     audio_none: "Don't use audio"

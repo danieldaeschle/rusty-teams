@@ -914,6 +914,7 @@ calls:
     details: "Detalhes da chamada"
     title: Chamadas
     history: Histórico
+    filter_history: "Filtrar por nome ou número"
     speed_dial: Discagem rápida
     speed_dial_empty: Adicione pessoas à discagem rápida para acesso rápido.
     expired: "Registros de histórico de chamadas anteriores indisponíveis. O histórico de chamadas mais antigo foi excluído devido à política de retenção da sua organização."
@@ -1297,6 +1298,7 @@ calls:
     no_missed: "Nenhuma chamada perdida"
     no_incoming: "Nenhuma chamada de entrada"
     no_outgoing: "Nenhuma chamada de saída"
+    no_match: "Nenhuma chamada encontrada"
     audio_computer: "Áudio do computador"
     audio_room: "Áudio da sala"
     audio_none: "Não usar áudio"

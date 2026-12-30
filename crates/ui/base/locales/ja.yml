@@ -808,6 +808,7 @@ calls:
     details: "通話の詳細"
     title: 通話
     history: 履歴
+    filter_history: "名前または番号でフィルター"
     speed_dial: 短縮ダイヤル
     speed_dial_empty: "クイック アクセスのために短縮ダイヤルにユーザーを追加します。"
     expired: "過去の通話履歴レコードは使用できません。組織のアイテム保持ポリシーにより、古い通話履歴が削除されました。"
@@ -1140,6 +1141,7 @@ calls:
     no_missed: "不在着信はありません"
     no_incoming: "着信はありません"
     no_outgoing: "発信はありません"
+    no_match: "通話が見つかりません"
     audio_computer: "コンピューターの音声"
     audio_none: "音声を使用しない"
     reminder_started: "%{clock} - 開始済み"
