@@ -224,7 +224,15 @@ impl CalendarState {
         cx.notify();
     }
 
-    pub fn delete_calendar_event(&mut self, event_key: &str, cx: &mut Context<Self>) {
+    /// Deletes the event, or calls the meeting off with a note to everybody invited. `series` ends
+    /// every occurrence of it.
+    pub fn delete_calendar_event(
+        &mut self,
+        event_key: &str,
+        series: bool,
+        cancel_note: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.mode.read_only {
             self.raise_notice(app_base::ui_locale::tr("calls.notice.read_only"), cx);
             return;
@@ -233,11 +241,17 @@ impl CalendarState {
             return;
         };
         let snapshot = event.clone();
-        let (event_id, ical_uid) = (event.object_id.clone(), event.ical_uid.clone());
+        let (event_id, ical_uid) = match event.series_master_id.clone().filter(|_| series) {
+            Some(master) => (master, None),
+            None => (
+                event.object_id.clone(),
+                crate::event_change::lookup_uid(&event),
+            ),
+        };
         let source = event.source;
         let account_id = event.account_id.clone();
         let calendar_id = event.calendar_id.clone();
-        let series = event.series;
+        let is_series = event.series;
         let occurrence_start = event.start;
         let launcher = self.launcher(cx);
         let Some(launcher) = launcher else {
@@ -260,7 +274,11 @@ impl CalendarState {
                 match source {
                     chatsvc::CalendarSource::Outlook => {
                         launcher
-                            .delete_calendar_event(&event_id, ical_uid.as_deref())
+                            .delete_calendar_event(
+                                &event_id,
+                                ical_uid.as_deref(),
+                                cancel_note.as_deref(),
+                            )
                             .await
                     }
                     chatsvc::CalendarSource::Google => {
@@ -292,7 +310,7 @@ impl CalendarState {
                             &mut accounts,
                             &account,
                             &event_id,
-                            series,
+                            is_series,
                             occurrence_start,
                         )
                         .await;
@@ -1522,7 +1540,7 @@ mod tests {
             calendar.update(cx, |state, cx| {
                 // Without a launcher: the demo, or signed in before the session is ready.
                 state.mode.demo = demo;
-                state.delete_calendar_event("tuesday", cx)
+                state.delete_calendar_event("tuesday", false, None, cx)
             });
             let notice = app.read_with(cx, |state, _| state.notice.is_some());
             let [_, grid, _] = shown_answers(&app, &calendar, cx);
@@ -2089,7 +2107,9 @@ mod tests {
             state.respond_to_event("grid", Reply::Accept, "", cx)
         });
         assert_eq!(grid(cx)[0].response, ResponseType::Accepted);
-        calendar.update(cx, |state, cx| state.delete_calendar_event("grid", cx));
+        calendar.update(cx, |state, cx| {
+            state.delete_calendar_event("grid", false, None, cx)
+        });
         assert!(grid(cx).is_empty());
     }
 }

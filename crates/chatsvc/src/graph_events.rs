@@ -10,6 +10,13 @@ const MEMBERS_DELETED_TYPE: &str = "#microsoft.graph.membersDeletedEventMessageD
 const APP_INSTALLED_TYPE: &str = "#microsoft.graph.teamsAppInstalledEventMessageDetail";
 const MEMBERS_LEFT_TYPE: &str = "#microsoft.graph.membersLeftEventMessageDetail";
 const CHAT_RENAMED_TYPE: &str = "#microsoft.graph.chatRenamedEventMessageDetail";
+const APP_REMOVED_TYPE: &str = "#microsoft.graph.teamsAppRemovedEventMessageDetail";
+const MESSAGE_PINNED_TYPE: &str = "#microsoft.graph.messagePinnedEventMessageDetail";
+const MESSAGE_UNPINNED_TYPE: &str = "#microsoft.graph.messageUnpinnedEventMessageDetail";
+/// Graph has no type for these three.
+const PICTURE_CHANGED_TYPE: &str = "chatPictureChanged";
+const RETENTION_DELETED_TYPE: &str = "retentionDeleted";
+const EARLIER_HIDDEN_TYPE: &str = "earlierMessagesHidden";
 const MEETING_CHAT_PREFIX: &str = "19:meeting_";
 const ALL_HISTORY: &str = "0001-01-01T00:00:00Z";
 
@@ -25,11 +32,21 @@ pub fn event_detail(
         "RichText/Media_CallRecording" => recording_detail(content),
         "RichText/Media_CallTranscript" => transcript_detail(content),
         "ThreadActivity/AddMember" => added_detail(content),
+        // A removed bot has a line of its own, `DeleteCustomApp`.
+        "ThreadActivity/DeleteMember" if removes_only_a_bot(content) => None,
         "ThreadActivity/DeleteMember" => Some(json!({
             "@odata.type": MEMBERS_DELETED_TYPE,
             "members": targets(content),
             "initiator": user(tag_text(content, "initiator")),
         })),
+        "ThreadActivity/DeleteCustomApp" => app_removed_detail(content),
+        "ThreadActivity/PinnedItemsUpdate" => pinned_detail(content),
+        "ThreadActivity/PictureUpdate" => Some(json!({
+            "@odata.type": PICTURE_CHANGED_TYPE,
+            "initiator": user(Some(tag_text(content, "initiator")?)),
+        })),
+        "ThreadActivity/RetentionDeleted" => Some(json!({"@odata.type": RETENTION_DELETED_TYPE})),
+        "ThreadActivity/PartialHistoryShared" => Some(json!({"@odata.type": EARLIER_HIDDEN_TYPE})),
         "ThreadActivity/MemberLeft" => left_detail(content),
         "ThreadActivity/TopicUpdate" if !conversation_id.starts_with(MEETING_CHAT_PREFIX) => {
             Some(json!({
@@ -213,6 +230,36 @@ fn left_detail(content: &str) -> Option<Value> {
             "initiator": user(detail["initiator"].as_str()),
         })
     })
+}
+
+fn removes_only_a_bot(content: &str) -> bool {
+    let removed = tag_texts(content, "target");
+    !removed.is_empty()
+        && removed
+            .iter()
+            .all(|target| target.trim().starts_with("28:"))
+}
+
+fn app_removed_detail(content: &str) -> Option<Value> {
+    let initiator = tag_text(content, "initiator")?;
+    let name = unescape(tag_text(content, "targetName")?.trim());
+    (!name.is_empty()).then(|| {
+        json!({
+            "@odata.type": APP_REMOVED_TYPE,
+            "teamsAppDisplayName": name,
+            "initiator": user(Some(initiator)),
+        })
+    })
+}
+
+fn pinned_detail(content: &str) -> Option<Value> {
+    let update: Value = serde_json::from_str(content).ok()?;
+    let kind = match update["operation"].as_str()? {
+        "" => return None,
+        "pinned" => MESSAGE_PINNED_TYPE,
+        _ => MESSAGE_UNPINNED_TYPE,
+    };
+    Some(json!({"@odata.type": kind, "initiator": user(update["userId"].as_str())}))
 }
 
 fn targets(content: &str) -> Value {

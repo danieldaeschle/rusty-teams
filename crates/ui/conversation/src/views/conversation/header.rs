@@ -367,6 +367,7 @@ impl ConversationView {
                             chat_id,
                             chat_header_actions::member_count(chat.members.len())
                                 .debug_selector(|| MEMBERS_BUTTON.into()),
+                            &self.members_open,
                         ));
                     }
                 }

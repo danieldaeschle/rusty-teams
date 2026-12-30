@@ -305,9 +305,12 @@ impl AppState {
     }
 
     pub fn call_back_from_history(&mut self, row: &CallRow, cx: &mut Context<Self>) {
-        let Some(user_id) = row.user_id.as_deref() else {
-            return;
-        };
+        if let Some(user_id) = row.user_id.as_deref() {
+            self.call_person_back(user_id, cx);
+        }
+    }
+
+    pub fn call_person_back(&mut self, user_id: &str, cx: &mut Context<Self>) {
         match self.one_on_one_chat_with(user_id) {
             Some(chat_id) => self.start_chat_call(&chat_id, cx),
             None => self.raise_notice(app_base::ui_locale::tr("calls.notice.no_chat"), None, cx),

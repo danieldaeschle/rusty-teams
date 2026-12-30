@@ -459,7 +459,8 @@ impl ConversationView {
             ComposerEvent::EditLast
             | ComposerEvent::FocusMessages
             | ComposerEvent::ClosePost
-            | ComposerEvent::RestorePost(_) => {}
+            | ComposerEvent::RestorePost(_)
+            | ComposerEvent::ShowParticipants => {}
         }
     }
 

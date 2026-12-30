@@ -10,26 +10,23 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::switcher::{Candidate, candidate_avatar, clamp_highlight};
+use super::chat_target::{ChatTarget, ChatTargetEvent, Destination};
+use super::switcher::Candidate;
 use super::widgets::{icon, symbol};
 use crate::app_state::{AppState, Selection};
-use crate::fuzzy;
 use crate::i18n::{tr, tr_with};
-use crate::message_actions::{ForwardItem, ForwardSource};
+use crate::message_actions::{ForwardItem, ForwardRequest, SharedRecap};
 use crate::notice::short_error;
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::window_corners::WindowCorners as _;
 
-const MAX_RESULTS: usize = 8;
 const CARD_WIDTH: f32 = 480.;
 const CARD_RADIUS: f32 = 10.;
 const CARD_PADDING: f32 = 16.;
 const CARD_MARGIN: f32 = 32.;
 const SECTION_GAP: f32 = 12.;
 const BACKDROP_OPACITY: f32 = 0.55;
-const ROW_HEIGHT: f32 = 40.;
-const AVATAR_SIZE: f32 = 28.;
 const PREVIEW_LINES: usize = 4;
 const MULTI_PREVIEW_LINES: usize = 2;
 const PREVIEW_GAP: f32 = 6.;
@@ -37,89 +34,72 @@ const PREVIEW_MAX_HEIGHT: f32 = 240.;
 pub const FORWARD_CARD_TAG: &str = "forward-dialog";
 pub const FORWARD_PREVIEW_TAG: &str = "forward-dialog/preview";
 const CLOSE_SIZE: f32 = 28.;
-const FIELD_HEIGHT: f32 = 36.;
 const BUTTON_HEIGHT: f32 = 32.;
 const DISABLED_OPACITY: f32 = 0.4;
 
 pub enum ForwardDialogEvent {
     Close,
-    Sent { target: Selection, title: String },
+    /// `notice` says what went where.
+    Sent {
+        target: Selection,
+        notice: String,
+    },
 }
 
 pub struct ForwardDialog {
     app: Entity<AppState>,
-    source: ForwardSource,
-    candidates: Vec<(String, Candidate)>,
-    search: Entity<InputState>,
+    request: ForwardRequest,
+    target: Entity<ChatTarget>,
     comment: Entity<InputState>,
-    results: Vec<Candidate>,
-    highlighted: usize,
-    target: Option<Candidate>,
     sending: bool,
+    /// A new chat stays the target of these people when the message did not go through.
+    created: Option<(Vec<String>, String)>,
     error: Option<String>,
     _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<ForwardDialogEvent> for ForwardDialog {}
 
-pub fn visible_candidates(candidates: &[(String, Candidate)], query: &str) -> Vec<Candidate> {
-    fuzzy::rank(query, candidates, MAX_RESULTS)
-}
-
-pub fn can_forward(target: Option<&Candidate>, sending: bool) -> bool {
-    target.is_some() && !sending
-}
-
 impl ForwardDialog {
     pub fn new(
         app: Entity<AppState>,
-        source: ForwardSource,
+        request: ForwardRequest,
         candidates: Vec<(String, Candidate)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr("forward.search_placeholder")));
+        let target = cx.new(|cx| ChatTarget::new(app.clone(), candidates, window, cx));
         let comment =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("forward.message_placeholder")));
         let subscriptions = [
-            cx.subscribe_in(&search, window, Self::on_search_event),
+            cx.subscribe_in(&target, window, Self::on_target_event),
             cx.subscribe_in(&comment, window, Self::on_comment_event),
         ];
-        search.update(cx, |input, cx| input.focus(window, cx));
-        let results = visible_candidates(&candidates, "");
+        target.update(cx, |target, cx| target.focus(window, cx));
         ForwardDialog {
             app,
-            source,
-            candidates,
-            search,
+            request,
+            target,
             comment,
-            results,
-            highlighted: 0,
-            target: None,
             sending: false,
+            created: None,
             error: None,
             _subscriptions: subscriptions,
         }
     }
 
-    fn on_search_event(
+    fn on_target_event(
         &mut self,
-        input: &Entity<InputState>,
-        event: &InputEvent,
+        _: &Entity<ChatTarget>,
+        event: &ChatTargetEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match event {
-            InputEvent::Change => {
-                let query = input.read(cx).value().to_string();
-                self.results = visible_candidates(&self.candidates, &query);
-                self.highlighted = 0;
-                cx.notify();
-            }
-            InputEvent::PressEnter { .. } => self.choose(self.highlighted, window, cx),
-            _ => {}
+        self.error = None;
+        if matches!(event, ChatTargetEvent::Done) {
+            self.comment.update(cx, |input, cx| input.focus(window, cx));
         }
+        cx.notify();
     }
 
     fn on_comment_event(
@@ -134,42 +114,25 @@ impl ForwardDialog {
         }
     }
 
-    fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(candidate) = self.results.get(index).cloned() else {
-            return;
-        };
-        self.highlighted = index;
-        self.target = Some(candidate);
-        self.error = None;
-        self.comment.update(cx, |input, cx| input.focus(window, cx));
-        cx.notify();
-    }
-
-    fn clear_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.target = None;
-        self.error = None;
-        self.search.update(cx, |input, cx| input.focus(window, cx));
-        cx.notify();
-    }
-
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "escape" => cx.emit(ForwardDialogEvent::Close),
-            "down" if self.target.is_none() => {
-                self.highlighted = clamp_highlight(self.highlighted, 1, self.results.len());
-                cx.notify();
-            }
-            "up" if self.target.is_none() => {
-                self.highlighted = clamp_highlight(self.highlighted, -1, self.results.len());
-                cx.notify();
-            }
-            _ => {}
+        if event.keystroke.key == "escape" {
+            cx.emit(ForwardDialogEvent::Close);
         }
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
-        let Some(target) = self.target.clone().filter(|_| !self.sending) else {
+        if self.sending {
             return;
+        }
+        let Some(destination) = self.target.read(cx).destination(cx) else {
+            return;
+        };
+        let notice = match &self.request {
+            ForwardRequest::Messages(_) => tr_with(
+                "forward.sent_to",
+                &[("title", &self.target.read(cx).title())],
+            ),
+            ForwardRequest::Recap(_) => tr("recap.shared"),
         };
         let comment = self.comment.read(cx).value().trim().to_owned();
         let state = self.app.read(cx);
@@ -178,43 +141,83 @@ impl ForwardDialog {
             cx.notify();
             return;
         }
-        let sent = ForwardDialogEvent::Sent {
-            target: target.selection.clone(),
-            title: target.title.clone(),
-        };
         let Some(engine) = state.engine.clone() else {
-            if state.mode.demo {
-                let source = self.source.clone();
-                self.app.update(cx, |state, cx| {
-                    state.forward_locally(&source, &target.selection, &comment, cx)
-                });
-                cx.emit(sent);
-            } else {
-                self.error = Some(tr("forward.not_connected"));
-                cx.notify();
+            match destination {
+                Destination::Existing(target) if state.mode.demo => {
+                    let request = self.request.clone();
+                    self.app.update(cx, |state, cx| {
+                        state.forward_locally(&request, &target, &comment, cx)
+                    });
+                    cx.emit(ForwardDialogEvent::Sent { target, notice });
+                }
+                Destination::New(_) if state.mode.demo => {
+                    self.error = Some(tr("state.profile.no_chat_yet"));
+                    cx.notify();
+                }
+                _ => {
+                    self.error = Some(tr("forward.not_connected"));
+                    cx.notify();
+                }
             }
             return;
         };
         self.sending = true;
         self.error = None;
-        let source_id = self.source.conversation_id.clone();
-        let message_ids = self.source.message_ids();
-        let target_id = target.selection.conversation_id().to_owned();
+        let request = self.request.clone();
+        let known = self.created.clone();
+        let (created, was_created) = tokio::sync::oneshot::channel();
         let receiver = runtime::spawn(async move {
-            engine
-                .forward_messages(&source_id, &target_id, &message_ids, &comment)
-                .await
+            let (target, new_people) = match destination {
+                Destination::Existing(target) => (target, Vec::new()),
+                Destination::New(user_ids) => {
+                    let known = known.filter(|(people, _)| *people == user_ids);
+                    let chat_id = match (known, user_ids.as_slice()) {
+                        (Some((_, chat_id)), _) => chat_id,
+                        (None, [user_id]) => engine.create_one_on_one(user_id).await?,
+                        (None, _) => engine.create_group(&user_ids, None).await?,
+                    };
+                    created.send((user_ids.clone(), chat_id.clone())).ok();
+                    (Selection::Chat(chat_id), user_ids)
+                }
+            };
+            let target_id = target.conversation_id();
+            match request {
+                ForwardRequest::Messages(source) => {
+                    engine
+                        .forward_messages(
+                            &source.conversation_id,
+                            target_id,
+                            &source.message_ids(),
+                            &comment,
+                        )
+                        .await?;
+                }
+                ForwardRequest::Recap(recap) => {
+                    engine
+                        .share_recording(
+                            target_id,
+                            &new_people,
+                            (&recap.url, &recap.title),
+                            &comment,
+                            recap.can_grant,
+                        )
+                        .await?
+                }
+            }
+            Ok::<_, teams_core::Error>(target)
         });
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
-                Ok(Ok(_)) => Ok(()),
+                Ok(Ok(target)) => Ok(target),
                 Ok(Err(error)) => Err(short_error(&error)),
                 Err(_) => Err(tr("state.cancelled")),
             };
+            let created = was_created.await.ok();
             this.update(cx, |this, cx| {
+                this.created = created.or(this.created.take());
                 this.sending = false;
                 match outcome {
-                    Ok(()) => cx.emit(sent),
+                    Ok(target) => cx.emit(ForwardDialogEvent::Sent { target, notice }),
                     Err(reason) => this.error = Some(reason),
                 }
                 cx.notify();
@@ -226,6 +229,13 @@ impl ForwardDialog {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
+        let (title, subtitle) = match &self.request {
+            ForwardRequest::Messages(_) => ("forward.title", "forward.subtitle"),
+            ForwardRequest::Recap(recap) if recap.can_grant => {
+                ("recap.share", "recap.share_subtitle")
+            }
+            ForwardRequest::Recap(_) => ("recap.share", "recap.share_link_only"),
+        };
         h_flex()
             .w_full()
             .items_center()
@@ -239,13 +249,13 @@ impl ForwardDialog {
                         div()
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr("forward.title")),
+                            .child(tr(title)),
                     )
                     .child(
                         div()
                             .text_size(theme::text_small())
                             .text_color(theme::text_muted())
-                            .child(tr("forward.subtitle")),
+                            .child(tr(subtitle)),
                     ),
             )
             .child(
@@ -264,117 +274,6 @@ impl ForwardDialog {
             )
     }
 
-    fn target_field(&self, cx: &mut Context<Self>) -> AnyElement {
-        let field = h_flex()
-            .w_full()
-            .h(px(FIELD_HEIGHT))
-            .px(px(10.))
-            .gap(px(8.))
-            .items_center()
-            .rounded(px(6.))
-            .bg(theme::popup_hover());
-        match &self.target {
-            Some(target) => field
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(theme::text_label())
-                        .child(tr_with("forward.to", &[("title", &target.title)])),
-                )
-                .child(
-                    div()
-                        .id("forward-clear-target")
-                        .size(px(20.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(4.))
-                        .cursor_pointer()
-                        .hover(|button| button.bg(theme::popup_hover()))
-                        .on_click(cx.listener(|this, _, window, cx| this.clear_target(window, cx)))
-                        .child(icon(IconName::X, 14., theme::text_muted())),
-                )
-                .into_any_element(),
-            None => field
-                .child(icon(IconName::Search, 14., theme::text_muted()))
-                .child(
-                    div()
-                        .flex_1()
-                        .child(Input::new(&self.search).appearance(false).bordered(false)),
-                )
-                .into_any_element(),
-        }
-    }
-
-    fn list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let directory = &self.app.read(cx).directory;
-        let selected_id = self
-            .target
-            .as_ref()
-            .map(|target| target.selection.conversation_id().to_owned());
-        let rows: Vec<AnyElement> = self
-            .results
-            .iter()
-            .enumerate()
-            .map(|(index, candidate)| {
-                let chosen = selected_id.as_deref() == Some(candidate.selection.conversation_id());
-                let highlighted = self.target.is_none() && index == self.highlighted;
-                h_flex()
-                    .id(ElementId::Name(format!("forward-target-{index}").into()))
-                    .h(px(ROW_HEIGHT))
-                    .flex_none()
-                    .px(px(8.))
-                    .gap(px(10.))
-                    .items_center()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .when(highlighted || chosen, |row| row.bg(theme::popup_hover()))
-                    .hover(|row| row.bg(theme::popup_hover()))
-                    .child(candidate_avatar(
-                        directory,
-                        &candidate.avatar,
-                        AVATAR_SIZE,
-                        theme::popup(),
-                    ))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(theme::text_body())
-                                    .text_color(theme::text())
-                                    .child(candidate.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(theme::text_small())
-                                    .text_color(theme::text_muted())
-                                    .child(candidate.subtitle.clone()),
-                            ),
-                    )
-                    .when(chosen, |row| {
-                        row.child(icon(IconName::Check, 16., theme::accent_text()))
-                    })
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.choose(index, window, cx)),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        v_flex()
-            .id("forward-targets")
-            .w_full()
-            .max_h(px(ROW_HEIGHT * MAX_RESULTS as f32))
-            .overflow_y_scrollbar()
-            .children(rows)
-    }
-
     fn send_button(&self, enabled: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let button = h_flex()
             .id("forward-send")
@@ -390,7 +289,10 @@ impl ForwardDialog {
             .when(self.sending, |button| {
                 button.child(icon(IconName::Loader, 14., theme::on_accent()))
             })
-            .child(tr("forward.action"));
+            .child(tr(match self.request {
+                ForwardRequest::Messages(_) => "forward.action",
+                ForwardRequest::Recap(_) => "image_menu.share",
+            }));
         if enabled {
             button
                 .cursor_pointer()
@@ -402,20 +304,27 @@ impl ForwardDialog {
     }
 
     fn preview(&self) -> impl IntoElement + use<> {
-        let lines = preview_lines(self.source.messages.len());
+        let quotes: Vec<Div> = match &self.request {
+            ForwardRequest::Messages(source) => {
+                let lines = preview_lines(source.messages.len());
+                source
+                    .messages
+                    .iter()
+                    .map(|item| preview_quote(item, lines))
+                    .collect()
+            }
+            ForwardRequest::Recap(recap) => vec![recap_quote(recap)],
+        };
         v_flex()
             .id("forward-preview")
             .debug_selector(|| FORWARD_PREVIEW_TAG.into())
             .w_full()
+            // Without this the scroll area claims the height of the whole card.
+            .h_auto()
             .max_h(px(PREVIEW_MAX_HEIGHT))
             .overflow_y_scrollbar()
             .gap(px(PREVIEW_GAP))
-            .children(
-                self.source
-                    .messages
-                    .iter()
-                    .map(|item| preview_quote(item, lines)),
-            )
+            .children(quotes)
     }
 }
 
@@ -427,11 +336,26 @@ pub fn preview_lines(message_count: usize) -> usize {
     }
 }
 
-fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
-    let text = match item.text.trim() {
-        "" => tr("forward.attachment"),
-        text => text.to_owned(),
-    };
+fn recap_quote(recap: &SharedRecap) -> Div {
+    quote_frame()
+        .child(
+            div()
+                .truncate()
+                .text_size(theme::text_small())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text_soft())
+                .child(recap.title.clone()),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(theme::text_caption())
+                .text_color(theme::text_muted())
+                .child(recap.date_line.clone()),
+        )
+}
+
+fn quote_frame() -> Div {
     v_flex()
         .w_full()
         .flex_none()
@@ -442,6 +366,14 @@ fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
         .border_color(theme::accent())
         .rounded_r(px(4.))
         .bg(theme::quote_fill())
+}
+
+fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
+    let text = match item.text.trim() {
+        "" => tr("forward.attachment"),
+        text => text.to_owned(),
+    };
+    quote_frame()
         .child(
             h_flex()
                 .gap(px(8.))
@@ -472,7 +404,10 @@ fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
 
 impl Render for ForwardDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let enabled = can_forward(self.target.as_ref(), self.sending);
+        let target = self.target.read(cx);
+        let enabled = !target.is_empty() && !self.sending;
+        let to_group = target.is_group_of_people();
+        let is_recap = matches!(self.request, ForwardRequest::Recap(_));
         div()
             .id("forward-layer")
             .absolute()
@@ -510,8 +445,15 @@ impl Render for ForwardDialog {
                     .occlude()
                     .on_key_down(cx.listener(Self::on_key_down))
                     .child(self.header(cx))
-                    .child(self.target_field(cx))
-                    .child(self.list(cx))
+                    .child(self.target.clone())
+                    .when(to_group && !is_recap, |card| {
+                        card.child(
+                            div()
+                                .text_size(theme::text_small())
+                                .text_color(theme::text_muted())
+                                .child(tr("forward.to_group_chat")),
+                        )
+                    })
                     .child(self.preview())
                     .child(Input::new(&self.comment))
                     .children(self.error.clone().map(|error| {
@@ -541,65 +483,7 @@ impl Render for ForwardDialog {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        MAX_RESULTS, MULTI_PREVIEW_LINES, PREVIEW_LINES, can_forward, preview_lines,
-        visible_candidates,
-    };
-    use crate::app_state::Selection;
-    use crate::views::switcher::{Candidate, CandidateAvatar};
-
-    fn candidates(titles: &[&str]) -> Vec<(String, Candidate)> {
-        titles
-            .iter()
-            .map(|title| {
-                (
-                    (*title).to_owned(),
-                    Candidate {
-                        title: (*title).to_owned(),
-                        subtitle: "Chat".to_owned(),
-                        avatar: CandidateAvatar::Team {
-                            name: (*title).to_owned(),
-                            key: (*title).to_owned(),
-                        },
-                        selection: Selection::Chat(format!("id-{title}")),
-                    },
-                )
-            })
-            .collect()
-    }
-
-    fn titles(found: &[Candidate]) -> Vec<&str> {
-        found
-            .iter()
-            .map(|candidate| candidate.title.as_str())
-            .collect()
-    }
-
-    #[test]
-    fn empty_query_keeps_the_recent_order_and_caps_the_list() {
-        let many: Vec<String> = (0..12).map(|number| format!("Chat {number:02}")).collect();
-        let names: Vec<&str> = many.iter().map(String::as_str).collect();
-        let found = visible_candidates(&candidates(&names), "");
-        assert_eq!(found.len(), MAX_RESULTS);
-        assert_eq!(titles(&found)[0], "Chat 00");
-        assert_eq!(titles(&found)[7], "Chat 07");
-    }
-
-    #[test]
-    fn a_query_keeps_only_matching_targets() {
-        let found = visible_candidates(&candidates(&["Release", "Mara", "Atlas"]), "rel");
-        assert_eq!(titles(&found), vec!["Release"]);
-        assert!(visible_candidates(&candidates(&["Release"]), "zzz").is_empty());
-    }
-
-    #[test]
-    fn forwarding_needs_a_target_and_no_send_in_flight() {
-        let all = candidates(&["Release"]);
-        let target = &all[0].1;
-        assert!(!can_forward(None, false));
-        assert!(can_forward(Some(target), false));
-        assert!(!can_forward(Some(target), true));
-    }
+    use super::{MULTI_PREVIEW_LINES, PREVIEW_LINES, preview_lines};
 
     #[test]
     fn several_forwarded_messages_get_shorter_previews() {

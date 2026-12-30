@@ -1053,6 +1053,7 @@ mod tests {
             email: None,
             user_principal_name: None,
             job_title: None,
+            location: None,
             department: None,
             tenant_name: Some("Home Corp".into()),
         }]);
@@ -1080,6 +1081,7 @@ mod tests {
             email: None,
             user_principal_name: None,
             job_title: None,
+            location: None,
             department: None,
             tenant_name: None,
         };

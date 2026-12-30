@@ -1,3 +1,4 @@
+mod files;
 mod highlight;
 mod kql;
 mod model;
@@ -9,6 +10,7 @@ use session::{ApiResponse, Method, Request, Scope, Session};
 use crate::error::{Error, Result};
 use crate::pins::{CsaTransport, SessionTransport};
 
+pub use files::{FileFilter, FileKind};
 pub use highlight::{HighlightedText, split_highlights};
 pub use kql::{MessageFilter, message_query_string};
 pub use model::{

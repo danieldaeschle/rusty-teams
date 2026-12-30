@@ -539,6 +539,26 @@ impl<R: Remote> SyncEngine<R> {
             .unwrap_or_default()
     }
 
+    /// The people of a channel as (user id, name), without its bots.
+    pub async fn channel_people(&self, channel: &str) -> Result<Vec<(String, String)>> {
+        let Conversation::Channel { team_id } = self.resolve_stored(channel)? else {
+            return Err(Error::Unsupported("the people of a chat"));
+        };
+        let roster = self.cached_channel_roster(&team_id, channel).await;
+        let Some(Roster::Members(people)) = roster.as_deref() else {
+            return Err(Error::Unsupported("the people of this channel"));
+        };
+        Ok(people
+            .iter()
+            .filter_map(|candidate| match candidate {
+                MentionCandidate::Person(person) => {
+                    Some((person.user_id.clone(), person.display_name.clone()))
+                }
+                _ => None,
+            })
+            .collect())
+    }
+
     async fn cached_channel_roster(&self, team: &str, channel: &str) -> Option<Arc<Roster>> {
         lookup(&self.mention_cache.channels, channel, async {
             match self.channel_roster_candidates(team, channel).await {

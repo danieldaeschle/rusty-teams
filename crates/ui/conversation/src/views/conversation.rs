@@ -25,6 +25,11 @@ use teams_core::{
     ExecuteAction, FileCard, FileKind, ImageRef, MessageDensity, WindowDirection, without_islands,
 };
 
+mod channel_about;
+#[cfg(any(test, feature = "test-support"))]
+pub use channel_about::{
+    CHANNEL_DETAILS_DESCRIPTION_TAG, CHANNEL_DETAILS_OPTIONS_TAG, CHANNEL_DETAILS_UPDATES_TAG,
+};
 mod channel_details;
 #[cfg(any(test, feature = "test-support"))]
 pub use channel_details::{
@@ -50,6 +55,8 @@ mod appear_tracker;
 mod chat_call_tests;
 #[cfg(test)]
 mod copilot_tests;
+#[cfg(test)]
+mod covering_pane_tests;
 mod header;
 mod header_fit;
 #[cfg(any(test, feature = "test-support"))]
@@ -71,6 +78,7 @@ mod render_env;
 mod scheduled;
 mod send;
 mod shared;
+mod shared_upload;
 mod suggested_replies;
 mod thread_pane;
 mod transcript;
@@ -428,6 +436,8 @@ pub struct ConversationView {
     typing_offset: Rc<Cell<f32>>,
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
+    /// Files picked in the Shared tab are on their way into the chat.
+    chat_upload_running: bool,
     header_width: Rc<Cell<f32>>,
     header_title_width: Cell<f32>,
     /// How wide the buttons of each conversation's header were drawn.
@@ -454,6 +464,7 @@ pub struct ConversationView {
     copilot: copilot::CopilotPane,
     pinned_posts_expanded: bool,
     details_people_expanded: bool,
+    details_updates_expanded: bool,
     channel_details_scroll: ScrollHandle,
     scroller_watch: Option<(EntityId, Subscription)>,
     pin_previews: HashMap<String, pins::PinPreview>,
@@ -493,6 +504,7 @@ pub struct ConversationView {
     find_panel: Option<Entity<FindPanel>>,
     find_subscription: Option<Subscription>,
     group_name: GroupNameSlot,
+    members_open: Rc<Cell<bool>>,
     clip_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -713,6 +725,7 @@ impl ConversationView {
                     .unwrap_or(false)
             }),
             video,
+            external: false,
         }
     }
 
@@ -1163,9 +1176,7 @@ impl ConversationView {
         let typing_measure = Rc::new(TypingMeasure::default());
         let typing_pulse = cx.new({
             let typing_measure = typing_measure.clone();
-            |_| TypingPulse {
-                measure: typing_measure,
-            }
+            |cx| TypingPulse::new(typing_measure, composer.clone(), cx)
         });
         let last_feed_shape = (ChannelKind::Posts, app.read(cx).channel_post_order);
         let thread_pane_width = thread_pane::stored_pane_width(&app.read(cx).store);
@@ -1231,6 +1242,7 @@ impl ConversationView {
             typing_offset: Rc::new(Cell::new(TYPING_BOTTOM_GAP)),
             typing_measure,
             typing_pulse,
+            chat_upload_running: false,
             header_width: Rc::default(),
             header_title_width: Cell::default(),
             header_buttons_width: RefCell::default(),
@@ -1253,6 +1265,7 @@ impl ConversationView {
             copilot: copilot::CopilotPane::default(),
             pinned_posts_expanded: false,
             details_people_expanded: false,
+            details_updates_expanded: false,
             channel_details_scroll: ScrollHandle::new(),
             scroller_watch: None,
             pin_previews: HashMap::new(),
@@ -1287,6 +1300,7 @@ impl ConversationView {
             find_panel: None,
             find_subscription: None,
             group_name: GroupNameSlot::default(),
+            members_open: Rc::default(),
             clip_task: None,
             _subscriptions: subscriptions,
         };
@@ -1628,6 +1642,10 @@ impl ConversationView {
             ComposerEvent::FocusMessages => window.focus(&self.focus_handle, cx),
             ComposerEvent::Typing => self.send_typing(cx),
             ComposerEvent::Edited => {}
+            ComposerEvent::ShowParticipants => {
+                self.members_open.set(true);
+                cx.notify();
+            }
             ComposerEvent::ClosePost => self.cancel_new_post(window, cx),
             ComposerEvent::RestorePost(subject) => {
                 self.composer
@@ -1650,7 +1668,9 @@ impl ConversationView {
 
     fn render_typing_line(&mut self, cx: &App) -> Option<AnyElement> {
         let request = self.chat_request(cx);
-        let hidden = request.is_some_and(|request| self.shows_request_page(&request));
+        let hidden = self.shared_active()
+            || self.recap_active()
+            || request.is_some_and(|request| self.shows_request_page(&request));
         self.typing_shown = if hidden {
             Vec::new()
         } else {
@@ -1726,6 +1746,11 @@ impl ConversationView {
     pub fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composer
             .update(cx, |composer, cx| composer.focus(window, cx));
+    }
+
+    pub fn show_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.show_commands(window, cx));
     }
 
     pub fn reply_to_latest_from_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1911,6 +1936,8 @@ impl ConversationView {
             .ok()
             .and_then(|mut found| found.remove(message_id));
         if let Some(record) = record {
+            let me = self.row_context(cx).my_user_id;
+            let record = teams_core::without_blocked_content(&record, me.as_deref());
             let (text, html) = message_copy(&record);
             app_base::rich_clipboard::write(text, html, cx);
         }
@@ -2158,6 +2185,7 @@ impl ConversationView {
             .flatten();
         let (delegate, manage_agents) = self.delegate_entries(key, cx);
         let post_followed = self.post_follow(key, cx);
+        let readable = !message.hides_content();
         MessageMenu {
             app: self.app.clone(),
             key: key.to_owned(),
@@ -2168,14 +2196,15 @@ impl ConversationView {
             open_thread: starts_thread.then(|| {
                 action(|this, key, window, cx| this.open_thread(key.to_owned(), window, cx))
             }),
-            forward: Some(action(|this, key, _, cx| this.forward_message(key, cx))),
-            forward_multiple: in_chat
+            forward: readable.then(|| action(|this, key, _, cx| this.forward_message(key, cx))),
+            forward_multiple: (in_chat && readable)
                 .then(|| action(|this, key, _, cx| this.start_forward_selection(key, cx))),
             copy_link: Some(action(|this, key, _, cx| this.copy_link(key, cx))),
             copy: action(|this, key, _, cx| this.copy_text(key, cx)),
-            translate: Some(action(|this, key, _, cx| this.translate_message(key, cx))),
+            translate: readable.then(|| action(|this, key, _, cx| this.translate_message(key, cx))),
             translate_label,
-            share_to_outlook: Some(action(|this, key, _, cx| this.share_to_outlook(key, cx))),
+            share_to_outlook: readable
+                .then(|| action(|this, key, _, cx| this.share_to_outlook(key, cx))),
             save: Some(action(|this, key, _, cx| this.toggle_saved(key, cx))),
             saved,
             // A message still sending has no server id yet, so Teams cannot keep a reminder.
@@ -2890,9 +2919,7 @@ impl Render for ConversationView {
                             .w(px(FIND_PANEL_WIDTH))
                             .min_w_0()
                             .flex_shrink(1.)
-                            .when(find_overlays, |slot| {
-                                slot.absolute().top_0().right_0().bottom_0().max_w_full()
-                            })
+                            .when(find_overlays, laid_over_the_chat)
                             .child(panel)
                     })),
             )
@@ -2901,6 +2928,8 @@ impl Render for ConversationView {
                     if this.escape_access_panel(window, cx) {
                         cx.stop_propagation();
                     }
+                } else if this.escape_selected_archive(window, cx) {
+                    cx.stop_propagation();
                 } else if this.reaction_details.is_some() {
                     this.close_reaction_details(cx);
                     cx.stop_propagation();
@@ -3023,16 +3052,31 @@ struct TypingMeasure {
 /// dirties this view and the shell, not the transcript.
 struct TypingPulse {
     measure: Rc<TypingMeasure>,
+    composer: Entity<Composer>,
+    _composer_change: Subscription,
+}
+
+impl TypingPulse {
+    fn new(measure: Rc<TypingMeasure>, composer: Entity<Composer>, cx: &mut Context<Self>) -> Self {
+        TypingPulse {
+            measure,
+            _composer_change: cx.observe(&composer, |_, _, cx| cx.notify()),
+            composer,
+        }
+    }
 }
 
 impl Render for TypingPulse {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The dots are painted last, so they would lie on top of a list above the message box.
+        let covered = self.composer.read(cx).shows_list();
         // The conversation is laid out before this view, so the place read here is the one of
         // the same frame.
         let measure = self.measure.clone();
         canvas(
             move |_, window, cx| {
-                let (origin, slot) = measure.origin.get().zip(measure.place.get())?;
+                let place = measure.place.get().filter(|_| !covered);
+                let (origin, slot) = measure.origin.get().zip(place)?;
                 let mut dots = typing_dots().into_any_element();
                 dots.prepaint_as_root(
                     origin + point(px(slot.x), px(slot.y)),
@@ -3222,6 +3266,16 @@ fn add_people_button(app: &Entity<AppState>, chat_id: &str) -> AnyElement {
         .tooltip(tr("members.add_people"))
         .on_click(move |_, window, cx| open_add_people(&app, &chat_id, true, window, cx))
         .into_any_element()
+}
+
+/// A side pane with no room beside the chat. No click goes through it to the chat below.
+fn laid_over_the_chat<E: Styled + InteractiveElement>(pane: E) -> E {
+    pane.absolute()
+        .top_0()
+        .right_0()
+        .bottom_0()
+        .max_w_full()
+        .occlude()
 }
 
 fn runway(content: impl IntoElement, comfy: bool) -> AnyElement {
@@ -4260,6 +4314,7 @@ mod tests {
             .read_with(cx, |view, cx| view.chat_request(cx))
             .unwrap();
         assert!(view.read_with(cx, |view, _| view.shows_request_page(&request)));
+        assert!(!view.read_with(cx, |view, cx| view.can_upload_to_chat(cx)));
         view.update(cx, |view, cx| {
             view.mark_read(crate::read_state::ReadTrigger::Open, cx)
         });
@@ -4275,6 +4330,7 @@ mod tests {
             view.read_with(cx, |view, cx| view.chat_request(cx))
                 .is_none()
         );
+        assert!(view.read_with(cx, |view, cx| view.can_upload_to_chat(cx)));
     }
 
     #[gpui_kit::test]

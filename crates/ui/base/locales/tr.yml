@@ -56,6 +56,9 @@ search_page:
   channel: "Kanal"
   clear: "Temizle"
   clear_all: "Tümünü temizle"
+  file_type: "Dosya Türü"
+  modified_by: "Değiştiren:"
+  text_file: "Metin dosyası"
   from_day: "Başlangıç"
   hide_apps: "Uygulamaları ve robotları gizle"
   in: "Konumu"
@@ -387,6 +390,8 @@ settings:
     urgent_sound: Acil ses
     chat_messages: Sohbet iletisi bildirimleri
     meeting_chats: "Toplantı sohbet bildirimleri"
+    event_invites: "Bana gönderilen yeni davetler, güncelleştirmeler ve iptaller"
+    event_forwards: "Kişiler düzenlediğim toplantıları ilettiğinde"
     likes_reactions: Beğeniler ve tepkiler
     teams_channels: Ekipler ve kanallar
     show_preview: İleti önizlemesini göster
@@ -976,6 +981,10 @@ calls:
     mic_level: Mikrofon düzeyi
     push_to_talk: "Ses açık - sesi kapatmak için %{keys} tuşunu bırakın"
     hand_raised: El kaldırıldı
+    hand_goes_down: "El simgesi birkaç saniye içinde indirilecek"
+    you_spoke: "Konuşmanızı tamamladığınızı fark ettik."
+    keep_hand: "Kaldırılmış durumda tut"
+    five_minutes_left: "Toplantınızın bitmesine 5 dakika kaldı."
     hand_position: El %{position}
     reconnecting: Yeniden bağlanılıyor...
     microphone: Mikrofon
@@ -1598,6 +1607,13 @@ calendar:
     decline_and_propose: "Reddet ve yeni zaman öner"
     delete_title: "\"%{title}\" silinsin mi?"
     cancel_meeting: "Toplantıyı iptal et"
+    cancel_meeting_title: "Toplantı iptal edilsin mi?"
+    cancel_meeting_body: "Bu toplantıyı iptal etmek istiyor musunuz?"
+    cancel_note: "İptal notu ekleyin (isteğe bağlı)"
+    cancel_occurrence: "Yinelemeyi iptal et"
+    cancel_series: "Seriyi iptal et"
+    delete_occurrence: "Oluşumu sil"
+    delete_series: "Seriyi sil"
     duplicate: "Çoğalt"
     err_read_only: "Salt okunur mod: toplantı değiştirilmedi"
     err_failed: "Toplantı değiştirilemedi"
@@ -1837,6 +1853,10 @@ sidebar:
   not_sent: Gönderilmedi
   see_more: Daha fazlasını gör (%{count})
   see_less: "Daha az göster"
+  row_unread: "Okunmadı"
+  row_muted: "Sessize alındı"
+  expanded: "Genişletilmiş"
+  collapsed: "Daraltılmış"
   new_section: Yeni bölüm
   rename_section: Bölümü yeniden adlandır
   move_up: Yukarı taşı
@@ -1970,6 +1990,24 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Sohbet listesini yalnızca okunmamış sohbetlere göre filtreleme"
     find_in_chat: Sohbette bul
     full_screen: Tam ekran
+    open_9th_tab_on_chat_header: "Sohbet bölmesi başlığında 9. sekmeyi aç"
+    open_8th_tab_on_chat_header: "Sohbet bölmesi başlığında 8. sekmeyi aç"
+    open_7th_tab_on_chat_header: "Sohbet bölmesi başlığında 7. sekmeyi aç"
+    open_6th_tab_on_chat_header: "Sohbet bölmesi başlığında 6. sekmeyi aç"
+    open_5th_tab_on_chat_header: "Sohbet bölmesi başlığında 5. sekmeyi aç"
+    open_4th_tab_on_chat_header: "Sohbet bölmesi başlığında 4. sekmeyi aç"
+    open_3rd_tab_on_chat_header: "Sohbet bölmesi başlığında 3. sekmeyi aç"
+    open_2nd_tab_on_chat_header: "Sohbet bölmesi başlığında 2. sekmeyi aç"
+    open_1st_tab_on_chat_header: "Sohbet bölmesi başlığında 1. sekmeyi aç"
+    attach_file: "Dosya ekle"
+    mark_as_important: "Önemli olarak işaretle"
+    bulleted_list: "Madde işaretli liste"
+    numbered_list: "Numaralı liste"
+    show_channels_only: "Yalnızca kanalları göster"
+    toggle_details_pane: "Ayrıntılar bölmesini açma/kapatma"
+    open_help: "Yardım'ı aç"
+    show_commands: "Komutları göster"
+    open_conversation_in_new_window: "Konuşmayı yeni pencerede aç"
     go_back: "Geri dön"
     go_forward: "İleri git"
     go_to_a_specific_chat_or_channel: Belirli bir sohbete veya kanala git
@@ -2112,6 +2150,9 @@ translation:
   see_translation: Çeviriyi gör
   see_original: Orijinali gör
 conversation:
+  external_file:
+    text: "Bu dosya bir dış kaynaktan geliyor:"
+    title: "Açmak istediğinizden emin misiniz?"
   request:
     title: "%{name} sizinle sohbet etmek istiyor"
     external_title: "%{name} (Dış) sizinle sohbet etmek istiyor!"
@@ -2147,6 +2188,13 @@ conversation:
     see_all_pinned: "Sabitlenmiş tüm gönderileri görüntüle"
     see_all_shared: Tüm paylaşılan dosyaları gör
     see_all_people: Bu sohbetteki herkesi gör
+    see_all_channel_people: "Tüm kişileri görüntüle"
+    add_people: "Kişi ekle"
+    description: "Açıklama"
+    add_description: "Açıklama ekle"
+    edit_description: "Açıklamayı düzenle"
+    options: "Seçenekler"
+    updates: "Güncelleştirmeler"
     back: Geri
     pinned_post: Sabitlenmiş gönderi
   thread_pane:
@@ -2300,6 +2348,11 @@ proposal:
   revision_unheard: "%{agent} bağlı değil: %{feedback}"
   write_myself: "Kendim yazacağım"
 composer:
+  alt:
+    title: "Alternatif metin ekle"
+    edit: "Alternatif metni düzenle"
+    question: "Bu resmi görme engelli veya az gören birisine nasıl tarif edersiniz?"
+    placeholder: "Resmi açıklayın. Alternatif metin en fazla 240 karakter içerebilir"
   voice:
     record: "Sesli mesaj kaydet"
     send: "Sesli mesajı gönder"
@@ -2482,11 +2535,20 @@ composer:
     desc_away: Durumunuzu uzakta olarak ayarlayın
     desc_brb: "Durumunuzu hemen dönecek olarak ayarlayın"
     desc_busy: Durumunuzu meşgul olarak ayarlayın
+    desc_code: "Kod bloğu ekle"
     desc_dnd: Durumunuzu rahatsız etmeyin olarak ayarlayın
+    desc_gif: "GIF ekle"
     desc_goto: Doğrudan bir sohbete veya kanala gidin
+    desc_hide: "Sohbeti gizle"
+    desc_leavechannel: "Kanaldan ayrıl"
     desc_leavechat: "Sohbetten çık"
+    desc_leavemeeting: "Toplantıdan ayrıl"
+    desc_meetnow: "Hızlı toplantı başlat"
     desc_mute: "Sohbetin sesini kapat"
     desc_offline: Durumunuzu çevrimdışı olarak ayarlayın
+    desc_participants: "Kimlerin sohbette olduğunu gör"
+    desc_record: "Bir ses klibi kaydedin"
+    desc_removehistory: "Sohbet geçmişini kaldır"
     desc_reset: "İletişim durumunuzu sıfırlayın"
     desc_schedulemessage: "İleti zamanlayın"
     desc_settings: Ayarları açın
@@ -2633,6 +2695,9 @@ state:
       reply_with_quote: "Bir alıntıyla yanıtlandı"
     recap_ready: Toplantı özeti hazır
     recap_ready_subject: "Özet hazır: %{subject}"
+    event_created: "%{name} etkinlik oluşturdu"
+    event_updated: "%{name} etkinliği güncelleştirdi"
+    event_cancelled: "%{name} etkinliği iptal etti"
   absence:
     out_of_office: "%{name} ofis dışında ve yanıt vermeyebilir"
   action_failed: "%{label} başarısız oldu: %{reason}"
@@ -2812,6 +2877,10 @@ state:
     manage_team: Ekibi yönet
     manage_tags: "Etiketleri yönet"
     leave_team: "Ekipten ayrıl"
+    edit_team: "Ekibi düzenle"
+    archive_team: "Ekibi arşivle"
+    restore_team: "Ekibi geri yükle"
+    delete_team: "Ekibi Sil"
     copy_failed: "Bağlantı kopyalanamadı: %{reason}"
     open_web_failed: "Teams web'de açılamadı: %{reason}"
     copied_to_clipboard: Panoya kopyalandı
@@ -2840,6 +2909,10 @@ state:
     delete_failed: "%{name} adlı kanal silinemedi. Silmeyi yeniden deneyin."
     deleted: "%{name} silindi"
     leave_failed: "Ekipten ayrılma başarısız oldu"
+    team_archived: "Ekip başarıyla arşivlendi"
+    team_archive_failed: "Bir sorun oluştuğundan ekibiniz arşivlenemedi. Lütfen daha sonra yeniden deneyin"
+    team_restored: "Ekip başarıyla arşivden çıkarıldı"
+    team_restore_failed: "Bir sorun oluştuğundan ekibiniz arşivden çıkarılamadı. Lütfen daha sonra yeniden deneyin"
     leave_last_owner: "%{team} ekibinin son sahibi sizsiniz. Ekipten ayrılmadan önce en az bir sahip daha olmalıdır."
     leave_channel_last_owner: "%{channel} kanalının son sahibisiniz. Kanaldan ayrılabilmeniz için en az bir sahip daha olmalıdır."
     leave_channel_failed: "Ayrılmaya çalıştığınızda bir hata oluştu."
@@ -2934,6 +3007,11 @@ state:
     meeting_named: "%{initiator} toplantıyı %{topic} olarak adlandırdı."
     unnamed_app: bir uygulama
     app_added: "%{initiator}, %{app} adlı kişiyi sohbete ekledi."
+    unpinned: "%{initiator} bir iletinin sabitlemesini kaldırdı."
+    pinned: "%{initiator} bir ileti sabitledi."
+    picture_changed: "%{initiator} grup profil resmini değiştirdi."
+    retention_deleted: "Kuruluşunuzun saklama ilkesi nedeniyle eski mesajlar silindi."
+    earlier_hidden: "Sohbete katılmadan önce gönderilen iletileri göremezsiniz."
     added: "%{initiator}, %{targets} adlı kişiyi sohbete ekledi."
     added_all_history: "%{initiator}, %{targets} kişisini sohbete ekledi ve tüm sohbet geçmişini paylaştı."
     added_history_day: "%{initiator}, %{targets} kişisini sohbete ekledi ve son bir günün sohbet geçmişini paylaştı."
@@ -2947,12 +3025,28 @@ activity:
   unshared_channel_team: "%{actor} bir kanalın ekibinizle paylaşımını durdurdu"
   unshared_channel: "%{actor}, kanalı bir ekiple paylaşmayı durdurdu"
   a_team: bir ekip
+  message_blocked: "İletiniz engellendi"
+  message_flagged: "Mesajınıza bayrak eklendi"
+  sent_urgent: "%{actor} acil bir ileti gönderdi"
+  reminder_due: "Anımsatma son tarihi"
+  moved_to_channel: "%{actor} bir sohbetteki iletileri bir kanala taşıdı"
+  converted_chat: "%{actor} sohbetinizi bir kanala dönüştürdü"
+  has_joined: "%{actor} katıldı."
   added_you: "%{actor}, sizi %{team} adlı ekibe ekledi"
   agent_proposals: Agent önerileri
   asked_join_meeting: "%{actor} bir toplantıya katılmanızı istedi"
   chat_with: "%{names} ile sohbet"
   made_owner: "%{actor} sizi %{team} ekibinin sahibi yaptı"
   mark_read: Okundu olarak işaretle
+  mark_unread: "Okunmadı olarak işaretle"
+  delete: "Sil"
+  removed: "Kaldırıldı"
+  not_removed: "Etkinlik kaldırılamadı"
+  no_reactions: "Tüm beğenileri ve tepkileri kapat"
+  no_team_mentions: "Tüm kanal ve ekip bahsetmelerini kapat"
+  call_back: "Geri ara"
+  chat: "Sohbet"
+  notification_settings: "Bildirim ayarları"
   mentioned_channel: "%{names} kanaldan bahsetti"
   mentioned_everyone: "%{names} Herkesten bahsetti"
   mentioned_name: "%{names}, %{target} adlı kişiden bahsetti"
@@ -3016,6 +3110,13 @@ card:
   not_supported: Bu uygulamada desteklenmiyor
   add_app_unavailable: Uygulama ekleme desteklenmiyor
 team_dialog:
+  description: "Açıklama"
+  archive_title: "%{team} ekibini arşivlemek istiyor musunuz?"
+  archive_text: "Bu, tüm ekip etkinliğini dondurur, ancak yine de üye kaldırabilir ve rolleri güncelleyebilirsiniz."
+  archive: "Arşivle"
+  archive_check: "SharePoint sitesini ekip üyeleri için salt okunur yapın"
+  delete_title: "%{team} ekibini silin"
+  delete_check: "Her şeyin silineceğinin farkındayım"
   creating: "Ekip oluşturuluyor..."
   title: "Ekip oluştur"
   name: "Ekip adı"
@@ -3106,10 +3207,11 @@ forward:
   attachment: Ek
   message_placeholder: Bir ileti ekleyin (isteğe bağlı)
   not_connected: Bağlı değil
+  people_placeholder: "Kişi, grup veya kanal adını yazın"
   read_only: "Salt okunur mod: ileti iletilmedi"
-  search_placeholder: Sohbetlerde ve kanallarda ara
   subtitle: "Bir iletiyi istediğiniz sohbete veya kanala iletebilirsiniz."
   title: "Bu iletiyi iletin"
+  to_group_chat: "İleti bir grup sohbetine iletilir"
   to: "Alıcı: %{title}"
 group_name:
   button_tooltip: "Grup sohbetini adlandır"
@@ -3173,6 +3275,19 @@ message_menu:
   unpin: Sabitlemeyi kaldır
   unsave: "Bu mesajı kaydetme"
 message_row:
+  policy:
+    blocked: "Bu ileti, kuruluş ilkesi nedeniyle engellendi."
+    file_type: "Bu ileti izin verilmiyor bir dosya türü içerdiğinden engellendi."
+    harmful_content: "Bu ileti, zararlı olabilecek içerik nedeniyle engellendi."
+    harmful_link: "Bu ileti zararlı olabilecek bir bağlantı içeriyor."
+    learn_more: "Daha fazla bilgi edinin"
+    own_blocked: "Bu ileti engellendi."
+    own_blocked_reported: "Engellendi. Bunu yöneticinize raporladınız."
+    own_flagged: "Bu iletiye bayrak eklendi."
+    own_flagged_reported: "Bayrak eklendi. Bunu yöneticinize bildirdiniz."
+    phishing: "Bu ileti kimlik avı girişimi olabilir."
+    phishing_help: "Kimlik avı koruması hakkında bilgi edinin"
+    what_is_this: "Bu nedir?"
   reminder_due: "Anımsatıcı: %{time}"
   edited: Düzenlendi
   citation_open: "Bağlantıyı aç"
@@ -3237,14 +3352,37 @@ reactions:
   skin_tone_text: "Cilt tonu seçin. Seçimden sonra tepkiler ve emoji bu cilt tonuyla görüntülenecek."
 recap:
   remove_expiration: "Süre sonunu kaldır"
+  copy_link: "Özet bağlantısını kopyala"
+  share: "Özeti Paylaş"
+  share_subtitle: "Bağlantıyı paylaşın ve seçtiğiniz belirli kişilere veya sohbete özet erişim izni verin."
+  shared: "Özet paylaşıldı"
+  share_link_only: "Yalnızca mevcut erişime sahip kişiler özeti görüntüleyebilir. Diğerleri erişim istemelidir."
   attendance: Katılım
+  attendance_report: "Katılım raporu"
+  download_attendance: "Katılım raporunu indir"
+  participants: "Katılımcılar"
+  meeting_duration: "Toplantı süresi"
+  average_attendance: "Ortalama katılım süresi"
+  role: "Rol"
+  role_organizer: "Düzenleyici"
+  role_presenter: "Sunucu"
+  role_attendee: "Katılımcı"
+  first_join: "İlk katılma"
+  last_leave: "Son ayrılma"
+  report_summary: "Özet"
+  report_title: "Toplantı başlığı"
+  report_start: "Başlangıç saati"
+  report_end: "Bitiş saati"
+  report_in_meeting: "Toplantı süresi"
+  report_email: "E-posta"
+  report_activities: "Toplantı İçi Etkinlikler"
+  report_join: "Katılma zamanı"
+  report_leave: "Ayrılma zamanı"
   audio_only: Yalnızca ses
   download_docx: .docx indir
   download_vtt: .vtt indir
   duration: Süre
   files: Dosyalar
-  joined: Katıldı
-  left: Ayrıldı
   loading_attendance: Katılım yükleniyor ..
   loading_recording: Kayıt yükleniyor ..
   loading_transcript: Döküm yükleniyor ..
@@ -3342,6 +3480,11 @@ shared_tab:
   color_light_pink: "Açık pembe"
   folder_archive_stopping: "Durduruluyor… dosya sistemi bekleniyor"
   folder_archive_download: "Klasörü indir (ZIP)"
+  selected_archive_download: "ZIP olarak indir"
+  selected_archive_hint: "Seçili klasör ve dosyalardan tek bir arşiv oluştur."
+  selected_archive_unavailable: "En az bir klasör içeren 2–50 doğrudan öğe seçin. Tek klasör için kendi menüsünü kullanın."
+  selected_archive_preparing: "Seçili öğeler denetleniyor…"
+  selected_archive_select_all_files: "Tüm dosyaları seç"
   folder_archive_destination: "ZIP için bir klasör seç (%{count} dosya, %{size})"
   folder_archive_busy: "Başka bir klasör indiriliyor."
   folder_archive_unsupported: "Bu klasör burada indirilemez. İndirmek için SharePoint'te açın."
@@ -3500,6 +3643,23 @@ team_page:
   tag_people: "%{count} kişi"
   delete_tag_title: "%{tag} etiketi silinsin mi?"
   delete_tag_text: "Artık kimse ondan @bahsedemez. Kişiler ekipte kalır."
+  pending_requests: "Bekleyen istekler"
+  no_requests: "Katılma isteğiniz yok."
+  requests_failed: "Bir sorun oluştu ve katılım isteklerini yükleyemedik."
+  requested_by: "İsteyen:"
+  accept: "Kabul et"
+  deny: "Reddet"
+  accept_all: "Tümünü kabul et"
+  deny_all: "Tümünü reddet"
+  deny_all_title: "Tüm katılma isteklerini reddet"
+  deny_all_text: "%{team} için tüm katılma isteklerini reddetmek istediğinizden emin misiniz?"
+  request_accepted: "İsteği kabul ettiniz."
+  request_denied: "İsteği reddettiniz."
+  request_team_full: "Bu ekip dolu. Daha fazla katılım isteği onaylamadan önce ekipten birkaç kişiyi kaldırmanız gerekiyor."
+  request_not_allowed: "BT yöneticisi ayarları nedeniyle kullanıcı eklenemiyor"
+  request_member: "%{name} zaten üye."
+  request_gone: "Artık %{name} adlı kullanıcının bekleyen bir isteği yok."
+  request_failed: "Katılma istekleri durumu güncelleştirilirken bir sorun oluştu. En son güncelleştirmeleri görmek için yenileyin."
 title_bar:
   back: "Geri"
   demo: Demo

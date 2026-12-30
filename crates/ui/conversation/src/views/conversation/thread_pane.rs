@@ -349,12 +349,7 @@ impl ConversationView {
                 .h_full()
                 .flex_none()
                 .when(overlays, |pane| {
-                    pane.absolute()
-                        .top_0()
-                        .right_0()
-                        .bottom_0()
-                        .max_w_full()
-                        .bg(theme::surface())
+                    super::laid_over_the_chat(pane).bg(theme::surface())
                 })
                 .child(grip)
                 .child(

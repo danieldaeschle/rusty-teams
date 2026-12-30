@@ -874,6 +874,7 @@ impl AppState {
                         }
                         state.check_meeting_timer_chime(now_ms, cx);
                         state.check_alone_in_meeting(now, cx);
+                        state.check_meeting_alerts(now, cx);
                         let layout_changed = state.tick_call_layout(cx);
                         if let Some(call) = state.call.as_ref() {
                             let snapshot = call_tick_snapshot(call, now, now_ms);

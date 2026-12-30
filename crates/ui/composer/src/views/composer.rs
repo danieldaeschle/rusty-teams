@@ -21,6 +21,7 @@ use teams_core::{
     UploadedFile, changed_span, map_offset, reverse_edits,
 };
 
+mod alt_text;
 mod attach_menu;
 mod cloud_picker;
 mod code_language;
@@ -155,6 +156,7 @@ pub enum ComposerEvent {
     Edited,
     ClosePost,
     RestorePost(Option<String>),
+    ShowParticipants,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,6 +342,9 @@ pub struct Composer {
     pending_anchors: HashMap<u64, usize>,
     link: ComposeLink,
     fun_picker: Entity<FunPicker>,
+    fun_open: Rc<Cell<bool>>,
+    /// The GIFs open with the next frame, once the popover of the picker is there.
+    gif_wanted: Rc<Cell<bool>>,
     tables: TableViews,
     table_counter: usize,
     table_picker: Option<TablePicker>,
@@ -523,6 +528,8 @@ impl Composer {
             pending_anchors: HashMap::new(),
             link: ComposeLink::default(),
             fun_picker,
+            fun_open: Rc::default(),
+            gif_wanted: Rc::default(),
             tables: TableViews::default(),
             table_counter: 0,
             table_picker: None,
@@ -1274,6 +1281,11 @@ impl Composer {
             None => return,
         }
         cx.notify();
+    }
+
+    /// Whether a list of commands, people or emoji lies over the messages.
+    pub fn shows_list(&self) -> bool {
+        self.slash_popup.is_some() || self.emoji_popup.is_some() || self.popup.is_some()
     }
 
     fn popup_is_open(&self) -> bool {

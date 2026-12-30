@@ -778,10 +778,9 @@ impl Render for ToastView {
                         .child(self.avatar(&model, fill, cx))
                         .child(self.body(&model, &text, hovered, cx)),
                 )
-                .when(
-                    !model.status_change && !model.reminder && !model.watched(),
-                    |content| content.child(self.action_row(mention, cx)),
-                ),
+                .when(model.has_message_buttons(), |content| {
+                    content.child(self.action_row(mention, cx))
+                }),
         };
         let center = self.center.clone();
         let hover_center = self.center.clone();

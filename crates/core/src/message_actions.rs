@@ -2,8 +2,9 @@ use chatsvc::{
     CallLogEntry, EventKind, ForwardResult, MessageEvent, MessageReminder, PinnedMessage,
     PostFollowState, ReminderChange, SavedMessage,
 };
+use graph::MessageExtras;
 
-use crate::draft::sent_html;
+use crate::draft::{Draft, Mark, MarkKind, sent_html};
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
 use crate::events::CoreEvent;
@@ -17,6 +18,18 @@ use crate::scheduled::NOTES_CHAT_ID;
 pub struct Pinbar {
     pub messages: Vec<PinnedMessage>,
     pub tabs: Vec<store::ChannelTabRecord>,
+}
+
+fn recording_html(comment_markdown: &str, title: &str, url: &str) -> String {
+    let link = Mark {
+        range: 0..title.len(),
+        kind: MarkKind::Link(url.to_owned()),
+    };
+    let link = Draft::inline(title, &[link]).to_html();
+    match comment_markdown.trim() {
+        "" => link,
+        comment => format!("{}{link}", sent_html(comment)),
+    }
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -51,6 +64,49 @@ impl<R: Remote> SyncEngine<R> {
             self.report(format!("cannot refresh a forward target: {error}"));
         }
         Ok(result)
+    }
+
+    /// Sends the link to a recording. With `grant` the people of the chat may watch it first;
+    /// `people` are those of a chat that was created just now.
+    pub async fn share_recording(
+        &self,
+        target_conversation_id: &str,
+        people: &[String],
+        (url, title): (&str, &str),
+        comment_markdown: &str,
+        grant: bool,
+    ) -> Result<()> {
+        if grant
+            && matches!(
+                self.resolve(target_conversation_id).await?,
+                Conversation::Chat
+            )
+        {
+            let file = graph::CloudFile {
+                name: title.to_owned(),
+                size: 0,
+                web_url: url.to_owned(),
+                drive_id: None,
+                item_id: None,
+                last_opened: None,
+            };
+            let file = self.remote.cloud_file_reference(&file).await?;
+            if people.is_empty() {
+                self.share_attachment(target_conversation_id, &file).await?;
+            } else {
+                let recipients: Vec<_> = people
+                    .iter()
+                    .cloned()
+                    .map(graph::Recipient::ObjectId)
+                    .collect();
+                self.remote.share_file(&file, &recipients).await?;
+            }
+        }
+        let html = recording_html(comment_markdown, title, url);
+        let extras = MessageExtras::default();
+        self.send_message_with_extras(target_conversation_id, &html, None, &[], &extras)
+            .await?;
+        Ok(())
     }
 
     /// `root_id` is the channel root post id, `None` in chats.
@@ -271,5 +327,21 @@ impl<R: Remote> SyncEngine<R> {
         let _ = self.events.send(CoreEvent::PinsChanged {
             conversation_id: conversation_id.to_owned(),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_link_to_a_recording_keeps_its_title_and_address() {
+        assert_eq!(
+            super::recording_html("", "Plan [Q1]_2 * a", "https://contoso.example/a(1).mp4"),
+            "<p><a href=\"https://contoso.example/a(1).mp4\">Plan [Q1]_2 * a</a></p>"
+        );
+        let html = super::recording_html("**Look**", "Plan", "https://contoso.example/r.mp4");
+        assert_eq!(
+            html,
+            "<p><b>Look</b></p><p><a href=\"https://contoso.example/r.mp4\">Plan</a></p>"
+        );
     }
 }

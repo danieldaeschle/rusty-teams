@@ -157,6 +157,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
             name: "pasted-image.png".into(),
             image: Arc::new(Image::from_bytes(ImageFormat::Png, vec![1, 2, 3])),
             dimensions: Some((1, 1)),
+            alt: None,
         })],
         files: vec![OutgoingFile {
             name: "plan.pdf".into(),
@@ -188,6 +189,7 @@ fn placed_image(width: u32) -> crate::outgoing::OutgoingImage {
         name: "pasted-image.png".into(),
         image: Arc::new(Image::from_bytes(ImageFormat::Png, vec![width as u8])),
         dimensions: Some((width, width)),
+        alt: None,
     })
 }
 
@@ -1107,6 +1109,48 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_mention_with_letters_right_after_it_is_sent_restored_and_rewritten(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".to_owned())
+            })
+        });
+        let sent = |typist: &mut Typist| {
+            let outgoing = typist.outgoing();
+            let (html, mentions) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+            assert_eq!(mentions.len(), 1, "{html}");
+            html
+        };
+        typist.type_text("@Mara");
+        typist.press("tab");
+        typist.press("backspace");
+        typist.type_text("s plan");
+        let expected = r#"<p><at id="0">Mara</at>s plan</p>"#;
+        assert_eq!(sent(&mut typist), expected);
+
+        let outgoing = typist.outgoing();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&outgoing, window, cx))
+        });
+        assert_eq!(sent(&mut typist), expected);
+
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.ask_about_the_draft(cx);
+                composer.answer_arrives("This is @Maras plan.", window, cx)
+            })
+        });
+        assert_eq!(
+            sent(&mut typist),
+            r#"<p>This is <at id="0">Mara</at>s plan.</p>"#
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_mention_picked_right_after_an_image_is_sent_and_restored(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();
@@ -1829,6 +1873,68 @@ mod keys {
         );
         typist.press("backspace");
         assert_eq!(typist.value(), "");
+    }
+
+    #[gpui_kit::test]
+    fn the_gif_command_opens_the_picker_and_escape_closes_it(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let picker = typist
+            .cx
+            .update(|cx| typist.composer.read(cx).fun_picker.clone());
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("a", window, cx);
+                // The demo answers a GIF search from another thread, which the test does not allow.
+                composer.app.update(cx, |state, _| state.mode.demo = false);
+                composer.focus(window, cx);
+            });
+            window.render_frame(cx);
+        });
+        typist.type_text("/gif");
+        typist.press("enter");
+        assert_eq!(typist.value(), "");
+        typist.act(|window, cx| window.render_frame(cx));
+        assert!(typist.cx.update(|cx| picker.read(cx).is_open(cx)));
+        typist.press("escape");
+        typist.act(|window, cx| window.render_frame(cx));
+        assert!(!typist.cx.update(|cx| picker.read(cx).is_open(cx)));
+        typist.type_text("again");
+        assert_eq!(typist.value(), "again");
+    }
+
+    #[gpui_kit::test]
+    fn keys_make_lists_mark_as_important_and_show_the_commands(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.show_commands(window, cx))
+        });
+        assert_eq!(typist.value(), "/");
+        assert!(
+            typist
+                .cx
+                .update(|cx| composer.read(cx).slash_popup.is_some())
+        );
+        typist.press("backspace");
+        typist.type_text("one");
+        typist.press("secondary-shift-7");
+        assert!(typist.outgoing().html().contains("<ol>"));
+        typist.press("secondary-shift-8");
+        assert!(typist.outgoing().html().contains("<ul>"));
+        let importance = |typist: &mut Typist| {
+            typist
+                .cx
+                .update(|cx| typist.composer.read(cx).sendable_importance(cx))
+        };
+        // Debug builds give the key itself to the inspector of gpui-component.
+        let toggle = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+            window.dispatch_action(Box::new(crate::views::actions::ToggleImportant), cx)
+        };
+        typist.act(toggle);
+        assert_eq!(importance(&mut typist), store::MessageImportance::High);
+        typist.act(toggle);
+        assert_eq!(importance(&mut typist), store::MessageImportance::Normal);
     }
 
     #[gpui_kit::test]

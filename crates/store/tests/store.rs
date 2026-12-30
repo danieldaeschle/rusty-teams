@@ -1757,6 +1757,67 @@ fn ids_of(hits: &[store::SearchHit]) -> Vec<&str> {
 }
 
 #[test]
+fn system_messages_are_the_lines_about_people_and_not_calls() {
+    let store = search_store();
+    let event = |id: &str, minute, json: &str| MessageRecord {
+        call_event_json: Some(json.to_owned()),
+        ..message("c1", id, minute)
+    };
+    store
+        .upsert_messages(&[
+            message("c1", "text", 1),
+            event("renamed", 2, r#"{"roster":{"change":"renamed"}}"#),
+            event("call", 3, r#"{"phase":"started"}"#),
+            event("added", 4, r#"{"roster":{"change":"added"}}"#),
+        ])
+        .unwrap();
+    let ids = |limit| {
+        let found = store.system_messages("c1", limit).unwrap();
+        let ids = found.into_iter().map(|message| message.message_id);
+        ids.collect::<Vec<_>>()
+    };
+    assert_eq!(ids(10), ["added", "renamed"]);
+    assert_eq!(ids(1), ["added"]);
+}
+
+#[test]
+fn a_blocked_message_is_found_only_by_its_sender() {
+    let store = search_store();
+    store.set_meta("me_user_id", "user-me").unwrap();
+    let mark = |blocked: bool| {
+        let content = format!("{{\"rule\":\"organization\",\"blocked\":{blocked}}}");
+        serde_json::json!([{
+            "content_type": "application/vnd.rusty-teams.policy-mark",
+            "content": content,
+        }])
+        .to_string()
+    };
+    let marked = |id: &str, sender: &str, blocked| MessageRecord {
+        sender_id: Some(sender.to_owned()),
+        attachments_json: mark(blocked),
+        ..html_message("c1", id, 1, "Carl Example", "secret budget")
+    };
+    store
+        .upsert_messages(&[
+            marked("theirs", "user-carl", true),
+            marked("flagged", "user-carl", false),
+            marked("mine", "user-me", true),
+        ])
+        .unwrap();
+    let sorted = |hits: Vec<store::SearchHit>| {
+        let mut ids: Vec<String> = hits.into_iter().map(|hit| hit.message_id).collect();
+        ids.sort();
+        ids
+    };
+    let best = store.best_messages("budget", 10).unwrap();
+    assert_eq!(sorted(best), ["flagged", "mine"]);
+    let newest = store.search_messages("budget", None, 10).unwrap();
+    assert_eq!(sorted(newest), ["flagged", "mine"]);
+    let from = store.messages_from("user-carl", None, 10).unwrap();
+    assert_eq!(sorted(from), ["flagged"]);
+}
+
+#[test]
 fn search_skips_removed_chats_before_the_limit_and_recovers_on_return() {
     let store = search_store();
     store

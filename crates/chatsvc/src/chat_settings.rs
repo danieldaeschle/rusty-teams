@@ -1,6 +1,7 @@
 use serde_json::{Map, Value, json};
 use session::Session;
 
+use crate::app_bar::CALENDAR_APP_ID;
 use crate::error::Result;
 use crate::messages::{MessageTransport, SessionMessageTransport};
 use crate::settings::UserSettings;
@@ -29,11 +30,38 @@ const EVERYONE_MENTIONS_FIELD: &str = "MentionInChat_Everyone";
 const LIKES_FIELD: &str = "LikeInChat_v2";
 const CHANNEL_MENTIONS_FIELD: &str = "Mention_Channel";
 const TEAM_MENTIONS_FIELD: &str = "Mention_Team";
-const ACCOUNT_KEYS: [&str; 4] = [
+const CHANNEL_LIKES_FIELD: &str = "Like";
+const SHOWN_CHANNEL_MENTIONS_FIELD: &str = "Visible_ChannelMention_v2";
+/// Alerts of apps, by app id. The Calendar app holds the ones for meetings.
+const APP_ALERTS_KEY: &str = "userGraphSettings";
+/// "New invites, updates and cancellations sent to me": the first one stands for all in Teams.
+const EVENT_INVITE_FIELDS: [&str; 12] = [
+    "privateMeetingCreated",
+    "privateMeetingUpdated",
+    "privateMeetingCanceled",
+    "channelMeetingCreated",
+    "channelMeetingUpdated",
+    "channelMeetingCanceled",
+    "delegateMeetingCreated",
+    "delegateMeetingUpdated",
+    "delegateMeetingCanceled",
+    "privateMeetingForwarded",
+    "channelMeetingForwarded",
+    "channelMeetingForwardedWithoutOrganizer",
+];
+/// "When people forward meetings I've organized".
+const EVENT_FORWARD_FIELDS: [&str; 4] = [
+    "privateMeetingForwardedNotification",
+    "privateMeetingForwardedNotificationWithAttendee",
+    "privateMeetingForwardedNotificationWithTwoAttendee",
+    "privateMeetingForwardedNotificationWithAttendeeAndTotal",
+];
+const ACCOUNT_KEYS: [&str; 5] = [
     READ_RECEIPTS_KEY,
     MESSAGE_DENSITY_KEY,
     COMPOSE_SETTINGS_KEY,
     PERSONAL_SETTINGS_KEY,
+    APP_ALERTS_KEY,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -214,6 +242,8 @@ pub struct NotificationAccountSettings {
     pub channel_mentions: ActivityAlert,
     pub team_mentions: ActivityAlert,
     pub likes: ActivityAlert,
+    pub event_invites: ActivityAlert,
+    pub event_forwards: ActivityAlert,
     pub show_preview: bool,
     pub meeting_chats: MeetingChatNotifications,
 }
@@ -228,6 +258,8 @@ impl Default for NotificationAccountSettings {
             channel_mentions: ActivityAlert::BannerAndFeed,
             team_mentions: ActivityAlert::BannerAndFeed,
             likes: ActivityAlert::BannerAndFeed,
+            event_invites: ActivityAlert::BannerAndFeed,
+            event_forwards: ActivityAlert::BannerAndFeed,
             show_preview: true,
             meeting_chats: MeetingChatNotifications::default(),
         }
@@ -271,6 +303,12 @@ pub enum ChatSettingChange {
     ChannelMentions(ActivityAlert),
     TeamMentions(ActivityAlert),
     Likes(ActivityAlert),
+    EventInvites(ActivityAlert),
+    EventForwards(ActivityAlert),
+    /// "Turn off all likes and reactions" of an Activity entry: chats and channels.
+    NoLikes,
+    /// "Turn off all channel and team mentions" of an Activity entry.
+    NoTeamAndChannelMentions,
     ShowPreview(bool),
     MeetingChats(MeetingChatNotifications),
 }
@@ -324,7 +362,15 @@ impl ChatSettingsDocument {
                 .unwrap_or(defaults.up_arrow),
             calls_with_video: text_at(&personal, &[CHAT_SETTINGS, HEADER_CALL_FIELD])
                 == Some(VIDEO_CALL),
-            notifications: notification_settings(&personal),
+            notifications: NotificationAccountSettings {
+                event_invites: self
+                    .event_alert(EVENT_INVITE_FIELDS[0], defaults.notifications.event_invites),
+                event_forwards: self.event_alert(
+                    EVENT_FORWARD_FIELDS[0],
+                    defaults.notifications.event_forwards,
+                ),
+                ..notification_settings(&personal)
+            },
         }
     }
 
@@ -346,6 +392,12 @@ impl ChatSettingsDocument {
                     Value::String(Value::Object(compose).to_string()),
                 )
             }
+            ChatSettingChange::EventInvites(alert) => {
+                self.with_event_alerts(&EVENT_INVITE_FIELDS, alert)
+            }
+            ChatSettingChange::EventForwards(alert) => {
+                self.with_event_alerts(&EVENT_FORWARD_FIELDS, alert)
+            }
             personal_change => {
                 let mut personal = self.json_property(PERSONAL_SETTINGS_KEY);
                 apply_personal(&mut personal, personal_change);
@@ -357,6 +409,25 @@ impl ChatSettingsDocument {
         };
         self.properties.insert(name.to_owned(), value.clone());
         (name, value)
+    }
+
+    fn event_alert(&self, field: &str, fallback: ActivityAlert) -> ActivityAlert {
+        self.json_property(APP_ALERTS_KEY)
+            .get(CALENDAR_APP_ID)
+            .and_then(Value::as_object)
+            .map_or(fallback, |app| activity_alert(app, field, fallback))
+    }
+
+    fn with_event_alerts(&self, fields: &[&str], alert: ActivityAlert) -> (&'static str, Value) {
+        let mut apps = self.json_property(APP_ALERTS_KEY);
+        let calendar = group_mut(&mut apps, CALENDAR_APP_ID);
+        for field in fields {
+            set_alert(calendar, field, alert);
+        }
+        (
+            APP_ALERTS_KEY,
+            Value::String(Value::Object(apps).to_string()),
+        )
     }
 
     fn json_property(&self, key: &str) -> Map<String, Value> {
@@ -446,6 +517,7 @@ fn notification_settings(personal: &Map<String, Value>) -> NotificationAccountSe
         meeting_chats: text_at(personal, &[CHAT_SETTINGS, MEETING_CHAT_FIELD])
             .and_then(MeetingChatNotifications::from_property)
             .unwrap_or(defaults.meeting_chats),
+        ..defaults
     }
 }
 
@@ -468,6 +540,16 @@ fn set_alert(personal: &mut Map<String, Value>, field: &str, alert: ActivityAler
     set_field(personal, TOAST_SETTINGS, field, Value::Bool(toast));
     set_field(personal, EMAIL_SETTINGS, field, Value::Bool(email));
     set_field(personal, ACTIVITY_SETTINGS, field, Value::Bool(activity));
+}
+
+fn turn_off(personal: &mut Map<String, Value>, fields: &[&str]) {
+    for field in fields {
+        set_alert(personal, field, ActivityAlert::Off);
+    }
+    personal.insert(
+        SELECTED_PRESET_FIELD.to_owned(),
+        json!(NotificationPreset::Customised.property_value()),
+    );
 }
 
 fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) {
@@ -502,6 +584,15 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
         }
         ChatSettingChange::TeamMentions(alert) => set_alert(personal, TEAM_MENTIONS_FIELD, alert),
         ChatSettingChange::Likes(alert) => set_alert(personal, LIKES_FIELD, alert),
+        ChatSettingChange::NoLikes => turn_off(personal, &[LIKES_FIELD, CHANNEL_LIKES_FIELD]),
+        ChatSettingChange::NoTeamAndChannelMentions => turn_off(
+            personal,
+            &[
+                TEAM_MENTIONS_FIELD,
+                SHOWN_CHANNEL_MENTIONS_FIELD,
+                CHANNEL_MENTIONS_FIELD,
+            ],
+        ),
         ChatSettingChange::ShowPreview(shown) => set_field(
             personal,
             TOAST_SETTINGS,
@@ -516,7 +607,9 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
         ),
         ChatSettingChange::ReadReceipts(_)
         | ChatSettingChange::MessageDensity(_)
-        | ChatSettingChange::EnterKey(_) => {}
+        | ChatSettingChange::EnterKey(_)
+        | ChatSettingChange::EventInvites(_)
+        | ChatSettingChange::EventForwards(_) => {}
     }
 }
 
@@ -762,6 +855,37 @@ mod tests {
     }
 
     #[test]
+    fn invitation_alerts_are_kept_with_the_calendar_app_like_teams() {
+        let mut document = ChatSettingsDocument::from_properties(&json!({
+            "userGraphSettings": json!({
+                "other-app": {"toastSettings": {"done": true}},
+                CALENDAR_APP_ID: {"toastSettings": {"privateMeetingCreated": false}},
+            })
+            .to_string()
+        }));
+        let alerts = document.settings().notifications;
+        assert_eq!(alerts.event_invites, ActivityAlert::OnlyFeed);
+        assert_eq!(alerts.event_forwards, ActivityAlert::BannerAndFeed);
+        let (name, value) = document.apply(ChatSettingChange::EventInvites(ActivityAlert::Off));
+        assert_eq!(name, "userGraphSettings");
+        let written = parsed(value.as_str().unwrap());
+        assert_eq!(written["other-app"]["toastSettings"]["done"], json!(true));
+        let calendar = &written[CALENDAR_APP_ID];
+        for group in [
+            "toastSettings",
+            "activityGenerationSettings",
+            "emailSettings",
+        ] {
+            assert_eq!(calendar[group].as_object().unwrap().len(), 12);
+            assert_eq!(calendar[group]["delegateMeetingCanceled"], json!(false));
+        }
+        document.apply(ChatSettingChange::EventForwards(ActivityAlert::OnlyFeed));
+        let alerts = document.settings().notifications;
+        assert_eq!(alerts.event_invites, ActivityAlert::Off);
+        assert_eq!(alerts.event_forwards, ActivityAlert::OnlyFeed);
+    }
+
+    #[test]
     fn preview_and_meeting_chats_round_trip() {
         let mut document = ChatSettingsDocument::default();
         document.apply(ChatSettingChange::ShowPreview(false));
@@ -802,5 +926,31 @@ mod tests {
             "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/properties?name=messageDensity"
         );
         assert_eq!(requests[1].body, Some(json!({"messageDensity": "COMPACT"})));
+    }
+
+    #[test]
+    fn turning_reactions_off_from_an_activity_covers_chats_and_channels() {
+        let mut document = ChatSettingsDocument::default();
+        document.apply(ChatSettingChange::Preset(NotificationPreset::AllActivity));
+        let (_, value) = document.apply(ChatSettingChange::NoLikes);
+        let personal = parsed(value.as_str().unwrap());
+        for group in [
+            "toastSettings",
+            "emailSettings",
+            "activityGenerationSettings",
+        ] {
+            assert_eq!(
+                personal[group],
+                json!({"Like": false, "LikeInChat_v2": false})
+            );
+        }
+        assert_eq!(personal["selectedPreset"], json!(3));
+        let (_, value) = document.apply(ChatSettingChange::NoTeamAndChannelMentions);
+        let personal = parsed(value.as_str().unwrap());
+        assert_eq!(
+            personal["toastSettings"]["Visible_ChannelMention_v2"],
+            json!(false)
+        );
+        assert_eq!(personal["toastSettings"]["Mention_Team"], json!(false));
     }
 }

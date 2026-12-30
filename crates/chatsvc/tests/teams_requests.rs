@@ -16,8 +16,8 @@ use chatsvc::presence::{
     WorkLocationKind,
 };
 use chatsvc::{
-    ChatRequests, Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result, ScheduledDrafts,
-    TeamAdmin, TeamPrivacy, ThreadMembers,
+    ActivityFeed, ChatRequests, Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result,
+    ScheduledDrafts, TeamAdmin, TeamPrivacy, ThreadMembers,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -125,6 +125,18 @@ fn check(name: &str, request: &Request) {
         expected,
         request.body.as_ref().unwrap_or(&Value::Null),
     );
+}
+
+#[tokio::test]
+async fn activities_are_marked_and_removed_as_teams_does() {
+    let recorder = Recorder::default();
+    let feed = ActivityFeed::with_transport(&recorder, "emea");
+    feed.mark_read("42").await.unwrap();
+    check("mark an activity read", &recorder.only());
+    feed.mark_unread("42").await.unwrap();
+    check("mark an activity unread", &recorder.only());
+    feed.remove("42").await.unwrap();
+    check("remove an activity", &recorder.only());
 }
 
 #[tokio::test]
@@ -447,6 +459,23 @@ async fn a_team_is_created_as_teams_does() {
 }
 
 #[tokio::test]
+async fn join_requests_are_answered_as_teams_does() {
+    let recorder = Recorder::answering(json!({}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let person = format!("8:orgid:{PERSON}");
+    admin
+        .answer_join_request("group", &person, true)
+        .await
+        .unwrap();
+    check("answer a join request", &recorder.only());
+    admin
+        .answer_join_requests("group", &[person], false)
+        .await
+        .unwrap();
+    check("answer all join requests", &recorder.only());
+}
+
+#[tokio::test]
 async fn a_channel_is_left_as_teams_does() {
     let recorder = Recorder::answering(json!({}));
     let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
@@ -455,6 +484,34 @@ async fn a_channel_is_left_as_teams_does() {
         .await
         .unwrap();
     check("leave a channel", &recorder.only());
+}
+
+#[tokio::test]
+async fn a_team_is_changed_as_teams_does() {
+    use chatsvc::TeamChange;
+
+    let recorder = Recorder::answering(json!({}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let edit = TeamChange::Edit {
+        name: Some("Platform".into()),
+        description: Some("Builds and releases".into()),
+        check_name: false,
+    };
+    let archive = TeamChange::Archive {
+        read_only_site: true,
+    };
+    for (fixture, change) in [
+        ("edit a team", edit),
+        ("archive a team", archive),
+        ("restore a team", TeamChange::Restore),
+        ("delete a team", TeamChange::Delete),
+    ] {
+        admin
+            .change_team("19:team@thread.tacv2", "group", &change)
+            .await
+            .unwrap();
+        check(fixture, &recorder.only());
+    }
 }
 
 #[tokio::test]

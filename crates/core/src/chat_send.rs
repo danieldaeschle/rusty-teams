@@ -128,16 +128,33 @@ pub fn image_file_name(image: &HostedImage) -> String {
     format!("image.{extension}")
 }
 
+fn default_alt() -> String {
+    "image".to_owned()
+}
+
+/// Escaped, for a new tag.
+fn alt_of(tag: &str) -> String {
+    scraper::Html::parse_fragment(tag)
+        .root_element()
+        .descendants()
+        .filter_map(scraper::ElementRef::wrap)
+        .find_map(|element| element.value().attr("alt"))
+        .filter(|alt| !alt.trim().is_empty())
+        .map_or_else(default_alt, escape_html)
+}
+
 /// Swaps each Graph `../hostedContents/{n}/$value` image for its AMS upload; images not placed in the text go last.
 pub fn with_ams_images(html: &str, uploaded: &[AmsImage]) -> String {
     let mut body = html.to_owned();
     for (index, image) in uploaded.iter().enumerate() {
+        let placeholder = format!("{HOSTED_PREFIX}{}{HOSTED_SUFFIX}", index + 1);
+        let place = image_tag_around(&body, &placeholder);
+        let alt = place.map_or_else(default_alt, |(start, end)| alt_of(&body[start..end]));
         let tag = format!(
-            "<img itemtype=\"{AMS_IMAGE_ITEMTYPE}\" itemscope=\"\" src=\"{}\" itemid=\"{}\" alt=\"image\">",
+            "<img itemtype=\"{AMS_IMAGE_ITEMTYPE}\" itemscope=\"\" src=\"{}\" itemid=\"{}\" alt=\"{alt}\">",
             image.url, image.object_id
         );
-        let placeholder = format!("{HOSTED_PREFIX}{}{HOSTED_SUFFIX}", index + 1);
-        match image_tag_around(&body, &placeholder) {
+        match place {
             Some((start, end)) => body.replace_range(start..end, &tag),
             None => body.push_str(&format!("<p>{tag}</p>")),
         }
@@ -206,9 +223,10 @@ pub(crate) fn graph_picture_as_ams(media: &str) -> String {
         })
         .unwrap_or_default();
     let tag = format!(
-        "<img itemtype=\"{AMS_IMAGE_ITEMTYPE}\" itemscope=\"\" src=\"{}\" itemid=\"{}\" alt=\"image\"{size}>",
+        "<img itemtype=\"{AMS_IMAGE_ITEMTYPE}\" itemscope=\"\" src=\"{}\" itemid=\"{}\" alt=\"{}\"{size}>",
         escape_html(&url),
-        escape_html(object_id)
+        escape_html(object_id),
+        alt_of(&media[tag_start..tag_end])
     );
     format!("{}{tag}{}", &media[..tag_start], &media[tag_end..])
 }
@@ -283,6 +301,15 @@ mod tests {
     }
 
     #[test]
+    fn an_uploaded_picture_keeps_its_alt_text() {
+        let html = "<p><img alt=\"A &quot;red&quot; &lt;van&gt;\" src=\"../hostedContents/1/$value\"><img src=\"../hostedContents/2/$value\"></p>";
+        let body = with_ams_images(html, &[uploaded("one"), uploaded("two")]);
+        assert!(body.contains("itemid=\"one\" alt=\"A &quot;red&quot; &lt;van&gt;\">"));
+        assert!(body.contains("itemid=\"two\" alt=\"image\">"));
+        assert_eq!(body.matches("<img").count(), 2);
+    }
+
+    #[test]
     fn a_kept_graph_picture_becomes_the_teams_image_behind_it() {
         use base64::Engine as _;
         let ams = "https://eu-api.asm.skype.com/v1/objects/0-neu-d5-abc/views/imgpsh_fullsize";
@@ -297,7 +324,7 @@ mod tests {
         let alt = format!(
             "<p><img src=\"https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/{id}/$value\" alt=\"a > b\"></p>"
         );
-        assert!(graph_picture_as_ams(&alt).ends_with("alt=\"image\"></p>"));
+        assert!(graph_picture_as_ams(&alt).ends_with("alt=\"a &gt; b\"></p>"));
         let teams = "<p><img src=\"https://eu-api.asm.skype.com/v1/objects/0-a/views/imgo\"></p>";
         assert_eq!(graph_picture_as_ams(teams), teams);
     }

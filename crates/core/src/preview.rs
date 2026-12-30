@@ -272,6 +272,9 @@ pub fn is_event_preview(text: &str) -> bool {
 
 /// The chat list line for a message, with the Teams labels for bodies without text.
 pub fn message_preview(html: &str, attachments: &[AttachmentInfo]) -> Option<String> {
+    if crate::policy_mark::is_blocked(attachments) {
+        return None;
+    }
     if html.contains("<video") {
         return Some(VIDEO_PREVIEW.to_owned());
     }

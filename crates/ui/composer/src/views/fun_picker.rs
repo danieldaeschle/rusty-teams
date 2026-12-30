@@ -327,6 +327,11 @@ impl FunPicker {
         self.show_tab(window, cx);
     }
 
+    pub fn open_gifs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset(window, cx);
+        self.set_tab(Tab::Gif, window, cx);
+    }
+
     /// An account without org emoji has no switch for them.
     fn has_custom_emoji(&self, cx: &App) -> bool {
         self.app.read(cx).has_custom_emoji_switch()

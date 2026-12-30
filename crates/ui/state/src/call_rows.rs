@@ -97,6 +97,10 @@ impl CallNames<'_> {
             .or_else(|| self.names.get(user_id?).cloned())
     }
 
+    pub(crate) fn roster_line(&self, event: &RosterEvent) -> String {
+        roster_text(event, |user_id, given| self.roster_name(user_id, given))
+    }
+
     fn roster_name(&self, user_id: Option<&str>, given: Option<&str>) -> String {
         if user_id.is_some() && user_id == self.my_user_id {
             return app_base::ui_locale::tr("common.you");
@@ -123,7 +127,7 @@ pub fn roster_card(
         extra_participants: 0,
         notice: CallNotice {
             stamp: notice_stamp(created_at, clock),
-            text: roster_text(event, |user_id, given| names.roster_name(user_id, given)),
+            text: names.roster_line(event),
             emphasis: None,
         },
         recap: None,
@@ -477,6 +481,25 @@ fn roster_text(
                 &[("initiator", &initiator), ("app", &app)],
             )
         }
+        RosterChange::AppRemoved => {
+            let app = event
+                .app_name
+                .clone()
+                .unwrap_or_else(|| tr("state.roster.unnamed_app"));
+            tr_with(
+                "state.roster.removed",
+                &[("initiator", &initiator), ("targets", &app)],
+            )
+        }
+        RosterChange::MessagePinned => tr_with("state.roster.pinned", &[("initiator", &initiator)]),
+        RosterChange::MessageUnpinned => {
+            tr_with("state.roster.unpinned", &[("initiator", &initiator)])
+        }
+        RosterChange::PictureChanged => {
+            tr_with("state.roster.picture_changed", &[("initiator", &initiator)])
+        }
+        RosterChange::RetentionDeleted => tr("state.roster.retention_deleted"),
+        RosterChange::EarlierHidden => tr("state.roster.earlier_hidden"),
         RosterChange::Added => {
             let args = [
                 ("initiator", initiator.as_str()),

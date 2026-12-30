@@ -435,7 +435,11 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         match &action.kind {
-            CardActionKind::OpenUrl(url) => app_base::open_link::open_url(cx, url),
+            CardActionKind::OpenUrl(url) => {
+                if !self.open_clicked_link(url, cx) {
+                    self.open_checked_link(url, cx);
+                }
+            }
             _ => self.run_card_action(
                 scope.clone(),
                 action_key,

@@ -57,6 +57,9 @@ struct Payload {
     more_replies: Vec<ReplyPreview>,
     files: Vec<OutgoingFile>,
     objects: Vec<StoredObject>,
+    /// One for each `Inline` object, apart so that older versions still read `objects`.
+    #[serde(default)]
+    alts: Vec<Option<String>>,
     preview: Option<StoredPreview>,
     #[serde(default)]
     importance: Option<String>,
@@ -118,6 +121,9 @@ pub fn encode_payload(outgoing: &Outgoing) -> Option<String> {
         more_replies: outgoing.replies.iter().skip(1).cloned().collect(),
         files: outgoing.files.clone(),
         objects: outgoing.images.iter().map(stored_object).collect(),
+        alts: inline_images(outgoing)
+            .map(|inline| inline.alt.clone())
+            .collect(),
         preview: outgoing.link_preview.as_ref().map(|preview| StoredPreview {
             url: preview.url.clone(),
             title: preview.title.clone(),
@@ -133,7 +139,7 @@ pub fn encode_payload(outgoing: &Outgoing) -> Option<String> {
     .ok()
 }
 
-fn inline_image(stored: &AttachmentImage) -> Option<OutgoingImage> {
+fn inline_image(stored: &AttachmentImage, alt: Option<String>) -> Option<OutgoingImage> {
     let format = IMAGE_FORMATS
         .into_iter()
         .find(|format| format.mime_type() == stored.format)?;
@@ -141,6 +147,7 @@ fn inline_image(stored: &AttachmentImage) -> Option<OutgoingImage> {
         name: stored.name.clone(),
         image: Arc::new(Image::from_bytes(format, stored.bytes.clone())),
         dimensions: stored.width.zip(stored.height),
+        alt,
     }))
 }
 
@@ -163,16 +170,21 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         more_replies,
         files,
         objects,
+        alts,
         preview,
         importance,
         banner,
         share_in_main,
     } = serde_json::from_str(payload).ok()?;
     let mut inline = images.iter();
+    let mut alts = alts.into_iter();
     let images = objects
         .into_iter()
         .filter_map(|object| match object {
-            StoredObject::Inline => inline.next().and_then(inline_image),
+            StoredObject::Inline => {
+                let alt = alts.next().flatten();
+                inline.next().and_then(|image| inline_image(image, alt))
+            }
             StoredObject::Gif(stored) => Some(remote_image(RemoteKind::Gif, stored)),
             StoredObject::Sticker(stored) => Some(remote_image(RemoteKind::Sticker, stored)),
         })
@@ -226,6 +238,7 @@ mod tests {
                     name: "shot.png".to_owned(),
                     image: Arc::new(Image::from_bytes(ImageFormat::Png, vec![1, 2, 3])),
                     dimensions: Some((40, 30)),
+                    alt: Some("A \"red\" van".to_owned()),
                 }),
                 OutgoingImage::Remote(RemoteImage {
                     kind: RemoteKind::Gif,

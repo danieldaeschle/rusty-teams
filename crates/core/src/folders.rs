@@ -10,9 +10,9 @@ use chatsvc::settings::{
 use chatsvc::{
     ChannelEdit, ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelTarget,
     ChannelVisibility, ChatSection, ChatSectionSettings, CreateTeamOutcome, ExistingChannel,
-    JoinableTeam, JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, Pins,
-    TeamAdmin, TeamCreation, TeamMemberChange, TeamMemberOutcome, UserSettings,
-    pins::SessionTransport,
+    JoinRefusal, JoinRequest, JoinableTeam, JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox,
+    NewChannel, NewTeam, Pins, TeamAdmin, TeamChange, TeamCreation, TeamMemberChange,
+    TeamMemberOutcome, UserSettings, pins::SessionTransport,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -221,6 +221,14 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
         Box::pin(async { Err(Error::Unsupported("leaving a team without chatsvc")) })
     }
+    fn change_team<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _group_id: &'a str,
+        _change: &'a TeamChange,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("team changes without chatsvc")) })
+    }
     fn change_team_member<'a>(
         &'a self,
         _team_thread_id: &'a str,
@@ -250,6 +258,25 @@ pub trait FolderSource: Send + Sync {
     }
     fn create_team<'a>(&'a self, _team: NewTeam<'a>) -> BoxFuture<'a, Result<CreateTeamOutcome>> {
         Box::pin(async { Err(Error::Unsupported("creating teams without chatsvc")) })
+    }
+    fn join_requests<'a>(&'a self, _group_id: &'a str) -> BoxFuture<'a, Result<Vec<JoinRequest>>> {
+        Box::pin(async { Err(Error::Unsupported("join requests without chatsvc")) })
+    }
+    fn answer_join_request<'a>(
+        &'a self,
+        _group_id: &'a str,
+        _user_mri: &'a str,
+        _accept: bool,
+    ) -> BoxFuture<'a, Result<Option<JoinRefusal>>> {
+        Box::pin(async { Err(Error::Unsupported("join requests without chatsvc")) })
+    }
+    fn answer_join_requests<'a>(
+        &'a self,
+        _group_id: &'a str,
+        _user_mris: &'a [String],
+        _accept: bool,
+    ) -> BoxFuture<'a, Result<HashMap<String, JoinRefusal>>> {
+        Box::pin(async { Err(Error::Unsupported("join requests without chatsvc")) })
     }
     fn join_team<'a>(&'a self, _group_id: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(Error::Unsupported("joining teams without chatsvc")) })
@@ -437,6 +464,20 @@ impl FolderSource for ChatsvcFolderSource {
         })
     }
 
+    fn change_team<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        change: &'a TeamChange,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .change_team(team_thread_id, group_id, change)
+                .await?)
+        })
+    }
+
     fn change_team_member<'a>(
         &'a self,
         team_thread_id: &'a str,
@@ -475,6 +516,38 @@ impl FolderSource for ChatsvcFolderSource {
 
     fn create_team<'a>(&'a self, team: NewTeam<'a>) -> BoxFuture<'a, Result<CreateTeamOutcome>> {
         Box::pin(async move { Ok(self.team_admin.create_team(&team).await?) })
+    }
+
+    fn join_requests<'a>(&'a self, group_id: &'a str) -> BoxFuture<'a, Result<Vec<JoinRequest>>> {
+        Box::pin(async move { Ok(self.team_admin.join_requests(group_id).await?) })
+    }
+
+    fn answer_join_request<'a>(
+        &'a self,
+        group_id: &'a str,
+        user_mri: &'a str,
+        accept: bool,
+    ) -> BoxFuture<'a, Result<Option<JoinRefusal>>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .answer_join_request(group_id, user_mri, accept)
+                .await?)
+        })
+    }
+
+    fn answer_join_requests<'a>(
+        &'a self,
+        group_id: &'a str,
+        user_mris: &'a [String],
+        accept: bool,
+    ) -> BoxFuture<'a, Result<HashMap<String, JoinRefusal>>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .answer_join_requests(group_id, user_mris, accept)
+                .await?)
+        })
     }
 
     fn join_team<'a>(&'a self, group_id: &'a str) -> BoxFuture<'a, Result<()>> {

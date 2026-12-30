@@ -1730,6 +1730,7 @@ async fn drive_meeting_companion_takeover_cancels_queued_share_and_routes_compan
                         recovery_answer: None,
                         connected: false,
                         retargeted: false,
+                        remote_audio_inactive: false,
                     });
                     s.share_pending = Some(ShareSource {
                         id: 9,

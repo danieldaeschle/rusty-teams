@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use chatsvc::{
-    Attendance, AttendanceRecord, Occurrence, RecordingDetails, TranscriptFormat, TranscriptTurn,
-    days_until_expiry,
+    Attendance, AttendanceRecord, AttendanceReport, Occurrence, RecordingDetails, TranscriptFormat,
+    TranscriptTurn, days_until_expiry,
 };
 use chrono::{DateTime, FixedOffset, Local, NaiveDate, Offset as _, Utc};
 use gpui_kit::assets::IconName;
@@ -11,6 +11,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -18,6 +19,7 @@ use gpui_kit::*;
 
 use super::shared_tab::{SharedRun, download_label, item_row};
 use super::widgets::icon;
+use crate::attendance_report::{meeting_offset, role_label};
 use crate::channel_files::SharedItem;
 use crate::downloads::DownloadState;
 use crate::i18n::{tr, tr_with};
@@ -37,7 +39,7 @@ const PLAY_SIZE: f32 = 52.;
 const PLAY_GLYPH: f32 = 24.;
 const SEARCH_WIDTH: f32 = 260.;
 const TIME_WIDTH: f32 = 48.;
-const ATTENDANCE_COLUMN: f32 = 90.;
+const ATTENDANCE_COLUMN: f32 = 110.;
 const NAME_COLUMN: f32 = 220.;
 
 pub const RECAP_REGION: &str = "shell/islands/main/recap";
@@ -46,12 +48,15 @@ pub const RECAP_REGION: &str = "shell/islands/main/recap";
 pub enum RecapDownload {
     Recording,
     Transcript(TranscriptFormat),
+    Attendance,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecapCommand {
     Occurrence(usize),
     Play,
+    CopyLink,
+    Share,
     Download(RecapDownload),
     AskDelete,
     KeepForever,
@@ -72,6 +77,7 @@ pub struct RecapView<'a> {
     pub recording_state: Option<&'a DownloadState>,
     pub vtt_state: Option<&'a DownloadState>,
     pub docx_state: Option<&'a DownloadState>,
+    pub attendance_state: Option<&'a DownloadState>,
     pub files: &'a [SharedItem],
     pub file_labels: Vec<Option<String>>,
     pub file_run: SharedRun,
@@ -260,6 +266,7 @@ fn recording_section(view: &RecapView, run: &RecapRun) -> Div {
                             RecapCommand::Play,
                             run,
                         ))
+                        .child(share_action(run))
                         .child(download_action(
                             "recap-download",
                             tr("text_viewer.download"),
@@ -284,6 +291,25 @@ fn recording_section(view: &RecapView, run: &RecapRun) -> Div {
         }
     };
     section(tr("recap.recording")).child(body)
+}
+
+fn share_action(run: &RecapRun) -> impl IntoElement + use<> {
+    let run = run.clone();
+    Button::new("recap-share")
+        .ghost()
+        .compact()
+        .icon(IconName::Share2)
+        .label(tr("image_menu.share"))
+        .dropdown_menu(move |popup, _, _| {
+            let item = |label: &str, command| {
+                let run = run.clone();
+                PopupMenuItem::new(tr(label))
+                    .on_click(move |_, window, cx| run(command, window, cx))
+            };
+            popup
+                .item(item("recap.copy_link", RecapCommand::CopyLink))
+                .item(item("recap.share", RecapCommand::Share))
+        })
 }
 
 fn failure(reason: String, run: &RecapRun) -> AnyElement {
@@ -416,63 +442,137 @@ fn transcript_section(view: &RecapView, run: &RecapRun) -> Div {
     section(tr("recap.transcript")).child(downloads).child(body)
 }
 
+fn attendance_cell(text: String, width: f32) -> Div {
+    div().w(px(width)).min_w_0().truncate().child(text)
+}
+
 fn attendance_row(record: &AttendanceRecord, offset: FixedOffset) -> Div {
-    let cell = |text: String, width: f32| {
-        div()
-            .w(px(width))
+    let row = |name: Div, role: String, joined, left, seconds: u64| {
+        h_flex()
+            .w_full()
             .flex_none()
-            .truncate()
+            .gap(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::text_muted())
-            .child(text)
+            .child(name)
+            .child(attendance_cell(role, ATTENDANCE_COLUMN))
+            .child(attendance_cell(
+                time_label(joined, offset),
+                ATTENDANCE_COLUMN,
+            ))
+            .child(attendance_cell(time_label(left, offset), ATTENDANCE_COLUMN))
+            .child(attendance_cell(span_label(seconds), ATTENDANCE_COLUMN))
     };
-    h_flex()
+    let person = row(
+        attendance_cell(record.name.clone(), NAME_COLUMN).text_color(theme::text()),
+        role_label(&record.role),
+        record.joined_at,
+        record.left_at,
+        record.duration_seconds,
+    );
+    let visits = (record.visits.len() > 1).then(|| {
+        record.visits.iter().map(move |visit| {
+            row(
+                attendance_cell(String::new(), NAME_COLUMN),
+                String::new(),
+                visit.joined_at,
+                visit.left_at,
+                visit.duration_seconds,
+            )
+            .text_color(theme::text_faint())
+        })
+    });
+    v_flex()
         .w_full()
         .flex_none()
-        .gap(px(12.))
-        .text_size(theme::text_small())
-        .child(
-            div()
-                .w(px(NAME_COLUMN))
-                .flex_none()
-                .truncate()
-                .text_color(theme::text())
-                .child(record.name.clone()),
-        )
-        .child(cell(
-            time_label(record.joined_at, offset),
-            ATTENDANCE_COLUMN,
-        ))
-        .child(cell(time_label(record.left_at, offset), ATTENDANCE_COLUMN))
-        .child(cell(span_label(record.duration_seconds), ATTENDANCE_COLUMN))
+        .gap(px(2.))
+        .child(person)
+        .children(visits.into_iter().flatten())
 }
 
 fn attendance_header() -> Div {
-    let cell = |text: String, width: f32| div().w(px(width)).flex_none().child(text);
     h_flex()
         .w_full()
         .flex_none()
         .gap(px(12.))
         .text_size(theme::text_caption())
         .text_color(theme::text_faint())
-        .child(cell(tr("recap.name"), NAME_COLUMN))
-        .child(cell(tr("recap.joined"), ATTENDANCE_COLUMN))
-        .child(cell(tr("recap.left"), ATTENDANCE_COLUMN))
-        .child(cell(tr("recap.duration"), ATTENDANCE_COLUMN))
+        .child(attendance_cell(tr("recap.name"), NAME_COLUMN))
+        .children(
+            [
+                "recap.role",
+                "recap.first_join",
+                "recap.last_leave",
+                "recap.duration",
+            ]
+            .map(|key| attendance_cell(tr(key), ATTENDANCE_COLUMN)),
+        )
 }
 
-fn attendance_section(view: &RecapView, offset: FixedOffset) -> Div {
+fn attendance_summary(report: &AttendanceReport) -> Div {
+    let figure = |label: String, value: String| {
+        v_flex()
+            .flex_none()
+            .child(
+                div()
+                    .text_size(theme::text_body())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text())
+                    .child(value),
+            )
+            .child(muted(label))
+    };
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .gap_x(px(32.))
+        .gap_y(px(8.))
+        .child(figure(
+            tr("recap.participants"),
+            report.people.len().to_string(),
+        ))
+        .child(figure(
+            tr("recap.meeting_duration"),
+            span_label(report.meeting_seconds()),
+        ))
+        .child(figure(
+            tr("recap.average_attendance"),
+            span_label(report.average_seconds()),
+        ))
+}
+
+fn attendance_section(view: &RecapView, run: &RecapRun) -> Div {
     let body = match view.attendance {
         Load::Loading => muted(tr("recap.loading_attendance")).into_any_element(),
         Load::Failed(_) => muted(attendance_failed()).into_any_element(),
         Load::Ready(Attendance::TurnedOff) => muted(attendance_off()).into_any_element(),
-        Load::Ready(Attendance::Report(records)) if records.is_empty() => {
+        Load::Ready(Attendance::Report(report)) if report.people.is_empty() => {
             muted(tr("recap.no_attendees")).into_any_element()
         }
-        Load::Ready(Attendance::Report(records)) => v_flex()
+        Load::Ready(Attendance::Report(report)) => v_flex()
             .w_full()
-            .gap(px(6.))
-            .child(attendance_header())
-            .children(records.iter().map(|record| attendance_row(record, offset)))
+            .items_start()
+            .gap(px(12.))
+            .child(download_action(
+                "recap-attendance",
+                tr("recap.download_attendance"),
+                RecapDownload::Attendance,
+                view.attendance_state,
+                run,
+            ))
+            .child(attendance_summary(report))
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap(px(6.))
+                    .child(attendance_header())
+                    .children(
+                        report
+                            .people
+                            .iter()
+                            .map(|person| attendance_row(person, meeting_offset(report))),
+                    ),
+            )
             .into_any_element(),
     };
     section(tr("recap.attendance")).child(body)
@@ -534,7 +634,7 @@ pub fn render_recap(view: RecapView, run: &RecapRun) -> AnyElement {
                             column.child(recording_section(&view, run))
                         })
                         .child(transcript_section(&view, run))
-                        .child(attendance_section(&view, offset)),
+                        .child(attendance_section(&view, run)),
                 )
             })
             .children(files_section(&view))

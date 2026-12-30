@@ -76,6 +76,28 @@ pub enum TeamMemberOutcome {
     LastOwner,
 }
 
+/// What an owner does with a whole team.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TeamChange {
+    Edit {
+        name: Option<String>,
+        description: Option<String>,
+        /// From [`TeamCreation`].
+        check_name: bool,
+    },
+    Archive {
+        read_only_site: bool,
+    },
+    Restore,
+    Delete,
+}
+
+fn team_edit_body(name: Option<&str>, description: Option<&str>, check_name: bool) -> Value {
+    let mut body = channel_edit_body(ChannelEdit { name, description });
+    body["validationRequired"] = json!(check_name);
+    body
+}
+
 /// The role number of a plain member in a bulk add; 1 is an owner.
 const MEMBER_ROLE: u8 = 0;
 const ADD_MEMBERS_BATCH: usize = 25;
@@ -276,9 +298,9 @@ pub fn private_channel_body(channel: &NewChannel<'_>) -> Value {
 }
 
 pub struct TeamAdmin<T: CsaTransport = SessionTransport> {
-    middle_tier: T,
+    pub(crate) middle_tier: T,
     provisioning: T,
-    region: String,
+    pub(crate) region: String,
 }
 
 impl TeamAdmin<SessionTransport> {
@@ -454,6 +476,57 @@ impl<T: CsaTransport> TeamAdmin<T> {
             TeamMemberOutcome::Changed => LeaveTeamOutcome::Left,
             TeamMemberOutcome::LastOwner => LeaveTeamOutcome::LastOwner,
         })
+    }
+
+    pub async fn change_team(
+        &self,
+        team_thread_id: &str,
+        group_id: &str,
+        change: &TeamChange,
+    ) -> Result<()> {
+        let team = format!(
+            "https://teams.cloud.microsoft/api/mt/{}/beta/teams/{}",
+            self.region,
+            encode(team_thread_id)
+        );
+        let group = format!(
+            "https://teams.cloud.microsoft/fabric/{}/templates/api/groups/{}",
+            self.region,
+            encode(group_id)
+        );
+        let (service, request) = match change {
+            TeamChange::Edit {
+                name,
+                description,
+                check_name,
+            } => {
+                let body = team_edit_body(name.as_deref(), description.as_deref(), *check_name);
+                (
+                    &self.middle_tier,
+                    Request::with_body(Method::Patch, team, body),
+                )
+            }
+            TeamChange::Archive { read_only_site } => {
+                let site = if *read_only_site {
+                    "?setSpoSiteReadOnlyForMembers=true"
+                } else {
+                    ""
+                };
+                let url = format!("{group}/archive{site}");
+                (
+                    &self.provisioning,
+                    Request::with_body(Method::Post, url, Value::Null),
+                )
+            }
+            TeamChange::Restore => (
+                &self.provisioning,
+                Request::with_body(Method::Post, format!("{group}/unarchive"), Value::Null),
+            ),
+            TeamChange::Delete => (&self.middle_tier, Request::delete(format!("{team}/delete"))),
+        };
+        let answer = service.send(with_headers(request)).await?;
+        refusal(&answer.body, "team change")?;
+        ensure_success(&answer)
     }
 
     pub async fn change_team_member(

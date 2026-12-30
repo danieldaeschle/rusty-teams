@@ -45,6 +45,34 @@ const EMPTY_ICON_SIZE: f32 = 72.;
 const EMAIL_INVITE_PREFIX: &str = "email:";
 const BOT_PREFIX: &str = "28:";
 
+/// The people of the organization that `query` finds. Nobody when the search fails.
+pub fn find_people(app: &Entity<AppState>, query: &str, cx: &App) -> Task<Vec<Pick>> {
+    let state = app.read(cx);
+    if state.mode.demo {
+        return Task::ready(
+            crate::demo::mention_candidates("", query, None)
+                .into_iter()
+                .filter_map(pick_from_candidate)
+                .collect(),
+        );
+    }
+    let Some(engine) = state.engine.clone() else {
+        return Task::ready(Vec::new());
+    };
+    let query = query.to_owned();
+    let receiver = runtime::spawn(async move {
+        let users = engine.search_people(&query).await.unwrap_or_default();
+        users
+            .into_iter()
+            .filter_map(|user| {
+                let organization = engine.known_organization(&user.id);
+                pick_from_user(user, organization)
+            })
+            .collect()
+    });
+    cx.background_spawn(async move { receiver.await.unwrap_or_default() })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
     pub user_id: String,

@@ -925,12 +925,15 @@ impl CallLauncher {
         &self,
         event_id: &str,
         ical_uid: Option<&str>,
+        cancel_note: Option<&str>,
     ) -> Result<(), String> {
         let session = self.ready_engine().await?.session();
-        chatsvc::Calendar::new(&session)
-            .delete_event(event_id, ical_uid)
-            .await
-            .map_err(|error| error.to_string())
+        let calendar = chatsvc::Calendar::new(&session);
+        match cancel_note {
+            Some(note) => calendar.cancel_event(event_id, ical_uid, note).await,
+            None => calendar.delete_event(event_id, ical_uid).await,
+        }
+        .map_err(|error| error.to_string())
     }
 
     pub async fn calendar_view(
