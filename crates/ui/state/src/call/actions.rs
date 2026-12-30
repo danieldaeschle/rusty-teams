@@ -1184,9 +1184,12 @@ impl AppState {
             CallUpdate::Capability(capability) if capability.sensitivity_label.is_some()
         );
         let label_before = call.model.capability.sensitivity_label;
+        let spotlighted_before = call.model.own_spotlight.is_some();
         call.model.apply(update);
         let relabelled = (call.model.capability.sensitivity_label)
             .filter(|label| label_before.is_some_and(|before| before != *label));
+        let spotlighted_now = call.model.own_spotlight.is_some();
+        let active = call.model.is_active();
         let turned: Vec<(calling::Modality, bool)> = turned_off
             .into_iter()
             .map(|(modality, before)| (modality, before, call.model.turned_off_for_me(modality)))
@@ -1202,6 +1205,9 @@ impl AppState {
         if let Some(label) = relabelled.and_then(|id| self.sensitivity_labels.get(id)) {
             let text = tr_with("calls.view.label_changed", &[("label", &label.name)]);
             self.raise_notice(text, None, cx);
+        }
+        if active && spotlighted_before != spotlighted_now {
+            self.own_spotlight_changed(spotlighted_now, cx);
         }
         let Some(call) = self.call.as_mut().filter(|call| call.id == call_id) else {
             return;
@@ -2198,6 +2204,15 @@ impl AppState {
         {
             self.send_call_command(CallCommand::RemoveParticipant { mri });
         }
+    }
+
+    fn own_spotlight_changed(&mut self, spotlighted: bool, cx: &mut Context<Self>) {
+        let key = if spotlighted {
+            "calls.notice.spotlighted"
+        } else {
+            "calls.notice.spotlight_stopped"
+        };
+        self.raise_notice(app_base::ui_locale::tr(key), None, cx);
     }
 
     pub fn toggle_call_spotlight(&mut self, mri: String, _cx: &mut Context<Self>) {
@@ -4336,6 +4351,36 @@ mod tests {
                 "{command:?}"
             );
         }
+    }
+
+    #[gpui_kit::test]
+    fn own_spotlight_change_raises_and_clears_notice(cx: &mut TestAppContext) {
+        let (app, _control) = app_with_commands(cx, live_meeting(false), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let own_mri = state.call.as_ref().unwrap().model.own_mri.clone().unwrap();
+                state.apply_call_update(
+                    7,
+                    CallUpdate::Roster(vec![guest(&own_mri, "Me", false, true)]),
+                    cx,
+                );
+                assert_eq!(
+                    state.notice.as_ref().map(|notice| notice.text.as_str()),
+                    Some(
+                        "You're spotlighted. Your video is highlighted for everyone in the meeting."
+                    )
+                );
+                state.apply_call_update(
+                    7,
+                    CallUpdate::Roster(vec![guest(&own_mri, "Me", false, false)]),
+                    cx,
+                );
+                assert_eq!(
+                    state.notice.as_ref().map(|notice| notice.text.as_str()),
+                    Some("You're no longer spotlighted")
+                );
+            })
+        });
     }
 
     #[gpui_kit::test]

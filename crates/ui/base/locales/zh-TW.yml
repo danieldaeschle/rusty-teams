@@ -783,6 +783,8 @@ calls:
     role_title: "變更角色?"
   camera_blocked_by_windows: "Windows 封鎖傳統型應用程式使用相機。請在 Windows 設定的「隱私權與安全性」>「相機」中允許。"
   notice:
+    spotlighted: "你已被設為焦點。你的視訊已向會議中的所有人醒目顯示。"
+    spotlight_stopped: "你已不再處於焦點"
     card_outdated: "此卡片已過期。未執行任何動作。"
     not_connected: 尚未連線至 Teams
     already_in_call: "您已在通話中"

@@ -783,6 +783,8 @@ calls:
     role_title: "هل تريد تغيير الدور؟"
   camera_blocked_by_windows: "يحظر Windows الكاميرا على تطبيقات سطح المكتب. اسمح بها في إعدادات Windows ضمن الخصوصية والأمان > الكاميرا."
   notice:
+    spotlighted: "تم تسليط الضوء عليك. الفيديو الخاص بك مميز للجميع في الاجتماع."
+    spotlight_stopped: "لم يعد مسلطا عليك الضوء"
     card_outdated: "هذه البطاقة قديمة. لم يتم تنفيذ أي شيء."
     not_connected: لم يتم الاتصال بـ Teams بعد
     already_in_call: "أنت بالفعل في مكالمة"

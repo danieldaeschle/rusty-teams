@@ -783,6 +783,8 @@ calls:
     role_title: "Change role?"
   camera_blocked_by_windows: "Windows blocks the camera for desktop apps. Allow it in Windows Settings under Privacy & security > Camera."
   notice:
+    spotlighted: "You're spotlighted. Your video is highlighted for everyone in the meeting."
+    spotlight_stopped: "You're no longer spotlighted"
     card_outdated: "This card is outdated. Nothing was done."
     not_connected: Not connected to Teams yet
     already_in_call: "You're already in a call"

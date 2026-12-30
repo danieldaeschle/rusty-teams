@@ -783,6 +783,8 @@ calls:
     role_title: "Alterar função?"
   camera_blocked_by_windows: "O Windows bloqueia a câmera para aplicativos da área de trabalho. Permita o acesso nas Configurações do Windows em Privacidade e segurança > Câmera."
   notice:
+    spotlighted: "Você está em destaque. Seu vídeo está destacado para todos na reunião."
+    spotlight_stopped: "Você não está mais em destaque"
     card_outdated: "Este cartão está desatualizado. Nada foi feito."
     not_connected: Ainda não conectado ao Teams
     already_in_call: "Você já está em uma chamada"

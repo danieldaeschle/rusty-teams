@@ -783,6 +783,8 @@ calls:
     role_title: "Zmeniť rolu?"
   camera_blocked_by_windows: "Systém Windows blokuje kameru pre počítačové aplikácie. Povoľte ju v Nastaveniach Windowsu v časti Ochrana osobných údajov a zabezpečenie > Kamera."
   notice:
+    spotlighted: "Ste v popredí. Vaše video je zvýraznené pre všetkých na schôdzi."
+    spotlight_stopped: "Už nie ste v popredí"
     card_outdated: "Táto karta je neaktuálna. Nič sa nevykonalo."
     not_connected: Zatiaľ nie ste pripojení k Teams
     already_in_call: "Už ste v hovore"

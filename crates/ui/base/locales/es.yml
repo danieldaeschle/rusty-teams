@@ -446,6 +446,8 @@ install:
   download_failed: "La descarga de la actualización ha fallado: %{detail}"
 calls:
   notice:
+    spotlighted: "Estás destacado. Tu video está resaltado para todos en la reunión."
+    spotlight_stopped: "Ya no estás destacado"
     not_connected: Aún no hay conexión con Teams
     already_in_call: "Ya estás en una llamada"
     call_elsewhere: "Ya estás en una llamada en otra organización"

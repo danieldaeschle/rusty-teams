@@ -435,6 +435,8 @@ install:
   download_failed: "Downloaden van de update is mislukt: %{detail}"
 calls:
   notice:
+    spotlighted: "Je staat in de schijnwerpers. Je video wordt voor iedereen in de vergadering uitgelicht."
+    spotlight_stopped: "Je staat niet meer in de schijnwerpers"
     not_connected: Nog niet verbonden met Teams
     already_in_call: "Je bent al in een gesprek"
     call_elsewhere: "Je bent al in een gesprek in een andere organisatie"

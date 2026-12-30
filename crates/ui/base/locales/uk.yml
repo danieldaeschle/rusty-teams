@@ -783,6 +783,8 @@ calls:
     role_title: "Змінити роль?"
   camera_blocked_by_windows: "Windows блокує камеру для класичних програм. Дозвольте доступ у параметрах Windows: Конфіденційність і безпека > Камера."
   notice:
+    spotlighted: "Вас виділено. Ваше відео підсвічено для всіх учасників наради."
+    spotlight_stopped: "Вас більше не виділено"
     card_outdated: "Ця картка застаріла. Нічого не зроблено."
     not_connected: Ще немає з’єднання з Teams
     already_in_call: "Ви вже у виклику"

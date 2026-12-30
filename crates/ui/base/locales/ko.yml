@@ -783,6 +783,8 @@ calls:
     role_title: "역할을 변경하시겠습니까?"
   camera_blocked_by_windows: "Windows에서 데스크톱 앱의 카메라 사용을 차단하고 있습니다. Windows 설정의 개인 정보 및 보안 > 카메라에서 허용하세요."
   notice:
+    spotlighted: "스포트라이트가 적용되었습니다. 모임의 모든 사람에게 내 비디오가 강조 표시됩니다."
+    spotlight_stopped: "더 이상 스포트라이트가 적용되지 않습니다"
     card_outdated: "이 카드는 더 이상 유효하지 않습니다. 아무 작업도 수행되지 않았습니다."
     not_connected: "아직 Teams에 연결되지 않았습니다"
     already_in_call: "이미 통화 중입니다"

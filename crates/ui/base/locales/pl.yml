@@ -783,6 +783,8 @@ calls:
     role_title: "Zmienić rolę?"
   camera_blocked_by_windows: "System Windows blokuje kamerę dla aplikacji klasycznych. Zezwól na nią w Ustawieniach systemu Windows: Prywatność i zabezpieczenia > Kamera."
   notice:
+    spotlighted: "Jesteś wyróżniony. Twoje wideo jest wyróżnione dla wszystkich na spotkaniu."
+    spotlight_stopped: "Nie jesteś już wyróżniony"
     card_outdated: "Ta karta jest nieaktualna. Nic nie zrobiono."
     not_connected: Jeszcze nie połączono z Teams
     already_in_call: "Jesteś już w rozmowie"
