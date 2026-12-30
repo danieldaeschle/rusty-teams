@@ -10,7 +10,8 @@ use crate::CalendarState;
 use crate::call::agenda::demo_events;
 use crate::call::calendar::{demo_anchor, same_source_event};
 use crate::call::week_grid::{
-    CalendarSpan, WeekLayout, dates_range, local_midnight, visible_dates, week_start,
+    CalendarSpan, WeekLayout, dates_range, first_of_month, local_midnight, month_shown,
+    visible_dates, week_start,
 };
 use crate::google_calendar_sync::FailedCalendar;
 
@@ -382,7 +383,7 @@ impl CalendarState {
         self.calendar_mini_month.unwrap_or_else(|| {
             let dates = self.calendar_dates();
             let middle = dates.get(dates.len() / 2).copied();
-            crate::call::week_grid::first_of_month(middle.unwrap_or_else(|| self.calendar_start()))
+            first_of_month(middle.unwrap_or_else(|| self.calendar_start()))
         })
     }
 
@@ -489,13 +490,7 @@ impl CalendarState {
 
     /// Span chosen from the view menu; remembered as the last used span.
     pub fn set_calendar_span(&mut self, span: CalendarSpan, cx: &mut Context<Self>) {
-        let today = Local::now().date_naive();
-        let start = self.calendar_start();
-        let anchor = if self.calendar_shows_today() {
-            today
-        } else {
-            start
-        };
+        let anchor = self.date_in_view();
         self.calendar_week.peek_target = None;
         self.calendar_week.span_before_peek = None;
         self.calendar_week.span = span;
@@ -509,6 +504,20 @@ impl CalendarState {
             self.request_calendar_scroll_to_now(cx);
         }
         self.load_calendar_week(cx);
+    }
+
+    /// The date that stays in view when the calendar switches to another span.
+    fn date_in_view(&self) -> NaiveDate {
+        let today = Local::now().date_naive();
+        let start = self.calendar_start();
+        // A month also draws some days of the months around it.
+        let (first, shows_today) = if self.calendar_week.span == CalendarSpan::Month {
+            let month = month_shown(start);
+            (month, first_of_month(today) == month)
+        } else {
+            (start, self.calendar_shows_today())
+        };
+        if shows_today { today } else { first }
     }
 
     pub fn show_calendar_date(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
@@ -1467,6 +1476,31 @@ mod tests {
                 let expected = month_before(state.calendar_start());
                 state.shift_calendar_by_months(-1, cx);
                 assert_eq!(state.calendar_start(), expected, "after another view");
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_shown_range_stays_when_a_setting_or_the_view_changes(cx: &mut TestAppContext) {
+        use crate::call::week_grid::{CalendarSpan, month_shown};
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let (_app_state, app) = calendar_with(store, mode, cx);
+        let march = |day| chrono::NaiveDate::from_ymd_opt(2026, 3, day).unwrap();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_calendar_span(CalendarSpan::Month, cx);
+                state.show_calendar_date(march(15), cx);
+                state.update_calendar_prefs(|_| (), cx);
+                assert_eq!(month_shown(state.calendar_start()), march(1));
+                state.set_calendar_span(CalendarSpan::Month, cx);
+                assert_eq!(month_shown(state.calendar_start()), march(1));
+                state.set_calendar_span(CalendarSpan::Day, cx);
+                assert_eq!(state.calendar_start(), march(1));
             })
         });
     }
