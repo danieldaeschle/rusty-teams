@@ -12,7 +12,7 @@
     <application
         android:allowBackup="false"
         android:label="Rusty Teams (Exp)"
-        android:hasCode="true">
+        android:hasCode="false">
 
         <!-- Custom hosts using gpui-mobile should extend dev.gpui.mobile.GpuiInputActivity
              for multistage IME composition via native InputConnection. -->
