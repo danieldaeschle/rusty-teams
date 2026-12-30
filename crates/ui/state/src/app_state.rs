@@ -1313,6 +1313,41 @@ impl AppState {
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.mode.read_only {
+            self.raise_notice(app_base::ui_locale::tr("state.read_only.chat"), None, cx);
+            return;
+        }
+        if self.engine.is_none()
+            && !self.mode.demo
+            && let Some(session) = self.personal_session.clone()
+        {
+            let previous = self.directory.section_settings;
+            let mut updated = previous;
+            updated.set(section, enabled);
+            self.apply_section_settings(updated, cx);
+            self.run_chat_action(
+                app_base::ui_locale::tr("state.label.chat_list_setting"),
+                async move {
+                    let transport = chatsvc::personal::PersonalCookieTransport::new(&session);
+                    chatsvc::UserSettings::for_personal(transport)
+                        .set_chat_section(section, enabled)
+                        .await
+                        .map_err(Into::into)
+                },
+                move |state, cx| {
+                    if let Ok(stored) = teams_core::stored_section_settings(&state.store) {
+                        state.apply_section_settings(stored, cx);
+                    } else if state.directory.section_settings == updated {
+                        state.apply_section_settings(previous, cx);
+                    }
+                },
+                move |state, _| {
+                    let _ = teams_core::store_section_settings(&state.store, &updated);
+                },
+                cx,
+            );
+            return;
+        }
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
@@ -1340,6 +1375,33 @@ impl AppState {
     }
 
     pub fn set_skin_tone(&mut self, tone: u8, cx: &mut Context<Self>) {
+        if self.mode.read_only {
+            self.raise_notice(app_base::ui_locale::tr("state.read_only.chat"), None, cx);
+            return;
+        }
+        if self.engine.is_none()
+            && !self.mode.demo
+            && let Some(session) = self.personal_session.clone()
+        {
+            let previous = teams_core::skin_tone(&self.store);
+            let _ = teams_core::store_account_skin_tone(&self.store, tone);
+            self.run_chat_action(
+                app_base::ui_locale::tr("state.label.skin_tone"),
+                async move {
+                    let transport = chatsvc::personal::PersonalCookieTransport::new(&session);
+                    chatsvc::UserSettings::for_personal(transport)
+                        .set_skin_tone(tone)
+                        .await
+                        .map_err(Into::into)
+                },
+                move |state, _| {
+                    let _ = teams_core::store_account_skin_tone(&state.store, previous);
+                },
+                |_, _| {},
+                cx,
+            );
+            return;
+        }
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
