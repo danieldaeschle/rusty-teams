@@ -1300,6 +1300,7 @@ state:
     limit_reached: "De limiet voor tags in dit team of voor personen in een tag is bereikt."
     outdated: "Iemand anders heeft deze tag gewijzigd. De tags zijn opnieuw geladen."
   channel:
+    max_pinned_messages: "Het maximum aantal %{count} vastgemaakte berichten is bereikt. Maak een bericht los om een nieuw bericht vast te maken."
     manage_tags: "Tags beheren"
 workflows_dialog:
   title: "Werkstromen"

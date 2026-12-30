@@ -2928,6 +2928,7 @@ state:
   restore_failed: "메시지 복원에 실패했습니다. 다시 시도하세요."
   share_outlook: "Outlook에 공유"
   channel:
+    max_pinned_messages: "최대 %{count}개의 고정된 메시지에 도달했습니다. 새 메시지를 고정하려면 메시지 하나를 고정 해제하세요."
     notifications: "채널 알림"
     pin: "고정"
     unpin: "고정 해제"

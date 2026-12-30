@@ -2928,6 +2928,7 @@ state:
   restore_failed: "Khôi phục tin nhắn không thành công. Vui lòng thử lại"
   share_outlook: "Chia sẻ với Outlook"
   channel:
+    max_pinned_messages: "Đã đạt tối đa %{count} tin nhắn được ghim. Bỏ ghim tin nhắn để ghim tin nhắn mới."
     notifications: "Thông báo về kênh"
     pin: "Ghim"
     unpin: "Bỏ ghim"

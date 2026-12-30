@@ -2928,6 +2928,7 @@ state:
   restore_failed: "Przywrócenie wiadomości nie powiodło się. Spróbuj ponownie"
   share_outlook: "Udostępnij w programie Outlook"
   channel:
+    max_pinned_messages: "Osiągnięto maksymalną liczbę przypiętych wiadomości (%{count}). Odepnij wiadomość, aby przypiąć nową."
     notifications: "Powiadomienia kanału"
     pin: "Przypnij"
     unpin: "Odepnij"

@@ -1315,6 +1315,7 @@ state:
     limit_reached: "Se ha alcanzado el límite de etiquetas del equipo o de personas en una etiqueta."
     outdated: "Otra persona ha cambiado esta etiqueta. Las etiquetas se han vuelto a cargar."
   channel:
+    max_pinned_messages: "Se alcanzó el máximo de %{count} mensajes anclados. Desancle un mensaje para anclar uno nuevo."
     manage_tags: "Administrar etiquetas"
 workflows_dialog:
   title: "Flujos de trabajo"
