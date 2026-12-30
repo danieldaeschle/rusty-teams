@@ -497,8 +497,8 @@ impl CallEngine {
         let stay_awake = crate::awake::StayAwake::new();
         timeline.record(
             "stay awake",
-            if stay_awake.holding() {
-                "system and display kept awake"
+            if stay_awake.requested() {
+                "asked to keep the system and display awake"
             } else {
                 "not available"
             },
