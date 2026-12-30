@@ -20,6 +20,7 @@ use super::reminder_time_dialog::open_reminder_time;
 use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::{icon, symbol};
 use crate::app_state::AppState;
+use crate::emoticons::without_tone;
 use crate::forward_selection::{forward_label, multiple_messages_label, this_message_label};
 use crate::i18n::{tr, tr_with};
 use crate::post_follow::follow_label;
@@ -122,6 +123,12 @@ pub(super) fn bar_button(id: ElementId, name: String) -> Stateful<Div> {
         .hover(|button| button.bg(theme::popup_hover()))
 }
 
+/// Whether a press takes the own reaction back: it does so in any skin tone.
+fn has_reacted(mine: &HashSet<String>, glyph: &str) -> bool {
+    let wanted = without_tone(&reaction_glyph(glyph));
+    mine.iter().any(|own| without_tone(own) == wanted)
+}
+
 pub(super) fn reaction_button(
     menu: &MessageMenu,
     glyph: &str,
@@ -134,7 +141,7 @@ pub(super) fn reaction_button(
         element_id(&format!("quick-reaction-{index}"), &menu.key),
         emoji_name(glyph),
     )
-    .aria_toggled(selected.into())
+    .aria_toggled(has_reacted(&menu.mine, glyph).into())
     .text_size(px(17.))
     .font_family(theme::EMOJI_FONT_FAMILY)
     .when(selected, |button| button.bg(theme::reaction_on_own()))
@@ -754,4 +761,18 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
         })
         .children(children);
     toolbar_slot(element_id("message-toolbar", &menu.key), hover, bar).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_reacted;
+
+    #[test]
+    fn a_reaction_is_the_own_one_in_any_skin_tone() {
+        let mine = |glyph: &str| [glyph.to_owned()].into();
+        assert!(has_reacted(&mine("👍"), "👍🏽"));
+        assert!(has_reacted(&mine("👍🏽"), "👍"));
+        assert!(has_reacted(&mine("❤"), "❤\u{FE0F}"));
+        assert!(!has_reacted(&mine("👍"), "👏🏽"));
+    }
 }

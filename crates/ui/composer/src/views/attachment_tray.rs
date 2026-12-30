@@ -1290,7 +1290,7 @@ pub fn inline_preview(
                             window.prevent_default();
                             cx.stop_propagation();
                         })
-                        .on_click(move |_, window, cx| remove(window, cx)),
+                        .on_press(move |_, window, cx| remove(window, cx)),
                 ),
         )
         .into_any_element()
@@ -1331,7 +1331,7 @@ fn alt_button(id: u64, alt: AltButton, group: SharedString) -> Stateful<Div> {
             window.prevent_default();
             cx.stop_propagation();
         })
-        .on_click(move |_, window, cx| open(window, cx))
+        .on_press(move |_, window, cx| open(window, cx))
 }
 
 fn chip<T: 'static>(
