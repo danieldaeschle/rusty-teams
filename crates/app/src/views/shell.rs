@@ -144,6 +144,15 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
             })
         },
     });
+    cx.set_global(app_base::open_link::WebLinks(|url, cx| {
+        let url = url.to_owned();
+        // The state may be updating right now.
+        cx.defer(move |cx| {
+            let handle = &cx.global::<crate::app_state::AppHandle>().0;
+            let store = handle.read(cx).store.clone();
+            crate::external_browser::open_url(cx, &store, &url);
+        });
+    }));
     cx.set_global(RenderHooks {
         open_profile_link: |url, position, cx| {
             super::profile_card::open_profile_link(url, position, cx)

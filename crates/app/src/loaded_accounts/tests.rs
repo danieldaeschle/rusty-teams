@@ -214,3 +214,13 @@ fn an_account_that_is_not_signed_in_has_the_menu_that_leads_back(cx: &mut TestAp
     window.update(|_, cx| install_globals(&first, UserInput::new(), cx));
     assert!(shown(window));
 }
+
+#[gpui_kit::test]
+fn a_link_opened_while_the_state_changes_reaches_the_browser(cx: &mut TestAppContext) {
+    let (_, first, _second) = two_accounts(cx);
+    cx.update(|cx| install_globals(&first, UserInput::new(), cx));
+    let sheet = "https://contoso.sharepoint.com/sites/Dev/costs.xlsx";
+    first.update(cx, |_, cx| app_base::open_link::open_url(cx, sheet));
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url(), Some(format!("{sheet}?web=1")));
+}

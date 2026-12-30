@@ -53,6 +53,14 @@ impl OpenDocument {
     }
 }
 
+/// SharePoint sends an Office file or a PDF as a download unless the link asks for its page.
+pub fn browser_page(url: &str) -> String {
+    let downloads =
+        url::Url::parse(url).is_ok_and(|url| url.query_pairs().any(|(key, _)| key == "download"));
+    let document = OpenDocument::new(url, None).filter(|_| !downloads);
+    document.map_or_else(|| url.to_owned(), |document| document.page_url)
+}
+
 /// Opens a file where the user wants Office files: in the app, the browser or its desktop app.
 pub fn open_file(url: &str, name: &str, cx: &mut App) {
     if open_preferred_in_app(url, name, cx) {
@@ -132,6 +140,19 @@ mod tests {
         let plan = OpenDocument::new(plan, None).unwrap();
         assert_eq!(plan.name.as_deref(), Some("our plan.docx"));
         assert_eq!(plan.kind, FileKind::Word);
+    }
+
+    #[test]
+    fn the_browser_shows_a_document_and_downloads_only_when_asked() {
+        let sheet = "https://contoso.sharepoint.com/sites/Dev/costs.xlsx";
+        assert_eq!(browser_page(sheet), format!("{sheet}?web=1"));
+        for unchanged in [
+            "https://contoso.sharepoint.com/sites/Dev/costs.xlsx?download=1",
+            "https://contoso.sharepoint.com/sites/Dev/a.zip",
+            "https://example.com/costs.xlsx",
+        ] {
+            assert_eq!(browser_page(unchanged), unchanged);
+        }
     }
 
     #[test]
