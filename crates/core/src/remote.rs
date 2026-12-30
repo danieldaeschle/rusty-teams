@@ -64,6 +64,10 @@ pub struct DeltaPage {
 pub struct ChatsPage {
     pub items: Vec<Chat>,
     pub next_link: Option<String>,
+    /// What the first row is sorted by: nothing in the list changed later.
+    pub sorted_from: Option<DateTime<Utc>>,
+    /// Nothing on the pages after this one changed later. Only the chat service says so.
+    pub sorted_down_to: Option<DateTime<Utc>>,
 }
 
 #[allow(async_fn_in_trait)]
@@ -2734,6 +2738,8 @@ impl From<graph::Page<Chat>> for ChatsPage {
         ChatsPage {
             items: page.items,
             next_link: page.next_link,
+            sorted_from: None,
+            sorted_down_to: None,
         }
     }
 }

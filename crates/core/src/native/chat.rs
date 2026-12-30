@@ -132,6 +132,7 @@ pub fn graph_chat(conversation: &Value, members: Vec<Value>, bots: Vec<Value>) -
         "chatType": kind,
         "createdDateTime": created,
         "lastUpdatedDateTime": last_updated,
+        "lastChangeDateTime": millis_text(&conversation["lastUpdatedMessageVersion"]),
         "members": members,
         "bots": bots,
         "lastMessagePreview": preview,
@@ -316,8 +317,17 @@ fn read_time(millis: i64) -> Option<String> {
 }
 
 fn millis_text(value: &Value) -> Option<String> {
-    let millis = value.as_i64().or_else(|| value.as_str()?.parse().ok())?;
-    read_time(millis)
+    read_time(millis(value)?)
+}
+
+fn millis(value: &Value) -> Option<i64> {
+    value.as_i64().or_else(|| value.as_str()?.parse().ok())
+}
+
+/// The time the chat service sorts its list by, newest first. Never before the last change of a
+/// message.
+pub fn sorted_by(conversation: &Value) -> Option<DateTime<Utc>> {
+    DateTime::from_timestamp_millis(millis(&conversation["version"])?)
 }
 
 fn rfc3339(text: &str) -> Option<String> {
@@ -470,9 +480,19 @@ mod tests {
     }
 
     #[test]
+    fn a_conversation_says_what_it_is_sorted_by() {
+        for version in [json!(1794474999035i64), json!("1794474999035")] {
+            let time = sorted_by(&json!({"version": version})).unwrap();
+            assert_eq!(time.timestamp_millis(), 1794474999035);
+        }
+        assert_eq!(sorted_by(&json!({})), None);
+    }
+
+    #[test]
     fn a_group_chat_keeps_the_picture_it_set_from_a_chat_service_host() {
         let picture = "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-weu-d1-abc/views/avatar_fullsize";
         let mut group = conversation("19:a@thread.v2", "Chat");
+        group["lastUpdatedMessageVersion"] = json!(1794474999021i64);
         group["threadProperties"]["picture"] = json!(format!("URL@{picture}"));
         let record = chat_record(&graph_chat(&group, Vec::new(), Vec::new()).unwrap(), "me");
         assert_eq!(record.picture_url.as_deref(), Some(picture));
@@ -481,6 +501,8 @@ mod tests {
         group["threadProperties"]["chatModalityType"] = json!("Conversational");
         let chat = graph_chat(&group, Vec::new(), Vec::new()).unwrap();
         assert_eq!(chat.threaded, Some(true));
+        let changed = chat.last_change_date_time.unwrap();
+        assert_eq!(changed.timestamp_millis(), 1794474999021);
 
         group["threadProperties"]["picture"] =
             json!("URL@https://evil.example/v1/objects/x/views/avatar_fullsize");

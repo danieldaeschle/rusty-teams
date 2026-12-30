@@ -52,7 +52,7 @@ fn line(item: &Value) -> String {
         Some(_) => format!("{}: ", text_of(item, "sender")),
         None => String::new(),
     };
-    let what = ["preview", "outcome", "join_url"]
+    let what = ["preview", "outcome", "join_url", "state"]
         .into_iter()
         .map(|field| text_of(item, field))
         .find(|text| !text.is_empty())
