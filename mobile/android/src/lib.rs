@@ -96,7 +96,11 @@ pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeTakeAction(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
 ) -> i32 {
-    PENDING_JAVA_ACTION.swap(0, Ordering::SeqCst) as i32
+    let action = PENDING_JAVA_ACTION.swap(0, Ordering::SeqCst) as i32;
+    if action != 0 {
+        log::info!("nativeTakeAction -> {action}");
+    }
+    action
 }
 
 #[cfg(target_os = "android")]
@@ -420,6 +424,10 @@ impl MobileShell {
     }
 
     fn start_sign_in(&mut self, personal: bool, cx: &mut Context<Self>) {
+        log::info!(
+            "start_sign_in clicked: {}",
+            if personal { "personal" } else { "work" }
+        );
         #[cfg(target_os = "android")]
         PENDING_JAVA_ACTION.store(if personal { 1 } else { 2 }, Ordering::SeqCst);
         let _ = personal;

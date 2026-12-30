@@ -1,5 +1,6 @@
 package dev.gpui.mobile;
 
+import android.app.Dialog;
 import android.app.NativeActivity;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -39,7 +40,7 @@ import android.window.OnBackInvokedDispatcher;
 /** NativeActivity with a UI-thread InputConnection for multistage IMEs. */
 public class GpuiInputActivity extends NativeActivity {
     private InputProxy input;
-    private LinearLayout signInOverlay;
+    private Dialog signInDialog;
     private WebView signInWebView;
     private String signInMode = "";
     private boolean signInReported = false;
@@ -50,10 +51,13 @@ public class GpuiInputActivity extends NativeActivity {
         @Override public void run() {
             int action = nativeTakeAction();
             if (action == 1) {
+                android.util.Log.i("rusty-teams-android", "actionPoller: opening personal sign-in");
                 showSignInWebView("https://teams.live.com/v2/", "personal");
             } else if (action == 2) {
+                android.util.Log.i("rusty-teams-android", "actionPoller: opening work sign-in");
                 showSignInWebView("https://teams.cloud.microsoft/", "work");
             } else if (action == 3) {
+                android.util.Log.i("rusty-teams-android", "actionPoller: clearing sign-in session");
                 clearSignInSession();
             }
             actionHandler.postDelayed(this, 100);
@@ -97,6 +101,7 @@ public class GpuiInputActivity extends NativeActivity {
 
     @Override protected void onResume() {
         super.onResume();
+        actionHandler.removeCallbacks(actionPoller);
         actionHandler.postDelayed(actionPoller, 100);
     }
 
@@ -106,7 +111,7 @@ public class GpuiInputActivity extends NativeActivity {
     }
 
     private boolean consumeWebViewBack() {
-        if (signInOverlay != null && signInOverlay.getVisibility() == View.VISIBLE) {
+        if (signInDialog != null && signInDialog.isShowing()) {
             if (signInWebView != null && signInWebView.canGoBack()) {
                 signInWebView.goBack();
             } else {
@@ -221,26 +226,55 @@ public class GpuiInputActivity extends NativeActivity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             container.addView(webView, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-            addContentView(container, new ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-            signInOverlay = container;
+            Dialog dialog = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar);
+            dialog.setContentView(container, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            dialog.setOnKeyListener((d, keyCode, event) -> {
+                if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                    if (signInWebView != null && signInWebView.canGoBack()) {
+                        signInWebView.goBack();
+                    } else {
+                        closeSignInWebView();
+                    }
+                    return true;
+                }
+                return false;
+            });
+            dialog.setOnDismissListener(d -> {
+                if (signInWebView != null) {
+                    signInWebView.stopLoading();
+                    signInWebView.destroy();
+                    signInWebView = null;
+                }
+                signInDialog = null;
+            });
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setLayout(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT);
+                dialog.getWindow().setSoftInputMode(
+                        android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
+
+            signInDialog = dialog;
             signInWebView = webView;
+            dialog.show();
             webView.loadUrl(startUrl);
+            android.util.Log.i("rusty-teams-android", "sign-in dialog shown for " + mode);
         });
     }
 
     private void closeSignInWebView() {
         runOnUiThread(() -> {
-            if (signInWebView != null) {
+            if (signInDialog != null) {
+                Dialog d = signInDialog;
+                signInDialog = null;
+                if (d.isShowing()) d.dismiss();
+            } else if (signInWebView != null) {
                 signInWebView.stopLoading();
                 signInWebView.destroy();
                 signInWebView = null;
-            }
-            if (signInOverlay != null) {
-                ViewGroup parent = (ViewGroup) signInOverlay.getParent();
-                if (parent != null) parent.removeView(signInOverlay);
-                signInOverlay = null;
             }
         });
     }
