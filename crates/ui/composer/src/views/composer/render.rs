@@ -1003,7 +1003,7 @@ impl Render for Composer {
             .children(self.render_reply_strip(cx))
             .children(self.render_edit_strip(cx))
             .children(self.render_urgent_banner(cx))
-            .children(self.render_audience_hint())
+            .children(self.render_audience_hint(cx))
             .children(self.render_meeting_chip())
             .children(self.render_link_preview(cx))
             .child(

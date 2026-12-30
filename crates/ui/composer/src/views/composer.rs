@@ -495,6 +495,9 @@ impl Composer {
             self.on_change(window, cx);
             self.update_emoji(cx);
             self.update_mention(cx);
+            if self.mentions_team_or_channel(cx) {
+                self.load_audience(cx);
+            }
             self.update_slash(cx);
             self.update_link_preview(cx);
             self.schedule_draft_save(cx);
@@ -1746,6 +1749,9 @@ impl Composer {
         self.composed_text = marked;
         if changed {
             self.update_mention(cx);
+            if self.mentions_team_or_channel(cx) {
+                self.load_audience(cx);
+            }
         }
     }
 
