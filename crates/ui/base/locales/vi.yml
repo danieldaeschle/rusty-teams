@@ -2683,7 +2683,6 @@ composer:
     bad_time: "Nhập giờ theo dạng 14:30."
     blocked_blank: "Chưa có gì để lên lịch"
     blocked_chat_thread: "Chưa dùng được trong chuỗi của cuộc trò chuyện"
-    blocked_shared_reply: "Không dùng được khi gửi đến chuỗi và kênh"
     blocked_editing: "Không lên lịch được khi đang chỉnh sửa"
     blocked_upload: "Một tệp chưa được tải lên"
     blocked_new_chat: "Chưa dùng được trong cuộc trò chuyện mới"

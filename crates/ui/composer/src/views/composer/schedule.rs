@@ -96,8 +96,6 @@ impl Composer {
             Some(tr("composer.schedule.blocked_new_chat"))
         } else if self.writes_in_chat_thread(cx) {
             Some(tr("composer.schedule.blocked_chat_thread"))
-        } else if self.shares_in_main() {
-            Some(tr("composer.schedule.blocked_shared_reply"))
         } else if self.editing.is_some() {
             Some(tr("composer.schedule.blocked_editing"))
         } else if self.tray.blocks_send() {
@@ -242,6 +240,8 @@ impl Composer {
             return;
         }
         self.importance = store::MessageImportance::Normal;
+        // As in Teams, a time takes back "thread and channel".
+        self.share_in_main = false;
         let outgoing = self.compose(cx);
         self.scheduling = Some(scheduled_content(&outgoing));
         self.scheduled_files = self.tray.hand_over_files();

@@ -6552,25 +6552,20 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
-    fn a_reply_for_thread_and_channel_cannot_be_scheduled_and_the_choice_stays(
-        cx: &mut TestAppContext,
-    ) {
-        let _guard = crate::i18n::locale_test_lock();
+    fn a_time_takes_back_the_choice_of_thread_and_channel(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {
             composer.update(cx, |composer, cx| {
                 crate::demo::seed(&composer.app.read(cx).store);
                 composer.set_conversation_thread("demo-channel-1-1", Some("root"), window, cx);
                 composer.set_text("later", window, cx);
-                assert_eq!(composer.schedule_blocker(cx), None, "thread only");
                 composer.set_share_in_main(true, cx);
-                assert!(composer.shares_in_main());
-                assert_eq!(
-                    composer.schedule_blocker(cx),
-                    Some(crate::i18n::tr("composer.schedule.blocked_shared_reply"))
-                );
-                composer.set_share_in_main(false, cx);
-                assert_eq!(composer.schedule_blocker(cx), None, "back to thread only");
+                assert_eq!(composer.schedule_blocker(cx), None);
+                composer.open_schedule_picker(cx);
+                assert!(composer.shares_in_main(), "no time is chosen yet");
+                composer.activate_schedule_row(window, cx);
+                assert!(composer.is_scheduling());
+                assert!(!composer.shares_in_main());
             });
         })
         .unwrap();

@@ -2683,7 +2683,6 @@ composer:
     bad_time: "Inserisci un orario come 14:30."
     blocked_blank: Ancora nulla da pianificare
     blocked_chat_thread: "Non ancora disponibile nei thread di una chat"
-    blocked_shared_reply: "Non disponibile con l'invio a thread e canale"
     blocked_editing: Impossibile pianificare durante la modifica
     blocked_upload: "Un file non è ancora stato caricato"
     blocked_new_chat: Non ancora disponibile in una nuova chat

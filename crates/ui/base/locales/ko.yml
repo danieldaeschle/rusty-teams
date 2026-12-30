@@ -2683,7 +2683,6 @@ composer:
     bad_time: "14:30 형식으로 시간을 입력하세요."
     blocked_blank: "아직 예약할 내용이 없습니다"
     blocked_chat_thread: "채팅의 스레드에서는 아직 사용할 수 없습니다"
-    blocked_shared_reply: "스레드 및 채널로 보낼 때는 사용할 수 없습니다"
     blocked_editing: "편집 중에는 예약할 수 없습니다"
     blocked_upload: "아직 업로드되지 않은 파일이 있습니다"
     blocked_new_chat: "새 채팅에서는 아직 사용할 수 없습니다"

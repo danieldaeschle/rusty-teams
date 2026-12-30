@@ -2683,7 +2683,6 @@ composer:
     bad_time: 14:30 gibi bir saat girin.
     blocked_blank: Henüz zamanlanacak bir şey yok
     blocked_chat_thread: "Sohbet konularında henüz kullanılamıyor"
-    blocked_shared_reply: "Konu ve kanala gönderirken kullanılamaz"
     blocked_editing: Düzenlerken zamanlanamaz
     blocked_upload: "Bir dosya henüz yüklenmedi"
     blocked_new_chat: Yeni bir sohbette henüz kullanılamıyor
