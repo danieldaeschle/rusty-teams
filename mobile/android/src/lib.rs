@@ -43,6 +43,8 @@ static INSET_DIRTY: AtomicBool = AtomicBool::new(false);
 static IME_EVENTS: Mutex<Vec<ImeAction>> = Mutex::new(Vec::new());
 #[cfg(target_os = "android")]
 static IME_DIRTY: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "android")]
+static PULL_REFRESH_DIRTY: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "android")]
 enum ImeAction {
@@ -297,6 +299,15 @@ pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeOnSyncMessages(
         ));
         SYNC_DIRTY.store(true, Ordering::SeqCst);
     }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeRequestRefresh(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+) {
+    PULL_REFRESH_DIRTY.store(true, Ordering::SeqCst);
 }
 
 #[cfg(target_os = "android")]
@@ -693,6 +704,30 @@ impl MobileShell {
         self.open_chat = Some(index);
         self.call_notice = None;
         cx.notify();
+    }
+
+    fn quiet_sync_tick(&mut self, poll_messages: bool, cx: &mut Context<Self>) {
+        if self.account_mode.as_deref() != Some("personal") || self.account_label.is_none() {
+            return;
+        }
+        #[cfg(target_os = "android")]
+        {
+            if poll_messages
+                && let Some(idx) = self.open_chat
+                && let Some(chat) = self.chats.get(idx)
+                && chat.is_live
+            {
+                if let Ok(mut arg) = PENDING_SYNC_ARG.lock() {
+                    *arg = Some(chat.id.clone());
+                }
+                PENDING_JAVA_ACTION.store(5, Ordering::SeqCst);
+                let _ = cx;
+                return;
+            }
+            // Only queue a quiet background chat-list sync if no other action is pending.
+            let _ = PENDING_JAVA_ACTION.compare_exchange(0, 4, Ordering::SeqCst, Ordering::SeqCst);
+        }
+        let _ = cx;
     }
 
     fn request_sync_chats(&mut self, cx: &mut Context<Self>) {
@@ -2213,7 +2248,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v10-m7-polish"
+    "android-gpui-v11-m7-live"
 }
 
 #[cfg(target_os = "android")]
@@ -2240,14 +2275,36 @@ fn android_main(app: android_activity::AndroidApp) {
             let entity = cx.new(|_| MobileShell::new());
             let back_entity = entity.clone();
             cx.spawn(async move |cx| {
+                let mut ticks: u64 = 0;
                 loop {
                     cx.background_executor()
                         .timer(Duration::from_millis(60))
                         .await;
+                    ticks = ticks.wrapping_add(1);
                     if BACK_REQUESTED.load(Ordering::SeqCst)
                         || INSET_DIRTY.swap(false, Ordering::SeqCst)
                     {
                         let _ = back_entity.update(cx, |_, cx| cx.notify());
+                    }
+                    if PULL_REFRESH_DIRTY.swap(false, Ordering::SeqCst) {
+                        let _ = back_entity.update(cx, |shell, cx| {
+                            if shell.open_chat.is_none()
+                                && shell.active_tab == MobileTab::Chats
+                                && !shell.syncing
+                            {
+                                shell.request_sync_chats(cx);
+                            }
+                        });
+                    }
+                    // Quiet automatic live sync: open chat every ~5s, chat list every ~10s.
+                    if ticks % 170 == 0 {
+                        let _ = back_entity.update(cx, |shell, cx| {
+                            shell.quiet_sync_tick(false, cx);
+                        });
+                    } else if ticks % 85 == 0 {
+                        let _ = back_entity.update(cx, |shell, cx| {
+                            shell.quiet_sync_tick(true, cx);
+                        });
                     }
                     if IME_DIRTY.swap(false, Ordering::SeqCst) {
                         let actions: Vec<ImeAction> = IME_EVENTS
@@ -2299,6 +2356,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v10-m7-polish");
+        assert_eq!(experimental_milestone(), "android-gpui-v11-m7-live");
     }
 }

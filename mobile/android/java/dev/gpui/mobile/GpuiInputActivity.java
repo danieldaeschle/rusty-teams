@@ -16,6 +16,7 @@ import android.text.Selection;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -54,6 +55,9 @@ public class GpuiInputActivity extends NativeActivity {
     private boolean signInReported = false;
     private int safeTopPx = 0;
     private int safeBottomPx = 0;
+    private float pullStartY = -1f;
+    private float pullStartX = -1f;
+    private boolean pullTriggered = false;
     private final Handler actionHandler = new Handler(Looper.getMainLooper());
     private final Runnable actionPoller = new Runnable() {
         @Override public void run() {
@@ -165,6 +169,30 @@ public class GpuiInputActivity extends NativeActivity {
         if (!nativeOnBackPressed()) {
             super.onBackPressed();
         }
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (signInDialog == null || !signInDialog.isShowing()) {
+            float density = Math.max(1f, getResources().getDisplayMetrics().density);
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                pullStartY = ev.getRawY();
+                pullStartX = ev.getRawX();
+                pullTriggered = false;
+            } else if (action == MotionEvent.ACTION_MOVE && !pullTriggered && pullStartY >= 0f) {
+                float dy = ev.getRawY() - pullStartY;
+                float dx = Math.abs(ev.getRawX() - pullStartX);
+                // Ignore header taps; trigger when user pulls clearly downward (>= 64dp).
+                if (pullStartY > safeTopPx + 70f * density && dy >= 64f * density && dy > dx * 1.8f) {
+                    pullTriggered = true;
+                    nativeRequestRefresh();
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                pullStartY = -1f;
+                pullTriggered = false;
+            }
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     private void showSignInWebView(String startUrl, String mode) {
@@ -541,11 +569,13 @@ public class GpuiInputActivity extends NativeActivity {
                 + "for(const x of unnamed){if(!x.title&&x.mris.length>0){const names=x.mris.map(m=>nameMap[m]).filter(Boolean);if(names.length>0)x.title=names.slice(0,3).join(', ');}}"
                 + "}}catch(e){}}"
                 // Tune (You), Favorites, and "Just me" matching desktop Teams Web.
-                + "const selfMri=(window.__rtSkype&&window.__rtSkype.selfId)?('8:live:.cid.'+window.__rtSkype.selfId.replace(/^8:live:(\\.cid\\.)?/i,'')):'';"
+                + "const selfNorm=(window.__rtSkype&&window.__rtSkype.selfId)?String(window.__rtSkype.selfId).replace(/^8:live:(\\.cid\\.)?/i,''):'';"
+                + "const selfMri=selfNorm?('8:live:.cid.'+selfNorm):'';"
                 + "for(const x of list){"
+                + "if(x.title==='Group Chat'&&x.ptt==='Chat'&&x.memberCount<=1)x.title='Just me';"
                 + "if(!x.title||x.ptt==='Chat'&&x.memberCount===1){if(x.ptt==='Chat'&&x.memberCount<=1)x.title='Just me';else if(!x.title){if(x.ptt==='OneToOneChat'&&!x.hasCh){x.favorite=true;x.title=myName?(myName+' (You)'):'You';}else x.title=myName||'Chat';}}"
                 + "if(x.favorite&&myName&&x.title===myName)x.title=myName+' (You)';"
-                + "if(x.mris.length===0&&selfMri&&x.ptt==='OneToOneChat')x.mris.push(selfMri);"
+                + "if((x.mris.length===0&&selfMri&&x.ptt==='OneToOneChat')||(x.favorite&&selfMri&&x.mris.length===0))x.mris.push(selfMri);"
                 + "}"
                 // Live consumer presence lookup (same shape & headers as crates/chatsvc/src/personal/presence.rs).
                 + "const presMap={};const devMap={};"
@@ -573,7 +603,7 @@ public class GpuiInputActivity extends NativeActivity {
                 + "const saved=RustyBridge.saveMediaFile('avatars',key,b64);if(saved)avatarMap[m]=saved;"
                 + "}catch(e){}}));}"
                 + "list.sort((a,b)=>{if(a.favorite!==b.favorite)return a.favorite?-1:1;return b.tsMs-a.tsMs;});"
-                + "const clean=list.map(x=>{const m=(x.mris&&x.mris[0])||(x.favorite?selfMri:'');return {id:x.id,title:x.title,preview:x.preview,time:x.time,unread:x.unread,favorite:x.favorite,meeting:x.meeting,request:x.request,peerMri:(x.mris&&x.mris[0])||'',avatarPath:avatarMap[m]||'',presence:presMap[m]||'',device:devMap[m]||''};});"
+                + "const clean=list.map(x=>{const m=(x.mris&&x.mris[0])||(x.favorite?selfMri:'');const selfAv=avatarMap[selfMri]||'';const av=avatarMap[m]||(x.favorite?selfAv:'');return {id:x.id,title:x.title,preview:x.preview,time:x.time,unread:x.unread,favorite:x.favorite,meeting:x.meeting,request:x.request,peerMri:(x.mris&&x.mris[0])||'',avatarPath:av,presence:presMap[m]||presMap[selfMri]||'',device:devMap[m]||''};});"
                 + "RustyBridge.onSyncChats(JSON.stringify(clean));"
                 + "}catch(e){RustyBridge.onSyncError(String(e&&e.message||e));}})();";
     }
@@ -898,4 +928,5 @@ public class GpuiInputActivity extends NativeActivity {
     private static native void nativeOnSyncChats(String json);
     private static native void nativeOnSyncMessages(String convId, String json);
     private static native void nativeOnSyncError(String message);
+    private static native void nativeRequestRefresh();
 }
