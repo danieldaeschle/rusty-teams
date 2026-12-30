@@ -46,6 +46,32 @@ fn a_chat_marked_as_unread_is_unread_after_any_last_event() {
 }
 
 #[test]
+fn a_mark_as_unread_counts_from_its_message_when_a_newer_one_came_before_the_listing() {
+    let store = Store::open_in_memory().unwrap();
+    let mut read = chat("chat", "Planning", Some(at(11)));
+    read.preview_at = Some(at(11));
+    read.last_message_preview = Some("newest".into());
+    read.last_read_at = Some(at(10));
+    store.upsert_chats(&[read.clone()]).unwrap();
+
+    let marked = ChatRecord {
+        last_message_at: Some(at(10)),
+        preview_at: Some(at(10)),
+        last_message_preview: Some("older".into()),
+        last_read_at: Some(at(4)),
+        read_from_server: true,
+        unread: true,
+        marked_unread: true,
+        ..read
+    };
+    store.upsert_chats(&[marked]).unwrap();
+    let stored = store.chat("chat").unwrap().unwrap();
+    assert!(stored.unread);
+    assert_eq!(stored.last_read_at, Some(at(4)));
+    assert_eq!(stored.last_message_preview.as_deref(), Some("newest"));
+}
+
+#[test]
 fn a_system_event_keeps_an_unread_state_only_until_the_chat_was_read() {
     let store = Store::open_in_memory().unwrap();
     let seeded = |id: &str, unread: bool| {

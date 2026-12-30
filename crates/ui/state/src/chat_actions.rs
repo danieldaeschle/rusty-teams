@@ -32,7 +32,7 @@ impl AppState {
         if !marked_unread {
             self.keep_unread.remove(&chat_id);
         } else if !self.work_read_marks.is_on_its_way(&chat_id) {
-            // A read on its way removes the mark. A newer one is told again after it.
+            // A read on its way removes the mark. When it is done, it looks for a newer one.
             self.keep_unread.insert(chat_id);
         }
     }

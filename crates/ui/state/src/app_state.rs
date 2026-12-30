@@ -3046,10 +3046,11 @@ impl AppState {
         cx.notify();
         let conversation_id = conversation_id.to_owned();
         let request_id = conversation_id.clone();
+        let reader = engine.clone();
         let done = crate::runtime::spawn(async move {
             tokio::time::timeout(
                 crate::read_receipt::ANSWER_WITHIN,
-                engine.mark_read(&request_id),
+                reader.mark_read(&request_id),
             )
             .await
         });
@@ -3060,6 +3061,10 @@ impl AppState {
                 state
                     .work_read_marks
                     .finish(&conversation_id, sent, std::time::Instant::now());
+                if sent && engine.is_marked_unread(&conversation_id) {
+                    // Another device has marked it after the read.
+                    state.follow_unread_mark(conversation_id.clone(), true);
+                }
                 // Discard stale loads so they cannot restore the unread badge.
                 state.sidebar_load.local_change();
                 state.reload_sidebar_after_sync(cx);

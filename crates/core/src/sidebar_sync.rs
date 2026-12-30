@@ -892,6 +892,14 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
+    /// Whether the user has marked the chat as unread, here or on another device.
+    pub fn is_marked_unread(&self, chat_id: &str) -> bool {
+        self.confirmed_reads
+            .lock()
+            .unwrap()
+            .is_marked_unread(chat_id)
+    }
+
     fn any_chat_changed(&self, records: &[ChatRecord]) -> Result<bool> {
         let ids: Vec<String> = records.iter().map(|record| record.id.clone()).collect();
         let cached = self.store.chat_last_message_times(&ids)?;

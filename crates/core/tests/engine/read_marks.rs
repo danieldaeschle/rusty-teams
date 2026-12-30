@@ -232,6 +232,7 @@ async fn a_chat_marked_unread_on_another_device_is_unread_until_it_is_read_here(
         assert!(stored_unread(&engine));
     }
     assert_eq!(told_marks(&mut events), [true]);
+    assert!(engine.is_marked_unread(CHAT));
 
     engine.mark_read(CHAT).await.unwrap();
     assert_eq!(bookmarks_sent(&fake), ["0"]);
@@ -239,6 +240,11 @@ async fn a_chat_marked_unread_on_another_device_is_unread_until_it_is_read_here(
     // This listing still has the bookmark.
     engine.refresh_sidebar().await.unwrap();
     assert!(!stored_unread(&engine));
+    assert!(!engine.is_marked_unread(CHAT));
+
+    list_marked_unread(&fake, chrono::Utc::now());
+    engine.refresh_sidebar().await.unwrap();
+    assert!(engine.is_marked_unread(CHAT), "marked again after the read");
 }
 
 /// The changes of the chat's mark as unread that the engine told of.

@@ -70,7 +70,7 @@ impl Store {
                         WHEN {older_listing}
                             THEN MAX(COALESCE(excluded.last_message_at, chats.last_message_at), COALESCE(chats.last_message_at, excluded.last_message_at))
                         ELSE excluded.last_message_at END,
-                    last_read_at = CASE WHEN ?18 AND NOT COALESCE({older_listing}, FALSE) THEN excluded.last_read_at
+                    last_read_at = CASE WHEN ?23 OR (?18 AND NOT COALESCE({older_listing}, FALSE)) THEN excluded.last_read_at
                          ELSE COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
                          END,
                     unread = CASE WHEN ?23 THEN TRUE

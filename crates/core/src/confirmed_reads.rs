@@ -70,6 +70,11 @@ impl ConfirmedReads {
         self.marks.insert(chat_id.to_owned(), mark);
     }
 
+    /// Whether the last listing, or a later mark from this app, has the chat marked as unread.
+    pub(crate) fn is_marked_unread(&self, chat_id: &str) -> bool {
+        self.marked_unread.get(chat_id) == Some(&true)
+    }
+
     /// The last message time of a read mark the server accepted lately.
     pub(crate) fn read_up_to(&self, chat_id: &str) -> Option<DateTime<Utc>> {
         match self.marks.get(chat_id)?.mark {
@@ -140,10 +145,10 @@ impl ConfirmedMark {
             .mark_changed_at
             .is_some_and(|at| at.timestamp_millis() >= self.marked_at.timestamp_millis());
         match self.mark {
-            Mark::ReadUpTo(read_up_to) => {
-                record.last_read_at >= Some(read_up_to) || changed_since && record.marked_unread
+            Mark::ReadUpTo(read_up_to) if !record.marked_unread => {
+                record.last_read_at >= Some(read_up_to)
             }
-            Mark::UnreadFrom(_) => changed_since,
+            Mark::ReadUpTo(_) | Mark::UnreadFrom(_) => changed_since,
         }
     }
 
@@ -249,6 +254,17 @@ mod tests {
             confirmed.apply(&mut records, now);
             assert_eq!(records[0].unread, unread, "marked at minute {marked}");
         }
+    }
+
+    #[test]
+    fn an_older_mark_as_unread_is_not_news_when_another_device_has_read_further() {
+        let now = Instant::now();
+        let mut confirmed = ConfirmedReads::default();
+        confirmed.confirm("chat-1", at(10), at(11), now);
+        let mut records = [listed_marked_unread(20, 10)];
+        assert!(confirmed.apply(&mut records, now).is_empty());
+        assert!(!records[0].marked_unread);
+        assert!(!confirmed.is_marked_unread("chat-1"));
     }
 
     #[test]
