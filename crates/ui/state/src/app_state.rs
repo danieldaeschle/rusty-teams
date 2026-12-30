@@ -308,6 +308,7 @@ pub struct AppState {
     /// Bumped when a personal session is withdrawn, so an old realtime receiver cannot apply later.
     pub(crate) personal_realtime_generation: u64,
     personal_activity: Option<crate::backend::PersonalActivity>,
+    personal_sync_wake: Option<Arc<tokio::sync::Notify>>,
     pub(crate) personal_presence: crate::own_status::PersonalPresence,
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
@@ -888,6 +889,7 @@ impl AppState {
             personal_realtime_started: false,
             personal_realtime_generation: 0,
             personal_activity: None,
+            personal_sync_wake: None,
             personal_presence: Default::default(),
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
             work_read_marks: Default::default(),
@@ -2582,9 +2584,30 @@ impl AppState {
                             state.follow_personal_status(cx);
                         });
                     }
+                    PersonalLoopEvent::Realtime(RealtimeEvent::Message(message))
+                        if matches!(
+                            message.kind,
+                            chatsvc::EventKind::NewMessage
+                                | chatsvc::EventKind::MessageUpdate
+                                | chatsvc::EventKind::ThreadUpdate
+                        ) =>
+                    {
+                        let _ = this.update(cx, |state, _| {
+                            if let Some(wake) = &state.personal_sync_wake {
+                                wake.notify_one();
+                            }
+                        });
+                    }
                     PersonalLoopEvent::Realtime(RealtimeEvent::Status(status))
                         if status.kind != StatusKind::Connected =>
                     {
+                        if status.kind == StatusKind::MessageLoss {
+                            let _ = this.update(cx, |state, _| {
+                                if let Some(wake) = &state.personal_sync_wake {
+                                    wake.notify_one();
+                                }
+                            });
+                        }
                         log.record(format!(
                             "personal realtime: {:?} {}",
                             status.kind, status.detail
@@ -3976,6 +3999,7 @@ impl AppState {
                 self.relaunch_once(cx, "os sso refused", true, false);
             }
             BackendEvent::PersonalActivity(activity) => self.personal_activity = Some(activity),
+            BackendEvent::PersonalSyncWake(wake) => self.personal_sync_wake = Some(wake),
             BackendEvent::PersonalSession(session) => {
                 let old_session_revoked = self
                     .personal_session

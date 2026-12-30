@@ -30,6 +30,7 @@ use app_base::diagnostics::SessionDiagnostics;
 const KEEP_KEY_LIMIT: Duration = Duration::from_secs(10);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
+const REALTIME_WAKE_DEBOUNCE: Duration = Duration::from_millis(250);
 const FOLDERS_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 /// Same budget as the Linux/macOS browser start: a page that is not ready yet is not a logout.
 const PERSONAL_UNVERIFIED_WAIT: Duration = Duration::from_secs(20);
@@ -261,6 +262,7 @@ pub(crate) async fn supervise_personal(
     transport: Arc<dyn Transport>,
     events: EventSender,
     expected_personal_account: Option<String>,
+    sync_wake: Arc<tokio::sync::Notify>,
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
     let expected_personal_account = expected_personal_account
@@ -399,7 +401,7 @@ pub(crate) async fn supervise_personal(
                     break;
                 }
             }
-            match sync_once(&session, &lanes, &store, &events, &mut cache).await {
+            let sync_succeeded = match sync_once(&session, &lanes, &store, &events, &mut cache).await {
                 Ok(()) => {
                     if std::mem::take(&mut first_pass) {
                         events.record(format!(
@@ -412,15 +414,26 @@ pub(crate) async fn supervise_personal(
                         at: Utc::now(),
                         full: false,
                     });
+                    true
                 }
                 Err(error) => {
                     events.record(format!("personal sync: {error}"));
                     let _ = events.send(BackendEvent::Connection(ConnectionState::Failed(
                         error.to_string().chars().take(120).collect(),
                     )));
+                    false
                 }
+            };
+            if sync_succeeded {
+                tokio::select! {
+                    () = tokio::time::sleep(SYNC_INTERVAL) => {}
+                    () = sync_wake.notified() => {
+                        tokio::time::sleep(REALTIME_WAKE_DEBOUNCE).await;
+                    }
+                }
+            } else {
+                tokio::time::sleep(SYNC_INTERVAL).await;
             }
-            tokio::time::sleep(SYNC_INTERVAL).await;
         }
     }
 }
