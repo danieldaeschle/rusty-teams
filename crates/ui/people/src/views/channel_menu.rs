@@ -8,6 +8,7 @@ use super::channel_admin_dialogs::{
     confirm_delete_channel, confirm_leave_channel, open_edit_channel_dialog,
 };
 use super::widgets::menu_icon;
+use super::workflows_dialog::open_workflows;
 use crate::app_state::AppState;
 use crate::channel_menu::{ChannelMenuItem, MenuEntry, channel_menu_entries};
 use crate::i18n::tr;
@@ -53,6 +54,10 @@ pub fn channel_menu(
                             open_edit_channel_dialog(action_state.clone(), &action_id, window, cx);
                             return;
                         }
+                        ChannelMenuItem::Workflows => {
+                            open_workflows(&action_state, &action_id, window, cx);
+                            return;
+                        }
                         ChannelMenuItem::LeaveChannel => {
                             confirm_leave_channel(action_state.clone(), &action_id, window, cx);
                             return;
@@ -77,6 +82,7 @@ pub fn channel_menu(
                         | ChannelMenuItem::Notifications
                         | ChannelMenuItem::MoveTo
                         | ChannelMenuItem::EditChannel
+                        | ChannelMenuItem::Workflows
                         | ChannelMenuItem::LeaveChannel
                         | ChannelMenuItem::DeleteChannel => {}
                     });
@@ -128,12 +134,13 @@ fn channel_menu_icon(item: ChannelMenuItem) -> IconName {
         ChannelMenuItem::EditChannel => IconName::Pencil,
         ChannelMenuItem::ManageChannel => IconName::Settings,
         ChannelMenuItem::CopyLink => IconName::Link,
+        ChannelMenuItem::Workflows => IconName::Zap,
         ChannelMenuItem::LeaveChannel => IconName::LogOut,
         ChannelMenuItem::DeleteChannel => IconName::Trash,
     }
 }
 
-fn notifications_submenu(
+pub fn notifications_submenu(
     popup: PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
@@ -147,51 +154,59 @@ fn notifications_submenu(
         tr("sidebar.notifications"),
         window,
         cx,
-        move |submenu, _, _| {
-            let level_item = |label: String, level: ChannelNotificationLevel| {
-                let (state, channel_id) = (state.clone(), channel_id.clone());
-                PopupMenuItem::new(label)
-                    .checked(notifications.level == level)
-                    .on_click(move |_, _, cx| {
-                        let changed = ChannelNotifications {
-                            level,
-                            include_replies: notifications.include_replies
-                                && level != ChannelNotificationLevel::Off,
-                        };
-                        state.update(cx, |state, cx| {
-                            state.set_channel_notifications(&channel_id, changed, cx)
-                        });
-                    })
-            };
-            let (replies_state, replies_id) = (state.clone(), channel_id.clone());
-            submenu
-                .item(level_item(
-                    tr("sidebar.notify_banner_activity"),
-                    ChannelNotificationLevel::BannerAndFeed,
-                ))
-                .item(level_item(
-                    tr("sidebar.notify_activity_only"),
-                    ChannelNotificationLevel::Feed,
-                ))
-                .item(level_item(
-                    tr("sidebar.notify_off"),
-                    ChannelNotificationLevel::Off,
-                ))
-                .separator()
-                .item(
-                    PopupMenuItem::new(tr("sidebar.include_thread_replies"))
-                        .checked(notifications.include_replies)
-                        .disabled(notifications.level == ChannelNotificationLevel::Off)
-                        .on_click(move |_, _, cx| {
-                            let changed = ChannelNotifications {
-                                level: notifications.level,
-                                include_replies: !notifications.include_replies,
-                            };
-                            replies_state.update(cx, |state, cx| {
-                                state.set_channel_notifications(&replies_id, changed, cx)
-                            });
-                        }),
-                )
-        },
+        move |submenu, _, _| notification_levels(submenu, &state, &channel_id, notifications),
+    )
+}
+
+/// How much a channel tells the user, as the entries of a menu.
+pub fn notification_levels(
+    menu: PopupMenu,
+    state: &Entity<AppState>,
+    channel_id: &str,
+    notifications: ChannelNotifications,
+) -> PopupMenu {
+    let channel_id = channel_id.to_owned();
+    let level_item = |label: String, level: ChannelNotificationLevel| {
+        let (state, channel_id) = (state.clone(), channel_id.clone());
+        PopupMenuItem::new(label)
+            .checked(notifications.level == level)
+            .on_click(move |_, _, cx| {
+                let changed = ChannelNotifications {
+                    level,
+                    include_replies: notifications.include_replies
+                        && level != ChannelNotificationLevel::Off,
+                };
+                state.update(cx, |state, cx| {
+                    state.set_channel_notifications(&channel_id, changed, cx)
+                });
+            })
+    };
+    let (replies_state, replies_id) = (state.clone(), channel_id.clone());
+    menu.item(level_item(
+        tr("sidebar.notify_banner_activity"),
+        ChannelNotificationLevel::BannerAndFeed,
+    ))
+    .item(level_item(
+        tr("sidebar.notify_activity_only"),
+        ChannelNotificationLevel::Feed,
+    ))
+    .item(level_item(
+        tr("sidebar.notify_off"),
+        ChannelNotificationLevel::Off,
+    ))
+    .separator()
+    .item(
+        PopupMenuItem::new(tr("sidebar.include_thread_replies"))
+            .checked(notifications.include_replies)
+            .disabled(notifications.level == ChannelNotificationLevel::Off)
+            .on_click(move |_, _, cx| {
+                let changed = ChannelNotifications {
+                    level: notifications.level,
+                    include_replies: !notifications.include_replies,
+                };
+                replies_state.update(cx, |state, cx| {
+                    state.set_channel_notifications(&replies_id, changed, cx)
+                });
+            }),
     )
 }

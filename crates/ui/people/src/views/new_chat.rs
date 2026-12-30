@@ -45,6 +45,34 @@ const EMPTY_ICON_SIZE: f32 = 72.;
 const EMAIL_INVITE_PREFIX: &str = "email:";
 const BOT_PREFIX: &str = "28:";
 
+/// The people of the organization that `query` finds. Nobody when the search fails.
+pub fn find_people(app: &Entity<AppState>, query: &str, cx: &App) -> Task<Vec<Pick>> {
+    let state = app.read(cx);
+    if state.mode.demo {
+        return Task::ready(
+            crate::demo::mention_candidates("", query, None)
+                .into_iter()
+                .filter_map(pick_from_candidate)
+                .collect(),
+        );
+    }
+    let Some(engine) = state.engine.clone() else {
+        return Task::ready(Vec::new());
+    };
+    let query = query.to_owned();
+    let receiver = runtime::spawn(async move {
+        let users = engine.search_people(&query).await.unwrap_or_default();
+        users
+            .into_iter()
+            .filter_map(|user| {
+                let organization = engine.known_organization(&user.id);
+                pick_from_user(user, organization)
+            })
+            .collect()
+    });
+    cx.background_spawn(async move { receiver.await.unwrap_or_default() })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
     pub user_id: String,
@@ -557,6 +585,7 @@ pub struct NewChatDraft {
     excluded: Vec<String>,
     bots: bool,
     form_field: bool,
+    to_label: bool,
     floating: bool,
     /// Its people are being saved: nobody can be added or removed.
     locked: bool,
@@ -598,6 +627,7 @@ impl NewChatDraft {
             excluded: Vec::new(),
             bots: true,
             form_field: false,
+            to_label: true,
             floating: false,
             locked: false,
             results_scroll: ScrollHandle::new(),
@@ -643,6 +673,12 @@ impl NewChatDraft {
         self
     }
 
+    /// For a field that picks people without writing to them.
+    pub fn without_to_label(mut self) -> Self {
+        self.to_label = false;
+        self
+    }
+
     /// For a field that takes no bots, such as the members of a team.
     pub fn people_only(mut self) -> Self {
         self.bots = false;
@@ -652,6 +688,11 @@ impl NewChatDraft {
     pub fn excluding(mut self, user_ids: Vec<String>) -> Self {
         self.excluded = user_ids;
         self
+    }
+
+    pub fn set_excluded(&mut self, user_ids: Vec<String>, cx: &mut Context<Self>) {
+        self.excluded = user_ids;
+        cx.notify();
     }
 
     pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
@@ -1333,7 +1374,9 @@ impl NewChatDraft {
             .text_size(theme::text_body())
             .text_color(theme::text_muted())
             .child(tr("new_chat.to_label"));
-        let lead = if narrow.is_some() {
+        let lead = if !self.to_label {
+            gpui_kit::Empty.into_any_element()
+        } else if narrow.is_some() {
             // One item of the wrapping row, so the chip is cut short beside "To:" and
             // takes no line of its own.
             h_flex()

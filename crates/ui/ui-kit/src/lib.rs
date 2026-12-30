@@ -22,6 +22,7 @@ pub mod settings_file;
 pub mod settings_rows;
 pub mod settings_search;
 pub mod spinner;
+pub mod spoken;
 pub mod submitted_text;
 pub mod system_font;
 pub mod theme;

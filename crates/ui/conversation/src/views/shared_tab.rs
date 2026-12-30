@@ -1,8 +1,10 @@
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use chrono::{Local, Offset as _};
+use chrono::{FixedOffset, Local, NaiveDate, Offset as _};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::Scrollbar;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
     Disableable as _, Side,
@@ -26,8 +28,8 @@ use super::widgets::{icon, menu_icon};
 use crate::office_files::OfficeFile;
 
 use crate::channel_files::{
-    LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedItem,
-    grouped_items, size_label, visible_library_indices,
+    LibraryPath, LibrarySort, LibrarySortField, MessageFilter, SharedContent, SharedGroup,
+    SharedItem, grouped_items, size_label, visible_library_indices,
 };
 use crate::downloads::{DownloadState, MAX_BULK_DOWNLOAD_FILES, percent_label};
 use crate::i18n::{tr, tr_with};
@@ -40,6 +42,7 @@ const MODIFIED_BY_WIDTH: f32 = 160.;
 const SIZE_WIDTH: f32 = 90.;
 const SKELETON_ROWS: usize = 6;
 const NEW_FOLDER_WIDTH: f32 = 220.;
+pub const CHAT_UPLOAD_TAG: &str = "shared-tab/upload-to-chat";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SharedScope {
@@ -50,6 +53,7 @@ pub enum SharedScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageItemAction {
     Open,
+    Download,
     CopyLink,
     JumpToPost,
 }
@@ -66,7 +70,11 @@ pub enum AccessTab {
 pub enum SharedCommand {
     Scope(SharedScope),
     Filter(MessageFilter),
+    ExpandMessageCache(u64),
+    RetryMessageCache(u64),
+    LoadOlderHistory(u64),
     ToggleSearch,
+    UploadToChat,
     Sort(LibrarySortField),
     SortDirection(bool),
     Crumb(usize),
@@ -89,6 +97,8 @@ pub enum SharedCommand {
     Delete(usize, u64),
     SelectFile(usize, bool, u64),
     SelectAllFiles(bool, u64),
+    ClearSelection(u64),
+    DownloadSelectedArchive(u64),
     CopySelectedLinks(u64),
     DownloadSelected(u64),
     MoveSelected(u64),
@@ -105,6 +115,7 @@ pub enum SharedCommand {
     OpenItem(usize),
     JumpToPost(usize),
     MessageItem(usize, u64, MessageItemAction),
+    RecapItem(usize, u64, MessageItemAction),
 }
 
 pub type SharedRun = Rc<dyn Fn(SharedCommand, &mut Window, &mut App)>;
@@ -120,6 +131,9 @@ pub struct LibraryView<'a> {
     pub listing: &'a Listing,
     pub selected: &'a BTreeSet<usize>,
     pub can_download_selected: bool,
+    pub selected_archive_available: bool,
+    pub preparing_selected_archive: bool,
+    pub can_download_selected_archive: bool,
     pub folder_archive_available: bool,
     pub can_move_selected: bool,
     pub can_copy_selected: bool,
@@ -138,14 +152,205 @@ pub struct LibraryView<'a> {
     pub download_states: Vec<Option<DownloadState>>,
 }
 
+/// The virtual list retains only a row map and the shared source snapshot.
+/// Group and item rows keep exactly the same order as the original Shared UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MessageRow {
+    Group(SharedGroup),
+    Item(usize),
+    More,
+    Loading,
+    Failed,
+    LoadOlderServer,
+}
+
+struct MessageRows {
+    source: Rc<Vec<SharedItem>>,
+    rows: Vec<MessageRow>,
+    generation: u64,
+    day: NaiveDate,
+    offset: FixedOffset,
+    end: Option<MessageRow>,
+}
+
+impl MessageRows {
+    fn anchor_in(&self, next: &Self, index: usize) -> Option<usize> {
+        match *self.rows.get(index)? {
+            MessageRow::Group(group) => next
+                .rows
+                .iter()
+                .position(|row| *row == MessageRow::Group(group)),
+            MessageRow::Item(source_index) => {
+                let item = &self.source[source_index];
+                // Author and parent-post labels can change while the same
+                // attachment remains in the list (e.g. when an older root
+                // enters the scan). They must not be part of the scroll anchor.
+                let matches = |source: &[SharedItem], row: MessageRow| match row {
+                    MessageRow::Item(i) => {
+                        let candidate = &source[i];
+                        candidate.message_id == item.message_id && candidate.content == item.content
+                    }
+                    _ => false,
+                };
+                // Preserve the occurrence of an identical attachment within
+                // the same message rather than jumping to its first duplicate.
+                let occurrence = self.rows[..index]
+                    .iter()
+                    .filter(|&&row| matches(&self.source, row))
+                    .count();
+                next.rows
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &row)| matches(&next.source, row))
+                    .nth(occurrence)
+                    .map(|(index, _)| index)
+            }
+            _ => None,
+        }
+    }
+}
+
+pub struct MessageList {
+    scroll: ListState,
+    snapshot: RefCell<Option<Rc<MessageRows>>>,
+    hinted_width: Rc<Cell<Pixels>>,
+}
+
+impl Default for MessageList {
+    fn default() -> Self {
+        Self {
+            scroll: ListState::new(0, ListAlignment::Top, px(300.)),
+            snapshot: RefCell::new(None),
+            hinted_width: Rc::new(Cell::new(px(0.))),
+        }
+    }
+}
+
+impl MessageList {
+    pub fn reset(&self) {
+        self.snapshot.replace(None);
+        self.scroll.reset(0);
+        self.hinted_width.set(px(0.));
+    }
+
+    fn rows(&self, view: &MessagesView<'_>) -> Rc<MessageRows> {
+        let now = Local::now();
+        let day = now.date_naive();
+        let offset = now.offset().fix();
+        let end = if view.cache_failed || view.server_failed {
+            Some(MessageRow::Failed)
+        } else if view.cache_loading || view.server_loading {
+            Some(MessageRow::Loading)
+        } else if view.cache_can_expand {
+            Some(MessageRow::More)
+        } else if view.server_can_load_older {
+            Some(MessageRow::LoadOlderServer)
+        } else {
+            None
+        };
+        let mut previous = self.snapshot.borrow_mut();
+        if let Some(old) = previous.as_ref()
+            && old.generation == view.generation
+            && Rc::ptr_eq(&old.source, &view.items)
+            && old.day == day
+            && old.offset == offset
+            && old.end == end
+        {
+            return old.clone();
+        }
+        let mut rows = Vec::new();
+        for (group, indices) in grouped_items(&view.items, view.filter, view.query, day, offset) {
+            rows.push(MessageRow::Group(group));
+            rows.extend(indices.into_iter().map(MessageRow::Item));
+        }
+        rows.extend(end);
+        let next = Rc::new(MessageRows {
+            source: view.items.clone(),
+            rows,
+            generation: view.generation,
+            day,
+            offset,
+            end,
+        });
+        if let Some(old) = previous.as_ref() {
+            self.update_scroll(old, &next);
+        } else {
+            self.scroll
+                .reset_with_uniform_height(next.rows.len(), px(ROW_HEIGHT));
+        }
+        *previous = Some(next.clone());
+        next
+    }
+
+    fn update_scroll(&self, old: &MessageRows, next: &MessageRows) {
+        // Keep row height estimates across append and incoming messages. Only
+        // fully equal rows can keep their existing measurements; metadata
+        // changes still remeasure, and action generations still invalidate old
+        // callbacks. Scroll anchors use the narrower identity in anchor_in.
+        let same = |a: MessageRow, b: MessageRow| match (a, b) {
+            (MessageRow::Item(a), MessageRow::Item(b)) => old.source[a] == next.source[b],
+            _ => a == b,
+        };
+        let prefix = old
+            .rows
+            .iter()
+            .zip(&next.rows)
+            .take_while(|(a, b)| same(**a, **b))
+            .count();
+        let suffix = old.rows[prefix..]
+            .iter()
+            .rev()
+            .zip(next.rows[prefix..].iter().rev())
+            .take_while(|(a, b)| same(**a, **b))
+            .count();
+        let top = self.scroll.logical_scroll_top();
+        if prefix == old.rows.len() && prefix == next.rows.len() {
+            return;
+        }
+        self.scroll.splice(
+            prefix..old.rows.len() - suffix,
+            next.rows.len() - prefix - suffix,
+        );
+        // New rows have no height yet. Keep the scrollbar usable across
+        // unmeasured items without measuring them eagerly.
+        self.scroll.clone().with_uniform_item_height(px(ROW_HEIGHT));
+        if top.item_ix == 0 && top.offset_in_item == px(0.) {
+            self.scroll.scroll_to(ListOffset::default());
+        } else if (prefix..old.rows.len() - suffix).contains(&top.item_ix) {
+            // If a middle block changes on refresh, relocate the same anchor.
+            // If it disappeared, ListState has already clamped to the splice.
+            if let Some(index) = old.anchor_in(next, top.item_ix) {
+                self.scroll.scroll_to(ListOffset {
+                    item_ix: index,
+                    ..top
+                });
+            }
+        }
+    }
+
+    pub(crate) fn scroll(&self) -> ListState {
+        self.scroll.clone()
+    }
+}
+
 pub struct MessagesView<'a> {
-    pub items: &'a [SharedItem],
+    pub items: Rc<Vec<SharedItem>>,
     pub generation: u64,
     pub filter: MessageFilter,
     pub query: &'a str,
     pub search: Option<&'a Entity<InputState>>,
-    pub download_states: Vec<Option<DownloadState>>,
+    pub download: Rc<dyn Fn(&SharedItem, &App) -> Option<String>>,
     pub has_library: bool,
+    /// Files can be sent to the chat from here.
+    pub can_upload: bool,
+    pub uploading: bool,
+    pub list: &'a MessageList,
+    pub cache_can_expand: bool,
+    pub cache_loading: bool,
+    pub cache_failed: bool,
+    pub server_can_load_older: bool,
+    pub server_loading: bool,
+    pub server_failed: bool,
 }
 
 pub fn download_label(state: Option<&DownloadState>) -> Option<String> {
@@ -380,6 +585,7 @@ fn sort_title(field: LibrarySortField, sort: LibrarySort, run: &SharedRun) -> im
 fn column_header(
     files: usize,
     selected: usize,
+    files_only_label: bool,
     generation: u64,
     sort: LibrarySort,
     run: &SharedRun,
@@ -398,7 +604,11 @@ fn column_header(
         .text_color(theme::text_faint())
         .child(
             Checkbox::new("library-select-all")
-                .accessibility_label(tr("app_menu.select_all"))
+                .accessibility_label(if files_only_label {
+                    tr("shared_tab.selected_archive_select_all_files")
+                } else {
+                    tr("app_menu.select_all")
+                })
                 .checked(files > 0 && selected == files)
                 .disabled(files == 0)
                 .on_change(move |checked, window, cx| {
@@ -1152,6 +1362,7 @@ fn entry_row(
     generation: u64,
     mutation_generation: Option<u64>,
     folder_archive: bool,
+    selectable_folder: bool,
     access_overview: bool,
     run: &SharedRun,
 ) -> impl IntoElement {
@@ -1193,21 +1404,26 @@ fn entry_row(
         .when(selected, |row| row.bg(theme::selection()))
         .hover(|row| row.bg(theme::row_hover()))
         .on_click(move |_, window, cx| open_run(SharedCommand::Open(index, generation), window, cx))
-        .child(div().w_4().flex_none().when(!folder, |cell| {
-            cell.child(
-                Checkbox::new(("library-check", index))
-                    .accessibility_label(entry.name.clone())
-                    .checked(selected)
-                    .on_change(move |checked, window, cx| {
-                        cx.stop_propagation();
-                        select(
-                            SharedCommand::SelectFile(index, *checked, generation),
-                            window,
-                            cx,
-                        );
-                    }),
-            )
-        }))
+        .child(
+            div()
+                .w_4()
+                .flex_none()
+                .when(!folder || selectable_folder, |cell| {
+                    cell.child(
+                        Checkbox::new(("library-check", index))
+                            .accessibility_label(entry.name.clone())
+                            .checked(selected)
+                            .on_change(move |checked, window, cx| {
+                                cx.stop_propagation();
+                                select(
+                                    SharedCommand::SelectFile(index, *checked, generation),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    )
+                }),
+        )
         .child(name)
         .child(
             div()
@@ -1314,6 +1530,113 @@ fn centered_note(text: String) -> Div {
     centered().child(div().min_w_0().child(text))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EmptyMessagesCopy {
+    Note(&'static str),
+    TitleHint {
+        title: &'static str,
+        hint: &'static str,
+    },
+}
+
+/// A channel keeps the channel sentence. A chat names the chat, and Files or Links
+/// name that filter. A search with no hit stays the shared "no matches" line.
+fn empty_messages_copy(has_library: bool, query: &str, filter: MessageFilter) -> EmptyMessagesCopy {
+    if !query.trim().is_empty() {
+        return EmptyMessagesCopy::Note("sidebar.filter.no_matches");
+    }
+    if has_library {
+        return EmptyMessagesCopy::Note("shared_tab.empty_messages");
+    }
+    match filter {
+        MessageFilter::All => EmptyMessagesCopy::TitleHint {
+            title: "shared_tab.empty_chat",
+            hint: "shared_tab.empty_chat_hint",
+        },
+        MessageFilter::Files => EmptyMessagesCopy::TitleHint {
+            title: "shared_tab.empty_chat_files",
+            hint: "shared_tab.empty_chat_files_hint",
+        },
+        MessageFilter::Links => EmptyMessagesCopy::TitleHint {
+            title: "shared_tab.empty_chat_links",
+            hint: "shared_tab.empty_chat_links_hint",
+        },
+    }
+}
+
+fn empty_messages_note(view: &MessagesView<'_>, run: &SharedRun) -> Div {
+    let base = match empty_messages_copy(view.has_library, view.query, view.filter) {
+        EmptyMessagesCopy::Note(key) => centered_note(tr(key)),
+        EmptyMessagesCopy::TitleHint { title, hint } => centered()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().min_w_0().child(tr(title)))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(theme::text_caption())
+                    .text_color(theme::text_muted())
+                    .child(tr(hint)),
+            ),
+    };
+    if view.cache_can_expand {
+        return base;
+    }
+    let generation = view.generation;
+    if view.server_loading {
+        return base.child(
+            h_flex()
+                .mt(px(8.))
+                .justify_center()
+                .items_center()
+                .gap(px(8.))
+                .child(app_ui_kit::spinner::spinner(16.))
+                .child(tr("shared_tab.messages_loading")),
+        );
+    }
+    if view.server_failed {
+        let retry = run.clone();
+        return base.child(
+            h_flex()
+                .mt(px(8.))
+                .justify_center()
+                .items_center()
+                .gap(px(8.))
+                .child(tr("shared_tab.messages_error"))
+                .child(
+                    Button::new("shared-server-history-retry")
+                        .ghost()
+                        .compact()
+                        .label(tr("common.retry"))
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            retry(SharedCommand::LoadOlderHistory(generation), window, cx);
+                        }),
+                ),
+        );
+    }
+    if view.server_can_load_older {
+        let load = run.clone();
+        let label = if view.query.trim().is_empty() {
+            tr("shared_tab.load_older_messages")
+        } else {
+            tr("shared_tab.search_older_messages")
+        };
+        return base.child(
+            Button::new("shared-search-older-server")
+                .mt(px(8.))
+                .ghost()
+                .compact()
+                .label(label)
+                .tab_stop(true)
+                .on_click(move |_, window, cx| {
+                    load(SharedCommand::LoadOlderHistory(generation), window, cx);
+                }),
+        );
+    }
+    base
+}
+
 fn new_folder_row(input: &Entity<InputState>, renaming: bool) -> Div {
     h_flex()
         .w_full()
@@ -1363,7 +1686,7 @@ fn search_control(
 ) -> AnyElement {
     let label = tr(match scope {
         SharedScope::Library => "shared_tab.filter_folder",
-        SharedScope::Messages => "shared_tab.filter_loaded",
+        SharedScope::Messages => "shared_tab.search_shared",
     });
     let toggle = run.clone();
     if let Some(input) = input {
@@ -1502,6 +1825,14 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
         .iter()
         .filter(|&&index| !entries[index].is_folder())
         .count();
+    let selected_files = visible
+        .iter()
+        .filter(|&&index| view.selected.contains(&index) && !entries[index].is_folder())
+        .count();
+    let includes_folder = view
+        .selected
+        .iter()
+        .any(|&index| entries.get(index).is_some_and(DriveEntry::is_folder));
     let toolbar = view.path.map(|path| {
         if !view.selected.is_empty() {
             let copy = run.clone();
@@ -1510,11 +1841,12 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
             let copy_selected = run.clone();
             let delete = run.clone();
             let generation = view.generation;
-            let can_copy = view.selected.iter().all(|&index| {
-                entries
-                    .get(index)
-                    .is_some_and(|entry| !entry.web_url.trim().is_empty())
-            });
+            let can_copy = !includes_folder
+                && view.selected.iter().all(|&index| {
+                    entries
+                        .get(index)
+                        .is_some_and(|entry| !entry.web_url.trim().is_empty())
+                });
             return h_flex()
                 .gap(px(4.))
                 .child(
@@ -1531,7 +1863,34 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                             copy(SharedCommand::CopySelectedLinks(generation), window, cx)
                         }),
                 )
-                .child(
+                .child(if includes_folder {
+                    Button::new("library-download-selected-archive")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Download)
+                        .label(tr(if view.preparing_selected_archive {
+                            "shared_tab.selected_archive_preparing"
+                        } else {
+                            "shared_tab.selected_archive_download"
+                        }))
+                        .tooltip(if view.can_download_selected_archive {
+                            tr("shared_tab.selected_archive_hint")
+                        } else {
+                            tr("shared_tab.selected_archive_unavailable")
+                        })
+                        .disabled(
+                            view.preparing_selected_archive || !view.can_download_selected_archive,
+                        )
+                        .tab_stop(true)
+                        .on_click(move |_, window, cx| {
+                            download(
+                                SharedCommand::DownloadSelectedArchive(generation),
+                                window,
+                                cx,
+                            )
+                        })
+                        .into_any_element()
+                } else {
                     Button::new("library-download-selected")
                         .ghost()
                         .compact()
@@ -1554,8 +1913,9 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         .tab_stop(true)
                         .on_click(move |_, window, cx| {
                             download(SharedCommand::DownloadSelected(generation), window, cx)
-                        }),
-                )
+                        })
+                        .into_any_element()
+                })
                 .child(
                     Button::new("library-move-selected")
                         .ghost()
@@ -1604,7 +1964,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         } else {
                             tr("shared_tab.bulk_delete_body")
                         })
-                        .disabled(!view.can_delete_selected)
+                        .disabled(includes_folder || !view.can_delete_selected)
                         .tab_stop(true)
                         .on_click(move |_, window, cx| {
                             delete(SharedCommand::DeleteSelected(generation), window, cx)
@@ -1614,7 +1974,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                     "library-clear",
                     tr("common.cancel"),
                     IconName::X,
-                    SharedCommand::SelectAllFiles(false, generation),
+                    SharedCommand::ClearSelection(generation),
                     run,
                 ))
                 .into_any_element();
@@ -1701,6 +2061,11 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         && view
                             .path
                             .is_some_and(|path| entry.can_modify_in(path.current())),
+                    view.selected_archive_available
+                        && entry.is_folder()
+                        && view
+                            .path
+                            .is_some_and(|path| entry.can_modify_in(path.current())),
                     view.access_overview_available
                         && !entry.is_folder()
                         && view.path.is_some_and(|path| {
@@ -1732,7 +2097,8 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
         }))
         .child(column_header(
             files,
-            view.selected.len(),
+            selected_files,
+            view.selected_archive_available,
             view.generation,
             view.sort,
             run,
@@ -1819,6 +2185,7 @@ fn message_row_menu(
     popup: PopupMenu,
     index: usize,
     generation: u64,
+    is_file: bool,
     can_copy: bool,
     run: &SharedRun,
 ) -> PopupMenu {
@@ -1839,6 +2206,15 @@ fn message_row_menu(
         IconName::ExternalLink,
         MessageItemAction::Open,
     ));
+    let popup = if is_file {
+        popup.item(item(
+            tr("shared_tab.version_download"),
+            IconName::Download,
+            MessageItemAction::Download,
+        ))
+    } else {
+        popup
+    };
     let popup = if can_copy {
         popup.item(item(
             tr("common.copy_link"),
@@ -1871,6 +2247,7 @@ pub fn item_row(
     });
     let (menu_run, more_run) = (run.clone(), run.clone());
     let can_copy = item.copy_url().is_some();
+    let is_file = matches!(item.content, SharedContent::File(_));
     // A file sent without text has no excerpt, so the jump link needs a label of its own.
     let post = if item.post_label.is_empty() {
         tr("state.reply_excerpt.message")
@@ -1881,7 +2258,7 @@ pub fn item_row(
         .gap(px(4.))
         .text_size(theme::text_small())
         .text_color(theme::text_muted())
-        .child(format!("{} in", item.author))
+        .child(format!("{} \u{b7}", item.author))
         .child(
             div()
                 .id(ElementId::NamedInteger("shared-post".into(), index as u64))
@@ -1946,12 +2323,12 @@ pub fn item_row(
                         ))
                         .tab_stop(true)
                         .dropdown_menu(move |popup, _, _| {
-                            message_row_menu(popup, index, generation, can_copy, &more_run)
+                            message_row_menu(popup, index, generation, is_file, can_copy, &more_run)
                         }),
                 ),
         )
         .context_menu(move |popup, _, _| {
-            message_row_menu(popup, index, generation, can_copy, &menu_run)
+            message_row_menu(popup, index, generation, is_file, can_copy, &menu_run)
         })
         .into_any_element()
     } else {
@@ -1960,55 +2337,145 @@ pub fn item_row(
 }
 
 pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
-    let now = Local::now();
-    let groups = grouped_items(
-        view.items,
-        view.filter,
-        view.query,
-        now.date_naive(),
-        now.offset().fix(),
-    );
-    let body = if groups.is_empty() {
-        centered_note(tr(if view.query.trim().is_empty() {
-            "shared_tab.empty_messages"
-        } else {
-            "sidebar.filter.no_matches"
-        }))
-        .into_any_element()
+    let generation = view.generation;
+    let snapshot = view.list.rows(&view);
+    let server_failed_only = view.server_failed && !view.cache_failed;
+    let load_older_label = if view.query.trim().is_empty() {
+        tr("shared_tab.load_older_messages")
     } else {
-        v_flex()
+        tr("shared_tab.search_older_messages")
+    };
+    let body = if snapshot.rows.is_empty() {
+        empty_messages_note(&view, run).into_any_element()
+    } else {
+        let scroll = view.list.scroll.clone();
+        let tail = snapshot.rows.len() - 1;
+        let row_run = run.clone();
+        let download = view.download.clone();
+        div()
             .id("shared-messages")
+            .relative()
             .w_full()
             .flex_1()
             .min_h_0()
-            .overflow_y_scrollbar()
-            .children(groups.into_iter().map(|(group, indices)| {
-                v_flex()
-                    .w_full()
-                    .child(
-                        div()
+            .child(
+                list(scroll.clone(), move |row, _, cx| {
+                    let Some(&row) = snapshot.rows.get(row) else {
+                        return div().into_any_element();
+                    };
+                    match row {
+                        MessageRow::Group(group) => div()
                             .px(px(SIDE_PADDING))
                             .pt(px(12.))
                             .pb(px(4.))
                             .text_size(theme::text_caption())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text_faint())
-                            .child(group.label()),
-                    )
-                    .children(indices.into_iter().map(|index| {
-                        let download = view
-                            .download_states
-                            .get(index)
-                            .and_then(|state| download_label(state.as_ref()));
-                        item_row(
-                            index,
-                            &view.items[index],
-                            download,
-                            Some(view.generation),
-                            run,
-                        )
-                    }))
-            }))
+                            .child(group.label())
+                            .into_any_element(),
+                        MessageRow::Item(index) => {
+                            let item = &snapshot.source[index];
+                            item_row(index, item, download(item, cx), Some(generation), &row_run)
+                        }
+                        // A one-pixel sentinel marks the end for layout, never
+                        // presents an extra button or local cache terminology.
+                        MessageRow::More => div().h(px(1.)).into_any_element(),
+                        MessageRow::Loading => h_flex()
+                            .w_full()
+                            .justify_center()
+                            .items_center()
+                            .gap(px(8.))
+                            .py(px(8.))
+                            .child(app_ui_kit::spinner::spinner(16.))
+                            .child(tr("shared_tab.messages_loading"))
+                            .into_any_element(),
+                        MessageRow::Failed => {
+                            let run = row_run.clone();
+                            h_flex()
+                                .w_full()
+                                .justify_center()
+                                .items_center()
+                                .gap(px(8.))
+                                .py(px(8.))
+                                .child(tr("shared_tab.messages_error"))
+                                .child(
+                                    Button::new("shared-messages-retry")
+                                        .debug_selector(|| "shared-messages-retry".into())
+                                        .ghost()
+                                        .compact()
+                                        .label(tr("common.retry"))
+                                        .tab_stop(true)
+                                        .on_click(move |_, window, cx| {
+                                            let command = if server_failed_only {
+                                                SharedCommand::LoadOlderHistory(generation)
+                                            } else {
+                                                SharedCommand::RetryMessageCache(generation)
+                                            };
+                                            run(command, window, cx);
+                                        }),
+                                )
+                                .into_any_element()
+                        }
+                        MessageRow::LoadOlderServer => {
+                            let run = row_run.clone();
+                            h_flex()
+                                .w_full()
+                                .justify_center()
+                                .items_center()
+                                .py(px(8.))
+                                .child(
+                                    Button::new("shared-load-older-server")
+                                        .ghost()
+                                        .compact()
+                                        .label(load_older_label.clone())
+                                        .tab_stop(true)
+                                        .on_click(move |_, window, cx| {
+                                            run(
+                                                SharedCommand::LoadOlderHistory(generation),
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                )
+                                .into_any_element()
+                        }
+                    }
+                })
+                .size_full(),
+            )
+            .child(Scrollbar::vertical(&scroll))
+            .child({
+                let run = run.clone();
+                let can_expand = view.cache_can_expand;
+                let hinted_width = view.list.hinted_width.clone();
+                // This runs after list layout, including the first frame and
+                // resizes. A short or empty filtered list therefore extends
+                // without requiring a scroll gesture.
+                canvas(
+                    move |_, _, _| {
+                        let viewport = scroll.viewport_bounds();
+                        let near_end = can_expand
+                            && viewport.size.height > px(0.)
+                            && scroll
+                                .bounds_for_item(tail)
+                                .is_some_and(|bounds| bounds.top() <= viewport.bottom() + px(160.));
+                        // GPUI discards height estimates when width changes
+                        // (see text_viewer.rs). Restore them once per width.
+                        if hinted_width.replace(viewport.size.width) != viewport.size.width {
+                            scroll.with_uniform_item_height(px(ROW_HEIGHT));
+                        }
+                        near_end
+                    },
+                    move |_, near_end, window, cx| {
+                        if near_end {
+                            window.defer(cx, move |window, cx| {
+                                run(SharedCommand::ExpandMessageCache(generation), window, cx);
+                            });
+                        }
+                    },
+                )
+                .absolute()
+            })
             .into_any_element()
     };
     v_flex()
@@ -2025,7 +2492,25 @@ pub fn render_messages(view: MessagesView, run: &SharedRun) -> AnyElement {
                 .flex_none()
                 .px(px(SIDE_PADDING))
                 .pb(px(6.))
-                .child(search_control(view.search, SharedScope::Messages, run)),
+                .gap(px(4.))
+                .child(search_control(view.search, SharedScope::Messages, run))
+                .when(view.can_upload, |row| {
+                    let run = run.clone();
+                    row.child(
+                        Button::new("shared-upload")
+                            .debug_selector(|| CHAT_UPLOAD_TAG.into())
+                            .ghost()
+                            .compact()
+                            .icon(IconName::Upload)
+                            .label(tr("common.upload"))
+                            .loading(view.uploading)
+                            .disabled(view.uploading)
+                            .tab_stop(true)
+                            .on_click(move |_, window, cx| {
+                                run(SharedCommand::UploadToChat, window, cx)
+                            }),
+                    )
+                }),
         )
         .child(body)
         .into_any_element()
@@ -2037,15 +2522,153 @@ mod tests {
 
     use gpui_kit::{
         AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-        Styled as _, TestAppContext, Window, div,
+        Styled as _, TestAppContext, Window, div, px,
     };
     use teams_core::DriveEntry;
 
     use super::{
-        AccessOverviewView, FOLDER_COLORS, SharedCommand, SharedRun, entry_row, folder_badge_ink,
+        AccessOverviewView, EmptyMessagesCopy, FOLDER_COLORS, MessageFilter, ROW_HEIGHT,
+        SIDE_PADDING, SharedCommand, SharedRun, empty_messages_copy, entry_row, folder_badge_ink,
         relative_luminance, render_access_overview, sharepoint_folder_color,
     };
     use crate::theme::Shade;
+
+    fn message_rows(items: Vec<crate::channel_files::SharedItem>) -> super::MessageRows {
+        use super::{MessageRow, MessageRows};
+        use crate::channel_files::{MessageFilter, grouped_items};
+        let now = chrono::Utc::now();
+        let day = now.date_naive();
+        let offset = chrono::FixedOffset::east_opt(0).unwrap();
+        let mut rows = Vec::new();
+        for (group, indices) in grouped_items(&items, MessageFilter::All, "", day, offset) {
+            rows.push(MessageRow::Group(group));
+            rows.extend(indices.into_iter().map(MessageRow::Item));
+        }
+        MessageRows {
+            source: Rc::new(items),
+            rows,
+            generation: 1,
+            day,
+            offset,
+            end: None,
+        }
+    }
+
+    #[test]
+    fn shared_message_list_keeps_anchor_when_older_root_enriches_metadata() {
+        use super::{MessageList, MessageRow};
+        use crate::channel_files::shared_items;
+        use gpui_kit::ListOffset;
+        use store::MessageRecord;
+        let now = chrono::Utc::now();
+        let record = |id: &str, minute: i64, root: Option<&str>| MessageRecord {
+            conversation_id: "synthetic-channel".into(),
+            message_id: id.into(),
+            reply_to_id: root.map(str::to_owned),
+            sender_id: None,
+            sender_name: Some("Synthetic author".into()),
+            created_at: now - chrono::Duration::minutes(minute),
+            edited_at: None,
+            deleted: false,
+            body_html: "<p>Message</p>".into(),
+            attachments_json: format!(
+                r#"[{{"content_type":"reference","name":"{id}.docx","url":"https://x/{id}.docx","text":null,"size":10}}]"#
+            ),
+            reactions_json: "[]".into(),
+            mentions_json: "[]".into(),
+            sender_application_id: None,
+            links_json: "[]".into(),
+            subject: None,
+            call_event_json: None,
+            importance: Default::default(),
+            shared_in_main: false,
+        };
+        let mut records: Vec<_> = (0..60)
+            .map(|index| {
+                record(
+                    &format!("reply-{index}"),
+                    index,
+                    matches!(index, 8 | 30 | 53).then_some("older-root"),
+                )
+            })
+            .collect();
+        let old = message_rows(shared_items(&records));
+        assert_eq!(old.source[30].message_id, "reply-30");
+        assert!(old.source[30].post_label.is_empty());
+        // Multiple reply rows acquire their parent label when an older root
+        // enters the scan, and one existing author name is also enriched.
+        records[8].sender_name = Some("Enriched synthetic author".into());
+        let mut root = record("older-root", 14 * 24 * 60, None);
+        root.subject = Some("Older channel post".into());
+        records.push(root);
+        let next = message_rows(shared_items(&records));
+        for index in [8, 30, 53] {
+            assert_ne!(old.source[index], next.source[index]);
+            assert_eq!(next.source[index].post_label, "Older channel post");
+        }
+        assert_eq!(next.source.len(), old.source.len() + 1);
+        let list = MessageList::default();
+        list.scroll
+            .reset_with_uniform_height(old.rows.len(), px(ROW_HEIGHT));
+        let anchor = old
+            .rows
+            .iter()
+            .position(|row| *row == MessageRow::Item(30))
+            .unwrap();
+        list.scroll.scroll_to(ListOffset {
+            item_ix: anchor,
+            offset_in_item: px(7.),
+        });
+        list.update_scroll(&old, &next);
+        let top = list.scroll.logical_scroll_top();
+        assert_eq!(next.rows[top.item_ix], MessageRow::Item(30));
+        assert_eq!(top.item_ix, anchor);
+        assert_eq!(top.offset_in_item, px(7.));
+    }
+
+    #[test]
+    fn shared_message_list_anchor_preserves_exact_duplicate_occurrence() {
+        use super::{MessageList, MessageRow};
+        use crate::channel_files::{SharedContent, SharedItem};
+        use gpui_kit::ListOffset;
+        let now = chrono::Utc::now();
+        let item = |id: &str, url: &str| SharedItem {
+            message_id: id.into(),
+            content: SharedContent::Link(url.into()),
+            author: "Synthetic author".into(),
+            post_label: String::new(),
+            created_at: now,
+        };
+        let first = item("same-message", "https://example.test/same");
+        let old = message_rows(vec![
+            first.clone(),
+            item("different-message", "https://example.test/same"),
+            first.clone(),
+            item("same-message", "https://example.test/different"),
+        ]);
+        let mut updated = old.source.as_ref().clone();
+        updated[0].author = "Updated author".into();
+        updated[2].post_label = "New parent label".into();
+        updated.insert(0, item("new-message", "https://example.test/new"));
+        let next = message_rows(updated);
+        let list = MessageList::default();
+        list.scroll
+            .reset_with_uniform_height(old.rows.len(), px(ROW_HEIGHT));
+        let anchor = old
+            .rows
+            .iter()
+            .position(|row| *row == MessageRow::Item(2))
+            .unwrap();
+        list.scroll.scroll_to(ListOffset {
+            item_ix: anchor,
+            offset_in_item: px(3.),
+        });
+        list.update_scroll(&old, &next);
+        let top = list.scroll.logical_scroll_top();
+        assert_eq!(next.rows[top.item_ix], MessageRow::Item(3));
+        assert_eq!(top.item_ix, anchor + 1);
+        assert_eq!(top.offset_in_item, px(3.));
+    }
 
     fn entry(name: &str, child_count: Option<u64>, size: u64) -> DriveEntry {
         DriveEntry {
@@ -2062,6 +2685,43 @@ mod tests {
             e_tag: None,
             folder_color: None,
         }
+    }
+
+    #[test]
+    fn an_empty_chat_shared_tab_names_the_chat_and_a_channel_keeps_the_channel_sentence() {
+        assert_eq!(
+            empty_messages_copy(false, "", MessageFilter::All),
+            EmptyMessagesCopy::TitleHint {
+                title: "shared_tab.empty_chat",
+                hint: "shared_tab.empty_chat_hint",
+            }
+        );
+        assert_eq!(
+            empty_messages_copy(false, "", MessageFilter::Files),
+            EmptyMessagesCopy::TitleHint {
+                title: "shared_tab.empty_chat_files",
+                hint: "shared_tab.empty_chat_files_hint",
+            }
+        );
+        assert_eq!(
+            empty_messages_copy(false, "", MessageFilter::Links),
+            EmptyMessagesCopy::TitleHint {
+                title: "shared_tab.empty_chat_links",
+                hint: "shared_tab.empty_chat_links_hint",
+            }
+        );
+        assert_eq!(
+            empty_messages_copy(true, "", MessageFilter::Files),
+            EmptyMessagesCopy::Note("shared_tab.empty_messages")
+        );
+        assert_eq!(
+            empty_messages_copy(false, "report", MessageFilter::All),
+            EmptyMessagesCopy::Note("sidebar.filter.no_matches")
+        );
+        assert_eq!(
+            empty_messages_copy(true, "report", MessageFilter::Links),
+            EmptyMessagesCopy::Note("sidebar.filter.no_matches")
+        );
     }
 
     #[test]
@@ -2090,6 +2750,7 @@ mod tests {
         entry: DriveEntry,
         commands: Rc<RefCell<Vec<SharedCommand>>>,
         folder_archive: bool,
+        selectable_folder: bool,
     }
 
     impl Render for RowHarness {
@@ -2104,6 +2765,7 @@ mod tests {
                 42,
                 Some(42),
                 self.folder_archive,
+                self.selectable_folder,
                 false,
                 &run,
             ))
@@ -2134,6 +2796,7 @@ mod tests {
                 .unwrap(),
                 commands,
                 folder_archive,
+                selectable_folder: false,
             }
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -2148,6 +2811,59 @@ mod tests {
         cx.simulate_keystrokes(keys);
         cx.run_until_parked();
         assert_eq!(&*commands.borrow(), &[expected]);
+    }
+
+    fn selected_folder_checkbox(cx: &mut TestAppContext, keyboard: bool) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx)=cx.add_window_view({
+            let commands=commands.clone();
+            move |_,_| RowHarness {
+                entry:serde_json::from_value(serde_json::json!({
+                    "id":"nonempty-folder","name":"Folder","folder":{"childCount":3},
+                    "parentReference":{"driveId":"demo-drive","id":"demo-parent"},"eTag":"demo-version"
+                })).unwrap(),
+                commands, folder_archive:true, selectable_folder:true,
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        if keyboard {
+            cx.update(|window, cx| {
+                window.focus_next(cx);
+                assert!(window.focused(cx).is_some());
+                window.draw(cx).clear(cx);
+            });
+            let keystroke = gpui_kit::Keystroke::parse("space").unwrap();
+            cx.simulate_event(gpui_kit::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+        } else {
+            cx.simulate_click(
+                gpui_kit::point(px(SIDE_PADDING + 8.), px(ROW_HEIGHT / 2.)),
+                gpui_kit::Modifiers::default(),
+            );
+        }
+        cx.run_until_parked();
+        assert_eq!(
+            &*commands.borrow(),
+            &[SharedCommand::SelectFile(0, true, 42)]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn selected_archive_folder_checkbox_pointer_does_not_open_row(cx: &mut TestAppContext) {
+        selected_folder_checkbox(cx, false);
+    }
+
+    #[gpui_kit::test]
+    fn selected_archive_folder_checkbox_keyboard_does_not_open_row(cx: &mut TestAppContext) {
+        selected_folder_checkbox(cx, true);
     }
 
     #[gpui_kit::test]

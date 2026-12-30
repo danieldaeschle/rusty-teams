@@ -94,7 +94,9 @@ async fn an_on_premises_mailbox_has_no_peoples_calendars_and_no_error() {
         "https://teams.cloud.microsoft/api/mt/emea/v2.1/me/calendars/calendarView"
     );
     assert!(start < end, "{check}");
-    assert_eq!(people.unwrap(), PeopleList::default());
+    let people = people.unwrap();
+    assert!(people.on_premises);
+    assert!(people.groups.is_empty() && people.people.is_empty());
 }
 
 #[tokio::test(start_paused = true)]

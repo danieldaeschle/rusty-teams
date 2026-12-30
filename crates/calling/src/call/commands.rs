@@ -119,6 +119,7 @@ pub(super) fn set_meeting_media_hold(
         s.software_audio.as_ref(),
         s.audio_receivers(),
     );
+    mic_start::silence_sent_audio(s, live, control);
     if hold {
         s.share_pending = None;
         s.portal_pending = None;
@@ -470,12 +471,7 @@ pub(super) async fn on_command(
                     &s.remote,
                     control,
                 );
-                silence_for_hold(
-                    s.local_hold || s.switch_held || s.hold_asked(),
-                    s.muted,
-                    live.audio.as_ref(),
-                    s.software_audio.as_ref(),
-                );
+                mic_start::silence_sent_audio(s, live, control);
             }
         }
         Some(CallCommand::DisableAudio) => {

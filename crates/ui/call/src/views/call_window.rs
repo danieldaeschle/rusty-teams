@@ -14,7 +14,7 @@ use super::image_viewer_host::ImageViewerHost;
 use super::prejoin_view::PrejoinView;
 use super::shortcuts::{
     HangUpCall, OpenLobbyList, PushToTalk, ToggleCallCamera, ToggleCallFullscreen, ToggleCallHand,
-    ToggleCallShare, ends_push_to_talk, push_to_talk_modifier_held,
+    ToggleCallShare, ToggleCallSpeaker, ends_push_to_talk, push_to_talk_modifier_held,
 };
 use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
 use crate::app_state::AppState;
@@ -30,9 +30,7 @@ const APP_ICON_SIZE: f32 = 18.;
 
 pub fn call_window_title(state: &AppState) -> String {
     state
-        .call
-        .as_ref()
-        .map(|call| call.model.title.clone())
+        .call_title()
         .or_else(|| {
             state
                 .prejoin
@@ -444,6 +442,10 @@ impl Render for CallWindowView {
             .on_action(call_action::<ToggleCallHand>(
                 &self.app,
                 AppState::toggle_call_hand,
+            ))
+            .on_action(call_action::<ToggleCallSpeaker>(
+                &self.app,
+                AppState::toggle_call_speaker,
             ))
             .on_action(call_action::<OpenLobbyList>(
                 &self.app,

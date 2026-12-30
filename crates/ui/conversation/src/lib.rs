@@ -1,6 +1,7 @@
 //! The open chat or channel: messages, posts, reactions, proposals, side tabs and the popped-out window.
 
 pub mod agent_direct;
+mod attendance_report;
 pub mod find_in_chat;
 mod folder_upload;
 pub mod inline_video;
@@ -17,10 +18,10 @@ use app_ui_kit::{emoticons, render, theme, window_corners};
 use app_viewers::video_player;
 use app_widgets::{active_locale, i18n};
 use state::{
-    activity, app_state, backend, call, card_state, channel_files, channel_menu, chat_actions,
-    chat_members, chat_settings_actions, data, default_reactions, delivery_options, demo,
-    documents, emoji, forward_selection, image_view_gallery, importance, local_previews,
+    activity, app_state, backend, bot_feedback, call, card_state, channel_files, channel_menu,
+    chat_actions, chat_members, chat_settings_actions, data, default_reactions, delivery_options,
+    demo, documents, emoji, forward_selection, image_view_gallery, importance, local_previews,
     message_actions, notice, outbox, outgoing, pending_rows, people, post_follow, reaction_model,
     reminders, remote_image, restorable_deletes, rows, scheduled, scheduled_rows, share_outlook,
-    sidebar_model, translation, typing,
+    sidebar_model, team_admin, translation, typing,
 };

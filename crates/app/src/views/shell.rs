@@ -96,6 +96,7 @@ pub fn bind_keys(cx: &mut App) {
             Scope::GlobalOverTextFields,
             Scope::OutsideTextFields,
             Scope::OutsideMacTextFields,
+            Scope::MeetingForm,
         ],
     );
     super::calendar_view::bind_keys(cx);
@@ -124,6 +125,7 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
             }
         },
         pop_out: chat_pop_out::pop_out,
+        active_pop_out: chat_pop_out::active_target,
         loaded_orgs: crate::loaded_accounts::states,
         activity_for,
         confirm_sign_out: crate::sign_out::confirm,
@@ -167,12 +169,10 @@ fn open_link(url: &str, cx: &mut App) {
     }
     if let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() {
         let text = opening_link_text(url);
-        let browser = crate::external_browser::load(&handle.0.read(cx).store);
-        handle
-            .0
-            .clone()
-            .update(cx, |state, cx| state.raise_notice(text, None, cx));
-        crate::external_browser::open_url_for_browser(cx, &browser, url);
+        handle.0.clone().update(cx, |state, cx| {
+            state.raise_notice(text, None, cx);
+            state.open_checked_link(url, cx);
+        });
         return;
     }
     app_base::open_link::open_url(cx, url);
@@ -339,6 +339,7 @@ pub struct AppShell {
     search_page: Entity<SearchPageView>,
     calls_page: Entity<CallsPage>,
     calendar_shown: bool,
+    list_shown: bool,
     document_shown: bool,
     calls_shown: bool,
     shown_quick_view: Option<QuickView>,
@@ -373,6 +374,7 @@ pub struct AppShell {
     history: NavHistory<navigation::Place>,
     /// A Back or Forward step is opening its place; the changes it makes are not new places.
     stepping: bool,
+    nav_menu: Option<navigation::NavMenu>,
     /// A check for a new place waits until the current changes have settled.
     place_queued: bool,
     /// The selection Activity was entered with: until an item there opens another conversation,
@@ -637,6 +639,9 @@ impl AppShell {
             window,
             |this, _, event: &SidebarEvent, window, cx| match event {
                 SidebarEvent::RestoreFocus => this.restore_focus(window, cx),
+                SidebarEvent::FocusConversation => this
+                    .conversation
+                    .update(cx, |conversation, cx| conversation.take_focus(window, cx)),
                 SidebarEvent::TabChanged => {
                     this.note_activity_entry(cx);
                     this.close_rail_flyout(cx);
@@ -809,6 +814,7 @@ impl AppShell {
             search_page,
             calls_page,
             calendar_shown: false,
+            list_shown: false,
             document_shown: false,
             calls_shown: false,
             shown_quick_view: None,
@@ -836,6 +842,7 @@ impl AppShell {
             _save_view: None,
             history: NavHistory::default(),
             stepping: false,
+            nav_menu: None,
             place_queued: false,
             activity_entered_with: None,
             starting_hidden: false,
@@ -1912,15 +1919,16 @@ impl AppShell {
     /// Runs a shortcut of the chat list, or passes the key on while the list is covered or closed.
     fn act_on_list(
         &mut self,
-        action: fn(&mut SidebarView, &mut Context<SidebarView>),
+        action: impl FnOnce(&mut SidebarView, &mut Window, &mut Context<SidebarView>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.covers_list(window, cx) || !self.sidebar.read(cx).shows_list() {
+        if self.covers_list(window, cx) || !self.list_shown {
             cx.propagate();
             return;
         }
-        self.sidebar.update(cx, action);
+        self.sidebar
+            .update(cx, |sidebar, cx| action(sidebar, window, cx));
     }
 
     fn close_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1964,18 +1972,14 @@ impl AppShell {
             |this, _, event: &ForwardDialogEvent, window, cx| {
                 this.forward_dialog = None;
                 this.restore_focus(window, cx);
-                if let ForwardDialogEvent::Sent { target, title } = event {
+                if let ForwardDialogEvent::Sent { target, notice } = event {
                     let target = target.clone();
                     let open = NoticeAction::new(&tr("common.open"), move |state, cx| {
                         state.show_conversation(target.clone(), cx)
                     });
                     this.state.update(cx, |state, cx| {
                         state.cancel_forward_selection(cx);
-                        state.raise_notice(
-                            tr_with("forward.sent_to", &[("title", title)]),
-                            Some(open),
-                            cx,
-                        )
+                        state.raise_notice(notice.clone(), Some(open), cx)
                     });
                 }
                 cx.notify();
@@ -2260,6 +2264,10 @@ impl Render for AppShell {
         if self.calendar_shown && !calendar_open && self.calendar.read(cx).has_focus(window) {
             window.focus(&self.focus_handle, cx);
         }
+        self.list_shown = show_sidebar && !join_team_open && self.sidebar.read(cx).shows_list();
+        if !self.list_shown && self.sidebar.read(cx).has_focus(window) {
+            window.focus(&self.focus_handle, cx);
+        }
         self.sync_shown(
             calendar_open,
             calls_open,
@@ -2516,7 +2524,7 @@ impl Render for AppShell {
                     .update(cx, |sidebar, cx| sidebar.ask_mark_list_read(window, cx))
             }))
             .on_action(cx.listener(|this, _: &CollapseAllSections, window, cx| {
-                this.act_on_list(SidebarView::collapse_list, window, cx)
+                this.act_on_list(|list, _, cx| list.collapse_list(cx), window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenChannelsTab, window, cx| {
                 this.close_lightbox(window, cx);
@@ -2592,6 +2600,10 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &JumpToLastReadOrNewest, _, cx| {
                 if this.lightbox.is_some() {
                     cx.propagate();
+                    return;
+                }
+                if let Some(event) = &this.calendar_event_peek {
+                    event.update(cx, |event, cx| event.join(cx));
                     return;
                 }
                 this.conversation.update(cx, |conversation, cx| {

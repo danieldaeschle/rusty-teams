@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use app_desktop::voice_player::{Playback, Recording};
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -310,7 +311,7 @@ pub fn voice_note_card(
         .child(symbol(glyph, 20., theme::on_accent()))
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .when(enabled, |button| {
-            button.cursor_pointer().on_click(move |_, _, cx| {
+            button.cursor_pointer().on_press(move |_, _, cx| {
                 cx.stop_propagation();
                 voice_player(cx).update(cx, |player, cx| player.toggle(&play_app, &play_note, cx));
             })

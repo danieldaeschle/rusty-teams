@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -6,6 +7,7 @@ use teams_core::CardCarousel;
 
 use super::adaptive_card::{CardContext, ClickHandler, container_view, selectable, slot_handler};
 use super::widgets::icon;
+use crate::i18n::tr;
 use crate::theme;
 
 const ARROW_SIZE: f32 = 24.;
@@ -29,10 +31,9 @@ pub(super) fn carousel_view(
     let page = &carousel.pages[current];
     let page_id = format!("{id}-{current}");
     let content = selectable(
-        container_view(&page.items, &page_id, context, &page.layout, None).into_any_element(),
+        || container_view(&page.items, &page_id, context, &page.layout, None).into_any_element(),
         page.select_action.as_ref(),
         &page_id,
-        false,
         context,
     );
     v_flex()
@@ -49,14 +50,18 @@ pub(super) fn carousel_view(
                     .child(arrow(
                         &format!("{id}-previous"),
                         IconName::ChevronLeft,
+                        tr("calls.layout.previous_page"),
                         (current > 0).then(|| slot_handler(context, &page_key, current - 1)),
                     ))
-                    .child(h_flex().gap(px(DOT_GAP)).children(
-                        (0..=last).map(|index| dot(id, index, current, &page_key, context)),
-                    ))
+                    .child(h_flex().gap(px(DOT_GAP)).children((0..=last).map(|index| {
+                        dot(id, index, current, &page_key, context)
+                            .role(Role::Tab)
+                            .aria_label(format!("{}/{}", index + 1, last + 1))
+                    })))
                     .child(arrow(
                         &format!("{id}-next"),
                         IconName::ChevronRight,
+                        tr("calls.layout.next_page"),
                         (current < last).then(|| slot_handler(context, &page_key, current + 1)),
                     )),
             )
@@ -64,7 +69,12 @@ pub(super) fn carousel_view(
         .into_any_element()
 }
 
-fn arrow(arrow_id: &str, glyph: IconName, handler: Option<ClickHandler>) -> Stateful<Div> {
+fn arrow(
+    arrow_id: &str,
+    glyph: IconName,
+    name: String,
+    handler: Option<ClickHandler>,
+) -> Stateful<Div> {
     div()
         .id(ElementId::Name(arrow_id.to_owned().into()))
         .size(px(ARROW_SIZE))
@@ -76,17 +86,16 @@ fn arrow(arrow_id: &str, glyph: IconName, handler: Option<ClickHandler>) -> Stat
         .border_1()
         .border_color(theme::border_strong())
         .child(icon(glyph, ARROW_ICON_SIZE, theme::text_strong()))
+        .button_named(name)
         .map(|button| match handler {
             Some(handler) => button
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::row_hover()))
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     cx.stop_propagation();
                     handler(cx)
                 }),
-            None => button
-                .opacity(DISABLED_OPACITY)
-                .on_click(|_, _, cx| cx.stop_propagation()),
+            None => button.opacity(DISABLED_OPACITY).on_press_nothing(),
         })
 }
 
@@ -108,7 +117,8 @@ fn dot(
         } else {
             theme::border_strong()
         })
-        .on_click(move |_, _, cx| {
+        .aria_selected(index == current)
+        .on_press(move |_, _, cx| {
             cx.stop_propagation();
             handler(cx)
         })

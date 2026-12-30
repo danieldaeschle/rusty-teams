@@ -21,6 +21,7 @@ use teams_core::{
     UploadedFile, changed_span, map_offset, reverse_edits,
 };
 
+mod alt_text;
 mod attach_menu;
 mod cloud_picker;
 mod code_language;
@@ -29,6 +30,7 @@ pub mod delivery;
 mod drafts;
 mod emoji_pictures;
 mod format_menus;
+pub mod link_access;
 mod menu_press;
 pub mod plus_menu;
 mod post;
@@ -155,6 +157,7 @@ pub enum ComposerEvent {
     Edited,
     ClosePost,
     RestorePost(Option<String>),
+    ShowParticipants,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,6 +315,8 @@ pub struct Composer {
     uploads: HashMap<u64, UploadHandle>,
     demo_failed: HashSet<u64>,
     carry_images_into: Option<String>,
+    /// The stored draft as this chat showed it, to tell whether the user changed it since.
+    loaded_draft: drafts::DraftContent,
     preserve_stored_draft: Option<String>,
     kept_target_draft: Option<String>,
     draft_save: Option<Task<()>>,
@@ -340,6 +345,9 @@ pub struct Composer {
     pending_anchors: HashMap<u64, usize>,
     link: ComposeLink,
     fun_picker: Entity<FunPicker>,
+    fun_open: Rc<Cell<bool>>,
+    /// The GIFs open with the next frame, once the popover of the picker is there.
+    gif_wanted: Rc<Cell<bool>>,
     tables: TableViews,
     table_counter: usize,
     table_picker: Option<TablePicker>,
@@ -502,6 +510,7 @@ impl Composer {
             uploads: HashMap::new(),
             demo_failed: HashSet::new(),
             carry_images_into: None,
+            loaded_draft: None,
             preserve_stored_draft: None,
             kept_target_draft: None,
             draft_save: None,
@@ -523,6 +532,8 @@ impl Composer {
             pending_anchors: HashMap::new(),
             link: ComposeLink::default(),
             fun_picker,
+            fun_open: Rc::default(),
+            gif_wanted: Rc::default(),
             tables: TableViews::default(),
             table_counter: 0,
             table_picker: None,
@@ -1276,6 +1287,11 @@ impl Composer {
         cx.notify();
     }
 
+    /// Whether a list of commands, people or emoji lies over the messages.
+    pub fn shows_list(&self) -> bool {
+        self.slash_popup.is_some() || self.emoji_popup.is_some() || self.popup.is_some()
+    }
+
     fn popup_is_open(&self) -> bool {
         self.slash_popup
             .as_ref()
@@ -1932,6 +1948,7 @@ impl Composer {
         self.editing = outgoing.edit.clone();
         self.edited_text = outgoing.edit.is_some().then(|| text.to_owned());
         self.link.restore(outgoing.link_preview.clone());
+        self.check_link_access(cx);
         self.importance = outgoing.importance;
         if outgoing.edit.is_none() {
             self.share_in_main = outgoing.share_in_main;

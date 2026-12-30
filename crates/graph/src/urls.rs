@@ -287,6 +287,11 @@ pub fn shared_drive_item_as_html(share_id: &str) -> String {
     format!("{}/content?format=html", shared_drive_item(share_id))
 }
 
+/// What a sharing link lets people do.
+pub fn share_permission(share_id: &str) -> String {
+    format!("{GRAPH}/v1.0/shares/{}/permission", segment(share_id))
+}
+
 pub fn drive_item_invite(drive_id: &str, item_id: &str) -> String {
     format!(
         "{GRAPH}/v1.0/drives/{}/items/{}/invite",
@@ -305,6 +310,13 @@ pub fn drive_item_create_link(drive_id: &str, item_id: &str) -> String {
 
 pub fn joined_teams() -> String {
     format!("{GRAPH}/v1.0/me/joinedTeams?$select=id,displayName")
+}
+
+pub fn team_visibility(team_id: &str) -> String {
+    format!(
+        "{GRAPH}/v1.0/teams/{}?$select=id,visibility",
+        segment(team_id)
+    )
 }
 
 pub fn team_tags(team_id: &str) -> String {

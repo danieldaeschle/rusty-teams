@@ -6980,6 +6980,24 @@ impl Window {
         self.a11y.activate_for_test();
     }
 
+    /// Does what a screen reader's request does, on the only node whose label starts with `label`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn request_a11y_action_for_test(
+        &mut self,
+        label: &str,
+        action: accesskit::Action,
+        cx: &mut App,
+    ) {
+        let target_node = self.a11y.node_labelled(label).expect("one node");
+        let request = accesskit::ActionRequest {
+            action,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node,
+            data: None,
+        };
+        self.handle_a11y_action(request, cx);
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()
@@ -7001,6 +7019,38 @@ impl Window {
             .entry(node_id)
             .or_default()
             .push((action, Box::new(listener)));
+    }
+
+    /// Answers the requests to expand and to collapse this node with a click.
+    pub(crate) fn click_to_expand(&mut self, node_id: accesskit::NodeId) {
+        for action in [accesskit::Action::Expand, accesskit::Action::Collapse] {
+            self.on_a11y_action(node_id, action, move |_, window, cx| {
+                window.click_a11y_node(node_id, cx)
+            });
+        }
+    }
+
+    /// Clicks the middle of the node.
+    fn click_a11y_node(&mut self, node_id: accesskit::NodeId, cx: &mut App) {
+        let Some(bounds) = self.a11y.node_bounds.get(&node_id).copied() else {
+            return;
+        };
+        let center = bounds.center();
+        let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
+            button: MouseButton::Left,
+            position: center,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        let mouse_up = PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: center,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+        self.dispatch_event(mouse_down, cx);
+        self.dispatch_event(mouse_up, cx);
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -7026,26 +7076,7 @@ impl Window {
 
         // Fall back to built-in action handling.
         match request.action {
-            accesskit::Action::Click => {
-                if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
-                    let center = bounds.center();
-                    let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
-                        button: MouseButton::Left,
-                        position: center,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                        first_mouse: false,
-                    });
-                    let mouse_up = PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
-                        position: center,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                    });
-                    self.dispatch_event(mouse_down, cx);
-                    self.dispatch_event(mouse_up, cx);
-                }
-            }
+            accesskit::Action::Click => self.click_a11y_node(request.target_node, cx),
             accesskit::Action::Focus => {
                 if let Some(focus_id) = self.a11y.focus_ids.get(&request.target_node).copied()
                     && let Some(handle) = FocusHandle::for_id(focus_id, &cx.focus_handles)

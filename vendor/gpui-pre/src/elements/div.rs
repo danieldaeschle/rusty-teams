@@ -1411,9 +1411,23 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Like `aria_expanded`, for an element that opens and closes something when it is clicked.
+    /// A request of assistive technology to expand or collapse it clicks it too: Windows never
+    /// asks such an element for a click.
+    fn aria_expands_on_click(mut self, expanded: bool) -> Self {
+        self.interactivity().aria.expands_on_click = true;
+        self.aria_expanded(expanded)
+    }
+
     /// Set the toggled state for this element.
     fn aria_toggled(mut self, toggled: accesskit::Toggled) -> Self {
         self.interactivity().aria.toggled = Some(toggled);
+        self
+    }
+
+    /// Set whether this element is shown but can't be used now.
+    fn aria_disabled(mut self, disabled: bool) -> Self {
+        self.interactivity().aria.disabled = disabled;
         self
     }
 
@@ -2144,7 +2158,9 @@ pub(crate) struct AriaProperties {
     pub(crate) keyshortcuts: Option<SharedString>,
     pub(crate) selected: Option<bool>,
     pub(crate) expanded: Option<bool>,
+    pub(crate) expands_on_click: bool,
     pub(crate) toggled: Option<accesskit::Toggled>,
+    pub(crate) disabled: bool,
     pub(crate) numeric_value: Option<f64>,
     pub(crate) min_numeric_value: Option<f64>,
     pub(crate) max_numeric_value: Option<f64>,
@@ -2656,6 +2672,11 @@ impl Interactivity {
 
                                         if window.a11y.is_active() {
                                             if let Some(global_id) = global_id {
+                                                if self.aria.expands_on_click {
+                                                    window.click_to_expand(
+                                                        global_id.accesskit_node_id(),
+                                                    );
+                                                }
                                                 if !self.a11y_action_listeners.is_empty() {
                                                     let node_id = global_id.accesskit_node_id();
                                                     for (action, listener) in
@@ -3645,6 +3666,9 @@ impl Interactivity {
         if let Some(toggled) = self.aria.toggled {
             node.set_toggled(toggled);
         }
+        if self.aria.disabled {
+            node.set_disabled();
+        }
         if let Some(value) = self.aria.numeric_value {
             node.set_numeric_value(value);
         }
@@ -3689,6 +3713,13 @@ impl Interactivity {
         }
         if !self.click_listeners.is_empty() {
             node.add_action(accesskit::Action::Click);
+        }
+        if self.aria.expands_on_click && !self.aria.disabled {
+            node.add_action(accesskit::Action::Click);
+            node.add_action(match self.aria.expanded {
+                Some(true) => accesskit::Action::Collapse,
+                _ => accesskit::Action::Expand,
+            });
         }
         if self.tracked_focus_handle.is_some() || self.focusable {
             node.add_action(accesskit::Action::Focus);

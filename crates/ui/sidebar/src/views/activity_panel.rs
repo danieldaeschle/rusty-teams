@@ -7,18 +7,20 @@ use std::rc::Rc;
 use app_ui_kit::render::elements::emoji_text;
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::Sidebar;
 
+use super::activity_menu::activity_menu;
 use super::avatar::person_avatar;
 use super::image_memory::bounded;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::sidebar::SIDEBAR_SCROLL_DIVIDER;
 use super::widgets::{Corner, corner_badge, dot, icon, symbol};
-use crate::activity::{Entry, Filter, Kind};
+use crate::activity::{Entry, Filter, Kind, event_line};
 use crate::activity_center::ActivityCenter;
 use crate::agent_api::{
     self,
@@ -44,6 +46,7 @@ const HEADLINE_LINE_HEIGHT: f32 = 18.;
 const ROW_CHROME_WIDTH: f32 = 12. + 20. + AVATAR_SIZE + 2. * 12. + 56.;
 const RECAP_TILE_RADIUS: f32 = 6.;
 const RECAP_GLYPH_SIZE: f32 = 20.;
+const POLICY_ICON: IconName = IconName::TriangleAlert;
 const HEADER_HEIGHT: f32 = 30.;
 const EMPTY_HEIGHT: f32 = 84.;
 const FALLBACK_VIEWPORT: f32 = 900.;
@@ -142,6 +145,20 @@ impl ActivityPanel {
     }
 
     fn open(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(entry) = self.activity.read(cx).feed().get(id) else {
+            return;
+        };
+        if is_join_request(entry) {
+            let team = entry.conversation_id.clone();
+            let opened = self
+                .app
+                .update(cx, |state, cx| state.open_join_requests(&team, cx));
+            if opened {
+                self.activity
+                    .update(cx, |activity, cx| activity.mark_read(id, cx));
+                return;
+            }
+        }
         let Some(entry) = self.activity.read(cx).feed().get(id) else {
             return;
         };
@@ -324,10 +341,14 @@ impl ActivityPanel {
         panel: Entity<ActivityPanel>,
     ) -> AnyElement {
         let activity = self.activity.clone();
+        let (menu_app, menu_activity) = (self.app.clone(), self.activity.clone());
+        let menu_entry = entry.clone();
         let id = entry.id.clone();
         let actor = entry.latest_actor();
         let avatar = if is_recap(entry) {
             recap_tile().into_any_element()
+        } else if is_policy_notice(entry) {
+            policy_avatar().into_any_element()
         } else {
             person_avatar(
                 images.directory,
@@ -356,6 +377,7 @@ impl ActivityPanel {
             group,
             headline,
             headline_wraps: text.headline_wraps,
+            alarming: is_alarming(entry),
             detail,
             lines: text.lines,
             unread: !entry.read,
@@ -366,6 +388,9 @@ impl ActivityPanel {
             }),
         })
         .on_click(move |_, _, cx| panel.update(cx, |this, cx| this.open(&id, cx)))
+        .context_menu(move |popup, window, cx| {
+            activity_menu(popup, &menu_app, &menu_activity, &menu_entry, window, cx)
+        })
         .into_any_element()
     }
 
@@ -408,6 +433,7 @@ impl ActivityPanel {
             group,
             headline: pending.headline(label.as_deref()),
             headline_wraps: false,
+            alarming: false,
             detail,
             lines: Vec::new(),
             unread: !pending.seen,
@@ -443,6 +469,7 @@ struct RowParts {
     marker: Div,
     headline: String,
     headline_wraps: bool,
+    alarming: bool,
     detail: Div,
     lines: Vec<String>,
     unread: bool,
@@ -460,6 +487,7 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
         marker,
         headline,
         headline_wraps,
+        alarming,
         detail,
         lines,
         unread,
@@ -508,7 +536,9 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
                         } else {
                             FontWeight::NORMAL
                         })
-                        .text_color(if unread {
+                        .text_color(if alarming {
+                            theme::red_tint()
+                        } else if unread {
                             theme::text()
                         } else {
                             theme::text_soft()
@@ -543,14 +573,22 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
 }
 
 fn agent_avatar() -> Div {
+    icon_avatar(theme::accent(), IconName::Bot, theme::on_accent())
+}
+
+fn policy_avatar() -> Div {
+    icon_avatar(theme::red_soft(), POLICY_ICON, theme::red_tint())
+}
+
+fn icon_avatar(background: Hsla, name: IconName, color: Hsla) -> Div {
     div()
         .size(px(AVATAR_SIZE))
         .flex()
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(theme::accent())
-        .child(icon(IconName::Bot, 16., theme::on_accent()))
+        .bg(background)
+        .child(icon(name, 16., color))
 }
 
 fn admits_proposal(filter: Filter, pending: &PendingProposal) -> bool {
@@ -710,7 +748,13 @@ fn kind_marker(entry: &Entry, row_group: SharedString) -> Div {
         Kind::Posted => marker.child(muted_icon(IconName::MessageSquare)),
         Kind::Team => marker.child(muted_icon(IconName::Users)),
         Kind::App => marker.child(muted_icon(IconName::AppWindow)),
-        Kind::Other => marker.child(muted_icon(IconName::Bell)),
+        Kind::Other => marker.child(match entry.activity_type.as_str() {
+            "priority" => icon(POLICY_ICON, 10., theme::red()),
+            "dueReminder" | "dueReminderInChat" => muted_icon(IconName::AlarmClock),
+            "threadActivity" => muted_icon(IconName::MessageSquare),
+            "joinInvite" => muted_icon(IconName::Users),
+            _ => muted_icon(IconName::Bell),
+        }),
     }
 }
 
@@ -843,29 +887,21 @@ fn headline_with_index(
             Some(title) => return title.clone(),
             None => entry.source_label.clone().unwrap_or(actor),
         },
-        (Kind::Other, _) => actor,
+        (Kind::Other, subtype) => {
+            let key = match (entry.activity_type.as_str(), subtype) {
+                ("dLP", "warning") => "activity.message_flagged",
+                ("dLP", _) => "activity.message_blocked",
+                ("priority", _) => "activity.sent_urgent",
+                ("dueReminder" | "dueReminderInChat", _) => "activity.reminder_due",
+                ("threadActivity", "messageMoveCompleted") => "activity.moved_to_channel",
+                ("threadActivity", "convertChatCompleted") => "activity.converted_chat",
+                ("joinInvite", _) => "activity.has_joined",
+                _ => return actor,
+            };
+            return tr_with(key, &[("actor", &actor)]);
+        }
     };
     verb
-}
-
-fn event_line<Zone: TimeZone>(start: DateTime<Utc>, end: DateTime<Utc>, zone: &Zone) -> String
-where
-    Zone::Offset: std::fmt::Display,
-{
-    let (start, end) = (start.with_timezone(zone), end.with_timezone(zone));
-    let dated = |time: &DateTime<Zone>| {
-        format!(
-            "{}, {}",
-            crate::format::day_month_label(time.date_naive()),
-            crate::format::clock_label(time)
-        )
-    };
-    let end_text = if end.date_naive() == start.date_naive() {
-        crate::format::clock_label(&end)
-    } else {
-        dated(&end)
-    };
-    format!("{} - {end_text}", dated(&start))
 }
 
 fn reply_headline(entry: &Entry, names: &str) -> String {
@@ -874,6 +910,23 @@ fn reply_headline(entry: &Entry, names: &str) -> String {
         "replyInChat" => tr_with("activity.replied_to_message", &[("names", names)]),
         _ => tr_with("activity.replied", &[("names", names)]),
     }
+}
+
+fn is_policy_notice(entry: &Entry) -> bool {
+    entry.activity_type == "dLP"
+}
+
+fn is_alarming(entry: &Entry) -> bool {
+    is_policy_notice(entry) || (entry.activity_type == "priority" && !entry.read)
+}
+
+fn is_join_request(entry: &Entry) -> bool {
+    matches!(
+        entry.subtype.as_str(),
+        "pendingSelfJoinRequest"
+            | "pendingOnBehalfOfJoinRequest"
+            | "pendingOnBehalfOfJoinRequestMultiple"
+    )
 }
 
 fn team_label(entry: &Entry, channel: Option<(&str, &str)>) -> String {
@@ -1399,9 +1452,47 @@ mod tests {
                 with(Kind::Posted, "follow", "channelNewMessage", 1),
                 "Anna posted a new message",
             ),
+            (
+                with(Kind::Other, "dLP", "notifySender", 1),
+                "Your message has been blocked",
+            ),
+            (
+                with(Kind::Other, "dLP", "warning", 1),
+                "Your message has been flagged",
+            ),
+            (
+                with(Kind::Other, "priority", "oneOnOneChat", 1),
+                "Anna sent an urgent message",
+            ),
+            (
+                with(Kind::Other, "dueReminderInChat", "", 1),
+                "Reminder due",
+            ),
+            (
+                with(Kind::Other, "threadActivity", "convertChatCompleted", 1),
+                "Anna converted your chat to a channel",
+            ),
+            (with(Kind::Other, "unknownType", "", 1), "Anna"),
         ];
         for (entry, expected) in cases {
             assert_eq!(headline(&entry, &sidebar, &HashMap::new()), expected);
+        }
+    }
+
+    #[test]
+    fn a_policy_notice_stays_red_and_an_urgent_message_only_until_it_is_read() {
+        for (activity_type, read, alarming) in [
+            ("dLP", false, true),
+            ("dLP", true, true),
+            ("priority", false, true),
+            ("priority", true, false),
+            ("reply", false, false),
+        ] {
+            let entry = Entry {
+                read,
+                ..with(Kind::Other, activity_type, "", 1)
+            };
+            assert_eq!(super::is_alarming(&entry), alarming, "{activity_type}");
         }
     }
 

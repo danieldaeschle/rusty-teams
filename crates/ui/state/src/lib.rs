@@ -4,6 +4,7 @@ pub mod activity;
 pub mod app_state;
 pub mod backend;
 pub mod banner_image;
+pub mod bot_feedback;
 pub mod browser_control;
 pub mod browser_sign_in;
 pub mod caldav_credentials;
@@ -15,6 +16,7 @@ pub mod card_actions;
 pub mod card_inputs;
 pub mod card_refresh;
 pub mod card_state;
+pub mod channel_about;
 pub mod channel_files;
 pub mod channel_menu;
 pub mod chat_actions;
@@ -48,6 +50,9 @@ mod live_backoff;
 pub mod local_previews;
 pub mod loop_content;
 pub mod manage_team;
+pub mod manage_team_channels;
+pub mod manage_team_requests;
+pub mod manage_team_settings;
 pub mod manage_team_tags;
 pub mod message_actions;
 pub mod notice;
@@ -75,11 +80,13 @@ pub mod remote_image;
 pub mod renewal_wait;
 pub mod restorable_deletes;
 pub mod rows;
+mod safe_links;
 pub mod saved_pictures;
 pub mod scheduled;
 pub mod scheduled_rows;
 pub mod search_page;
 pub mod section_actions;
+pub mod sensitivity_labels;
 pub mod settings_section;
 pub mod share_outlook;
 mod sidebar_load;
@@ -104,6 +111,7 @@ mod warm_thread_states;
 #[cfg(windows)]
 pub mod webview_sign_in;
 pub mod work_sign_out;
+pub mod workflows;
 
 use app_base::{
     avatar_image, diagnostics, downloads, format, regional, runtime, schedule_time, support, wake,

@@ -16,7 +16,7 @@ use crate::rows::{
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
 use crate::sidebar_model::ChannelKind;
-use crate::sidebar_model::channel_unread;
+use crate::sidebar_model::{avatar_for, channel_unread};
 use crate::views::app_hooks::{UserActive, UserInputHandle};
 use app_ui_kit::copy_guard::{allow, block};
 use chrono::{DateTime, Local, Utc};
@@ -30,7 +30,7 @@ use teams_core::{AdaptiveCard, JumpPlan, LinkPreview, WindowDirection, is_notes_
 const SKELETON_AFTER: Duration = Duration::from_millis(150);
 
 /// Idle only when the last sample was idle too, so the next active sample retries the read.
-pub(super) fn user_active(cx: &App) -> bool {
+pub(crate) fn user_active(cx: &App) -> bool {
     cx.try_global::<UserInputHandle>()
         .is_none_or(|input| input.0.active_now())
         || cx
@@ -74,6 +74,7 @@ impl ConversationView {
         self.reset_copilot();
         crate::inline_video::stop(cx);
         self.toolbar_pinned = None;
+        self.keyed_picker = None;
         self.toolbar_suppressed = None;
         self.context_menu = None;
         self.right_press.clear();
@@ -140,6 +141,7 @@ impl ConversationView {
         self.apply_rows(Vec::new(), true, cx);
         self.rebuild_in_background(cx);
         self.skeleton_if_slow(cx);
+        self.end_unread_mark(cx);
         // The badge clears on the click. A fetch that follows counts as `Incoming`, as it does in
         // `start_fetch`, so the divider goes once it has placed the scroll position.
         let trigger = if self.fetch_follows(cx) {
@@ -151,6 +153,7 @@ impl ConversationView {
         self.refresh_pin_previews(cx);
         self.pinned_posts_expanded = false;
         self.details_people_expanded = false;
+        self.details_updates_expanded = false;
         if let Some(conversation_id) = self.pin_conversation_id() {
             self.app
                 .update(cx, |state, cx| state.refresh_pins(&conversation_id, cx));
@@ -178,6 +181,17 @@ impl ConversationView {
             .read(cx)
             .diagnostics
             .record_if_slow("conversation open", started.elapsed());
+    }
+    /// A chat opened in a window of its own, in Saved or beside a call is read as usual, also when
+    /// it was marked as unread before. The main window does this when it selects the chat.
+    fn end_unread_mark(&self, cx: &mut Context<Self>) {
+        if !self.pinned || self.pinned_thread.is_some() {
+            return;
+        }
+        if let Some(chat_id) = self.conversation_id() {
+            self.app
+                .update(cx, |state, _| state.stop_keeping_unread(&chat_id));
+        }
     }
     /// Teams can forbid copying out of a conversation. What is known holds at once; a chat is asked
     /// about each time it opens.
@@ -306,6 +320,7 @@ impl ConversationView {
             self.draft_error = None;
             self.toolbar_hovered = None;
             self.toolbar_pinned = None;
+            self.keyed_picker = None;
             self.toolbar_suppressed = None;
             self.hovered_message = None;
             self.right_press.clear();
@@ -321,9 +336,8 @@ impl ConversationView {
             .app
             .update(cx, |state, _| std::mem::take(&mut state.new_chat_start));
         let plain = start.people.is_empty() && start.text.is_none();
-        if !plain {
-            self.drop_link_text(window, cx);
-        }
+        let earlier_link_text = self.link_text.take_if(|_| !plain);
+        self.drop_link_text(earlier_link_text.as_deref(), window, cx);
         if !start.people.is_empty() {
             let chips = start
                 .people
@@ -346,6 +360,7 @@ impl ConversationView {
         if let Some(text) = start.text {
             // Opens the chat with that person first: it has a compose text of its own.
             self.on_draft_changed(window, cx);
+            self.drop_link_text(earlier_link_text.as_deref(), window, cx);
             self.composer.update(cx, |composer, cx| {
                 if composer.is_empty(cx) {
                     composer.set_text(&text, window, cx);
@@ -364,13 +379,11 @@ impl ConversationView {
             .update(cx, |draft, cx| draft.focus_query(window, cx));
         cx.notify();
     }
-    fn drop_link_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = self.link_text.take() else {
-            return;
-        };
+    /// Empties the box if it still holds the text of an earlier link.
+    fn drop_link_text(&self, text: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |composer, cx| {
             let unsent = composer.unsent(cx);
-            if unsent.is_some_and(|unsent| unsent.text() == text) {
+            if unsent.is_some_and(|unsent| Some(unsent.text().as_str()) == text) {
                 composer.set_text("", window, cx);
             }
         });
@@ -427,14 +440,13 @@ impl ConversationView {
         if target != self.conversation_id() {
             match target {
                 Some(chat_id) => {
-                    self.composer.update(cx, |composer, _| {
-                        composer.carry_images_into(chat_id.clone())
-                    });
+                    self.composer
+                        .update(cx, |composer, cx| composer.follow_recipients(&chat_id, cx));
                     self.open(Selection::Chat(chat_id), window, cx)
                 }
                 None => {
                     self.composer.update(cx, |composer, cx| {
-                        composer.carry_images_into(String::new());
+                        composer.follow_recipients("", cx);
                         composer.set_conversation("", window, cx);
                     });
                     self.shared.cancel_bulk_delete();
@@ -530,6 +542,9 @@ impl ConversationView {
             .current
             .as_ref()
             .is_none_or(|current| current.selection != selection);
+        if !switching {
+            self.read_kept_unread(cx);
+        }
         if message_id.is_empty() {
             self.saved_jump = None;
             if switching {
@@ -972,6 +987,10 @@ impl ConversationView {
             translation,
             skin_tone: teams_core::skin_tone(&app.store),
             meeting: self.meeting_info(app),
+            retention_until: self.current.as_ref().and_then(|current| {
+                let conversation_id = current.selection.conversation_id();
+                app.store.retention_until(conversation_id).ok().flatten()
+            }),
         }
     }
     pub(super) fn start_info(&self, cx: &App) -> Option<StartInfo> {
@@ -998,8 +1017,15 @@ impl ConversationView {
             }
             Selection::Channel(_) => (None, None, false),
         };
+        let group_avatar = match &current.selection {
+            Selection::Chat(chat_id) => (app.sidebar.chats.iter())
+                .find(|chat| &chat.id == chat_id && !is_one_on_one(chat))
+                .map(|chat| avatar_for(chat, app.directory.me.as_ref())),
+            _ => None,
+        };
         Some(StartInfo {
             title: current.title.clone(),
+            group_avatar,
             user_id,
             avatar_name: member_name
                 .filter(|name| !name.is_empty())

@@ -100,6 +100,7 @@ impl SidebarView {
             .ghost()
             .size(px(NEW_CHAT_BUTTON_SIZE))
             .rounded(px(8.))
+            .accessibility_label(tr("sidebar.new_items"))
             .tooltip(tr("sidebar.new_items"))
             .dropdown_menu(move |menu, _, _| {
                 let (state, team_id, sidebar) = (state.clone(), team_id.clone(), sidebar.clone());
@@ -162,6 +163,9 @@ impl SidebarView {
                 h_flex().px(px(SIDE_INSET)).child(
                     div()
                         .id("channel-filter-unread")
+                        .role(Role::Button)
+                        .aria_label(channel_unread_pill())
+                        .aria_toggled(Toggled::from(selected))
                         .h(px(PILL_HEIGHT))
                         .px(px(12.))
                         .flex()

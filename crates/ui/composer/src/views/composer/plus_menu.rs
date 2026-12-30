@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::fluent::{
     MENU_ICON_LABEL_GAP, MENU_ICON_SLOT, MENU_ITEM_GAP, MENU_ITEM_HEIGHT, MENU_ITEM_PADDING_X,
     MENU_LIST_PADDING,
@@ -76,6 +77,8 @@ impl Composer {
         Some(
             div()
                 .id("composer-plus")
+                .button_named(tr(PLUS_TITLE))
+                .aria_expands_on_click(open)
                 .debug_selector(|| COMPOSER_PLUS_TAG.into())
                 .size(px(COMPOSER_BUTTON_SIZE))
                 .flex_none()
@@ -145,6 +148,8 @@ impl Composer {
     fn render_plus_item(&self, action: PlusAction, cx: &mut Context<Self>) -> Stateful<Div> {
         h_flex()
             .id(SharedString::from(action.label()))
+            .role(Role::MenuItem)
+            .aria_label(action.label())
             .debug_selector(move || action.tag().into())
             .w_full()
             .h(MENU_ITEM_HEIGHT)

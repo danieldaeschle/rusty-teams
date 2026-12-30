@@ -199,6 +199,7 @@ mod tests {
             cx.set_global(AppHooks {
                 raise_meeting: |_, _| {},
                 pop_out: |_, _, _| {},
+                active_pop_out: |_, _| None,
                 main_window: |_| None,
                 loaded_orgs: |_| Vec::new(),
                 activity_for: |state, cx| {

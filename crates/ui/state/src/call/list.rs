@@ -63,13 +63,15 @@ impl HistoryFilter {
 pub enum ListEntry {
     Call(CallRow),
     Empty(&'static str),
+    /// The retention policy of the organization took the older calls away.
+    Expired,
 }
 
 impl ListEntry {
     pub fn height(&self) -> f32 {
         match self {
             ListEntry::Call(_) => CALL_ROW_HEIGHT,
-            ListEntry::Empty(_) => EMPTY_HEIGHT,
+            ListEntry::Empty(_) | ListEntry::Expired => EMPTY_HEIGHT,
         }
     }
 }
@@ -91,6 +93,7 @@ struct BuiltAt {
 #[derive(Debug, Default)]
 pub struct CallsList {
     entries: Vec<ListEntry>,
+    ends_early: bool,
     starts: Vec<f32>,
     ends: Vec<f32>,
     built_at: Option<BuiltAt>,
@@ -124,6 +127,12 @@ impl CallsList {
             || built_at.language != active_language()
     }
 
+    /// Whether the retention policy took older calls away: the list then says so at its end.
+    pub fn set_ends_early(&mut self, ends_early: bool) {
+        self.ends_early = ends_early;
+        self.invalidated = true;
+    }
+
     pub fn entries(&self) -> &[ListEntry] {
         &self.entries
     }
@@ -144,6 +153,9 @@ impl CallsList {
             entries.push(ListEntry::Empty(self.filter.empty_text()));
         }
         entries.extend(calls.into_iter().map(ListEntry::Call));
+        if self.ends_early {
+            entries.push(ListEntry::Expired);
+        }
         self.set_entries(entries);
         self.built_at = Some(BuiltAt {
             day: zone.at(now).date_naive(),
@@ -230,6 +242,15 @@ mod tests {
     }
 
     #[test]
+    fn a_history_cut_by_the_retention_policy_says_so_at_its_end() {
+        let mut list = CallsList::default();
+        list.set_ends_early(true);
+        list.rebuild(&[call("c1")], &[], now(), zero());
+        assert_eq!(list.entries().len(), 2);
+        assert_eq!(list.entries().last(), Some(&ListEntry::Expired));
+    }
+
+    #[test]
     fn the_history_filter_keeps_only_matching_calls() {
         let missed = CallLogEntry {
             direction: CallDirection::Incoming,
@@ -250,6 +271,7 @@ mod tests {
                 .filter_map(|entry| match entry {
                     ListEntry::Call(row) => Some(row.key.clone()),
                     ListEntry::Empty(text) => Some((*text).to_owned()),
+                    ListEntry::Expired => None,
                 })
                 .collect()
         };

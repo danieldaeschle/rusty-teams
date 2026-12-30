@@ -30,6 +30,13 @@ use app_base::diagnostics::SessionDiagnostics;
 const KEEP_KEY_LIMIT: Duration = Duration::from_secs(10);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
+const COLD_START_TOKEN_MISSING: &str = "no auth.fl.teams access token on the personal page";
+const COLD_START_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+const REALTIME_WAKE_DEBOUNCE: Duration = Duration::from_millis(250);
 const FOLDERS_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 /// Same budget as the Linux/macOS browser start: a page that is not ready yet is not a logout.
 const PERSONAL_UNVERIFIED_WAIT: Duration = Duration::from_secs(20);
@@ -106,68 +113,21 @@ struct ActivitySyncState {
     in_flight: bool,
 }
 
-#[derive(Default)]
-struct PendingActivityMarks {
-    marked_read: HashSet<String>,
-    marked_all_read_ms: Option<i64>,
-}
-
-impl PendingActivityMarks {
-    fn apply_and_prune(&mut self, snapshot: &mut chatsvc::ActivitySnapshot) {
-        self.marked_read.retain(|message_id| {
-            snapshot
-                .items
-                .iter()
-                .any(|item| item.message_id == *message_id && !snapshot.is_read(item))
-        });
-        for message_id in &self.marked_read {
-            snapshot.mark_read(message_id);
-        }
-        match self.marked_all_read_ms {
-            Some(marked_ms) if snapshot.horizons.bookmark_ms >= marked_ms => {
-                self.marked_all_read_ms = None;
-            }
-            Some(marked_ms) => snapshot.mark_all_read(marked_ms),
-            None => {}
-        }
-    }
-}
-
 /// Kept with the session: another account has a feed of its own.
-type ActivityMarks = Mutex<PendingActivityMarks>;
+type ActivityMarks = Mutex<chatsvc::PendingActivityMarks>;
 
-pub(crate) fn record_personal_activity_read(
+pub(crate) fn record_personal_activity(
     session: &Session,
     store: &Store,
-    message_ids: &[String],
+    record: impl FnOnce(&mut chatsvc::PendingActivityMarks),
 ) {
     let marks = session.extension::<ActivityMarks>();
     let mut marks = marks.lock().expect("pending activity marks lock");
-    for message_id in message_ids {
-        marks.marked_read.insert(message_id.clone());
-    }
-    update_stored_activity_locked(store, &mut marks);
-}
-
-pub(crate) fn record_personal_activity_all_read(session: &Session, store: &Store, now_ms: i64) {
-    let marks = session.extension::<ActivityMarks>();
-    let mut marks = marks.lock().expect("pending activity marks lock");
-    marks.marked_all_read_ms = Some(
-        marks
-            .marked_all_read_ms
-            .map_or(now_ms, |previous| previous.max(now_ms)),
-    );
-    update_stored_activity_locked(store, &mut marks);
-}
-
-fn update_stored_activity_locked(store: &Store, marks: &mut PendingActivityMarks) {
-    let Some(text) = store.meta(META_ACTIVITY_FEED).ok().flatten() else {
+    record(&mut marks);
+    let Some(mut snapshot) = teams_core::stored_activity_feed(store) else {
         return;
     };
-    let Ok(mut snapshot) = serde_json::from_str::<chatsvc::ActivitySnapshot>(&text) else {
-        return;
-    };
-    marks.apply_and_prune(&mut snapshot);
+    marks.apply(&mut snapshot);
     if let Ok(serialized) = serde_json::to_string(&snapshot) {
         let _ = store.set_meta(META_ACTIVITY_FEED, &serialized);
     }
@@ -308,6 +268,7 @@ pub(crate) async fn supervise_personal(
     transport: Arc<dyn Transport>,
     events: EventSender,
     expected_personal_account: Option<String>,
+    sync_wake: Arc<tokio::sync::Notify>,
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
     let expected_personal_account = expected_personal_account
@@ -380,6 +341,7 @@ pub(crate) async fn supervise_personal(
         let lanes = lanes(&session);
         let connected_at = Instant::now();
         let mut first_pass = true;
+        let mut cold_start_attempts: u32 = 0;
         let mut logged_sync_unverified = false;
         let mut cache_key_kept = false;
         loop {
@@ -461,15 +423,50 @@ pub(crate) async fn supervise_personal(
                     });
                 }
                 Err(error) => {
-                    events.record(format!("personal sync: {error}"));
-                    let _ = events.send(BackendEvent::Connection(ConnectionState::Failed(
-                        error.to_string().chars().take(120).collect(),
-                    )));
+                    let message = error.to_string();
+                    events.record(format!("personal sync: {message}"));
+                    let (delay, is_cold_start_retry) =
+                        sync_error_delay(first_pass, &message, cold_start_attempts);
+                    if is_cold_start_retry {
+                        cold_start_attempts = cold_start_attempts.saturating_add(1);
+                        let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
+                    } else {
+                        let _ = events.send(BackendEvent::Connection(ConnectionState::Failed(
+                            message.chars().take(120).collect(),
+                        )));
+                    }
+                    tokio::time::sleep(delay).await;
+                    continue;
                 }
             }
-            tokio::time::sleep(SYNC_INTERVAL).await;
+            tokio::select! {
+                () = tokio::time::sleep(SYNC_INTERVAL) => {}
+                () = sync_wake.notified() => {
+                    tokio::time::sleep(REALTIME_WAKE_DEBOUNCE).await;
+                }
+            }
         }
     }
+}
+
+fn is_cold_start_token_missing(error: &chatsvc::Error) -> bool {
+    error.to_string().contains(COLD_START_TOKEN_MISSING)
+}
+
+/// On a cold start before the hidden page finishes loading its MSAL cache, retry quickly
+/// (1s -> 2s -> 4s) while staying in `Connecting` instead of flashing `Failed` and sleeping 8s.
+fn sync_error_delay(
+    first_pass: bool,
+    error_message: &str,
+    cold_start_attempts: u32,
+) -> (Duration, bool) {
+    if first_pass
+        && error_message.contains(COLD_START_TOKEN_MISSING)
+        && let Some(delay) = COLD_START_RETRY_DELAYS.get(cold_start_attempts as usize)
+    {
+        return (*delay, true);
+    }
+    (SYNC_INTERVAL, false)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -540,16 +537,17 @@ async fn sync_once(
     events: &EventSender,
     cache: &mut SyncCache,
 ) -> chatsvc::Result<()> {
-    let max_pages = if cache.full_conversations_synced {
-        1
-    } else {
+    let show_progress = !cache.full_conversations_synced;
+    let max_pages = if show_progress {
         MAX_CONVERSATION_PAGES
+    } else {
+        1
     };
     let token = store.meta(META_CSA_SYNC_TOKEN).ok().flatten();
     let csa = async {
         match fetch_updates(&lanes[0], token.as_deref()).await {
             Ok(updates) => Ok(updates),
-            Err(error) if token.is_some() => {
+            Err(error) if token.is_some() && !is_cold_start_token_missing(&error) => {
                 // A stale token must not wedge the feed; fall back to the initial sync once.
                 events
                     .log()
@@ -575,7 +573,9 @@ async fn sync_once(
         fetch_all_conversations(&lanes[1], max_pages),
         folders_fut
     );
-    if folders_result.is_some() {
+    if let Some(ref result) = folders_result
+        && !matches!(result, Err(error) if is_cold_start_token_missing(error))
+    {
         cache.last_folders_sync = Some(Instant::now());
     }
     let mut name_hints = HashMap::new();
@@ -733,7 +733,7 @@ async fn sync_once(
     }
 
     let FetchedMessages { read, changed } =
-        fetch_changed_messages(lanes, store, events, &chats, &refresh).await;
+        fetch_changed_messages(lanes, store, events, &chats, &refresh, show_progress).await;
     let fetched = read.len();
     for chat in chats.iter().filter(|chat| refresh.contains(&chat.id)) {
         if read.contains(&chat.id) {
@@ -835,7 +835,7 @@ fn persist_activity_snapshot(
     snapshot: &mut chatsvc::ActivitySnapshot,
 ) -> bool {
     let mut marks = marks.lock().expect("pending activity marks lock");
-    marks.apply_and_prune(snapshot);
+    marks.settle(snapshot);
     let previous = match store.meta(META_ACTIVITY_FEED) {
         Ok(Some(text)) => serde_json::from_str::<chatsvc::ActivitySnapshot>(&text).ok(),
         Ok(None) => None,
@@ -1285,7 +1285,11 @@ fn chat_record_from_conversation(
             })
             .collect()
     };
-    let graph = graph_chat(&normalized, named(members), named(bots))?;
+    let mut graph = graph_chat(&normalized, named(members), named(bots))?;
+    if let Some(viewpoint) = &mut graph.viewpoint {
+        // Reading a chat of a personal account sends no bookmark, so a mark would never go.
+        viewpoint.bookmark = None;
+    }
     let mut record = chat_record(&graph, my_user_id);
     record.read_from_server = false;
     if thread_properties.is_none() && record.picture_url.is_none() {
@@ -1684,6 +1688,7 @@ async fn fetch_changed_messages(
     events: &EventSender,
     chats: &[store::ChatRecord],
     refresh: &HashSet<String>,
+    show_progress: bool,
 ) -> FetchedMessages {
     let mut read = HashSet::new();
     let mut changed = false;
@@ -1693,13 +1698,22 @@ async fn fetch_changed_messages(
         .collect();
     wanted.sort_by_key(|chat| std::cmp::Reverse(chat.last_message_at));
     let wanted: Vec<String> = wanted.into_iter().map(|chat| chat.id.clone()).collect();
-    let mut progress = ProgressReport::new(events.clone(), wanted.len());
+    let mut progress = show_progress.then(|| ProgressReport::new(events.clone(), wanted.len()));
     let mut answers = std::pin::pin!(on_lanes(lanes, wanted, async |lane, chat_id: String| {
         let page = fetch_messages_page(lane, &chat_id, None).await;
         (chat_id, page)
     }));
-    while let Some((chat_id, answer)) = progress.during(answers.next()).await {
-        progress.read_one();
+    loop {
+        let next = match progress.as_mut() {
+            Some(report) => report.during(answers.next()).await,
+            None => answers.next().await,
+        };
+        let Some((chat_id, answer)) = next else {
+            break;
+        };
+        if let Some(report) = progress.as_mut() {
+            report.read_one();
+        }
         let page = match answer {
             Ok(page) => page,
             Err(error) => {
@@ -3438,6 +3452,32 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_as_unread_that_a_read_here_cannot_remove_is_left_out() {
+        let conversation = json!({
+            "id": "19:marked@thread.v2",
+            "properties": {
+                "consumptionhorizon": "1734000000000;1734000000000;1",
+                "consumptionHorizonBookmark": "1733999999999;1734000005000;1734000000000"
+            },
+            "threadProperties": {"productThreadType": "Chat", "topic": "Trip"},
+            "lastMessage": {
+                "id": "1734000000000",
+                "messagetype": "Text",
+                "content": "hello",
+                "from": "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/contacts/8:live:.cid.peer",
+                "imdisplayname": "Ada Peer",
+                "originalarrivaltime": "2024-12-12T10:40:00.000Z"
+            }
+        });
+        let hints = HashMap::new();
+        let record =
+            chat_record_from_conversation(&conversation, None, Vec::new(), &hints, "me", None)
+                .unwrap();
+        assert!(!record.marked_unread);
+        assert!(!record.unread);
+    }
+
+    #[test]
     fn the_chat_snapshot_answers_known_chats_and_reads_unknown_ones() {
         let store = Store::open_in_memory().unwrap();
         let chat = ChatRecord {
@@ -4137,65 +4177,25 @@ mod tests {
     }
 
     #[test]
-    fn pending_marks_survive_stale_snapshot_reload() {
-        // 1. Individual mark_read tested separately with version_ms > bookmark_ms so the item
-        // starts genuinely unread before apply_and_prune runs.
-        let mut single_marks = PendingActivityMarks::default();
-        single_marks.marked_read.insert("msg-1".to_owned());
-
-        let mut unread = chatsvc::ActivitySnapshot {
-            items: vec![chatsvc::ActivityItem {
-                message_id: "msg-1".to_owned(),
-                activity_type: "mention".to_owned(),
-                timestamp_ms: 400,
-                version_ms: 400,
-                read_flag: false,
-                ..Default::default()
-            }],
-            horizons: chatsvc::ActivityHorizons {
-                seen_ms: 100,
-                bookmark_ms: 100,
-            },
-        };
-        assert!(!unread.is_read(&unread.items[0]));
-        single_marks.apply_and_prune(&mut unread);
-        assert!(unread.items[0].read_flag);
-        assert!(single_marks.marked_read.contains("msg-1"));
-
-        let mut confirmed_single = chatsvc::ActivitySnapshot {
-            items: vec![chatsvc::ActivityItem {
-                read_flag: true,
-                ..unread.items[0].clone()
-            }],
-            horizons: unread.horizons.clone(),
-        };
-        single_marks.apply_and_prune(&mut confirmed_single);
-        assert!(single_marks.marked_read.is_empty());
-
-        // 2. Mark-all tested separately until the server confirms bookmark_ms >= marked_all_read_ms.
-        let mut all_marks = PendingActivityMarks {
-            marked_all_read_ms: Some(500),
-            ..Default::default()
-        };
-        let mut stale_all = chatsvc::ActivitySnapshot {
-            items: Vec::new(),
-            horizons: chatsvc::ActivityHorizons {
-                seen_ms: 100,
-                bookmark_ms: 100,
-            },
-        };
-        all_marks.apply_and_prune(&mut stale_all);
-        assert_eq!(stale_all.horizons.bookmark_ms, 500);
-        assert_eq!(all_marks.marked_all_read_ms, Some(500));
-
-        let mut confirmed_all = chatsvc::ActivitySnapshot {
-            items: Vec::new(),
-            horizons: chatsvc::ActivityHorizons {
-                seen_ms: 600,
-                bookmark_ms: 500,
-            },
-        };
-        all_marks.apply_and_prune(&mut confirmed_all);
-        assert_eq!(all_marks.marked_all_read_ms, None);
+    fn cold_start_token_miss_retries_quickly_before_reporting_failure() {
+        let missing = r#"HTTP 0: "no auth.fl.teams access token on the personal page" (chatsvc)"#;
+        assert_eq!(
+            sync_error_delay(true, missing, 0),
+            (Duration::from_secs(1), true)
+        );
+        assert_eq!(
+            sync_error_delay(true, missing, 1),
+            (Duration::from_secs(2), true)
+        );
+        assert_eq!(
+            sync_error_delay(true, missing, 2),
+            (Duration::from_secs(4), true)
+        );
+        assert_eq!(sync_error_delay(true, missing, 3), (SYNC_INTERVAL, false));
+        assert_eq!(sync_error_delay(false, missing, 0), (SYNC_INTERVAL, false));
+        assert_eq!(
+            sync_error_delay(true, "HTTP 500: server error", 0),
+            (SYNC_INTERVAL, false)
+        );
     }
 }

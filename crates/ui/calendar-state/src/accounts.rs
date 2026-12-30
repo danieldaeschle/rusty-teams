@@ -361,7 +361,22 @@ impl CalendarState {
         }
     }
 
-    /// Group check box: "My calendars" turns the default calendar and the mailbox's other
+    /// The calendars shared into the mailbox, which stand under "People's calendars".
+    pub fn set_shared_calendars_selected(&mut self, selected: bool, cx: &mut Context<Self>) {
+        self.show_own_to_tick();
+        self.change_outlook_selection(
+            |accounts| {
+                for calendar in &mut accounts.outlook_calendars {
+                    if calendar.shared {
+                        calendar.selected = selected;
+                    }
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Group check box: "My calendars" turns the default calendar and the mailbox's own other
     /// calendars on or off; "Groups" turns every group calendar on or off.
     pub fn set_outlook_calendars_selected(
         &mut self,
@@ -376,7 +391,7 @@ impl CalendarState {
                     accounts.outlook_selected = selected;
                 }
                 for calendar in &mut accounts.outlook_calendars {
-                    if calendar.group == group {
+                    if calendar.group == group && !calendar.shared {
                         calendar.selected = selected;
                     }
                 }
@@ -618,6 +633,41 @@ mod own_calendar_tests {
         assert!(own_calendars_shown(&accounts));
         turn_own_calendars_off(&mut accounts);
         assert!(!own_calendars_shown(&accounts));
+    }
+
+    #[gpui_kit::test]
+    fn my_calendars_leaves_the_shared_ones_alone(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let mut accounts = store::load_calendar_accounts(&store);
+        let mut shared = store::OutlookCalendarInfo::new("support", "Support", false);
+        shared.shared = true;
+        shared.selected = false;
+        accounts.outlook_calendars = vec![
+            store::OutlookCalendarInfo::new("holidays", "Holidays", false),
+            shared,
+        ];
+        store::save_calendar_accounts(&store, &accounts).unwrap();
+        let mode = crate::app_state::Mode::default();
+        let (_app, calendar) = crate::test_support::calendar_with(store, mode, cx);
+        let ticked = |cx: &mut gpui_kit::TestAppContext| -> Vec<bool> {
+            calendar.read_with(cx, |state, _| {
+                let calendars = state.calendar_accounts().outlook_calendars;
+                calendars.iter().map(|it| it.selected).collect()
+            })
+        };
+        calendar.update(cx, |state, cx| {
+            state.set_outlook_calendars_selected(false, true, cx)
+        });
+        assert_eq!(ticked(cx), [true, false]);
+        calendar.update(cx, |state, cx| {
+            state.set_shared_calendars_selected(true, cx)
+        });
+        assert_eq!(ticked(cx), [true, true]);
+        calendar.update(cx, |state, cx| {
+            state.set_outlook_calendars_selected(false, false, cx)
+        });
+        assert_eq!(ticked(cx), [false, true]);
     }
 
     #[gpui_kit::test]

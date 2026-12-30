@@ -4,11 +4,15 @@ use teams_core::{ForcedAvailability, ForcedKind};
 
 use super::AppShell;
 use crate::app_state::AppState;
+use crate::chat_filter::ChatFilterPill;
+use crate::nav_history::Direction;
 use crate::sidebar_model::Step;
 use crate::views::shortcuts::{
-    AcceptAudioCall, AcceptCall, GoToComposeBox, NextUnreadConversation,
-    PreviousUnreadConversation, ReplyToLastMessage, SetPresenceAvailable, SetPresenceAway,
-    SetPresenceBeRightBack, SetPresenceBusy, SetPresenceDoNotDisturb, ToggleBackgroundBlur,
+    AcceptAudioCall, AcceptCall, FilterChannels, FocusChatList, FocusMessages, GoToComposeBox,
+    NextListSection, NextUnreadConversation, OpenHeaderTab, OpenHelp, OpenHistoryMenu,
+    PreviousListSection, PreviousUnreadConversation, ReactToLastMessage, ReplyToLastMessage,
+    SetPresenceAvailable, SetPresenceAway, SetPresenceBeRightBack, SetPresenceBusy,
+    SetPresenceDoNotDisturb, ShowCommands, ToggleBackgroundBlur, ToggleCallSpeaker, ToggleDetails,
     ToggleLiveCaptions,
 };
 
@@ -37,10 +41,79 @@ impl AppShell {
                     conversation.focus_composer(window, cx)
                 });
             }))
+            .on_action(cx.listener(|this, _: &ShowCommands, window, cx| {
+                this.close_lightbox(window, cx);
+                this.conversation.update(cx, |conversation, cx| {
+                    conversation.show_commands(window, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToggleDetails, window, cx| {
+                this.close_lightbox(window, cx);
+                this.conversation
+                    .update(cx, |conversation, cx| conversation.toggle_details_pane(cx));
+            }))
+            .on_action(cx.listener(|this, tab: &OpenHeaderTab, window, cx| {
+                this.close_lightbox(window, cx);
+                this.conversation.update(cx, |conversation, cx| {
+                    conversation.open_header_tab(tab.0, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, _: &FilterChannels, _, cx| {
+                this.sidebar.update(cx, |sidebar, cx| {
+                    sidebar.toggle_pill(ChatFilterPill::Channels, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, _: &OpenHelp, _, cx| {
+                let store = this.state.read(cx).store.clone();
+                let page = app_base::repository::repository_url("#readme");
+                crate::external_browser::open_url(cx, &store, &page);
+            }))
             .on_action(cx.listener(|this, _: &ReplyToLastMessage, window, cx| {
                 this.close_lightbox(window, cx);
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.reply_to_latest_from_others(window, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ReactToLastMessage, window, cx| {
+                if !this.conversation_shown(cx) {
+                    return;
+                }
+                this.close_lightbox(window, cx);
+                this.conversation.update(cx, |conversation, cx| {
+                    conversation.react_to_latest(window, cx)
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToggleCallSpeaker, _, cx| {
+                this.state
+                    .update(cx, |state, cx| state.toggle_call_speaker(cx));
+            }))
+            .on_action(cx.listener(|this, _: &FocusChatList, window, cx| {
+                this.act_on_list(|list, window, cx| list.focus_list(window, cx), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextListSection, window, cx| {
+                this.act_on_list(
+                    |list, window, cx| list.focus_section(Step::Next, window, cx),
+                    window,
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &PreviousListSection, window, cx| {
+                this.act_on_list(
+                    |list, window, cx| list.focus_section(Step::Previous, window, cx),
+                    window,
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &OpenHistoryMenu, window, cx| {
+                this.toggle_nav_menu(Direction::Back, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusMessages, window, cx| {
+                if !this.conversation_shown(cx) {
+                    return;
+                }
+                this.close_lightbox(window, cx);
+                this.conversation.update(cx, |conversation, cx| {
+                    conversation.focus_messages(window, cx)
                 });
             }))
             .on_action(

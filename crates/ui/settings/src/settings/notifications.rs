@@ -318,6 +318,28 @@ pub fn render(
             account.meeting_chats,
             ChatSettingChange::MeetingChats,
         ))
+        .child(account_select(
+            app,
+            (
+                "settings-event-invites",
+                tr("settings.notifications.event_invites"),
+                "",
+            ),
+            &ACTIVITY_OR_OFF,
+            account.event_invites,
+            ChatSettingChange::EventInvites,
+        ))
+        .child(account_select(
+            app,
+            (
+                "settings-event-forwards",
+                tr("settings.notifications.event_forwards"),
+                "",
+            ),
+            &ACTIVITY_OR_OFF,
+            account.event_forwards,
+            ChatSettingChange::EventForwards,
+        ))
         .child(hide_in_calls)
         .child(caption(tr("settings.caption.people")))
         .child(control_row(

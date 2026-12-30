@@ -307,6 +307,55 @@ pub(crate) fn signaling_response_error(label: &str, status: u16, body: &str) -> 
     }
 }
 
+fn check_signaling_response(
+    timeline: &Timeline,
+    label: &str,
+    response: ApiResponse,
+    traced: bool,
+) -> Result<ApiResponse> {
+    if response.is_success() {
+        if let Some(line) = success_line(response.status, traced) {
+            timeline.record(label, line);
+        }
+        return Ok(response);
+    }
+    let body = response.body.to_string();
+    let detail = signaling_failure_detail(response.status, &body);
+    timeline.record(label, detail);
+    Err(signaling_response_error(label, response.status, &body))
+}
+
+/// Teams answers 404 with `{"Message":"The requested call does not exist."}` when `POST leave`
+/// or the remote peer already closed the call leg before `DELETE callLeg` runs.
+/// Checking the body keeps personal `authz_http_404` and proxy/routing 404s as failures.
+fn call_leg_already_ended(response: &ApiResponse) -> bool {
+    if response.status != 404 {
+        return false;
+    }
+    let Some(message) = response
+        .body
+        .get("Message")
+        .or_else(|| response.body.get("message"))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    let message = message.to_ascii_lowercase();
+    message.contains("call does not exist") || message.contains("call leg does not exist")
+}
+
+fn check_delete_call_leg_response(
+    timeline: &Timeline,
+    label: &str,
+    response: ApiResponse,
+) -> Result<()> {
+    if call_leg_already_ended(&response) {
+        timeline.record(label, "HTTP 404 (already ended)");
+        return Ok(());
+    }
+    check_signaling_response(timeline, label, response, false).map(|_| ())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DescriptionsAnswer {
     Accepted,
@@ -548,16 +597,7 @@ impl Signaling {
         response: ApiResponse,
         traced: bool,
     ) -> Result<ApiResponse> {
-        if response.is_success() {
-            if let Some(line) = success_line(response.status, traced) {
-                self.timeline.record(label, line);
-            }
-            return Ok(response);
-        }
-        let body = response.body.to_string();
-        let detail = signaling_failure_detail(response.status, &body);
-        self.timeline.record(label, detail);
-        Err(signaling_response_error(label, response.status, &body))
+        check_signaling_response(&self.timeline, label, response, traced)
     }
 
     /// A lost HTTP response does not cancel the offer. Its tagged answer
@@ -1301,26 +1341,24 @@ impl Signaling {
         Ok(acknowledgement_links(&response.body))
     }
 
+    async fn delete_call_leg(&self, label: &str, call_leg_url: &str, body: Value) -> Result<()> {
+        let request = self.request(Method::Delete, call_leg_url, Some(body));
+        let response = self.exchange_raw(&self.session, request, None).await?;
+        check_delete_call_leg_response(&self.timeline, label, response)
+    }
+
     pub async fn decline(&self, call_leg_url: &str) -> Result<()> {
-        self.send(
-            "DELETE callLeg (decline)",
-            Method::Delete,
-            call_leg_url,
-            Some(decline_body()),
-        )
-        .await
-        .map(|_| ())
+        self.delete_call_leg("DELETE callLeg (decline)", call_leg_url, decline_body())
+            .await
     }
 
     pub async fn end_call_leg(&self, call_leg_url: &str) -> Result<()> {
-        self.send(
+        self.delete_call_leg(
             "DELETE callLeg (hangup)",
-            Method::Delete,
             call_leg_url,
-            Some(hangup_call_leg_body()),
+            hangup_call_leg_body(),
         )
         .await
-        .map(|_| ())
     }
 
     pub async fn reject_renegotiation(
@@ -1773,6 +1811,32 @@ pub fn notification_links_body(from: &Participant, callbacks: &CallbackLinks) ->
         "participants": {"from": from.wire()},
         "roster": roster_request(callbacks),
         "links": link_map(&CONVERSATION_LINK_NAMES, |name| callbacks.conversation(name)),
+    })
+}
+
+fn content_share_links(callbacks: &CallbackLinks) -> Value {
+    json!({
+        "sessionUpdate": callbacks.conversation("contentSharingUpdate"),
+        "sessionEnd": callbacks.conversation("contentSharingEnd"),
+    })
+}
+
+/// Joins shared content to be told about it, as Teams web does for every viewer
+/// (`JOIN_CONTENT_SHARING`). Teams web also passes the `brokerPublish` link of the conversation.
+/// We leave it out: we do not read what the broker delivers. We also do not report that we show
+/// the content (`sync`), because it opens in the browser.
+pub fn join_content_share_body(from: &Participant, callbacks: &CallbackLinks) -> Value {
+    json!({
+        "contentSharing": {"links": content_share_links(callbacks)},
+        "participants": {"from": from.wire()},
+    })
+}
+
+/// Tells joined content where to reach us now (`UPDATE_CONTENT_SHARING_NOTIFICATION_LINKS`).
+pub fn content_share_links_body(from: &Participant, callbacks: &CallbackLinks) -> Value {
+    json!({
+        "participants": {"from": from.wire()},
+        "links": content_share_links(callbacks),
     })
 }
 
@@ -3060,5 +3124,256 @@ mod tests {
         let body = ringing_body(&from());
         assert_eq!(body["callProgress"]["status"], "ringing");
         assert_eq!(body["callProgress"]["sender"]["id"], from().mri);
+    }
+
+    #[test]
+    fn delete_call_leg_treats_only_missing_call_404_as_already_ended() {
+        let timeline = Timeline::new(false);
+        let response = |status: u16, body: Value| ApiResponse {
+            status,
+            body,
+            retry_after: None,
+        };
+        assert!(
+            check_delete_call_leg_response(
+                &timeline,
+                "DELETE callLeg (hangup)",
+                response(204, Value::Null),
+            )
+            .is_ok()
+        );
+        assert!(
+            check_delete_call_leg_response(
+                &timeline,
+                "DELETE callLeg (hangup)",
+                response(
+                    404,
+                    json!({"Message": "The requested call does not exist."})
+                ),
+            )
+            .is_ok()
+        );
+        assert!(
+            check_delete_call_leg_response(
+                &timeline,
+                "DELETE callLeg (decline)",
+                response(
+                    404,
+                    json!({"message": "The requested call does not exist."})
+                ),
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            check_delete_call_leg_response(
+                &timeline,
+                "DELETE callLeg (hangup)",
+                response(404, json!("authz_http_404")),
+            ),
+            Err(Error::Signaling(_))
+        ));
+        assert!(matches!(
+            check_delete_call_leg_response(
+                &timeline,
+                "DELETE callLeg (decline)",
+                response(404, json!({"Message": "Not Found"})),
+            ),
+            Err(Error::Signaling(_))
+        ));
+        assert!(matches!(
+            check_delete_call_leg_response(
+                &timeline,
+                "DELETE callLeg (hangup)",
+                response(
+                    404,
+                    json!({"Message": "The requested callback does not exist."}),
+                ),
+            ),
+            Err(Error::Signaling(_))
+        ));
+        assert!(matches!(
+            check_delete_call_leg_response(
+                &timeline,
+                "DELETE callLeg (hangup)",
+                response(401, json!({"Message": "Unauthorized"})),
+            ),
+            Err(Error::Signaling(_))
+        ));
+        assert!(matches!(
+            check_delete_call_leg_response(
+                &timeline,
+                "DELETE callLeg (hangup)",
+                response(500, json!({})),
+            ),
+            Err(Error::SignalingUncertain(_))
+        ));
+        let entries = timeline.entries();
+        assert_eq!(entries[0].detail, "HTTP 204");
+        assert_eq!(entries[1].label, "DELETE callLeg (hangup)");
+        assert_eq!(entries[1].detail, "HTTP 404 (already ended)");
+        assert_eq!(entries[2].label, "DELETE callLeg (decline)");
+        assert_eq!(entries[2].detail, "HTTP 404 (already ended)");
+        assert!(entries[3].detail.starts_with("HTTP 404"));
+        assert!(!entries[3].detail.contains("already ended"));
+        assert!(entries[4].detail.starts_with("HTTP 404"));
+        assert!(!entries[4].detail.contains("already ended"));
+        assert!(entries[5].detail.starts_with("HTTP 404"));
+        assert!(!entries[5].detail.contains("already ended"));
+        assert!(entries[6].detail.starts_with("HTTP 401"));
+        assert!(entries[7].detail.starts_with("HTTP 500"));
+        assert!(
+            entries
+                .iter()
+                .all(|entry| !entry.label.contains("failed") && !entry.label.contains("rejected"))
+        );
+    }
+
+    struct ScriptedTab {
+        responses: std::sync::Mutex<std::collections::VecDeque<Value>>,
+    }
+
+    impl session::Transport for ScriptedTab {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            let queued: std::collections::VecDeque<Value> =
+                self.responses.lock().unwrap().drain(..).collect();
+            Box::pin(async move {
+                let session::TabChannel {
+                    control,
+                    mut commands,
+                    ..
+                } = session::TabChannel::new(false);
+                tokio::spawn(async move {
+                    let mut queued = queued;
+                    while let Some(command) = commands.recv().await {
+                        let value = queued.pop_front().expect("scripted response");
+                        command.respond(Ok(json!({ "result": { "value": value } })));
+                    }
+                });
+                Ok(Some((control, None)))
+            })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            unreachable!()
+        }
+
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            unreachable!()
+        }
+    }
+
+    async fn scripted_session(apps: &'static [session::App], responses: Vec<Value>) -> Session {
+        let tab = std::sync::Arc::new(ScriptedTab {
+            responses: std::sync::Mutex::new(responses.into()),
+        });
+        Session::with_transport(
+            tab,
+            session::SessionConfig {
+                native_http: false,
+                apps,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn end_call_leg_and_decline_handle_404_while_leave_and_personal_authz_still_fail() {
+        let missing_call = json!({"Message": "The requested call does not exist."});
+        let batch_answer =
+            |status: u16, body: Value| json!({ "results": [{ "status": status, "body": body }] });
+        let session = scripted_session(
+            &[session::App::Teams],
+            vec![
+                batch_answer(404, missing_call.clone()),
+                batch_answer(404, missing_call.clone()),
+                batch_answer(404, json!({})),
+                batch_answer(404, missing_call.clone()),
+                batch_answer(404, missing_call.clone()),
+            ],
+        )
+        .await;
+        let timeline = Timeline::new(false);
+        let signaling = Signaling::new(
+            session.clone(),
+            session,
+            TenantRouting::default(),
+            timeline.clone(),
+        );
+        let call_leg_url = "https://cc.skype.com/leg/1";
+        assert!(signaling.end_call_leg(call_leg_url).await.is_ok());
+        assert!(signaling.decline(call_leg_url).await.is_ok());
+        assert!(matches!(
+            signaling.end_call_leg(call_leg_url).await,
+            Err(Error::Signaling(_))
+        ));
+
+        let conversation = Conversation {
+            controller: "https://conv.skype.com/conv/1".into(),
+            links: BTreeMap::from([("leave".into(), "https://conv.skype.com/conv/1/leave".into())]),
+            chat_thread: None,
+            chat_message_id: None,
+            roster: None,
+            meeting_state: None,
+        };
+        assert!(matches!(
+            signaling
+                .leave(&conversation, &from(), LeaveReason::Hangup)
+                .await,
+            Err(Error::Signaling(_))
+        ));
+        assert!(matches!(
+            signaling.end_for_all(&conversation, &from()).await,
+            Err(Error::Signaling(_))
+        ));
+
+        let entries = timeline.entries();
+        assert_eq!(entries[0].label, "DELETE callLeg (hangup)");
+        assert_eq!(entries[0].detail, "HTTP 404 (already ended)");
+        assert_eq!(entries[1].label, "DELETE callLeg (decline)");
+        assert_eq!(entries[1].detail, "HTTP 404 (already ended)");
+        assert_eq!(entries[2].label, "DELETE callLeg (hangup)");
+        assert!(entries[2].detail.starts_with("HTTP 404"));
+        assert!(!entries[2].detail.contains("already ended"));
+        assert_eq!(entries[3].label, "POST leave");
+        assert!(entries[3].detail.starts_with("HTTP 404"));
+        assert_eq!(entries[4].label, "DELETE conversation");
+        assert!(entries[4].detail.starts_with("HTTP 404"));
+
+        // Personal account: consumer authz 404 must not be mistaken for an already-ended call leg.
+        let personal_session = scripted_session(
+            &[session::App::Personal],
+            vec![
+                json!({ "status": 404, "body": "authz_http_404" }),
+                json!({ "status": 404, "body": missing_call }),
+            ],
+        )
+        .await;
+        let personal_timeline = Timeline::new(false);
+        let personal = Signaling::with_personal(
+            personal_session.clone(),
+            personal_session,
+            TenantRouting::default(),
+            personal_timeline.clone(),
+        );
+        let authz_error = personal.end_call_leg(call_leg_url).await.unwrap_err();
+        assert!(matches!(authz_error, Error::Signaling(_)));
+        assert!(authz_error.to_string().contains("authz_http_404"));
+        assert!(personal.end_call_leg(call_leg_url).await.is_ok());
+        let personal_entries = personal_timeline.entries();
+        assert!(personal_entries[0].detail.contains("authz_http_404"));
+        assert_eq!(personal_entries[1].detail, "HTTP 404 (already ended)");
     }
 }

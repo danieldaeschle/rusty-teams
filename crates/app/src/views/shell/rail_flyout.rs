@@ -30,6 +30,7 @@ impl AppShell {
                     .ghost()
                     .icon(IconName::Menu)
                     .selected(self.rail_flyout)
+                    .accessibility_label(tr("shell.show_apps"))
                     .tooltip(tr("shell.show_apps"))
                     .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                         let was_open = match event {

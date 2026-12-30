@@ -8,6 +8,7 @@ use session::{ApiResponse, Method, Request, Session};
 
 use crate::cards::{CardTransport, DEFAULT_MT_REGION, SessionCardTransport, spaces_scope};
 use crate::error::{Error, Result};
+use crate::sensitivity_labels::sensitivity_label_id;
 
 mod all_day;
 mod availability;
@@ -136,6 +137,8 @@ pub struct CalendarEvent {
     pub time_zone: Option<String>,
     /// Graph `sensitivity`: normal, personal, private or confidential.
     pub sensitivity: Option<String>,
+    /// The organization's label, from the Teams calendar.
+    pub sensitivity_label: Option<uuid::Uuid>,
     pub response: ResponseType,
     pub show_as: ShowAs,
     pub dial_in: Option<DialIn>,
@@ -228,6 +231,7 @@ impl Default for CalendarEvent {
             last_modified: None,
             time_zone: None,
             sensitivity: None,
+            sensitivity_label: None,
             response: ResponseType::default(),
             show_as: ShowAs::default(),
             dial_in: None,
@@ -469,6 +473,10 @@ impl<T: CardTransport> Calendar<T> {
                 answer.body,
             )));
         }
+        // Without a list, the events are unknown and not gone.
+        if event_list(&answer.body).is_none() {
+            return Err(Error::UnexpectedAnswer(format!("{route}: no event list")));
+        }
         Ok(parse_calendar_events(&answer.body))
     }
 
@@ -580,10 +588,12 @@ pub fn meet_now_join_url(body: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn event_list(body: &Value) -> Option<&Vec<Value>> {
+    body.get("value").unwrap_or(body).as_array()
+}
+
 pub fn parse_calendar_events(body: &Value) -> Vec<CalendarEvent> {
-    let entries = body.get("value").unwrap_or(body);
-    let mut events: Vec<CalendarEvent> = entries
-        .as_array()
+    let mut events: Vec<CalendarEvent> = event_list(body)
         .into_iter()
         .flatten()
         .filter_map(parse_event)
@@ -1006,6 +1016,9 @@ pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
     if let Some(sensitivity) = sensitivity(entry) {
         event.sensitivity = Some(sensitivity);
     }
+    if let Some(label) = entry.get("sensitivityLabelId") {
+        event.sensitivity_label = sensitivity_label_id(label);
+    }
     if let Some(cancelled) = entry.get("isCancelled").and_then(Value::as_bool) {
         event.cancelled = cancelled;
     }
@@ -1115,6 +1128,7 @@ fn parse_event(entry: &Value) -> Option<CalendarEvent> {
         last_modified: last_modified(entry),
         time_zone: time_zone(entry),
         sensitivity: sensitivity(entry),
+        sensitivity_label: sensitivity_label_id(&entry["sensitivityLabelId"]),
         response: response_type(entry),
         show_as: show_as(entry),
         dial_in: dial_in(entry),
@@ -1558,6 +1572,23 @@ mod tests {
         assert_eq!(events[0].response, ResponseType::Organizer);
         assert_eq!(events[0].ical_uid.as_deref(), Some("uid-a"));
         assert_eq!(events[0].appointment, Some(true));
+    }
+
+    #[test]
+    fn an_event_keeps_its_label_when_the_details_do_not_name_one() {
+        const LABEL: &str = "11111111-2222-3333-4444-555555555555";
+        let body = serde_json::json!({"value": [{
+            "objectId": "a",
+            "startTime": "2026-10-12T08:30:00Z",
+            "endTime": "2026-10-12T09:00:00Z",
+            "sensitivityLabelId": LABEL,
+        }]});
+        let mut event = parse_calendar_events(&body).remove(0);
+        apply_event_details(&mut event, &serde_json::json!({"subject": "Plan"}));
+        let label = event.sensitivity_label.map(|id| id.to_string());
+        assert_eq!(label.as_deref(), Some(LABEL));
+        apply_event_details(&mut event, &serde_json::json!({"sensitivityLabelId": ""}));
+        assert_eq!(event.sensitivity_label, None);
     }
 
     #[test]

@@ -121,7 +121,9 @@ impl ConversationView {
                 submit: action(Self::submit_feedback),
                 cancel: action(Self::close_feedback),
             });
-        let max_height = window.viewport_size().height * proposal_card::MAX_HEIGHT_SHARE;
+        let max_height = px(proposal_card::max_height(f32::from(
+            window.viewport_size().height,
+        )));
         let card = proposal_card::render(
             &entry,
             quote,

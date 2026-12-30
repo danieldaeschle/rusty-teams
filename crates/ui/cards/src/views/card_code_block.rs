@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -50,6 +51,12 @@ pub(super) fn code_block_view(
     } else {
         lines.len().min(COLLAPSED_LINES)
     };
+    context.tell(|told| told.extend(lines.iter().take(shown).map(|(line, _)| line.to_string())));
+    let fold_label = if expanded {
+        tr("card.collapse")
+    } else {
+        tr_with("card.expand_lines", &[("hidden", &hidden.to_string())])
+    };
     let last_number = block.start_line + lines.len().saturating_sub(1);
     let gutter_width = last_number.to_string().len() as f32 * GUTTER_DIGIT_WIDTH;
     let code = block.code.clone();
@@ -81,7 +88,8 @@ pub(super) fn code_block_view(
                         .rounded(px(4.))
                         .hover(|button| button.bg(theme::row_hover()))
                         .tooltip(|window, cx| Tooltip::new(tr("card.copy_code")).build(window, cx))
-                        .on_click(move |_, _, cx| {
+                        .button_named(tr("card.copy_code"))
+                        .on_press(move |_, _, cx| {
                             cx.stop_propagation();
                             if app_ui_kit::copy_guard::refused(cx) {
                                 return;
@@ -144,15 +152,12 @@ pub(super) fn code_block_view(
                     .text_color(theme::accent_text())
                     .cursor_pointer()
                     .hover(|footer| footer.bg(theme::row_hover()))
-                    .on_click(move |_, _, cx| {
+                    .button_named(fold_label.clone())
+                    .on_press(move |_, _, cx| {
                         cx.stop_propagation();
                         toggle(cx)
                     })
-                    .child(if expanded {
-                        tr("card.collapse")
-                    } else {
-                        tr_with("card.expand_lines", &[("hidden", &hidden.to_string())])
-                    }),
+                    .child(fold_label),
             )
         })
         .into_any_element()

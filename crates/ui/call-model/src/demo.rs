@@ -78,6 +78,7 @@ const GUEST_PHASE: u32 = 37;
 const SELF_PHASE: u32 = 211;
 pub const DEMO_OWN_MRI: &str = "8:orgid:demo-me";
 pub const DEMO_RING_ID: u64 = 9001;
+pub const DEMO_SENSITIVITY_LABEL: uuid::Uuid = uuid::Uuid::from_u128(1);
 const DEMO_CALLER: (&str, &str) = ("8:orgid:demo-mara", "Mara Lindqvist");
 const DEMO_GUESTS: [&str; 12] = [
     "Mara Lindqvist",
@@ -699,6 +700,10 @@ async fn speak_until_hangup(
     let mut ticks = 0u32;
     let mut share_sound = false;
     let mut capability = MeetingCapability::default();
+    if scene == DemoScene::Recording {
+        capability.sensitivity_label = Some(DEMO_SENSITIVITY_LABEL);
+        control.send(CallUpdate::Capability(capability));
+    }
     let mut meeting_timer = calling::meeting_timer::MeetingTimerWatcher::default();
     if scene == DemoScene::Timer
         && let Some(timer) = calling::meeting_timer::apply_action(
@@ -908,7 +913,12 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::Recording(recording_on));
                     control.send(CallUpdate::Transcribing(transcribing_on));
                 }
-                Some(CallCommand::SetCaptionLanguage(language)) => control.send(CallUpdate::SpokenLanguage(language)),
+                Some(CallCommand::SetCaptionLanguage(language)) => {
+                    control.send(CallUpdate::SpokenLanguage(language.clone()));
+                    // The people of the demo speak English.
+                    let detection = calling::LanguageDetection { detected: "en".into(), current: language };
+                    control.send(CallUpdate::LanguageDetected { detection, transcript_is_mine: true });
+                }
                 Some(CallCommand::ConsentToRecording) => control.send(CallUpdate::ConsentRequired(false)),
                 Some(command @ (CallCommand::Hold(_) | CallCommand::HoldForSwitch)) => {
                     let hold = command != CallCommand::Hold(false);
@@ -1017,6 +1027,14 @@ pub fn demo_rooms(meeting: &mut MeetingRooms, request: RoomsRequest) {
     }
 }
 
+fn demo_invitee(user_id: &str, name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "mri": format!("8:orgid:{user_id}"),
+        "objectId": user_id,
+        "upn": format!("{name}@example.com"),
+    })
+}
+
 pub fn demo_options() -> MeetingOptions {
     let option = |name: &str, value: serde_json::Value| serde_json::json!({"name": name, "currentValue": value});
     MeetingOptions::from_response(&serde_json::json!({"options": [
@@ -1026,6 +1044,33 @@ pub fn demo_options() -> MeetingOptions {
         option("AllowMeetingChat", serde_json::json!("Enabled")),
         option("AllowTeamsMeetingReactions", serde_json::json!(true)),
         option("AutoRecordAndTranscribeMode", serde_json::json!("Off")),
+        option("UsersCanAdmitFromLobby", serde_json::json!("OrganizersAndPresentersOnly")),
+        option("AllowPstnUsersToBypassLobby", serde_json::json!(false)),
+        option("EntryExitAnnouncementsEnabled", serde_json::json!(false)),
+        option("WhoCanAccessTranscriptAndRecording", serde_json::json!("Default")),
+        option("YammerQNAEnabled", serde_json::json!(false)),
+        option("AttendanceReportEnabled", serde_json::json!(true)),
+        serde_json::json!({
+            "name": "CoOrganizers",
+            "selectedPeople": [demo_invitee("demo-mara", "mara")],
+            "maxPeopleSelectionAllowed": 10,
+        }),
+        serde_json::json!({
+            "name": "SelectedSensitivityLabel",
+            "currentValue": {"id": DEMO_SENSITIVITY_LABEL, "name": "Staff only"},
+            "values": [
+                {"id": "", "name": "None"},
+                {"id": "demo-public", "name": "Public", "priority": 2},
+                {"id": "demo-internal", "name": "Internal", "subLabels": [
+                    {"id": "demo-partners", "name": "With partners", "priority": 3},
+                    {"id": DEMO_SENSITIVITY_LABEL, "name": "Staff only", "priority": 4},
+                ]},
+            ],
+        }),
+    ], "invitees": [
+        demo_invitee("demo-mara", "mara"),
+        demo_invitee("demo-jonas", "jonas"),
+        demo_invitee("demo-priya", "priya"),
     ]}))
     .expect("the demo options are complete")
 }

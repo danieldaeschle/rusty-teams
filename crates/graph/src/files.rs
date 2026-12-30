@@ -50,6 +50,22 @@ pub struct UploadedFile {
     pub home_drive: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShareRole {
+    Read,
+    Write,
+}
+
+/// What a check of a SharePoint link says about the people it is sent to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LinkAccess {
+    pub someone_lacks: bool,
+    /// The link opens only for those who have access now, not for whoever joins later.
+    pub later_people_lack: bool,
+    /// Whether the user may give those access who lack it.
+    pub can_invite: bool,
+}
+
 /// Who gets access to a shared file. A file in the home drive of a guest org takes emails,
 /// because the guest org's user ids do not exist in the home tenant.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -553,11 +569,12 @@ impl Graph {
         &self,
         file: &UploadedFile,
         recipients: &[Recipient],
+        role: ShareRole,
     ) -> Result<Option<String>> {
         if recipients.is_empty() {
             return Ok(None);
         }
-        let (url, body) = share_request(file, recipients);
+        let (url, body) = share_request(file, recipients, role);
         let answer = self
             .drive_session(file.home_drive)?
             .request(Method::Post, &url, &Scope::graph(FILES_SCOPE), Some(body))
@@ -569,6 +586,122 @@ impl Graph {
             .and_then(Value::as_str)
             .map(str::to_owned))
     }
+
+    /// `None` when `url` is no SharePoint link.
+    pub async fn link_access(
+        &self,
+        url: &str,
+        recipients: &[Recipient],
+    ) -> Result<Option<LinkAccess>> {
+        let Some(origin) = sharepoint_origin(url) else {
+            return Ok(None);
+        };
+        if self
+            .link_scope(url)
+            .await
+            .is_some_and(|scope| matches!(scope.as_str(), "anonymous" | "organization"))
+        {
+            return Ok(Some(LinkAccess::default()));
+        }
+        let answer = self
+            .session()
+            .request(
+                Method::Post,
+                &format!(
+                    "{origin}/_api/v2.0/shares/{}/permission/checkAccess",
+                    share_id(url)
+                ),
+                &Scope::new(origin, ".default"),
+                Some(json!({"recipients": recipient_list(recipients)})),
+            )
+            .await?;
+        Ok(Some(parse_link_access(&answer.body)))
+    }
+
+    /// Whom a sharing link lets in. `None` for a plain address of a file.
+    async fn link_scope(&self, url: &str) -> Option<String> {
+        let answer = self
+            .session()
+            .request(
+                Method::Get,
+                &urls::share_permission(&share_id(url)),
+                &Scope::graph(FILES_SCOPE),
+                None,
+            )
+            .await
+            .ok()?;
+        Some(answer.body.pointer("/link/scope")?.as_str()?.to_owned())
+    }
+
+    /// Lets the people in who are not on a link for specific people yet. The access to the file
+    /// itself, given before, is not enough to open such a link.
+    pub async fn grant_link(
+        &self,
+        url: &str,
+        recipients: &[Recipient],
+        role: ShareRole,
+    ) -> Result<()> {
+        if self.link_scope(url).await.as_deref() != Some("users") {
+            return Ok(());
+        }
+        self.session()
+            .request(
+                Method::Post,
+                &format!("{}/grant", urls::share_permission(&share_id(url))),
+                &Scope::graph(FILES_SCOPE),
+                Some(json!({
+                    "recipients": recipient_list(recipients),
+                    "roles": [role.graph_name()],
+                })),
+            )
+            .await
+            .map_err(share_error)?;
+        Ok(())
+    }
+}
+
+impl ShareRole {
+    fn graph_name(self) -> &'static str {
+        match self {
+            ShareRole::Read => "read",
+            ShareRole::Write => "write",
+        }
+    }
+}
+
+/// The site a SharePoint link is on. Only these hosts may get a token for themselves.
+pub fn sharepoint_origin(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    let host = url.host_str()?;
+    (url.scheme() == "https" && url.port().is_none() && host.ends_with(".sharepoint.com"))
+        .then(|| url.origin().ascii_serialization())
+}
+
+/// People whom SharePoint cannot tell apart are left out, as in Teams.
+fn parse_link_access(body: &Value) -> LinkAccess {
+    let lacking: Vec<&Value> = body["value"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|person| person["@canBeInvited.reason"] != "CouldNotResolve")
+        .filter(|person| person["hasAccess"] == false)
+        .collect();
+    LinkAccess {
+        someone_lacks: !lacking.is_empty(),
+        later_people_lack: true,
+        can_invite: !lacking.is_empty()
+            && lacking.iter().all(|person| person["canBeInvited"] != false),
+    }
+}
+
+fn recipient_list(recipients: &[Recipient]) -> Vec<Value> {
+    recipients
+        .iter()
+        .map(|recipient| match recipient {
+            Recipient::ObjectId(id) => json!({"objectId": id}),
+            Recipient::Email(email) => json!({"email": email}),
+        })
+        .collect()
 }
 
 fn unauthorized(error: &Error) -> bool {
@@ -610,25 +743,30 @@ fn delete_request(drive_id: &str, item_id: &str, etag: &str) -> Request {
 /// A file in the home drive gets a specific-people link like Teams creates for a guest's chat
 /// files: an invite fails there because the other org's people are not guests of the home tenant
 /// yet, while a link lets them in when they open it.
-fn share_request(file: &UploadedFile, recipients: &[Recipient]) -> (String, Value) {
-    let recipients: Vec<Value> = recipients
-        .iter()
-        .map(|recipient| match recipient {
-            Recipient::ObjectId(id) => json!({"objectId": id}),
-            Recipient::Email(email) => json!({"email": email}),
-        })
-        .collect();
+fn share_request(
+    file: &UploadedFile,
+    recipients: &[Recipient],
+    role: ShareRole,
+) -> (String, Value) {
+    let recipients = recipient_list(recipients);
     if file.home_drive {
         return (
             urls::drive_item_create_link(&file.drive_id, &file.item_id),
-            json!({"type": "view", "scope": "users", "recipients": recipients}),
+            json!({
+                "type": match role {
+                    ShareRole::Read => "view",
+                    ShareRole::Write => "edit",
+                },
+                "scope": "users",
+                "recipients": recipients,
+            }),
         );
     }
     (
         urls::drive_item_invite(&file.drive_id, &file.item_id),
         json!({
             "recipients": recipients,
-            "roles": ["read"],
+            "roles": [role.graph_name()],
             "requireSignIn": true,
             "sendInvitation": false,
         }),
@@ -916,6 +1054,48 @@ mod tests {
     }
 
     #[test]
+    fn only_sharepoint_hosts_get_a_token_of_their_own() {
+        assert_eq!(
+            sharepoint_origin("https://contoso-my.sharepoint.com/:w:/g/personal/a/x?e=1")
+                .as_deref(),
+            Some("https://contoso-my.sharepoint.com")
+        );
+        for other in [
+            "http://contoso.sharepoint.com/x",
+            "https://contoso.sharepoint.com:444/x",
+            "https://sharepoint.com.example.org/x",
+            "https://evilsharepoint.com/x",
+            "https://user@example.org/.sharepoint.com",
+            "no link",
+        ] {
+            assert_eq!(sharepoint_origin(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_link_check_says_who_lacks_access_and_whether_they_can_get_it() {
+        let check = |people: Value| {
+            let access = parse_link_access(&json!({ "value": people }));
+            (access.someone_lacks, access.can_invite)
+        };
+        let person = |has: bool, invite: bool| json!({"hasAccess": has, "canBeInvited": invite});
+        assert_eq!(check(json!([])), (false, false));
+        assert_eq!(check(json!([person(true, false)])), (false, false));
+        assert_eq!(
+            check(json!([person(true, false), person(false, true)])),
+            (true, true)
+        );
+        assert_eq!(
+            check(json!([person(false, true), person(false, false)])),
+            (true, false)
+        );
+        assert_eq!(
+            check(json!([{"hasAccess": false, "@canBeInvited.reason": "CouldNotResolve"}])),
+            (false, false)
+        );
+    }
+
+    #[test]
     fn a_home_drive_file_is_shared_with_a_specific_people_link() {
         let file = UploadedFile {
             drive_id: "d".into(),
@@ -926,7 +1106,11 @@ mod tests {
             etag: "\"{AAAA},1\"".into(),
             home_drive: true,
         };
-        let (url, body) = share_request(&file, &[Recipient::Email("ada@example.com".into())]);
+        let (url, body) = share_request(
+            &file,
+            &[Recipient::Email("ada@example.com".into())],
+            ShareRole::Read,
+        );
         assert!(url.ends_with("/drives/d/items/i/createLink"));
         assert_eq!(
             body,
@@ -938,6 +1122,7 @@ mod tests {
                 ..file
             },
             &[Recipient::ObjectId("u".into())],
+            ShareRole::Read,
         );
         assert!(url.ends_with("/drives/d/items/i/invite"));
     }

@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use chatsvc::{
-    Attendance, Occurrence, Recap, RecordingDetails, TranscriptFormat, TranscriptTurn,
-    days_until_expiry,
+    Attendance, AttendanceReport, Occurrence, Recap, RecordingDetails, TranscriptError,
+    TranscriptFormat, TranscriptTurn, days_until_expiry,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Utc};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -15,16 +15,20 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use super::ConversationView;
+use super::render_env::recap_share;
 use crate::active_locale::localized_input;
 use crate::app_state::{AppState, Selection};
+use crate::attendance_report::attendance_file;
 use crate::channel_files::SharedContent;
 use crate::demo_recap;
 use crate::downloads::{self, DownloadState};
 use crate::i18n::tr;
+use crate::message_actions::SharedRecap;
 use crate::notice::short_error;
-use crate::recap::{Load, delete_question, save_name};
+use crate::recap::{Load, RecordingAccess, delete_question, occurrence_label, save_name};
 use crate::rows::{MeetingInfo, MeetingSlot};
 use crate::runtime;
+use crate::views::call_notice::RecapShare;
 use crate::views::channel_tabs::{ChannelPane, render_chat_bar};
 use crate::views::recap_tab::{RecapCommand, RecapDownload, RecapRun, RecapView, render_recap};
 use crate::views::shared_tab::{SharedCommand, SharedRun};
@@ -92,7 +96,8 @@ pub(super) struct RecapState {
     attendance: Load<Attendance>,
     query: String,
     downloads: HashMap<RecapDownload, DownloadState>,
-    generation: u64,
+    pub(super) access: RecordingAccess,
+    pub(super) generation: u64,
     expiry_days: HashMap<String, i64>,
 }
 
@@ -108,6 +113,7 @@ impl Default for RecapState {
             attendance: Load::Loading,
             query: String::new(),
             downloads: HashMap::new(),
+            access: RecordingAccess::default(),
             generation: 0,
             expiry_days: HashMap::new(),
         }
@@ -138,7 +144,7 @@ impl ConversationView {
         self.recap.listing.ready().map_or(&[], Vec::as_slice)
     }
 
-    fn selected_occurrence(&self) -> Option<Occurrence> {
+    pub(super) fn selected_occurrence(&self) -> Option<Occurrence> {
         self.occurrences().get(self.recap.selected).cloned()
     }
 
@@ -184,6 +190,7 @@ impl ConversationView {
             let occurrences = demo_recap::occurrences(&conversation_id, now);
             self.recap.expiry_days = occurrences
                 .iter()
+                .filter(|occurrence| !demo_recap::is_without_access(occurrence))
                 .filter_map(|occurrence| {
                     let expires_at = demo_recap::details(occurrence, now).expires_at?;
                     Some((
@@ -391,7 +398,9 @@ impl ConversationView {
 
     pub(super) fn open_recap_pane(&mut self, cx: &mut Context<Self>) {
         self.refresh_shared_items(cx);
-        if matches!(self.recap.details, Load::Loading) {
+        if self.recap.access != RecordingAccess::Open {
+            self.select_occurrence(self.recap.selected, cx);
+        } else if matches!(self.recap.details, Load::Loading) {
             self.select_occurrence(0, cx);
         }
     }
@@ -405,6 +414,7 @@ impl ConversationView {
         self.recap.transcript = Load::Loading;
         self.recap.attendance = Load::Loading;
         self.recap.downloads.clear();
+        self.recap.access = RecordingAccess::Open;
         self.recap.generation += 1;
         let generation = self.recap.generation;
         cx.notify();
@@ -412,6 +422,11 @@ impl ConversationView {
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         if demo {
             let now = Utc::now();
+            if demo_recap::is_without_access(&occurrence) {
+                self.recap.access = RecordingAccess::Missing;
+                self.recap.attendance = Load::Ready(demo_recap::attendance(now));
+                return;
+            }
             self.recap.details = Load::Ready(demo_recap::details(&occurrence, now));
             self.recap.transcript = Load::Ready(demo_recap::transcript());
             self.recap.attendance = Load::Ready(demo_recap::attendance(now));
@@ -421,15 +436,26 @@ impl ConversationView {
             return;
         };
         let attendance_engine = engine.clone();
+        let held_at = occurrence.started_at;
         let loaded = runtime::spawn(async move {
             let recap = Recap::new(engine.remote().session());
-            let details = recap.details(&occurrence).await?;
+            let details = match recap.details(&occurrence).await {
+                Err(TranscriptError::AccessDenied) if occurrence.file.is_some() => {
+                    let waits = recap.waits_for_access(&occurrence).await;
+                    return Ok(Err(if waits {
+                        RecordingAccess::Requested
+                    } else {
+                        RecordingAccess::Missing
+                    }));
+                }
+                details => details?,
+            };
             let transcript = recap.transcript(&details).await.ok();
-            Ok::<_, chatsvc::TranscriptError>((details, transcript))
+            Ok::<_, TranscriptError>(Ok((details, transcript)))
         });
         let attendance = runtime::spawn(async move {
             Recap::new(attendance_engine.remote().session())
-                .attendance(&conversation_id)
+                .attendance(&conversation_id, held_at)
                 .await
         });
         cx.spawn(async move |this, cx| {
@@ -443,7 +469,8 @@ impl ConversationView {
                     return;
                 }
                 match loaded {
-                    Ok((details, transcript)) => {
+                    Ok(Err(access)) => this.recap.access = access,
+                    Ok(Ok((details, transcript))) => {
                         this.recap.details = Load::Ready(details);
                         this.recap.transcript = Load::Ready(transcript.unwrap_or_default());
                     }
@@ -478,6 +505,10 @@ impl ConversationView {
         .detach();
     }
 
+    pub(super) fn has_recap_tab(&self, cx: &App) -> bool {
+        !self.occurrences().is_empty() && self.is_meeting_chat(cx)
+    }
+
     pub(super) fn render_chat_tab_bar(
         &self,
         window: &Window,
@@ -486,12 +517,20 @@ impl ConversationView {
         if !self.in_chat() {
             return None;
         }
-        let with_recap = !self.occurrences().is_empty() && self.is_meeting_chat(cx);
+        let with_recap = self.has_recap_tab(cx);
+        let with_storyline = cfg!(windows)
+            && match self.current.as_ref().map(|current| &current.selection) {
+                Some(crate::app_state::Selection::Chat(chat_id)) => {
+                    self.app.read(cx).can_show_storyline_tab(chat_id)
+                }
+                _ => false,
+            };
         let available = self.room_for_tabs(window, cx);
         Some(render_chat_bar(
             &self.channel_tabs,
             self.pane,
             with_recap,
+            with_storyline,
             available,
             self.header_fit.record_tabs(),
             &self.tab_bar_actions(cx),
@@ -504,9 +543,10 @@ impl ConversationView {
             view.update(cx, |this, cx| this.run_recap(command, window, cx))
                 .ok();
         });
+        let initial_items = self.initial_shared_items(cx);
+        let initial_generation = self.initial_shared_generation();
         let file_indices: Rc<Vec<usize>> = Rc::new(
-            self.shared
-                .items
+            initial_items
                 .iter()
                 .enumerate()
                 .filter(|(_, item)| matches!(item.content, SharedContent::File(_)))
@@ -517,7 +557,7 @@ impl ConversationView {
         let file_states = self.item_download_states(&state.downloads);
         let files = file_indices
             .iter()
-            .map(|index| self.shared.items[*index].clone())
+            .map(|index| initial_items[*index].clone())
             .collect::<Vec<_>>();
         let file_labels = file_indices
             .iter()
@@ -531,11 +571,27 @@ impl ConversationView {
             let view = cx.weak_entity();
             Rc::new(move |command, window, cx| {
                 let command = match command {
-                    SharedCommand::OpenItem(index) => SharedCommand::OpenItem(file_indices[index]),
-                    SharedCommand::JumpToPost(index) => {
-                        SharedCommand::JumpToPost(file_indices[index])
+                    SharedCommand::OpenItem(index) => {
+                        let Some(&original) = file_indices.get(index) else {
+                            return;
+                        };
+                        SharedCommand::RecapItem(
+                            original,
+                            initial_generation,
+                            crate::views::shared_tab::MessageItemAction::Open,
+                        )
                     }
-                    other => other,
+                    SharedCommand::JumpToPost(index) => {
+                        let Some(&original) = file_indices.get(index) else {
+                            return;
+                        };
+                        SharedCommand::RecapItem(
+                            original,
+                            initial_generation,
+                            crate::views::shared_tab::MessageItemAction::JumpToPost,
+                        )
+                    }
+                    _ => return,
                 };
                 view.update(cx, |this, cx| this.run_shared(command, window, cx))
                     .ok();
@@ -546,6 +602,7 @@ impl ConversationView {
             RecapView {
                 occurrences: self.occurrences(),
                 selected: self.recap.selected,
+                access: self.recap.access,
                 details: &self.recap.details,
                 transcript: &self.recap.transcript,
                 attendance: &self.recap.attendance,
@@ -561,6 +618,7 @@ impl ConversationView {
                     .recap
                     .downloads
                     .get(&RecapDownload::Transcript(TranscriptFormat::Docx)),
+                attendance_state: self.recap.downloads.get(&RecapDownload::Attendance),
                 files: &files,
                 file_labels,
                 file_run,
@@ -568,6 +626,22 @@ impl ConversationView {
             },
             &run,
         )
+    }
+
+    fn recap_sharing(&self, cx: &App) -> Option<RecapShare> {
+        let occurrence = self.selected_occurrence()?;
+        let now = Local::now();
+        let recap = SharedRecap {
+            title: occurrence
+                .recording_name
+                .as_deref()
+                .map(|name| name.trim_end_matches(".mp4").to_owned())
+                .unwrap_or_else(|| tr("recap.recording")),
+            date_line: occurrence_label(&occurrence, now.date_naive(), *now.offset()),
+            can_grant: self.can_delete_recording(cx),
+            url: occurrence.recording_url,
+        };
+        Some(recap_share(self.app.clone(), recap))
     }
 
     fn can_delete_recording(&self, cx: &App) -> bool {
@@ -595,9 +669,20 @@ impl ConversationView {
                     app_base::open_link::open_url(cx, &occurrence.recording_url);
                 }
             }
+            RecapCommand::CopyLink => {
+                if let Some(share) = self.recap_sharing(cx) {
+                    (share.copy_link)(cx)
+                }
+            }
+            RecapCommand::Share => {
+                if let Some(share) = self.recap_sharing(cx) {
+                    (share.share)(cx)
+                }
+            }
             RecapCommand::Download(download) => self.pick_save_target(download, cx),
             RecapCommand::AskDelete => self.confirm_delete(window, cx),
             RecapCommand::KeepForever => self.remove_expiration(cx),
+            RecapCommand::RequestAccess => self.open_access_request(window, cx),
         }
     }
 
@@ -791,13 +876,34 @@ impl ConversationView {
         let extension = match download {
             RecapDownload::Recording => RECORDING_EXTENSION,
             RecapDownload::Transcript(format) => format.query(),
+            RecapDownload::Attendance => "csv",
         };
-        let name = save_name(&occurrence, extension);
+        let mut name = save_name(&occurrence, extension);
+        if download == RecapDownload::Attendance {
+            name = format!("{} - {name}", tr("recap.attendance_report"));
+        }
+        // The file dialog can stay open while the tab moves on to another meeting.
+        let report = match self.recap.attendance.ready() {
+            Some(Attendance::Report(report)) if download == RecapDownload::Attendance => {
+                Some(report.clone())
+            }
+            _ => None,
+        };
+        let generation = self.recap.generation;
         let receiver = cx.prompt_for_new_path(&downloads::downloads_directory(), Some(&name));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(target))) = receiver.await {
-                this.update(cx, |this, cx| {
-                    this.save_to(download, occurrence, target, cx)
+                this.update(cx, |this, cx| match report {
+                    Some(report) => {
+                        let outcome = write_attendance(&occurrence, &report, target);
+                        if generation == this.recap.generation {
+                            this.recap
+                                .downloads
+                                .insert(download, finished_state(outcome));
+                            cx.notify();
+                        }
+                    }
+                    None => this.save_to(download, occurrence, target, cx),
                 })
                 .ok();
             }
@@ -873,6 +979,21 @@ impl ConversationView {
     }
 }
 
+fn write_attendance(
+    occurrence: &Occurrence,
+    report: &AttendanceReport,
+    target: PathBuf,
+) -> Result<PathBuf, String> {
+    let title = save_name(occurrence, "csv");
+    let title = title.trim_end_matches(".csv");
+    std::fs::write(&target, attendance_file(title, report))
+        .map(|()| {
+            downloads::mark_download(&target, None);
+            target
+        })
+        .map_err(|error| short_error(&error))
+}
+
 fn finished_state(outcome: Result<PathBuf, String>) -> DownloadState {
     match outcome {
         Ok(path) => DownloadState::Saved(path),
@@ -889,6 +1010,10 @@ async fn save_download(
     events: &tokio::sync::mpsc::UnboundedSender<SaveEvent>,
 ) -> Result<PathBuf, String> {
     match download {
+        // Written from what the tab shows, without a request.
+        RecapDownload::Attendance => {
+            return Err(crate::i18n::tr("conversation.notice.not_connected"));
+        }
         RecapDownload::Transcript(format) => {
             let bytes = Recap::new(engine.remote().session())
                 .transcript_file(details, format)
@@ -939,6 +1064,7 @@ fn occurrence_of_call(recording: store::SavedRecording) -> Occurrence {
         duration_seconds: recording.duration_seconds,
         organizer_id: None,
         audio_only: false,
+        file: None,
     }
 }
 

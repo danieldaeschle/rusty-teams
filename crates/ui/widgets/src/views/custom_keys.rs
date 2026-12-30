@@ -157,17 +157,21 @@ pub fn conflicts(shortcut: &Shortcut, keys: &str) -> Vec<&'static Shortcut> {
         .collect()
 }
 
-/// The compose box, another text field, the calendar and the rest of the window. The calendar's own
-/// shortcuts go first there, as in Teams, so they are not in the way of the general ones.
-fn places(scope: Scope) -> [bool; 4] {
+/// The compose box, another text field, the calendar, the rest of the window and the meeting form.
+/// The calendar's own shortcuts go first there, as in Teams, so they are not in the way of the
+/// general ones.
+fn places(scope: Scope) -> [bool; 5] {
     match scope {
-        Scope::Global | Scope::GlobalOverTextFields => [true, true, false, true],
-        Scope::OutsideComposer => [false, true, false, true],
-        Scope::OutsideTextFields => [false, false, false, true],
-        Scope::OutsideMacTextFields if cfg!(target_os = "macos") => [false, false, false, true],
-        Scope::OutsideMacTextFields => [true, true, false, true],
-        Scope::Calendar => [false, false, true, false],
-        Scope::Composer => [true, false, false, false],
+        Scope::Global | Scope::GlobalOverTextFields => [true, true, false, true, true],
+        Scope::OutsideComposer => [false, true, false, true, false],
+        Scope::OutsideTextFields => [false, false, false, true, false],
+        Scope::OutsideMacTextFields if cfg!(target_os = "macos") => {
+            [false, false, false, true, false]
+        }
+        Scope::OutsideMacTextFields => [true, true, false, true, false],
+        Scope::Calendar => [false, false, true, false, false],
+        Scope::Composer => [true, false, false, false, false],
+        Scope::MeetingForm => [false, false, false, false, true],
     }
 }
 

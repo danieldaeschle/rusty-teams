@@ -1,0 +1,139 @@
+//! What the accessibility tree of the whole shell says about its buttons.
+
+use gpui_kit::{AccessibleAction, TestAppContext, VisualTestContext};
+use serde_json::Value;
+
+use super::chat_list_speech_tests::{node, nodes, offers, press, tree};
+use super::message_speech_tests::opened;
+use crate::app_state::Selection;
+use crate::i18n::locale_test_lock;
+
+const CHAT: &str = "demo-chat-release";
+
+fn chat() -> Selection {
+    Selection::Chat(CHAT.into())
+}
+
+/// The buttons and menu entries that say nothing, or can neither be pressed nor say that they are off.
+fn mute_controls(visual: &mut VisualTestContext) -> Vec<Value> {
+    let is_control = |aria: &Value| {
+        let role = aria["role"].as_str().unwrap_or_default();
+        role == "Button" || role.starts_with("MenuItem")
+    };
+    let is_mute = |aria: &Value| {
+        let named = aria["label"].as_str().is_some_and(|name| !name.is_empty());
+        !named || (!offers(aria, "Click") && aria["disabled"] != true)
+    };
+    let nodes = tree(visual);
+    let controls = nodes.values().map(|node| &node["aria"]);
+    let controls = controls.filter(|aria| is_control(aria) && is_mute(aria));
+    controls.cloned().collect()
+}
+
+fn click(visual: &mut VisualTestContext, name: &str) {
+    press(visual, name, AccessibleAction::Click);
+}
+
+#[gpui_kit::test]
+fn every_button_beside_the_messages_has_a_name(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    for selection in [chat(), Selection::Channel("demo-channel-1-1".into())] {
+        for width in [1280., 700.] {
+            let (mut visual, _) = opened(cx, selection.clone(), width);
+            assert_eq!(mute_controls(&mut visual), Vec::<Value>::new());
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_menu_opens_and_closes_at_the_request_of_a_screen_reader(cx: &mut TestAppContext) {
+    use AccessibleAction::{Click, Collapse, Expand};
+    let _english = locale_test_lock();
+    let (mut visual, _) = opened(cx, chat(), 1280.);
+    let entries = |visual: &mut VisualTestContext| nodes(visual, "MenuItem", "").len();
+    // Windows asks for the first pair, macOS and Linux for the second.
+    for (open, close) in [(Expand, Collapse), (Click, Click)] {
+        for button in ["More chat options", "New items"] {
+            assert_eq!(node(&mut visual, "Button", button)["expanded"], false);
+            press(&mut visual, button, open);
+            assert_eq!(node(&mut visual, "Button", button)["expanded"], true);
+            assert!(entries(&mut visual) > 1, "{button}");
+            press(&mut visual, button, close);
+            assert_eq!(entries(&mut visual), 0, "{button}");
+        }
+    }
+    // Like a click, a request for the second menu closes the first one.
+    press(&mut visual, "More chat options", Expand);
+    press(&mut visual, "New items", Expand);
+    assert_eq!(
+        node(&mut visual, "Button", "More chat options")["expanded"],
+        false
+    );
+    assert_eq!(node(&mut visual, "Button", "New items")["expanded"], true);
+}
+
+#[gpui_kit::test]
+fn the_menus_of_the_message_box_can_be_pressed(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = opened(cx, chat(), 1280.);
+    assert_eq!(node(&mut visual, "Button", "Send")["disabled"], true);
+
+    click(&mut visual, "Attach file");
+    node(&mut visual, "MenuItem", "Attach cloud files");
+    click(&mut visual, "Actions and apps");
+    click(&mut visual, "Set delivery options");
+    let standard = node(&mut visual, "MenuItemRadio", "Standard, ");
+    assert_eq!(standard["toggled"], "True", "{standard}");
+    click(&mut visual, "Important, ");
+    click(&mut visual, "Actions and apps");
+    click(&mut visual, "Set delivery options");
+    let important = node(&mut visual, "MenuItemRadio", "Important, ");
+    assert_eq!(important["toggled"], "True", "{important}");
+    click(&mut visual, "Actions and apps");
+    click(&mut visual, "Schedule message");
+    let schedule = node(
+        &mut visual,
+        "MenuItem",
+        "Schedule send, Nothing to schedule yet",
+    );
+    assert_eq!(schedule["disabled"], true, "{schedule}");
+    assert_eq!(mute_controls(&mut visual), Vec::<Value>::new());
+
+    click(&mut visual, "Show Formatting options");
+    assert_eq!(node(&mut visual, "Button", "Bold")["toggled"], "False");
+    click(&mut visual, "Bold");
+    assert_eq!(node(&mut visual, "Button", "Bold")["toggled"], "True");
+    for no_toggle in ["Increase indent", "Link"] {
+        assert!(node(&mut visual, "Button", no_toggle)["toggled"].is_null());
+    }
+    press(&mut visual, "Font size", AccessibleAction::Expand);
+    assert_eq!(node(&mut visual, "Button", "Font size")["expanded"], true);
+    let medium = node(&mut visual, "MenuItemRadio", "Medium");
+    assert_eq!(medium["toggled"], "True", "{medium}");
+    assert_eq!(mute_controls(&mut visual), Vec::<Value>::new());
+}
+
+#[gpui_kit::test]
+fn the_emoji_and_the_reactions_can_be_chosen(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = opened(cx, chat(), 1280.);
+    click(&mut visual, "Emoji, GIFs and Stickers");
+    assert_eq!(node(&mut visual, "Tab", "Emoji")["selected"], true);
+    assert_eq!(mute_controls(&mut visual), Vec::<Value>::new());
+    click(&mut visual, "😂");
+    assert_ne!(node(&mut visual, "Button", "Send")["disabled"], true);
+
+    let channel = Selection::Channel("demo-channel-1-1".into());
+    let (mut visual, _) = opened(cx, channel, 1280.);
+    let mine = |visual: &mut VisualTestContext| {
+        let buttons = nodes(visual, "Button", "🎉: 1, ").into_iter();
+        buttons.filter(|pill| pill["toggled"] == "True").count()
+    };
+    let before = mine(&mut visual);
+    click(&mut visual, "Choose an emoji");
+    assert_eq!(mute_controls(&mut visual), Vec::<Value>::new());
+    visual.update(|window, cx| {
+        window.request_a11y_action_for_test("🎉", AccessibleAction::Click, cx)
+    });
+    assert_eq!(mine(&mut visual), before + 1);
+}

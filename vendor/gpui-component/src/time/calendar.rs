@@ -85,8 +85,8 @@ impl RenderOnce for Calendar {
             .number_of_months(self.number_of_months)
             .first_day_of_week(self.first_day_of_week)
             .label(|kind, value| match kind {
-                CalendarItemKind::Previous => "‹".into(),
-                CalendarItemKind::Next => "›".into(),
+                CalendarItemKind::Previous => t!("Calendar.previous").into(),
+                CalendarItemKind::Next => t!("Calendar.next").into(),
                 CalendarItemKind::MonthToggle | CalendarItemKind::Month => month_name(value),
                 CalendarItemKind::Weekday => match value {
                     0 => t!("Calendar.week.0"),

@@ -42,6 +42,8 @@ pub struct MeetingCapability {
     pub recorder_option: RecorderOption,
     pub allow_cloud_recording: Option<bool>,
     pub allow_transcription: Option<bool>,
+    /// The label of the organization on the meeting.
+    pub sensitivity_label: Option<uuid::Uuid>,
 }
 
 impl MeetingCapability {
@@ -66,6 +68,9 @@ impl MeetingCapability {
         }
         if let Some(allowed) = capability["allowTranscription"].as_bool() {
             self.allow_transcription = Some(allowed);
+        }
+        if let Some(label) = capability["sensitivityLabelId"].as_str() {
+            self.sensitivity_label = uuid::Uuid::parse_str(label).ok().filter(|id| !id.is_nil());
         }
         *self != before
     }
@@ -600,6 +605,21 @@ mod tests {
         assert!(!state.apply(&json!({"other": 1})));
         assert!(state.apply(&json!({"meetingCapability": {"lockMeeting": false, "attendeeRestrictions": "UnRestricted"}})));
         assert_eq!(state, MeetingCapability::default());
+    }
+
+    #[test]
+    fn the_capability_reads_the_sensitivity_label_and_keeps_it_until_told() {
+        const LABEL: &str = "11111111-2222-3333-4444-555555555555";
+        let mut state = MeetingCapability::default();
+        let labelled = |id: &str| json!({"meetingCapability": {"sensitivityLabelId": id}});
+        assert!(state.apply(&labelled(LABEL)));
+        assert!(state.apply(&json!({"meetingCapability": {"lockMeeting": true}})));
+        assert_eq!(
+            state.sensitivity_label.map(|id| id.to_string()).as_deref(),
+            Some(LABEL)
+        );
+        assert!(state.apply(&labelled("00000000-0000-0000-0000-000000000000")));
+        assert_eq!(state.sensitivity_label, None);
     }
 
     #[test]

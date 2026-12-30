@@ -1,17 +1,13 @@
-use std::sync::Arc;
-
-use app_base::ui_locale::tr;
+use app_base::open_link::open_url;
 use gpui_kit::*;
 use store::ChatRecord;
 use teams_core::{ChatApp, StorylinePolicy, entity_tab_link, is_notes_chat};
 
 use crate::account_context::TeamsContext;
-use crate::app_state::AppState;
+use crate::app_state::{AppEvent, AppState};
 use crate::backend::Engine;
-use crate::card_state::{CardScope, Surface};
 use crate::data::{Directory, Person, is_one_on_one, one_on_one_bot, others};
 use crate::runtime;
-use crate::task_dialog::{DialogLength, UrlDialog, open_url_dialog};
 
 pub const STORYLINE_APP_ID: &str = "683f3525-d193-4a67-8d91-22093beab1ca";
 pub const STORYLINE_ENTITY_ID: &str = "storyline";
@@ -64,35 +60,23 @@ pub fn storyline_fallback_url(chat_id: &str) -> String {
     entity_tab_link(chat_id, STORYLINE_APP_ID, STORYLINE_ENTITY_ID)
 }
 
-fn build_storyline_dialog(chat_id: &str, app: Option<&ChatApp>) -> UrlDialog {
-    let fallback = storyline_fallback_url(chat_id);
-    let tab = app.and_then(|app| app.static_tab(STORYLINE_ENTITY_ID));
-    let url = tab
+pub fn storyline_url(chat_id: &str, app: Option<&ChatApp>) -> String {
+    app.and_then(|app| app.static_tab(STORYLINE_ENTITY_ID))
         .map(|tab| tab.content_url.clone())
-        .unwrap_or_else(|| fallback.clone());
-    let web_application_resource = app.and_then(|app| app.own_sso_resource(&url));
-    UrlDialog {
-        title: tab
-            .and_then(|tab| tab.name.clone())
-            .unwrap_or_else(|| tr("conversation.tab.storyline")),
-        url,
-        fallback_url: fallback,
-        width: DialogLength::Large,
-        height: DialogLength::Large,
-        app_id: STORYLINE_APP_ID.to_owned(),
-        bot_id: String::new(),
-        scope: CardScope {
-            conversation_id: chat_id.to_owned(),
-            message_id: String::new(),
-            card_index: 0,
-            surface: Surface::Dialog,
-        },
-        web_application_resource,
-        valid_domains: app.map(|app| app.valid_domains.clone()).unwrap_or_default(),
-        recipient: None,
-        app_name: app.map(|app| app.name.clone()),
-        app_icon: app.and_then(|app| app.icon_url.clone()),
-    }
+        .unwrap_or_else(|| storyline_fallback_url(chat_id))
+}
+
+pub async fn resolve_storyline_url(engine: &Engine, chat_id: &str) -> String {
+    let app = match engine.user_apps().await {
+        Ok(apps) => apps
+            .into_iter()
+            .find(|app| app.app_id.eq_ignore_ascii_case(STORYLINE_APP_ID)),
+        Err(error) => {
+            log::warn!("storyline user_apps lookup failed: {error}");
+            None
+        }
+    };
+    storyline_url(chat_id, app)
 }
 
 impl AppState {
@@ -127,7 +111,8 @@ impl AppState {
                 };
                 if state.storyline_policy != policy {
                     state.storyline_policy = policy;
-                    state.changed(cx);
+                    cx.emit(AppEvent::StorylinePolicy);
+                    cx.notify();
                 }
             })
             .ok();
@@ -137,61 +122,19 @@ impl AppState {
 
     pub fn open_storyline_tab(&mut self, chat_id: &str, cx: &mut Context<Self>) {
         let chat_id = chat_id.to_owned();
-        let engine = self.engine.clone().filter(|_| !self.mode.demo);
-        let Some(engine) = engine else {
-            let dialog = build_storyline_dialog(&chat_id, None);
-            let entity = cx.entity();
-            open_dialog(dialog, self, None, entity, cx);
+        let Some(engine) = self.engine.clone().filter(|_| !self.mode.demo) else {
+            open_url(cx, &storyline_fallback_url(&chat_id));
             return;
         };
-        let lookup = {
-            let engine = engine.clone();
-            runtime::spawn(async move {
-                match engine.user_apps().await {
-                    Ok(apps) => apps
-                        .iter()
-                        .find(|app| app.app_id.eq_ignore_ascii_case(STORYLINE_APP_ID))
-                        .cloned(),
-                    Err(error) => {
-                        log::warn!("storyline user_apps lookup failed: {error}");
-                        None
-                    }
-                }
-            })
-        };
-        cx.spawn(async move |this, cx| {
-            let app = lookup.await.ok().flatten();
-            let dialog = build_storyline_dialog(&chat_id, app.as_ref());
-            let entity = this.clone();
-            this.update(cx, |state, cx| {
-                if let Some(entity) = entity.upgrade() {
-                    open_dialog(dialog, state, Some(engine), entity, cx);
-                }
-            })
-            .ok();
+        let lookup = runtime::spawn(async move { resolve_storyline_url(&engine, &chat_id).await });
+        cx.spawn(async move |_, cx| {
+            let Some(url) = lookup.await.ok() else {
+                return;
+            };
+            cx.update(|cx| open_url(cx, &url));
         })
         .detach();
     }
-}
-
-fn open_dialog(
-    dialog: UrlDialog,
-    #[allow(unused_variables)] state_ref: &AppState,
-    engine: Option<Arc<Engine>>,
-    #[allow(unused_variables)] state: Entity<AppState>,
-    cx: &mut App,
-) {
-    #[cfg(windows)]
-    open_url_dialog(
-        dialog,
-        state_ref.task_dialog_host.clone(),
-        engine,
-        state_ref.url_dialog_window,
-        state,
-        cx,
-    );
-    #[cfg(not(windows))]
-    open_url_dialog(dialog, engine, cx);
 }
 
 #[cfg(test)]
@@ -413,10 +356,11 @@ mod tests {
     }
 
     #[test]
-    fn build_storyline_dialog_uses_static_tab_and_keeps_chat_context_fallback() {
-        let fallback_only = super::build_storyline_dialog("19:a@unq.gbl.spaces", None);
-        assert_eq!(fallback_only.url, fallback_only.fallback_url);
-        assert_eq!(fallback_only.web_application_resource, None);
+    fn storyline_url_uses_static_tab_and_keeps_chat_context_fallback() {
+        assert_eq!(
+            super::storyline_url("19:a@unq.gbl.spaces", None),
+            storyline_fallback_url("19:a@unq.gbl.spaces")
+        );
 
         let app = teams_core::ChatApp {
             app_id: super::STORYLINE_APP_ID.into(),
@@ -434,16 +378,9 @@ mod tests {
                 website_url: Some("https://engage.cloud.microsoft/web".into()),
             }],
         };
-        let dialog = super::build_storyline_dialog("19:a@unq.gbl.spaces", Some(&app));
-        assert_eq!(dialog.url, "https://engage.cloud.microsoft/storyline");
         assert_eq!(
-            dialog.fallback_url,
-            storyline_fallback_url("19:a@unq.gbl.spaces")
+            super::storyline_url("19:a@unq.gbl.spaces", Some(&app)),
+            "https://engage.cloud.microsoft/storyline"
         );
-        assert_eq!(
-            dialog.web_application_resource.as_deref(),
-            Some("api://engage.cloud.microsoft/app-1")
-        );
-        assert_eq!(dialog.app_name.as_deref(), Some("Viva Engage"));
     }
 }

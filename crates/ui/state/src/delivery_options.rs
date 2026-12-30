@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use chatsvc::emotions::user_id_from_mri;
-use gpui_kit::Context;
+use gpui_kit::{Context, Task};
 use store::MessageImportance;
 use teams_core::NOTES_CHAT_ID;
 
@@ -157,6 +157,63 @@ impl AppState {
                     .await;
             }
         }));
+    }
+
+    /// Whether attendance reports name this account; `None` when the organization leaves no choice.
+    pub fn in_attendance_reports(&self) -> Option<bool> {
+        let by_policy = match self.mode.demo {
+            true => Some(true),
+            false => self.recording_policy.attendance_report_default,
+        };
+        by_policy.map(|named| {
+            let chosen = self.account_chat_settings().in_attendance_reports;
+            chosen.unwrap_or(named)
+        })
+    }
+
+    /// The list on the account; the caller shows the change once this answers `true`.
+    pub fn set_priority_contact(
+        &mut self,
+        mri: &str,
+        priority: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return Task::ready(false);
+        };
+        let person = mri.to_owned();
+        let sent = engine.map(|engine| {
+            let person = person.clone();
+            runtime::spawn(async move { engine.set_priority_contact(&person, priority).await })
+        });
+        cx.spawn(async move |this, cx| {
+            let failure = match sent {
+                None => None,
+                Some(sent) => match sent.await {
+                    Ok(Ok(())) => None,
+                    Ok(Err(error)) => Some(crate::notice::short_error(&error)),
+                    Err(_) => Some(app_base::ui_locale::tr("state.cancelled")),
+                },
+            };
+            this.update(cx, |state, cx| {
+                if let Some(reason) = &failure {
+                    let label = app_base::ui_locale::tr("state.label.setting");
+                    let notice = app_base::ui_locale::tr_with(
+                        "state.action_failed",
+                        &[("label", &label), ("reason", reason)],
+                    );
+                    state.raise_notice(notice, None, cx);
+                    return false;
+                }
+                let user_id = user_id_from_mri(&person).to_owned();
+                match priority {
+                    true => state.priority_contacts.insert(user_id),
+                    false => state.priority_contacts.remove(&user_id),
+                };
+                true
+            })
+            .unwrap_or(false)
+        })
     }
 
     pub fn refresh_messaging_policy(&mut self, cx: &mut Context<Self>) {

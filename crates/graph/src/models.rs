@@ -188,6 +188,18 @@ impl Message {
 pub struct ChatViewpoint {
     pub last_message_read_date_time: Option<DateTime<Utc>>,
     pub is_hidden: Option<bool>,
+    /// Graph does not send this; the chat service does.
+    #[serde(default)]
+    pub bookmark: Option<ReadBookmark>,
+}
+
+/// Teams' "Mark as unread" on a chat, or the trace of one that is gone.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadBookmark {
+    /// `None`: the chat is not marked any more.
+    pub unread_from: Option<DateTime<Utc>>,
+    pub changed_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

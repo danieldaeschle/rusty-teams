@@ -13,6 +13,9 @@ use teams_core::{TeamMemberChange, team_avatar_key};
 
 use super::add_team_members_dialog::open_add_team_members;
 use super::avatar::{person_avatar, team_avatar};
+use super::manage_team_channels::channels_body;
+use super::manage_team_requests::{answer_all_buttons, requests_body};
+use super::manage_team_settings::settings_body;
 use super::manage_team_tags::tags_body;
 use super::tag_dialog::open_create_tag;
 use super::widgets::icon;
@@ -41,18 +44,22 @@ pub struct ManageTeamPage {
     app: Entity<AppState>,
     search: Entity<InputState>,
     tag_search: Entity<InputState>,
+    request_search: Entity<InputState>,
+    channel_search: Entity<InputState>,
     /// The team the search for tags is about.
     searched_team: Option<String>,
     owners_open: bool,
     others_open: bool,
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 5],
 }
 
 impl ManageTeamPage {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = localized_input(|| tr("team_page.search_placeholder"), window, cx);
         let tag_search = localized_input(|| tr("team_page.search_tags"), window, cx);
+        let request_search = localized_input(|| tr("common.search"), window, cx);
+        let channel_search = localized_input(|| tr("team_page.find_channel"), window, cx);
         let on_search =
             |_: &mut Self, _: Entity<InputState>, event: &InputEvent, cx: &mut Context<Self>| {
                 if matches!(event, InputEvent::Change) {
@@ -63,11 +70,15 @@ impl ManageTeamPage {
             cx.observe_in(&app, window, Self::on_state),
             cx.subscribe(&search, on_search),
             cx.subscribe(&tag_search, on_search),
+            cx.subscribe(&request_search, on_search),
+            cx.subscribe(&channel_search, on_search),
         ];
         ManageTeamPage {
             app,
             search,
             tag_search,
+            request_search,
+            channel_search,
             searched_team: None,
             owners_open: true,
             others_open: true,
@@ -81,8 +92,9 @@ impl ManageTeamPage {
         let team = open.map(|open| open.team_id.clone());
         if team != self.searched_team {
             self.searched_team = team;
-            self.tag_search
-                .update(cx, |search, cx| search.set_value("", window, cx));
+            for search in [&self.tag_search, &self.request_search, &self.channel_search] {
+                search.update(cx, |search, cx| search.set_value("", window, cx));
+            }
         }
         cx.notify();
     }
@@ -92,6 +104,8 @@ impl ManageTeamPage {
         team_id: &str,
         team_name: &str,
         shown: TeamPageTab,
+        with_requests: bool,
+        with_settings: bool,
         directory: &Directory,
         cx: &Context<Self>,
     ) -> Div {
@@ -174,10 +188,29 @@ impl ManageTeamPage {
                         TeamPageTab::Members,
                     ))
                     .child(tab(
+                        "manage-team/tab/channels",
+                        "team_page.channels",
+                        TeamPageTab::Channels,
+                    ))
+                    .when(with_settings, |tabs| {
+                        tabs.child(tab(
+                            "manage-team/tab/settings",
+                            "team_page.settings",
+                            TeamPageTab::Settings,
+                        ))
+                    })
+                    .child(tab(
                         "manage-team/tab/tags",
                         "team_page.tags",
                         TeamPageTab::Tags,
-                    )),
+                    ))
+                    .when(with_requests, |tabs| {
+                        tabs.child(tab(
+                            "manage-team/tab/requests",
+                            "team_page.pending_requests",
+                            TeamPageTab::PendingRequests,
+                        ))
+                    }),
             )
             .child(div().flex_1())
             .child(
@@ -418,6 +451,10 @@ impl Render for ManageTeamPage {
         let directory = &state.directory;
         let my_user_id = directory.me.as_ref().map(|me| me.user_id.as_str());
         let on_tags = manage_team.tab == TeamPageTab::Tags;
+        let on_requests = manage_team.tab == TeamPageTab::PendingRequests;
+        let on_channels = manage_team.tab == TeamPageTab::Channels;
+        let on_settings = manage_team.tab == TeamPageTab::Settings;
+        let picture_in_flight = state.team_picture_in_flight(&manage_team.team_id);
         let can_add = matches!(
             &manage_team.members,
             MembersLoad::Loaded(members) if can_change_team_members(members, my_user_id)
@@ -427,21 +464,28 @@ impl Render for ManageTeamPage {
             .px(px(8.))
             .justify_between()
             .gap(px(12.))
-            .child(self.search_box(if on_tags {
-                &self.tag_search
-            } else {
-                &self.search
+            .child(self.search_box(match manage_team.tab {
+                TeamPageTab::Members | TeamPageTab::Settings => &self.search,
+                TeamPageTab::Tags => &self.tag_search,
+                TeamPageTab::Channels => &self.channel_search,
+                TeamPageTab::PendingRequests => &self.request_search,
             }))
-            .when(can_add && !on_tags, |toolbar| {
-                let app = self.app.clone();
-                toolbar.child(
-                    Button::new("team-add-member")
-                        .outline()
-                        .icon(IconName::UserPlus)
-                        .label(tr("team_page.add_member"))
-                        .on_click(move |_, window, cx| open_add_team_members(&app, window, cx)),
-                )
+            .when(on_requests, |toolbar| {
+                toolbar.child(answer_all_buttons(&self.app, manage_team))
             })
+            .when(
+                can_add && manage_team.tab == TeamPageTab::Members,
+                |toolbar| {
+                    let app = self.app.clone();
+                    toolbar.child(
+                        Button::new("team-add-member")
+                            .outline()
+                            .icon(IconName::UserPlus)
+                            .label(tr("team_page.add_member"))
+                            .on_click(move |_, window, cx| open_add_team_members(&app, window, cx)),
+                    )
+                },
+            )
             .when(
                 on_tags && manage_team.may_change_tags(my_user_id),
                 |toolbar| {
@@ -460,6 +504,15 @@ impl Render for ManageTeamPage {
             _ if on_tags => {
                 let query = self.tag_search.read(cx).value().to_string();
                 tags_body(&self.app, manage_team, &query, cx)
+            }
+            _ if on_channels => {
+                let query = self.channel_search.read(cx).value().to_string();
+                channels_body(&self.app, state, manage_team, &query)
+            }
+            _ if on_settings => vec![settings_body(&self.app, manage_team, picture_in_flight)],
+            _ if on_requests => {
+                let query = self.request_search.read(cx).value().to_string();
+                requests_body(&self.app, manage_team, &query, directory)
             }
             MembersLoad::Loading => {
                 vec![notice(tr("team_page.loading")).into_any_element()]
@@ -512,6 +565,8 @@ impl Render for ManageTeamPage {
                 &manage_team.team_id,
                 &manage_team.team_name,
                 manage_team.tab,
+                on_requests || manage_team.shows_requests(my_user_id),
+                on_settings || manage_team.shows_settings(my_user_id),
                 directory,
                 cx,
             ))
@@ -530,7 +585,7 @@ impl Render for ManageTeamPage {
                             .w_full()
                             .max_w(px(LIST_MAX_WIDTH))
                             .gap(px(12.))
-                            .child(toolbar)
+                            .when(!on_settings, |page| page.child(toolbar))
                             .children(body),
                     ),
                 &self.scroll,

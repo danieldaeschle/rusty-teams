@@ -9,14 +9,15 @@ use gpui_kit::*;
 use store::MessageRecord;
 use teams_core::FileKind;
 
+use super::channel_about::SHOWN_FACES;
 use super::thread_pane::MIN_TIMELINE_WIDTH;
 use super::{ChannelPane, ConversationView};
 use crate::app_state::Selection;
 use crate::channel_files::{SharedContent, SharedItem};
 use crate::chat_members::{MemberRow, member_rows};
-use crate::find_in_chat::find_in_channel;
+use crate::data::is_one_on_one;
 use crate::format;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::rows::reply_excerpt;
 use crate::theme;
 use crate::views::avatar::{person_avatar, with_presence};
@@ -120,7 +121,7 @@ pub(super) fn shown_pin_count(total: usize, expanded: bool) -> usize {
 }
 
 impl ConversationView {
-    fn details_channel_id(&self) -> Option<String> {
+    pub(super) fn details_channel_id(&self) -> Option<String> {
         match &self.current.as_ref()?.selection {
             Selection::Channel(channel_id) => Some(channel_id.clone()),
             Selection::Chat(_) => None,
@@ -166,7 +167,7 @@ impl ConversationView {
                 .ghost()
                 .size(px(BUTTON_SIZE))
                 .rounded(px(8.))
-                .tooltip(find_in_channel())
+                .tooltip(self.find_label(cx))
                 .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx)))
                 .into_any_element(),
         )
@@ -192,15 +193,23 @@ impl ConversationView {
         )
     }
 
+    pub fn toggle_details_pane(&mut self, cx: &mut Context<Self>) {
+        if self.details_conversation_id().is_some() {
+            self.toggle_details(cx);
+        }
+    }
+
     pub(super) fn toggle_details(&mut self, cx: &mut Context<Self>) {
         self.channel_details_open = !self.channel_details_open;
         self.pinned_posts_expanded = false;
         self.details_people_expanded = false;
+        self.details_updates_expanded = false;
         if self.channel_details_open {
             self.close_thread_pane(None, cx);
             self.find_panel = None;
             self.find_subscription = None;
             self.refresh_shared_items(cx);
+            self.load_channel_about(cx);
         }
         cx.notify();
     }
@@ -247,7 +256,11 @@ impl ConversationView {
             .px(px(PANE_PADDING))
             .pb(px(PANE_PADDING))
             .gap(px(4.));
-        let people = if is_chat && !expanded {
+        let people = if expanded {
+            Vec::new()
+        } else if let Some(about) = state.channel_about(&channel_id).filter(|_| !is_chat) {
+            about.people.clone()
+        } else {
             state
                 .sidebar
                 .chats
@@ -255,12 +268,18 @@ impl ConversationView {
                 .find(|chat| chat.id == channel_id)
                 .map(|chat| member_rows(chat, directory.me.as_ref()))
                 .unwrap_or_default()
-        } else {
-            Vec::new()
         };
+        // The other side of a chat with a bot counts as a person, as in the header.
+        let one_on_one =
+            (state.sidebar.chats.iter()).any(|chat| chat.id == channel_id && is_one_on_one(chat));
         let mut wanted_people: Vec<String> = Vec::new();
         if !people.is_empty() {
-            let shown_people = shown_people_count(people.len(), self.details_people_expanded);
+            let faces = !is_chat && !self.details_people_expanded;
+            let shown_people = if faces {
+                people.len().min(SHOWN_FACES)
+            } else {
+                shown_people_count(people.len(), self.details_people_expanded)
+            };
             // Status and photos of the listed people, asked for once the pane is drawn.
             wanted_people = people
                 .iter()
@@ -271,20 +290,24 @@ impl ConversationView {
                 .w_full()
                 .gap(px(4.))
                 .debug_selector(|| CHANNEL_DETAILS_PEOPLE_TAG.into())
-                .child(section_title(format!(
-                    "{} ({})",
-                    tr("conversation.details.people"),
-                    people.len()
-                )));
-            for (index, person) in people.iter().take(shown_people).enumerate() {
-                section = section.child(self.person_row(index, person, directory));
+                .child(section_title(people_title(&people, one_on_one)));
+            if faces {
+                section = section.child(self.channel_faces(&channel_id, &people, directory, cx));
+            } else {
+                for (index, person) in people.iter().take(shown_people).enumerate() {
+                    section = section.child(self.person_row(index, person, directory));
+                }
             }
-            if people.len() > shown_people {
+            if faces || people.len() > shown_people {
                 section = section.child(
                     Button::new("channel-details-see-all-people")
                         .ghost()
                         .label(tr("conversation.details.see_all"))
-                        .tooltip(tr("conversation.details.see_all_people"))
+                        .tooltip(tr(if is_chat {
+                            "conversation.details.see_all_people"
+                        } else {
+                            "conversation.details.see_all_channel_people"
+                        }))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.details_people_expanded = true;
                             cx.notify();
@@ -292,6 +315,10 @@ impl ConversationView {
                 );
             }
             body = body.child(section);
+        }
+        let about_channel = !is_chat && !expanded;
+        if about_channel {
+            body = body.children(self.channel_description_section(&channel_id, cx));
         }
         if !items.is_empty() {
             let mut section = v_flex()
@@ -318,7 +345,12 @@ impl ConversationView {
             }
             body = body.child(section);
         }
-        let (shared_rows, more_shared) = shared_file_rows(&self.shared.items);
+        if about_channel {
+            body = body
+                .child(self.channel_options_section(&channel_id, cx))
+                .children(self.channel_updates_section(&channel_id, cx));
+        }
+        let (shared_rows, more_shared) = shared_file_rows(self.initial_shared_items(cx));
         if !expanded && !shared_rows.is_empty() {
             let mut section = v_flex()
                 .w_full()
@@ -567,6 +599,7 @@ impl ConversationView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let (channel_id, message_id) = (channel_id.to_owned(), row.message_id.clone());
+        let generation = self.initial_shared_generation();
         h_flex()
             .id(SharedString::from(format!(
                 "shared-file-{}-{}",
@@ -603,10 +636,33 @@ impl ConversationView {
                     }),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.jump_to_message(&channel_id, &message_id, cx);
+                if this.channel_details_open
+                    && this.initial_message_cache_current(cx)
+                    && this.initial_shared_generation() == generation
+                    && this.details_conversation_id().as_deref() == Some(channel_id.as_str())
+                {
+                    this.jump_to_message(&channel_id, &message_id, cx);
+                }
             }))
             .into_any_element()
     }
+}
+
+fn people_title(rows: &[MemberRow], one_on_one: bool) -> String {
+    let agents = match one_on_one {
+        true => 0,
+        false => rows.iter().filter(|row| row.is_agent).count(),
+    };
+    let people = format!(
+        "{} ({})",
+        tr("conversation.details.people"),
+        rows.len() - agents
+    );
+    if agents == 0 {
+        return people;
+    }
+    let agents = tr_with("members.agents_count", &[("count", &agents.to_string())]);
+    format!("{people}, {agents}")
 }
 
 fn shown_people_count(total: usize, expanded: bool) -> usize {
@@ -617,7 +673,7 @@ fn shown_people_count(total: usize, expanded: bool) -> usize {
     }
 }
 
-fn section_title(text: String) -> Div {
+pub(super) fn section_title(text: String) -> Div {
     div()
         .py(px(8.))
         .text_size(theme::text_body())
@@ -644,7 +700,7 @@ mod tests {
 
     use teams_core::{FileCard, FileKind};
 
-    use super::{pinned_post_item, shared_file_rows, shown_pin_count};
+    use super::{MemberRow, people_title, pinned_post_item, shared_file_rows, shown_pin_count};
     use crate::channel_files::{SharedContent, SharedItem};
 
     fn record(subject: Option<&str>) -> MessageRecord {
@@ -682,6 +738,23 @@ mod tests {
         assert_eq!(item.message_id, "9");
         assert_eq!(item.title, "Pinned post");
         assert!(item.byline.is_empty());
+    }
+
+    #[test]
+    fn agents_are_counted_apart_from_people() {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let row = |is_agent| MemberRow {
+            user_id: None,
+            name: "Ada".into(),
+            is_self: false,
+            is_agent,
+            removable: false,
+        };
+        let rows = [row(false), row(true), row(false)];
+        assert_eq!(people_title(&rows, false), "People (2), Agents (1)");
+        assert_eq!(people_title(&rows, true), "People (3)");
+        assert_eq!(people_title(&rows[..1], false), "People (1)");
     }
 
     #[test]

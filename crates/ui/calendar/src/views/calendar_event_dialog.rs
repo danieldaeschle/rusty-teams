@@ -114,6 +114,9 @@ impl EventPeek {
         state.read(cx).diagnostics.record(format!(
             "calendar peek: open {event_key} preview_chars={opening_preview}"
         ));
+        if event.sensitivity_label.is_some() {
+            state.update(cx, |state, cx| state.load_sensitivity_labels(cx));
+        }
         let calendar = calendar(&state, cx);
         calendar
             .update(cx, |calendar, cx| {
@@ -217,7 +220,13 @@ impl EventPeek {
     }
 
     fn pull_event(&mut self, cx: &mut Context<Self>) {
+        let labelled = self.event.sensitivity_label.is_some();
         self.event = known_details(&self.event, &self.calendar, &self.state, cx);
+        if !labelled && self.event.sensitivity_label.is_some() {
+            // `AppState` is still being updated when its own notify brings the label.
+            let state = self.state.clone();
+            cx.defer(move |cx| state.update(cx, |state, cx| state.load_sensitivity_labels(cx)));
+        }
         self.refresh_agenda(cx);
     }
 
@@ -619,7 +628,8 @@ impl EventPeek {
                     .child(self.subject_label()),
             )
             .child(self.when_line())
-            .children(self.location_line());
+            .children(self.location_line())
+            .children(self.sensitivity_line(cx));
 
         if !organizer.is_empty() {
             let face = self.small_face(&organizer, event.organizer_address.as_deref(), cx);
@@ -703,6 +713,26 @@ impl EventPeek {
                 .text_color(theme::text_soft())
                 .child(location)
         })
+    }
+
+    /// The label of the organization, once its name is known.
+    fn sensitivity_line(&self, cx: &App) -> Option<Div> {
+        let state = self.state.read(cx);
+        let label = state
+            .sensitivity_labels
+            .get(self.event.sensitivity_label?)?;
+        let name = match &label.parent {
+            Some(parent) => format!("{parent} / {}", label.name),
+            None => label.name.clone(),
+        };
+        Some(
+            div()
+                .w_full()
+                .whitespace_normal()
+                .text_size(theme::text_body())
+                .text_color(theme::text_soft())
+                .child(format!("{}: {name}", tr("calendar.peek.sensitivity"))),
+        )
     }
 
     /// Teams' reply button: "RSVP" until you answer, then your answer; the menu has the three
@@ -886,18 +916,30 @@ impl EventPeek {
         )
     }
 
+    fn can_join(&self) -> bool {
+        self.event.online && !self.event.cancelled && self.event.join_url.is_some()
+    }
+
+    pub fn join(&mut self, cx: &mut Context<Self>) {
+        if !self.can_join() {
+            return;
+        }
+        let (url, title) = (self.event.join_url.clone(), self.event.subject.clone());
+        self.state.update(cx, |state, cx| {
+            state.join_calendar_meeting(url.as_deref(), &title, cx)
+        });
+        self.close(cx);
+    }
+
     fn join_chat_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let event = &self.event;
-        let can_join = event.online && !event.cancelled && event.join_url.is_some();
+        let can_join = self.can_join();
         let join_url = event.join_url.clone();
         let dial_in = event.dial_in.clone();
         let thread_id = event.thread_id.clone();
         let meeting_title = event.subject.clone();
         let mut buttons = Vec::new();
         if can_join {
-            let join_state = self.state.clone();
-            let url = join_url.clone();
-            let title = meeting_title.clone();
             let clipboard = join_url
                 .as_deref()
                 .map(|url| copy_join_clipboard(url, dial_in.as_ref()));
@@ -906,12 +948,7 @@ impl EventPeek {
                     .outline()
                     .label(tr("common.join"))
                     .icon(IconName::Video)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        join_state.update(cx, |state, cx| {
-                            state.join_calendar_meeting(url.as_deref(), &title, cx)
-                        });
-                        this.close(cx);
-                    }))
+                    .on_click(cx.listener(|this, _, _, cx| this.join(cx)))
                     .into_any_element(),
             );
             if let Some(info) = clipboard {
@@ -1005,6 +1042,10 @@ impl EventPeek {
             .children(
                 self.location_chip()
                     .map(|chip| fact_row(IconName::MapPin, chip)),
+            )
+            .children(
+                self.sensitivity_line(cx)
+                    .map(|line| fact_row(IconName::Shield, line)),
             )
             .children(self.google_meta_rows(cx));
         let controls = self.rsvp_message_controls(cx);

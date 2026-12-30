@@ -5,7 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -32,6 +32,7 @@ const DETAILS_BACK_TAG: &str = "calls-details-back";
 const CALLS_SCROLL_DIVIDER: &str = "shell/islands/main/calls-history/divider-scroll";
 const SPEED_DIAL_WIDTH: f32 = 340.;
 const SPEED_DIAL_MIN_WINDOW_WIDTH: f32 = 1100.;
+const CALLS_SPEED_DIAL_TOGGLE_TAG: &str = "calls-speed-dial-toggle";
 const HEADER_HEIGHT: f32 = 60.;
 pub const PAGE_PADDING: f32 = 20.;
 const DIAL_WIDTH: f32 = 340.;
@@ -289,6 +290,18 @@ fn empty_row(text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
+fn expired_row() -> AnyElement {
+    div()
+        .h(px(EMPTY_HEIGHT))
+        .flex()
+        .items_center()
+        .px(px(10.))
+        .text_size(theme::text_small())
+        .text_color(theme::text_muted())
+        .child(div().w_full().text_center().child(tr("calls.page.expired")))
+        .into_any_element()
+}
+
 fn speed_dial_row(
     state: &Entity<AppState>,
     entry: &SpeedDialEntry,
@@ -377,6 +390,8 @@ pub struct CallsPage {
     people: Entity<NewChatDraft>,
     speed_dial_people: Entity<NewChatDraft>,
     adding_speed_dial: bool,
+    /// In a narrow window speed dial takes the place of the dial column.
+    speed_dial_open: bool,
     details: Option<CallRow>,
     shown: bool,
     scroll: ScrollHandle,
@@ -438,6 +453,7 @@ impl CallsPage {
             people,
             speed_dial_people,
             adding_speed_dial: false,
+            speed_dial_open: false,
             details: None,
             shown: false,
             scroll: ScrollHandle::new(),
@@ -548,7 +564,7 @@ impl CallsPage {
             )
     }
 
-    fn speed_dial_column(&self, cx: &mut Context<Self>) -> Div {
+    fn speed_dial_column(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let state = self.app.read(cx);
         let rows = state
             .speed_dial
@@ -575,7 +591,7 @@ impl CallsPage {
         };
         v_flex()
             .debug_selector(|| CALLS_SPEED_DIAL_TAG.into())
-            .w(px(SPEED_DIAL_WIDTH))
+            .w(px(width))
             .h_full()
             .flex_none()
             .child(
@@ -794,6 +810,7 @@ impl CallsPage {
         for entry in &state.calls_list.entries()[visible.range.clone()] {
             list = list.child(match entry {
                 ListEntry::Empty(text) => empty_row(text),
+                ListEntry::Expired => expired_row(),
                 ListEntry::Call(row) => call_row(
                     &self.app,
                     row,
@@ -892,7 +909,22 @@ impl Render for CallsPage {
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme::text())
                             .child(tr("calls.page.title")),
-                    ),
+                    )
+                    .when(!wide, |header| {
+                        header.child(div().flex_1()).child(
+                            Button::new("calls-speed-dial-toggle")
+                                .debug_selector(|| CALLS_SPEED_DIAL_TOGGLE_TAG.into())
+                                .ghost()
+                                .icon(IconName::Users)
+                                .label(tr("calls.page.speed_dial"))
+                                .selected(self.speed_dial_open)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.speed_dial_open = !this.speed_dial_open;
+                                    this.details = None;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             )
             .child(div().w_full().h(px(1.)).flex_none().bg(theme::border()))
             .child(
@@ -902,6 +934,9 @@ impl Render for CallsPage {
                     .w_full()
                     .child(match self.details.as_ref().filter(|_| !wide) {
                         Some(row) => self.details_column(row, dial_width(window_width), cx),
+                        None if !wide && self.speed_dial_open => {
+                            self.speed_dial_column(dial_width(window_width), cx)
+                        }
                         None => self.dial_column(window_width, cx),
                     })
                     .child(div().w(px(1.)).h_full().flex_none().bg(theme::border()))
@@ -911,7 +946,7 @@ impl Render for CallsPage {
                             .child(div().w(px(1.)).h_full().flex_none().bg(theme::border()))
                             .child(match self.details.as_ref() {
                                 Some(row) => self.details_column(row, SPEED_DIAL_WIDTH, cx),
-                                None => self.speed_dial_column(cx),
+                                None => self.speed_dial_column(SPEED_DIAL_WIDTH, cx),
                             })
                     }),
             )
@@ -927,7 +962,10 @@ mod tests {
     };
     use store::Store;
 
-    use super::{CALLS_DETAILS_TAG, CALLS_SPEED_DIAL_TAG, CallsPage, DETAILS_BACK_TAG};
+    use super::{
+        CALLS_DETAILS_TAG, CALLS_SPEED_DIAL_TAG, CALLS_SPEED_DIAL_TOGGLE_TAG, CallsPage,
+        DETAILS_BACK_TAG,
+    };
     use crate::app_state::{AppState, Mode};
 
     #[gpui_kit::test]
@@ -964,5 +1002,13 @@ mod tests {
         app.read_with(&visual, |state, _| assert!(state.call.is_none()));
         click(&mut visual, DETAILS_BACK_TAG);
         assert!(visual.debug_bounds(CALLS_SPEED_DIAL_TAG).is_some());
+
+        visual.simulate_resize(size(px(1000.), px(900.)));
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(CALLS_SPEED_DIAL_TAG).is_none());
+        click(&mut visual, CALLS_SPEED_DIAL_TOGGLE_TAG);
+        assert!(visual.debug_bounds(CALLS_SPEED_DIAL_TAG).is_some());
+        click(&mut visual, CALLS_SPEED_DIAL_TOGGLE_TAG);
+        assert!(visual.debug_bounds(CALLS_SPEED_DIAL_TAG).is_none());
     }
 }

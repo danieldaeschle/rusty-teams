@@ -10,10 +10,12 @@ mod bot_notes;
 mod bot_partners;
 mod call_event;
 mod card_actions;
+mod card_arrangement;
 mod card_chart;
 mod card_date;
 mod card_inputs;
 mod card_layout;
+mod card_people;
 mod card_table;
 mod card_widgets;
 mod card_width;
@@ -49,9 +51,11 @@ mod hidden_chats;
 mod image_size;
 mod images;
 mod italic;
+mod join_requests;
 mod jumbo;
 mod legacy_card;
 mod library;
+mod library_selected_archive;
 mod line_fill;
 mod link_sync;
 mod links;
@@ -69,6 +73,7 @@ pub mod native;
 mod notes_chat;
 mod people;
 mod personal_mentions;
+mod policy_mark;
 mod presence;
 mod preview;
 mod profile;
@@ -94,6 +99,7 @@ mod translate_sync;
 mod translation;
 mod user_writes;
 mod voice_notes;
+mod workflows;
 mod youtube;
 
 pub use actions::{OpenedPost, RecoveredChat, SentMessage};
@@ -116,14 +122,17 @@ pub use avatars::{
     prepare_group_picture, team_avatar_key,
 };
 pub use bot_notes::{
-    BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, Citation, SuggestedReply,
-    citation_of_link,
+    BOT_NOTES_TYPE, BotNotes, BotReaction, BotSensitivity, CITATION_LINK_PREFIX, Citation,
+    FeedbackForm, SuggestedReply, citation_of_link,
 };
 pub use call_event::{
     CallEvent, CallPhase, CallType, Recording, call_event, format_duration, parse_duration_seconds,
     sharepoint_thumbnail_url,
 };
 pub use card_actions::{CardActionOutcome, DialogIdentity, TaskDialog, TaskDialogKind};
+pub use card_arrangement::{
+    ArrangementKind, CardArrangement, FlowArrangement, GridArea, GridArrangement,
+};
 pub use card_chart::{
     AxisScale, BarDisplayMode, CardChart, ChartColor, ChartGauge, ChartKind, ChartPoint,
     ChartSeries, GaugeSegment, GaugeValueFormat, format_chart_value, label_stride, nice_scale,
@@ -138,6 +147,7 @@ pub use card_inputs::{
     parse_search_results, search_request_value,
 };
 pub use card_layout::{ContainerLayout, HorizontalAlignment};
+pub use card_people::{CardPeople, CardPerson};
 pub use card_table::{CardTable, TableCell, TableColumn, TableRow};
 pub use card_widgets::{
     BadgeAppearance, BadgeShape, BadgeSize, BadgeStyle, CardBadge, CardCarousel, CardCarouselPage,
@@ -147,6 +157,7 @@ pub use card_widgets::{
 pub use card_width::{TargetWidth, WidthClass};
 pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
+pub use chatsvc::DeletedChannel;
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
 pub use chatsvc::entity_tab_link;
 pub use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTags};
@@ -164,10 +175,15 @@ pub use chatsvc::{
     WorkLocation, WorkLocationKind, WorkLocationSource,
 };
 pub use chatsvc::{
-    ChannelPrivacy, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinableTeam,
-    JoinedByCode, LeaveTeamOutcome, RecordingPolicy, StaticTab, StorylinePolicy, TeamCreation,
-    TeamMemberChange, TeamMemberOutcome, TeamPrivacy,
+    ChannelPrivacy, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinRefusal, JoinableTeam,
+    JoinedByCode, LeaveTeamOutcome, RecordingPolicy, SafeLinksPolicy, StaticTab, StorylinePolicy,
+    TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
 };
+pub use chatsvc::{
+    DialogLength, MANAGE_WORKFLOWS_URL, WORKFLOWS_APPS, WorkflowPlace, WorkflowTemplate,
+    WorkflowTemplates, workflow_web_link,
+};
+pub use chatsvc::{GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange, TeamSettings};
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,
     TranslationStatus, TranslationTrigger, authoring_patch, behavior_patch, language_code,
@@ -210,15 +226,19 @@ pub use graph::{
     CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FileReference, FolderDownloadError,
     FolderDownloadOperation, FolderPublicationGuard, HostedImage, KeptAttachment,
     LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
-    MentionTarget, MessageExtras, QuickSite, Recipient, ShareLinkScope, ShareLinkType, SharedFile,
-    UploadedFile,
+    LinkAccess, MentionTarget, MessageExtras, QuickSite, Recipient, ShareLinkScope, ShareLinkType,
+    ShareRole, SharedFile, UploadedFile,
 };
 pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_image_url};
+pub use join_requests::JoinCandidate;
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use library::FolderDownloadApiError;
+pub use library_selected_archive::{
+    LibrarySelectedArchiveContext, PreparedSelectedLibraryArchive, SelectedArchiveGuard,
+};
 pub use links::{
     LinkPreview, first_draft_link, is_cloud_file_link, is_public_link, link_preview,
-    link_preview_with_attachments, public_links,
+    link_preview_with_attachments, public_links, sharepoint_links,
 };
 pub use loop_component::loop_component_spans;
 pub use mapping::{chat_record, message_record};
@@ -238,13 +258,16 @@ pub use message_window::{JumpPlan, WINDOW_PAGE_SIZE, WindowPage, jump_plan, with
 pub use notes_chat::{is_notes_chat, notes_chat_title};
 pub use people::{MentionCandidate, PersonCandidate, PersonSource};
 pub use personal_mentions::{personal_mentions, stored_mention_candidates};
+pub use policy_mark::{
+    POLICY_MARK_TYPE, PolicyMark, PolicyRule, hides_content, without_blocked_content,
+};
 pub use presence::{Activity, Availability, Presence};
 pub use preview::{
     AUDIO_PREVIEW, BOT_ADDED_PREVIEW, CARD_PREVIEW, FILE_PREVIEW, FORWARD_PREVIEW, GIF_PREVIEW,
     IMAGE_PREVIEW, LOOP_PREVIEW, MEETING_ENDED_PREVIEW, MEETING_STARTED_PREVIEW, PreviewEmoji,
     RECORDING_READY_PREVIEW, RECORDING_STARTED_PREVIEW, RECORDING_STOPPED_PREVIEW,
     TRANSCRIPT_PREVIEW, TextPreview, USER_ADDED_PREVIEW, USER_JOINED_PREVIEW, VIDEO_PREVIEW,
-    is_event_preview, preview_text, preview_with_emoji, search_message_preview,
+    is_event_preview, message_preview, preview_text, preview_with_emoji, search_message_preview,
 };
 pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};

@@ -136,6 +136,7 @@ async fn prepare(
             kind: FileKind::from_name(&item.name),
             reference,
             uploaded: Some(item),
+            access: None,
         });
     }
     let record = delivery

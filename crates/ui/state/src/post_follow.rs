@@ -58,9 +58,9 @@ pub fn post_followed(state: Option<PostFollowState>, participated: bool) -> bool
 
 pub fn follow_label(followed: bool) -> String {
     if followed {
-        app_base::ui_locale::tr("state.notifications.turn_off")
+        app_base::ui_locale::tr("state.post_follow.unfollow")
     } else {
-        app_base::ui_locale::tr("state.notifications.turn_on")
+        app_base::ui_locale::tr("state.post_follow.follow")
     }
 }
 
@@ -296,11 +296,11 @@ mod tests {
 
     #[test]
     fn labels_and_notices_use_teams_strings() {
-        assert_eq!(follow_label(true), "Turn off notifications");
-        assert_eq!(follow_label(false), "Turn on notifications");
-        assert_eq!(follow_notice(false), "Notifications turned off");
-        assert_eq!(follow_notice(true), "Notifications turned on");
-        assert_eq!(follow_failure(false), "Couldn't turn off notifications");
-        assert_eq!(follow_failure(true), "Couldn't turn on notifications");
+        assert_eq!(follow_label(true), "Unfollow thread");
+        assert_eq!(follow_label(false), "Follow thread");
+        assert_eq!(follow_notice(false), "Thread unfollowed");
+        assert_eq!(follow_notice(true), "Thread followed");
+        assert_eq!(follow_failure(false), "Couldn't unfollow the thread");
+        assert_eq!(follow_failure(true), "Couldn't follow the thread");
     }
 }

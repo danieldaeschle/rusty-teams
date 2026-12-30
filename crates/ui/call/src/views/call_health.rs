@@ -4,7 +4,7 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use super::call_banner::{banner_text, call_banner};
+use super::call_banner::{banner_text, call_banner, close_button};
 use super::call_organizer::pill;
 use super::camera_menu::MENU_WIDTH;
 use super::widgets::symbol;
@@ -23,7 +23,7 @@ pub const HEALTH_BANNER_TAG: &str = "shell/islands/main/call-health-banner";
 pub const HEALTH_ACTION_TAG: &str = "shell/islands/main/call-health-banner/action";
 pub const HEALTH_CLOSE_TAG: &str = "shell/islands/main/call-health-banner/close";
 
-fn dark_text() -> Hsla {
+pub(super) fn dark_text() -> Hsla {
     hsla(0., 0., 0.08, 1.)
 }
 
@@ -233,18 +233,8 @@ pub fn health_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEle
                             }),
                     )
                     .child(
-                        div()
-                            .id("call-health-close")
+                        close_button("call-health-close")
                             .debug_selector(|| HEALTH_CLOSE_TAG.into())
-                            .size(px(24.))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .hover(|button| button.bg(dark_text().opacity(0.12)))
-                            .child(symbol("close", 16., dark_text()))
                             .on_click(move |_, _, cx| {
                                 close_app.update(cx, |state, cx| {
                                     state.close_call_health_banner(banner, cx)

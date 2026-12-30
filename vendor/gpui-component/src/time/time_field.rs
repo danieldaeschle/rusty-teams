@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui::{
     App, ElementId, Entity, Focusable as _, FontFeatures, IntoElement, ParentElement as _,
-    RenderOnce, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+    RenderOnce, SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::{
@@ -47,6 +47,7 @@ pub struct TimeField {
     style: StyleRefinement,
     disabled: bool,
     invalid: bool,
+    accessibility_label: Option<SharedString>,
 }
 
 impl TimeField {
@@ -58,11 +59,18 @@ impl TimeField {
             style: StyleRefinement::default(),
             disabled: false,
             invalid: false,
+            accessibility_label: None,
         }
     }
 
     pub(crate) fn with_id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
+        self
+    }
+
+    /// Set the name that assistive technology announces, beside the time.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -119,6 +127,9 @@ impl RenderOnce for TimeField {
             .when(self.invalid, |this| this.border_color(cx.theme().danger))
             .child(
                 BaseTimeField::new(self.id, &self.state)
+                    .when_some(self.accessibility_label, |this, label| {
+                        this.accessibility_label(label)
+                    })
                     .disabled(self.disabled)
                     .flex()
                     .h_full()

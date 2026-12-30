@@ -21,7 +21,7 @@ const UTC_PREFERENCE: &str = "outlook.timezone=\"UTC\"";
 const GROUPS_SCOPE: &str = "Group.Read.All";
 /// A colleague's calendar shared into the mailbox.
 const SHARED_SCOPE: &str = "Calendars.Read.Shared";
-const MAX_PAGES: usize = 5;
+const MAX_PAGES: usize = 20;
 /// Calendar views asked for at once. A user is in a group for every team, and Graph answers
 /// a burst of requests with 429.
 const MAX_PARALLEL: usize = 4;
@@ -265,7 +265,7 @@ fn calendar_view_url(calendar: &OtherCalendar, start: DateTime<Utc>, end: DateTi
         )
     };
     format!(
-        "{base}?startDateTime={}&endDateTime={}&$top=100",
+        "{base}?startDateTime={}&endDateTime={}&$orderby=start/dateTime&$top=100",
         start.format(QUERY_TIME_FORMAT),
         end.format(QUERY_TIME_FORMAT)
     )
@@ -588,7 +588,7 @@ mod tests {
         };
         assert_eq!(
             calendar_view_url(&group, start, end),
-            "https://graph.microsoft.com/v1.0/groups/g1/calendar/calendarView?startDateTime=2026-12-14T00:00:00Z&endDateTime=2026-12-21T00:00:00Z&$top=100"
+            "https://graph.microsoft.com/v1.0/groups/g1/calendar/calendarView?startDateTime=2026-12-14T00:00:00Z&endDateTime=2026-12-21T00:00:00Z&$orderby=start/dateTime&$top=100"
         );
         let mailbox = OtherCalendar {
             group: false,

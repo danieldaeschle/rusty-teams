@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::error::Result;
 use crate::sdp::parse;
@@ -201,8 +201,62 @@ pub fn keep_media_running(browser_answer: &str, browser_offer: &str) -> String {
     rewrite_directions(browser_answer, |line| offered.get(line.mid).copied())
 }
 
+/// Keeps non-rejected audio lines sending in libwebrtc when a remote answer
+/// downgrades audio to `inactive` or `sendonly`. libwebrtc does not restart an
+/// `AudioSendStream` once an inactive/recvonly local negotiation stops it.
+pub fn keep_audio_running(browser_answer: &str, browser_offer: &str) -> String {
+    let offer_lines: Vec<String> = browser_offer
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r').to_owned())
+        .collect();
+    let offered: HashMap<String, &'static str> = sections(&offer_lines)
+        .into_iter()
+        .filter(|section| section.kind == "audio")
+        .filter_map(|section| {
+            let port = offer_lines[section.start].split(' ').nth(1)?;
+            if port == REJECTED_PORT {
+                return None;
+            }
+            let direction = offer_lines[section.direction_line?].strip_prefix("a=")?;
+            matches!(direction, "sendrecv" | "sendonly")
+                .then_some((section.mid, mirrored(direction)))
+        })
+        .collect();
+    let answer_lines: Vec<String> = browser_answer
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r').to_owned())
+        .collect();
+    let rejected: HashSet<String> = sections(&answer_lines)
+        .into_iter()
+        .filter(|section| {
+            section.kind == "audio"
+                && answer_lines[section.start].split(' ').nth(1) == Some(REJECTED_PORT)
+        })
+        .map(|section| section.mid)
+        .collect();
+    rewrite_directions(browser_answer, |line| {
+        (line.kind == "audio" && !rejected.contains(line.mid))
+            .then(|| offered.get(line.mid).copied())
+            .flatten()
+    })
+}
+
 pub fn all_inactive(sdp: &str) -> String {
     rewrite_directions(sdp, |_| Some(INACTIVE))
+}
+
+/// Whether every non-rejected audio section in `teams_sdp` refuses our
+/// outgoing audio (`inactive` or `sendonly`).
+pub fn is_audio_inactive(teams_sdp: &str) -> bool {
+    parse(teams_sdp).is_ok_and(|description| {
+        let mut audio = description
+            .media
+            .iter()
+            .filter(|line| line.kind == "audio" && line.port != REJECTED_PORT)
+            .peekable();
+        audio.peek().is_some()
+            && audio.all(|line| matches!(line.direction(), Some(INACTIVE | "sendonly")))
+    })
 }
 
 pub fn is_hold(teams_sdp: &str) -> Result<bool> {
@@ -359,6 +413,33 @@ mod tests {
         let kept = keep_media_running(&answer, OFFER);
         assert_eq!(directions(&kept), vec!["sendrecv", "sendrecv", "sendonly"]);
         assert_eq!(kept.lines().count(), answer.lines().count());
+    }
+
+    #[test]
+    fn keep_audio_running_preserves_only_non_rejected_audio_lines() {
+        let answer = all_inactive(&OFFER.replace("a=setup:actpass", "a=setup:passive"));
+        let kept = keep_audio_running(&answer, OFFER);
+        assert_eq!(directions(&kept), vec!["sendrecv", "inactive", "inactive"]);
+        let rejected_audio = answer.replace("m=audio 9 ", "m=audio 0 ");
+        let kept_rejected = keep_audio_running(&rejected_audio, OFFER);
+        assert_eq!(
+            directions(&kept_rejected),
+            vec!["inactive", "inactive", "inactive"]
+        );
+    }
+
+    #[test]
+    fn is_audio_inactive_detects_inactive_and_sendonly_audio_only() {
+        assert!(is_audio_inactive(&all_inactive(OFFER)));
+        assert!(!is_audio_inactive(OFFER));
+        let sendonly_audio =
+            rewrite_directions(OFFER, |line| (line.kind == "audio").then_some("sendonly"));
+        assert!(is_audio_inactive(&sendonly_audio));
+        let recvonly_audio =
+            rewrite_directions(OFFER, |line| (line.kind == "audio").then_some("recvonly"));
+        assert!(!is_audio_inactive(&recvonly_audio));
+        let rejected_audio = all_inactive(OFFER).replace("m=audio 9 ", "m=audio 0 ");
+        assert!(!is_audio_inactive(&rejected_audio));
     }
 
     #[test]

@@ -28,7 +28,7 @@ const CHIP_GAP: f32 = 2.;
 
 /// A day's timed events by start. All-day events, and timed ones of a day or longer, are drawn
 /// as bars across the week.
-fn timed_events(day: &WeekDay) -> Vec<usize> {
+pub(super) fn timed_events(day: &WeekDay) -> Vec<usize> {
     let mut timed: Vec<(i64, usize)> = day
         .blocks
         .iter()

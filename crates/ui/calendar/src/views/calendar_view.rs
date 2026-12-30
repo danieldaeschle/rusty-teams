@@ -17,9 +17,10 @@ use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::calendar_agenda::{AgendaDraw, AgendaList};
 use super::calendar_date_picker::date_picker_button;
 use super::calendar_event_dialog::actions::{
-    SWATCH_SIZE, category_choices, confirm_delete, duplicate_copy,
+    SWATCH_SIZE, cancels_meeting, category_choices, confirm_delete, duplicate_copy,
 };
 use super::calendar_event_dialog::{event_tooltip, known_details, open_calendar_event};
 use super::calendar_filter::{self, CalendarFilter};
@@ -54,7 +55,7 @@ use crate::call::week_grid::{
 };
 use crate::event_change::can_move_series;
 use crate::event_change::{can_change_own_copy, toggled_category};
-use crate::i18n::{tr, tr_with};
+use crate::i18n::tr;
 use crate::people_calendars::PeopleCalendars;
 use crate::theme;
 use crate::views::widgets::icon;
@@ -278,6 +279,7 @@ pub struct CalendarView {
     follow_now: FollowNow,
     seen_scroll_to_now: u64,
     filter: Option<CalendarFilter>,
+    agenda: AgendaList,
     last_programmatic_offset: f32,
     skip_manual_check: bool,
     clock_running: bool,
@@ -330,6 +332,7 @@ impl CalendarView {
             }
         });
         let calendar = calendar(&state, cx);
+        let agenda = AgendaList::new(&calendar);
         let calendar_observation = cx.observe(&calendar, |_, _, cx| cx.notify());
         let agent_observation =
             crate::agent_api::handle(cx).map(|api| cx.observe(&api, |_, _, cx| cx.notify()));
@@ -340,6 +343,7 @@ impl CalendarView {
             panel_scroll: ScrollHandle::new(),
             follow_now: FollowNow { active: true },
             filter: None,
+            agenda,
             seen_scroll_to_now: 0,
             last_programmatic_offset: 0.,
             skip_manual_check: false,
@@ -410,11 +414,18 @@ impl CalendarView {
                 prefs.work_hours.minute_range().0,
             )
         };
-        if !shows_hour_grid(span) {
+        if span == CalendarSpan::Month {
             self.stop_clock();
             return;
         }
         self.ensure_clock(cx);
+        if span == CalendarSpan::Agenda {
+            if scroll_to_now != self.seen_scroll_to_now {
+                self.seen_scroll_to_now = scroll_to_now;
+                self.agenda.scroll_to_top();
+            }
+            return;
+        }
         if scroll_to_now != self.seen_scroll_to_now {
             self.seen_scroll_to_now = scroll_to_now;
             if today_visible {
@@ -451,7 +462,7 @@ impl CalendarView {
                 let keep = this
                     .update(cx, |view, cx| {
                         let span = view.calendar.read(cx).calendar_week.span;
-                        if !shows_hour_grid(span) {
+                        if span == CalendarSpan::Month {
                             view.clock_running = false;
                             return false;
                         }
@@ -961,7 +972,6 @@ impl CalendarView {
         &self,
         start: NaiveDate,
         span: CalendarSpan,
-        dates: &[NaiveDate],
         layout: &WeekLayout,
         compact: bool,
         labels: HeaderLabels,
@@ -976,6 +986,7 @@ impl CalendarView {
             self.calendar.clone(),
             self.calendar.clone(),
         );
+        let marked = self.calendar.read(cx).calendar_marked_dates();
         let (join_state, meet_state, new_state) =
             (self.state.clone(), self.state.clone(), self.state.clone());
         let grid = cx.entity().downgrade();
@@ -1050,7 +1061,7 @@ impl CalendarView {
                     .child(date_picker_button(
                         &self.calendar,
                         span.title(start, layout),
-                        dates.to_vec(),
+                        marked,
                         layout.first_day,
                         if span == CalendarSpan::Month {
                             month_shown(start)
@@ -2293,6 +2304,17 @@ fn open_all_day(state: Entity<AppState>, date: NaiveDate, window: &mut Window, c
     open_new_all_day_meeting(state, form.date, (form.start, form.end), window, cx);
 }
 
+/// New meeting on the morning of `date`.
+pub(super) fn open_meeting_on(
+    state: Entity<AppState>,
+    date: NaiveDate,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let morning = SlotSelection::starting_at(date, MORNING_HOUR * 60, DEFAULT_LENGTH_MINUTES);
+    open_meeting_for(state, morning, window, cx);
+}
+
 /// New meeting for a block picked on the grid.
 fn open_meeting_for(
     state: Entity<AppState>,
@@ -2619,28 +2641,15 @@ fn forward_entry(
 }
 
 fn delete_item(state: &Entity<CalendarState>, event: &CalendarEvent) -> PopupMenuItem {
-    let (state, key) = (state.clone(), event.object_id.clone());
     let label = tr(if cancels_meeting(event) {
         "calendar.actions.cancel_meeting"
     } else {
         "common.delete"
     });
-    let subject = if event.subject.trim().is_empty() {
-        tr("calendar.peek.no_title")
-    } else {
-        event.subject.clone()
-    };
-    let title = tr_with("calendar.actions.delete_title", &[("title", &subject)]);
+    let (state, event) = (state.clone(), event.clone());
     PopupMenuItem::new(label)
         .icon(IconName::Trash)
-        .on_click(move |_, window, cx| {
-            confirm_delete(state.clone(), key.clone(), title.clone(), window, cx);
-        })
-}
-
-/// Teams deletes an appointment and cancels a meeting.
-fn cancels_meeting(event: &CalendarEvent) -> bool {
-    event.response == ResponseType::Organizer && !event.cancelled && event.is_meeting()
+        .on_click(move |_, window, cx| confirm_delete(state.clone(), &event, window, cx))
 }
 
 /// A menu item that changes the user's own copy of the event.
@@ -2848,14 +2857,14 @@ fn categorize_entry(
     )
 }
 
-fn event_fill(look: EventLook, color: Hsla) -> Hsla {
+pub(super) fn event_fill(look: EventLook, color: Hsla) -> Hsla {
     match look {
         EventLook::Busy | EventLook::OutOfOffice => color.opacity(BUSY_FILL_OPACITY),
         EventLook::Free | EventLook::Tentative => color.opacity(FREE_FILL_OPACITY),
     }
 }
 
-fn status_bar(look: EventLook, color: Hsla) -> Option<Div> {
+pub(super) fn status_bar(look: EventLook, color: Hsla) -> Option<Div> {
     match look {
         EventLook::Busy => Some(plain_bar().bg(color)),
         EventLook::Tentative => Some(hatched_bar(color)),
@@ -2895,7 +2904,7 @@ fn title_and_organizer(event: &CalendarEvent, title_color: Hsla) -> StyledText {
     )])
 }
 
-fn event_title(event: &CalendarEvent) -> String {
+pub(super) fn event_title(event: &CalendarEvent) -> String {
     let subject = if event.cancelled {
         format!("{}{}", tr("calendar.peek.canceled_prefix"), event.subject)
     } else {
@@ -2960,7 +2969,7 @@ impl Render for CalendarView {
         let days = week_days(&events, &dates, Local);
         // A picked block goes away once its day scrolls out of view or Month shows.
         if self.slot_selection.is_some_and(|picked| {
-            span == CalendarSpan::Month || !picked.fits(&dates, self.step_minutes())
+            !shows_hour_grid(span) || !picked.fits(&dates, self.step_minutes())
         }) {
             self.slot_selection = None;
             self.slot_drag = None;
@@ -2978,8 +2987,8 @@ impl Render for CalendarView {
             .collect();
         let own_shown = state.own_calendars_shown();
         let merged = state.calendar_prefs.merge_people;
-        // The month always has one grid.
-        let one_grid = merged || span == CalendarSpan::Month;
+        // The month and the agenda always have one grid.
+        let one_grid = merged || !shows_hour_grid(span);
         let mut panels = Vec::new();
         let person_colors = state.people_calendars.colors();
         for (person, color) in state.people_calendars.list.people.iter().zip(person_colors) {
@@ -3200,12 +3209,11 @@ impl Render for CalendarView {
                     .child(self.header(
                         start,
                         span,
-                        &dates,
                         &layout,
                         compact,
                         labels,
-                        // Nothing to merge in the month or without people.
-                        (people_shown && span != CalendarSpan::Month).then_some(merged),
+                        // Nothing to merge in the month, the agenda or without people.
+                        (people_shown && shows_hour_grid(span)).then_some(merged),
                         cx,
                     ))
                     .children(load_notices(&self.calendar, &failures, loading))
@@ -3229,6 +3237,17 @@ impl Render for CalendarView {
                                 // Focus left on the week grid must stay on a drawn element.
                                 .track_focus(&self.grid_focus),
                             )
+                        } else if span == CalendarSpan::Agenda {
+                            let list = self.agenda.render(AgendaDraw {
+                                calendar: &self.calendar,
+                                state: &self.state,
+                                days: &days,
+                                events,
+                                colors,
+                                now,
+                                send_response,
+                            });
+                            calendar.child(list.track_focus(&self.grid_focus))
                         } else {
                             let rows = v_flex()
                                 .size_full()
@@ -3272,7 +3291,7 @@ impl Render for CalendarView {
 }
 
 /// As in Teams from 5 minutes before the start until the end.
-fn join_time_is_now(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
+pub(super) fn join_time_is_now(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
     event.start - chrono::Duration::minutes(5) < now && now < event.end
 }
 
@@ -3284,7 +3303,7 @@ mod tests {
     use super::{
         CALENDAR_FILTER_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG, CalendarFilter,
         CalendarView, FILTER_LABEL_WIDTH, FREE_STRIP, GUTTER_WIDTH, PANEL_DAY_WIDTH, SlotSelection,
-        all_day_dates, header_labels, menu_sections, shortened_form, source_label,
+        all_day_dates, confirm_delete, header_labels, menu_sections, shortened_form, source_label,
     };
     use crate::app_state::{AppState, Mode};
     use crate::call::week_grid::CalendarSpan;
@@ -3294,6 +3313,7 @@ mod tests {
     use chatsvc::{CalendarEvent, CalendarSource};
     use chrono::{Local, TimeZone as _};
     use gpui_kit::component::WindowExt as _;
+    use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
         AnyWindowHandle, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext,
         VisualTestContext, WindowOptions, point, px, size,
@@ -3521,6 +3541,32 @@ mod tests {
                 visual.update(|window, cx| window.has_active_dialog(cx)),
                 asks
             );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_meeting_of_a_series_can_be_cancelled_alone_or_with_the_series(cx: &mut TestAppContext) {
+        use super::super::calendar_event_dialog::actions::DELETE_SERIES_ID;
+        let (window, view) = open_calendar(cx);
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        calendar.update(cx, |state, cx| state.open_calendar(cx));
+        cx.run_until_parked();
+        let mut meeting = calendar.read_with(cx, |state, _| {
+            let mut events = state.calendar_week.events.iter();
+            events
+                .find(|event| event.subject == "Release review")
+                .cloned()
+                .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(window, cx);
+        for series in [false, true] {
+            meeting.series_master_id = series.then(|| "master".to_owned());
+            visual.update(|window, cx| confirm_delete(calendar.clone(), &meeting, window, cx));
+            visual.run_until_parked();
+            visual.update(|window, cx| window.render_frame(cx));
+            assert_eq!(visual.debug_bounds(DELETE_SERIES_ID).is_some(), series);
+            visual.update(|window, cx| window.close_all_dialogs(cx));
+            visual.run_until_parked();
         }
     }
 

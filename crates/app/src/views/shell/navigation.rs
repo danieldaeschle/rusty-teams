@@ -4,13 +4,25 @@
 use std::rc::Rc;
 
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
 use super::{AppShell, LastViewWaits, covers_conversation};
-use crate::app_state::{Selection, selection_for_or_store};
+use crate::app_state::{Selection, selection_for_or_store, selection_title};
 use crate::nav_history::Direction;
 use crate::views::sidebar::SidebarTab;
 use crate::views::title_bar::TitleNav;
+
+/// As many places as Teams lists.
+const MENU_PLACES: usize = 10;
+
+/// The open list of places behind or ahead.
+pub(super) struct NavMenu {
+    direction: Direction,
+    menu: Entity<PopupMenu>,
+    focus_before: Option<FocusHandle>,
+    _dismissed: Subscription,
+}
 
 /// One entry of the history: the rail tab, the conversation next to it and the open channel thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +30,17 @@ pub(super) struct Place {
     tab: SidebarTab,
     selection: Option<Selection>,
     thread_root_id: Option<String>,
+}
+
+impl NavMenu {
+    /// Not when the user has already put the focus elsewhere.
+    fn restore_focus(&self, window: &mut Window, cx: &mut App) {
+        if let Some(before) = &self.focus_before
+            && self.menu.focus_handle(cx).contains_focused(window, cx)
+        {
+            before.focus(window, cx);
+        }
+    }
 }
 
 impl AppShell {
@@ -170,6 +193,15 @@ impl AppShell {
             || state.document.is_some()
     }
 
+    /// No calendar, document or other page stands in place of the conversation.
+    pub(super) fn conversation_shown(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        !covers_conversation(self.sidebar.read(cx).tab())
+            && state.manage_team.is_none()
+            && state.search_page.is_none()
+            && state.document.is_none()
+    }
+
     /// Closes what is open on top of the place.
     fn close_transient(&mut self, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
@@ -217,6 +249,93 @@ impl AppShell {
         cx.notify();
         if let Some(place) = place {
             self.show_place(place, window, cx);
+        }
+    }
+
+    fn place_label(&self, place: &Place, cx: &App) -> String {
+        match &place.selection {
+            Some(selection) => selection_title(&self.state.read(cx).sidebar, selection),
+            None => place.tab.title(),
+        }
+    }
+
+    pub(super) fn toggle_nav_menu(
+        &mut self,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(open) = self.nav_menu.take() {
+            open.restore_focus(window, cx);
+            cx.notify();
+            if open.direction == direction {
+                return;
+            }
+        }
+        if self.stepping || window.has_active_dialog(cx) || self.overlay_open(cx) {
+            return;
+        }
+        let covered = (direction == Direction::Back && self.transient_open(cx))
+            .then(|| self.history.current_entry())
+            .flatten();
+        let places: Vec<(usize, Place, String)> = covered
+            .into_iter()
+            .chain(self.history.places(direction))
+            .filter(|(_, place)| self.place_exists(place, cx))
+            .take(MENU_PLACES)
+            .map(|(index, place)| (index, place.clone(), self.place_label(place, cx)))
+            .collect();
+        if places.is_empty() {
+            return;
+        }
+        let shell = cx.weak_entity();
+        let focus_before = window.focused(cx);
+        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+            places
+                .into_iter()
+                .fold(menu, |menu, (index, place, label)| {
+                    let shell = shell.clone();
+                    menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        shell
+                            .update(cx, |shell, cx| shell.go_to(index, &place, window, cx))
+                            .ok();
+                    }))
+                })
+        });
+        menu.focus_handle(cx).focus(window, cx);
+        let dismissed =
+            cx.subscribe_in(&menu, window, |this, menu, _: &DismissEvent, window, cx| {
+                if this
+                    .nav_menu
+                    .as_ref()
+                    .is_some_and(|open| open.menu == *menu)
+                    && let Some(open) = this.nav_menu.take()
+                {
+                    open.restore_focus(window, cx);
+                    cx.notify();
+                }
+            });
+        self.nav_menu = Some(NavMenu {
+            direction,
+            menu,
+            focus_before,
+            _dismissed: dismissed,
+        });
+        cx.notify();
+    }
+
+    /// Goes to a place picked from the list.
+    fn go_to(&mut self, index: usize, place: &Place, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stepping || !self.history.jump(index, place) {
+            return;
+        }
+        cx.notify();
+        if self.transient_open(cx) {
+            self.stepping = true;
+            self.close_transient(cx);
+            self.show_after_close(Some(place.clone()), window, cx);
+        } else {
+            self.show_place(place.clone(), window, cx);
         }
     }
 
@@ -284,6 +403,7 @@ impl AppShell {
 
     pub(super) fn title_nav(&self, cx: &Context<Self>) -> TitleNav {
         let shell = cx.weak_entity();
+        let menu_shell = shell.clone();
         let (can_go_back, can_go_forward) = self.nav_state(cx);
         TitleNav {
             can_go_back,
@@ -293,6 +413,15 @@ impl AppShell {
                     .update(cx, |shell, cx| shell.go(direction, window, cx))
                     .ok();
             }),
+            on_menu: Rc::new(move |direction, window, cx| {
+                menu_shell
+                    .update(cx, |shell, cx| shell.toggle_nav_menu(direction, window, cx))
+                    .ok();
+            }),
+            menu: self
+                .nav_menu
+                .as_ref()
+                .map(|open| (open.direction, open.menu.clone())),
         }
     }
 }

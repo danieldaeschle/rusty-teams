@@ -56,6 +56,9 @@ search_page:
   channel: "Canal"
   clear: "Effacer"
   clear_all: "Effacer tout"
+  file_type: "Type de fichier"
+  modified_by: "Modifié par"
+  text_file: "Fichier texte"
   from_day: "De"
   hide_apps: "Masquer des applications et des robots"
   in: "Dans"
@@ -85,6 +88,7 @@ settings:
   nav:
     files: "Fichiers et liens"
     general: Général
+    privacy: "Confidentialité"
     notifications: Notifications et activité
     appearance: Apparence et accessibilité
     chats: Conversations et canaux
@@ -162,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "CONTACTS BLOQUÉS"
     app_bar: "BARRE D'APPLICATIONS"
+    accessibility: "ACCESSIBILITÉ"
     quick_views: "AFFICHAGES RAPIDES"
     system: SYSTÈME
     browser: NAVIGATEUR
@@ -389,6 +394,8 @@ settings:
     urgent_sound: Son urgent
     chat_messages: "Notifications de message de conversation"
     meeting_chats: "Notifications de la conversation de la réunion"
+    event_invites: "Nouvelles invitations, mises à jour et annulations qui me sont envoyées"
+    event_forwards: "Lorsque des personnes transfèrent des réunions que j’ai organisées"
     likes_reactions: "Mentions J’aime et réactions"
     teams_channels: Équipes et canaux
     show_preview: "Afficher l'aperçu des messages"
@@ -400,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "Réduire automatiquement la barre de l’application"
     app_bar_auto_collapse_detail: "La barre se réduit après le choix d'une application. Le bouton de menu en haut à gauche l'ouvre."
+    sign_language: "Mode de langue des signes"
+    sign_language_detail: "Activez les fonctionnalités qui offrent une expérience améliorée aux utilisateurs de la langue des signes."
+    interpreters: "Gérez les interprètes"
+    interpreters_detail: "Veuillez choisir les interprètes pour vos réunions."
     settings_file_read_only: "Le fichier de paramètres %{path} est en lecture seule ; les modifications restent actives jusqu’au redémarrage."
     settings_file_invalid: "Non valide dans %{path}, la valeur par défaut est utilisée : %{keys}"
     settings_file_unreadable: "Impossible de lire %{path}. Les derniers paramètres restent utilisés jusqu'à sa correction."
@@ -436,6 +447,11 @@ settings:
       title: Premier jour de la semaine
       detail: Les semaines, les mois et les sélecteurs de date du calendrier commencent ce jour-là
       auto: "Automatique (%{day})"
+  privacy:
+    manage_vips: "Gérer les contacts VIPs"
+    manage_vips_detail: "Vous pouvez recevoir des notifications de vos contacts VIP (personnes très importantes) même lorsque votre statut est défini sur « Ne pas déranger »."
+    in_reports: "M’identifier dans les rapports de présence"
+    in_reports_detail: "Informez l’organisateur de la réunion ou de l’événement de vos informations de participation."
   chats:
     unblock: "Débloquer"
     no_blocked: "Aucun contact bloqué"
@@ -883,6 +899,7 @@ calls:
     history: Historique
     speed_dial: Numérotation abrégée
     speed_dial_empty: "Ajoutez des personnes à la numérotation rapide pour un accès rapide."
+    expired: "Les enregistrements de l’historique des appels précédents ne sont pas disponibles. L’historique des appels plus ancien a été supprimé en raison de la stratégie de rétention de votre organisation."
     speed_dial_add: "Ajouter à la numérotation rapide"
     pick_one: Choisissez une personne à appeler
     call_back: "Rappeler"
@@ -948,7 +965,6 @@ calls:
     stop_sharing: Arrêter le partage
     raise_hand: Lever la main
     lower_hand: Baisser la main
-    lower_all_hands: Baisser toutes les mains
     end_meeting_for_all: Mettre fin à la réunion pour tout le monde
     open_chat: Ouvrir la conversation
     close_chat: Fermer la conversation
@@ -976,12 +992,17 @@ calls:
     mic_level: Niveau du microphone
     push_to_talk: "Micro activé : relâchez %{keys} pour couper le son"
     hand_raised: Main levée
+    hand_goes_down: "Votre main sera baissée dans quelques secondes"
+    you_spoke: "Nous avons détecté que vous avez parlé."
+    keep_hand: "La garder en l’air"
+    five_minutes_left: "Il reste 5 minutes à votre réunion."
     hand_position: "Main %{position}"
     reconnecting: Reconnexion…
     microphone: "Micro"
     speaker: Haut-parleur
     mute_speaker: "Désactiver le haut-parleur"
     unmute_speaker: "Réactiver le haut-parleur"
+    speakers_muted: "Vos haut-parleurs sont désactivés."
     return_main: Revenir à la réunion principale
     breakout_room: Salle pour petit groupe
     on_hold: En attente
@@ -1032,7 +1053,8 @@ calls:
     title: Rejoindre avec un ID de réunion
     meeting_id: "ID de la réunion"
     passcode: Code secret
-    passcode_placeholder: "Code secret (si l'invitation en contient un)"
+    passcode_placeholder: "Tapez un code secret de réunion"
+    meeting_id_placeholder: "Entrez un ID de réunion"
   meeting:
     new_title: Nouvelle réunion
     title_label: Titre
@@ -1057,6 +1079,7 @@ calls:
     rooms_series_hint: "La disponibilité concerne la première réunion. Une salle peut refuser une série sans date de fin."
     rooms_not_booked: "Réunion créée, mais aucun calendrier Outlook ne l'a enregistrée : les salles ne sont peut-être pas réservées. %{url}"
     options_not_set: "Certaines options de la réunion n'ont pas pu être définies. Ouvrez la réunion pour les vérifier."
+    label_required: "Votre organisation vous demande d’ajouter une étiquette de confidentialité à la réunion avant de pouvoir l’enregistrer."
     optional_people: "Participants facultatifs"
     add_optional: "Ajouter un participant facultatif"
     reminder: "Rappel"
@@ -1305,8 +1328,12 @@ calls:
   options:
     attendee_camera: "Autoriser la caméra pour les participants"
     attendee_mic: "Autoriser le micro pour les participants"
+    attendance_report: "Autoriser le rapport de présence"
+    announce_phone: "Annoncez quand les personnes qui appellent rejoignent ou quittent le groupe"
+    admit_from_lobby: "Qui peut l’accepter à partir de la salle d’attente"
     bypass_lobby: "Qui peut contourner la salle d'attente"
     chat: "Conversation de la réunion"
+    co_organizers: "Co-organisateurs"
     choice:
       default: "Par défaut"
       everyone: "Tout le monde"
@@ -1314,14 +1341,27 @@ calls:
       off: "Désactivé"
       on: "Activée"
       only_me: "Moi uniquement"
+      organizers_and_co_organizers: "Organisateurs et co-organisateurs"
+      organizers_co_organizers_and_presenters: "Organisateurs, co-organisateurs et présentateurs"
       people_i_invite: "Personnes que j'invite"
       people_in_my_org: "Personnes de mon organisation"
       people_in_my_org_and_trusted_orgs: "Personnes de mon organisation et des organisations de confiance"
       people_in_my_org_no_guests: "Personnes de mon organisation, sans les invités"
+      specific_people: "Personnes spécifiques"
     loading: "Chargement des options de la réunion..."
+    no_label: "Aucun"
+    label_reason_title: "Justification requise"
+    label_reason_text: "Votre organisation requiert une justification pour modifier le niveau de confidentialité de la réunion"
+    label_reason_not_needed: "L’étiquette précédente ne s’applique plus"
+    label_reason_wrong: "L’étiquette précédente était incorrecte"
+    label_reason_other: "Autre (explication requise)"
+    label_reason_confirm: "Confirmer"
     presenters: "Qui peut présenter ?"
+    phone_bypasses_lobby: "Les personnes qui se connectent peuvent contourner la salle d'attente"
     reactions: "Autoriser les réactions"
+    questions: "Autoriser Q&A"
     record: "Enregistrer automatiquement"
+    recording_access: "Qui a accès à l’enregistrement ou à la transcription"
     saving: "Enregistrement..."
     title: "Options de la réunion"
   timer:
@@ -1418,6 +1458,10 @@ calls:
     spoken_language_detail: "Choisissez la langue parlée par tous. La transcription et les sous-titres l'utilisent pour tout le monde."
     start: "Démarrer"
     stop_detail: "Le fichier est enregistré dans le OneDrive de l'organisateur et le lien arrive dans la conversation de la réunion."
+    change_language_for_all: "Modifiez la langue parlée de la réunion en %{language} pour que tout le monde puisse garantir la précision des fonctionnalités qui traitent l’audio."
+    confirm_language: "Confirmer"
+    language_may_be_wrong: "Le paramètre de langue utilisée est peut-être incorrect"
+    select_language: "Sélectionner une langue"
   stage:
     bring_back: "Rétablir"
     full_window_hint: "Double-cliquez ou appuyez sur Échap pour quitter la fenêtre complète"
@@ -1436,6 +1480,7 @@ calls:
   view:
     chat_bubbles: "Bulles de conversation"
     hide_me: "Me masquer"
+    label_changed: "Réunion modifiée en %{label}"
     hide_no_video: "Masquer les personnes sans vidéo"
     hide_timer: "Masquer le minuteur de réunion"
     layout: "Disposition"
@@ -1462,6 +1507,7 @@ calendar:
     tracking: Suivi
     rsvp: Réponse
     accepted_of: "%{accepted} sur %{total} ont accepté"
+    sensitivity: "Niveau de confidentialité"
     you_responded: "Vous avez répondu « %{reply} »"
     more_people: "et %{count} plus"
     attendees: Participants
@@ -1491,6 +1537,10 @@ calendar:
     span_work_week: Semaine de travail
     span_week: Semaine
     span_month: Mois
+    span_agenda: "Agenda"
+    agenda_empty_today: "Vous n’avez aucune réunion aujourd’hui."
+    agenda_empty_day: "Vous n'avez aucune réunion le %{date}."
+    schedule_meeting: "Planifier une réunion"
     previous_day: Aller au jour précédent
     previous_week: Aller à la semaine précédente
     previous_month: Aller au mois précédent
@@ -1598,6 +1648,13 @@ calendar:
     decline_and_propose: "Refuser et proposer un nouvel horaire"
     delete_title: "Supprimer \"%{title}\" ?"
     cancel_meeting: "Annuler la réunion"
+    cancel_meeting_title: "Annuler la réunion ?"
+    cancel_meeting_body: "Voulez-vous annuler cette réunion ?"
+    cancel_note: "Ajouter une note d'annulation (facultatif)"
+    cancel_occurrence: "Annuler l'occurrence"
+    cancel_series: "Annuler la série"
+    delete_occurrence: "Supprimer l'occurrence"
+    delete_series: "Supprimer la série"
     duplicate: "Dupliquer"
     err_read_only: "Mode lecture seule : réunion non modifiée"
     err_failed: "Impossible de modifier la réunion"
@@ -1823,6 +1880,7 @@ sidebar:
   mark_all_read_question: "Marquer tout ce qui est dans cette liste comme lu ?"
   mark_all_read_detail: "Cette opération ne peut pas être annulée."
   collapse_all: Réduire toutes les sections
+  expand_all: Développer toutes les sections
   hidden_teams: Équipes masquées
   shared_channel: "Canal partagé"
   shared_with_other_orgs: "Ce canal est partagé avec les membres d’autres organisations"
@@ -1837,6 +1895,10 @@ sidebar:
   not_sent: Non envoyé
   see_more: "Voir plus (%{count})"
   see_less: Voir moins
+  row_unread: "Non lu"
+  row_muted: "En sourdine"
+  expanded: "Développé"
+  collapsed: "Réduit"
   new_section: Nouvelle section
   rename_section: Renommer la section
   move_up: Déplacer vers le haut
@@ -1920,6 +1982,7 @@ shortcuts:
   empty: "Aucun raccourci correspondant"
   title: Raccourcis clavier
   key:
+    ctrl: Ctrl
     shift: "Maj"
     up: "Haut"
     down: "Bas"
@@ -1942,6 +2005,7 @@ shortcuts:
     calls: Appels
   label:
     create_a_new_event: "Créer un nouvel événement"
+    save_send_meeting_request: "Enregistrer/envoyer la demande de réunion"
     go_to_next_time_period: "Aller à la période suivante"
     go_to_previous_time_period: "Aller à la période précédente"
     go_to_the_next_month: "Aller au mois suivant"
@@ -1970,10 +2034,33 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Filtrer la liste des conversations par conversations non lues uniquement"
     find_in_chat: "Rechercher dans la conversation"
     full_screen: "Plein écran"
+    open_9th_tab_on_chat_header: "Ouvrir le 9e onglet dans l’en-tête de la conversation"
+    open_8th_tab_on_chat_header: "Ouvrir le 8e onglet dans l’en-tête de la conversation"
+    open_7th_tab_on_chat_header: "Ouvrir le 7e onglet dans l’en-tête de la conversation"
+    open_6th_tab_on_chat_header: "Ouvrir le 6e onglet dans l’en-tête de la conversation"
+    open_5th_tab_on_chat_header: "Ouvrir le 5e onglet dans l’en-tête de la conversation"
+    open_4th_tab_on_chat_header: "Ouvrir le 4e onglet dans l’en-tête de la conversation"
+    open_3rd_tab_on_chat_header: "Ouvrir le troisième onglet dans l’en-tête de cla conversation"
+    open_2nd_tab_on_chat_header: "Ouvrir le 2e onglet dans l’en-tête de la conversation"
+    open_1st_tab_on_chat_header: "Ouvrez le 1er onglet dans l'en-tête de la conversation"
+    attach_file: "Joindre un fichier"
+    mark_as_important: "Marquer comme important"
+    bulleted_list: "Liste à puces"
+    numbered_list: "Liste numérotée"
+    show_channels_only: "Afficher les canaux uniquement"
+    toggle_details_pane: "Activer/Désactiver le volet d’informations"
+    open_help: "Ouvrir Aide"
+    show_commands: "Afficher les commandes"
+    open_conversation_in_new_window: "Ouvrir la conversation dans une nouvelle fenêtre"
     go_back: "Revenir en arrière"
     go_forward: "Avancer"
+    open_history_menu: "Ouvrir Menu Historique"
     go_to_a_specific_chat_or_channel: "Accéder directement à une conversation ou à un canal"
     go_to_compose_box: "Accéder à la zone de rédaction"
+    move_focus_to_message_pane: "Déplacer le focus vers le volet des messages"
+    move_focus_to_chat_list: "Déplacer le focus vers la liste des conversations"
+    go_to_next_section: "Accéder à la section suivante"
+    go_to_previous_section: "Revenir à la section précédente"
     go_to_next_unread_conversation: "Accéder à la conversation non lue suivante"
     go_to_previous_unread_conversation: "Accéder à la conversation non lue précédente"
     go_to_search: "Aller à la recherche"
@@ -1989,6 +2076,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Aller au dernier message lu ou au message le plus récent"
     keyboard_shortcuts: "Raccourcis clavier"
     mute_or_unmute: "Désactiver ou activer le micro"
+    toggle_speaker: "Activer/désactiver le haut-parleur"
     new_chat: "Nouvelle conversation"
     next_chat_or_channel: "Conversation ou canal suivant"
     open_activity: "Ouvrir Activité"
@@ -2010,6 +2098,7 @@ shortcuts:
     raise_or_lower_hand: "Lever ou baisser la main"
     remove_all_filters_in_the_chat_list: "Supprimer tous les filtres de la liste des conversations"
     reply_to_the_last_message: "Répondre au dernier message"
+    react_to_the_last_message: "React au dernier message"
     reply_to_the_message_under_the_pointer: "Répondre au message sous le pointeur"
     reset_zoom_level: "Rétablir le niveau de zoom"
     reset_zoom_on_shared_content: "Réinitialiser le zoom du contenu partagé"
@@ -2112,6 +2201,9 @@ translation:
   see_translation: Voir la traduction
   see_original: Voir l'original
 conversation:
+  external_file:
+    text: "Ce fichier provient d'une source externe :"
+    title: "Voulez-vous vraiment l'ouvrir ?"
   request:
     title: "%{name} souhaite vous parler"
     external_title: "%{name} (Externe) souhaite converser avec vous"
@@ -2148,6 +2240,13 @@ conversation:
     see_all_pinned: "Afficher toutes les publications épinglées"
     see_all_shared: Voir tous les fichiers partagés
     see_all_people: Voir tout le monde dans cette conversation
+    see_all_channel_people: "Afficher tous les contacts"
+    add_people: "Ajouter des personnes"
+    description: "Description"
+    add_description: "Ajouter une description"
+    edit_description: "Modifier la description"
+    options: "Options"
+    updates: "Mises à jour"
     back: Retour
     pinned_post: Message épinglé
   thread_pane:
@@ -2172,6 +2271,7 @@ conversation:
     unpin_for_everyone: Désépingler pour tout le monde
     position: "%{position} sur %{total}"
   deleted_tombstone: Ce message a été supprimé.
+  deleted_by_retention: "Cette publication a été supprimée en raison d’une stratégie de rétention."
   undo_delete: Annuler
   older_failed: Impossible de charger les messages plus anciens
   copilot:
@@ -2301,6 +2401,11 @@ proposal:
   revision_unheard: "%{agent} n’est pas connecté : %{feedback}"
   write_myself: "Écrire moi-même"
 composer:
+  alt:
+    title: "Ajouter un texte de remplacement"
+    edit: "Modifier le texte de remplacement"
+    question: "Comment décrire l’image à une personne non voyante ou malvoyante ?"
+    placeholder: "Décrire l’image, le texte de remplacement peut avoir jusqu’à 240 caractères"
   voice:
     record: "Enregistrer un message vocal"
     send: "Envoyer le message vocal"
@@ -2360,6 +2465,12 @@ composer:
     shared_with_you: "Partagé avec vous"
   delivery:
     send_as_standard: "Envoyer en priorité standard"
+  link_access:
+    now: "Une ou plusieurs personnes ont besoin de votre autorisation pour afficher ce fichier."
+    now_and_later: "Un ou plusieurs participants à cette conversation et les personnes qui rejoignent la conversation plus tard auront besoin de votre autorisation pour accéder à ce fichier."
+    later: "Les personnes qui rejoignent la conversation plus tard auront besoin de votre autorisation pour accéder à ce fichier."
+    can_view: "Les personnes de cette conversation peuvent afficher cet élément"
+    can_edit: "Les personnes de cette conversation peuvent modifier cet élément"
   draft:
     image: "Image"
   format:
@@ -2470,6 +2581,7 @@ composer:
   schedule:
     bad_time: "Saisissez une heure du type 14:30."
     blocked_blank: "Rien à planifier pour le moment"
+    blocked_chat_thread: "Pas encore disponible dans les fils d'une conversation"
     blocked_editing: "Impossible de planifier pendant la modification"
     blocked_upload: "Un fichier n'est pas encore chargé"
     blocked_new_chat: "Pas encore disponible dans une nouvelle conversation"
@@ -2483,11 +2595,20 @@ composer:
     desc_away: "Définir le statut sur Absent"
     desc_brb: "Définir votre statut sur De retour bientôt"
     desc_busy: "Définir le statut sur Occupé(e)"
+    desc_code: "Ajouter un bloc de code"
     desc_dnd: "Définir votre statut sur Ne pas déranger"
+    desc_gif: "Ajouter un GIF"
     desc_goto: "Accéder directement à une conversation ou à un canal"
+    desc_hide: "Masquer la conversation"
+    desc_leavechannel: "Quitter le canal"
     desc_leavechat: "Quitter la conversation"
+    desc_leavemeeting: "Quitter la réunion"
+    desc_meetnow: "Démarrer une réunion rapide"
     desc_mute: "Désactiver le son de la conversation"
     desc_offline: "Définir votre statut sur Hors connexion"
+    desc_participants: "Voir qui est dans le clavardage"
+    desc_record: "Enregistrer un clip audio"
+    desc_removehistory: "Supprimer l’historique des conversations"
     desc_reset: "Réinitialiser votre statut de présence"
     desc_schedulemessage: "Planifier un message"
     desc_settings: "Ouvrir les paramètres"
@@ -2634,6 +2755,9 @@ state:
       reply_with_quote: "A répondu avec une citation"
     recap_ready: "Le récapitulatif de la réunion est prêt"
     recap_ready_subject: "Résumé prêt : %{subject}"
+    event_created: "%{name} a créé un événement"
+    event_updated: "%{name} a mis à jour un événement"
+    event_cancelled: "%{name} a annulé un événement"
   absence:
     out_of_office: "%{name} est absent(e) du bureau et ne répondra peut-être pas"
   action_failed: "Échec de l'action « %{label} » : %{reason}"
@@ -2756,12 +2880,13 @@ state:
     urgent_toast: "%{sender} envoyé un message urgent"
   notifications:
     turn_off: "Désactiver les notifications"
-    turn_on: "Activer les notifications"
   post_follow:
-    turned_on: "Notifications activées"
-    turned_off: "Notifications désactivées"
-    turn_on_failed: "Impossible de activer les notifications"
-    turn_off_failed: "Impossible de désactiver les notifications"
+    follow: "Suivre la conversation"
+    unfollow: "Ne plus suivre la conversation"
+    turned_on: "Fil suivi"
+    turned_off: "Fil non suivi"
+    turn_on_failed: "Impossible de suivre le fil"
+    turn_off_failed: "Impossible de ne plus suivre le fil"
   presence:
     last_seen: "Dernière connexion %{time}"
     notify_when_available: "Notifier quand la personne est disponible"
@@ -2784,6 +2909,10 @@ state:
     empty_hint: "Recherchez les messages et les liens partagés dans cette conversation."
     no_results_chat: "Nous n’avons trouvé aucun résultat dans cette conversation"
     no_results_channel: "Nous n’avons trouvé aucun résultat dans ce canal"
+    find_in_post: "Trouver dans cette publication"
+    find_in_thread: "Rechercher dans ce thread"
+    no_results_post: "Nous n’avons trouvé aucun résultat dans ce billet"
+    no_results_thread: "Nous n’avons trouvé aucun résultat dans ce thread"
     load_error: "Un problème s’est produit lors du chargement des résultats."
     loading: "Récupération des données..."
     from: "De"
@@ -2812,6 +2941,10 @@ state:
     manage_team: "Gérer l'équipe"
     manage_tags: "Gérer les balises"
     leave_team: "Quitter l'équipe"
+    edit_team: "Modifier l'équipe"
+    archive_team: "Archiver l'équipe"
+    restore_team: "Restaurer l'équipe"
+    delete_team: "Supprimer l'équipe"
     copy_failed: "Échec de la copie du lien : %{reason}"
     open_web_failed: "Impossible d'ouvrir Teams sur le web : %{reason}"
     copied_to_clipboard: "Copié dans le Presse-papiers"
@@ -2839,7 +2972,13 @@ state:
     name_length: "Les noms de canaux peuvent comporter jusqu'à 50 caractères."
     delete_failed: "Échec de la suppression du canal %{name}. Réessayez."
     deleted: "%{name} a été supprimé"
+    restore_failed: "Échec de la restauration du canal %{name}. Réessayez."
+    restored: "Canal restauré"
     leave_failed: "Échec de la fermeture de l’équipe"
+    team_archived: "Archivage correct de l’équipe"
+    team_archive_failed: "Un problème est survenu et nous n'avons pas pu archiver votre équipe. Réessayez ultérieurement"
+    team_restored: "Annulation correcte de l’archivage de l’équipe"
+    team_restore_failed: "Un problème est survenu et nous n'avons pas pu annuler l’archivage de votre équipe. Réessayez ultérieurement"
     leave_last_owner: "Vous êtes le dernier propriétaire de l'équipe « %{team} ». Il doit y avoir au moins un autre propriétaire pour que vous puissiez quitter l'équipe."
     leave_channel_last_owner: "Vous êtes le dernier propriétaire du canal %{channel}. Au moins un autre propriétaire doit être désigné afin que vous puissiez quitter le canal."
     leave_channel_failed: "Un problème s’est produit lorsque vous avez essayé de quitter."
@@ -2934,6 +3073,11 @@ state:
     meeting_named: "%{initiator} a nommé la réunion %{topic}."
     unnamed_app: "une application"
     app_added: "%{initiator} a ajouté %{app} à la conversation."
+    unpinned: "%{initiator} a détaché un message."
+    pinned: "%{initiator} a épinglé un message."
+    picture_changed: "%{initiator} a modifié l’image du profil de groupe."
+    retention_deleted: "Nous avons supprimé les anciens messages conformément à la stratégie de rétention de votre organisation."
+    earlier_hidden: "Vous ne verrez pas les messages qui ont été envoyés avant de rejoindre la conversation."
     added: "%{initiator} a ajouté %{targets} à la conversation."
     added_all_history: "%{initiator} a ajouté %{targets} à la conversation et a partagé tout l'historique de la conversation."
     added_history_day: "%{initiator} a ajouté %{targets} à la conversation et a partagé l'historique de la conversation du dernier jour."
@@ -2947,12 +3091,28 @@ activity:
   unshared_channel_team: "%{actor} a cessé de partager un canal avec votre équipe"
   unshared_channel: "%{actor} a cessé de partager le canal avec une équipe"
   a_team: "une équipe"
+  message_blocked: "Votre message a été bloqué"
+  message_flagged: "Votre message a été marqué d’un indicateur"
+  sent_urgent: "%{actor} a envoyé un message urgent"
+  reminder_due: "Rappel dû"
+  moved_to_channel: "%{actor} a déplacé des messages d’une conversation vers un canal"
+  converted_chat: "%{actor} a converti votre conversation en canal"
+  has_joined: "%{actor} a rejoint Teams."
   added_you: "%{actor} vous a ajouté à %{team}"
   agent_proposals: "Propositions des agents"
   asked_join_meeting: "%{actor} vous a invité(e) à participer à une réunion"
   chat_with: "Conversation avec %{names}"
   made_owner: "%{actor} a fait de vous un propriétaire de %{team}"
   mark_read: "Marquer comme lu"
+  mark_unread: "Marquer comme non lu"
+  delete: "Supprimer"
+  removed: "Supprimé"
+  not_removed: "Impossible de supprimer l’activité"
+  no_reactions: "Désactiver toutes les mentions J’aime et toutes les réactions"
+  no_team_mentions: "Désactiver toutes les mentions de canal et d’équipe"
+  call_back: "Rappeler"
+  chat: "Conversation"
+  notification_settings: "Paramètres de notification"
   mentioned_channel: "%{names} a mentionné le canal"
   mentioned_everyone: "%{names} a mentionné Tout le monde"
   mentioned_name: "%{names} a mentionné %{target}"
@@ -3016,6 +3176,14 @@ card:
   not_supported: "Non pris en charge dans cette application"
   add_app_unavailable: "L'ajout d'applications n'est pas pris en charge"
 team_dialog:
+  description: "Description"
+  privacy: "Confidentialité"
+  archive_title: "Vous voulez archiver l’équipe %{team} ?"
+  archive_text: "Toutes les activités d’équipe seront bloquées, mais vous pourrez toujours supprimer des membres et mettre à jour des rôles."
+  archive: "Archiver"
+  archive_check: "Autoriser l'accès du site SharePoint en lecture seule pour les membres de l'équipe"
+  delete_title: "Supprimer l'équipe %{team}"
+  delete_check: "Je comprends que tout sera supprimé"
   creating: "Création de l'équipe en cours..."
   title: "Créer une équipe"
   name: "Nom de l'équipe"
@@ -3106,10 +3274,11 @@ forward:
   attachment: "Pièce jointe"
   message_placeholder: "Ajoutez un message (facultatif)"
   not_connected: "Non connecté"
+  people_placeholder: "Entrez le nom d'une personne, d'un groupe ou d'un canal"
   read_only: "Mode lecture seule : message non transféré"
-  search_placeholder: "Rechercher des conversations et des canaux"
   subtitle: "Vous pouvez transférer vers n’importe quelle conversation ou canal."
   title: "Transférer ce message"
+  to_group_chat: "Le message sera transféré à une conversation de groupe"
   to: "À : %{title}"
 group_name:
   button_tooltip: "Intituler la conversation de groupe"
@@ -3144,7 +3313,6 @@ meeting_proposal:
 members:
   add_people: "Ajouter des personnes"
   people_count: "Personnes (%{count})"
-  participants: "Participants"
   participants_count: "Participants (%{count})"
   agents_count: "Agents (%{count})"
   agent: "Agent"
@@ -3173,7 +3341,51 @@ message_menu:
   unpin: "Désépingler"
   unsave: "Annuler l’enregistrement de ce message"
 message_row:
+  policy:
+    blocked: "Ce message a été bloqué en raison d’une stratégie de l’organisation."
+    file_type: "Ce message a été bloqué, car il contient un type de fichier qui n’est pas autorisé."
+    harmful_content: "Ce message a été bloqué en raison d’un contenu potentiellement dangereux."
+    harmful_link: "Ce message contient un lien qui peut être dangereux."
+    learn_more: "En savoir plus"
+    own_blocked: "Ce message a été bloqué."
+    own_blocked_reported: "Bloqué. Vous avez signalé ceci à votre administrateur."
+    own_flagged: "Ce message a été marqué d’un indicateur."
+    own_flagged_reported: "Marqué d'un indicateur. L'administrateur est maintenant informé."
+    phishing: "Ce message peut être une tentative d’hameçonnage."
+    phishing_help: "En savoir plus sur la protection contre l’hameçonnage"
+    what_is_this: "De quoi s'agit-il ?"
+    what_can_i_do: "Que puis-je faire ?"
+    dialog_blocked: "Votre message a été bloqué en raison d’une stratégie de l’organisation"
+    dialog_flagged: "Votre message a été marqué d'un indicateur en raison d’une stratégie de l’organisation"
+    what_you_can_do: "Voici ce que vous pouvez faire"
+    may_override: "Ignorez la stratégie et envoyez le message, ou signalez-le à l’administrateur si vous pensez que son blocage est une erreur."
+    may_override_flagged: "Remplacez la stratégie et supprimez l'indicateur du message, ou signalez-le à l'administrateur si vous pensez que son marquage est une erreur."
+    may_override_report: "Ignorez la stratégie et envoyez le message. Si vous pensez que le message a été bloqué par erreur, vous pouvez également le signaler à votre administrateur."
+    may_override_report_flagged: "Remplacez la stratégie et supprimez l’indicateur du message. Si vous pensez que le message a été bloqué par erreur, vous pouvez également le signaler à votre administrateur."
+    may_report: "Si vous pensez que le message a été bloqué par erreur, signalez-le à l’administrateur. Ce signalement ne permet pas l’envoi du message."
+    may_report_flagged: "Si vous pensez que le message a été marqué d’un indicateur par erreur, signalez-le à l’administrateur. L’indicateur du message ne sera pas supprimé."
+    may_report_send: "Si vous pensez que le message a été bloqué par erreur, signalez-le à l’administrateur. Le message sera envoyé."
+    may_report_unflag: "Si vous pensez que le message a été marqué d'un indicateur par erreur, signalez-le à l'administrateur. L'indicateur du message sera supprimé."
+    override: "Remplacer et envoyer"
+    override_flagged: "Remplacer et supprimer l'indicateur"
+    override_report: "Ignorer et envoyer, puis signaler à mon administrateur"
+    override_report_flagged: "Ignorer et supprimer l’indicateur, puis signaler à l’administrateur"
+    report_wrong: "Signalez-le à mon administrateur. Ce message respecte la stratégie de l’organisation"
+    justification: "Tapez votre justification"
+    report_send: "Signaler et envoyer"
+    report_unflag: "Signaler et supprimer l'indicateur"
+    report: "Signaler"
+    confirm: "Confirmer"
   reminder_due: "Rappel : %{time}"
+  feedback_title: "Envoyer des commentaires à %{app}"
+  feedback_like: "J’aime"
+  feedback_dislike: "Je n’aime pas"
+  feedback_liked: "Qu’est-ce que vous avez aimé ?"
+  feedback_disliked: "Que s’est-il passé ?"
+  feedback_placeholder: "Donnez autant de détails que possible, mais n’incluez aucune information privée ou sensible."
+  feedback_shared: "Nous partagerons également le contenu sur lequel vous nous faites part de vos commentaires afin de contribuer à améliorer les réponses futures."
+  feedback_submit: "Envoyer"
+  feedback_sent: "Commentaires envoyés."
   edited: "Modifié"
   citation_open: "Ouvrir le lien"
   only_you: "Vous seul pouvez voir ce message"
@@ -3236,15 +3448,45 @@ reactions:
   search_emoji: "Rechercher un emoji"
   skin_tone_text: "Choisissez une couleur de peau. Après la sélection, les réactions et les emojis s’affichent avec cette couleur de peau."
 recap:
+  access_help: "Pour obtenir de l’aide concernant l’accès, contactez %{name}."
+  access_requested: "Vous avez demandé l’accès. Vous recevrez un e-mail lorsque le propriétaire de l’élément répondra."
+  no_access: "Vous n’avez peut-être pas accès à l’enregistrement et à la transcription. S’ils existent, demandez l’accès au ou à la propriétaire."
+  request_access: "Demander l’accès"
+  request_access_message: "Merci de m’octroyer l’accès"
+  request_not_sent: "Impossible d’envoyer la demande: %{reason}"
+  send_request: "Envoyer une requête"
   remove_expiration: "Supprimer l'expiration"
+  copy_link: "Copier le lien de résumé"
+  share: "Partager le résumé"
+  share_subtitle: "Partagez le lien et accordez l’accès au résumé aux contacts ou à la conversation de votre choix."
+  shared: "Le résumé a été partagé"
+  share_link_only: "Seules les personnes disposant d’un accès existant peuvent afficher le résumé.Les autres personnes doit demander l’accès."
   attendance: "Présence"
+  attendance_report: "Rapport de présence"
+  download_attendance: "Télécharger le rapport de présence"
+  participants: "Participants"
+  meeting_duration: "Durée de la réunion"
+  average_attendance: "Temps de participation moyen"
+  role: "Rôle"
+  role_organizer: "Organisateur"
+  role_presenter: "Présentateur"
+  role_attendee: "Participant"
+  first_join: "Première participation"
+  last_leave: "Heure du dernier départ"
+  report_summary: "Résumé"
+  report_title: "Titre de la réunion"
+  report_start: "Heure de début"
+  report_end: "Heure de fin"
+  report_in_meeting: "Durée de la réunion"
+  report_email: "E-mail"
+  report_activities: "Activités en réunion"
+  report_join: "Heure d’arrivée"
+  report_leave: "Heure de départ"
   audio_only: "Audio uniquement"
   download_docx: "Télécharger .docx"
   download_vtt: "Télécharger .vtt"
   duration: "Durée"
   files: "Fichiers"
-  joined: "A rejoint"
-  left: "Départ"
   loading_attendance: "Chargement des présences…"
   loading_recording: "Chargement de l'enregistrement…"
   loading_transcript: "Chargement de la transcription…"
@@ -3271,6 +3513,8 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
+  messages_error: "Impossible de charger d’autres éléments."
+  messages_loading: "Chargement…"
   access_overview: "Gérer l’accès"
   access_people: "Personnes"
   access_groups: "Groupes"
@@ -3342,6 +3586,11 @@ shared_tab:
   color_light_pink: "Rose clair"
   folder_archive_stopping: "Arrêt en cours… attente du système de fichiers"
   folder_archive_download: "Télécharger le dossier (ZIP)"
+  selected_archive_download: "Télécharger en ZIP"
+  selected_archive_hint: "Créer une seule archive avec les dossiers et fichiers sélectionnés."
+  selected_archive_unavailable: "Sélectionnez 2 à 50 éléments directs, dont un dossier. Pour un seul dossier, utilisez son menu."
+  selected_archive_preparing: "Vérification des éléments sélectionnés…"
+  selected_archive_select_all_files: "Sélectionner tous les fichiers"
   folder_archive_destination: "Choisir un dossier pour le ZIP (%{count} fichiers, %{size})"
   folder_archive_busy: "Un autre dossier est en cours de téléchargement."
   folder_archive_unsupported: "Ce dossier ne peut pas être téléchargé ici. Ouvrez-le dans SharePoint pour le télécharger."
@@ -3363,6 +3612,9 @@ shared_tab:
   sort_type: "Type"
   filter_folder: "Filtrer ce dossier"
   filter_loaded: "Filtrer les éléments partagés chargés"
+  search_shared: "Rechercher dans les éléments partagés"
+  load_older_messages: "Charger les messages plus anciens"
+  search_older_messages: "Rechercher dans les messages plus anciens"
   refresh: "Actualiser le dossier"
   sort_ascending: "Croissant"
   sort_descending: "Décroissant"
@@ -3386,6 +3638,12 @@ shared_tab:
   create_hint: "Entrée pour créer, Échap pour annuler"
   empty_library: "Aucun fichier pour le moment. Importez ou déposez des fichiers ici."
   empty_messages: "Aucun fichier ni lien n'a encore été partagé dans ce canal."
+  empty_chat: "Aucun contenu partagé dans cette conversation"
+  empty_chat_hint: "Commencez à partager des fichiers ou des liens dans cette conversation et ils apparaîtront ici"
+  empty_chat_files: "Aucun fichier partagé dans cette conversation"
+  empty_chat_files_hint: "Commencez à partager des fichiers dans cette conversation et ils apparaîtront ici"
+  empty_chat_links: "Aucun lien partagé dans cette conversation"
+  empty_chat_links_hint: "Commencez à partager des liens dans cette conversation et ils apparaîtront ici"
   failed_retry: "Échec, cliquez pour réessayer"
   filter_all: "Tous"
   filter_files: "Fichiers"
@@ -3500,6 +3758,78 @@ team_page:
   tag_people: "%{count} personnes"
   delete_tag_title: "Supprimer la balise %{tag} ?"
   delete_tag_text: "Personne ne pourra plus la @mentionner. Les personnes restent dans l'équipe."
+  pending_requests: "Demandes en attente"
+  no_requests: "Vous n’avez pas de demande de participation."
+  requests_failed: "Désolé, un problème s’est produit et nous n’avons pas pu charger les demandes de participation."
+  requested_by: "Demande effectuée par"
+  accept: "Accepter"
+  deny: "Refuser"
+  accept_all: "Tout accepter"
+  deny_all: "Tout refuser"
+  deny_all_title: "Refuser toutes les demandes d'adhésion"
+  deny_all_text: "Voulez-vous vraiment refuser toutes les demandes d'adhésion à l'équipe %{team} ?"
+  request_accepted: "Vous avez accepté la demande."
+  request_denied: "Vous avez refusé la demande."
+  request_team_full: "Cette équipe est pleine. Vous devez supprimer des personnes avant d'approuver d'autres demandes à la rejoindre."
+  request_not_allowed: "Désolé... Nous n'avons pas pu ajouter l'utilisateur en raison des paramètres de l'administrateur informatique"
+  request_member: "%{name} est déjà un membre."
+  request_gone: "%{name} n’a plus de demande en attente."
+  request_failed: "Désolé, nous avons rencontré un problème lors de la mise à jour du statut des demandes de participation. Actualisez pour voir les dernières mises à jour."
+  restore_channel_title: "Voulez-vous restaurer le canal %{name} ?"
+  restore_channel_text: "Cette opération restaure le canal avec les conversations et le contenu."
+  no_channel_match: "Désolé... Nous n'avons aucun résultat correspondant."
+  restore: "Restaurer"
+  channels_of_other_teams: "Partagé à partir d’autres équipes"
+  archived_channels: "Archivé"
+  deleted_channels: "Supprimé"
+  active_channels: "Actif"
+  find_channel: "Rechercher un canal"
+  channels: "Canaux"
+  settings: "Paramètres"
+  picture: "Image de l’équipe"
+  change_picture: "Modifier l’image"
+  loading_settings: "Chargement..."
+  member_permissions: "Autorisations des membres"
+  permissions_about: "Autoriser la création de canal, l’ajout d’applications, et plus encore"
+  members_can: "Les membres peuvent :"
+  create_channels: "Créer et mettre à jour des canaux"
+  create_private_channels: "Créer et mettre à jour des canaux privés"
+  private_channels_need: "Les autorisations de création des canaux privés nécessitent également l'activation de la création des canaux."
+  delete_channels: "Supprimer et restaurer les canaux"
+  add_apps: "Ajouter et supprimer des applications"
+  upload_apps: "Charger des applications personnalisées"
+  change_tabs: "Créer, mettre à jour et supprimer des onglets"
+  owners_delete_messages: "Les propriétaires peuvent supprimer tous les messages"
+  change_connectors: "Créer, mettre à jour et supprimer des connecteurs"
+  delete_messages: "Supprimer leurs messages"
+  edit_messages: "Modifier leurs messages"
+  guest_permissions: "Autorisations de compte d’invité"
+  guests_about: "Activer la création de canaux"
+  guests_create_channels: "Autoriser les invités à créer et mettre à jour des canaux"
+  guests_create_need: "Les autorisations de création des canaux invités nécessitent également l’activation de la création des canaux membres."
+  guests_delete_channels: "Autoriser les invités à supprimer des canaux"
+  guests_delete_need: "Les autorisations de suppression des canaux invités nécessitent également l’activation de la suppression des canaux membres."
+  mentions: "@Mentions"
+  mentions_about: "Choisissez les membres autorisés à utiliser les mentions @équipe et @canal"
+  mention_team: "Afficher l'option @équipe ou @[nom de l'équipe] pour les membres (une notification sera envoyée à tous les membres)"
+  mention_channel: "Autorisez les membres à @mentionner un canal ou @mentionner [nom d'un canal]. Cela notifiera toutes les personnes qui ont rejoint le canal."
+  team_code: "Code d'équipe"
+  team_code_about: "Partager ce code pour permettre à vos contacts de rejoindre directement l'équipe. Vous ne recevrez aucune demande de participation"
+  team_code_guests: "Remarque : les invités ne pourront pas rejoindre un code d’équipe"
+  generate_code: "Générer"
+  reset_code: "Réinitialiser"
+  reset_code_about: "La réinitialisation du code d’équipe génère un nouveau code de jointure"
+  remove_code: "Supprimer"
+  remove_code_about: "La suppression du code d’équipe supprimera le code actuel et empêchera l’utilisateur futur de rejoindre cette équipe avec un code"
+  fun_stuff: "Outils amusants"
+  fun_stuff_about: "Autoriser les mèmes, les GIF ou les autocollants"
+  giphy: "Activer Giphy pour cette équipe"
+  giphy_rating: "Filtrer le contenu inapproprié à l'aide de l'un des paramètres ci-dessous :"
+  giphy_rating_g: "G (basé sur l’évaluation du contenu GIPHY)"
+  giphy_rating_pg: "PG (basé sur l’évaluation du contenu GIPHY)"
+  giphy_rating_pg13: "PG-13 (basé sur l’évaluation du contenu GIPHY)"
+  stickers: "Autoriser les autocollants et les mèmes"
+  memes: "Autoriser le chargement des mèmes"
 title_bar:
   back: "Précédent"
   demo: "Démo"
@@ -3720,3 +4050,13 @@ voice_note:
   retry: "Réessayer"
   failed: "Impossible de lire le message vocal"
   position: "Position dans le message vocal"
+workflows_dialog:
+  title: "Flux de travail"
+  select: "Sélectionnez le flux de travail que vous souhaitez configurer pour %{place}."
+  find: "Rechercher des flux de travail"
+  notify_chat: "Notifier une conversation"
+  notify_team: "Notifier une équipe"
+  digest: "Publier un condensé"
+  all: "Tous les modèles"
+  none: "Il semble qu’il n’y ait aucun flux de travail suggéré"
+  manage: "Gérer les flux de travail"

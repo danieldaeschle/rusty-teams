@@ -16,6 +16,14 @@ pub struct ReadHorizon {
 }
 
 impl ReadHorizon {
+    /// The bookmark this app has just set, as a listing will show it.
+    pub fn set_bookmark(&mut self, bookmark: &str) {
+        let bookmark = parse_horizon(Some(bookmark));
+        self.bookmark_ms = bookmark.arrival_ms;
+        self.bookmark_timestamp_ms = bookmark.timestamp_ms;
+        self.bookmark_message_set = bookmark.message_set;
+    }
+
     pub fn from_conversation(conversation: &Value) -> Self {
         let properties = &conversation["properties"];
         let horizon = parse_horizon(properties["consumptionhorizon"].as_str());
@@ -62,6 +70,21 @@ impl ReadHorizon {
             .as_deref()
             .is_some_and(|from| !my_user_id.is_empty() && from.contains(my_user_id));
         unread && !from_me
+    }
+
+    /// The user's "Mark as unread": the chat is unread from this time on.
+    pub fn marked_unread_from(&self) -> Option<DateTime<Utc>> {
+        let is_marked = self.bookmark_ms != 0 && self.bookmark_message_set;
+        is_marked
+            .then(|| DateTime::from_timestamp_millis(self.bookmark_ms))
+            .flatten()
+    }
+
+    /// When the user last marked the chat as unread, or read it and so removed the mark.
+    pub fn bookmark_changed_at(&self) -> Option<DateTime<Utc>> {
+        (self.bookmark_timestamp_ms > 0)
+            .then(|| DateTime::from_timestamp_millis(self.bookmark_timestamp_ms))
+            .flatten()
     }
 
     pub fn last_message_at(&self) -> Option<DateTime<Utc>> {
@@ -221,6 +244,33 @@ mod tests {
             Some(("2026-10-16T17:32:50.9470000Z", "8:orgid:other")),
         );
         assert!(!unread(&value));
+    }
+
+    #[test]
+    fn only_a_bookmark_with_a_message_is_a_mark_as_unread() {
+        let millis = |time: Option<DateTime<Utc>>| time.map(|time| time.timestamp_millis());
+        for (bookmark, unread_from, changed_at) in [
+            (
+                Some("1792171970000;1792171971513;42"),
+                Some(1792171970000),
+                Some(1792171971513),
+            ),
+            (Some("0;1697436994849;0"), None, Some(1697436994849)),
+            (Some("garbage"), None, None),
+            (None, None, None),
+        ] {
+            let read = ReadHorizon::from_conversation(&conversation(None, bookmark, None));
+            assert_eq!(
+                millis(read.marked_unread_from()),
+                unread_from,
+                "{bookmark:?}"
+            );
+            assert_eq!(
+                millis(read.bookmark_changed_at()),
+                changed_at,
+                "{bookmark:?}"
+            );
+        }
     }
 
     #[test]

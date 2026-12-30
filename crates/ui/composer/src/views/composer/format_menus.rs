@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -429,6 +430,8 @@ impl Composer {
                             .id(ElementId::Name(
                                 format!("swatch-{popup:?}-{color:06x}").into(),
                             ))
+                            .button_named(tr(name))
+                            .aria_toggled(selected.into())
                             .size(px(SWATCH))
                             .rounded(px(SWATCH / 2.))
                             .bg(rgb(color))
@@ -450,6 +453,7 @@ impl Composer {
         let clear = swallow_mouse_down(
             div()
                 .id(ElementId::Name(format!("swatch-{popup:?}-clear").into()))
+                .button_named(popup.clear_label())
                 .w_full()
                 .py(px(MENU_ROW_PADDING_Y))
                 .rounded(px(6.))
@@ -482,10 +486,14 @@ impl Composer {
                 ),
                 None => self.format_state(*button, &selection),
             };
-            let current = size.is_some() && state == FormatState::On;
+            let chosen = state == FormatState::On;
+            let current = size.is_some() && chosen;
             swallow_mouse_down(
                 div()
                     .id(ElementId::Name(format!("font-size-{label}").into()))
+                    .role(Role::MenuItemRadio)
+                    .aria_label(tr(label))
+                    .aria_toggled(chosen.into())
                     .px(px(MENU_ROW_PADDING_X))
                     .py(px(MENU_ROW_PADDING_Y))
                     .rounded(px(6.))
@@ -516,6 +524,9 @@ impl Composer {
                 swallow_mouse_down(
                     div()
                         .id(ElementId::Name(format!("paragraph-style-{level:?}").into()))
+                        .role(Role::MenuItemRadio)
+                        .aria_label(tr(label))
+                        .aria_toggled((level == current).into())
                         .px(px(MENU_ROW_PADDING_X))
                         .py(px(MENU_ROW_PADDING_Y))
                         .rounded(px(6.))

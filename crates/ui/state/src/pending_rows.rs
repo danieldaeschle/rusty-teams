@@ -52,6 +52,7 @@ pub fn pending_row(
         .flatten(),
         edited: false,
         deleted: false,
+        expired: false,
         reactions: Vec::new(),
         images: outgoing
             .images
@@ -101,6 +102,7 @@ pub fn pending_row(
         own: true,
         forwarded: false,
         bot_notes: None,
+        policy_mark: None,
         translation: None,
         call: None,
     }

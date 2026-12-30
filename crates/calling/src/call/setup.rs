@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use super::announced_shares::{AnnouncedShares, JoinedShare};
 use super::mic_start::MicStart;
 use super::prepared::wait_for_click;
 use super::*;
@@ -126,6 +127,7 @@ pub(super) struct DriveState {
     /// or `sync_direct_hold` has queued the camera stop, which is sent once like any other.
     pub(super) camera_stop_untold: bool,
     pub(super) remote_hold: bool,
+    pub(super) remote_audio_inactive: bool,
     pub(super) same_peer: Option<SamePeerOffer>,
     pub(super) send_requests: RequestFilter,
     pub(super) send_capabilities: SendCapabilityReporter,
@@ -146,6 +148,9 @@ pub(super) struct DriveState {
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
     pub(super) content_share: Option<whiteboard::ContentShare>,
+    pub(super) announced_shares: AnnouncedShares,
+    pub(super) joined_shares_tx: mpsc::UnboundedSender<JoinedShare>,
+    pub(super) joined_shares: mpsc::UnboundedReceiver<JoinedShare>,
     pub(super) sent_replacement: Option<Replacement>,
     pub(super) merge_pending: bool,
     pub(super) echo_add_tx: mpsc::UnboundedSender<Result<()>>,
@@ -611,6 +616,7 @@ pub(super) async fn prepare(
     let mut layout_plan: OfferPlan;
     let mut direct_video_mid: Option<String> = None;
     let mut initial_share_mid: Option<String> = None;
+    let mut initial_remote_audio_inactive = false;
     // An incoming group call's mixer offer: its video lines are negotiated once the receive
     // side exists, like an escalation's (offer, signaled lines, from the mixer).
     let mut group_offer: Option<(String, Vec<crate::sdp::SignaledLine>, bool)> = None;
@@ -765,6 +771,7 @@ pub(super) async fn prepare(
             layout_plan = answered.remote.plan();
             // The direct camera and share routing is one-to-one only; a group call routes its
             // video through the slot table that negotiate_video_lines builds.
+            initial_remote_audio_inactive = is_audio_inactive(&teams_offer);
             if one_to_one {
                 direct_video_mid = answered.camera_mid.clone();
                 initial_share_mid = answered.receiving_share_mid.clone();
@@ -1074,6 +1081,7 @@ pub(super) async fn prepare(
     let mut main_meeting_sent = false;
     let mut local_hold = false;
     let mut remote_hold = false;
+    let remote_audio_inactive = initial_remote_audio_inactive;
     let mut same_peer: Option<SamePeerOffer> = None;
     let mut send_requests = RequestFilter::default();
     let mut send_capabilities = SendCapabilityReporter::default();
@@ -1130,6 +1138,7 @@ pub(super) async fn prepare(
     let mut sent_replacement: Option<Replacement> = None;
     let (echo_add_tx, mut echo_add_rx) = mpsc::unbounded_channel::<Result<()>>();
     let mut echo_add_pending = false;
+    let (joined_shares_tx, joined_shares) = mpsc::unbounded_channel();
 
     let share_takeover = ShareTakeover::new(roster.other_screen_sharers(
         &own_mri,
@@ -1241,6 +1250,7 @@ pub(super) async fn prepare(
         shown_hold: HoldState::from_flags(local_hold, remote_hold),
         camera_stop_untold: false,
         remote_hold,
+        remote_audio_inactive,
         same_peer,
         send_requests,
         send_capabilities,
@@ -1261,6 +1271,9 @@ pub(super) async fn prepare(
         deferred_changes,
         remote_direct_share,
         content_share: None,
+        announced_shares: AnnouncedShares::default(),
+        joined_shares_tx,
+        joined_shares,
         sent_replacement,
         merge_pending: false,
         echo_add_tx,
@@ -1286,6 +1299,7 @@ pub(super) async fn prepare(
             ),
         );
     }
+    super::announced_shares::follow(&mut drive_state, options, live, control, timeline);
     if let Some(link) = drive_state.media_links.get("replacement") {
         let replacement = Replacement::of_call(link.clone());
         drive_state.sent_replacement = Some(replacement.clone());

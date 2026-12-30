@@ -4,6 +4,7 @@ use crate::adaptive_card::{
     ContainerStyle, VerticalAlignment, bool_field, is_remote_image_url, parse_container_style,
     parse_vertical_alignment, pixel_field, string_field,
 };
+use crate::card_arrangement::CardArrangement;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum HorizontalAlignment {
@@ -21,6 +22,9 @@ pub struct ContainerLayout {
     pub background_image: Option<String>,
     pub bleed: bool,
     pub rtl: bool,
+    pub border: bool,
+    pub rounded: bool,
+    pub arrangements: Vec<CardArrangement>,
 }
 
 impl ContainerLayout {
@@ -35,6 +39,9 @@ impl ContainerLayout {
             background_image: parse_background_image(value),
             bleed: bool_field(value, "bleed"),
             rtl: bool_field(value, "rtl"),
+            border: bool_field(value, "showBorder"),
+            rounded: bool_field(value, "roundedCorners"),
+            arrangements: CardArrangement::parse_all(value),
         }
     }
 }

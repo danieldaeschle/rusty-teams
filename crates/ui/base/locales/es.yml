@@ -55,6 +55,7 @@ settings:
   nav:
     files: "Archivos y vínculos"
     general: General
+    privacy: "Privacidad"
     notifications: Notificaciones y actividad
     appearance: Apariencia y accesibilidad
     chats: Chats y canales
@@ -266,6 +267,8 @@ settings:
     urgent_sound: Sonido urgente
     chat_messages: Notificaciones de mensajes de chat
     meeting_chats: "Notificaciones de chat de la reunión"
+    event_invites: "Nuevas invitaciones, actualizaciones y cancelaciones que me envíen"
+    event_forwards: "Cuando alguien reenvíe las reuniones que he organizado"
     likes_reactions: Me gusta y reacciones
     teams_channels: Teams y canales
     show_preview: Mostrar vista previa del mensaje
@@ -531,7 +534,6 @@ calls:
     stop_sharing: Dejar de compartir
     raise_hand: Levantar la mano
     lower_hand: Bajar la mano
-    lower_all_hands: Bajar todas las manos
     end_meeting_for_all: Finalizar la reunión para todos
     open_chat: Abrir el chat
     close_chat: Cerrar el chat
@@ -558,12 +560,17 @@ calls:
     music_mode: Modo música
     push_to_talk: "Micrófono activo: suelta %{keys} para silenciar"
     hand_raised: Mano levantada
+    hand_goes_down: "La mano se bajará en unos segundos"
+    you_spoke: "Hemos notado que ha hablado."
+    keep_hand: "Mantenerla levantada"
+    five_minutes_left: "Quedan 5 minutos en la reunión."
     hand_position: "Mano %{position}"
     reconnecting: Reconectando...
     microphone: Micrófono
     speaker: Altavoz
     mute_speaker: "Silenciar altavoz"
     unmute_speaker: "Activar el sonido del altavoz"
+    speakers_muted: "Sus altavoces están en silencio."
     return_main: "Regresar a la reunión principal"
     breakout_room: Sala para grupos pequeños
     on_hold: En espera
@@ -600,7 +607,8 @@ calls:
     title: Unirse con un id. de reunión
     meeting_id: Id. de reunión
     passcode: Código de acceso
-    passcode_placeholder: Código de acceso (si la invitación tiene uno)
+    passcode_placeholder: "Escriba un código de acceso de reunión"
+    meeting_id_placeholder: "Escriba un id. de reunión"
   meeting:
     new_title: Nueva reunión
     title_label: Título
@@ -624,6 +632,7 @@ calls:
     rooms_series_hint: "La disponibilidad es para la primera reunión. Una sala puede rechazar una serie sin fecha de finalización."
     rooms_not_booked: "Reunión creada, pero no se guardó en ningún calendario de Outlook, así que es posible que las salas no estén reservadas. %{url}"
     options_not_set: "No se pudieron establecer todas las opciones de la reunión. Abre la reunión para comprobarlas."
+    label_required: "Su organización requiere que agregue una etiqueta de confidencialidad a la reunión para poder guardarla."
     err_repeat_until: "La serie no puede terminar antes de su primera reunión."
     recurring: "Periódica"
     repeat_every: "Repetir cada"
@@ -707,6 +716,10 @@ calendar:
     span_work_week: Semana laboral
     span_week: Semana
     span_month: Mes
+    span_agenda: "Agenda"
+    agenda_empty_today: "No tiene ninguna reunión hoy."
+    agenda_empty_day: "No hay reuniones en %{date}."
+    schedule_meeting: "Programar una reunión"
     previous_day: Ir al día anterior
     previous_week: Ir a la semana anterior
     previous_month: Ir al mes anterior
@@ -899,6 +912,7 @@ sidebar:
   show_message_previews: Mostrar vistas previas de los mensajes
   mark_all_read: Marcar todo como leído
   collapse_all: Contraer todas las secciones
+  expand_all: Expandir todas las secciones
   hidden_teams: Equipos ocultos
   shared_channel: "Canal compartido"
   shared_with_other_orgs: "Este canal se comparte con miembros de otras organizaciones"
@@ -913,6 +927,10 @@ sidebar:
   not_sent: No enviado
   see_more: "Ver más (%{count})"
   see_less: Ver menos
+  row_unread: "No leído"
+  row_muted: "Silenciado"
+  expanded: "Expandido"
+  collapsed: "Contraído"
   new_section: Nueva sección
   rename_section: Cambiar el nombre de la sección
   move_up: Subir
@@ -924,7 +942,7 @@ sidebar:
   view_all: "Todo"
   view_unread_only: "Solo no leídos"
   see_read: "Ver leídos"
-  delete_section: Eliminar sección
+  delete_section: Quitar sección
   delete_section_title: "¿Eliminar la sección «%{name}»?"
   delete_section_detail: Los chats que contiene vuelven a Chats.
   new_channel: Nuevo canal
@@ -971,6 +989,7 @@ shortcuts:
   empty: "No hay atajos que coincidan"
   title: Métodos abreviados de teclado
   key:
+    ctrl: Ctrl
     space: Espacio
   group:
     general: General
@@ -1010,6 +1029,14 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  messages_error: "No se han podido cargar más elementos."
+  messages_loading: "Cargando…"
+  empty_chat: "No hay contenido compartido en este chat"
+  empty_chat_hint: "Empieza a compartir archivos o vínculos en este chat y aparecerán aquí"
+  empty_chat_files: "No hay archivos compartidos en este chat"
+  empty_chat_files_hint: "Empieza a compartir archivos en este chat y aparecerán aquí"
+  empty_chat_links: "No hay vínculos compartidos en este chat"
+  empty_chat_links_hint: "Empieza a compartir vínculos en este chat y aparecerán aquí"
   access_overview: "Administrar acceso"
   access_people: "Personas"
   access_groups: "Grupos"
@@ -1081,6 +1108,11 @@ shared_tab:
   color_light_pink: "Rosa claro"
   folder_archive_stopping: "Deteniendo… esperando al sistema de archivos"
   folder_archive_download: "Descargar carpeta (ZIP)"
+  selected_archive_download: "Descargar como ZIP"
+  selected_archive_hint: "Crear un único archivo con las carpetas y archivos seleccionados."
+  selected_archive_unavailable: "Selecciona de 2 a 50 elementos directos, incluida una carpeta. Para una sola carpeta, usa su menú."
+  selected_archive_preparing: "Comprobando los elementos seleccionados…"
+  selected_archive_select_all_files: "Seleccionar todos los archivos"
   folder_archive_destination: "Elegir carpeta para el ZIP (%{count} archivos, %{size})"
   folder_archive_busy: "Ya se está descargando otra carpeta."
   folder_archive_unsupported: "Esta carpeta no se puede descargar aquí. Ábrala en SharePoint para descargarla."
@@ -1102,6 +1134,9 @@ shared_tab:
   sort_type: "Tipo"
   filter_folder: "Filtrar esta carpeta"
   filter_loaded: "Filtrar elementos compartidos cargados"
+  search_shared: "Buscar elementos compartidos"
+  load_older_messages: "Cargar mensajes anteriores"
+  search_older_messages: "Buscar en mensajes anteriores"
   refresh: "Actualizar carpeta"
   sort_ascending: "Ascendente"
   sort_descending: "Descendente"
@@ -1148,7 +1183,6 @@ chat_pop_out:
   new_window_thread: "Abrir conversación en una ventana nueva"
   not_sent: "Primero envía o quita el archivo, el mensaje de voz, la edición o la respuesta de esta ventana."
 members:
-  participants: "Participantes"
   participants_count: "Participantes (%{count})"
   agents_count: "Agentes (%{count})"
   agent: "Agente"
@@ -1171,6 +1205,16 @@ channel_dialog:
   layout_unavailable: "No se pudo verificar el equipo, el tipo de canal estándar o los permisos de edición. Revisa el canal en Teams y vuelve a intentarlo."
   layout_shared: "El diseño cambiará para todos los miembros del canal."
   layout_failed: "Teams no pudo confirmar el cambio. Actualiza el canal."
+team_dialog:
+  name: "Nombre del equipo"
+  description: "Descripción"
+  privacy: "Privacidad"
+  archive_title: "¿Desea archivar el equipo %{team}?"
+  archive_text: "La actividad del equipo se detendrá, pero podrá quitar miembros y actualizar roles."
+  archive: "Archivar"
+  archive_check: "Hacer que el sitio de SharePoint sea de solo lectura para los miembros del equipo"
+  delete_title: "Eliminar el equipo \"%{team}\""
+  delete_check: "Soy consciente de que todo se eliminará"
 team_page:
   tags: "Etiquetas"
   create_tag: "Crear etiqueta"
@@ -1189,6 +1233,78 @@ team_page:
   tag_people: "%{count} personas"
   delete_tag_title: "¿Eliminar la etiqueta %{tag}?"
   delete_tag_text: "Nadie podrá volver a mencionarla con @. Las personas siguen en el equipo."
+  pending_requests: "Solicitudes pendientes"
+  no_requests: "No tiene ninguna solicitud de unión."
+  requests_failed: "Se produjo un error y no pudimos cargar las solicitudes de unión."
+  requested_by: "Solicitado por"
+  accept: "Aceptar"
+  deny: "Denegar"
+  accept_all: "Aceptar todas"
+  deny_all: "Denegar todas"
+  deny_all_title: "Denegar todas las solicitudes para unirse"
+  deny_all_text: "¿Está seguro de que desea denegar todas las solicitudes para unirse de %{team}?"
+  request_accepted: "Ha aceptado la solicitud."
+  request_denied: "Ha denegado la solicitud."
+  request_team_full: "Este equipo está lleno. Tendrá que quitar algunas personas antes de poder aprobar más solicitudes de unión."
+  request_not_allowed: "No se puede agregar el usuario debido a la configuración del administrador de TI"
+  request_member: "%{name} ya es miembro."
+  request_gone: "%{name} ya no tiene solicitudes pendientes."
+  request_failed: "Se produjo un error al actualizar el estado de las solicitudes de unión. Actualice para ver las actualizaciones más recientes."
+  restore_channel_title: "¿Desea restaurar el canal \"%{name}\"?"
+  restore_channel_text: "De esta forma se restaurará el canal junto con todas las conversaciones y el contenido."
+  no_channel_match: "No se ha encontrado ninguna coincidencia."
+  restore: "Restaurar"
+  channels_of_other_teams: "Compartido de otros equipos"
+  archived_channels: "Archivado"
+  deleted_channels: "Eliminado"
+  active_channels: "Activo"
+  find_channel: "Buscar un canal"
+  channels: "Canales"
+  settings: "Configuración"
+  picture: "Imagen del equipo"
+  change_picture: "Cambiar imagen"
+  loading_settings: "Cargando..."
+  member_permissions: "Permisos de miembros"
+  permissions_about: "Permitir la creación de canales, agregar aplicaciones y más"
+  members_can: "Los miembros pueden:"
+  create_channels: "Crear y actualizar canales"
+  create_private_channels: "Crear y actualizar canales privados"
+  private_channels_need: "Los permisos de creación de canales privados requieren que también se habilite la creación de canales."
+  delete_channels: "Eliminar y restaurar canales"
+  add_apps: "Agregar y quitar aplicaciones"
+  upload_apps: "Cargar aplicaciones personalizadas"
+  change_tabs: "Crear, actualizar y quitar pestañas"
+  owners_delete_messages: "Los propietarios pueden eliminar todos los mensajes"
+  change_connectors: "Crear, actualizar y eliminar conectores"
+  delete_messages: "Eliminar sus mensajes"
+  edit_messages: "Editar sus mensajes"
+  guest_permissions: "Permisos de invitado"
+  guests_about: "Habilitar la creación de canales"
+  guests_create_channels: "Permitir a los invitados crear y actualizar canales"
+  guests_create_need: "Los permisos de creación de canales para invitados requieren que también se habilite la creación de canales para miembros."
+  guests_delete_channels: "Permitir a los invitados que eliminen canales"
+  guests_delete_need: "Los permisos de eliminación de canales para invitados requieren que también se habilite la eliminación de canales para miembros."
+  mentions: "@menciones"
+  mentions_about: "Elegir quién puede usar las menciones de @equipo y @canal"
+  mention_team: "Mostrar a los miembros la opción para @equipo o @[nombre de equipo] (se enviará entonces una notificación a todos los miembros del equipo)"
+  mention_channel: "Ofrezca a los miembros la opción de usar @canal o @[nombre del canal]. Esto notificará a todas las personas que se hayan unido al canal."
+  team_code: "Código de equipo"
+  team_code_about: "Comparta este código para que sea posible unirse al equipo directamente: no recibirá solicitudes para unirse"
+  team_code_guests: "Nota: los invitados no serán capaces de unirse con un código de equipo"
+  generate_code: "Generar"
+  reset_code: "Restablecer"
+  reset_code_about: "El restablecimiento del código de equipo generará un nuevo código de unión"
+  remove_code: "Quitar"
+  remove_code_about: "Al quitar el código de equipo, se eliminará el código actual y se impedirá que el usuario futuro se una a este equipo con un código"
+  fun_stuff: "Material divertido"
+  fun_stuff_about: "Permitir memes, GIF o adhesivos"
+  giphy: "Habilitar Giphy para este equipo"
+  giphy_rating: "Filtre el contenido inapropiado con una de las siguientes configuraciones:"
+  giphy_rating_g: "G (según la clasificación de contenido de GIPHY)"
+  giphy_rating_pg: "PG (según la clasificación de contenido de GIPHY)"
+  giphy_rating_pg13: "PG-13 (según la clasificación de contenido de GIPHY)"
+  stickers: "Permitir adhesivos y memes"
+  memes: "Permitir cargar memes"
 state:
   tags:
     name_taken: "El equipo ya tiene una etiqueta con este nombre."
@@ -1197,3 +1313,13 @@ state:
     outdated: "Otra persona ha cambiado esta etiqueta. Las etiquetas se han vuelto a cargar."
   channel:
     manage_tags: "Administrar etiquetas"
+workflows_dialog:
+  title: "Flujos de trabajo"
+  select: "Seleccione el flujo de trabajo que desea configurar para %{place}."
+  find: "Encontrar flujos de trabajo"
+  notify_chat: "Notificar al chat"
+  notify_team: "Notificar a un equipo"
+  digest: "Publicar un resumen"
+  all: "Todas las plantillas"
+  none: "Al parecer, no hay flujos de trabajo sugeridos"
+  manage: "Administrar Flujos de trabajo"

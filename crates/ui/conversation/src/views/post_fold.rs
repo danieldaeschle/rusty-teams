@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -64,7 +65,7 @@ pub struct PostFold {
     pub refresh: Rc<dyn Fn(&mut App)>,
 }
 
-pub fn folded(content: Div, key: &str, index: usize, limit: f32, fold: &PostFold) -> Div {
+pub fn folded(content: Div, key: &str, limit: f32, fold: &PostFold) -> Div {
     let open = fold.folds.is_open(key);
     let long = fold.folds.is_long(key, limit);
     let (measured, measured_key) = (fold.clone(), key.to_owned());
@@ -93,24 +94,26 @@ pub fn folded(content: Div, key: &str, index: usize, limit: f32, fold: &PostFold
                 .child(content.relative().w_full().flex_none().child(measure)),
         )
         .when(long, |block| {
+            let label = tr(if open {
+                "conversation.see_less"
+            } else {
+                "conversation.see_more"
+            });
             block.child(
                 div().flex().child(
                     div()
-                        .id(ElementId::Name(format!("post-fold-{index}").into()))
+                        .id(ElementId::Name(format!("post-fold-{key}").into()))
                         .debug_selector(|| POST_FOLD_BUTTON_TAG.into())
                         .cursor_pointer()
                         .text_size(theme::text_label())
                         .text_color(theme::accent_text())
                         .hover(|button| button.underline())
-                        .on_click(move |_, _, cx| {
+                        .button_named(label.clone())
+                        .on_press(move |_, _, cx| {
                             pressed.folds.toggle(&pressed_key);
                             (pressed.refresh)(cx);
                         })
-                        .child(tr(if open {
-                            "conversation.see_less"
-                        } else {
-                            "conversation.see_more"
-                        })),
+                        .child(label),
                 ),
             )
         })

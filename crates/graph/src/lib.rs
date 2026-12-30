@@ -20,9 +20,9 @@ pub use client::{BATCH_SIZE, Graph, MESSAGE_PAGE_SIZE};
 pub use cloud_files::{CloudFile, QuickSite};
 pub use error::{Error, Result};
 pub use files::{
-    DOWNLOAD_CHUNK_BYTES, DriveFolder, Recipient, SharedFile, UPLOAD_CHUNK_BYTES,
-    UploadDestination, UploadedFile, chunk_range_at, chunk_ranges, download_ranges, etag_guid,
-    next_expected_start, percent_done, share_id,
+    DOWNLOAD_CHUNK_BYTES, DriveFolder, LinkAccess, Recipient, ShareRole, SharedFile,
+    UPLOAD_CHUNK_BYTES, UploadDestination, UploadedFile, chunk_range_at, chunk_ranges,
+    download_ranges, etag_guid, next_expected_start, percent_done, share_id, sharepoint_origin,
 };
 pub use library::{
     DriveEntry, DriveItemVersion, FolderDownloadError, FolderDownloadOperation,
@@ -36,8 +36,8 @@ pub use mailbox::{
 };
 pub use models::{
     Attachment, Body, Channel, Chat, ChatViewpoint, Identity, IncomingChannel, Member, Mention,
-    Message, OnlineMeetingInfo, Photo, Presence, Reaction, Sender, Tag, Team, UNKNOWN_USER_NAME,
-    User,
+    Message, OnlineMeetingInfo, Photo, Presence, Reaction, ReadBookmark, Sender, Tag, Team,
+    UNKNOWN_USER_NAME, User,
 };
 pub use outgoing::{
     FileReference, HostedImage, KeptAttachment, MentionTarget, MessageExtras, OutgoingMention,

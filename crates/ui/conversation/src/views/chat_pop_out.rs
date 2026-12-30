@@ -6,7 +6,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::app_hooks::{PopOutTarget, main_window};
-use super::conversation::{ConversationView, hosted_conversation};
+use super::conversation::{ConversationView, hosted_conversation, user_active};
 use super::image_viewer_host::ImageViewerHost;
 use crate::app_state::{AppState, Selection, selection_for_or_store, selection_title};
 use crate::theme;
@@ -157,6 +157,21 @@ pub fn close_windows_of(app: &Entity<AppState>, cx: &mut App) {
     });
 }
 
+/// What the chat window in front shows, while somebody is at the computer.
+pub fn active_target(app: &Entity<AppState>, cx: &mut App) -> Option<PopOutTarget> {
+    if !user_active(cx) {
+        return None;
+    }
+    let active = cx.active_window()?;
+    let windows = &cx.try_global::<ChatPopOuts>()?.windows;
+    windows
+        .iter()
+        .find(|(key, (window, _))| {
+            key.org == app.entity_id() && window.window_id() == active.window_id()
+        })
+        .map(|(key, _)| key.target.clone())
+}
+
 fn selection_of(app: &Entity<AppState>, conversation_id: &str, cx: &App) -> Selection {
     let state = app.read(cx);
     selection_for_or_store(&state.sidebar, &state.store, conversation_id)
@@ -186,6 +201,11 @@ pub fn pop_out(app: &Entity<AppState>, target: &PopOutTarget, cx: &mut App) {
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
         {
+            if target.thread_root.is_none() {
+                app.update(cx, |state, cx| {
+                    state.read_kept_unread(&target.conversation_id, cx)
+                });
+            }
             return;
         }
         cx.global_mut::<ChatPopOuts>().windows.remove(&key);
@@ -246,7 +266,9 @@ mod tests {
 
     use app_base::orgs::Org;
 
-    use super::window_title;
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    use super::{PopOutTarget, pop_out, window_title};
     use crate::app_state::{AppState, Mode, Selection};
 
     #[test]
@@ -268,5 +290,47 @@ mod tests {
         assert!(!window_title(&state, &notes).contains("Contoso"));
         state.orgs.activate(&guest);
         assert!(window_title(&state, &notes).ends_with(" | Fabrikam"));
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_marked_as_unread_is_read_when_it_opens_in_its_own_window(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let chat = "demo-chat-mara";
+        let is_unread = || store.chat(chat).unwrap().unwrap().unread;
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), mode));
+            app.update(cx, |state, cx| {
+                state.reload_sidebar(cx);
+                state.mark_chat_unread(chat, cx);
+            });
+            app
+        });
+        assert!(is_unread());
+
+        let target = PopOutTarget {
+            conversation_id: chat.into(),
+            thread_root: None,
+        };
+        cx.update(|cx| pop_out(&app, &target, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let window = cx.windows()[0];
+            window.update(cx, |_, window, _| window.activate_window())
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!is_unread());
+
+        cx.update(|cx| app.update(cx, |state, cx| state.mark_chat_unread(chat, cx)));
+        cx.run_until_parked();
+        assert!(is_unread(), "marked while its window is open");
+        cx.update(|cx| pop_out(&app, &target, cx));
+        assert!(!is_unread(), "opened again");
     }
 }

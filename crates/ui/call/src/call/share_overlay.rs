@@ -175,17 +175,13 @@ pub fn gallery_rect(
     }
 }
 
-fn prioritized(model: &CallModel, tile: &Tile) -> bool {
-    model.is_pinned(&tile.mri) || tile.spotlight.is_some() || tile.hand.is_some()
-}
-
 pub fn gallery_candidates(model: &CallModel) -> Vec<&Tile> {
     let mut tiles: Vec<&Tile> = model
         .layout_members()
         .into_iter()
         .filter(|tile| tile.state == TileState::Present)
         .collect();
-    tiles.sort_by_key(|tile| !prioritized(model, tile));
+    tiles.sort_by_key(|tile| !model.is_prioritized(tile));
     tiles
 }
 

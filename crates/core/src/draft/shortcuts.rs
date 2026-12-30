@@ -155,7 +155,11 @@ pub(super) fn typed_inline(before: &str) -> Option<(Range<usize>, Range<usize>, 
         let usable = !body[open + 1..].trim().is_empty() && !body[..open].ends_with('`');
         return usable.then(|| (open..open + 1, body.len()..end, MarkKind::Code));
     }
-    for (marker, kind) in [('*', MarkKind::Bold), ('_', MarkKind::Italic)] {
+    for (marker, kind) in [
+        ('*', MarkKind::Bold),
+        ('_', MarkKind::Italic),
+        ('~', MarkKind::Strike),
+    ] {
         if let Some(body) = before.strip_suffix(marker) {
             if body.ends_with(marker) {
                 return None;

@@ -11,13 +11,15 @@ use chatsvc::cards::{CardActions, CardTransport};
 use chatsvc::followed_people::FollowedPeople;
 use chatsvc::messages::{ConversationRef, EditChanges, MessageTransport, Messages};
 use chatsvc::pins::CsaTransport;
+use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::presence::{
     ActivityReporting, ForcedAvailability, ForcedKind, PresenceService, StatusNote,
     WorkLocationKind,
 };
+use chatsvc::recap::RecordingFile;
 use chatsvc::{
-    ChatRequests, Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result, ScheduledDrafts,
-    TeamAdmin, TeamPrivacy, ThreadMembers,
+    ActivityFeed, ChatRequests, Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result,
+    ScheduledDrafts, TeamAdmin, TeamPrivacy, ThreadMembers,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -115,6 +117,7 @@ fn check(name: &str, request: &Request) {
         Some("personal presence") => PERSONAL_PRESENCE_SERVICE,
         Some("middle tier") => MIDDLE_TIER,
         Some("chat list service") => "https://teams.cloud.microsoft/api/csa/emea/api/v1/",
+        Some("sharepoint") => "https://contoso-my.sharepoint.com/_api/v2.1/",
         Some("provisioning") => "https://teams.cloud.microsoft/fabric/emea/templates/api/",
         _ => SERVICE,
     };
@@ -125,6 +128,31 @@ fn check(name: &str, request: &Request) {
         expected,
         request.body.as_ref().unwrap_or(&Value::Null),
     );
+}
+
+#[test]
+fn access_to_a_recording_is_requested_as_teams_does() {
+    let file = RecordingFile {
+        drive_id: "b!drive".into(),
+        item_id: "item".into(),
+    };
+    let request = file.access_request(
+        "https://contoso-my.sharepoint.com",
+        "I'd like access, please",
+    );
+    check("request access to a recording", &request);
+}
+
+#[tokio::test]
+async fn activities_are_marked_and_removed_as_teams_does() {
+    let recorder = Recorder::default();
+    let feed = ActivityFeed::with_transport(&recorder, "emea");
+    feed.mark_read("42").await.unwrap();
+    check("mark an activity read", &recorder.only());
+    feed.mark_unread("42").await.unwrap();
+    check("mark an activity unread", &recorder.only());
+    feed.remove("42").await.unwrap();
+    check("remove an activity", &recorder.only());
 }
 
 #[tokio::test]
@@ -170,6 +198,20 @@ async fn messages_are_written_as_teams_does() {
     // The first request reads what the message has, so the edit keeps it.
     let request = recorder.requests.lock().unwrap().pop().unwrap();
     check("edit a message", &request);
+    let violation = json!({
+        "state": 1, "verdictDetails": 4, "dlpAction": 3, "genericStreamItemId": "7",
+    });
+    let copy = json!({
+        "content": "<p>hi</p>", "properties": {"genericStreamMetadata": {"policyTip": {}}},
+    });
+    let case = PolicyCase::new(violation, &copy).unwrap();
+    let reason = Some("Test data".to_owned());
+    let recorder = quiet();
+    Messages::with_transport(&recorder, "emea")
+        .decide_policy(&chat, "42", &case, &PolicyDecision::Override { reason })
+        .await
+        .unwrap();
+    check("decide about a blocked message", &recorder.write());
     let request = sent!(quiet(), |messages| messages
         .soft_delete_message(&chat, "42"));
     check("delete a message", &request);
@@ -417,6 +459,10 @@ async fn a_chat_request_is_answered_as_teams_does() {
         .accept_group(CHAT, PERSON));
     sent!("block a person", |requests| requests.block(PERSON));
     sent!("unblock a person", |requests| requests.unblock(PERSON));
+    sent!("add a VIP", |requests| requests
+        .set_priority_contact(PERSON, true));
+    sent!("remove a VIP", |requests| requests
+        .set_priority_contact(PERSON, false));
 }
 
 #[tokio::test]
@@ -447,6 +493,23 @@ async fn a_team_is_created_as_teams_does() {
 }
 
 #[tokio::test]
+async fn join_requests_are_answered_as_teams_does() {
+    let recorder = Recorder::answering(json!({}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let person = format!("8:orgid:{PERSON}");
+    admin
+        .answer_join_request("group", &person, true)
+        .await
+        .unwrap();
+    check("answer a join request", &recorder.only());
+    admin
+        .answer_join_requests("group", &[person], false)
+        .await
+        .unwrap();
+    check("answer all join requests", &recorder.only());
+}
+
+#[tokio::test]
 async fn a_channel_is_left_as_teams_does() {
     let recorder = Recorder::answering(json!({}));
     let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
@@ -455,6 +518,120 @@ async fn a_channel_is_left_as_teams_does() {
         .await
         .unwrap();
     check("leave a channel", &recorder.only());
+}
+
+#[tokio::test]
+async fn a_team_is_changed_as_teams_does() {
+    use chatsvc::TeamChange;
+
+    let recorder = Recorder::answering(json!({}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let edit = TeamChange::Edit {
+        name: Some("Platform".into()),
+        description: Some("Builds and releases".into()),
+        privacy: None,
+        check_name: false,
+    };
+    let publish = TeamChange::Edit {
+        name: None,
+        description: None,
+        privacy: Some(chatsvc::TeamPrivacy::Public),
+        check_name: false,
+    };
+    let archive = TeamChange::Archive {
+        read_only_site: true,
+    };
+    for (fixture, change) in [
+        ("edit a team", edit),
+        ("make a team public", publish),
+        ("archive a team", archive),
+        ("restore a team", TeamChange::Restore),
+        ("delete a team", TeamChange::Delete),
+    ] {
+        admin
+            .change_team("19:team@thread.tacv2", "group", &change)
+            .await
+            .unwrap();
+        check(fixture, &recorder.only());
+    }
+}
+
+#[tokio::test]
+async fn a_team_picture_is_sent_as_teams_does() {
+    let recorder = Recorder::default();
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    admin
+        .set_team_picture("19:team@thread.tacv2", "group", "anBlZw==")
+        .await
+        .unwrap();
+    let sent = recorder.only();
+    check("change the picture of a team", &sent);
+    assert_eq!(sent.body_base64.as_deref(), Some("anBlZw=="));
+}
+
+#[tokio::test]
+async fn a_deleted_channel_is_restored_as_teams_does() {
+    use chatsvc::{ExistingChannel, Mailbox};
+
+    let recorder = Recorder::answering(json!([]));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    for (fixture, substrate_group_id) in [
+        ("restore a channel", None),
+        ("restore a shared channel", Some("private")),
+    ] {
+        let channel = ExistingChannel {
+            team_thread_id: "19:team@thread.tacv2",
+            group_id: "group",
+            channel_id: "19:channel@thread.tacv2",
+            substrate_group_id,
+        };
+        let mailbox = Mailbox {
+            object_id: "me",
+            tenant_id: "tenant",
+        };
+        admin.restore_channel(channel, mailbox).await.unwrap();
+        check(fixture, &recorder.only());
+    }
+}
+
+#[tokio::test]
+async fn the_settings_of_a_team_are_written_as_teams_does() {
+    use chatsvc::{GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange};
+
+    let recorder = Recorder::default();
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    for (fixture, change) in [
+        (
+            "let members create channels",
+            TeamSettingChange::Members(TeamPermission::CreateChannels, true),
+        ),
+        (
+            "keep guests from deleting channels",
+            TeamSettingChange::Guests(TeamPermission::DeleteChannels, false),
+        ),
+        (
+            "choose the GIFs of a team",
+            TeamSettingChange::GiphyRating(GiphyRating::Strict),
+        ),
+    ] {
+        admin
+            .change_team_setting("19:team@thread.tacv2", change)
+            .await
+            .unwrap();
+        check(fixture, &recorder.only());
+    }
+    for (fixture, request) in [
+        ("make a team code", JoinCodeRequest::New),
+        ("remove the team code", JoinCodeRequest::Remove),
+    ] {
+        let recorder = Recorder::answering(json!("ab12cd3"));
+        let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+        admin
+            .team_join_code("19:team@thread.tacv2", request)
+            .await
+            .unwrap();
+        check(fixture, &recorder.only());
+    }
 }
 
 #[tokio::test]

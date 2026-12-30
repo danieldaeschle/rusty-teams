@@ -1,10 +1,20 @@
+use std::rc::Rc;
+
 use crate::i18n::{tr, tr_with};
 use crate::views::image_memory::bounded;
-use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
+use app_ui_kit::spoken::SpokenControl as _;
+use gpui_kit::component::{
+    Disableable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::message_row::{AVATAR_GAP, AVATAR_SIZE, RowAction, day_separator, new_marker};
+use super::message_row::{AVATAR_GAP, AVATAR_SIZE, RowAction, day_separator, new_marker, row_id};
+use super::spoken::call_label;
 use super::widgets::symbol;
 use crate::data::Directory;
 use crate::rows::{CallCard, CallIcon, CallNotice, MessageRow, RecapCard, RecordingCard};
@@ -49,9 +59,45 @@ pub struct RecapActions {
     pub view_recap: RowAction,
     pub open_recording: RowAction,
     pub transcript: RowAction,
-    pub share: RowAction,
+    pub share: Option<RecapShare>,
     /// Only for the person whose recording it is.
     pub remove_expiration: RowAction,
+}
+
+#[derive(Clone)]
+pub struct RecapShare {
+    pub copy_link: Rc<dyn Fn(&mut App)>,
+    pub share: Rc<dyn Fn(&mut App)>,
+}
+
+fn share_button(share: Option<RecapShare>) -> Div {
+    let button = Button::new("recap-share")
+        .ghost()
+        .size(px(BUTTON_HEIGHT))
+        .tooltip(tr("recap.share"))
+        .child(symbol("ios_share", ICON_SIZE, theme::text_soft()));
+    div()
+        .debug_selector(|| RECAP_SHARE_TAG.into())
+        .flex_none()
+        .mt(px(2.))
+        .size(px(BUTTON_HEIGHT))
+        .child(match share {
+            Some(share) => button
+                .dropdown_menu(move |popup, _, _| {
+                    let (copy_link, share) = (share.copy_link.clone(), share.share.clone());
+                    popup
+                        .item(
+                            PopupMenuItem::new(tr("recap.copy_link"))
+                                .on_click(move |_, _, cx| copy_link(cx)),
+                        )
+                        .item(
+                            PopupMenuItem::new(tr("recap.share"))
+                                .on_click(move |_, _, cx| share(cx)),
+                        )
+                })
+                .into_any_element(),
+            None => button.disabled(true).into_any_element(),
+        })
 }
 
 fn notice_icon(icon: CallIcon) -> (&'static str, Hsla) {
@@ -84,9 +130,9 @@ fn notice_text(notice: &CallNotice) -> StyledText {
     StyledText::new(text).with_highlights(highlights)
 }
 
-fn plain_button(id: String, action: RowAction) -> Stateful<Div> {
+fn plain_button(id: &'static str, label: String, action: RowAction) -> Stateful<Div> {
     h_flex()
-        .id(ElementId::Name(id.into()))
+        .id(id)
         .h(px(BUTTON_HEIGHT))
         .flex_none()
         .items_center()
@@ -94,11 +140,13 @@ fn plain_button(id: String, action: RowAction) -> Stateful<Div> {
         .rounded(px(BUTTON_RADIUS))
         .cursor_pointer()
         .when_some(action, |button, action| {
-            button.on_click(move |_, _, cx| action(cx))
+            button
+                .button_named(label)
+                .on_press(move |_, _, cx| action(cx))
         })
 }
 
-fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowAction) -> Div {
+fn recap_header(recap: &RecapCard, open: RowAction, share: Option<RecapShare>) -> Div {
     h_flex()
         .w_full()
         .flex_wrap()
@@ -126,17 +174,9 @@ fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowActi
                         .child(recap.date_line.clone()),
                 ),
         )
+        .child(share_button(share))
         .child(
-            plain_button(format!("recap-share-{index}"), share)
-                .debug_selector(|| RECAP_SHARE_TAG.into())
-                .mt(px(2.))
-                .w(px(BUTTON_HEIGHT))
-                .hover(|button| button.bg(theme::popup_hover()))
-                .tooltip(|window, cx| Tooltip::new(tr("common.copy_link")).build(window, cx))
-                .child(symbol("ios_share", ICON_SIZE, theme::text_soft())),
-        )
-        .child(
-            plain_button(format!("recap-view-{index}"), open)
+            plain_button("recap-view", tr("calls.recap.view"), open)
                 .debug_selector(|| RECAP_VIEW_TAG.into())
                 .mt(px(2.))
                 .min_w(px(VIEW_RECAP_MIN_WIDTH))
@@ -164,8 +204,9 @@ fn divider() -> Div {
         .child(div().w_full().h(px(1.)).bg(theme::border_strong()))
 }
 
-fn transcript_chip(index: usize, transcript: RowAction) -> Stateful<Div> {
-    plain_button(format!("recap-transcript-{index}"), transcript)
+fn transcript_chip(transcript: RowAction) -> Stateful<Div> {
+    let label = tr("calls.transcript.title");
+    plain_button("recap-transcript", label.clone(), transcript)
         .min_w(px(CHIP_MIN_WIDTH))
         .px(px(8.))
         .gap(px(CHIP_ICON_GAP))
@@ -177,7 +218,7 @@ fn transcript_chip(index: usize, transcript: RowAction) -> Stateful<Div> {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text())
         .child(symbol("description", ICON_SIZE, theme::accent_text()))
-        .child(tr("calls.transcript.title"))
+        .child(label)
 }
 
 fn thumbnail_image(recording: &RecordingCard, directory: &Directory) -> AnyElement {
@@ -204,7 +245,6 @@ fn thumbnail_image(recording: &RecordingCard, directory: &Directory) -> AnyEleme
 
 fn recording_thumbnail(
     recording: &RecordingCard,
-    index: usize,
     directory: &Directory,
     open: RowAction,
     remove_expiration: RowAction,
@@ -214,7 +254,7 @@ fn recording_thumbnail(
         .flex_none()
         .child(
             div()
-                .id(ElementId::Name(format!("recap-recording-{index}").into()))
+                .id("recap-recording")
                 .relative()
                 .w(px(THUMB_WIDTH))
                 .h(px(THUMB_HEIGHT))
@@ -237,7 +277,10 @@ fn recording_thumbnail(
                         .text_color(theme::white())
                         .child(duration)
                 }))
-                .when_some(open, |tile, open| tile.on_click(move |_, _, cx| open(cx))),
+                .when_some(open, |tile, open| {
+                    tile.button_named(tr("base.recap.default_file_name"))
+                        .on_press(move |_, _, cx| open(cx))
+                }),
         )
         .children(recording.expires_in_days.map(|days| {
             h_flex()
@@ -248,11 +291,7 @@ fn recording_thumbnail(
                 .text_size(px(EXPIRY_SIZE))
                 .text_color(theme::text_muted())
                 .child(symbol("schedule", EXPIRY_SIZE, theme::text_muted()))
-                .child(if days == 1 {
-                    tr("calls.recap.expires_one")
-                } else {
-                    tr_with("calls.recap.expires_many", &[("count", &days.to_string())])
-                })
+                .child(expiry_words(days))
         }))
         .children(
             recording
@@ -260,25 +299,29 @@ fn recording_thumbnail(
                 .and(remove_expiration)
                 .map(|remove| {
                     div()
-                        .id(ElementId::Name(format!("recap-keep-{index}").into()))
+                        .id("recap-keep")
                         .pb(px(EXPIRY_LINE - EXPIRY_SIZE - 6.))
                         .text_center()
                         .text_size(px(EXPIRY_SIZE))
                         .text_color(theme::accent_text())
                         .cursor_pointer()
                         .hover(|link| link.underline())
-                        .on_click(move |_, _, cx| remove(cx))
+                        .button_named(tr("recap.remove_expiration"))
+                        .on_press(move |_, _, cx| remove(cx))
                         .child(tr("recap.remove_expiration"))
                 }),
         )
 }
 
-fn recap_card(
-    recap: &RecapCard,
-    index: usize,
-    directory: &Directory,
-    actions: RecapActions,
-) -> Div {
+pub(super) fn expiry_words(days: i64) -> String {
+    if days == 1 {
+        tr("calls.recap.expires_one")
+    } else {
+        tr_with("calls.recap.expires_many", &[("count", &days.to_string())])
+    }
+}
+
+fn recap_card(recap: &RecapCard, directory: &Directory, actions: RecapActions) -> Div {
     let RecapActions {
         view_recap,
         open_recording,
@@ -296,7 +339,7 @@ fn recap_card(
         .rounded(px(CARD_RADIUS))
         .bg(theme::bubble_other())
         .shadow(card_shadow())
-        .child(recap_header(recap, index, view_recap, share))
+        .child(recap_header(recap, view_recap, share))
         .child(divider())
         .child(
             h_flex()
@@ -319,13 +362,12 @@ fn recap_card(
                                 .mt(px(CONTENT_GAP_TOP))
                                 .mb(px(CONTENT_GAP_BOTTOM))
                                 .when(recap.recording.transcript, |chips| {
-                                    chips.child(transcript_chip(index, transcript))
+                                    chips.child(transcript_chip(transcript))
                                 }),
                         ),
                 )
                 .child(recording_thumbnail(
                     &recap.recording,
-                    index,
                     directory,
                     open_recording,
                     remove_expiration,
@@ -352,12 +394,7 @@ fn card_shadow() -> Vec<BoxShadow> {
     ]
 }
 
-pub(super) fn notice_line(
-    call: &CallCard,
-    index: usize,
-    directory: &Directory,
-    actions: RecapActions,
-) -> Div {
+pub(super) fn notice_line(call: &CallCard, directory: &Directory, actions: RecapActions) -> Div {
     let (glyph, tint) = notice_icon(call.icon);
     h_flex()
         .w_full()
@@ -387,7 +424,7 @@ pub(super) fn notice_line(
                 .children(
                     call.recap
                         .as_ref()
-                        .map(|recap| recap_card(recap, index, directory, actions)),
+                        .map(|recap| recap_card(recap, directory, actions)),
                 ),
         )
 }
@@ -395,7 +432,6 @@ pub(super) fn notice_line(
 pub(super) fn notice_row(
     row: &MessageRow,
     call: &CallCard,
-    index: usize,
     directory: &Directory,
     actions: RecapActions,
 ) -> AnyElement {
@@ -406,9 +442,11 @@ pub(super) fn notice_row(
         .when(row.new_marker, |column| column.child(new_marker()))
         .child(
             div()
-                .id(ElementId::Name(format!("row-{index}").into()))
+                .id(row_id(&row.key))
+                .role(Role::ListItem)
+                .aria_label(call_label(row, call))
                 .w_full()
-                .child(notice_line(call, index, directory, actions)),
+                .child(notice_line(call, directory, actions)),
         )
         .into_any_element()
 }

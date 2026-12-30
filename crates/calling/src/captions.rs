@@ -16,6 +16,7 @@ const COMMAND_MODE: &str = "transcription";
 const CLOSED_CAPTIONS: &str = "closedCaptions";
 const RECOGNITION_RESULTS: &str = "recognitionResults";
 const TEXT_TRACKS: &str = "textTracks";
+const LANGUAGE_MISMATCH: &str = "LanguageMismatch";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CaptionIdSource {
@@ -250,6 +251,88 @@ pub fn spoken_language(tag: &str) -> Option<&'static str> {
     tags()
         .find(|listed| listed.eq_ignore_ascii_case(&tag.replace('_', "-")))
         .or_else(|| tags().find(|listed| language(listed) == language(tag)))
+}
+
+/// The recorder heard another language than the one it transcribes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageDetection {
+    /// A language without its region, as the recorder names it: "de".
+    pub detected: String,
+    pub current: String,
+}
+
+pub fn parse_language_detections(payload: &[u8]) -> Vec<LanguageDetection> {
+    let Ok(message) = serde_json::from_slice::<Value>(payload) else {
+        return Vec::new();
+    };
+    message["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|event| event["type"].as_str() == Some(LANGUAGE_MISMATCH))
+        .filter_map(|event| {
+            Some(LanguageDetection {
+                detected: event["detectedLanguage"].as_str()?.to_owned(),
+                current: event["currentLanguage"].as_str()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// `languageLocaleMappings` of Teams web: Cantonese has a name of its own there.
+const CANTONESE: &str = "zhh";
+const CANTONESE_TAG: &str = "zh-HK";
+
+/// `codeSwitchSupportedLanguages` of Teams web: English words are normal in these.
+const MIXED_WITH_ENGLISH: [&str; 4] = ["ja-JP", "zh-CN", "zh-TW", "zh-HK"];
+
+fn language_part(tag: &str) -> String {
+    let language = tag.split(['-', '_']).next().unwrap_or_default();
+    language.to_ascii_lowercase()
+}
+
+impl LanguageDetection {
+    fn tags(&self) -> impl Iterator<Item = &'static str> {
+        let detected = self.detected.to_ascii_lowercase();
+        SPOKEN_LANGUAGES
+            .iter()
+            .map(|(tag, ..)| *tag)
+            .filter(move |tag| match *tag {
+                CANTONESE_TAG => detected == CANTONESE,
+                _ => language_part(tag) == detected,
+            })
+    }
+
+    pub fn differs(&self) -> bool {
+        self.tags().next().is_some()
+            && !self.current.eq_ignore_ascii_case(&self.detected)
+            && !self
+                .tags()
+                .any(|tag| tag.eq_ignore_ascii_case(&self.current))
+    }
+
+    /// The language to change to. Like Teams, only one the user is `known` to speak: picked before,
+    /// or the one of the app.
+    pub fn offered(&self, known: &[String]) -> Option<&'static str> {
+        let detected = self.detected.to_ascii_lowercase();
+        let mixed = detected == "en"
+            && MIXED_WITH_ENGLISH
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(&self.current));
+        if mixed || !self.differs() {
+            return None;
+        }
+        let language = if detected == CANTONESE {
+            "zh"
+        } else {
+            &detected
+        };
+        known.iter().find(|tag| language_part(tag) == language)?;
+        known
+            .iter()
+            .find_map(|known| self.tags().find(|tag| tag.eq_ignore_ascii_case(known)))
+            .or_else(|| self.tags().next())
+    }
 }
 
 pub fn language_body(
@@ -543,6 +626,36 @@ mod tests {
         assert_eq!(start["participantLegId"], "leg-1");
         assert!(start.get("participantSkypeToken").is_none());
         assert_eq!(start["timestamp"], stop["timestamp"]);
+    }
+
+    fn heard(detected: &str, current: &str) -> super::LanguageDetection {
+        let message = json!({"events": [
+            {"type": "ParticipantJoined", "userId": "8:orgid:a"},
+            {"type": "LanguageMismatch", "userId": "8:orgid:a", "detectedLanguage": detected, "currentLanguage": current},
+        ]});
+        let mut found = super::parse_language_detections(message.to_string().as_bytes());
+        assert_eq!(found.len(), 1);
+        found.remove(0)
+    }
+
+    #[test]
+    fn another_language_than_the_transcript_is_offered_to_who_speaks_it() {
+        let known = |tags: &[&str]| tags.iter().map(|tag| tag.to_string()).collect::<Vec<_>>();
+        let offered =
+            |detected, current, tags: &[&str]| heard(detected, current).offered(&known(tags));
+        assert_eq!(offered("de", "en-us", &["de"]), Some("de-DE"));
+        assert_eq!(
+            offered("de", "en-us", &["fr-FR", "de-CH", "de"]),
+            Some("de-CH")
+        );
+        assert_eq!(offered("de", "en-us", &["en"]), None);
+        assert_eq!(offered("de", "de-ch", &["de"]), None);
+        assert_eq!(offered("xx", "en-us", &["xx"]), None);
+        assert_eq!(offered("en", "ja-jp", &["en"]), None);
+        assert_eq!(offered("zhh", "zh-cn", &["zh-TW"]), Some("zh-HK"));
+        assert!(!heard("de", "de-DE").differs());
+        assert!(!heard("de", "de").differs());
+        assert!(heard("zh", "zh-hk").differs());
     }
 
     #[test]

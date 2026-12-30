@@ -282,6 +282,7 @@ pub struct MessageScroller {
     force_jump_button: bool,
     on_jump: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     jump_button_label: SharedString,
+    list_label: Option<SharedString>,
 }
 
 impl MessageScroller {
@@ -317,6 +318,7 @@ impl MessageScroller {
             force_jump_button: false,
             on_jump: None,
             jump_button_label: "Jump to latest".into(),
+            list_label: None,
         }
     }
 
@@ -329,6 +331,12 @@ impl MessageScroller {
     /// Without the mask the wheel reaches scrollable rows (an inline editor) before the list; use it when no ancestor scrolls.
     pub fn wheel_mask(mut self, wheel_mask: bool) -> Self {
         self.wheel_mask = wheel_mask;
+        self
+    }
+
+    /// The rows are `ListItem`s: the transcript is a list with this name instead of a log.
+    pub fn list_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.list_label = Some(label.into());
         self
     }
 
@@ -534,7 +542,10 @@ impl RenderOnce for MessageScroller {
             .id((root_id.clone(), "viewport"))
             // Announce appended rows as a log region, like shadcn's
             // `role="log"` transcript content.
-            .role(Role::Log)
+            .map(|this| match self.list_label {
+                Some(label) => this.role(Role::List).aria_label(label),
+                None => this.role(Role::Log),
+            })
             .size_full()
             .min_h_0()
             .min_w_0()

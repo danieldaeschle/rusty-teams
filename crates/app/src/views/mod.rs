@@ -1,15 +1,24 @@
 pub mod add_team_members_dialog;
 #[cfg(test)]
+mod button_speech_tests;
+#[cfg(test)]
 mod chat_list_menu_tests;
+#[cfg(test)]
+mod chat_list_speech_tests;
 pub mod cold_start_email;
 pub mod connection_banner;
 pub mod join_team_page;
+mod manage_team_channels;
 pub mod manage_team_page;
+mod manage_team_requests;
+mod manage_team_settings;
 mod manage_team_tags;
 #[cfg(test)]
 mod manage_team_tags_tests;
 #[cfg(test)]
 mod message_context_menu_tests;
+#[cfg(test)]
+mod message_speech_tests;
 pub mod notice_toast;
 #[cfg(test)]
 mod popup_tooltip_tests;
@@ -19,26 +28,28 @@ pub mod shortcuts_dialog;
 mod shortcuts_tests;
 pub mod splash;
 mod tag_dialog;
+#[cfg(test)]
+mod workflows_dialog_tests;
 
 #[cfg(test)]
 pub(crate) use app_calendar::views::calendar_picker;
 pub(crate) use app_calendar::views::{calendar_event_dialog, calendar_view};
 #[cfg(test)]
 pub(crate) use app_call::views::{
-    call_health, call_mic_meter, call_share_prompt, call_speaker, call_transcript, call_view,
-    call_window, share_panel,
+    call_banner, call_health, call_mic_meter, call_share_prompt, call_speaker, call_transcript,
+    call_view, call_window, share_panel,
 };
 pub(crate) use app_call::views::{call_pop_out, calls_page};
 pub(crate) use app_cards::views::dialog_overlay;
 pub(crate) use app_composer::views::composer;
 pub(crate) use app_conversation::views::{
-    call_controls, chat_pop_out, conversation, forward_dialog, quick_view_pane,
+    call_controls, chat_pop_out, conversation, forward_dialog, group_picture, quick_view_pane,
 };
 #[cfg(test)]
 pub(crate) use app_conversation::views::{
-    call_notice, call_people, find_panel, group_name, group_picture, jump_highlight,
-    message_actions, message_context_menu, message_row, pin_banner, post_card, proposal_card,
-    recap_tab, thread_post,
+    call_notice, call_people, find_panel, group_name, jump_highlight, message_actions,
+    message_context_menu, message_row, pin_banner, post_card, proposal_card, recap_tab,
+    thread_post,
 };
 #[cfg(test)]
 pub(crate) use app_people::views::new_chat;

@@ -5,7 +5,7 @@ use gpui_kit::Image;
 use serde::{Deserialize, Serialize};
 use teams_core::{
     AnnouncementBanner, Draft, FileKind, FileReference, HostedImage, LinkPreview, MentionInput,
-    MessageExtras, OBJECT_MARK, UploadedFile,
+    MessageExtras, OBJECT_MARK, ShareRole, UploadedFile,
 };
 
 use store::MessageImportance;
@@ -17,6 +17,8 @@ pub struct InlineImage {
     pub name: String,
     pub image: Arc<Image>,
     pub dimensions: Option<(u32, u32)>,
+    /// What the picture shows, for people who cannot see it.
+    pub alt: Option<String>,
 }
 
 /// One object in the text: uploaded bytes or a GIF or sticker the message links to.
@@ -33,6 +35,9 @@ pub struct OutgoingFile {
     pub kind: FileKind,
     pub reference: FileReference,
     pub uploaded: Option<UploadedFile>,
+    /// What the people of the chat may do with it. None when that is not up to this message.
+    #[serde(default)]
+    pub access: Option<ShareRole>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +104,15 @@ fn code_block_id(html: &str, index: usize) -> uuid::Uuid {
 }
 
 impl Outgoing {
+    /// The files the people of the chat may edit once the message is out.
+    pub fn files_to_edit(&self) -> Vec<UploadedFile> {
+        self.files
+            .iter()
+            .filter(|file| file.access == Some(ShareRole::Write))
+            .filter_map(|file| file.uploaded.clone())
+            .collect()
+    }
+
     /// A message of text alone, formatted as the composer would.
     pub fn from_markdown(text: &str) -> Self {
         Self {
@@ -132,10 +146,12 @@ impl Outgoing {
                 continue;
             }
             match objects.next() {
-                Some(OutgoingImage::Inline(_)) => {
+                Some(OutgoingImage::Inline(inline)) => {
                     uploaded += 1;
+                    let alt = inline.alt.as_deref().map(teams_core::escape_html);
+                    let alt = alt.map(|alt| format!("alt=\"{alt}\" ")).unwrap_or_default();
                     html.push_str(&format!(
-                        "<img src=\"../hostedContents/{uploaded}/$value\">"
+                        "<img {alt}src=\"../hostedContents/{uploaded}/$value\">"
                     ));
                 }
                 Some(OutgoingImage::Remote(remote)) => html.push_str(&remote.html()),

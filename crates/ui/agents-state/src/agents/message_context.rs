@@ -233,6 +233,8 @@ mod tests {
             writing: None,
             picture_known: false,
             read_from_server: false,
+            marked_unread: false,
+            mark_changed_at: None,
         });
         state
     }

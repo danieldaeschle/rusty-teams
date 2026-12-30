@@ -1,7 +1,9 @@
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{TitleBar, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -27,6 +29,7 @@ const APP_ICON_SIZE: f32 = 18.;
 const NAV_BUTTON_SIZE: f32 = 28.;
 const NAV_ICON_SIZE: f32 = 16.;
 const NAV_BUTTONS_GAP: f32 = 2.;
+const NAV_MENU_MARGIN: f32 = 4.;
 const NAV_BUTTONS_WIDTH: f32 = 2. * NAV_BUTTON_SIZE + NAV_BUTTONS_GAP;
 /// Room between the Forward arrow and the search field, as in Teams.
 const NAV_SEARCH_GAP: f32 = 8.;
@@ -110,9 +113,16 @@ pub fn update_button(
         UpdateStatus::Installing => true,
         UpdateStatus::UpToDate | UpdateStatus::Failed(_) => return None,
     };
+    let label = if installing {
+        tr("shell.restarting")
+    } else {
+        tr("shell.restart_to_update")
+    };
     Some(
         div()
             .id("title-update-restart")
+            .button_named(label.clone())
+            .aria_disabled(installing)
             .debug_selector(|| "shell/title-bar/update".into())
             .flex_none()
             .h(px(24.))
@@ -131,11 +141,7 @@ pub fn update_button(
                     .on_click(on_restart)
             })
             .when(installing, |button| button.opacity(0.7))
-            .child(if installing {
-                tr("shell.restarting")
-            } else {
-                tr("shell.restart_to_update")
-            })
+            .child(label)
             .into_any_element(),
     )
 }
@@ -229,9 +235,18 @@ pub struct TitleNav {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub on_step: NavStep,
+    /// Opens the list of places in that direction.
+    pub on_menu: NavStep,
+    pub menu: Option<(Direction, Entity<PopupMenu>)>,
 }
 
-fn nav_button(direction: Direction, enabled: bool, on_step: NavStep) -> AnyElement {
+fn nav_button(direction: Direction, enabled: bool, navigation: &TitleNav) -> AnyElement {
+    let (on_step, on_menu) = (navigation.on_step.clone(), navigation.on_menu.clone());
+    let menu = navigation
+        .menu
+        .as_ref()
+        .filter(|(open, _)| *open == direction)
+        .map(|(_, menu)| menu.clone());
     let (id, selector, glyph, tooltip) = match direction {
         Direction::Back => (
             "title-back",
@@ -251,9 +266,11 @@ fn nav_button(direction: Direction, enabled: bool, on_step: NavStep) -> AnyEleme
     } else {
         theme::text_muted().opacity(0.5)
     };
-    div()
+    let button = div()
         .id(id)
         .debug_selector(move || selector.into())
+        .button_named(tooltip.clone())
+        .aria_disabled(!enabled)
         .size(px(NAV_BUTTON_SIZE))
         .flex()
         .items_center()
@@ -268,8 +285,30 @@ fn nav_button(direction: Direction, enabled: bool, on_step: NavStep) -> AnyEleme
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::row_hover()))
                 .on_click(move |_, window, cx| on_step(direction, window, cx))
-        })
+                .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                    cx.stop_propagation();
+                    on_menu(direction, window, cx)
+                })
+        });
+    div()
+        .relative()
+        .child(button)
+        .children(menu.map(history_menu))
         .into_any_element()
+}
+
+fn history_menu(menu: Entity<PopupMenu>) -> Div {
+    div().absolute().top_full().left_0().child(deferred(
+        anchored()
+            .snap_to_window_with_margin(px(NAV_MENU_MARGIN))
+            .child(
+                div()
+                    .debug_selector(|| "shell/title-bar/history-menu".into())
+                    .occlude()
+                    .mt(px(NAV_MENU_MARGIN))
+                    .child(menu),
+            ),
+    ))
 }
 
 fn nav_buttons(navigation: TitleNav, left: f32) -> AnyElement {
@@ -283,12 +322,12 @@ fn nav_buttons(navigation: TitleNav, left: f32) -> AnyElement {
         .child(nav_button(
             Direction::Back,
             navigation.can_go_back,
-            navigation.on_step.clone(),
+            &navigation,
         ))
         .child(nav_button(
             Direction::Forward,
             navigation.can_go_forward,
-            navigation.on_step,
+            &navigation,
         ))
         .into_any_element()
 }
@@ -333,6 +372,10 @@ fn search_box(span: SearchSpan, search: TitleSearch) -> impl IntoElement {
     };
     h_flex()
         .id("title-search")
+        .button_named(joined([
+            tr("shell.search_hint"),
+            query.clone().unwrap_or_default(),
+        ]))
         .debug_selector(|| "shell/title-bar/search".into())
         .occlude()
         .absolute()
@@ -468,6 +511,14 @@ impl RenderOnce for TitleBarRow {
             .flex_none()
             .w_full()
             .child(bar)
+            // A narrow window has no arrows to hang the list on.
+            .children(
+                navigation
+                    .menu
+                    .clone()
+                    .filter(|_| nav_left.is_none())
+                    .map(|(_, menu)| history_menu(menu)),
+            )
             .children(nav_left.map(|left| nav_buttons(navigation, left)))
             .children(span.map(|span| search_box(span, search)))
     }
@@ -531,6 +582,8 @@ mod tests {
                         can_go_back: true,
                         can_go_forward: false,
                         on_step: Rc::new(|_, _, _| {}),
+                        on_menu: Rc::new(|_, _, _| {}),
+                        menu: None,
                     },
                     [
                         update_button(&UpdateStatus::Ready, move |_, _, _| {

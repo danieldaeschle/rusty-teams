@@ -492,3 +492,37 @@ async fn link_infos_are_fetched_once_per_url_and_internal_links_never() {
     );
     assert_eq!(*fake.link_info_calls.lock().unwrap(), 1);
 }
+#[tokio::test]
+async fn feedback_goes_to_the_bot_that_answered() {
+    use teams_core::BotReaction;
+
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &[BOT_GUID])];
+    let engine = card_engine(&fake, BOT_GUID).await;
+    let bot = engine.card_app(CHAT, "m0001", 0).await.unwrap();
+    engine
+        .feedback_form(&bot, CHAT, "m0001", BotReaction::Dislike)
+        .await
+        .unwrap();
+    let form = json!({"feedbackText": "Too long"});
+    engine
+        .submit_feedback(&bot, CHAT, "m0001", BotReaction::Like, &form)
+        .await
+        .unwrap();
+
+    let invokes = fake.invokes.lock().unwrap();
+    assert_eq!(invokes[0].name.as_deref(), Some("message/fetchTask"));
+    assert_eq!(
+        invokes[0].value,
+        json!({"data": {"actionName": "feedback", "actionValue": {"reaction": "dislike"}}})
+    );
+    assert_eq!(invokes[1].bot_id, BOT_GUID);
+    assert_eq!(invokes[1].name.as_deref(), Some("message/submitAction"));
+    assert_eq!(
+        invokes[1].value,
+        json!({"actionName": "feedback", "actionValue": {
+            "reaction": "like",
+            "feedback": "{\"feedbackText\":\"Too long\"}",
+        }})
+    );
+}

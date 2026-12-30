@@ -11,7 +11,6 @@ use super::{ConversationView, HEADER_COMPACT_GAP, HEADER_GAP, ViewMode};
 use crate::app_state::{AppState, Selection};
 use crate::call::has_group_room;
 use crate::data::Directory;
-use crate::find_in_chat::find_in_chat;
 use crate::i18n::tr;
 use crate::theme;
 use crate::views::avatar::status_glyph;
@@ -51,7 +50,7 @@ impl ConversationView {
                 .ghost()
                 .size(px(BUTTON_SIZE))
                 .rounded(px(8.))
-                .tooltip(find_in_chat())
+                .tooltip(self.find_label(cx))
                 .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx)))
                 .into_any_element(),
         )
@@ -228,6 +227,7 @@ impl ConversationView {
         let context = MenuContext::new(&self.app, cx);
         let view = cx.entity().downgrade();
         let details_label = self.details_label();
+        let find_label = self.find_label(cx);
         let copilot_label = self.copilot_offered(cx).then(|| self.copilot_label(cx));
         Some(
             Button::new(CHAT_HEADER_MORE_TAG)
@@ -244,6 +244,7 @@ impl ConversationView {
                             view.clone(),
                             copilot_label.clone(),
                             details_label.clone(),
+                            find_label.clone(),
                         )
                     } else {
                         popup
@@ -265,11 +266,12 @@ fn overflow_items(
     view: WeakEntity<ConversationView>,
     copilot_label: Option<String>,
     details_label: String,
+    find_label: String,
 ) -> PopupMenu {
     let (find_view, details_view) = (view.clone(), view.clone());
     popup
         .item(
-            PopupMenuItem::new(find_in_chat())
+            PopupMenuItem::new(find_label)
                 .icon(menu_icon(IconName::Search))
                 .on_click(move |_, window, cx| {
                     find_view

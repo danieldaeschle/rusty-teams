@@ -110,8 +110,9 @@ pub struct ResentMessage {
     pub message_id: Option<String>,
 }
 
-/// The conversation to refresh and, only if this pass posted, the delivery to confirm.
-type ResendUpdate = (String, Option<ResentMessage>);
+/// The conversation to refresh, the delivery to confirm if this pass posted, and why the people of
+/// the chat cannot edit a file.
+type ResendUpdate = (String, Option<ResentMessage>, Option<teams_core::Error>);
 
 /// What the message of this outbox row is posted with, on every try.
 pub fn client_message_id(outbox_id: &str) -> Option<String> {
@@ -467,19 +468,55 @@ async fn resend_record(
     mut record: OutboxRecord,
     claimed: &Claimed,
 ) -> ResendUpdate {
-    let store = engine.store();
+    let mut refused = None;
     let outcome = match outgoing_of(&record) {
-        Some(outgoing) => resend(engine, &mut record, &outgoing, claimed).await,
+        Some(outgoing) => {
+            let outcome = resend(engine, &mut record, &outgoing, claimed).await;
+            // Before the row goes, so a quit in between does not lose it. Without a row the user
+            // took the message back.
+            let kept = engine.store().outbox_conversation(&record.id);
+            if outcome.is_ok() && matches!(kept, Ok(Some(_))) {
+                let files = outgoing.files_to_edit();
+                refused = share_to_edit(engine, &record.conversation_id, &files)
+                    .await
+                    .err();
+            }
+            outcome
+        }
         None => Err(app_base::ui_locale::tr("state.outbox.unreadable")),
     };
-    settle_resend(store, record, outcome)
+    let (conversation_id, posted) = settle_resend(engine.store(), record, outcome);
+    (conversation_id, posted, refused)
+}
+
+pub fn share_error_text(error: &teams_core::Error) -> String {
+    app_base::ui_locale::tr(match error {
+        teams_core::Error::Graph(graph::Error::SharingDenied(_)) => "attachments.not_shared",
+        _ => "attachments.share_failed",
+    })
+}
+
+/// Tries every file, and returns the first error.
+async fn share_to_edit(
+    engine: &Engine,
+    conversation_id: &str,
+    files: &[teams_core::UploadedFile],
+) -> teams_core::Result<()> {
+    let mut outcome = Ok(());
+    for file in files {
+        let shared = engine
+            .share_with_chat(conversation_id, file, teams_core::ShareRole::Write)
+            .await;
+        outcome = outcome.and(shared.map(|_| ()));
+    }
+    outcome
 }
 
 fn settle_resend(
     store: &Store,
     record: OutboxRecord,
     outcome: Result<Option<Delivered>, String>,
-) -> ResendUpdate {
+) -> (String, Option<ResentMessage>) {
     let conversation_id = store
         .outbox_conversation(&record.id)
         .ok()
@@ -942,7 +979,7 @@ impl AppState {
                         let settled = if replay_row(&store, &held, &record.id) {
                             resend_record(&engine, record, &claimed).await
                         } else {
-                            (conversation_id.clone(), None)
+                            (conversation_id.clone(), None, None)
                         };
                         let _ = finished.send(settled);
                     }
@@ -1002,7 +1039,7 @@ impl AppState {
                             )
                             .await;
                         }
-                        let _ = finished.send((conversation_id.clone(), None));
+                        let _ = finished.send((conversation_id.clone(), None, None));
                     }
                 });
             }
@@ -1021,8 +1058,12 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         cx.spawn(async move |this, cx| {
-            while let Some((conversation_id, posted)) = finished_conversations.recv().await {
+            while let Some((conversation_id, posted, refused)) = finished_conversations.recv().await
+            {
                 this.update(cx, |state, cx| {
+                    if let Some(error) = refused {
+                        state.edit_access_refused(&error, cx);
+                    }
                     state.outbox_update(conversation_id, posted, cx)
                 })
                 .ok();
@@ -1041,6 +1082,49 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    /// For a message that just went out and still has its outbox row.
+    pub fn give_sent_edit_access(&self, outbox_id: &str, cx: &mut Context<Self>) {
+        let Ok(Some(chat)) = self.store.outbox_conversation(outbox_id) else {
+            return;
+        };
+        let records = self
+            .store
+            .outbox_for_conversation(&chat)
+            .unwrap_or_default();
+        let files = (records.iter().find(|record| record.id == outbox_id))
+            .and_then(outgoing_of)
+            .map(|outgoing| outgoing.files_to_edit())
+            .unwrap_or_default();
+        self.give_edit_access(chat, files, cx);
+    }
+
+    /// Lets the people of a chat edit the files of a message that just went out.
+    pub fn give_edit_access(
+        &self,
+        conversation_id: String,
+        files: Vec<teams_core::UploadedFile>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(engine) = self.engine.clone().filter(|_| !files.is_empty()) else {
+            return;
+        };
+        let shared =
+            runtime::spawn(async move { share_to_edit(&engine, &conversation_id, &files).await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Err(error)) = shared.await {
+                this.update(cx, |state, cx| state.edit_access_refused(&error, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn edit_access_refused(&mut self, error: &teams_core::Error, cx: &mut Context<Self>) {
+        self.diagnostics
+            .record(format!("outbox: edit access not given: {error}"));
+        self.raise_notice(share_error_text(error), None, cx);
     }
 
     pub fn outbox_changed(&mut self, conversation_id: String, cx: &mut Context<Self>) {
@@ -1190,6 +1274,7 @@ mod tests {
                 name: "shot.png".to_owned(),
                 image: Arc::new(Image::from_bytes(ImageFormat::Png, bytes)),
                 dimensions: None,
+                alt: None,
             })
         };
         Outgoing {
@@ -1233,6 +1318,7 @@ mod tests {
                 name: "plan.pdf".to_owned(),
             },
             uploaded: None,
+            access: None,
         });
         assert!(ensure_personal_sendable(OutboxTarget::Flat, &outgoing).is_err());
     }
@@ -1397,6 +1483,7 @@ mod tests {
                 name: "report.pdf".into(),
             },
             uploaded: None,
+            access: None,
         });
         let mut sent = message("me", 31, "");
         sent.attachments_json = r#"[{"content_type":"reference","id":"GUID-1","url":"https://files.example/share","name":"report.pdf","text":null}]"#.into();

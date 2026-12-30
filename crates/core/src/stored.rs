@@ -780,9 +780,14 @@ impl FileCard {
         }
         let url = crate::call_event::sharepoint_thumbnail_url(&self.open_url).or_else(|| {
             (self.kind == FileKind::Image)
-                .then(|| chatsvc::personal::personal_file_url(&self.open_url))
+                .then(|| {
+                    chatsvc::personal::personal_file_url(&self.open_url)
+                        .and_then(|url| chatsvc::personal::personal_image_url(&url))
+                        .or_else(|| {
+                            chatsvc::personal::personal_content_download_url(&self.open_url)
+                        })
+                })
                 .flatten()
-                .and_then(|url| chatsvc::personal::personal_image_url(&url))
         })?;
         Some(ImageRef {
             id: format!("file-preview-{}", self.open_url),
@@ -802,12 +807,20 @@ pub fn files(record: &MessageRecord) -> Vec<FileCard> {
 pub fn files_from_attachments(all: &[AttachmentInfo]) -> Vec<FileCard> {
     all.iter()
         .filter(|attachment| attachment.is_file())
-        .map(|attachment| FileCard {
-            kind: attachment.file_kind(),
-            name: attachment.name.clone().unwrap_or_default(),
-            content_type: attachment.content_type.clone(),
-            size: attachment.size,
-            open_url: attachment.url.clone().unwrap_or_default(),
+        .map(|attachment| {
+            let raw_url = attachment.url.clone().unwrap_or_default();
+            let open_url = attachment
+                .id
+                .as_deref()
+                .and_then(|id| crate::native::with_personal_item_fragment(&raw_url, id))
+                .unwrap_or(raw_url);
+            FileCard {
+                kind: attachment.file_kind(),
+                name: attachment.name.clone().unwrap_or_default(),
+                content_type: attachment.content_type.clone(),
+                size: attachment.size,
+                open_url,
+            }
         })
         .chain(all.iter().filter_map(|attachment| {
             Some(FileCard {
@@ -2001,6 +2014,13 @@ mod tests {
             "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-example/views/original"
         );
         assert_eq!(card("report.pdf", ams).preview(), None);
+        let onedrive = "https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/Documents/Microsoft%20Teams%20Chat%20Files/shot.png#itemid=11111111-2222-3333-4444-555555555555";
+        let onedrive_preview = card("shot.png", onedrive).preview().unwrap();
+        assert_eq!(
+            onedrive_preview.url,
+            "https://my.microsoftpersonalcontent.com/personal/0123456789abcdef/_layouts/15/download.aspx?UniqueId=11111111-2222-3333-4444-555555555555&Translate=false&ApiVersion=2.0"
+        );
+        assert_eq!(card("report.pdf", onedrive).preview(), None);
     }
 
     #[test]

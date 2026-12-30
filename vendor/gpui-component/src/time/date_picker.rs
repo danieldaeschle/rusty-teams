@@ -175,6 +175,8 @@ pub struct DatePickerState {
     time_field: Entity<TimeFieldState>,
     time_field_pushed: bool,
     _subscriptions: Vec<Subscription>,
+    /// Closes a calendar that was opened without a mouse when the focus goes elsewhere.
+    _close_on_leave: Option<Subscription>,
     /// The first day of the week. Defaults to Sunday.
     first_day_of_week: Weekday,
     bounds: Bounds<Pixels>,
@@ -250,6 +252,7 @@ impl DatePickerState {
             time_field,
             time_field_pushed: false,
             _subscriptions,
+            _close_on_leave: None,
             first_day_of_week: Weekday::Sun,
             bounds: Bounds::default(),
         }
@@ -465,7 +468,27 @@ impl DatePickerState {
             self.focus_back_if_need(window, cx);
         }
         self.open = open;
+        // A notify of this state does not redraw a cached view around the picker.
+        window.refresh();
         cx.notify();
+    }
+
+    /// Opens or closes without a mouse: no click elsewhere will close the calendar.
+    fn set_open_by_request(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_open(open, window, cx);
+        let state = cx.entity().downgrade();
+        self._close_on_leave = open.then(|| {
+            window.on_focus_out(&self.focus_handle, cx, move |_, window, cx| {
+                if !window.is_window_active() {
+                    return;
+                }
+                // The focus moves while a frame is drawn, too early to ask for another one.
+                let state = state.clone();
+                window.defer(cx, move |window, cx| {
+                    _ = state.update(cx, |state, cx| state.set_open(false, window, cx));
+                });
+            })
+        });
     }
 
     fn on_escape(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
@@ -572,6 +595,7 @@ pub struct DatePicker {
     state: Entity<DatePickerState>,
     cleanable: bool,
     placeholder: Option<SharedString>,
+    accessibility_label: Option<SharedString>,
     size: Size,
     number_of_months: usize,
     presets: Option<Vec<DateRangePreset>>,
@@ -630,6 +654,7 @@ impl DatePicker {
             state: state.clone(),
             cleanable: false,
             placeholder: None,
+            accessibility_label: None,
             size: Size::default(),
             style: StyleRefinement::default(),
             number_of_months: 1,
@@ -643,6 +668,12 @@ impl DatePicker {
     /// Set the placeholder of the date picker, default: "".
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// Set the name that assistive technology announces, beside the chosen date.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -722,9 +753,12 @@ impl RenderOnce for DatePicker {
             .when(state.date.is_some(), |this| {
                 this.aria_value(display_title.clone())
             })
+            .when_some(self.accessibility_label, |this, label| {
+                this.aria_label(label)
+            })
             .disabled(self.disabled)
             .on_open_change(move |open, window, cx| {
-                picker_state.update(cx, |state, cx| state.set_open(open, window, cx));
+                picker_state.update(cx, |state, cx| state.set_open_by_request(open, window, cx));
             })
             .key_context(CONTEXT)
             .on_action(window.listener_for(&self.state, DatePickerState::on_delete))

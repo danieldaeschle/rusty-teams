@@ -165,7 +165,7 @@ pub fn apply_locale(locale: &str) {
         scoped
     });
     // The catalog language of a test thread stays on that thread, so tests that read text
-    // without the lock never see another test's language.
+    // without the guard never see another test's language.
     // `gpui_kit` shares the same process-wide `rust_i18n` language, so it is left alone too.
     if !thread_scoped {
         rust_i18n::set_locale(locale);
@@ -199,7 +199,7 @@ fn parse(text: &str) -> LocalePreference {
     LocalePreference::default()
 }
 
-/// The language `tr` reads text in: the test thread's own language under a locale lock.
+/// The language `tr` reads text in: a test's own language while it holds a [`LocaleTestGuard`].
 pub fn active_language() -> String {
     THREAD_LOCALE
         .with(|cell| cell.borrow().clone())
@@ -242,7 +242,7 @@ pub fn platform_keys(text: &str) -> String {
     if cfg!(target_os = "macos") {
         with_mac_keys(text)
     } else {
-        text.to_owned()
+        text.replace("Ctrl", &tr("shortcuts.key.ctrl"))
     }
 }
 
@@ -292,11 +292,11 @@ pub fn localize_notice(payload: &str) -> String {
     }
 }
 
-/// Held by a test that reads or sets the UI language. It serialises such tests (the language of
-/// `gpui_kit` is global) and keeps the catalog language on this thread, starting in English.
+/// Held by a test that reads or sets the UI language, which then belongs to this thread alone, so
+/// such tests run side by side. The guard cannot move to another thread.
 #[doc(hidden)]
 pub struct LocaleTestGuard {
-    _lock: std::sync::MutexGuard<'static, ()>,
+    _thread: std::marker::PhantomData<*const ()>,
 }
 
 impl Drop for LocaleTestGuard {
@@ -305,12 +305,14 @@ impl Drop for LocaleTestGuard {
     }
 }
 
+/// Gives the test its own language, starting in English. Nothing waits for another test.
 #[doc(hidden)]
 pub fn locale_test_lock() -> LocaleTestGuard {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    THREAD_LOCALE.with(|cell| *cell.borrow_mut() = Some("en".to_owned()));
-    LocaleTestGuard { _lock: lock }
+    let held = THREAD_LOCALE.with(|cell| cell.replace(Some("en".to_owned())));
+    assert!(held.is_none(), "this test already holds its language");
+    LocaleTestGuard {
+        _thread: std::marker::PhantomData,
+    }
 }
 
 #[cfg(test)]
@@ -516,9 +518,25 @@ mod tests {
         let _guard = locale_test_lock();
         apply_locale("de");
         assert_eq!(tr("common.cancel"), "Abbrechen");
-        // A test that holds no lock reads the process-wide language, which stays English.
+        // A test that holds no guard reads the process-wide language, which stays English.
         let elsewhere = std::thread::spawn(|| tr("common.cancel")).join().unwrap();
         assert_eq!(elsewhere, "Cancel");
+    }
+
+    #[test]
+    fn two_tests_hold_a_language_of_their_own_at_once() {
+        let _guard = locale_test_lock();
+        apply_locale("de");
+        assert_eq!(tr("common.cancel"), "Abbrechen");
+        let (sender, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _guard = locale_test_lock();
+            apply_locale("fr");
+            let _ = sender.send(tr("common.cancel"));
+        });
+        let elsewhere = answer.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(elsewhere.as_deref(), Ok("Annuler"));
+        assert_eq!(tr("common.cancel"), "Abbrechen");
     }
 
     fn rust_sources(directory: &std::path::Path, out: &mut Vec<PathBuf>) {
@@ -786,8 +804,10 @@ mod tests {
         let _guard = locale_test_lock();
         apply_locale("en");
         assert_eq!(tr("common.cancel"), "Cancel");
+        assert_eq!(tr("sidebar.delete_section"), "Remove section");
         apply_locale("de");
         assert_eq!(tr("common.cancel"), "Abbrechen");
+        assert_eq!(tr("sidebar.delete_section"), "Abschnitt entfernen");
     }
 
     #[test]

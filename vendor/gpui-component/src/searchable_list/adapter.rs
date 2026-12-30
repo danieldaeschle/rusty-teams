@@ -1,4 +1,7 @@
-use gpui::{AnyElement, App, Context, IntoElement, ParentElement as _, Styled as _, Window, div};
+use gpui::{
+    AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    div,
+};
 
 use crate::{
     ActiveTheme, Disableable as _, Icon, IconName, IndexPath, Sizable as _, Size, StyleSized as _,
@@ -71,6 +74,10 @@ impl<D: SearchableListDelegate + 'static> ListDelegate for SearchableListAdapter
 
     fn items_count(&self, section: usize, _: &App) -> usize {
         self.delegate.items_count(section)
+    }
+
+    fn item_label(&self, ix: IndexPath, _: &App) -> Option<SharedString> {
+        self.delegate.item(ix).map(|item| item.title())
     }
 
     fn render_section_header(

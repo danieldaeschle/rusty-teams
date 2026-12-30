@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, Size, h_flex, v_flex};
@@ -534,6 +535,8 @@ impl Composer {
         Some(
             div()
                 .id("composer-post-announcement")
+                .button_named(tr(ANNOUNCEMENT_TOOLTIP))
+                .aria_toggled(active.into())
                 .debug_selector(|| POST_ANNOUNCEMENT_TOGGLE_TAG.into())
                 .size(px(COMPOSER_BUTTON_SIZE))
                 .flex_none()
@@ -574,6 +577,8 @@ impl Composer {
                 let selected = color == draft.color && draft.image.is_none();
                 div()
                     .id(ElementId::Name(format!("composer-banner-{color}").into()))
+                    .button_named(color_label(color))
+                    .aria_toggled(selected.into())
                     .size(px(SWATCH_SIZE))
                     .rounded_full()
                     .border(px(SWATCH_RING))
@@ -598,6 +603,8 @@ impl Composer {
                 let selected = draft.image.is_some();
                 div()
                     .id("composer-banner-image")
+                    .button_named(tr(BANNER_IMAGE_TOOLTIP))
+                    .aria_toggled(selected.into())
                     .size(px(SWATCH_SIZE))
                     .flex()
                     .items_center()
@@ -630,6 +637,7 @@ impl Composer {
                                     .appearance(false)
                                     .bordered(false)
                                     .text_center()
+                                    .placeholder_color(white().opacity(0.8))
                                     .h(px(HEADLINE_SIZE * HEADLINE_LINE))
                                     .line_height(px(HEADLINE_SIZE * HEADLINE_LINE))
                                     .with_size(Size::Size(px(HEADLINE_SIZE / INPUT_TEXT_SCALE))),
@@ -663,6 +671,7 @@ impl Composer {
         });
         let close = div()
             .id("composer-post-close")
+            .button_named(tr("common.close"))
             .size(px(28.))
             .flex_none()
             .flex()
@@ -736,6 +745,8 @@ impl Composer {
             .child(
                 div()
                     .id("composer-post-send")
+                    .button_named(tr(POST_LABEL))
+                    .aria_disabled(!can_send)
                     .debug_selector(|| POST_CARD_SEND_TAG.into())
                     .h(px(COMPOSER_BUTTON_SIZE))
                     .px(px(14.))

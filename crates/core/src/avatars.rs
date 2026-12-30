@@ -365,9 +365,8 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
-    /// Keeps a picture this app just set, so the chat shows it without fetching it back.
-    pub(crate) fn cache_chat_picture(&self, picture_url: &str, jpeg: Vec<u8>) -> Result<()> {
-        let key = chat_picture_key(picture_url);
+    /// Keeps a picture this app just set, so the chat or team shows it without fetching it back.
+    pub(crate) fn cache_picture(&self, key: String, jpeg: Vec<u8>) -> Result<()> {
         let Some((bytes, content_type)) = fitted_picture(jpeg, "image/jpeg".to_owned()) else {
             return Ok(());
         };

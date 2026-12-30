@@ -1,3 +1,6 @@
+// The Windows app does not use this crate, and these tests take 97 s there, 5 s on Linux.
+#![cfg(not(windows))]
+
 mod common;
 
 use std::sync::atomic::Ordering;

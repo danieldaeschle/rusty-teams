@@ -138,7 +138,7 @@ const MAX_ARRIVAL_PICTURES: usize = 4;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preview {
     Text(String),
-    /// Text with org emoji, whose pictures the toast draws in place of their `:name:`.
+    /// Text with org emoji, whose pictures the toast draws in place of their `:name:`, or mentions.
     EmojiText(TextPreview),
     Image,
 }
@@ -155,6 +155,13 @@ impl Preview {
     pub fn emoji(&self) -> &[PreviewEmoji] {
         match self {
             Preview::EmojiText(preview) => &preview.emoji,
+            Preview::Text(_) | Preview::Image => &[],
+        }
+    }
+
+    pub fn mentions(&self) -> &[std::ops::Range<usize>] {
+        match self {
+            Preview::EmojiText(preview) => &preview.mentions,
             Preview::Text(_) | Preview::Image => &[],
         }
     }
@@ -534,6 +541,7 @@ mod tests {
         let preview = Preview::EmojiText(TextPreview {
             text: ":ship:".into(),
             emoji: vec![emoji("https://example.com/ship.png"), emoji(&org)],
+            ..TextPreview::default()
         });
         let fetched: Vec<_> = preview
             .arrival_pictures()
@@ -558,6 +566,7 @@ mod tests {
         let preview = Preview::EmojiText(TextPreview {
             text: "abcdef".into(),
             emoji,
+            ..TextPreview::default()
         });
         let fetched: Vec<_> = preview
             .arrival_pictures()

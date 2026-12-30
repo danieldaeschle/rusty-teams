@@ -498,6 +498,62 @@ impl Session {
         .await
     }
 
+    /// One strictly native Graph metadata request for a selected archive.
+    /// The caller owns the original session key and overall deadline;
+    /// continuation capabilities are opaque and collection/epoch-bound.
+    /// No redirect/replay/fallback, content, new scope, or raw response.
+    pub async fn read_archive_metadata(
+        &self,
+        expected_key: (u64, u64),
+        request: &crate::ArchiveMetadataRequest<'_>,
+        cancelled: &AtomicBool,
+        operation_deadline: tokio::time::Instant,
+    ) -> std::result::Result<crate::ArchiveMetadataReply, crate::ArchiveMetadataError> {
+        use crate::{
+            AccessOverviewError, ArchiveMetadataError, strict_archive_metadata, strict_content,
+            strict_permissions,
+        };
+        if !strict_content::current(self, expected_key, cancelled) {
+            return Err(ArchiveMetadataError::Stopped);
+        }
+        // Validate the fixed endpoint and cursor before credential lookup.
+        request
+            .url(expected_key)
+            .map_err(ArchiveMetadataError::from)?;
+        let deadline = operation_deadline.min(strict_permissions::deadline());
+        if tokio::time::Instant::now() >= deadline {
+            return Err(ArchiveMetadataError::Limit);
+        }
+        if !self.strict_permission_work() {
+            return Err(ArchiveMetadataError::Unsupported);
+        }
+        let client = strict_content::client().ok_or(ArchiveMetadataError::Unavailable)?;
+        let scope = Scope::graph("Files.ReadWrite");
+        let token = tokio::time::timeout_at(deadline, self.strict_permission_token(&scope))
+            .await
+            .map_err(|_| ArchiveMetadataError::Limit)?
+            .map_err(ArchiveMetadataError::from)?;
+        if !strict_content::current(self, expected_key, cancelled) {
+            return Err(ArchiveMetadataError::Stopped);
+        }
+        let result = strict_archive_metadata::read(
+            client,
+            self,
+            expected_key,
+            request,
+            cancelled,
+            &token,
+            deadline,
+        )
+        .await;
+        if matches!(&result, Err(AccessOverviewError::Unauthorized))
+            && strict_content::current(self, expected_key, cancelled)
+        {
+            self.reject_strict_permission_token_if_current(expected_key, cancelled, &scope, &token);
+        }
+        result.map_err(ArchiveMetadataError::from)
+    }
+
     /// Key shared by clones of the same session/tenant, distinct across [`Session::with_transport`]
     /// and [`Session::in_tenant`], and bumped on [`Session::end_token_cooldowns`] / [`Session::close`].
     pub fn cache_key(&self) -> (u64, u64) {
@@ -774,9 +830,11 @@ impl Session {
     }
 
     /// Lets the next request for every scope wait for a token again, e.g. right after sign-in.
+    /// What Microsoft refused before then says nothing about the new login.
     pub fn end_token_cooldowns(&self) {
         self.cache_epoch.fetch_add(1, Ordering::AcqRel);
         self.no_token_until.lock().unwrap().clear();
+        self.login_ended.clear();
     }
 
     async fn find_token_and_run(
@@ -1631,6 +1689,22 @@ mod tests {
         let guard = independent.epoch_guard(independent.cache_key()).unwrap();
         drop(independent);
         assert!(!guard.is_current());
+    }
+
+    /// The user signed in, but not every refused scope was asked for since.
+    #[tokio::test]
+    async fn refusals_from_before_a_sign_in_do_not_ask_for_another() {
+        let session =
+            Session::with_transport(ScriptedTab::answering(vec![]), SessionConfig::default())
+                .await
+                .unwrap();
+        let reason = "teams: invalid_grant: AADSTS70043: sign-in frequency";
+        session.login_ended.token_refused("mail", reason);
+        assert!(session.login_ended_for().is_some());
+        session.end_token_cooldowns();
+        assert_eq!(session.login_ended_for(), None);
+        session.login_ended.token_refused("mail", reason);
+        assert!(session.login_ended_for().is_some());
     }
 
     #[tokio::test]

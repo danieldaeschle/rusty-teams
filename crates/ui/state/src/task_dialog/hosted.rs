@@ -16,6 +16,7 @@ use super::sdk::{self, Effect, HostContext, HostPage};
 use super::{UrlDialog, UrlDialogFrame, UrlDialogNext};
 use crate::app_state::AppState;
 use crate::backend::Engine;
+use crate::card_actions::CardTask;
 use crate::{notify, runtime, theme};
 
 static NEXT_DIALOG: AtomicU64 = AtomicU64::new(1);
@@ -405,9 +406,10 @@ async fn apply(
         Effect::Submit(result) => {
             let scope = dialog.scope.clone();
             let recipient = dialog.recipient.clone();
+            let task = CardTask::of_dialog(dialog.feedback, result);
             let next = state
                 .update(cx, |state, cx| {
-                    state.submit_url_dialog(scope, recipient, result, cx)
+                    state.submit_url_dialog(scope, recipient, task, cx)
                 })
                 .await;
             match next {

@@ -71,6 +71,10 @@ pub struct ChatRecord {
     /// stored ones; no `last_read_at` then means never read. Without it the later of the stored
     /// and the given read time counts.
     pub read_from_server: bool,
+    /// Not stored: the user marked the chat as unread, here or on another device.
+    pub marked_unread: bool,
+    /// Not stored: when that mark was last set or removed.
+    pub mark_changed_at: Option<DateTime<Utc>>,
 }
 
 impl ChatRecord {
@@ -450,6 +454,7 @@ pub struct TeamRights {
     pub edit_channel: bool,
     pub delete_channel: bool,
     pub leave: bool,
+    pub add_workflow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

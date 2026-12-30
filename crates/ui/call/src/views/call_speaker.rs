@@ -142,9 +142,5 @@ pub fn speaker_volume_item(app: &Entity<AppState>, volume: Entity<SpeakerVolume>
         .aria_label(tr("calls.chrome.mute_speaker"))
         .toggled_when(move |cx| shown.read(cx).call_speaker().heard() == 0)
         .keep_open(true)
-        .on_click(move |_, _, cx| {
-            app.update(cx, |state, cx| {
-                state.set_call_speaker(state.call_speaker().toggled(), cx)
-            })
-        })
+        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.toggle_call_speaker(cx)))
 }

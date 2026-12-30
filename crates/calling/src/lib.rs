@@ -21,6 +21,7 @@ mod camera_pipewire_linux;
 pub mod candidates;
 pub mod captions;
 pub mod capture;
+mod co_organizers;
 pub mod composite;
 pub mod control;
 pub mod data_channel;
@@ -121,7 +122,10 @@ pub use breakout::BreakoutMove;
 pub use breakout_rooms::{BreakoutRoom, MeetingRooms, RoomPerson, RoomSettings, RoomsRequest};
 pub use call::{AcceptMode, CallOptions, CallReport, CallSpec, Click, PreparedCall, run_test_call};
 pub use camera::{CameraCaptureStats, CameraDevice, camera_entries};
-pub use captions::{CaptionEntry, CaptionState, SPOKEN_LANGUAGES, spoken_language};
+pub use captions::{
+    CaptionEntry, CaptionState, LanguageDetection, SPOKEN_LANGUAGES, spoken_language,
+};
+pub use co_organizers::{CoOrganizers, OptionPerson};
 pub use control::{
     CallCommand, CallControl, CallHandle, CallUpdate, MicStatus, Progress, call_channel,
 };
@@ -135,7 +139,7 @@ pub use health::{CallHealth, HealthSample, Limitation, NetworkLevel, TransportDe
 pub use hold::HoldState;
 pub use incoming_noise::set_incoming_noise_suppression;
 pub use level::SpeakingDetector;
-pub use meeting_options::{MeetingOptions, OptionPicks, OptionWrite};
+pub use meeting_options::{LabelChoice, LabelPick, MeetingOptions, OptionPicks, OptionWrite};
 pub use meeting_timer::{
     DEFAULT_TIMER_DURATION_MS, MAX_TIMER_DURATION_MS, MIN_TIMER_DURATION_MS, MeetingTimerAction,
     MeetingTimerState, TimerStatus, TimerTone, format_countdown, now_epoch_ms,

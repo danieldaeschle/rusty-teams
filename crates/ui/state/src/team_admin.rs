@@ -1,6 +1,10 @@
+use crate::channel_menu::OwnerMenu;
 use gpui_kit::*;
 use store::{ChannelAccess, TeamRights};
-use teams_core::{ChannelPrivacy, LeaveTeamOutcome, MAX_CHANNEL_NAME_LENGTH};
+use teams_core::{
+    ChannelPrivacy, GroupPicture, LeaveTeamOutcome, MAX_CHANNEL_NAME_LENGTH, TeamChange,
+    TeamPrivacy,
+};
 
 use crate::app_state::{AppState, Selection};
 
@@ -50,6 +54,12 @@ pub fn channel_deleted_notice(channel_name: &str) -> String {
     app_base::ui_locale::tr_with("state.team_admin.deleted", &[("name", channel_name)])
 }
 
+pub(crate) fn is_archived(team: &store::SidebarTeam) -> bool {
+    team.channels.iter().any(|channel| {
+        team.channel_access(&channel.id).post_lock == Some(store::ChannelLock::TeamArchived)
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelKind {
     General,
@@ -90,6 +100,22 @@ pub fn channel_admin(rights: TeamRights, kind: ChannelKind) -> ChannelAdmin {
     }
 }
 
+/// The texts after a change and after a failure.
+fn team_change_notices(change: &TeamChange) -> (Option<&'static str>, &'static str) {
+    match change {
+        TeamChange::Edit { .. } => (None, "state.team.change_failed"),
+        TeamChange::Archive { .. } => (
+            Some("state.team_admin.team_archived"),
+            "state.team_admin.team_archive_failed",
+        ),
+        TeamChange::Restore => (
+            Some("state.team_admin.team_restored"),
+            "state.team_admin.team_restore_failed",
+        ),
+        TeamChange::Delete => (None, "state.team.change_failed"),
+    }
+}
+
 impl AppState {
     pub fn team_rights(&self, team_id: &str) -> TeamRights {
         self.sidebar
@@ -127,15 +153,18 @@ impl AppState {
         channel_admin(team.rights, kind)
     }
 
-    pub fn channel_is_private(&self, channel_id: &str) -> bool {
+    pub fn channel_kind(&self, channel_id: &str) -> ChannelKind {
         self.sidebar
             .teams
             .iter()
             .flat_map(|team| &team.channels)
             .find(|channel| channel.id == channel_id)
-            .is_some_and(|channel| {
-                ChannelKind::of(false, channel.membership_type.as_deref()) == ChannelKind::Private
-            })
+            .map(|channel| ChannelKind::of(false, channel.membership_type.as_deref()))
+            .unwrap_or(ChannelKind::Standard)
+    }
+
+    pub fn channel_is_private(&self, channel_id: &str) -> bool {
+        self.channel_kind(channel_id) == ChannelKind::Private
     }
 
     pub fn load_channel_description(
@@ -237,6 +266,9 @@ impl AppState {
                 let notice = self.notice_count;
                 let target = id.clone();
                 let combined = details.is_some();
+                let description = details
+                    .as_ref()
+                    .and_then(|(_, description)| description.clone());
                 let result = crate::runtime::spawn(async move {
                     if let Some((name, description)) = details {
                         engine
@@ -257,6 +289,11 @@ impl AppState {
                     let _ = this.update(cx, |state, cx| {
                         state.saving_channel_layouts.remove(&id);
                         cx.notify();
+                        if error.is_none()
+                            && let Some(description) = description
+                        {
+                            state.keep_channel_description(&id, description, cx);
+                        }
                         if state.notice.as_ref().is_some_and(|n| n.id == notice) {
                             state.dismiss_notice(cx);
                         }
@@ -292,15 +329,22 @@ impl AppState {
         description: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let Some(Some(engine)) = self.chat_action_engine(cx) else {
+        let Some(engine) = self.chat_action_engine(cx) else {
             return;
         };
+        let Some(engine) = engine else {
+            if let Some(description) = description {
+                self.keep_channel_description(channel_id, description.to_owned(), cx);
+            }
+            return;
+        };
+        let saved = description.map(|text| (channel_id.to_owned(), text.to_owned()));
         let (channel_id, name, description) = (
             channel_id.to_owned(),
             name.map(str::to_owned),
             description.map(str::to_owned),
         );
-        self.run_channel_action(
+        self.run_channel_action_settled(
             edit_channel_failure(),
             async move {
                 engine
@@ -308,6 +352,11 @@ impl AppState {
                     .await
             },
             |_, _| {},
+            move |state, cx| {
+                if let Some((channel_id, description)) = saved {
+                    state.keep_channel_description(&channel_id, description, cx);
+                }
+            },
             None,
             cx,
         );
@@ -377,6 +426,137 @@ impl AppState {
                 None => {
                     let notice = app_base::ui_locale::tr("state.team_admin.leave_channel_failed");
                     state.raise_notice(notice, None, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn owner_menu(&self, team_id: &str) -> OwnerMenu {
+        let team = self
+            .sidebar
+            .teams
+            .iter()
+            .find(|team| team.team.id == team_id);
+        let Some(team) = team else {
+            return OwnerMenu::None;
+        };
+        let archived = is_archived(team);
+        // Of an archived team only an owner can leave.
+        match (team.rights.owner, archived && team.rights.leave) {
+            (true, _) => OwnerMenu::Active,
+            (_, true) => OwnerMenu::Archived,
+            _ => OwnerMenu::None,
+        }
+    }
+
+    pub fn load_team_description(
+        &self,
+        team_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<String>> {
+        // The General channel has the description of the team.
+        match self.store.team_thread_id(team_id).ok().flatten() {
+            Some(general) => self.load_channel_description(&general, cx),
+            None => Task::ready(None),
+        }
+    }
+
+    pub fn load_team_privacy(
+        &self,
+        team_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<TeamPrivacy>> {
+        if self.mode.demo {
+            return Task::ready(Some(TeamPrivacy::Private));
+        }
+        let Some(engine) = self.engine.clone() else {
+            return Task::ready(None);
+        };
+        let team_id = team_id.to_owned();
+        let receiver = crate::runtime::spawn(async move { engine.team_privacy(&team_id).await });
+        let log = self.diagnostics.clone();
+        cx.spawn(async move |_, _| match receiver.await {
+            Ok(Ok(privacy)) => privacy,
+            Ok(Err(error)) => {
+                log.record(format!("edit team: privacy failed: {error}"));
+                None
+            }
+            Err(_) => None,
+        })
+    }
+
+    pub fn set_team_picture(
+        &mut self,
+        team_id: &str,
+        picture: GroupPicture,
+        cx: &mut Context<Self>,
+    ) {
+        if self.team_picture_in_flight(team_id) {
+            return;
+        }
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let Some(engine) = engine else {
+            self.directory.set_avatar(
+                &teams_core::team_avatar_key(team_id),
+                crate::data::avatar_state_from("image/jpeg", picture.jpeg, false),
+            );
+            self.release_retired_avatar_textures(cx);
+            cx.emit(crate::app_state::AppEvent::Directory);
+            cx.notify();
+            return;
+        };
+        let team_id = team_id.to_owned();
+        self.pictures_in_flight.insert(team_id.clone());
+        let (failed_id, done_id) = (team_id.clone(), team_id.clone());
+        self.run_chat_action(
+            app_base::ui_locale::tr("state.label.change_picture"),
+            async move { engine.set_team_picture(&team_id, picture).await },
+            move |state, cx| {
+                state.pictures_in_flight.remove(&failed_id);
+                cx.notify();
+            },
+            move |state, cx| {
+                state.pictures_in_flight.remove(&done_id);
+                cx.notify();
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub fn team_picture_in_flight(&self, team_id: &str) -> bool {
+        self.pictures_in_flight.contains(team_id)
+    }
+
+    pub fn change_team(&mut self, team_id: &str, change: TeamChange, cx: &mut Context<Self>) {
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let team_id = team_id.to_owned();
+        let Some(engine) = engine else {
+            if change == TeamChange::Delete {
+                let _ = self.store.remove_team(&team_id);
+                self.after_leaving(cx);
+            }
+            return;
+        };
+        let (done, failed) = team_change_notices(&change);
+        let deleted = change == TeamChange::Delete;
+        let receiver =
+            crate::runtime::spawn(async move { engine.change_team(&team_id, change).await });
+        cx.spawn(async move |this, cx| {
+            let changed = matches!(receiver.await, Ok(Ok(())));
+            this.update(cx, |state, cx| {
+                if changed && deleted {
+                    state.after_leaving(cx);
+                }
+                let notice = if changed { done } else { Some(failed) };
+                if let Some(key) = notice {
+                    state.raise_notice(app_base::ui_locale::tr(key), None, cx);
                 }
             })
             .ok();

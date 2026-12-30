@@ -227,6 +227,10 @@ pub enum CallUpdate {
     Transcribing(bool),
     /// The spoken language the recorder works with, for captions and the transcript alike.
     SpokenLanguage(String),
+    LanguageDetected {
+        detection: crate::captions::LanguageDetection,
+        transcript_is_mine: bool,
+    },
     ConsentRequired(bool),
     Hold(HoldState),
     /// Sent after the local hold update, only in response to HoldForSwitch.

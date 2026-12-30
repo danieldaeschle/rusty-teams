@@ -164,6 +164,12 @@ impl ConversationView {
             None => self.send(outgoing, window, cx),
         }
     }
+    pub(super) fn read_kept_unread(&self, cx: &mut Context<Self>) {
+        if let Some(chat_id) = self.conversation_id() {
+            self.app
+                .update(cx, |state, cx| state.read_kept_unread(&chat_id, cx));
+        }
+    }
     pub(super) fn typing_root(&self) -> Option<String> {
         match self.current.as_ref().map(|current| &current.mode) {
             Some(ViewMode::Thread(root_id)) => Some(root_id.clone()),
@@ -460,6 +466,7 @@ impl ConversationView {
         ) {
             store.put_outbox(&record).ok();
         }
+        self.read_kept_unread(cx);
         self.notice = None;
         self.rebuild(false, cx);
         if self.in_feed() {
@@ -556,6 +563,46 @@ impl ConversationView {
                 )
                 .await
             }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = receiver.await;
+            settle_send(&this, &app, &id, conversation, result, cx);
+        })
+        .detach();
+    }
+    /// For a message that was prepared in a chat the user has left since then.
+    pub(super) fn send_to_other_chat(
+        &mut self,
+        conversation_id: String,
+        outgoing: Outgoing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.app.read(cx);
+        let Some(engine) = state.engine.clone() else {
+            return;
+        };
+        let (id, target) = (new_outbox_id(), OutboxTarget::Flat);
+        let record = outbox_record(&id, &conversation_id, target, None, &outgoing, Utc::now());
+        if let Some(record) = record {
+            state.store.put_outbox(&record).ok();
+        }
+        self.app.update(cx, |state, cx| {
+            state.read_kept_unread(&conversation_id, cx);
+            state.begin_outbox_compose(id.clone())
+        });
+        let (app, conversation, outbox_id) =
+            (self.app.clone(), conversation_id.clone(), id.clone());
+        let receiver = runtime::spawn(async move {
+            deliver(
+                &engine,
+                &outbox_id,
+                &conversation_id,
+                target,
+                None,
+                &outgoing,
+            )
+            .await
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = receiver.await;
@@ -711,6 +758,7 @@ impl ConversationView {
             error: String::new(),
         };
         let recipients_for_finish = user_ids.clone();
+        let to_edit = outgoing.files_to_edit();
         let (app, store) = (self.app.clone(), self.app.read(cx).store.clone());
         let outbox_id = new_outbox_id();
         app.update(cx, |state, _| state.begin_outbox_compose(outbox_id.clone()));
@@ -800,6 +848,9 @@ impl ConversationView {
                 ) = &result
                 {
                     state.outbox_changed(chat_id.clone(), cx);
+                }
+                if let Ok(NewChatResult::Sent { chat_id, .. }) = &result {
+                    state.give_edit_access(chat_id.clone(), to_edit, cx);
                 }
             });
             this.update_in(cx, |this, _, cx| {
@@ -976,11 +1027,13 @@ impl ConversationView {
             teams_core::Draft::from_spans_with_mentions(&spans, &teams_core::mentions(&record))
         };
         if in_chat {
-            // A chat edit keeps its people and bots; an Everyone mention stays text as before.
+            // A chat edit keeps its people, contacts and bots; an Everyone mention stays text as before.
             mentions.retain(|mention| {
                 matches!(
                     mention.target,
-                    graph::MentionTarget::User { .. } | graph::MentionTarget::Bot { .. }
+                    graph::MentionTarget::User { .. }
+                        | graph::MentionTarget::Contact { .. }
+                        | graph::MentionTarget::Bot { .. }
                 )
             });
         } else {
@@ -1395,6 +1448,9 @@ fn settle_send(
         let told = crate::agent_direct::delivery_result(&result);
         cx.update(|_, cx| crate::agent_api::settle_delivery(id, told, cx))
             .ok();
+    }
+    if matches!(result, Ok(Ok(_))) {
+        app.update(cx, |state, cx| state.give_sent_edit_access(id, cx));
     }
     let mut result = Some(result);
     let handed = this.update(cx, |this, cx| {

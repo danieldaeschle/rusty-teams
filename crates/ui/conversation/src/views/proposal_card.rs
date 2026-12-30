@@ -94,6 +94,12 @@ pub const REVISION_BAR: &str = "shell/islands/main/revision-bar";
 const REVISION_ORIGINAL_MAX_HEIGHT: f32 = 120.;
 /// Share of the window a draft card may take.
 pub const MAX_HEIGHT_SHARE: f32 = 0.6;
+/// What the title bar, the header, a pinned message and the composer need beside the card.
+const HEIGHT_KEPT: f32 = 300.;
+
+pub fn max_height(window_height: f32) -> f32 {
+    (window_height * MAX_HEIGHT_SHARE).min((window_height - HEIGHT_KEPT).max(0.))
+}
 
 pub fn free_writing_choices(asked: u32) -> Vec<u32> {
     let mut choices: Vec<u32> = FREE_WRITING_CHOICES.to_vec();

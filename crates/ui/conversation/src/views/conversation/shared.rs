@@ -29,15 +29,16 @@ use teams_core::{
     PermissionMutationRefusal, PermissionMutationResult, ShareLinkScope, ShareLinkType,
 };
 
-use super::ConversationView;
 use super::transfer_picker::{TransferKind, open_transfer_picker};
+use super::{ConversationView, MessageScroll};
 use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::backend::Engine;
 use crate::channel_files::{
-    Crumb, DownloadSource, LibraryPath, LibrarySort, MessageFilter, SharedContent, SharedItem,
-    file_card, library_file, library_name_matches, library_version, shared_items, sorted_entries,
-    visible_library_indices,
+    Crumb, DownloadSource, INITIAL_SHARED_CACHE_LIMIT, LibraryPath, LibrarySort,
+    MAX_SHARED_CACHE_LIMIT, MessageFilter, SHARED_CACHE_STEP, SharedCacheWindow, SharedContent,
+    SharedItem, file_card, library_file, library_name_matches, library_version,
+    shared_cache_window, sorted_entries, visible_library_indices,
 };
 use crate::documents::open_preferred_in_app;
 use crate::downloads::{self, DownloadKey, MAX_BULK_DOWNLOAD_FILES};
@@ -54,13 +55,13 @@ use crate::views::channel_tabs::{
 };
 use crate::views::shared_tab::{
     AccessActions, AccessOverviewView, AccessTab, LibraryView, Listing, MessageItemAction,
-    MessagesView, SharedCommand, SharedRun, SharedScope, access_unique_change_role,
+    MessageList, MessagesView, SharedCommand, SharedRun, SharedScope, access_unique_change_role,
     render_access_overview, render_library, render_messages,
 };
 
 const LIBRARY_KEY: &str = "library";
 const NEW_FOLDER_PLACEHOLDER: &str = "conversation.shared.folder_name";
-const ITEM_SCAN_LIMIT: usize = 5000;
+const MAX_SELECTED_ARCHIVE_ROOTS: usize = 50;
 
 struct BulkDeleteCancellation {
     flag: Arc<AtomicBool>,
@@ -179,10 +180,52 @@ struct FolderArchiveContext {
     engine: Option<Weak<Engine>>,
 }
 
+#[derive(Clone)]
+struct SelectedArchiveContext {
+    conversation: String,
+    team_id: String,
+    folder: DriveFolder,
+    entries: Vec<(usize, DriveEntry)>,
+    generation: u64,
+    org_epoch: usize,
+    demo: bool,
+    engine: Option<Weak<Engine>>,
+    store: Weak<store::Store>,
+    session: Option<teams_core::SessionEpochGuard>,
+}
+
+#[derive(Clone)]
+enum ArchiveRequestContext {
+    Folder(FolderArchiveContext),
+    Selected(SelectedArchiveContext),
+}
+
+impl ArchiveRequestContext {
+    fn conversation(&self) -> &str {
+        match self {
+            Self::Folder(c) => &c.conversation,
+            Self::Selected(c) => &c.conversation,
+        }
+    }
+    fn org_epoch(&self) -> usize {
+        match self {
+            Self::Folder(c) => c.org_epoch,
+            Self::Selected(c) => c.org_epoch,
+        }
+    }
+    fn demo(&self) -> bool {
+        match self {
+            Self::Folder(c) => c.demo,
+            Self::Selected(c) => c.demo,
+        }
+    }
+}
+
 struct PendingFolderArchive {
     flag: Arc<AtomicBool>,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
     preparation: Option<tokio::task::AbortHandle>,
+    selected: Option<SelectedArchiveContext>,
 }
 
 impl Drop for PendingFolderArchive {
@@ -258,6 +301,90 @@ enum ConflictAnswer {
     Replace,
 }
 
+/// Local Shared scan only. A pending read is owned by a unique marker and
+/// cannot publish into another selection/organization. The last successful
+/// window remains usable while a larger read is running or after a failure.
+struct MessageCache {
+    context: Option<(String, usize)>,
+    store: Option<Weak<store::Store>>,
+    limit: usize,
+    scanned: usize,
+    more: bool,
+    failed: bool,
+    pending: Option<Arc<()>>,
+    dirty: bool,
+    expanded_items: Option<Rc<Vec<SharedItem>>>,
+    failed_limit: Option<usize>,
+    server_history_loading: Option<Arc<()>>,
+    server_history_exhausted: bool,
+    server_history_failed: bool,
+}
+
+impl Default for MessageCache {
+    fn default() -> Self {
+        Self {
+            context: None,
+            store: None,
+            limit: INITIAL_SHARED_CACHE_LIMIT,
+            scanned: 0,
+            more: false,
+            failed: false,
+            pending: None,
+            dirty: false,
+            expanded_items: None,
+            failed_limit: None,
+            server_history_loading: None,
+            server_history_exhausted: false,
+            server_history_failed: false,
+        }
+    }
+}
+
+impl MessageCache {
+    fn matches_store(&self, store: &Arc<store::Store>) -> bool {
+        self.store
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .is_some_and(|previous| Arc::ptr_eq(&previous, store))
+    }
+
+    fn invalidate_pending(&mut self) {
+        self.pending = None;
+        self.dirty = false;
+    }
+
+    /// A failed extension must not freeze the window that is already visible.
+    fn failed_extension(&self) -> Option<usize> {
+        self.failed_limit
+            .filter(|&limit| self.failed && limit > self.limit)
+    }
+
+    fn expandable(&self) -> bool {
+        self.more && self.limit < MAX_SHARED_CACHE_LIMIT && self.pending.is_none() && !self.failed
+    }
+
+    /// Messages past the limit would be loaded and never shown.
+    fn wants_server_history(&self) -> bool {
+        !self.expandable()
+            && !self.server_history_exhausted
+            && self.server_history_loading.is_none()
+            && self.limit < MAX_SHARED_CACHE_LIMIT
+    }
+
+    fn take_server_history(&mut self, loaded: Option<(usize, bool)>) {
+        self.server_history_loading = None;
+        let Some((count, more)) = loaded else {
+            self.server_history_failed = true;
+            return;
+        };
+        // An empty answer can still have moved on: only the server says that nothing is left.
+        self.server_history_exhausted = !more;
+        if count > 0 {
+            self.limit = (self.limit + count.max(SHARED_CACHE_STEP)).min(MAX_SHARED_CACHE_LIMIT);
+        }
+    }
+}
+
 pub(super) struct SharedState {
     scope: SharedScope,
     filter: MessageFilter,
@@ -281,8 +408,11 @@ pub(super) struct SharedState {
     pending_upload_conflicts: VecDeque<PendingUploadConflict>,
     upload_batches: u64,
     batch_answers: HashMap<u64, ConflictAnswer>,
-    pub(super) items: Vec<SharedItem>,
+    pub(super) items: Rc<Vec<SharedItem>>,
     message_generation: u64,
+    initial_generation: u64,
+    message_cache: MessageCache,
+    message_list: MessageList,
     listed_at: Option<Instant>,
 }
 
@@ -311,8 +441,11 @@ impl Default for SharedState {
             pending_upload_conflicts: VecDeque::new(),
             upload_batches: 0,
             batch_answers: HashMap::new(),
-            items: Vec::new(),
+            items: Rc::new(Vec::new()),
             message_generation: 0,
+            initial_generation: 0,
+            message_cache: MessageCache::default(),
+            message_list: MessageList::default(),
             listed_at: None,
         }
     }
@@ -355,6 +488,10 @@ impl SharedState {
     }
 
     pub(super) fn cover_bulk_delete_context(&mut self) {
+        self.message_cache.invalidate_pending();
+        self.message_list.reset();
+        self.message_generation += 1;
+        self.initial_generation += 1;
         self.cancel_bulk_delete();
         // An open confirmation may predate the cover even if no batch is
         // running yet. Invalidate its generation without stranding a load.
@@ -439,6 +576,7 @@ impl SharedState {
         }
         self.cancel_bulk_delete();
         self.query = query;
+        self.message_list.reset();
         self.message_generation += 1;
         self.selected.clear();
         self.clear_edit();
@@ -455,6 +593,7 @@ impl SharedState {
         if !self.query.is_empty() {
             self.cancel_bulk_delete();
             self.query.clear();
+            self.message_list.reset();
             self.message_generation += 1;
             self.selected.clear();
             if matches!(&self.listing, Listing::Ready(_)) {
@@ -476,24 +615,80 @@ impl SharedState {
     }
 
     fn set_items(&mut self, items: Vec<SharedItem>) {
-        if self.items != items {
-            self.items = items;
-            self.message_generation += 1;
+        if *self.items != items {
+            self.items = Rc::new(items);
+            self.initial_generation += 1;
+            if self.message_cache.expanded_items.is_none() {
+                self.message_generation += 1;
+            }
         }
     }
 
     fn set_filter(&mut self, filter: MessageFilter) {
         if self.filter != filter {
             self.filter = filter;
+            self.message_list.reset();
             self.message_generation += 1;
         }
+    }
+
+    fn set_cache_window(&mut self, window: SharedCacheWindow) {
+        let changed = self.message_cache.limit != window.scan_limit
+            || self.message_cache.scanned != window.scanned_messages
+            || self.message_cache.more != window.has_more_cached;
+        let failed_extension = self
+            .message_cache
+            .failed_extension()
+            .filter(|&limit| limit > window.scan_limit);
+        self.message_cache.limit = window.scan_limit;
+        self.message_cache.scanned = window.scanned_messages;
+        self.message_cache.more = window.has_more_cached;
+        self.message_cache.failed = failed_extension.is_some();
+        self.message_cache.failed_limit = failed_extension;
+        if window.scan_limit == INITIAL_SHARED_CACHE_LIMIT {
+            self.message_cache.expanded_items = None;
+            self.set_items(window.items);
+        } else if self.message_cache.expanded_items.as_deref() != Some(&window.items) {
+            self.message_cache.expanded_items = Some(Rc::new(window.items));
+            self.message_generation += 1;
+        }
+        if changed {
+            self.message_generation += 1;
+        }
+    }
+
+    fn initial_item(&self, index: usize, generation: u64) -> Option<&SharedItem> {
+        (generation == self.initial_generation)
+            .then(|| self.items.get(index))
+            .flatten()
+    }
+
+    fn message_items(&self) -> &[SharedItem] {
+        self.message_cache
+            .expanded_items
+            .as_deref()
+            .unwrap_or(&self.items)
+    }
+
+    fn message_source(&self) -> Rc<Vec<SharedItem>> {
+        self.message_cache
+            .expanded_items
+            .as_ref()
+            .unwrap_or(&self.items)
+            .clone()
+    }
+
+    fn visible_message_item(&self, index: usize, generation: u64) -> Option<&SharedItem> {
+        // Every matching row belongs to the continuous list. Virtualization
+        // changes how rows are drawn, not the set of allowable source rows.
+        self.message_item(index, generation)
     }
 
     fn message_item(&self, index: usize, generation: u64) -> Option<&SharedItem> {
         if self.scope != SharedScope::Messages || generation != self.message_generation {
             return None;
         }
-        self.items
+        self.message_items()
             .get(index)
             .filter(|item| item.matches_query(self.filter, &self.query))
     }
@@ -527,15 +722,35 @@ impl SharedState {
             .then(|| entry.clone())
     }
 
+    fn cancel_selected_archive(&mut self) {
+        if self
+            .pending_folder_archive
+            .as_ref()
+            .is_some_and(|pending| pending.selected.is_some())
+        {
+            self.pending_folder_archive = None;
+        }
+    }
+
+    #[cfg(test)]
     fn select_file(&mut self, index: usize, checked: bool) {
+        self.select_entry(index, checked, false);
+    }
+
+    fn select_entry(&mut self, index: usize, checked: bool, allow_folder: bool) {
         self.cancel_bulk_delete();
+        self.cancel_selected_archive();
         let Listing::Ready(entries) = &self.listing else {
             return;
         };
+        let parent = self.path.as_ref().map(|path| path.current());
         if checked
-            && entries
-                .get(index)
-                .is_some_and(|entry| !entry.is_folder() && library_name_matches(entry, &self.query))
+            && entries.get(index).is_some_and(|entry| {
+                library_name_matches(entry, &self.query)
+                    && (!entry.is_folder()
+                        || (allow_folder
+                            && parent.is_some_and(|folder| entry.can_modify_in(folder))))
+            })
         {
             self.selected.insert(index);
         } else {
@@ -545,14 +760,80 @@ impl SharedState {
 
     fn select_all_files(&mut self, checked: bool) {
         self.cancel_bulk_delete();
-        self.selected.clear();
-        if checked && let Listing::Ready(entries) = &self.listing {
-            self.selected = self
-                .visible_indices()
-                .into_iter()
-                .filter(|&index| !entries[index].is_folder())
-                .collect();
+        self.cancel_selected_archive();
+        let Listing::Ready(entries) = &self.listing else {
+            self.selected.clear();
+            return;
+        };
+        // The header controls files only. A folder is selected explicitly
+        // through its own checkbox; Clear removes the whole selection.
+        self.selected.retain(|&index| {
+            entries
+                .get(index)
+                .is_some_and(|entry| entry.is_folder() && library_name_matches(entry, &self.query))
+        });
+        if checked {
+            self.selected.extend(
+                visible_library_indices(entries, &self.query, self.sort)
+                    .into_iter()
+                    .filter(|&index| !entries[index].is_folder()),
+            );
         }
+    }
+
+    fn clear_selection(&mut self) {
+        self.cancel_bulk_delete();
+        self.cancel_selected_archive();
+        self.selected.clear();
+    }
+
+    fn selected_archive_entries(
+        &self,
+        generation: u64,
+        demo: bool,
+    ) -> Option<Vec<(usize, DriveEntry)>> {
+        if !(2..=MAX_SELECTED_ARCHIVE_ROOTS).contains(&self.selected.len()) {
+            return None;
+        }
+        let parent = self.path.as_ref()?.current();
+        let mut ids = HashSet::new();
+        let mut names = HashSet::new();
+        let mut roots = Vec::with_capacity(self.selected.len());
+        for &index in &self.selected {
+            let entry = self.listed_entry(index, generation)?;
+            if !entry.can_modify_in(parent)
+                || !ids.insert(entry.id.as_str())
+                || !names.insert(entry.name.to_lowercase())
+            {
+                return None;
+            }
+            // The real plan only needs identity/facet/eTag/size. Do not retain
+            // preauthenticated URLs, browser links or author data while a
+            // read-only scan or picker is outstanding.
+            let snapshot = if demo {
+                entry.clone()
+            } else {
+                DriveEntry {
+                    drive_id: entry.drive_id.clone(),
+                    id: entry.id.clone(),
+                    name: entry.name.clone(),
+                    size: entry.size,
+                    child_count: entry.child_count,
+                    parent_item_id: entry.parent_item_id.clone(),
+                    e_tag: entry.e_tag.clone(),
+                    web_url: String::new(),
+                    download_url: None,
+                    modified_at: None,
+                    modified_by: None,
+                    folder_color: None,
+                }
+            };
+            roots.push((index, snapshot));
+        }
+        roots
+            .iter()
+            .any(|(_, entry)| entry.is_folder())
+            .then_some(roots)
     }
 
     pub(super) fn entry_at(&self, web_url: &str) -> Option<&DriveEntry> {
@@ -626,7 +907,7 @@ impl SharedState {
         let mut entries = Vec::with_capacity(self.selected.len());
         for index in &self.selected {
             let entry = self.mutable_entry(*index, generation)?;
-            if !identities.insert((entry.drive_id.clone(), entry.id.clone())) {
+            if entry.is_folder() || !identities.insert((entry.drive_id.clone(), entry.id.clone())) {
                 return None;
             }
             entries.push(entry);
@@ -642,7 +923,8 @@ impl SharedState {
         let mut entries = Vec::with_capacity(self.selected.len());
         for index in &self.selected {
             let entry = self.listed_entry(*index, generation)?;
-            if entry.drive_id.is_empty()
+            if entry.is_folder()
+                || entry.drive_id.is_empty()
                 || entry.id.is_empty()
                 || !identities.insert((entry.drive_id.clone(), entry.id.clone()))
             {
@@ -662,11 +944,12 @@ impl SharedState {
             .into_iter()
             .filter(|index| self.selected.contains(index))
             .map(|index| {
-                let url = entries.get(index)?.web_url.trim();
-                (!url.is_empty()).then_some(url)
+                let entry = entries.get(index)?;
+                let url = entry.web_url.trim();
+                (!entry.is_folder() && !url.is_empty()).then_some(url)
             })
             .collect::<Option<Vec<_>>>()?;
-        (!links.is_empty()).then(|| links.join("\n"))
+        (!links.is_empty() && links.len() == self.selected.len()).then(|| links.join("\n"))
     }
 }
 
@@ -692,10 +975,12 @@ impl ConversationView {
 
     pub(super) fn reset_channel_tabs(&mut self, cx: &mut Context<Self>) {
         self.pane = ChannelPane::Posts;
+        self.close_storyline();
         self.tab_links.clear();
         self.shared = SharedState {
             generation: self.shared.generation + 1,
             message_generation: self.shared.message_generation + 1,
+            initial_generation: self.shared.initial_generation + 1,
             mutation_running: self.shared.mutation_running,
             uploads_running: self.shared.uploads_running,
             creations_running: self.shared.creations_running,
@@ -703,6 +988,7 @@ impl ConversationView {
         };
         if self.channel_details_open {
             self.refresh_shared_items(cx);
+            self.load_channel_about(cx);
         }
         self.reload_channel_tabs(cx);
     }
@@ -717,18 +1003,25 @@ impl ConversationView {
         .unwrap_or_default();
         if let Some(Selection::Chat(chat_id)) =
             self.current.as_ref().map(|current| &current.selection)
-            && state.can_show_storyline_tab(chat_id)
-            && !tabs.iter().any(|tab| {
-                tab.definition_id
-                    .eq_ignore_ascii_case(state::storyline::STORYLINE_APP_ID)
-            })
         {
-            tabs.push(ChannelTabRecord {
-                tab_id: state::storyline::STORYLINE_APP_ID.to_owned(),
-                name: tr("conversation.tab.storyline"),
-                definition_id: state::storyline::STORYLINE_APP_ID.to_owned(),
-                open_url: None,
-            });
+            let show_storyline = state.can_show_storyline_tab(chat_id);
+            #[cfg(not(windows))]
+            if show_storyline
+                && !tabs.iter().any(|tab| {
+                    tab.definition_id
+                        .eq_ignore_ascii_case(state::storyline::STORYLINE_APP_ID)
+                })
+            {
+                tabs.push(ChannelTabRecord {
+                    tab_id: state::storyline::STORYLINE_APP_ID.to_owned(),
+                    name: tr("conversation.tab.storyline"),
+                    definition_id: state::storyline::STORYLINE_APP_ID.to_owned(),
+                    open_url: None,
+                });
+            }
+            if !show_storyline && self.pane == ChannelPane::Storyline {
+                self.select_pane(ChannelPane::Posts, cx);
+            }
         }
         if tabs != self.channel_tabs {
             self.channel_tabs = tabs;
@@ -792,6 +1085,22 @@ impl ConversationView {
                     .update(cx, |this, cx| this.open_channel_tab(index, cx))
                     .ok();
             }),
+        }
+    }
+
+    /// The tabs beside the title in their order there, counted from 0.
+    pub fn open_header_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        let in_chat = self.in_chat();
+        if !in_chat && !self.in_feed() {
+            return;
+        }
+        let mut built_in = vec![ChannelPane::Posts, ChannelPane::Shared];
+        if in_chat && self.has_recap_tab(cx) {
+            built_in.push(ChannelPane::Recap);
+        }
+        match built_in.get(index) {
+            Some(pane) => self.select_pane(*pane, cx),
+            None => self.open_channel_tab(index - built_in.len(), cx),
         }
     }
 
@@ -865,7 +1174,10 @@ impl ConversationView {
         }
         self.shared.cancel_bulk_delete();
         self.pane = pane;
+        self.shared.message_cache.invalidate_pending();
+        self.shared.message_list.reset();
         self.shared.message_generation += 1;
+        self.shared.initial_generation += 1;
         self.shared.close_search();
         self.shared.selected.clear();
         self.shared.clear_edit();
@@ -880,21 +1192,254 @@ impl ConversationView {
                 self.load_library(cx);
             }
         }
+        if pane != ChannelPane::Storyline {
+            self.close_storyline();
+        }
         if pane == ChannelPane::Recap {
             self.open_recap_pane(cx);
+        }
+        if pane == ChannelPane::Storyline {
+            self.open_storyline_pane(cx);
         }
         cx.notify();
     }
 
     pub(super) fn refresh_shared_items(&mut self, cx: &mut Context<Self>) {
-        let Some(conversation_id) = self.conversation_id() else {
+        let Some(conversation) = self.conversation_id() else {
+            return;
+        };
+        let (store, epoch, shown) = {
+            let state = self.app.read(cx);
+            (
+                state.store.clone(),
+                state.org_visibility_epoch(),
+                state.shown,
+            )
+        };
+        if !shown || self.covered {
+            return;
+        }
+        let context = (conversation.clone(), epoch);
+        if self.shared.message_cache.context.as_ref() != Some(&context)
+            || !self.shared.message_cache.matches_store(&store)
+        {
+            self.shared.message_cache = MessageCache {
+                context: Some(context),
+                store: Some(Arc::downgrade(&store)),
+                ..Default::default()
+            };
+            self.shared.set_items(Vec::new());
+            self.shared.message_list.reset();
+            self.shared.message_generation += 1;
+            self.shared.initial_generation += 1;
+        }
+        let limit = self.shared.message_cache.limit;
+        let messages_visible = self.shared_active() && self.shared.scope == SharedScope::Messages;
+        if limit == INITIAL_SHARED_CACHE_LIMIT {
+            if self.shared.message_cache.failed
+                && self.shared.message_cache.failed_extension().is_none()
+                && messages_visible
+            {
+                return;
+            }
+            if self.shared.message_cache.pending.is_some() {
+                self.shared.message_cache.dirty = true;
+                return;
+            }
+            // Keep the existing immediate initial window for recap/details.
+            match shared_cache_window(&store, &conversation, limit) {
+                Ok(window) => self.shared.set_cache_window(window),
+                Err(_) => {
+                    self.shared.message_cache.failed = true;
+                    self.shared.message_cache.failed_limit = Some(
+                        self.shared
+                            .message_cache
+                            .failed_limit
+                            .unwrap_or(limit)
+                            .max(limit),
+                    );
+                }
+            }
+            cx.notify();
+            return;
+        }
+        // Recap and the details flyout retain the original independent
+        // initial cache. An expanded Shared scan never replaces their rows.
+        if self.recap_active() || self.channel_details_open {
+            if let Ok(window) =
+                shared_cache_window(&store, &conversation, INITIAL_SHARED_CACHE_LIMIT)
+            {
+                self.shared.set_items(window.items);
+            }
+            cx.notify();
+        }
+        if !messages_visible
+            || (self.shared.message_cache.failed
+                && self.shared.message_cache.failed_extension().is_none())
+        {
+            return;
+        }
+        if self.shared.message_cache.pending.is_some() {
+            self.shared.message_cache.dirty = true;
+            return;
+        }
+        self.read_expanded_shared_cache(limit, cx);
+    }
+
+    /// Re-entering the visible organization/view without a Messages event
+    /// must repopulate its initial cache. Never silently expand a new context.
+    pub(super) fn refresh_shared_after_visibility_change(&mut self, cx: &mut Context<Self>) {
+        if self.covered
+            || (!self.shared_active() && !self.recap_active() && !self.channel_details_open)
+        {
+            return;
+        }
+        let state = self.app.read(cx);
+        if !state.shown {
+            return;
+        }
+        if !self.initial_message_cache_current(cx) {
+            self.refresh_shared_items(cx);
+        }
+    }
+
+    fn read_expanded_shared_cache(&mut self, limit: usize, cx: &mut Context<Self>) {
+        if self.shared.message_cache.pending.is_some() {
+            return;
+        }
+        let Some((conversation, epoch)) = self.shared.message_cache.context.clone() else {
             return;
         };
         let store = self.app.read(cx).store.clone();
-        let records = store
-            .messages(&conversation_id, None, ITEM_SCAN_LIMIT)
-            .unwrap_or_default();
-        self.shared.set_items(shared_items(&records));
+        let marker = Arc::new(());
+        self.shared.message_cache.pending = Some(marker.clone());
+        // Preserve the explicit retry target while refreshing the successful
+        // window. A retry of that target, or a new context, clears it instead.
+        if self
+            .shared
+            .message_cache
+            .failed_extension()
+            .is_none_or(|failed| limit >= failed)
+        {
+            self.shared.message_cache.failed = false;
+            self.shared.message_cache.failed_limit = None;
+        }
+        cx.notify();
+        let scanned_store = store.clone();
+        let scanned_conversation = conversation.clone();
+        let work = cx.background_executor().spawn(async move {
+            shared_cache_window(&scanned_store, &scanned_conversation, limit)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                if !this
+                    .shared
+                    .message_cache
+                    .pending
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &marker))
+                {
+                    return;
+                }
+                let dirty = this.shared.message_cache.dirty;
+                this.shared.message_cache.invalidate_pending();
+                let state = this.app.read(cx);
+                let current = state.shown
+                    && !this.covered
+                    && state.org_visibility_epoch() == epoch
+                    && Arc::ptr_eq(&state.store, &store)
+                    && this.shared.message_cache.matches_store(&state.store)
+                    && this.conversation_id().as_deref() == Some(conversation.as_str())
+                    && this.shared.message_cache.context.as_ref() == Some(&(conversation, epoch));
+                if !current {
+                    return;
+                }
+                match result {
+                    Ok(window) => {
+                        this.shared.set_cache_window(window);
+                        if dirty {
+                            this.refresh_shared_items(cx);
+                        }
+                    }
+                    Err(_) => {
+                        this.shared.message_cache.failed = true;
+                        this.shared.message_cache.failed_limit = Some(
+                            this.shared
+                                .message_cache
+                                .failed_limit
+                                .unwrap_or(limit)
+                                .max(limit),
+                        );
+                        if dirty && limit > this.shared.message_cache.limit {
+                            this.refresh_shared_items(cx);
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn initial_message_cache_current(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        state.shown
+            && !self.covered
+            && self.shared.message_cache.matches_store(&state.store)
+            && self
+                .shared
+                .message_cache
+                .context
+                .as_ref()
+                .is_some_and(|(conversation, epoch)| {
+                    *epoch == state.org_visibility_epoch()
+                        && self.conversation_id().as_deref() == Some(conversation.as_str())
+                })
+    }
+
+    pub(super) fn initial_shared_items(&self, cx: &App) -> &[SharedItem] {
+        if self.initial_message_cache_current(cx) {
+            &self.shared.items
+        } else {
+            &[]
+        }
+    }
+
+    pub(super) fn initial_shared_generation(&self) -> u64 {
+        self.shared.initial_generation
+    }
+
+    fn current_message_cache(&self, cx: &App) -> bool {
+        self.shared_active()
+            && self.shared.scope == SharedScope::Messages
+            && self.initial_message_cache_current(cx)
+    }
+
+    // Existing message navigation keys also scroll the focused Shared
+    // attachments list. Never route them to a hidden conversation or library.
+    pub(super) fn scroll_shared_messages(
+        &mut self,
+        scroll: MessageScroll,
+        page_overlap: Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.current_message_cache(cx) {
+            return;
+        }
+        let list = self.shared.message_list.scroll();
+        if list.item_count() == 0 {
+            return;
+        }
+        let step = (list.viewport_bounds().size.height - page_overlap).max(px(0.));
+        match scroll {
+            MessageScroll::PageUp => list.scroll_by(-step),
+            MessageScroll::PageDown => list.scroll_by(step),
+            MessageScroll::Top => list.scroll_to(ListOffset::default()),
+            MessageScroll::Bottom => list.scroll_to_end(),
+        }
+        cx.notify();
     }
 
     fn download_library_entry(
@@ -1090,6 +1635,14 @@ impl ConversationView {
                             .shared
                             .selected_files(self.shared.generation)
                             .is_some(),
+                        selected_archive_available: self.selected_archive_available(cx),
+                        preparing_selected_archive: self.selected_archive_active(cx),
+                        can_download_selected_archive: self.selected_archive_available(cx)
+                            && self
+                                .shared
+                                .selected_archive_entries(self.shared.generation, state.mode.demo)
+                                .is_some(),
+
                         query: &self.shared.query,
                         sort: self.shared.sort,
                         search: self.shared.search.as_ref().map(|(input, _)| input),
@@ -1107,18 +1660,48 @@ impl ConversationView {
                     &run,
                 )
             }
-            SharedScope::Messages => render_messages(
-                MessagesView {
-                    items: &self.shared.items,
-                    generation: self.shared.message_generation,
-                    filter: self.shared.filter,
-                    query: &self.shared.query,
-                    search: self.shared.search.as_ref().map(|(input, _)| input),
-                    download_states: self.item_download_states(downloads),
-                    has_library: !self.in_chat(),
-                },
-                &run,
-            ),
+            SharedScope::Messages => {
+                let current = self.current_message_cache(cx);
+                let conversation = self.conversation_id().unwrap_or_default();
+                let app = self.app.clone();
+                render_messages(
+                    MessagesView {
+                        items: if current {
+                            self.shared.message_source()
+                        } else {
+                            Rc::new(Vec::new())
+                        },
+                        generation: self.shared.message_generation,
+                        filter: self.shared.filter,
+                        query: &self.shared.query,
+                        search: self.shared.search.as_ref().map(|(input, _)| input),
+                        download: Rc::new(move |item, cx| {
+                            let SharedContent::File(card) = &item.content else {
+                                return None;
+                            };
+                            let key =
+                                DownloadKey::new(&conversation, &item.message_id, &card.open_url);
+                            crate::views::shared_tab::download_label(
+                                app.read(cx).downloads.state(&key),
+                            )
+                        }),
+                        has_library: !self.in_chat(),
+                        can_upload: self.can_upload_to_chat(cx),
+                        uploading: self.chat_upload_running,
+                        list: &self.shared.message_list,
+                        cache_can_expand: current && self.shared.message_cache.expandable(),
+                        cache_loading: current && self.shared.message_cache.pending.is_some(),
+                        cache_failed: current
+                            && self.shared.message_cache.failed
+                            && self.shared.message_cache.pending.is_none(),
+                        server_can_load_older: self.can_load_older_shared_history(cx),
+                        server_loading: current
+                            && self.shared.message_cache.server_history_loading.is_some(),
+                        server_failed: current && self.shared.message_cache.server_history_failed,
+                    },
+                    &run,
+                )
+            }
         }
     }
 
@@ -1180,6 +1763,8 @@ impl ConversationView {
             SharedCommand::Scope(scope) => {
                 if self.shared.scope != scope {
                     self.shared.cancel_bulk_delete();
+                    self.shared.message_cache.invalidate_pending();
+                    self.shared.message_list.reset();
                     self.shared.message_generation += 1;
                     self.shared.close_search();
                     self.shared.selected.clear();
@@ -1194,11 +1779,44 @@ impl ConversationView {
                 }
                 cx.notify();
             }
+            SharedCommand::ExpandMessageCache(generation) => {
+                if self.current_message_cache(cx)
+                    && generation == self.shared.message_generation
+                    && self.shared.message_cache.expandable()
+                {
+                    let limit = (self.shared.message_cache.limit + SHARED_CACHE_STEP)
+                        .min(MAX_SHARED_CACHE_LIMIT);
+                    self.read_expanded_shared_cache(limit, cx);
+                }
+            }
+            SharedCommand::RetryMessageCache(generation) => {
+                if self.current_message_cache(cx)
+                    && generation == self.shared.message_generation
+                    && self.shared.message_cache.pending.is_none()
+                    && self.shared.message_cache.failed
+                {
+                    let failed = self
+                        .shared
+                        .message_cache
+                        .failed_limit
+                        .unwrap_or(self.shared.message_cache.limit);
+                    if failed > INITIAL_SHARED_CACHE_LIMIT {
+                        self.read_expanded_shared_cache(failed, cx);
+                    } else {
+                        self.shared.message_cache.failed = false;
+                        self.refresh_shared_items(cx);
+                    }
+                }
+            }
+            SharedCommand::LoadOlderHistory(generation) => {
+                self.load_older_shared_history(generation, cx);
+            }
             SharedCommand::Filter(filter) => {
                 self.shared.set_filter(filter);
                 cx.notify();
             }
             SharedCommand::ToggleSearch => self.toggle_shared_search(window, cx),
+            SharedCommand::UploadToChat => self.pick_files_for_chat(window, cx),
             SharedCommand::Sort(field) => {
                 self.shared.set_sort(self.shared.sort.select(field));
                 cx.notify();
@@ -1222,7 +1840,8 @@ impl ConversationView {
                 if !self.current_library_generation(generation) {
                     return;
                 }
-                self.shared.select_file(index, checked);
+                let folders = self.selected_archive_available(cx);
+                self.shared.select_entry(index, checked, folders);
                 cx.notify();
             }
             SharedCommand::SelectAllFiles(checked, generation) => {
@@ -1231,6 +1850,17 @@ impl ConversationView {
                 }
                 self.shared.select_all_files(checked);
                 cx.notify();
+            }
+            SharedCommand::ClearSelection(generation) => {
+                if self.current_library_generation(generation) {
+                    self.shared.clear_selection();
+                    cx.notify();
+                }
+            }
+            SharedCommand::DownloadSelectedArchive(generation) => {
+                if !window.has_active_dialog(cx) {
+                    self.download_selected_archive(generation, cx);
+                }
             }
             SharedCommand::CopySelectedLinks(generation) => {
                 if !self.current_library_generation(generation) {
@@ -1428,72 +2058,93 @@ impl ConversationView {
                 }
             }
             SharedCommand::MessageItem(index, generation, action) => {
-                if !self.shared_active() {
+                if !self.current_message_cache(cx) {
                     return;
                 }
-                let Some(item) = self.shared.message_item(index, generation) else {
-                    return;
-                };
-                match action {
-                    MessageItemAction::CopyLink => {
-                        if let Some(url) = item.copy_url()
-                            && !app_ui_kit::copy_guard::refused(cx)
-                        {
-                            cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
-                            self.app.update(cx, |state, cx| {
-                                state.raise_notice(tr("conversation.notice.link_copied"), None, cx)
-                            });
-                        }
-                    }
-                    // Use the existing open/jump behavior, after validating
-                    // the exact visible message row, as opposed to a stale index.
-                    MessageItemAction::Open => {
-                        self.run_shared(SharedCommand::OpenItem(index), window, cx);
-                    }
-                    MessageItemAction::JumpToPost => {
-                        self.run_shared(SharedCommand::JumpToPost(index), window, cx);
-                    }
-                }
-            }
-            SharedCommand::OpenItem(index) => {
-                let Some(item) = self.shared.items.get(index).cloned() else {
-                    return;
-                };
-                match item.content {
-                    SharedContent::File(card) => {
-                        if !open_preferred_in_app(&card.open_url, &card.name, cx)
-                            && !self.preview_file(
-                                card.clone(),
-                                DownloadSource::Share,
-                                &item.message_id,
-                                window,
-                                cx,
-                            )
-                        {
-                            self.activate_file(
-                                &conversation_id,
-                                &item.message_id,
-                                card,
-                                DownloadSource::Share,
-                                cx,
-                            )
-                        }
-                    }
-                    SharedContent::Link(url) => app_base::open_link::open_url(cx, &url),
-                }
-            }
-            SharedCommand::JumpToPost(index) => {
-                let Some(message_id) = self
-                    .shared
-                    .items
-                    .get(index)
-                    .map(|item| item.message_id.clone())
+                let Some(item) = self.shared.visible_message_item(index, generation).cloned()
                 else {
                     return;
                 };
-                // jump_to_post only leaves the Shared pane for channels; a chat would scroll behind it.
+                self.run_shared_item(item, action, &conversation_id, window, cx);
+            }
+            SharedCommand::RecapItem(index, generation, action) => {
+                if !self.recap_active()
+                    || !self.initial_message_cache_current(cx)
+                    || generation != self.shared.initial_generation
+                {
+                    return;
+                }
+                let Some(item) = self
+                    .shared
+                    .initial_item(index, generation)
+                    .filter(|item| matches!(item.content, SharedContent::File(_)))
+                    .cloned()
+                else {
+                    return;
+                };
+                self.run_shared_item(item, action, &conversation_id, window, cx);
+            }
+            // The recap UI wrapper maps these local display indices to a
+            // generation-checked RecapItem. No naked index can act here.
+            SharedCommand::OpenItem(_) | SharedCommand::JumpToPost(_) => {}
+        }
+    }
+
+    fn run_shared_item(
+        &mut self,
+        item: SharedItem,
+        action: MessageItemAction,
+        conversation_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            MessageItemAction::CopyLink => {
+                if let Some(url) = item.copy_url()
+                    && !app_ui_kit::copy_guard::refused(cx)
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
+                    self.app.update(cx, |state, cx| {
+                        state.raise_notice(tr("conversation.notice.link_copied"), None, cx)
+                    });
+                }
+            }
+            MessageItemAction::Open => match item.content {
+                SharedContent::File(card) => {
+                    if !open_preferred_in_app(&card.open_url, &card.name, cx)
+                        && !self.preview_file(
+                            card.clone(),
+                            DownloadSource::Share,
+                            &item.message_id,
+                            window,
+                            cx,
+                        )
+                    {
+                        self.activate_file(
+                            conversation_id,
+                            &item.message_id,
+                            card,
+                            DownloadSource::Share,
+                            cx,
+                        );
+                    }
+                }
+                SharedContent::Link(url) => app_ui_kit::render::hooks::open_link(&url, cx),
+            },
+            MessageItemAction::Download => {
+                if let SharedContent::File(card) = item.content {
+                    self.activate_file(
+                        conversation_id,
+                        &item.message_id,
+                        card,
+                        DownloadSource::Share,
+                        cx,
+                    );
+                }
+            }
+            MessageItemAction::JumpToPost => {
                 self.select_pane(ChannelPane::Posts, cx);
-                self.jump_to_message(&conversation_id, &message_id, cx);
+                self.jump_to_message(conversation_id, &item.message_id, cx);
             }
         }
     }
@@ -2131,6 +2782,290 @@ impl ConversationView {
                     .is_some_and(|(old, current)| Arc::ptr_eq(&old, current)))
     }
 
+    fn selected_archive_available(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        if self.covered
+            || self.access_overview_active(cx)
+            || self.shared.upload_conflict_open
+            || !self.shared.pending_upload_conflicts.is_empty()
+            || self.shared.mutation_running.is_some()
+            || self.shared.uploads_running > 0
+            || self.shared.creations_running > 0
+            || !state.shown
+            || !self.shared_active()
+            || self.shared.scope != SharedScope::Library
+            || state.mode.context != state::account_context::TeamsContext::Work
+        {
+            return false;
+        }
+        let Some(channel) = self.channel_id() else {
+            return false;
+        };
+        if !matches!(&state.selection, Some(Selection::Channel(selected)) if selected == &channel)
+            || state.store.channel(&channel).ok().flatten().is_none()
+        {
+            return false;
+        }
+        if state.mode.demo {
+            state.engine.is_none()
+        } else {
+            state.engine.as_ref().is_some_and(|engine| {
+                Arc::ptr_eq(engine.store(), &state.store) && engine.can_attempt_folder_download()
+            })
+        }
+    }
+
+    fn selected_archive_context_matches(&self, context: &SelectedArchiveContext, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        self.selected_archive_available(cx)
+            && state.org_visibility_epoch() == context.org_epoch
+            && state.mode.demo == context.demo
+            && self.channel_id().as_deref() == Some(context.conversation.as_str())
+            && context
+                .store
+                .upgrade()
+                .is_some_and(|store| Arc::ptr_eq(&store, &state.store))
+            && state
+                .store
+                .channel(&context.conversation)
+                .ok()
+                .flatten()
+                .is_some_and(|channel| channel.team_id == context.team_id)
+            && self
+                .shared
+                .path
+                .as_ref()
+                .is_some_and(|path| path.current() == &context.folder)
+            && self
+                .shared
+                .selected_archive_entries(context.generation, context.demo)
+                .as_ref()
+                == Some(&context.entries)
+            && match (&context.engine, &context.session, &state.engine) {
+                (Some(previous), Some(session), Some(engine)) if !context.demo => {
+                    previous
+                        .upgrade()
+                        .is_some_and(|old| Arc::ptr_eq(&old, engine))
+                        && session.is_current()
+                        && engine.remote().session().cache_key() == session.expected_key()
+                }
+                (None, None, None) => context.demo,
+                _ => false,
+            }
+    }
+
+    pub(super) fn selected_archive_active(&self, cx: &App) -> bool {
+        self.shared
+            .pending_folder_archive
+            .as_ref()
+            .filter(|pending| !pending.flag.load(Ordering::Acquire))
+            .and_then(|pending| pending.selected.as_ref())
+            .is_some_and(|context| self.selected_archive_context_matches(context, cx))
+    }
+
+    pub(super) fn escape_selected_archive(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.selected_archive_active(cx) || window.has_active_dialog(cx) {
+            return false;
+        }
+        self.shared.cancel_selected_archive();
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+        true
+    }
+
+    fn archive_context_matches(&self, context: &ArchiveRequestContext, cx: &App) -> bool {
+        match context {
+            ArchiveRequestContext::Folder(context) => {
+                self.folder_archive_context_matches(context, cx)
+            }
+            ArchiveRequestContext::Selected(context) => {
+                self.selected_archive_context_matches(context, cx)
+            }
+        }
+    }
+
+    fn download_selected_archive(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if !self.current_library_generation(generation) || !self.selected_archive_available(cx) {
+            return;
+        }
+        if self.shared.pending_folder_archive.is_some() {
+            self.show_notice(&tr("shared_tab.folder_archive_busy"), cx);
+            return;
+        }
+        let demo = self.app.read(cx).mode.demo;
+        let Some(entries) = self.shared.selected_archive_entries(generation, demo) else {
+            self.show_notice(&tr("shared_tab.selected_archive_unavailable"), cx);
+            return;
+        };
+        let Some(folder) = self.shared.path.as_ref().map(|path| path.current().clone()) else {
+            return;
+        };
+        let Some(conversation) = self.channel_id() else {
+            return;
+        };
+        let context = {
+            let state = self.app.read(cx);
+            let Some(channel) = state.store.channel(&conversation).ok().flatten() else {
+                return;
+            };
+            let session = state.engine.as_ref().and_then(|engine| {
+                let session = engine.remote().session();
+                session.epoch_guard(session.cache_key())
+            });
+            SelectedArchiveContext {
+                conversation,
+                team_id: channel.team_id,
+                folder,
+                entries,
+                generation,
+                org_epoch: state.org_visibility_epoch(),
+                demo: state.mode.demo,
+                engine: state.engine.as_ref().map(Arc::downgrade),
+                store: Arc::downgrade(&state.store),
+                session,
+            }
+        };
+        if !self.selected_archive_context_matches(&context, cx) {
+            return;
+        }
+        let listed = context
+            .entries
+            .iter()
+            .map(|(_, entry)| entry.clone())
+            .collect::<Vec<_>>();
+        let native = if context.demo {
+            None
+        } else {
+            let state = self.app.read(cx);
+            let Some(engine) = state.engine.as_ref() else {
+                return;
+            };
+            match engine.library_selected_archive_context(
+                &context.conversation,
+                &context.folder,
+                &listed,
+            ) {
+                Ok(Some(native)) if native.is_current() => Some(native),
+                _ => {
+                    self.show_notice(&tr("shared_tab.selected_archive_unavailable"), cx);
+                    return;
+                }
+            }
+        };
+        if !self.selected_archive_context_matches(&context, cx) {
+            return;
+        }
+        let Some(permit) = try_folder_archive_permit() else {
+            self.show_notice(&tr("shared_tab.folder_archive_busy"), cx);
+            return;
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if !self.app.update(cx, |state, _| {
+            state.register_org_leave_cancellation(context.org_epoch, &cancelled)
+        }) {
+            return;
+        }
+        self.shared.pending_folder_archive = Some(PendingFolderArchive {
+            flag: cancelled.clone(),
+            permit: Some(permit),
+            preparation: None,
+            selected: Some(context.clone()),
+        });
+        cx.notify();
+        let watch_flag = cancelled.clone();
+        let watch_context = context.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        if !this.shared.owns_folder_archive(&watch_flag) {
+                            return false;
+                        }
+                        if watch_flag.load(Ordering::Acquire)
+                            || !this.selected_archive_context_matches(&watch_context, cx)
+                        {
+                            this.shared.cancel_folder_archive_preparation(&watch_flag);
+                            cx.notify();
+                            return false;
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+        if context.demo {
+            let result = PreparedFolderArchive::prepare_demo_selection(
+                &self.demo_library,
+                &context.folder,
+                &listed,
+            );
+            self.selected_archive_prepared(context, result, cancelled, cx);
+            return;
+        }
+        let Some(native) = native else {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
+            cx.notify();
+            return;
+        };
+        let flag = cancelled.clone();
+        let (receiver, preparation) = runtime::spawn_abortable(async move {
+            PreparedFolderArchive::prepare_work_selection(native, &flag).await
+        });
+        if let Some(pending) = &mut self.shared.pending_folder_archive {
+            pending.preparation = Some(preparation);
+        } else {
+            preparation.abort();
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let result = receiver
+                .await
+                .unwrap_or_else(|_| Err(FolderArchiveError::Stopped));
+            this.update(cx, |this, cx| {
+                this.selected_archive_prepared(context, result, cancelled, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn selected_archive_prepared(
+        &mut self,
+        context: SelectedArchiveContext,
+        result: Result<PreparedFolderArchive, FolderArchiveError>,
+        cancelled: Arc<AtomicBool>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.shared.owns_folder_archive(&cancelled) {
+            return;
+        }
+        match result {
+            Ok(prepared) => {
+                if let Some(pending) = &mut self.shared.pending_folder_archive {
+                    pending.preparation = None;
+                }
+                let context = ArchiveRequestContext::Selected(context);
+                self.choose_archive_destination(context, prepared, cancelled, cx);
+            }
+            Err(error) => {
+                self.shared.cancel_folder_archive_preparation(&cancelled);
+                self.show_notice(&folder_archive_error_message(&error), cx);
+                cx.notify();
+            }
+        }
+    }
+
     fn download_folder_archive(&mut self, index: usize, generation: u64, cx: &mut Context<Self>) {
         let Some(entry) = self.library_entry(index, generation) else {
             return;
@@ -2192,6 +3127,7 @@ impl ConversationView {
             flag: cancelled.clone(),
             permit: Some(permit),
             preparation: None,
+            selected: None,
         });
 
         // In addition to synchronous generation invalidation, observe external
@@ -2289,9 +3225,38 @@ impl ConversationView {
                 return;
             }
         };
+        self.choose_archive_destination(
+            ArchiveRequestContext::Folder(context),
+            prepared,
+            cancelled,
+            cx,
+        );
+    }
+
+    fn choose_archive_destination(
+        &mut self,
+        context: ArchiveRequestContext,
+        prepared: PreparedFolderArchive,
+        cancelled: Arc<AtomicBool>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.shared.owns_folder_archive(&cancelled)
+            || cancelled.load(Ordering::Acquire)
+            || !self.archive_context_matches(&context, cx)
+        {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
+            cx.notify();
+            return;
+        }
+        let state = self.app.read(cx);
+        if !prepared.matches(context.demo(), state.engine.as_ref()) {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
+            cx.notify();
+            return;
+        }
         let ask = downloads::load_ask_where(&self.app.read(cx).store);
         if !ask {
-            let directory = if context.demo {
+            let directory = if context.demo() {
                 downloads::demo_directory()
             } else {
                 downloads::downloads_directory()
@@ -2330,6 +3295,7 @@ impl ConversationView {
                     this.queue_folder_archive(context, prepared, directory, cancelled, cx);
                 } else {
                     this.shared.cancel_folder_archive_preparation(&cancelled);
+                    cx.notify();
                 }
             })
             .ok();
@@ -2339,7 +3305,7 @@ impl ConversationView {
 
     fn queue_folder_archive(
         &mut self,
-        context: FolderArchiveContext,
+        context: ArchiveRequestContext,
         prepared: PreparedFolderArchive,
         directory: PathBuf,
         cancelled: Arc<AtomicBool>,
@@ -2350,8 +3316,15 @@ impl ConversationView {
         if !self.shared.owns_folder_archive(&cancelled) {
             return;
         }
-        if cancelled.load(Ordering::Acquire) || !self.folder_archive_context_matches(&context, cx) {
+        if cancelled.load(Ordering::Acquire) || !self.archive_context_matches(&context, cx) {
             self.shared.cancel_folder_archive_preparation(&cancelled);
+            cx.notify();
+            return;
+        }
+        let state = self.app.read(cx);
+        if !prepared.matches(context.demo(), state.engine.as_ref()) {
+            self.shared.cancel_folder_archive_preparation(&cancelled);
+            cx.notify();
             return;
         }
         let Some(destination) = downloads::BulkDestination::confirm(&directory) else {
@@ -2366,8 +3339,8 @@ impl ConversationView {
         let target = directory.join(prepared.suggested_name());
         let started = self.app.update(cx, |state, cx| {
             state.start_folder_archive(
-                &context.conversation,
-                context.org_epoch,
+                context.conversation(),
+                context.org_epoch(),
                 prepared,
                 target,
                 destination,
@@ -2379,6 +3352,7 @@ impl ConversationView {
         if !started {
             self.show_notice(&tr("shared_tab.folder_archive_cancelled"), cx);
         }
+        cx.notify();
     }
 
     fn download_selected(&mut self, generation: u64, cx: &mut Context<Self>) {
@@ -2506,7 +3480,7 @@ impl ConversationView {
         } else {
             let placeholder = match self.shared.scope {
                 SharedScope::Library => "shared_tab.filter_folder",
-                SharedScope::Messages => "shared_tab.filter_loaded",
+                SharedScope::Messages => "shared_tab.search_shared",
             };
             let input = localized_input(move || tr(placeholder), window, cx);
             let subscription = cx.subscribe_in(&input, window, Self::on_shared_search_event);
@@ -2559,6 +3533,88 @@ impl ConversationView {
         true
     }
 
+    fn can_load_older_shared_history(&self, cx: &App) -> bool {
+        if !self.current_message_cache(cx) || !self.shared.message_cache.wants_server_history() {
+            return false;
+        }
+        let Some(conversation_id) = self.conversation_id() else {
+            return false;
+        };
+        let state = self.app.read(cx);
+        if state.engine.is_none() && state.personal_session.is_none() {
+            return false;
+        }
+        state
+            .store
+            .sync_state(&conversation_id)
+            .ok()
+            .flatten()
+            .is_none_or(|sync| sync.has_more)
+    }
+
+    fn load_older_shared_history(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if !self.can_load_older_shared_history(cx) || generation != self.shared.message_generation {
+            return;
+        }
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let state = self.app.read(cx);
+        let (epoch, store, engine, personal_session) = (
+            state.org_visibility_epoch(),
+            state.store.clone(),
+            state.engine.clone(),
+            state.personal_session.clone(),
+        );
+        if engine.is_none() && personal_session.is_none() {
+            return;
+        }
+
+        let request = Arc::new(());
+        self.shared.message_cache.server_history_loading = Some(request.clone());
+        self.shared.message_cache.server_history_failed = false;
+        cx.notify();
+
+        let task_id = conversation_id.clone();
+        let store_for_task = store.clone();
+        let receiver = if let Some(engine) = engine {
+            runtime::spawn(async move { engine.load_older(&task_id).await })
+        } else {
+            let session = personal_session.unwrap();
+            runtime::spawn(async move {
+                state::personal_sync::load_older_personal(session, store_for_task, task_id).await
+            })
+        };
+
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |this, cx| {
+                // Not the generation: the loaded messages, a new one and typing all change it.
+                let context = (conversation_id.clone(), epoch);
+                let cache = &this.shared.message_cache;
+                let asked = cache.server_history_loading.as_ref();
+                if !asked.is_some_and(|asked| Arc::ptr_eq(asked, &request))
+                    || cache.context.as_ref() != Some(&context)
+                    || !cache.matches_store(&store)
+                {
+                    return;
+                }
+                let more = store.sync_state(&conversation_id).ok().flatten();
+                let more = more.is_none_or(|sync| sync.has_more);
+                let loaded = result.ok().and_then(Result::ok);
+                let loaded = loaded.map(|records| (records.len(), more));
+                let failed = loaded.is_none();
+                this.shared.message_cache.take_server_history(loaded);
+                if !failed {
+                    this.refresh_shared_items(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn on_shared_search_event(
         &mut self,
         input: &Entity<InputState>,
@@ -2566,16 +3622,26 @@ impl ConversationView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event, InputEvent::Change)
-            && self.shared_active()
+        if self.shared_active()
             && self
                 .shared
                 .search
                 .as_ref()
                 .is_some_and(|(active, _)| active.entity_id() == input.entity_id())
         {
-            self.shared.set_query(input.read(cx).value().to_string());
-            cx.notify();
+            match event {
+                InputEvent::Change => {
+                    self.shared.set_query(input.read(cx).value().to_string());
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. }
+                    if self.shared.scope == SharedScope::Messages
+                        && self.can_load_older_shared_history(cx) =>
+                {
+                    self.load_older_shared_history(self.shared.message_generation, cx);
+                }
+                _ => {}
+            }
         }
     }
 
@@ -2849,6 +3915,32 @@ impl ConversationView {
     }
 
     pub(super) fn cancel_bulk_delete_if_session_changed(&mut self, cx: &App) {
+        let state = self.app.read(cx);
+        if self
+            .shared
+            .message_cache
+            .context
+            .as_ref()
+            .is_some_and(|(_, epoch)| {
+                *epoch != state.org_visibility_epoch()
+                    || !self.shared.message_cache.matches_store(&state.store)
+            })
+        {
+            self.shared.message_cache = MessageCache::default();
+            self.shared.set_items(Vec::new());
+            self.shared.message_list.reset();
+            self.shared.message_generation += 1;
+            self.shared.initial_generation += 1;
+        }
+        if self
+            .shared
+            .pending_folder_archive
+            .as_ref()
+            .and_then(|pending| pending.selected.as_ref())
+            .is_some_and(|panel| !self.selected_archive_context_matches(panel, cx))
+        {
+            self.shared.cancel_selected_archive();
+        }
         if self
             .shared
             .access_overview
@@ -3838,6 +4930,7 @@ impl ConversationView {
         }
         // Also after the user went to another folder: the file is not uploaded without an answer.
         while let Some(conflict) = self.shared.pending_upload_conflicts.pop_front() {
+            self.shared.cancel_selected_archive();
             let answer = (conflict.batch)
                 .and_then(|batch| self.shared.batch_answers.get(&batch).copied())
                 .filter(|answer| {
@@ -5987,6 +7080,7 @@ mod tests {
             flag: flag.clone(),
             permit: Some(semaphore.clone().try_acquire_owned().unwrap()),
             preparation: Some(aborted.abort_handle()),
+            selected: None,
         });
         assert!(semaphore.clone().try_acquire_owned().is_err());
         state.invalidate_library_generation();
@@ -5997,6 +7091,7 @@ mod tests {
             flag: successor.clone(),
             permit: Some(semaphore.clone().try_acquire_owned().unwrap()),
             preparation: None,
+            selected: None,
         });
         state.cancel_folder_archive_preparation(&flag);
         assert!(state.take_folder_archive_permit(&flag).is_none());
@@ -6564,6 +7659,467 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn shared_cache_extends_continuously_and_rejects_stale_rows(cx: &mut gpui_kit::TestAppContext) {
+        use super::{
+            ChannelPane, ConversationView, INITIAL_SHARED_CACHE_LIMIT, MessageFilter,
+            SHARED_CACHE_STEP, SharedScope,
+        };
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{AppContext as _, ListOffset, VisualTestContext, WindowOptions, px};
+        use std::sync::Arc;
+        use store::{MessageRecord, Store};
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let timestamp = chrono::Utc::now() + chrono::Duration::days(1);
+        let records = (0..=INITIAL_SHARED_CACHE_LIMIT).map(|i| {
+            let name = if i == 0 { Some("Older-only.docx".to_owned()) }
+                else if i > INITIAL_SHARED_CACHE_LIMIT - 201 { Some(format!("CachePage-{i:05}.docx")) }
+                else { None };
+            MessageRecord {
+                conversation_id: "demo-channel-1-1".into(),
+                message_id: format!("cache-test-{i:05}"),
+                reply_to_id: None, sender_id: None, sender_name: Some("Synthetic".into()),
+                created_at: timestamp, edited_at: None, deleted: false, body_html: "<p>Message</p>".into(),
+                attachments_json: name.map(|name| format!(r#"[{{"content_type":"reference","name":"{name}","url":"https://x/{name}","text":null,"size":10}}]"#)).unwrap_or_else(|| "[]".into()),
+                reactions_json: "[]".into(), mentions_json: "[]".into(), sender_application_id: None,
+                links_json: "[]".into(), subject: None, call_event_json: None, importance: Default::default(),
+                shared_in_main: false,
+            }
+        }).collect::<Vec<_>>();
+        store.upsert_messages(&records).unwrap();
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        read_only: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let draw = |visual: &mut VisualTestContext| {
+            visual.update(|window, cx| window.render_frame(cx));
+            visual.run_until_parked();
+        };
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                view.run_shared(SharedCommand::Scope(SharedScope::Messages), window, cx);
+                view.shared.set_filter(MessageFilter::Files);
+                view.shared.set_query("CachePage-".into());
+                assert_eq!(
+                    view.shared.message_cache.scanned,
+                    INITIAL_SHARED_CACHE_LIMIT
+                );
+                assert!(view.shared.message_cache.expandable());
+                cx.notify();
+            });
+        });
+        draw(&mut visual);
+        draw(&mut visual);
+        visual.update(|_, cx| {
+            let view = view.read(cx);
+            let scroll = view.shared.message_list.scroll();
+            assert_eq!(
+                scroll.item_count(),
+                203,
+                "201 file rows, one heading and one tail sentinel"
+            );
+            assert!(
+                scroll.bounds_for_item(201).is_none(),
+                "offscreen rows are not measured"
+            );
+            assert_eq!(view.shared.message_cache.limit, INITIAL_SHARED_CACHE_LIMIT);
+        });
+        // The existing Page Down, Home and End conversation shortcuts reach
+        // this virtual list too; inputs and library scope remain unchanged.
+        visual.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.scroll_messages(super::MessageScroll::PageDown, cx);
+            });
+        });
+        draw(&mut visual);
+        visual.update(|_, cx| {
+            assert!(
+                view.read(cx)
+                    .shared
+                    .message_list
+                    .scroll()
+                    .logical_scroll_top()
+                    .item_ix
+                    > 0
+            );
+            view.update(cx, |view, cx| {
+                view.scroll_messages(super::MessageScroll::Top, cx);
+            });
+        });
+        draw(&mut visual);
+        visual.update(|_, cx| {
+            assert_eq!(
+                view.read(cx)
+                    .shared
+                    .message_list
+                    .scroll()
+                    .logical_scroll_top()
+                    .item_ix,
+                0
+            );
+            view.update(cx, |view, cx| {
+                view.scroll_messages(super::MessageScroll::Bottom, cx);
+            });
+        });
+        draw(&mut visual);
+        draw(&mut visual);
+        visual.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(view.shared.message_cache.pending.is_none());
+            assert_eq!(
+                view.shared.message_cache.limit,
+                INITIAL_SHARED_CACHE_LIMIT + SHARED_CACHE_STEP
+            );
+            let scroll = view.shared.message_list.scroll();
+            assert_eq!(
+                scroll.item_count(),
+                202,
+                "same continuous rows, no end marker"
+            );
+            assert!(
+                scroll.logical_scroll_top().item_ix > 0,
+                "expansion kept the scroll position"
+            );
+            assert!(
+                scroll.bounds_for_item(201).is_some(),
+                "the last matching file is now visible"
+            );
+            assert!(
+                view.shared
+                    .message_items()
+                    .iter()
+                    .any(|item| item.name() == "Older-only.docx")
+            );
+            assert!(
+                !view
+                    .shared
+                    .items
+                    .iter()
+                    .any(|item| item.name() == "Older-only.docx")
+            );
+        });
+        let anchor = visual.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let scroll = view.shared.message_list.scroll();
+                scroll.scroll_to(ListOffset {
+                    item_ix: 50,
+                    offset_in_item: px(0.),
+                });
+                let generation = view.shared.message_generation;
+                let source = view.shared.message_items();
+                let first = source
+                    .iter()
+                    .position(|item| item.name().starts_with("CachePage-"))
+                    .unwrap();
+                assert!(
+                    view.shared
+                        .visible_message_item(first, generation)
+                        .is_some()
+                );
+                let hidden = source
+                    .iter()
+                    .position(|item| item.name() == "Older-only.docx")
+                    .unwrap();
+                assert!(
+                    view.shared
+                        .visible_message_item(hidden, generation)
+                        .is_none()
+                );
+                cx.notify();
+                (generation, first)
+            })
+        });
+        draw(&mut visual);
+        visual.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let mut next = view.shared.message_items().to_vec();
+                let mut item = next[anchor.1].clone();
+                item.message_id = "new-synthetic-attachment".into();
+                item.created_at += chrono::Duration::hours(1);
+                next.insert(0, item);
+                view.shared.set_cache_window(super::SharedCacheWindow {
+                    items: next,
+                    scanned_messages: view.shared.message_cache.scanned + 1,
+                    has_more_cached: false,
+                    scan_limit: view.shared.message_cache.limit,
+                });
+                assert!(
+                    view.shared
+                        .visible_message_item(anchor.1, anchor.0)
+                        .is_none()
+                );
+                cx.notify();
+            });
+        });
+        draw(&mut visual);
+        visual.update(|_, cx| {
+            let view = view.read(cx);
+            let scroll = view.shared.message_list.scroll();
+            assert_eq!(
+                scroll.logical_scroll_top().item_ix,
+                51,
+                "incoming row keeps the old visible anchor"
+            );
+        });
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                // Invalidate the expanded cache and prove a search with no
+                // initially matching rows can load without a scroll gesture.
+                let app = view.app.clone();
+                app.update(cx, |state, cx| state.set_shown(false, cx));
+                view.cancel_bulk_delete_if_session_changed(cx);
+                assert!(!view.initial_message_cache_current(cx));
+                app.update(cx, |state, cx| state.set_shown(true, cx));
+                view.refresh_shared_after_visibility_change(cx);
+                assert_eq!(view.shared.message_cache.limit, INITIAL_SHARED_CACHE_LIMIT);
+                view.run_shared(SharedCommand::Scope(SharedScope::Messages), window, cx);
+                view.shared.set_query("Older-only".into());
+                assert!(
+                    !view
+                        .shared
+                        .message_items()
+                        .iter()
+                        .any(|item| item.name() == "Older-only.docx")
+                );
+                cx.notify();
+            });
+        });
+        draw(&mut visual);
+        draw(&mut visual);
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                assert_eq!(
+                    view.shared.message_cache.limit,
+                    INITIAL_SHARED_CACHE_LIMIT + SHARED_CACHE_STEP
+                );
+                let old = view
+                    .shared
+                    .message_items()
+                    .iter()
+                    .position(|item| item.name() == "Older-only.docx")
+                    .unwrap();
+                assert!(
+                    view.shared
+                        .visible_message_item(old, view.shared.message_generation)
+                        .is_some()
+                );
+                let generation = view.shared.message_generation;
+                view.shared.message_cache.more = true;
+                view.shared.message_cache.failed = true;
+                view.shared.message_cache.failed_limit = Some(view.shared.message_cache.limit);
+                view.run_shared(SharedCommand::ExpandMessageCache(generation), window, cx);
+                assert!(view.shared.message_cache.pending.is_none());
+                cx.notify();
+            });
+        });
+        draw(&mut visual);
+        visual.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(view.shared.message_cache.failed);
+            assert!(
+                view.shared.message_cache.pending.is_none(),
+                "failed reads do not retry from the tail"
+            );
+        });
+        let retry = visual
+            .debug_bounds("shared-messages-retry")
+            .expect("failed-read retry");
+        visual.simulate_click(retry.center(), Default::default());
+        visual.run_until_parked();
+        draw(&mut visual);
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(!view.shared.message_cache.failed);
+                assert!(view.shared.message_cache.pending.is_none());
+                let limit = view.shared.message_cache.limit;
+                let initial_generation = view.shared.initial_generation;
+                view.shared.message_cache.more = true;
+                view.read_expanded_shared_cache(limit + SHARED_CACHE_STEP, cx);
+                let marker = view.shared.message_cache.pending.clone().unwrap();
+                view.run_shared(
+                    SharedCommand::ExpandMessageCache(view.shared.message_generation),
+                    window,
+                    cx,
+                );
+                assert!(Arc::ptr_eq(
+                    view.shared.message_cache.pending.as_ref().unwrap(),
+                    &marker
+                ));
+                view.set_covered(true, cx);
+                assert!(view.shared.message_cache.pending.is_none());
+                assert!(view.shared.initial_item(0, initial_generation).is_none());
+                view.set_covered(false, cx);
+                view.select_pane(ChannelPane::Posts, cx);
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            let view = view.read(cx);
+            assert_eq!(
+                view.shared.message_cache.limit,
+                INITIAL_SHARED_CACHE_LIMIT + SHARED_CACHE_STEP
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn shared_cache_refresh_keeps_failed_extension_retry(cx: &mut gpui_kit::TestAppContext) {
+        use super::{
+            ChannelPane, ConversationView, INITIAL_SHARED_CACHE_LIMIT, SHARED_CACHE_STEP,
+            SharedScope,
+        };
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
+        use std::sync::Arc;
+        use store::{MessageRecord, Store};
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store.clone(),
+                    Mode {
+                        demo: true,
+                        read_only: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for (index, limit) in [
+            INITIAL_SHARED_CACHE_LIMIT,
+            INITIAL_SHARED_CACHE_LIMIT + SHARED_CACHE_STEP,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let failed = limit + SHARED_CACHE_STEP;
+            let name = format!("fresh-during-failed-extension-{index}.docx");
+            visual.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    view.select_pane(ChannelPane::Shared, cx);
+                    view.run_shared(SharedCommand::Scope(SharedScope::Messages), window, cx);
+                    assert_eq!(view.shared.message_cache.limit, limit);
+                    view.shared.message_cache.failed = true;
+                    view.shared.message_cache.failed_limit = Some(failed);
+                    view.shared.message_cache.more = true;
+                    store.upsert_messages(&[MessageRecord {
+                        conversation_id: "demo-channel-1-1".into(),
+                        message_id: format!("refresh-after-expansion-failure-{index}"),
+                        reply_to_id: None, sender_id: None, sender_name: Some("Synthetic".into()),
+                        created_at: chrono::Utc::now() + chrono::Duration::days(1),
+                        edited_at: None, deleted: false, body_html: "<p>Message</p>".into(),
+                        attachments_json: format!(r#"[{{"content_type":"reference","name":"{name}","url":"https://x/{name}","text":null,"size":10}}]"#),
+                        reactions_json: "[]".into(), mentions_json: "[]".into(), sender_application_id: None,
+                        links_json: "[]".into(), subject: None, call_event_json: None,
+                        importance: Default::default(), shared_in_main: false,
+                    }]).unwrap();
+                    view.refresh_shared_items(cx);
+                });
+            });
+            visual.run_until_parked();
+            visual.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    assert_eq!(view.shared.message_cache.limit, limit);
+                    assert!(
+                        view.shared
+                            .message_items()
+                            .iter()
+                            .any(|item| item.name() == name)
+                    );
+                    assert_eq!(view.shared.message_cache.failed_limit, Some(failed));
+                    assert!(view.shared.message_cache.failed);
+                    assert!(!view.shared.message_cache.expandable());
+                    assert!(view.shared.message_cache.pending.is_none());
+                    view.run_shared(
+                        SharedCommand::RetryMessageCache(view.shared.message_generation),
+                        window,
+                        cx,
+                    );
+                });
+            });
+            visual.run_until_parked();
+            visual.update(|_, cx| {
+                let view = view.read(cx);
+                assert_eq!(view.shared.message_cache.limit, failed);
+                assert!(!view.shared.message_cache.failed);
+                assert!(view.shared.message_cache.failed_limit.is_none());
+            });
+        }
+    }
+
+    #[test]
+    fn older_history_can_load_again_after_each_answer() {
+        let mut history = super::MessageCache::default();
+        history.server_history_loading = Some(std::sync::Arc::new(()));
+        assert!(!history.wants_server_history());
+        history.take_server_history(None);
+        assert!(history.server_history_failed && history.wants_server_history());
+        history.take_server_history(Some((3, true)));
+        assert_eq!(
+            history.limit,
+            super::INITIAL_SHARED_CACHE_LIMIT + super::SHARED_CACHE_STEP
+        );
+        assert!(history.wants_server_history());
+        history.take_server_history(Some((0, true)));
+        assert!(history.wants_server_history());
+        history.take_server_history(Some((0, false)));
+        assert!(!history.wants_server_history());
+        history = super::MessageCache {
+            limit: super::MAX_SHARED_CACHE_LIMIT,
+            ..Default::default()
+        };
+        assert!(!history.wants_server_history());
+    }
+
+    #[test]
+    fn shared_cache_auto_expansion_stops_at_failure_pending_or_limit() {
+        use std::sync::Arc;
+        let mut cache = super::MessageCache {
+            more: true,
+            ..Default::default()
+        };
+        assert!(cache.expandable());
+        cache.failed = true;
+        assert!(!cache.expandable());
+        cache.failed = false;
+        cache.pending = Some(Arc::new(()));
+        assert!(!cache.expandable());
+        cache.invalidate_pending();
+        assert!(cache.expandable());
+        cache.limit = super::MAX_SHARED_CACHE_LIMIT;
+        assert!(!cache.expandable());
+    }
+
+    #[gpui_kit::test]
     fn access_overview_demo_read_only_closes_and_clears_on_org_switch(
         cx: &mut gpui_kit::TestAppContext,
     ) {
@@ -6735,6 +8291,126 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_mixed_selection_downloads_as_one_zip_without_another_question(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{ChannelPane, ConversationView, Listing, SharedCommand};
+        use crate::app_state::{AppState, Mode, Selection};
+        use gpui_kit::{AppContext as _, WindowOptions};
+        use std::sync::{Arc, atomic::Ordering};
+        use store::Store;
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        app_base::downloads::save_ask_where(&store, true);
+        crate::demo::seed(&store);
+        let (handle, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                );
+                state.sidebar.teams = state.store.sidebar().unwrap().teams;
+                state.selection = Some(Selection::Channel("demo-channel-1-1".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.select_pane(ChannelPane::Shared, cx);
+                assert!(view.selected_archive_available(cx));
+                let Listing::Ready(entries) = &view.shared.listing else {
+                    panic!("demo library")
+                };
+                let folder = entries
+                    .iter()
+                    .position(|entry| entry.name == "Specs")
+                    .unwrap();
+                let file = entries
+                    .iter()
+                    .position(|entry| entry.name == "Postmortem-Draft.docx")
+                    .unwrap();
+                let generation = view.shared.generation;
+                view.run_shared(
+                    SharedCommand::SelectFile(folder, true, generation),
+                    window,
+                    cx,
+                );
+                assert_eq!(view.shared.selected.len(), 1);
+                assert!(
+                    view.shared
+                        .selected_archive_entries(generation, true)
+                        .is_none()
+                );
+                view.run_shared(SharedCommand::SelectAllFiles(true, generation), window, cx);
+                assert!(view.shared.selected.contains(&folder));
+                assert_eq!(view.shared.selected.len(), 7);
+                assert!(view.shared.selected_files(generation).is_none());
+                assert!(view.shared.selected_mutable_files(generation).is_none());
+                assert!(view.shared.selected_mutable_entries(generation).is_none());
+                assert!(view.shared.selected_copyable_entries(generation).is_none());
+                assert!(view.shared.selected_links().is_none());
+                view.run_shared(SharedCommand::SelectAllFiles(false, generation), window, cx);
+                assert_eq!(view.shared.selected.len(), 1);
+                assert!(view.shared.selected.contains(&folder));
+                view.run_shared(SharedCommand::ClearSelection(generation), window, cx);
+                assert!(view.shared.selected.is_empty());
+                view.run_shared(
+                    SharedCommand::SelectFile(folder, true, generation),
+                    window,
+                    cx,
+                );
+                view.run_shared(
+                    SharedCommand::SelectFile(file, true, generation),
+                    window,
+                    cx,
+                );
+                let stripped = view
+                    .shared
+                    .selected_archive_entries(generation, false)
+                    .unwrap();
+                assert!(stripped.iter().all(|(_, entry)| entry.web_url.is_empty()
+                    && entry.download_url.is_none()
+                    && entry.modified_by.is_none()));
+                view.run_shared(
+                    SharedCommand::DownloadSelectedArchive(generation),
+                    window,
+                    cx,
+                );
+                let pending = view.shared.pending_folder_archive.as_ref().unwrap();
+                let flag = pending.flag.clone();
+                assert!(view.selected_archive_active(cx));
+                assert!(view.library_mutation_allowed(cx));
+                view.run_shared(
+                    SharedCommand::SelectFile(file, false, generation),
+                    window,
+                    cx,
+                );
+                assert!(flag.load(Ordering::Acquire));
+                assert!(view.shared.pending_folder_archive.is_none());
+                view.shared.select_entry(file, true, true);
+                view.run_shared(
+                    SharedCommand::DownloadSelectedArchive(generation),
+                    window,
+                    cx,
+                );
+                let pending = view.shared.pending_folder_archive.as_ref().unwrap();
+                let flag = pending.flag.clone();
+                let app = view.app.clone();
+                app.update(cx, |state, cx| state.set_shown(false, cx));
+                assert!(flag.load(Ordering::Acquire));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn folder_archive_context_rejects_refresh_cover_and_org_reentry(
         cx: &mut gpui_kit::TestAppContext,
     ) {
@@ -6798,6 +8474,7 @@ mod tests {
                     flag: flag.clone(),
                     permit: Some(semaphore.clone().try_acquire_owned().unwrap()),
                     preparation: None,
+                    selected: None,
                 });
                 view.load_library(cx);
                 assert!(!view.folder_archive_context_matches(&original, cx));
@@ -6808,6 +8485,7 @@ mod tests {
                     flag: flag.clone(),
                     permit: Some(semaphore.clone().try_acquire_owned().unwrap()),
                     preparation: None,
+                    selected: None,
                 });
                 view.set_covered(true, cx);
                 assert!(!view.folder_archive_context_matches(&pre_cover, cx));

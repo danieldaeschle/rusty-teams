@@ -83,6 +83,13 @@ impl<P: CsaTransport, C: MessageTransport> ChatRequests<P, C> {
             .await
     }
 
+    /// Teams' "Manage VIPs": their messages come through "Do not disturb".
+    pub async fn set_priority_contact(&self, user_id: &str, priority: bool) -> Result<()> {
+        let change = if priority { "add" } else { "remove" };
+        self.manage("breakthroughlist", json!({ change: [user_mri(user_id)] }))
+            .await
+    }
+
     /// The MRIs of the blocked people.
     pub async fn blocked(&self) -> Result<Vec<String>> {
         let url = format!("{}/blocklist", self.settings_url);

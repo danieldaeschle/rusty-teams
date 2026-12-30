@@ -1,3 +1,7 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use app_ui_kit::spoken::counted;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -34,7 +38,14 @@ pub(super) const EDGE_PADDING: f32 = 12.;
 const ACTION_RADIUS: f32 = 6.;
 const REMOVE_BUTTON: f32 = 24.;
 
-pub fn members_popover(app: &Entity<AppState>, chat_id: &str, trigger: Div) -> AnyElement {
+pub fn members_popover(
+    app: &Entity<AppState>,
+    chat_id: &str,
+    count: usize,
+    trigger: Div,
+    open: &Rc<Cell<bool>>,
+) -> AnyElement {
+    let is_open = open.clone();
     let app = app.clone();
     let chat_id = chat_id.to_owned();
     Popover::new("chat-members")
@@ -46,8 +57,11 @@ pub fn members_popover(app: &Entity<AppState>, chat_id: &str, trigger: Div) -> A
                 .ghost()
                 .compact()
                 .tooltip(tr("members.view_and_add"))
+                .accessibility_label(counted(&tr("members.view_and_add"), count))
                 .child(trigger),
         )
+        .open(open.get())
+        .on_open_change(move |open, _, _| is_open.set(*open))
         .content(move |_, _, cx| members_panel(&app, &chat_id, cx))
         .into_any_element()
 }
@@ -94,8 +108,7 @@ fn members_panel(
         )
     } else {
         format!(
-            "{} · {}, {}",
-            tr("members.participants"),
+            "{}, {}",
             tr_with("members.people_count", &[("count", &people.to_string())]),
             tr_with("members.agents_count", &[("count", &agents.to_string())]),
         )

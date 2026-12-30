@@ -10,7 +10,7 @@ common:
   ok: OK
   add: Hinzufügen
   remove: Entfernen
-  join: Beitreten
+  join: Teilnehmen
   leave: Verlassen
   retry: Erneut versuchen
   invite: Einladen
@@ -56,6 +56,9 @@ search_page:
   channel: "Kanal"
   clear: "Löschen"
   clear_all: "Alle löschen"
+  file_type: "Dateityp"
+  modified_by: "Geändert von"
+  text_file: "Textdatei"
   from_day: "Von"
   hide_apps: "Ausblenden von Apps und Bots"
   in: "In"
@@ -85,6 +88,7 @@ settings:
   nav:
     files: "Dateien und Links"
     general: Allgemein
+    privacy: "Datenschutz"
     notifications: "Benachrichtigungen und Aktivitäten"
     appearance: Darstellung und Barrierefreiheit
     chats: Chats und Kanäle
@@ -162,6 +166,7 @@ settings:
   caption:
     blocked_contacts: "BLOCKIERTE KONTAKTE"
     app_bar: "APP-LEISTE"
+    accessibility: "BARRIEREFREIHEIT"
     quick_views: "SCHNELLANSICHTEN"
     system: SYSTEM
     browser: BROWSER
@@ -389,6 +394,8 @@ settings:
     urgent_sound: Dringlichkeitston
     chat_messages: "Chatnachrichtenbenachrichtigungen"
     meeting_chats: "Chatbenachrichtigungen für Besprechungen"
+    event_invites: "Neue Einladungen, Updates und Stornierungen, die an mich gesendet werden"
+    event_forwards: "Wenn Personen Besprechungen weiterleiten, die ich organisiert habe"
     likes_reactions: Likes und Reaktionen
     teams_channels: Teams und Kanäle
     show_preview: Nachrichtenvorschau anzeigen
@@ -400,6 +407,10 @@ settings:
   appearance:
     app_bar_auto_collapse: "App-Leiste automatisch einklappen"
     app_bar_auto_collapse_detail: "Die App-Leiste klappt ein, nachdem Sie eine App ausgewählt haben. Die Menü-Schaltfläche oben links öffnet sie."
+    sign_language: "Gebärdensprachenmodus"
+    sign_language_detail: "Aktivieren Sie Features, die den Benutzern der Gebärdensprache ein besseres Erlebnis bieten."
+    interpreters: "Dolmetscher verwalten"
+    interpreters_detail: "Bitte wählen Sie die Dolmetscher für Ihre Besprechungen aus."
     settings_file_read_only: "Die Einstellungsdatei %{path} ist schreibgeschützt; Änderungen gelten bis zum Neustart."
     settings_file_invalid: "Ungültig in %{path}, deshalb gilt der Standard: %{keys}"
     settings_file_unreadable: "%{path} kann nicht gelesen werden. Die letzten Einstellungen gelten weiter, bis die Datei korrigiert ist."
@@ -436,6 +447,11 @@ settings:
       title: Erster Wochentag
       detail: "Wochen, Monate und Datumsauswahl im Kalender beginnen an diesem Tag"
       auto: "Automatisch (%{day})"
+  privacy:
+    manage_vips: "VIPs verwalten"
+    manage_vips_detail: "Sie können Benachrichtigungen von VIPs (sehr wichtigen Personen) auch erhalten, wenn Ihr Status «Nicht stören» ist."
+    in_reports: "Mich in Anwesenheitsberichten identifizieren"
+    in_reports_detail: "Teilen Sie dem Besprechungs- oder Ereignisorganisator Ihre Anwesenheitsinformationen mit."
   chats:
     unblock: "Entsperren"
     no_blocked: "Keine blockierten Kontakte"
@@ -486,7 +502,7 @@ settings:
     alert_feed_banner: "In Aktivität und Banner anzeigen"
     density_comfy: "Komfortabel"
     density_compact: "Kompakt"
-    enter_new_line: "Neue Zeile beginnen (zum Senden «Senden» wählen oder Ctrl+Enter verwenden)."
+    enter_new_line: "Neue Zeile beginnen (zum Senden «Senden» wählen oder Strg+Enter verwenden)."
     enter_send: "Nachricht senden"
     meeting_mute: "Stummschalten"
     meeting_mute_detail: "Keine Benachrichtigungen für Besprechungen senden."
@@ -883,6 +899,7 @@ calls:
     history: Verlauf
     speed_dial: Kurzwahl
     speed_dial_empty: "Fügen Sie Personen zu Kurzwahl hinzu, um schnell darauf zugreifen zu können."
+    expired: "Frühere Anrufverlaufsdatensätze sind nicht verfügbar. Die ältere Anrufliste wird aufgrund der Aufbewahrungsrichtlinie Ihrer Organisation gelöscht."
     speed_dial_add: "Zu Kurzwahl hinzufügen"
     pick_one: Eine Person zum Anrufen wählen
     call_back: "Rückruf"
@@ -948,7 +965,6 @@ calls:
     stop_sharing: Freigabe beenden
     raise_hand: Hand heben
     lower_hand: Hand senken
-    lower_all_hands: Alle Hände senken
     end_meeting_for_all: Besprechung für alle beenden
     open_chat: Chat öffnen
     close_chat: Chat schliessen
@@ -976,12 +992,17 @@ calls:
     mic_level: Mikrofonpegel
     push_to_talk: Entstummt – %{keys} loslassen zum Stummschalten
     hand_raised: "Hand erhoben"
+    hand_goes_down: "Absenken Ihrer Hand in wenigen Sekunden"
+    you_spoke: "Wir haben bemerkt, dass Sie gesprochen haben."
+    keep_hand: "Hochhalten"
+    five_minutes_left: "Noch 5 Minuten in Ihrer Besprechung."
     hand_position: "Hand %{position}"
     reconnecting: Verbindung wird wiederhergestellt...
     microphone: Mikrofon
     speaker: Lautsprecher
     mute_speaker: "Lautsprecher stummschalten"
     unmute_speaker: "Stummschaltung des Lautsprechers aufheben"
+    speakers_muted: "Ihre Lautsprecher sind stummgeschaltet."
     return_main: "Zur Hauptbesprechung zurückkehren"
     breakout_room: "Gruppenraum"
     on_hold: Gehalten
@@ -1032,7 +1053,8 @@ calls:
     title: "Mit einer Besprechungs-ID beitreten"
     meeting_id: Besprechungs-ID
     passcode: Kenncode
-    passcode_placeholder: Kenncode (falls in der Einladung angegeben)
+    passcode_placeholder: "Passcode eingeben"
+    meeting_id_placeholder: "Geben Sie eine Besprechungs-ID ein"
   meeting:
     new_title: Neue Besprechung
     title_label: Titel
@@ -1057,6 +1079,7 @@ calls:
     rooms_series_hint: "Die Verfügbarkeit gilt für die erste Besprechung. Ein Raum kann eine Serie ohne Enddatum ablehnen."
     rooms_not_booked: "Besprechung erstellt, aber in keinem Outlook-Kalender gespeichert. Die Räume sind daher möglicherweise nicht gebucht. %{url}"
     options_not_set: "Nicht alle Optionen der Besprechung konnten gesetzt werden. Öffnen Sie die Besprechung, um die Optionen zu prüfen."
+    label_required: "Ihre Organisation erfordert, dass Sie der Besprechung eine Vertraulichkeitsbezeichnung hinzufügen, bevor Sie sie speichern können."
     optional_people: "Optionale Teilnehmer"
     add_optional: "Optionalen Teilnehmer hinzufügen"
     reminder: "Erinnerung"
@@ -1305,8 +1328,12 @@ calls:
   options:
     attendee_camera: "Kamera für Teilnehmer zulassen"
     attendee_mic: "Mikrofon für Teilnehmer zulassen"
+    attendance_report: "Anwesenheitsbericht zulassen"
+    announce_phone: "Ankündigen, wenn Personen, die sich einwählen, hinzukommen oder gehen"
+    admit_from_lobby: "Wer kann aus dem Wartebereich zulassen?"
     bypass_lobby: "Wer den Wartebereich umgehen kann"
     chat: "Besprechungschat"
+    co_organizers: "Mitorganisatoren"
     choice:
       default: "Standard"
       everyone: "Alle"
@@ -1314,14 +1341,27 @@ calls:
       off: "Aus"
       on: "Ein"
       only_me: "Nur ich"
+      organizers_and_co_organizers: "Organisatoren und Mitorganisatoren"
+      organizers_co_organizers_and_presenters: "Organisatoren, Mitorganisatoren und Referenten"
       people_i_invite: "Personen, die ich einlade"
       people_in_my_org: "Personen in meiner Organisation"
       people_in_my_org_and_trusted_orgs: "Personen in meiner Organisation und in vertrauenswürdigen Organisationen"
       people_in_my_org_no_guests: "Personen in meiner Organisation, ohne Gäste"
+      specific_people: "Bestimmte Personen"
     loading: "Besprechungsoptionen werden geladen..."
+    no_label: "Keine"
+    label_reason_title: "Begründung erforderlich"
+    label_reason_text: "Ihre Organisation muss einen Grund für die Änderung der Besprechungsvertraulichkeit angeben"
+    label_reason_not_needed: "Die vorherige Bezeichnung gilt nicht mehr"
+    label_reason_wrong: "Die vorherige Bezeichnung war falsch"
+    label_reason_other: "Anderes (Erklärung erforderlich)"
+    label_reason_confirm: "Bestätigen"
     presenters: "Wer kann präsentieren?"
+    phone_bypasses_lobby: "Personen, die sich einwählen, können den Wartebereich umgehen"
     reactions: "Reaktionen zulassen"
+    questions: "Q&A zulassen"
     record: "Automatisch aufzeichnen"
+    recording_access: "Wer hat Zugriff auf die Aufzeichnung oder das Transkript?"
     saving: "Wird gespeichert..."
     title: "Besprechungsoptionen"
   timer:
@@ -1418,6 +1458,10 @@ calls:
     spoken_language_detail: "Wählen Sie die Sprache, die alle sprechen. Transkript und Untertitel verwenden sie für alle."
     start: "Starten"
     stop_detail: "Die Datei wird im OneDrive der organisierenden Person gespeichert und der Link erscheint im Besprechungschat."
+    change_language_for_all: "Ändern Sie die gesprochene Besprechungssprache in %{language}, um die Genauigkeit der Features, die Audio verarbeiten, für alle sicherzustellen."
+    confirm_language: "Bestätigen"
+    language_may_be_wrong: "Die Einstellung für die gesprochene Sprache könnte möglicherweise falsch sein"
+    select_language: "Sprache auswählen"
   stage:
     bring_back: "Zurückholen"
     full_window_hint: "Doppelklicken oder Esc drücken, um die Vollfensteransicht zu verlassen"
@@ -1436,6 +1480,7 @@ calls:
   view:
     chat_bubbles: "Chatblasen"
     hide_me: "Mich ausblenden"
+    label_changed: "Besprechung geändert in %{label}"
     hide_no_video: "Personen ohne Video ausblenden"
     hide_timer: "Besprechungstimer ausblenden"
     layout: "Layout"
@@ -1462,6 +1507,7 @@ calendar:
     tracking: Nachverfolgung
     rsvp: Antworten
     accepted_of: "%{accepted} von %{total} angenommen"
+    sensitivity: "Vertraulichkeit"
     you_responded: "Sie haben „%{reply}“ geantwortet"
     more_people: "und %{count} weitere"
     attendees: Teilnehmer
@@ -1491,6 +1537,10 @@ calendar:
     span_work_week: Arbeitswoche
     span_week: Woche
     span_month: Monat
+    span_agenda: "Agenda"
+    agenda_empty_today: "Sie haben heute keine Besprechungen."
+    agenda_empty_day: "Sie haben am %{date} keine Besprechungen."
+    schedule_meeting: "Besprechung planen"
     previous_day: Zum vorherigen Tag
     previous_week: Zur vorherigen Woche
     previous_month: Zum vorherigen Monat
@@ -1598,6 +1648,13 @@ calendar:
     decline_and_propose: "Ablehnen und andere Zeit vorschlagen"
     delete_title: "\"%{title}\" löschen?"
     cancel_meeting: "Besprechung absagen"
+    cancel_meeting_title: "Besprechung absagen?"
+    cancel_meeting_body: "Möchten Sie diese Besprechung absagen?"
+    cancel_note: "Hinzufügen einer Absagenotiz (optional)"
+    cancel_occurrence: "Serienelement absagen"
+    cancel_series: "Serie absagen"
+    delete_occurrence: "Serienelement löschen"
+    delete_series: "Serie löschen"
     duplicate: "Duplizieren"
     err_read_only: "Schreibgeschützter Modus: Besprechung nicht geändert"
     err_failed: "Besprechung konnte nicht geändert werden"
@@ -1823,6 +1880,7 @@ sidebar:
   mark_all_read_question: "Alles in dieser Liste als gelesen markieren?"
   mark_all_read_detail: "Dies kann nicht rückgängig gemacht werden."
   collapse_all: "Alle Abschnitte reduzieren"
+  expand_all: "Alle Abschnitte erweitern"
   hidden_teams: Ausgeblendete Teams
   shared_channel: "Freigegebener Kanal"
   shared_with_other_orgs: "Dieser Kanal ist für Mitglieder in anderen Organisationen freigegeben"
@@ -1830,13 +1888,17 @@ sidebar:
   see_fewer_channels: Weniger Kanäle anzeigen
   loading_older: Ältere Chats werden geladen
   new_chat: Neuer Chat
-  new_chat_shortcut: Neuer Chat (Ctrl+N)
+  new_chat_shortcut: Neuer Chat (Strg+N)
   more_options: Weitere Optionen
   draft: Entwurf
   draft_prefix: "Entwurf:"
   not_sent: Nicht gesendet
   see_more: "Mehr anzeigen (%{count})"
   see_less: Weniger anzeigen
+  row_unread: "Ungelesen"
+  row_muted: "Stummgeschaltet"
+  expanded: "Ausgeklappt"
+  collapsed: "Eingeklappt"
   new_section: Neuer Abschnitt
   rename_section: Abschnitt umbenennen
   move_up: "Nach oben verschieben"
@@ -1848,7 +1910,7 @@ sidebar:
   view_all: "Alle"
   view_unread_only: "Nur ungelesene"
   see_read: "Gelesene anzeigen"
-  delete_section: Abschnitt löschen
+  delete_section: Abschnitt entfernen
   delete_section_title: "Abschnitt «%{name}» löschen?"
   delete_section_detail: Chats darin werden zurück zu Chats verschoben.
   new_channel: Neuer Kanal
@@ -1869,7 +1931,7 @@ sidebar:
     clear_text: Filtertext löschen
     show_box: "Filtertextfeld anzeigen"
     close_box: "Filtertextfeld schliessen"
-    show_shortcut: "%{label} (Ctrl+Umschalt+F)"
+    show_shortcut: "%{label} (Strg+Umschalt+F)"
     unread: Ungelesen
   pill:
     unread: Ungelesen
@@ -1912,7 +1974,7 @@ shortcuts:
   press_keys: "Eigenes Tastenkürzel drücken"
   not_set: "Nicht festgelegt"
   reserved: "Dieses Tastenkürzel ist reserviert. Wählen Sie ein anderes."
-  needs_modifier: "Fügen Sie eine Taste wie Ctrl oder Alt hinzu."
+  needs_modifier: "Fügen Sie eine Taste wie Strg oder Alt hinzu."
   in_use: "Wird bereits verwendet für: %{name}. Beim Speichern wird es dort entfernt."
   reset: "Auf Standard zurücksetzen"
   reset_all: "Alle auf Standard zurücksetzen"
@@ -1920,6 +1982,7 @@ shortcuts:
   empty: "Keine passenden Tastenkombinationen"
   title: Tastenkürzel
   key:
+    ctrl: Strg
     shift: "Umschalt"
     up: "Nach oben"
     down: "Nach unten"
@@ -1942,6 +2005,7 @@ shortcuts:
     calls: Anrufe
   label:
     create_a_new_event: "Neues Ereignis erstellen"
+    save_send_meeting_request: "Besprechungsanfrage speichern/senden"
     go_to_next_time_period: "Zum nächsten Zeitraum wechseln"
     go_to_previous_time_period: "Zum vorherigen Zeitraum wechseln"
     go_to_the_next_month: "Zum nächsten Monat wechseln"
@@ -1970,10 +2034,33 @@ shortcuts:
     filter_chat_list_by_unread_chats_only: "Chatliste nur nach ungelesenen Chats filtern"
     find_in_chat: "In Chat suchen"
     full_screen: "Vollbild"
+    open_9th_tab_on_chat_header: "9. Registerkarte im Chatbereichsheader öffnen"
+    open_8th_tab_on_chat_header: "8. Registerkarte im Chatbereichsheader öffnen"
+    open_7th_tab_on_chat_header: "7. Registerkarte im Chatbereichsheader öffnen"
+    open_6th_tab_on_chat_header: "6. Registerkarte im Chatbereichsheader öffnen"
+    open_5th_tab_on_chat_header: "5. Registerkarte im Chatbereichsheader öffnen"
+    open_4th_tab_on_chat_header: "4. Registerkarte im Chatbereichsheader öffnen"
+    open_3rd_tab_on_chat_header: "3. Registerkarte im Chatbereichsheader öffnen"
+    open_2nd_tab_on_chat_header: "2. Registerkarte im Chatbereichsheader öffnen"
+    open_1st_tab_on_chat_header: "1. Registerkarte im Chatbereichsheader öffnen"
+    attach_file: "Datei anhängen"
+    mark_as_important: "Als wichtig markieren"
+    bulleted_list: "Aufzählung"
+    numbered_list: "Nummerierte Liste"
+    show_channels_only: "Nur Kanäle anzeigen"
+    toggle_details_pane: "Detailbereich umschalten"
+    open_help: "Hilfe öffnen"
+    show_commands: "Befehle anzeigen"
+    open_conversation_in_new_window: "Unterhaltung in neuem Fenster öffnen"
     go_back: "Zurück"
     go_forward: "Vorwärts"
+    open_history_menu: "Menü «Verlauf» öffnen"
     go_to_a_specific_chat_or_channel: "Zu bestimmtem Chat oder Kanal wechseln"
     go_to_compose_box: "Zum Feld «Verfassen» wechseln"
+    move_focus_to_message_pane: "Fokus in Nachrichtenbereich verschieben"
+    move_focus_to_chat_list: "Fokus in Chatliste verschieben"
+    go_to_next_section: "Zum nächsten Abschnitt wechseln"
+    go_to_previous_section: "Zum vorherigen Abschnitt wechseln"
     go_to_next_unread_conversation: "Zur nächsten ungelesenen Unterhaltung wechseln"
     go_to_previous_unread_conversation: "Zur vorherigen ungelesenen Unterhaltung wechseln"
     go_to_search: "Zur Suche wechseln"
@@ -1989,6 +2076,7 @@ shortcuts:
     jump_to_last_read_or_newest_message: "Zur letzten gelesenen oder neuesten Nachricht springen"
     keyboard_shortcuts: "Tastenkombinationen"
     mute_or_unmute: "Stummschalten oder Stummschaltung aufheben"
+    toggle_speaker: "Lautsprecher umschalten"
     new_chat: "Neuer Chat"
     next_chat_or_channel: "Nächster Chat oder Kanal"
     open_activity: "Aktivität öffnen"
@@ -2010,6 +2098,7 @@ shortcuts:
     raise_or_lower_hand: "Hand heben oder senken"
     remove_all_filters_in_the_chat_list: "Alle Filter in der Chatliste entfernen"
     reply_to_the_last_message: "Auf letzte Nachricht antworten"
+    react_to_the_last_message: "Auf letzte Nachricht reagieren"
     reply_to_the_message_under_the_pointer: "Auf die Nachricht unter dem Mauszeiger antworten"
     reset_zoom_level: "Zoomfaktor zurücksetzen"
     reset_zoom_on_shared_content: "Zoom für freigegebene Inhalte zurücksetzen"
@@ -2112,6 +2201,9 @@ translation:
   see_translation: Übersetzung anzeigen
   see_original: Original anzeigen
 conversation:
+  external_file:
+    text: "Diese Datei stammt aus einer externen Quelle:"
+    title: "Möchten Sie das Öffnen wirklich ausführen?"
   request:
     title: "%{name} möchte mit Ihnen chatten"
     external_title: "%{name} (Extern) möchte mit Ihnen chatten"
@@ -2148,6 +2240,13 @@ conversation:
     see_all_pinned: Alle angehefteten Beiträge anzeigen
     see_all_shared: Alle geteilten Dateien anzeigen
     see_all_people: Alle Personen in diesem Chat anzeigen
+    see_all_channel_people: "Alle Personen anzeigen"
+    add_people: "Personen hinzufügen"
+    description: "Beschreibung"
+    add_description: "Beschreibung hinzufügen"
+    edit_description: "Beschreibung bearbeiten"
+    options: "Optionen"
+    updates: "Aktualisierungen"
     back: Zurück
     pinned_post: Angehefteter Beitrag
   thread_pane:
@@ -2172,6 +2271,7 @@ conversation:
     unpin_for_everyone: "Für alle loslösen"
     position: "%{position} von %{total}"
   deleted_tombstone: Diese Nachricht wurde gelöscht.
+  deleted_by_retention: "Dieser Beitrag wurde aufgrund einer Aufbewahrungsrichtlinie gelöscht."
   undo_delete: Rückgängig
   older_failed: Ältere Nachrichten konnten nicht geladen werden
   copilot:
@@ -2301,6 +2401,11 @@ proposal:
   revision_unheard: "%{agent} ist nicht verbunden: %{feedback}"
   write_myself: "Selbst schreiben"
 composer:
+  alt:
+    title: "Alternativtext hinzufügen"
+    edit: "Alternativtext bearbeiten"
+    question: "Wie würden Sie dieses Bild jemandem beschreiben, der blind oder sehbehindert ist?"
+    placeholder: "Beschreiben Sie das Bild. Alternativtext kann bis zu 240 Zeichen umfassen"
   voice:
     record: "Sprachnachricht aufnehmen"
     send: "Sprachnachricht senden"
@@ -2360,6 +2465,12 @@ composer:
     shared_with_you: "Für Sie freigegeben"
   delivery:
     send_as_standard: "Als Standard senden"
+  link_access:
+    now: "Mindestens eine Person benötigt die Berechtigung zum Anzeigen dieser Datei von Ihnen."
+    now_and_later: "Mindestens eine Person in diesem Chat und Personen, die dem Chat später beitreten, benötigen die Berechtigung für den Zugriff auf diese Datei von Ihnen."
+    later: "Personen, die dem Chat später beitreten, benötigen die Berechtigung für den Zugriff auf diese Datei von Ihnen."
+    can_view: "Personen in diesem Chat können dieses Element anzeigen"
+    can_edit: "Personen in diesem Chat können dieses Element bearbeiten"
   draft:
     image: "Bild"
   format:
@@ -2386,28 +2497,28 @@ composer:
     size_small: "Klein"
     hide: "Formatierungsoptionen ausblenden (%{shortcut})"
     show: "Formatierungsoptionen einblenden (%{shortcut})"
-    bold: "Fett (Ctrl+B)"
-    italic: "Kursiv (Ctrl+I)"
-    underline: "Unterstrichen (Ctrl+U)"
-    strike: "Durchgestrichen (Ctrl+Alt+X)"
-    superscript: "Hochgestellt (Ctrl+Umschalt+=)"
-    subscript: "Tiefgestellt (Ctrl+=)"
+    bold: "Fett (Strg+B)"
+    italic: "Kursiv (Strg+I)"
+    underline: "Unterstrichen (Strg+U)"
+    strike: "Durchgestrichen (Strg+Alt+X)"
+    superscript: "Hochgestellt (Strg+Umschalt+=)"
+    subscript: "Tiefgestellt (Strg+=)"
     size_normal: "Normaler Text"
-    code: "Code (Ctrl+Umschalt+C)"
-    link: "Link (Ctrl+K)"
+    code: "Code (Strg+Umschalt+C)"
+    link: "Link (Strg+K)"
     bulleted: "Aufzählung"
     numbered: "Nummerierte Liste"
-    quote: "Zitat (Ctrl+Alt+4)"
+    quote: "Zitat (Strg+Alt+4)"
     table: "Tabelle einfügen"
-    table_insert: "Spalte oder Zeile einfügen (Ctrl+Alt+=)"
-    table_remove: "Spalte, Zeile oder Tabelle löschen (Ctrl+Alt+-)"
+    table_insert: "Spalte oder Zeile einfügen (Strg+Alt+=)"
+    table_remove: "Spalte, Zeile oder Tabelle löschen (Strg+Alt+-)"
     highlight: "Texthervorhebungsfarbe"
     font_color: "Schriftfarbe"
     paragraph_style: "Formatvorlage"
     clear: "Formatierung löschen"
     outdent: "Einzug verkleinern"
     indent: "Einzug vergrössern"
-    code_block: "Codeblock (Ctrl+Umschalt+B)"
+    code_block: "Codeblock (Strg+Umschalt+B)"
     rule: "Horizontale Linie einfügen"
     font_size: "Schriftgrad"
     more: "Weitere Optionen"
@@ -2470,6 +2581,7 @@ composer:
   schedule:
     bad_time: "Geben Sie eine Uhrzeit wie 14:30 ein."
     blocked_blank: "Noch nichts zu planen"
+    blocked_chat_thread: "In Threads eines Chats noch nicht verfügbar"
     blocked_editing: "Beim Bearbeiten kann nichts geplant werden"
     blocked_upload: "Eine Datei ist noch nicht hochgeladen"
     blocked_new_chat: "In einem neuen Chat noch nicht verfügbar"
@@ -2483,11 +2595,20 @@ composer:
     desc_away: "Status auf «Abwesend» festlegen"
     desc_brb: "Status auf «Bin gleich zurück» festlegen"
     desc_busy: "Status auf «Beschäftigt» festlegen"
+    desc_code: "Codeblock hinzufügen"
     desc_dnd: "Status auf «Nicht stören» festlegen"
+    desc_gif: "GIF hinzufügen"
     desc_goto: "Direkt zu einem Chat oder Kanal wechseln"
+    desc_hide: "Chat ausblenden"
+    desc_leavechannel: "Kanal verlassen"
     desc_leavechat: "Den Chat verlassen"
+    desc_leavemeeting: "Die Besprechung verlassen"
+    desc_meetnow: "Schnellbesprechung starten"
     desc_mute: "Stummschalten des Chats"
     desc_offline: "Status auf «Offline» festlegen"
+    desc_participants: "Anzeigen, wer im Chat ist"
+    desc_record: "Aufzeichnen eines Audioclips"
+    desc_removehistory: "Chatverlauf entfernen"
     desc_reset: "Zurücksetzen Ihres Anwesenheitsstatus"
     desc_schedulemessage: "Nachricht planen"
     desc_settings: "Einstellungen öffnen"
@@ -2634,6 +2755,9 @@ state:
       reply_with_quote: "Mit Zitat geantwortet"
     recap_ready: "Die Besprechungszusammenfassung ist bereit"
     recap_ready_subject: "Zusammenfassung bereit: %{subject}"
+    event_created: "%{name} hat Ereignis erstellt"
+    event_updated: "%{name} hat Ereignis aktualisiert"
+    event_cancelled: "%{name} hat Ereignis abgesagt"
   absence:
     out_of_office: "%{name} ist nicht im Büro und antwortet möglicherweise nicht"
   action_failed: "%{label} fehlgeschlagen: %{reason}"
@@ -2756,12 +2880,13 @@ state:
     urgent_toast: "%{sender} hat eine dringende Nachricht gesendet"
   notifications:
     turn_off: "Benachrichtigungen deaktivieren"
-    turn_on: "Benachrichtigungen aktivieren"
   post_follow:
-    turned_on: "Benachrichtigungen aktiviert"
-    turned_off: "Benachrichtigungen deaktiviert"
-    turn_on_failed: "Benachrichtigungen konnten nicht aktiviert werden"
-    turn_off_failed: "Benachrichtigungen konnten nicht deaktiviert werden"
+    follow: "Thread folgen"
+    unfollow: "Thread nicht mehr folgen"
+    turned_on: "Sie folgen dem Thread"
+    turned_off: "Sie folgen dem Thread nicht mehr"
+    turn_on_failed: "Dem Thread konnte nicht gefolgt werden"
+    turn_off_failed: "Das Folgen des Threads konnte nicht beendet werden"
   presence:
     last_seen: "Zuletzt online: %{time}"
     notify_when_available: "Bei Verfügbarkeit benachrichtigen"
@@ -2784,6 +2909,10 @@ state:
     empty_hint: "Suchen Sie nach Nachrichten und Links, die in diesem Chat geteilt wurden."
     no_results_chat: "Wir konnten in diesem Chat keine Ergebnisse finden"
     no_results_channel: "Keine Ergebnisse in diesem Kanal gefunden"
+    find_in_post: "In diesem Beitrag suchen"
+    find_in_thread: "In diesem Thread suchen"
+    no_results_post: "Wir konnten in diesem Beitrag keine Ergebnisse finden"
+    no_results_thread: "In diesem Thread wurden keine Ergebnisse gefunden."
     load_error: "Beim Laden der Ergebnisse ist etwas schief gegangen."
     loading: "Daten werden abgerufen..."
     from: "Von"
@@ -2812,6 +2941,10 @@ state:
     manage_team: "Team verwalten"
     manage_tags: "Tags verwalten"
     leave_team: "Team verlassen"
+    edit_team: "Team bearbeiten"
+    archive_team: "Team archivieren"
+    restore_team: "Team wiederherstellen"
+    delete_team: "Team löschen"
     copy_failed: "Link konnte nicht kopiert werden: %{reason}"
     open_web_failed: "Teams im Web konnte nicht geöffnet werden: %{reason}"
     copied_to_clipboard: "In Zwischenablage kopiert"
@@ -2839,7 +2972,13 @@ state:
     name_length: "Kanalnamen dürfen bis zu 50 Zeichen lang sein."
     delete_failed: "Kanal %{name} konnte nicht gelöscht werden. Versuchen Sie erneut, ihn zu löschen."
     deleted: "%{name} wurde gelöscht"
+    restore_failed: "Kanal %{name} konnte nicht wiederhergestellt werden. Versuchen Sie erneut, ihn wiederherzustellen."
+    restored: "Der Kanal wurde erfolgreich wiederhergestellt"
     leave_failed: "Fehler beim Verlassen des Teams"
+    team_archived: "Team erfolgreich archiviert"
+    team_archive_failed: "Wir konnten Ihr Team nicht archivieren, da etwas schief gegangen ist. Bitte versuchen Sie es später erneut"
+    team_restored: "Archivierung des Teams wurde erfolgreich rückgängig gemacht"
+    team_restore_failed: "Die Archivierung des Teams konnte nicht rückgängig gemacht werden, da etwas schief gegangen ist. Bitte versuchen Sie es später erneut"
     leave_last_owner: "Sie sind der letzte Besitzer des %{team}-Teams. Es muss mindestens ein weiterer Besitzer vorhanden sein, damit Sie das Team verlassen können."
     leave_channel_last_owner: "Sie sind der letzte Besitzer des Kanals «%{channel}». Es muss mindestens ein weiterer Besitzer vorhanden sein, damit Sie den Kanal verlassen können."
     leave_channel_failed: "Beim Versuch, den Kanal zu verlassen, ist etwas schiefgelaufen."
@@ -2934,6 +3073,11 @@ state:
     meeting_named: "%{initiator} hat die Besprechung %{topic} genannt."
     unnamed_app: "eine App"
     app_added: "%{initiator} hat %{app} zum Chat hinzugefügt."
+    unpinned: "%{initiator} hat eine Nachricht gelöst."
+    pinned: "%{initiator} hat eine Nachricht angeheftet."
+    picture_changed: "%{initiator} hat das Gruppenprofilbild geändert."
+    retention_deleted: "Wir haben ältere Nachrichten aufgrund der Aufbewahrungsrichtlinie Ihrer Organisation gelöscht."
+    earlier_hidden: "Ihnen werden keine Nachrichten angezeigt, die gesendet wurden, bevor Sie dem Chat beigetreten sind."
     added: "%{initiator} hat %{targets} zum Chat hinzugefügt."
     added_all_history: "%{initiator} hat %{targets} zum Chat hinzugefügt und den gesamten Chatverlauf geteilt."
     added_history_day: "%{initiator} hat %{targets} zum Chat hinzugefügt und den Chatverlauf des letzten Tages geteilt."
@@ -2947,12 +3091,28 @@ activity:
   unshared_channel_team: "%{actor} hat die Freigabe eines Kanals für Ihr Team beendet"
   unshared_channel: "%{actor} hat die Freigabe des Kanals für ein Team beendet"
   a_team: "einem Team"
+  message_blocked: "Ihre Nachricht wurde blockiert"
+  message_flagged: "Ihre Nachricht wurde gekennzeichnet"
+  sent_urgent: "%{actor} hat eine dringende Nachricht gesendet"
+  reminder_due: "Erinnerung fällig"
+  moved_to_channel: "%{actor} hat Nachrichten aus einem Chat in einen Kanal verschoben"
+  converted_chat: "%{actor} hat Ihren Chat in einen Kanal umgewandelt"
+  has_joined: "%{actor} ist beigetreten."
   added_you: "%{actor} hat Sie zu %{team} hinzugefügt"
   agent_proposals: "Vorschläge der Agenten"
   asked_join_meeting: "%{actor} hat Sie gebeten, an einer Besprechung teilzunehmen"
   chat_with: "Chat mit %{names}"
   made_owner: "%{actor} hat Sie zum Besitzer von %{team} gemacht"
   mark_read: "Als gelesen markieren"
+  mark_unread: "Als ungelesen markieren"
+  delete: "Löschen"
+  removed: "Entfernt"
+  not_removed: "Aktivität konnte nicht entfernt werden"
+  no_reactions: "Alle Likes und Reaktionen deaktivieren"
+  no_team_mentions: "Alle Kanal- und Teamerwähnungen deaktivieren"
+  call_back: "Rückruf"
+  chat: "Chat"
+  notification_settings: "Benachrichtigungseinstellungen"
   mentioned_channel: "%{names} hat den Kanal erwähnt"
   mentioned_everyone: "%{names} hat «Alle» erwähnt"
   mentioned_name: "%{names} hat %{target} erwähnt"
@@ -3016,6 +3176,14 @@ card:
   not_supported: "In dieser App nicht unterstützt"
   add_app_unavailable: "Das Hinzufügen von Apps wird nicht unterstützt"
 team_dialog:
+  description: "Beschreibung"
+  privacy: "Datenschutz"
+  archive_title: "Möchten Sie das Team %{team} archivieren?"
+  archive_text: "Dadurch werden alle Teamaktivitäten eingefroren, aber Sie können weiterhin Mitglieder entfernen und Rollen aktualisieren."
+  archive: "Archivieren"
+  archive_check: "SharePoint-Website für Teammitglieder als schreibgeschützt festlegen"
+  delete_title: "Das Team %{team} löschen"
+  delete_check: "Ich verstehe, dass alles gelöscht wird"
   creating: "Team wird erstellt..."
   title: "Team erstellen"
   name: "Teamname"
@@ -3106,10 +3274,11 @@ forward:
   attachment: "Anlage"
   message_placeholder: "Nachricht hinzufügen (optional)"
   not_connected: "Nicht verbunden"
+  people_placeholder: "Namen einer Person, Gruppe oder eines Kanals eingeben"
   read_only: "Schreibgeschützter Modus: Nachricht nicht weitergeleitet"
-  search_placeholder: "Chats und Kanäle suchen"
   subtitle: "Sie können an einen beliebigen Chat oder Kanal weiterleiten."
   title: "Diese Nachricht weiterleiten"
+  to_group_chat: "Die Nachricht wird an einen Gruppenchat weitergeleitet"
   to: "An: %{title}"
 group_name:
   button_tooltip: "Gruppen-Chat benennen"
@@ -3122,7 +3291,7 @@ image_menu:
   download: "Herunterladen"
   share: "Teilen"
 image_viewer:
-  copy_image: "Bild kopieren (Ctrl C)"
+  copy_image: "Bild kopieren (Strg C)"
   forward: "Weiterleiten"
   forward_read_only: "Schreibgeschützter Modus: Nachricht nicht weitergeleitet"
   image_copied: "Bild kopiert"
@@ -3132,19 +3301,18 @@ image_viewer:
   rotate: "Drehen (R)"
   rotate_failed: "Das Bild konnte nicht gedreht werden"
   rotating: "Wird gedreht"
-  save_as: "Speichern unter (Ctrl S)"
+  save_as: "Speichern unter (Strg S)"
   save_failed: "Das Bild konnte nicht gespeichert werden"
   saved: "%{name} gespeichert"
   unavailable: "Bild nicht verfügbar"
-  zoom_in: "Vergrössern (Ctrl +)"
-  zoom_out: "Verkleinern (Ctrl -)"
+  zoom_in: "Vergrössern (Strg +)"
+  zoom_out: "Verkleinern (Strg -)"
 meeting_proposal:
   invites: "Lädt ein: %{names}"
   proposes: "%{agent} schlägt eine Besprechung vor - %{age}"
 members:
   add_people: "Personen hinzufügen"
   people_count: "Personen (%{count})"
-  participants: "Teilnehmer"
   participants_count: "Teilnehmer (%{count})"
   agents_count: "Agents (%{count})"
   agent: "Agent"
@@ -3173,7 +3341,51 @@ message_menu:
   unpin: "Loslösen"
   unsave: "Speicherung dieser Nachricht aufheben"
 message_row:
+  policy:
+    blocked: "Diese Nachricht wurde aufgrund der Unternehmensrichtlinie blockiert."
+    file_type: "Diese Nachricht wurde blockiert, weil sie einen unzulässigen Dateityp enthält."
+    harmful_content: "Diese Nachricht wurde aufgrund potenziell schädlicher Inhalte blockiert."
+    harmful_link: "Diese Nachricht enthält einen Link, der möglicherweise schädlich ist."
+    learn_more: "Weitere Informationen"
+    own_blocked: "Diese Nachricht wurde blockiert."
+    own_blocked_reported: "Blockiert. Sie haben dies Ihrem Administrator gemeldet."
+    own_flagged: "Diese Nachricht wurde gekennzeichnet."
+    own_flagged_reported: "Gekennzeichnet. Sie haben dies Ihrem Administrator gemeldet."
+    phishing: "Bei dieser Nachricht könnte es sich um einen Phishingversuch handeln."
+    phishing_help: "Weitere Informationen zum Phishingschutz"
+    what_is_this: "Was ist das?"
+    what_can_i_do: "Was kann ich tun?"
+    dialog_blocked: "Ihre Nachricht wurde aufgrund der Unternehmensrichtlinie blockiert"
+    dialog_flagged: "Ihre Nachricht wurde aufgrund der Unternehmensrichtlinie gekennzeichnet"
+    what_you_can_do: "Diese Möglichkeiten können Sie nutzen"
+    may_override: "Setzen Sie die Richtlinie Ihrer Organisation ausser Kraft und senden Sie die Nachricht, oder melden Sie dies dem Administrator, wenn Sie glauben, dass die Nachricht irrtümlich blockiert wurde."
+    may_override_flagged: "Setzen Sie die Richtlinie ausser Kraft und heben Sie die Kennzeichnung der Nachricht auf, oder melden Sie dies dem Administrator, wenn Sie glauben, dass die Nachricht irrtümlich gekennzeichnet wurde."
+    may_override_report: "Setzen Sie die Richtlinie Ihrer Organisation ausser Kraft und senden Sie die Nachricht. Wenn Sie glauben, dass die Nachricht irrtümlich blockiert wurde, melden Sie dies dem Administrator."
+    may_override_report_flagged: "Setzen Sie die Richtlinie Ihrer Organisation ausser Kraft und heben Sie die Kennzeichnung der Nachricht auf. Wenn Sie glauben, dass die Nachricht irrtümlich gekennzeichnet wurde, melden Sie dies dem Administrator."
+    may_report: "Wenn Sie glauben, dass die Nachricht irrtümlich blockiert wurde, melden Sie dies Ihrem Administrator. Im Fall einer Meldung wird die Nachricht nicht gesendet."
+    may_report_flagged: "Wenn Sie glauben, dass die Nachricht irrtümlich gekennzeichnet wurde, melden Sie dies Ihrem Administrator. Im Fall einer Meldung wird die Kennzeichnung der Nachricht nicht entfernt."
+    may_report_send: "Wenn Sie glauben, dass die Nachricht irrtümlich blockiert wurde, melden Sie dies Ihrem Administrator. Die Nachricht wird gesendet."
+    may_report_unflag: "Wenn Sie glauben, dass die Nachricht irrtümlich gekennzeichnet wurde, melden Sie dies Ihrem Administrator. Die Kennzeichnung der Nachricht wird entfernt."
+    override: "Ausser Kraft setzen und senden"
+    override_flagged: "Ausser Kraft setzen und Kennzeichnung aufheben"
+    override_report: "Ausser Kraft setzen und senden und dies meinem Administrator melden"
+    override_report_flagged: "Ausser Kraft setzen und Kennzeichnung aufheben und dies meinem Administrator melden"
+    report_wrong: "Dies an meinen Administrator melden. Diese Nachricht verletzt keine Unternehmensrichtlinie"
+    justification: "Geben Sie die Begründung ein"
+    report_send: "Melden und senden"
+    report_unflag: "Melden und Kennzeichnung entfernen"
+    report: "Melden"
+    confirm: "Bestätigen"
   reminder_due: "Erinnerung: %{time}"
+  feedback_title: "Feedback an %{app} senden"
+  feedback_like: "Gefällt mir"
+  feedback_dislike: "Gefällt mir nicht"
+  feedback_liked: "Was hat Ihnen gefallen?"
+  feedback_disliked: "Was ist schiefgelaufen?"
+  feedback_placeholder: "Geben Sie so viele Details wie möglich an, aber geben Sie keine privaten oder vertraulichen Informationen an."
+  feedback_shared: "Wir teilen auch den Inhalt, zu dem Sie Feedback geben, um zukünftige Antworten zu verbessern."
+  feedback_submit: "Senden"
+  feedback_sent: "Feedback übermittelt."
   edited: "Bearbeitet"
   citation_open: "Link öffnen"
   only_you: "Nur Sie können diese Meldung sehen"
@@ -3236,15 +3448,45 @@ reactions:
   search_emoji: "Emoji suchen"
   skin_tone_text: "Hautton auswählen. Nach der Auswahl werden Reaktionen und Emojis mit diesem Hautton angezeigt."
 recap:
+  access_help: "Wenn Sie Hilfe beim Zugriff benötigen, wenden Sie sich an %{name}."
+  access_requested: "Sie haben Zugriff angefordert. Sie erhalten eine E-Mail, wenn der Elementbesitzer antwortet."
+  no_access: "Möglicherweise haben Sie keinen Zugriff auf die Aufzeichnung und das Transkript. Wenn sie vorhanden sind, fordern Sie den Zugriff vom Besitzer an."
+  request_access: "Zugriff anfordern"
+  request_access_message: "Ich möchte bitte Zugriff"
+  request_not_sent: "Anforderung konnte nicht gesendet werden: %{reason}"
+  send_request: "Anforderung senden"
   remove_expiration: "Ablaufdatum entfernen"
+  copy_link: "Zusammenfassungslink kopieren"
+  share: "Zusammenfassung teilen"
+  share_subtitle: "Teilen Sie den Link und gewähren Sie bestimmten Kontakten oder Chats Zugriff auf die Zusammenfassung."
+  shared: "Die Zusammenfassung wurde erfolgreich geteilt"
+  share_link_only: "Nur Personen mit vorhandenem Zugriff können die Zusammenfassung anzeigen. Andere müssen Zugriff anfordern."
   attendance: "Anwesenheit"
+  attendance_report: "Anwesenheitsbericht"
+  download_attendance: "Anwesenheitsbericht herunterladen"
+  participants: "Teilnehmer"
+  meeting_duration: "Besprechungsdauer"
+  average_attendance: "Durchschnittliche Anwesenheitszeit"
+  role: "Rolle"
+  role_organizer: "Organisator"
+  role_presenter: "Referent"
+  role_attendee: "Teilnehmer"
+  first_join: "Erster Beitritt"
+  last_leave: "Letztes Verlassen"
+  report_summary: "Zusammenfassung"
+  report_title: "Besprechungstitel"
+  report_start: "Startzeit"
+  report_end: "Endzeit"
+  report_in_meeting: "Dauer der Besprechung"
+  report_email: "E-Mail"
+  report_activities: "Besprechungsinterne Aktivitäten"
+  report_join: "Beitrittszeit"
+  report_leave: "Zeitpunkt des Verlassens"
   audio_only: "Nur Audio"
   download_docx: "DOCX-Datei herunterladen"
   download_vtt: "VTT-Datei herunterladen"
   duration: "Dauer"
   files: "Dateien"
-  joined: "Beigetreten"
-  left: "Verlassen"
   loading_attendance: "Anwesenheit wird geladen .."
   loading_recording: "Aufzeichnung wird geladen .."
   loading_transcript: "Transkript wird geladen .."
@@ -3271,6 +3513,8 @@ share_bar:
   keep_visible: "Leiste sichtbar halten"
   unpin: "Leiste lösen"
 shared_tab:
+  messages_error: "Weitere Elemente konnten nicht geladen werden."
+  messages_loading: "Wird geladen…"
   access_overview: "Zugriff verwalten"
   access_people: "Personen"
   access_groups: "Gruppen"
@@ -3342,6 +3586,11 @@ shared_tab:
   color_light_pink: "Hellrosa"
   folder_archive_stopping: "Wird beendet… Warte auf das Dateisystem"
   folder_archive_download: "Ordner herunterladen (ZIP)"
+  selected_archive_download: "Als ZIP herunterladen"
+  selected_archive_hint: "Ein Archiv aus den ausgewählten Ordnern und Dateien erstellen."
+  selected_archive_unavailable: "Wählen Sie 2–50 direkte Elemente, darunter einen Ordner. Nutzen Sie für einen einzelnen Ordner dessen Menü."
+  selected_archive_preparing: "Ausgewählte Elemente werden geprüft…"
+  selected_archive_select_all_files: "Alle Dateien auswählen"
   folder_archive_destination: "Zielordner für ZIP auswählen (%{count} Dateien, %{size})"
   folder_archive_busy: "Ein anderer Ordner wird gerade heruntergeladen."
   folder_archive_unsupported: "Dieser Ordner lässt sich hier nicht herunterladen. Öffnen Sie ihn dafür in SharePoint."
@@ -3363,6 +3612,9 @@ shared_tab:
   sort_type: "Typ"
   filter_folder: "Diesen Ordner filtern"
   filter_loaded: "Geladene geteilte Elemente filtern"
+  search_shared: "Geteilte Elemente durchsuchen"
+  load_older_messages: "Ältere Nachrichten laden"
+  search_older_messages: "Ältere Nachrichten durchsuchen"
   refresh: "Ordner aktualisieren"
   sort_ascending: "Aufsteigend"
   sort_descending: "Absteigend"
@@ -3386,6 +3638,12 @@ shared_tab:
   create_hint: "Eingabetaste zum Erstellen, Esc zum Abbrechen"
   empty_library: "Noch keine Dateien. Laden Sie Dateien hoch oder legen Sie sie hier ab."
   empty_messages: "In diesem Kanal wurden noch keine Dateien oder Links geteilt."
+  empty_chat: "In diesem Chat wurden keine Inhalte geteilt"
+  empty_chat_hint: "Beginnen Sie mit dem Teilen von Dateien oder Links in diesem Chat, und sie werden hier angezeigt"
+  empty_chat_files: "In diesem Chat wurden keine Dateien freigegeben"
+  empty_chat_files_hint: "Beginnen Sie mit dem Teilen von Dateien in diesem Chat, und sie werden hier angezeigt"
+  empty_chat_links: "In diesem Chat wurden keine Links freigegeben"
+  empty_chat_links_hint: "Beginnen Sie mit dem Teilen von Links in diesem Chat, und sie werden hier angezeigt"
   failed_retry: "Fehlgeschlagen, zum Wiederholen klicken"
   filter_all: "Alle"
   filter_files: "Dateien"
@@ -3500,6 +3758,78 @@ team_page:
   tag_people: "%{count} Personen"
   delete_tag_title: "Tag %{tag} löschen?"
   delete_tag_text: "Danach kann es niemand mehr mit @ erwähnen. Die Personen bleiben im Team."
+  pending_requests: "Ausstehende Anfragen"
+  no_requests: "Sie haben keine Beitrittsanfragen."
+  requests_failed: "Da hat etwas nicht geklappt und die Beitrittsanfragen konnten nicht geladen werden."
+  requested_by: "Angefragt von"
+  accept: "Annehmen"
+  deny: "Ablehnen"
+  accept_all: "Alle annehmen"
+  deny_all: "Alle ablehnen"
+  deny_all_title: "Alle Beitrittsanträge ablehnen"
+  deny_all_text: "Möchten Sie wirklich alle Beitrittsanträge für %{team} ablehnen?"
+  request_accepted: "Sie haben die Anfrage angenommen."
+  request_denied: "Sie haben die Anfrage abgelehnt."
+  request_team_full: "Dieses Team ist voll. Sie müssen einige Personen entfernen, bevor Sie weitere Anfragen zum Beitritt genehmigen."
+  request_not_allowed: "Der Benutzer kann aufgrund von Einstellungen des IT-Administrators nicht hinzugefügt werden"
+  request_member: "%{name} ist bereits Mitglied."
+  request_gone: "%{name} hat keine ausstehende Anfrage mehr."
+  request_failed: "Beim Aktualisieren des Status von Beitrittsanfragen ist ein Fehler aufgetreten. Aktualisieren, um die neuesten Updates anzuzeigen."
+  restore_channel_title: "Möchten Sie den Kanal «%{name}» wiederherstellen?"
+  restore_channel_text: "Dadurch wird der Kanal mit allen Unterhaltungen und Inhalten wiederhergestellt."
+  no_channel_match: "Keine Übereinstimmungen gefunden."
+  restore: "Wiederherstellen"
+  channels_of_other_teams: "Von anderen Teams geteilt"
+  archived_channels: "Archiviert"
+  deleted_channels: "Gelöscht"
+  active_channels: "Aktiv"
+  find_channel: "Suchen eines Kanals"
+  channels: "Kanäle"
+  settings: "Einstellungen"
+  picture: "Teambild"
+  change_picture: "Bild ändern"
+  loading_settings: "Wird geladen..."
+  member_permissions: "Mitgliederberechtigungen"
+  permissions_about: "Kanalerstellung, Hinzufügen von Apps und mehr zulassen"
+  members_can: "Mitglieder können:"
+  create_channels: "Kanäle erstellen und aktualisieren"
+  create_private_channels: "Private Kanäle erstellen und aktualisieren"
+  private_channels_need: "Berechtigungen für die Erstellung privater Kanäle setzen die Aktivierung der Kanalerstellung voraus."
+  delete_channels: "Kanäle löschen und wiederherstellen"
+  add_apps: "Apps hinzufügen und entfernen"
+  upload_apps: "Hochladen benutzerdefinierter Apps"
+  change_tabs: "Registerkarten erstellen, aktualisieren und entfernen"
+  owners_delete_messages: "Besitzer können alle Nachrichten löschen"
+  change_connectors: "Connectors erstellen, aktualisieren und entfernen"
+  delete_messages: "Nachrichten löschen"
+  edit_messages: "Nachrichten bearbeiten"
+  guest_permissions: "Gastberechtigungen"
+  guests_about: "Kanalerstellung aktivieren"
+  guests_create_channels: "Zulassen, dass Gäste Kanäle erstellen und aktualisieren"
+  guests_create_need: "Berechtigungen für die Erstellung von Gastkanälen setzen die Aktivierung der Kanalerstellung durch Mitglieder voraus."
+  guests_delete_channels: "Zulassen, dass Gäste Kanäle löschen"
+  guests_delete_need: "Berechtigungen für die Löschung von Gastkanälen setzen die Aktivierung der Löschung von Kanälen durch Mitglieder voraus."
+  mentions: "@Erwähnungen"
+  mentions_about: "Wählen, wer die @Team- und @Kanalerwähnungen verwenden kann"
+  mention_team: "Option für @Team- oder @[Teamname]-Erwähnungen Mitgliedern anzeigen (damit wird eine Benachrichtigung an jedes Teammitglied gesendet)"
+  mention_channel: "Geben Sie Mitgliedern die Möglichkeit, Kanäle mit «@Kanal» oder «@[Kanalname]» zu erwähnen. Dadurch werden alle benachrichtigt, die dem Kanal beigetreten sind."
+  team_code: "Teamcode"
+  team_code_about: "Teilen Sie diesen Code, damit die Benutzer direkt am Team teilnehmen können – Sie erhalten keine Teilnahmeanforderungen"
+  team_code_guests: "Hinweis: Gäste können nicht mit einem Teamcode teilnehmen"
+  generate_code: "Generieren"
+  reset_code: "Zurücksetzen"
+  reset_code_about: "Das Zurücksetzen des Teamcodes generiert einen neuen Beitrittscode"
+  remove_code: "Entfernen"
+  remove_code_about: "Das Entfernen des Teamcodes löscht den aktuellen Code und verhindert, dass zukünftige Benutzer diesem Team mit einem Code beitreten"
+  fun_stuff: "Spielereien"
+  fun_stuff_about: "Memes, GIFs oder Aufkleber zulassen"
+  giphy: "Giphy für dieses Team aktivieren"
+  giphy_rating: "Filtern Sie unpassende Inhalte mit einer der folgenden Einstellungen:"
+  giphy_rating_g: "G (keine Altersbeschränkung) (basierend auf dem GIPHY-Inhaltsfilter)"
+  giphy_rating_pg: "PG (bedingt jugendfrei) (basierend auf dem GIPHY-Inhaltsfilter)"
+  giphy_rating_pg13: "PG-13 (frei ab 13) (basierend auf dem GIPHY-Inhaltsfilter)"
+  stickers: "Aufkleber und Memes aktivieren"
+  memes: "Hochladen von Memes zulassen"
 title_bar:
   back: "Zurück"
   demo: "Demo"
@@ -3720,3 +4050,13 @@ voice_note:
   retry: "Erneut versuchen"
   failed: "Die Sprachnachricht lässt sich nicht abspielen"
   position: "Stelle in der Sprachnachricht"
+workflows_dialog:
+  title: "Workflows"
+  select: "Wählen Sie den Workflow aus, den Sie für %{place} einrichten möchten."
+  find: "Workflows suchen"
+  notify_chat: "Chat benachrichtigen"
+  notify_team: "Team benachrichtigen"
+  digest: "Digest posten"
+  all: "Alle Vorlagen"
+  none: "Anscheinend gibt es keine vorgeschlagenen Workflows"
+  manage: "Workflows verwalten"
